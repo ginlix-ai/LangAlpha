@@ -100,9 +100,9 @@ export interface ModelFallbackNotice {
   paidBy?: string;
   /** The provider `to`'s call went through, which names a sign-in's plan. */
   provider?: string;
-  /** The same model at another speed, not a switch: `standard` where its fast
-   *  speed had no room for the call. */
-  speed?: 'standard';
+  /** The same model finishing at Standard, not a switch: the speed that had
+   *  no room for the call. */
+  leftSpeed?: 'fast' | 'flex';
 }
 
 /** A thread moved onto a model that keeps a session of its own (Claude

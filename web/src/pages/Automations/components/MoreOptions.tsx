@@ -12,6 +12,7 @@ import {
 import { Disclosure } from '@/components/ui/Disclosure';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SPEED_LABELS } from '@/lib/modelTuning';
 import { cn } from '@/lib/utils';
 import type { DeliveryAttempt } from '@/types/automation';
 import { useAutomationPlace } from '../hooks/useAutomationPlace';
@@ -23,6 +24,7 @@ import { ALL_WORKSPACES, type FormPatch, type FormState } from '../utils/form';
 import CountInput from './CountInput';
 import DeliveryPicker, { DeliveryProblems } from './DeliveryPicker';
 import FormRow from './FormRow';
+import SpeedRow from './SpeedRow';
 
 type DeliveryChoice = 'none' | 'slack' | 'discord';
 
@@ -40,6 +42,9 @@ interface MoreOptionsProps {
   patch: FormPatch;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The model the edited automation carries, which no field here sets; null
+   *  runs the account's default. */
+  llmModel?: string | null;
   /** The edited automation's last deliveries, which name chats the apps may
    *  no longer list. */
   deliveryAttempts?: DeliveryAttempt[] | null;
@@ -56,6 +61,7 @@ export default function MoreOptions({
   patch,
   open,
   onOpenChange,
+  llmModel = null,
   deliveryAttempts,
   deliveryProblems = NO_PROBLEMS,
 }: MoreOptionsProps) {
@@ -92,6 +98,7 @@ export default function MoreOptions({
   const summary = [
     allWorkspaces ? t('agents.chiefOfStaff') : placeLabel({ workspace_id: form.place }, workspaceName),
     t(form.thread_strategy === 'continue' ? 'automation:continueExisting' : 'automation:newThreadEachRun'),
+    ...(form.speed ? [t('automation:speedSummary', { speed: t(SPEED_LABELS[form.speed]) })] : []),
     form.delivery_methods.length
       ? t('automation:deliversTo', { method: form.delivery_methods.map(entryName).join(', ') })
       : t('automation:noDelivery'),
@@ -150,6 +157,8 @@ export default function MoreOptions({
             ]}
           />
         </FormRow>
+
+        <SpeedRow value={form.speed} onChange={(speed) => patch('speed', speed)} llmModel={llmModel} />
 
         <FormRow label={t('automation:delivery')} labelId={ids.delivery}>
           {picker ? (

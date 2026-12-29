@@ -46,7 +46,7 @@ export function useDeviceTuningLift({
     if (storedEffort && reasoningEfforts.includes(storedEffort) && profile.reasoning_effort === undefined) {
       lift.reasoning_effort = storedEffort;
     }
-    if (storedFast && profile.fast_mode === undefined) lift.fast_mode = true;
+    if (storedFast && profile.speed === undefined) lift.speed = 'fast';
 
     const dropDeviceKeys = () => {
       localStorage.removeItem(`reasoning_effort:${pillModel}`);

@@ -15,7 +15,8 @@ import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { modelGroups } from '@/lib/modelGroups';
 import type { Payer } from '@/lib/modelPayer';
 import { queryKeys } from '@/lib/queryKeys';
-import { resolveEffort } from '@/lib/modelTuning';
+import { SPEEDS, resolveEffort, runSpeed } from '@/lib/modelTuning';
+import type { Speed } from '@/types/api';
 import { CheckNowFor } from '@/components/modelAccess/PlanCheck';
 import {
   NoticeBody, type ComposerNotice, type ComposerNotices,
@@ -78,7 +79,7 @@ type Scenario = {
   summary?: DueSummary['reason'];
   usage?: boolean;
   /** Renders the model pill alone, its picker open, on this model. */
-  picker?: { model: string; fast?: boolean; effort?: string | null; warning?: boolean };
+  picker?: { model: string; speed?: Speed; effort?: string | null; warning?: boolean };
 };
 
 const log = (what: string) => () => console.info('[composer-preview]', what);
@@ -141,7 +142,8 @@ const SCENARIOS: Scenario[] = [
   { id: 'summary-uncounted', label: 'Summary due with no window counted: the ring still shows', summary: 'rebuild', usage: false },
   { id: 'quiet', label: 'Nothing to say', usage: true },
   { id: 'picker-claude', label: 'Picker: Claude on credits, pane beside the list', picker: { model: 'claude-sonnet-5-5', effort: 'high' } },
-  { id: 'picker-codex', label: 'Picker: a Codex model on a plan, with speed', picker: { model: 'gpt-6.2-sol-oauth', fast: true } },
+  { id: 'picker-codex', label: 'Picker: a Codex model on a plan, with speed', picker: { model: 'gpt-6.2-sol-oauth', speed: 'fast' } },
+  { id: 'picker-speeds', label: 'Picker: three speeds on your own key (?speed=flex|standard|fast)', picker: { model: 'deepseek-flash-1214', speed: SPEEDS.find((s) => s === params.get('speed')) ?? 'flex' } },
   { id: 'picker-subscription', label: 'Picker: Claude on Claude Code, no marks or price', picker: { model: 'claude-opus-5-5-code' } },
   { id: 'picker-long', label: 'Picker: a custom model with a long name', picker: { model: 'nousresearch/hermes-5-405b-instruct-2026-10-preview' } },
   { id: 'picker-estimate', label: 'Picker: a model with no measured figure, estimated marks', picker: { model: 'qwen-coder-next' } },
@@ -182,15 +184,20 @@ const MODELS: Record<string, ModelMetadataEntry> = {
   },
   'gpt-6.2-sol-oauth': {
     display_name: 'GPT-6.2 Sol', provider: 'codex-oauth', sdk: 'codex', reasoning_efforts: FIVE, reasoning_effort_default: 'medium',
-    task_cost: tc({ low: 0.22, medium: 0.49, high: 0.68, xhigh: 0.79, max: 1.23 }), pricing: { input: 2, output: 10 },
+    task_cost: tc({ low: 0.22, medium: 0.49, high: 0.68, xhigh: 0.79, max: 1.23 }), pricing: { input: 2, output: 10 }, fast: { cost: 2 },
   },
   'gpt-6-luna-oauth': {
     display_name: 'GPT-6 Luna', provider: 'codex-oauth', sdk: 'codex', reasoning_efforts: SIX, reasoning_effort_default: 'medium',
-    task_cost: tc({ none: 0.02, low: 0.01, medium: 0.04, high: 0.06, xhigh: 0.09, max: 0.14 }), pricing: { input: 0.1, output: 0.5 },
+    task_cost: tc({ none: 0.02, low: 0.01, medium: 0.04, high: 0.06, xhigh: 0.09, max: 0.14 }), pricing: { input: 0.1, output: 0.5 }, fast: { cost: 2.5 },
   },
   'deepseek-flash': {
     display_name: 'DeepSeek-V4.1-Flash', provider: 'deepseek', reasoning_efforts: ['none', 'low', 'high', 'max'], reasoning_effort_default: 'high',
     task_cost: tc({ none: [0.31, false], low: 0.31, high: 0.41, max: 0.54 }), pricing: { input: 0.3, output: 1.2 },
+  },
+  'deepseek-flash-1214': {
+    display_name: 'DeepSeek-V4.1-Flash 1214', provider: 'fireworks', reasoning_efforts: ['none', 'low', 'high', 'max'], reasoning_effort_default: 'high',
+    task_cost: tc({ none: [0.16, false], low: 0.16, high: 0.21, max: 0.28 }), pricing: { input: 0.15, output: 0.6 },
+    fast: { cost: 2.5, pricing: { input: 0.375, output: 1.5 } }, flex: { input_cost: 0.5, pricing: { input: 0.075, output: 0.6 } },
   },
   'glm-5.3': {
     display_name: 'GLM-5.3', provider: 'z-ai', reasoning_efforts: ['low', 'high', 'max'], reasoning_effort_default: 'high',
@@ -209,7 +216,7 @@ const PAYERS: Record<string, Payer> = {
   'claude-sonnet-5-5': 'credits', 'claude-opus-5-5': 'credits', 'claude-haiku-5-5': 'credits', 'claude-fable-5-2': 'credits',
   'claude-opus-5-5-code': 'subscription:claude-code',
   'gpt-6.2-sol-oauth': 'subscription:codex-oauth', 'gpt-6-luna-oauth': 'subscription:codex-oauth',
-  'deepseek-flash': 'credits', 'glm-5.3': 'credits', 'qwen-coder-next': 'own_key',
+  'deepseek-flash': 'credits', 'deepseek-flash-1214': 'own_key', 'glm-5.3': 'credits', 'qwen-coder-next': 'own_key',
   'nousresearch/hermes-5-405b-instruct-2026-10-preview': 'own_key',
 };
 const GROUPS = modelGroups({
@@ -217,13 +224,14 @@ const GROUPS = modelGroups({
     anthropic: { display_name: 'Anthropic', models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5-5-code'] },
     openai: { display_name: 'OpenAI', models: ['gpt-6.2-sol-oauth', 'gpt-6-luna-oauth'] },
     deepseek: { display_name: 'DeepSeek', models: ['deepseek-flash'] },
+    fireworks: { display_name: 'Fireworks AI', models: ['deepseek-flash-1214'] },
     'z-ai': { display_name: 'Z.ai', models: ['glm-5.3'] },
     qwen: { display_name: 'Qwen', models: ['qwen-coder-next'] },
     openrouter: { display_name: 'OpenRouter', models: ['nousresearch/hermes-5-405b-instruct-2026-10-preview'] },
   },
   payers: PAYERS,
 });
-const FAVORITES = ['claude-sonnet-5-5', 'claude-opus-5-5', 'gpt-6.2-sol-oauth', 'claude-haiku-5-5', 'deepseek-flash', 'glm-5.3', 'qwen-coder-next', 'nousresearch/hermes-5-405b-instruct-2026-10-preview', 'claude-fable-5-2', 'claude-opus-5-5-code'];
+const FAVORITES = ['claude-sonnet-5-5', 'claude-opus-5-5', 'gpt-6.2-sol-oauth', 'claude-haiku-5-5', 'deepseek-flash', 'deepseek-flash-1214', 'glm-5.3', 'qwen-coder-next', 'nousresearch/hermes-5-405b-instruct-2026-10-preview', 'claude-fable-5-2', 'claude-opus-5-5-code'];
 
 const CATALOG = { metadata: MODELS, payers: PAYERS, isLoading: false, unread: false };
 const dismissOffer = log('offer dismissed');
@@ -249,7 +257,7 @@ function usePreviewModelNotice(model: string, { fallbackTo, offerDefault }: Pick
 function PickerComposer({ picker }: { picker: NonNullable<Scenario['picker']> }): React.ReactElement {
   const [model, setModel] = useState(picker.model);
   const [effort, setEffort] = useState<string | null>(picker.effort ?? null);
-  const [fast, setFast] = useState<boolean | null>(picker.fast ?? null);
+  const [speed, setSpeed] = useState<Speed>(picker.speed ?? 'standard');
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const meta = MODELS[model];
   const efforts = meta?.reasoning_efforts ?? NO_EFFORTS;
@@ -259,9 +267,9 @@ function PickerComposer({ picker }: { picker: NonNullable<Scenario['picker']> })
     reasoningEffort: shown,
     defaultEffort,
     onReasoningEffortChange: setEffort,
-    fastMode: fast ?? false,
-    onFastModeChange: setFast,
-  }), [shown, defaultEffort, fast]);
+    speed: runSpeed(meta, speed),
+    onSpeedChange: setSpeed,
+  }), [shown, defaultEffort, meta, speed]);
   const notice = usePreviewModelNotice(model, { fallbackTo: picker.warning ? 'gpt-6.2-sol-oauth' : undefined });
   useEffect(() => {
     const frame = requestAnimationFrame(() => box?.querySelector<HTMLButtonElement>('[data-pill="model"]')?.click());
@@ -283,7 +291,7 @@ function PickerComposer({ picker }: { picker: NonNullable<Scenario['picker']> })
           favorites={FAVORITES}
           recent={[]}
           onToggleFavorite={log('favorite')}
-          onSelectModel={(m) => { setModel(m); setEffort(null); setFast(null); }}
+          onSelectModel={(m) => { setModel(m); setEffort(null); setSpeed('standard'); }}
           rowStatus={() => ({})}
           dropdownDirection="up"
           container={box}
@@ -383,7 +391,7 @@ function Preview(): React.ReactElement {
 
 void initI18n()
   .then(() => switchLocale(i18n, knobs.locale))
-  .then(() => loadCopy(['settings']))
+  .then(() => loadCopy(['chatView', 'models', 'settings']))
   .then(() =>
     createRoot(document.getElementById('root')!).render(
       <StrictMode>

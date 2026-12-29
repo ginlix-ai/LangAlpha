@@ -610,6 +610,21 @@ describe('buildVisibleModels', () => {
     expect(entry.task_cost_estimate).toBeUndefined();
   });
 
+  it('takes no speed from the built-in it shadows, and has Fast on the ChatGPT sign-in', () => {
+    const rawMetadata: Record<string, ModelMetadataEntry> = {
+      'model-shared': { provider: 'parent-prov', fast: { cost: 2.5 }, flex: { cost: 0.5 } },
+    };
+    const entry = (sdk: string) => withCustomModels(
+      rawMetadata, [{ name: 'model-shared', model_id: 'model-shared', provider: 'parent-prov' }], () => sdk,
+    )['model-shared'];
+    expect(entry('openai')).not.toHaveProperty('fast');
+    expect(entry('openai')).not.toHaveProperty('flex');
+    // What it spends of the plan is not known, so none is claimed.
+    expect(entry('codex')).toMatchObject({ fast: {} });
+    expect(entry('codex').fast).toEqual({});
+    expect(entry('codex')).not.toHaveProperty('flex');
+  });
+
   it('platform mode: filters by tier, custom models pass', () => {
     const rawApiModels = {
       openai: { models: ['gpt-4o', 'gpt-4o-mini'], display_name: 'OpenAI' },

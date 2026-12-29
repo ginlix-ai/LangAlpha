@@ -83,7 +83,7 @@ import ChatView from '../ChatView';
 import type { WidgetPrompts, WidgetSent } from '../../utils/widgetPrompt';
 
 const SENT: WidgetSent = { data: { scenario: 'bull' }, widgetId: 'call_w1', title: 'Scenarios' };
-const BOX = { model: 'm-box', reasoningEffort: 'high', fastMode: false, marketWatch: false };
+const BOX = { model: 'm-box', reasoningEffort: 'high', speed: 'standard', marketWatch: false };
 
 // Every place the router went. The harness mounts no ChatAgent, so the view
 // on screen takes up a new chat's route state itself and clears it; the
@@ -131,7 +131,7 @@ beforeEach(() => {
   mocks.actions.current = null;
   location.seen = [];
   mocks.getWorkspace.mockReset().mockResolvedValue({ workspace_id: WORKSPACE_ID, name: 'Harness WS', status: 'active' });
-  mocks.getThread.mockReset().mockResolvedValue({ thread_id: THREAD_ID, subagents_allowed: false, reasoning_effort: 'low', fast_mode: null });
+  mocks.getThread.mockReset().mockResolvedValue({ thread_id: THREAD_ID, subagents_allowed: false, reasoning_effort: 'low', speed: null });
   mocks.composer.getModelOptions.mockReset().mockReturnValue(BOX);
   mocks.composer.addWidgetSnapshot.mockReset();
   mocks.composer.addContext.mockReset();
@@ -148,7 +148,7 @@ describe('ChatView: a widget prompt call', () => {
     expect(text).toBe('Model the bull case');
     expect(meta).toBeNull();
     expect(contexts).toEqual([expect.objectContaining({ type: 'widget', widget_id: 'call_w1' })]);
-    expect(options).toMatchObject({ model: 'm-box', reasoningEffort: 'high', fastMode: false });
+    expect(options).toMatchObject({ model: 'm-box', reasoningEffort: 'high', speed: 'standard' });
     // The thread's settings ride a send only when it creates the thread.
     expect(options).toHaveProperty('subagentsAllowed', undefined);
   });
@@ -198,7 +198,7 @@ describe('ChatView: a widget prompt call', () => {
       initialMessage: 'Explore the bear case',
       model: 'm-box',
       reasoningEffort: 'high',
-      fastMode: false,
+      speed: 'standard',
     });
     expect(state.additionalContext).toEqual([expect.objectContaining({ type: 'widget', data: { scenario: 'bear' } })]);
     expect(state.widgetSnapshots).toEqual([expect.objectContaining({ widget_id: 'call_w1' })]);
@@ -212,7 +212,7 @@ describe('ChatView: a widget prompt call', () => {
     act(() => a.startThread('Next'));
     const state = newChat()?.state as Record<string, unknown>;
     expect(state).toMatchObject({ initialMessage: 'Next', subagentsAllowed: false, reasoningEffortOverride: 'low' });
-    expect(state).not.toHaveProperty('fastModeOverride');
+    expect(state).not.toHaveProperty('speedOverride');
     expect(state).not.toHaveProperty('additionalContext');
   });
 });

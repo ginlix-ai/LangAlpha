@@ -3,6 +3,7 @@ import type { ConfiguredProvider } from './useConfiguredProviders';
 import type { PlatformModelsResponse } from '@/types/platform';
 import type { NativeCompactionKind } from './useAllModels';
 import { getModelAccess } from './usePlatformModels';
+import type { SpeedOffer } from '@/lib/modelTuning';
 
 /**
  * Model metadata entry as returned by the `/api/v1/models` endpoint.
@@ -54,10 +55,9 @@ export interface ModelMetadataEntry {
   task_cost_estimate?: number;
   /** List price in USD per million tokens. Absent = no price known. */
   pricing?: { input: number; output: number };
-  /** The model's fast speed, where its provider serves one under another id:
-   *  its list price, that price as a multiple of the standard one, and the
-   *  tier it needs on credits. Absent = one speed (or a ChatGPT plan's). */
-  fast?: { pricing?: { input: number; output: number }; cost?: number; tier?: number };
+  /** The model's Flex and Fast speeds. Absent = the model has none. */
+  flex?: SpeedOffer;
+  fast?: SpeedOffer;
 }
 
 /** The model and level every `task_cost` figure is a multiple of. */
@@ -432,8 +432,10 @@ export interface ProviderRow {
  * or the name a gateway's catalog gives the model, while the built-in's
  * display_name names the manifest's model, which this entry may not route to.
  * Provider compaction does not carry over either: it rides on the manifest's
- * own request settings, which a custom entry never inherits. Nor does a fast
- * speed: it is another id of the manifest's, and the entry calls its own.
+ * own request settings, which a custom entry never inherits. Nor does a
+ * speed: it rides on the manifest's own id or request, and the entry sends its
+ * own. On the ChatGPT sign-in Fast is the plan's, so an entry there has it,
+ * with no figure for what it spends.
  */
 export function withCustomModels(
   rawMetadata: Record<string, ModelMetadataEntry>,
@@ -449,6 +451,7 @@ export function withCustomModels(
       display_name: _shadowedLabel,
       native_compaction: _shadowedNative,
       fast: _shadowedFast,
+      flex: _shadowedFlex,
       pricing,
       task_cost: measured,
       task_cost_estimate: estimate,
@@ -467,6 +470,7 @@ export function withCustomModels(
       && (cm.model_id || cm.name) === (shadowed.model_id ?? cm.name);
     metadata[cm.name] = {
       ...declared,
+      ...(sdk === 'codex' ? { fast: {} } : {}),
       ...(sameModel && pricing ? { pricing } : {}),
       ...(sameModel && measured ? { task_cost: measured } : {}),
       ...(sameModel && estimate !== undefined ? { task_cost_estimate: estimate } : {}),

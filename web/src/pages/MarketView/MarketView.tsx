@@ -274,7 +274,7 @@ function MarketViewInner() {
   // The Subagents pick lives here too, so a fold keeps it. The send carries
   // it into the thread it opens.
   const subagents = useThreadSubagents({ threadId: null });
-  // The thread's own effort and fast mode, held here for the same reason.
+  // The thread's own effort and speed, held here for the same reason.
   const tuning = useThreadTuning({ threadId: null });
   // What the FAB's composer says about its next send, as every thread host's does.
   const notices = useComposerNotices({
@@ -611,7 +611,7 @@ function MarketViewInner() {
   }, [captureChart]);
 
   const handleSendMessage = useCallback(async ({ message, files, commands, modelOptions }: ComposerSend) => {
-    const { model, reasoningEffort, fastMode } = modelOptions;
+    const { model, reasoningEffort, speed } = modelOptions;
     const send = buildMarketSendContexts(selectedStock || '', visibleInterval, collectViews(), readLayout(), commands);
     const { contexts } = send;
     if (chartImage) {
@@ -651,7 +651,7 @@ function MarketViewInner() {
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
+          ...(speed ? { speed } : {}),
           ...tuning.toSend,
         },
       });
@@ -855,7 +855,7 @@ function MarketViewInner() {
               onToggleSubagents={subagents.setAllowed}
               tuning={tuning.tuning}
               onPickReasoningEffort={tuning.setReasoningEffort}
-              onPickFastMode={tuning.setFastMode}
+              onPickSpeed={tuning.setSpeed}
               workspaces={selectableWorkspaces}
               selectedWorkspaceId={selectedWorkspaceId}
               onWorkspaceChange={pickWorkspace}

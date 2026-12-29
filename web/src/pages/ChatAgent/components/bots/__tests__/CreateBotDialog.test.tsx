@@ -61,7 +61,7 @@ vi.mock('@/hooks/useProviderCatalog', () => ({ useProviderCatalog: () => ({ entr
 vi.mock('@/hooks/useModelProfile', () => ({
   useEffectiveTuning: (m: string | null) => ({
     efforts: (m && METADATA[m]?.reasoning_efforts) || [],
-    effective: { reasoning_effort: 'low', fast_mode: null },
+    effective: { reasoning_effort: 'low', speed: null },
   }),
 }));
 vi.mock('@/hooks/usePayerLabel', () => ({ usePayerLabel: () => () => '' }));

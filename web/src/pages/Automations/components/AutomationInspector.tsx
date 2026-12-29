@@ -4,6 +4,7 @@ import { AlertCircle, ArrowUpRight, EyeOff, Pause, Pencil, Play, Trash2, Zap } f
 import { HeaderButton, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { useLocale } from '@/hooks/useLocale';
 import { useModelName } from '@/hooks/useModelName';
+import { SPEED_LABELS } from '@/lib/modelTuning';
 import { useNow } from '@/hooks/useNow';
 import { scrollMotion } from '@/lib/reducedMotion';
 import { cn } from '@/lib/utils';
@@ -214,6 +215,12 @@ export default function AutomationInspector({
         <dl className="automation-details">
           <dt>{t('automation:detailModel')}</dt>
           <dd>{a.llm_model ? modelName(a.llm_model) : t('automation:defaultModel')}</dd>
+          {a.speed && (
+            <>
+              <dt>{t('automation:speed')}</dt>
+              <dd>{t(SPEED_LABELS[a.speed])}</dd>
+            </>
+          )}
           <dt>{t('automation:threadStrategy')}</dt>
           <dd>{t(a.thread_strategy === 'continue' ? 'automation:continueExisting' : 'automation:newThreadEachRun')}</dd>
           {workspaceName && (

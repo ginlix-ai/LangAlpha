@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../../components/ui/use-toast';
 import type { ComposerScope, ReadyAttachment } from '../../../components/ui/chat-input.types';
-import type { Workspace } from '@/types/api';
+import type { Speed, Workspace } from '@/types/api';
 import { attachmentSendParts, widgetSnapshotsToContexts } from '../../ChatAgent/utils/fileUpload';
 import { warmWorkspace } from '../../ChatAgent/utils/warmWorkspace';
 import { useWorkspaces } from '../../../hooks/useWorkspaces';
@@ -23,11 +23,11 @@ interface SlashCommand {
 interface SendOptions {
   model?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   widgetSnapshots?: WidgetContextSnapshot[];
   subagentsAllowed?: boolean;
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
 }
 
 const EMPTY_WORKSPACES: Workspace[] = [];
@@ -94,7 +94,7 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
     // they apply only inside an active chat session, not on the dashboard
     // handoff.
     _slashCommands: SlashCommand[] = [],
-    { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride }: SendOptions = {},
+    { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride }: SendOptions = {},
   ): Promise<void> => {
     const hasContent = message.trim() || (attachments && attachments.length > 0) || (widgetSnapshots && widgetSnapshots.length > 0);
     if (!hasContent || isLoading) {
@@ -147,11 +147,11 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
-          // The composer's own effort and fast-mode picks, which the thread
+          ...(speed ? { speed } : {}),
+          // The composer's own effort and speed picks, which the thread
           // this send starts keeps as its own.
           ...(reasoningEffortOverride !== undefined ? { reasoningEffortOverride } : {}),
-          ...(fastModeOverride !== undefined ? { fastModeOverride } : {}),
+          ...(speedOverride !== undefined ? { speedOverride } : {}),
           ...(stateWidgetSnapshots ? { widgetSnapshots: stateWidgetSnapshots } : {}),
         },
       });

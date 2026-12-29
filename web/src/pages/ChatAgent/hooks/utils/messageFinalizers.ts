@@ -50,7 +50,8 @@ function buildModelFallbackSegment(
   // pays for the model it moved to.
   if (typeof event.to_paid_by === 'string') fallback.paidBy = event.to_paid_by;
   if (typeof event.to_provider === 'string') fallback.provider = event.to_provider;
-  if (event.to_speed === 'standard') fallback.speed = event.to_speed;
+  // An event without `from_speed` predates Flex, so it left Fast.
+  if (event.to_speed === 'standard') fallback.leftSpeed = event.from_speed === 'flex' ? 'flex' : 'fast';
   const segment: NotificationSegment = { type: 'notification', notice: { kind: 'fallback', ...fallback }, order };
   if (detail) {
     segment.detail = detail;

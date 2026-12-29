@@ -54,7 +54,7 @@ describe("the bots' conversations", () => {
 
     await waitFor(() => expect(result.current?.handle).toBe('scout-1'));
     expect(cachedThreadRow(client, (r) => r.handle === 'scout-1')?.thread_id).toBe('t-bot');
-    act(() => patchThreadTuning(client, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', fast_mode: null }));
+    act(() => patchThreadTuning(client, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', speed: null }));
     await waitFor(() => expect(result.current).toMatchObject({ llm_model: 'deepseek-flash', reasoning_effort: 'low' }));
   });
 });

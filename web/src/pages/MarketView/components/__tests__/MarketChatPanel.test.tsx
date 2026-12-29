@@ -180,7 +180,7 @@ type OnSend = (send: ComposerSend) => void;
 
 /** What the composer hands over for a plain send, plus any slash commands. */
 function composed(message: string, commands: unknown[] = []): ComposerSend {
-  return { text: message, files: [], mentions: [], commands: commands as ComposerSend['commands'], message, modelOptions: { model: null, reasoningEffort: null, fastMode: null } };
+  return { text: message, files: [], mentions: [], commands: commands as ComposerSend['commands'], message, modelOptions: { model: null, reasoningEffort: null, speed: null } };
 }
 
 type PanelProps = React.ComponentProps<typeof MarketChatPanel>;

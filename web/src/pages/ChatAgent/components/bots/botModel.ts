@@ -79,7 +79,7 @@ export function useBotModelMenu(value: BotModelChoice, onChange: (next: BotModel
     // The picker names null for the level Settings gives, so the bot keeps
     // following it.
     onReasoningEffortChange: (effort) => onChange({ model: value.model, effort }),
-    fastMode: null,
+    speed: null,
   };
   return {
     list,

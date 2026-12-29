@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { onModelPickerRequest } from '@/lib/modelPickerRequest';
-import { Zap } from 'lucide-react';
+import { Hourglass, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { NoticePopover, type ComposerNotice } from './chat-input.notices';
 import { getModelDisplayName, noticeLabel } from './chat-input.helpers';
 import { ModelPicker, type ModelListProps } from './chat-input.modelPicker';
 import type { ModelTuning } from './chat-input.modelTuning';
-import { EFFORT_LABELS, effortLabelFor, offersFast, tuningMenuLevels } from '@/lib/modelTuning';
+import { EFFORT_LABELS, SPEED_LABELS, effortLabelFor, offeredSpeeds, tuningMenuLevels } from '@/lib/modelTuning';
+import type { Speed } from '@/types/api';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { MarkedModelName } from '@/components/model/ModelMark';
 import { llmProviderArt } from '@/lib/providerArt';
@@ -24,20 +25,23 @@ const TRIGGER_CLASS = 'inline-flex min-w-0 items-center gap-1 rounded-lg py-1.5 
  *  the model has one. */
 const NAME_FLOOR = 'max-w-8';
 
+const SPEED_MARKS = { flex: Hourglass, fast: Zap } as const;
+
 /** What the pill says of the model's tuning: its level, quieter than the
- *  name, and a bolt while the model runs fast. */
-function TuningReadout({ level, fast }: { level: ReactNode; fast: boolean }) {
+ *  name, and a mark while the model runs a speed other than Standard. */
+function TuningReadout({ level, speed }: { level: ReactNode; speed: Speed }) {
   const { t } = useTranslation();
+  const Mark = speed === 'standard' ? null : SPEED_MARKS[speed];
   return (
     <>
       {level && <span className="flex-none font-normal text-(--color-text-tertiary)">{level}</span>}
-      {fast && <Zap aria-hidden className="h-3 w-3 flex-none" style={{ color: 'var(--color-graphite)' }} />}
-      {fast && <span className="sr-only">{t('chatView:chat.modelSelector.speedFast')}</span>}
+      {Mark && <Mark aria-hidden className="h-3 w-3 flex-none" style={{ color: 'var(--color-graphite)' }} />}
+      {Mark && <span className="sr-only">{t(SPEED_LABELS[speed])}</span>}
     </>
   );
 }
 
-function ModelTriggerBody({ selectedModel, metadata, floor = false, nameHidden = false, level = null, fast = false }: {
+function ModelTriggerBody({ selectedModel, metadata, floor = false, nameHidden = false, level = null, speed = 'standard' }: {
   selectedModel: string | null;
   metadata?: ModelMetadata;
   floor?: boolean;
@@ -46,7 +50,7 @@ function ModelTriggerBody({ selectedModel, metadata, floor = false, nameHidden =
    *  empty pill would not say which model is picked. */
   nameHidden?: boolean;
   level?: ReactNode;
-  fast?: boolean;
+  speed?: Speed;
 }) {
   const { t } = useTranslation();
   const provider = selectedModel ? metadata?.[selectedModel]?.provider : undefined;
@@ -59,15 +63,15 @@ function ModelTriggerBody({ selectedModel, metadata, floor = false, nameHidden =
         nameClassName={logoOnly ? 'sr-only' : cn('min-w-0 truncate', floor || nameHidden ? NAME_FLOOR : 'max-w-[120px]')}
         short
       />
-      <TuningReadout level={level} fast={fast} />
+      <TuningReadout level={level} speed={speed} />
     </>
   );
 }
 
 /**
  * Measure-row twin of the model pill: same geometry, no interactivity. The
- * whole twin holds the model's longest level and the bolt a model with a fast
- * speed can show, so a pick in the open picker never moves the fold under it;
+ * whole twin holds the model's longest level and the mark a model with more
+ * than one speed can show (they are one size), so a pick in the open picker never moves the fold under it;
  * it holds the level shown now too, which may be one the ladder no longer
  * lists. The `floor` twin is the least the toolbar keeps before the name goes:
  * no level, and the name cut to its floor.
@@ -98,7 +102,7 @@ export function ModelTriggerMeasure({ selectedModel, metadata, floor = false, re
             {labels.map((label) => <span key={label} className="col-start-1 row-start-1">{label}</span>)}
           </span>
         )}
-        fast={!floor && offersFast(meta)}
+        speed={!floor && offeredSpeeds(meta).length > 0 ? 'fast' : 'standard'}
       />
     </button>
   );
@@ -238,7 +242,7 @@ export function ChatInputModelMenu({
           level={!levelHidden && tuning && tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0
             ? effortLabelFor(t, tuning.reasoningEffort)
             : null}
-          fast={!levelHidden && offersFast(meta) && tuning?.fastMode === true}
+          speed={levelHidden ? 'standard' : tuning?.speed ?? 'standard'}
         />
       </Pill>
       <NoticePopover notice={notice} anchorRef={triggerRef} blocked={open} side={dropdownDirection === 'down' ? 'bottom' : 'top'} />

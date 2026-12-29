@@ -97,7 +97,7 @@ export function HandoffModelPicker({
         onManage={() => navigate('/settings?tab=model')}
         onPick={onModelChange}
         tuning={{
-          fastMode: null,
+          speed: null,
           reasoningEffort: level ?? (effort || null),
           defaultEffort: inheritedEffort,
           inheritLabel: t(continuing ? 'chatView:chat.analystCard.threadEffort' : 'chatView:chat.modelSelector.defaultBadge'),

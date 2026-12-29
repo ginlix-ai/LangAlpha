@@ -26,6 +26,11 @@ describe('buildModelFallbackSegment', () => {
     expect(segment.notice).toEqual({ kind: 'fallback', from: 'alpha', to: 'beta' });
   });
 
+  it.each([['flex', 'flex'], ['fast', 'fast'], [undefined, 'fast']])('names the speed that had no room (%s)', (from_speed, left) => {
+    const segment = buildModelFallbackSegment({ from_model: 'alpha', to_model: 'alpha', to_speed: 'standard', from_speed }, t, 3);
+    expect(segment.notice).toEqual({ kind: 'fallback', from: 'alpha', to: 'alpha', leftSpeed: left });
+  });
+
   it('carries the failure as the error detail', () => {
     const segment = buildModelFallbackSegment(
       { from_model: 'alpha', to_model: 'beta', status_code: 503, attempts_on_from: 2, error: ' upstream down ' }, t, 3,

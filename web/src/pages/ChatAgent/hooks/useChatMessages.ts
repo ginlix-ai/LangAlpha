@@ -383,7 +383,7 @@ export function useChatMessages(
   ) => void;
 
   // Track last-used model options so HITL resume can forward them
-  const lastModelOptionsRef = useRef<ModelOptions>({ model: null, reasoningEffort: null, fastMode: null });
+  const lastModelOptionsRef = useRef<ModelOptions>({ model: null, reasoningEffort: null, speed: null });
 
   // Refs for streaming state
   const currentMessageRef = useRef<string | null>(null);
@@ -2511,7 +2511,7 @@ export function useChatMessages(
     heldRetriesRef.current.set(bubbleId, { bubbleId, request: retryRequest(null, additionalContext), cut: null });
   };
 
-  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, packContext, onTaken }: SendOptions = {}, resend: Resend = {}) => {
+  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, packContext, onTaken }: SendOptions = {}, resend: Resend = {}) => {
     // A new chat's placeholder is no thread a send can be found in.
     const tookIn = (tid: string | null | undefined) => {
       if (tid && tid !== '__default__') onTaken?.(tid);
@@ -2568,7 +2568,7 @@ export function useChatMessages(
         additionalContext,
         attachmentMeta,
         // The draft rides along, for a stop to give back as the composer held it.
-        modelOptions: { model, reasoningEffort, fastMode, widgetSnapshots, artifactComments, keepFullContext, packContext, draft },
+        modelOptions: { model, reasoningEffort, speed, widgetSnapshots, artifactComments, keepFullContext, packContext, draft },
         messageId: queuedMessage.id as string,
         requestKey,
       };
@@ -2583,7 +2583,7 @@ export function useChatMessages(
 
     // The resend of a refused steer is the queue's own; anything else waits behind it.
     if (resend.requestKey === undefined && notRunningSendsRef.current.length > 0) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, { shown: resend.shown });
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, artifactComments, keepFullContext, packContext, draft }, { shown: resend.shown });
       tookIn(threadId);
       return;
     }
@@ -2593,7 +2593,7 @@ export function useChatMessages(
     // steer does, behind any sent before it; a stop gives it back to the
     // composer.
     if (isLoading && needsOwnTurn(additionalContext)) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, resend);
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, artifactComments, keepFullContext, packContext, draft }, resend);
       tookIn(threadId);
       return;
     }
@@ -2601,13 +2601,13 @@ export function useChatMessages(
     // If agent is already streaming, send as steering message
     if (isLoading) {
       // The steer takes its request before its first wait.
-      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, resend);
+      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, artifactComments, keepFullContext, packContext, draft }, resend);
       tookIn(threadId);
       return steered;
     }
 
     // Store model options so HITL resume can forward them
-    lastModelOptionsRef.current = { model: model || null, reasoningEffort: reasoningEffort || null, fastMode: fastMode ?? null };
+    lastModelOptionsRef.current = { model: model || null, reasoningEffort: reasoningEffort || null, speed: speed ?? null };
 
     // Create and add user message. A hidden opener has none, and its reply is
     // the first bubble of its turn: the replay knows that reply by the flag
@@ -2727,7 +2727,7 @@ export function useChatMessages(
       llmModel: model || undefined,
       subagentsAllowed,
       reasoningEffortOverride,
-      fastModeOverride,
+      speedOverride,
       sharedWithWorkspace,
       queryClient,
       threadIdRef,
@@ -2791,7 +2791,7 @@ export function useChatMessages(
         timezone: userTimezone,
         llmModel: model || null,
         reasoningEffort: reasoningEffort || null,
-        fastMode: fastMode ?? null,
+        speed: speed ?? null,
         keepFullContext,
         platform,
         device: sendingDevice(),
@@ -2834,7 +2834,7 @@ export function useChatMessages(
       // Checked before the disconnect: the server drops the connection right
       // after a retry notice, and the run it names is already over, so there
       // is nothing to reconnect to. A scheduled resend owns finalization.
-      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, sentRequest, requestKey, null, admission.unstarted())) {
+      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, speed }, sentRequest, requestKey, null, admission.unstarted())) {
         wasDisconnected = true;
         ended = 'handedOff';
         return;
@@ -2882,7 +2882,7 @@ export function useChatMessages(
           // accepted (its response was lost) — adopt that run instead of
           // erroring; the reconnect owns finalization from here.
           if (
-            retryFailedDuplicate(err, assistantMessageId, sentRequest, { model, reasoningEffort, fastMode }, requestKey)
+            retryFailedDuplicate(err, assistantMessageId, sentRequest, { model, reasoningEffort, speed }, requestKey)
             || adoptDuplicateRun(err, assistantMessageId, requestKey)
           ) {
             wasDisconnected = true;
@@ -3119,14 +3119,14 @@ export function useChatMessages(
     // An answer runs what the composer shows now: the model, effort and speed
     // are the thread's own picks, which may have changed since the send that
     // asked. With no composer mounted, the last send's.
-    const { model, reasoningEffort, fastMode } = readComposerOptions?.() ?? lastModelOptionsRef.current;
+    const { model, reasoningEffort, speed } = readComposerOptions?.() ?? lastModelOptionsRef.current;
     try {
       const result = await sendHitlResponse(hitlResponse, workspaceId, threadId, {
         requireSideChat: !!sideChat,
         onEvent: processEvent,
         llmModel: model,
         reasoningEffort,
-        fastMode,
+        speed,
         // Latch the fresh run_id from Content-Location with the first frame,
         // ahead of its handling. Without this, an early disconnect (between the pre-POST
         // clear above and the metadata frame) would let
@@ -3162,7 +3162,7 @@ export function useChatMessages(
       // reconnect finds no run and reloads the thread, whose pause still waits.
       // The server ends that body cleanly, so the notice stands in for the drop.
       const notice = refs.retryNotice?.recovery === 'retry' ? refs.retryNotice : undefined;
-      if (notice && settleRetry(notice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, null, requestKey)) {
+      if (notice && settleRetry(notice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, speed }, null, requestKey)) {
         wasDisconnected = true;
         return;
       }
@@ -3614,7 +3614,7 @@ export function useChatMessages(
             processEvent,
             modelOptions.model || null,
             modelOptions.reasoningEffort || null,
-            modelOptions.fastMode ?? null,
+            modelOptions.speed ?? null,
             latchRunId,
             abortController.signal,
             requestKey,
@@ -3637,7 +3637,7 @@ export function useChatMessages(
             expectedLatestRunId: latestRunIdRef.current,
             llmModel: modelOptions.model || null,
             reasoningEffort: modelOptions.reasoningEffort || null,
-            fastMode: modelOptions.fastMode ?? null,
+            speed: modelOptions.speed ?? null,
             platform,
             device: sendingDevice(),
             onRunIdResolved: latchRunId,

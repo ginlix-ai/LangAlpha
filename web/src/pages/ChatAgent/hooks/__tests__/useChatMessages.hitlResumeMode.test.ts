@@ -98,7 +98,7 @@ describe('useChatMessages: HITL resume freshness', () => {
 
   it("runs the composer's picks as they are now, not the asking send's", async () => {
     sendRaises(questionInterrupt);
-    let shown: ModelOptions = { model: 'model-a', reasoningEffort: 'high', fastMode: true };
+    let shown: ModelOptions = { model: 'model-a', reasoningEffort: 'high', speed: 'fast' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -108,12 +108,12 @@ describe('useChatMessages: HITL resume freshness', () => {
     await waitFor(() => expect(result.current.pendingInterrupt).not.toBeNull());
 
     // The thread's level and speed changed while the question was open.
-    shown = { model: 'model-a', reasoningEffort: 'low', fastMode: false };
+    shown = { model: 'model-a', reasoningEffort: 'low', speed: 'standard' };
     await act(async () => {
       result.current.handleAnswerQuestion('NVDA and AMD', 'int-ask', 'int-ask');
     });
 
     await waitFor(() => expect(mockSendHitl).toHaveBeenCalledTimes(1));
-    expect(mockSendHitl.mock.calls[0][3]).toMatchObject({ llmModel: 'model-a', reasoningEffort: 'low', fastMode: false });
+    expect(mockSendHitl.mock.calls[0][3]).toMatchObject({ llmModel: 'model-a', reasoningEffort: 'low', speed: 'standard' });
   });
 });

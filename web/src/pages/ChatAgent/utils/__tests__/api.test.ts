@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
+import type { Speed } from '@/types/api';
 import { reloadHeld } from '@/lib/reloadHolds';
 
 vi.mock('@/api/client', () => {
@@ -164,11 +165,11 @@ describe('ChatAgent API utilities', () => {
       expect(mockPost.mock.calls[1][1]).toEqual({ first_query: 'hi', workspace_id: 'ws-1' });
     });
 
-    it("stores the thread's own effort and fast mode only when picked", async () => {
+    it("stores the thread's own effort and speed only when picked", async () => {
       mockPost.mockResolvedValue({ data: { thread_id: 't-1' } });
 
-      await createThreadWithTitle({ workspaceId: 'ws-1', firstQuery: 'hi', reasoningEffort: 'high', fastMode: false });
-      expect(mockPost.mock.calls[0][1]).toMatchObject({ reasoning_effort: 'high', fast_mode: false });
+      await createThreadWithTitle({ workspaceId: 'ws-1', firstQuery: 'hi', reasoningEffort: 'high', speed: 'standard' });
+      expect(mockPost.mock.calls[0][1]).toMatchObject({ reasoning_effort: 'high', speed: 'standard' });
     });
   });
 
@@ -292,7 +293,7 @@ describe('ChatAgent API utilities', () => {
       await sendHitlResponse(
         { int1: { decisions: [{ type: 'approve' }] } },
         'ws-1', 't-1',
-        { onEvent: () => {}, llmModel: 'gpt-4o', reasoningEffort: 'high', fastMode: true },
+        { onEvent: () => {}, llmModel: 'gpt-4o', reasoningEffort: 'high', speed: 'fast' },
       );
 
       const fetchMock = global.fetch as Mock;
@@ -300,7 +301,7 @@ describe('ChatAgent API utilities', () => {
       const body = JSON.parse(opts.body);
       expect(body.llm_model).toBe('gpt-4o');
       expect(body.reasoning_effort).toBe('high');
-      expect(body.fast_mode).toBe(true);
+      expect(body.speed).toBe('fast');
     });
 
     it('names the run from Content-Location with the first frame, not the headers or a keepalive', async () => {
@@ -1158,10 +1159,8 @@ describe('ChatAgent API utilities', () => {
 });
 
 // The composer sends the tuning it is displaying, not the raw stored override,
-// because a tuning write is optimistic and not awaited. `false` and a cleared
-// level are answers, so the builder has to emit them: `resolve_turn_tuning`
-// reads `fast_mode if fast_mode is not None else tuning.fast_mode`, and an
-// omitted key sends the turn back to the row the pending write is replacing.
+// because a tuning write is optimistic and not awaited. `standard` and
+// a cleared level are answers, so the builder has to emit them: an omitted key sends the turn back to the row the pending write is replacing.
 describe('sendChatMessageStream — per-turn tuning is explicit', () => {
   let originalFetch: typeof global.fetch;
 
@@ -1183,26 +1182,26 @@ describe('sendChatMessageStream — per-turn tuning is explicit', () => {
     global.fetch = originalFetch;
   });
 
-  const send = async (effort: string | null, fast: boolean | null) => {
+  const send = async (effort: string | null, speed: Speed | null) => {
     await sendChatMessageStream(
       'hi', 'ws-1', 't-1',
-      { onEvent: () => {}, llmModel: 'gpt-5.5', reasoningEffort: effort, fastMode: fast },
+      { onEvent: () => {}, llmModel: 'gpt-5.5', reasoningEffort: effort, speed },
     );
     const [, opts] = (global.fetch as Mock).mock.calls[0];
     return JSON.parse(opts.body) as Record<string, unknown>;
   };
 
-  it('sends an explicit fast_mode false rather than dropping it', async () => {
-    expect(await send('low', false)).toMatchObject({ fast_mode: false, reasoning_effort: 'low' });
+  it('sends an explicit Standard rather than dropping it', async () => {
+    expect(await send('low', 'standard')).toMatchObject({ speed: 'standard', reasoning_effort: 'low' });
   });
 
-  it('still sends fast_mode true', async () => {
-    expect(await send(null, true)).toMatchObject({ fast_mode: true });
+  it('sends any other speed', async () => {
+    expect(await send(null, 'flex')).toMatchObject({ speed: 'flex' });
   });
 
   it('omits both only when the turn names neither', async () => {
     const body = await send(null, null);
-    expect(body.fast_mode).toBeUndefined();
+    expect(body.speed).toBeUndefined();
     expect(body.reasoning_effort).toBeUndefined();
   });
 });

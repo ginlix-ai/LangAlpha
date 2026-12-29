@@ -1,5 +1,5 @@
 /**
- * A thread may hold its own reasoning effort and fast mode over what Settings
+ * A thread may hold its own reasoning effort and speed over what Settings
  * gives its model, and a row with neither follows Settings. A pick on a live
  * thread moves the cached row and PATCHes exactly what was picked, null
  * included, which returns the thread to Settings. A thread not created yet
@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
-import type { Thread } from '@/types/api';
+import type { Speed, Thread } from '@/types/api';
 import { useThreadTuning } from '../useThreadTuning';
 
 const mocks = vi.hoisted(() => ({
@@ -31,7 +31,7 @@ vi.mock('@/components/ui/use-toast', () => ({
 
 const THREAD = 'thread-1';
 
-function row(tuning: { reasoning_effort?: string | null; fast_mode?: boolean | null } = {}, id = THREAD): Thread {
+function row(tuning: { reasoning_effort?: string | null; speed?: Speed | null } = {}, id = THREAD): Thread {
   return { thread_id: id, ...tuning } as unknown as Thread;
 }
 
@@ -55,24 +55,24 @@ describe('useThreadTuning', () => {
 
   describe('the value it reads', () => {
     it("is the row's own, and null where the row follows Settings", () => {
-      const { result } = setup({}, row({ reasoning_effort: 'low', fast_mode: null }));
-      expect(result.current.tuning).toEqual({ reasoningEffort: 'low', fastMode: null });
+      const { result } = setup({}, row({ reasoning_effort: 'low', speed: null }));
+      expect(result.current.tuning).toEqual({ reasoningEffort: 'low', speed: null });
     });
 
     it('follows Settings for a row from a server that predates the fields', () => {
-      expect(setup({}, row()).result.current.tuning).toEqual({ reasoningEffort: null, fastMode: null });
+      expect(setup({}, row()).result.current.tuning).toEqual({ reasoningEffort: null, speed: null });
     });
 
     it('claims nothing on a live thread until its row is read', () => {
       mocks.getThread.mockReturnValue(new Promise(() => {}));
       const queryClient = createTestQueryClient();
       const { result } = renderHookWithProviders(() => useThreadTuning({ threadId: THREAD }), { queryClient });
-      expect(result.current.tuning).toEqual({ reasoningEffort: undefined, fastMode: undefined });
+      expect(result.current.tuning).toEqual({ reasoningEffort: undefined, speed: undefined });
     });
 
     it('follows Settings on a thread not created yet', () => {
       const { result } = setup({ threadId: '__default__' }, null);
-      expect(result.current.tuning).toEqual({ reasoningEffort: null, fastMode: null });
+      expect(result.current.tuning).toEqual({ reasoningEffort: null, speed: null });
       expect(result.current.toSend).toEqual({});
     });
   });
@@ -80,17 +80,17 @@ describe('useThreadTuning', () => {
   describe('a pick on a live thread', () => {
     it('is saved on the row as picked, null included, and a send carries nothing', async () => {
       mocks.updateThread.mockResolvedValueOnce(row({ reasoning_effort: 'high' }));
-      const { result, queryClient } = setup({}, row({ fast_mode: true }));
+      const { result, queryClient } = setup({}, row({ speed: 'fast' }));
 
       await act(async () => { expect(await result.current.setReasoningEffort('high')).toBe(true); });
       expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, { reasoning_effort: 'high' });
       expect(result.current.tuning.reasoningEffort).toBe('high');
 
-      mocks.updateThread.mockResolvedValueOnce(row({ fast_mode: null }));
-      await act(async () => { await result.current.setFastMode(null); });
-      expect(mocks.updateThread).toHaveBeenLastCalledWith(THREAD, { fast_mode: null });
-      expect(queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD))?.fast_mode).toBeNull();
-      expect(result.current.tuning.fastMode).toBeNull();
+      mocks.updateThread.mockResolvedValueOnce(row({ speed: null }));
+      await act(async () => { await result.current.setSpeed(null); });
+      expect(mocks.updateThread).toHaveBeenLastCalledWith(THREAD, { speed: null });
+      expect(queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD))?.speed).toBeNull();
+      expect(result.current.tuning.speed).toBeNull();
       expect(result.current.toSend).toEqual({});
     });
 
@@ -113,23 +113,23 @@ describe('useThreadTuning', () => {
     it('holds a pick for the create, and only a pick', async () => {
       const { result } = setup({ threadId: '__default__' }, null);
       await act(async () => { await result.current.setReasoningEffort('high'); });
-      await act(async () => { await result.current.setFastMode(false); });
-      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', fastMode: false });
-      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'high', fastModeOverride: false });
+      await act(async () => { await result.current.setSpeed('standard'); });
+      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', speed: 'standard' });
+      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'high', speedOverride: 'standard' });
 
       await act(async () => { await result.current.setReasoningEffort(null); });
-      expect(result.current.toSend).toEqual({ fastModeOverride: false });
+      expect(result.current.toSend).toEqual({ speedOverride: 'standard' });
       expect(mocks.updateThread).not.toHaveBeenCalled();
     });
 
     it("takes a navigation's picks, and a new navigation replaces them", () => {
       const { result, rerender } = setup({
         threadId: '__default__',
-        landing: { key: 'a', reasoningEffort: 'low', fastMode: true },
+        landing: { key: 'a', reasoningEffort: 'low', speed: 'fast' },
       }, null);
-      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'low', fastModeOverride: true });
+      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'low', speedOverride: 'fast' });
 
-      rerender({ threadId: '__default__', landing: { key: 'b', reasoningEffort: null, fastMode: null } });
+      rerender({ threadId: '__default__', landing: { key: 'b', reasoningEffort: null, speed: null } });
       expect(result.current.toSend).toEqual({});
     });
   });
@@ -151,13 +151,13 @@ describe('useThreadTuning', () => {
       // The create failed and the legacy send minted the thread, which keeps
       // no level of a send's.
       const { result, rerender } = setup({ threadId: '__default__' }, null);
-      await act(async () => { await result.current.setFastMode(true); });
+      await act(async () => { await result.current.setSpeed('fast'); });
 
-      mocks.getThread.mockResolvedValueOnce(row()).mockResolvedValue(row({ fast_mode: true }));
-      mocks.updateThread.mockResolvedValue(row({ fast_mode: true }));
+      mocks.getThread.mockResolvedValueOnce(row()).mockResolvedValue(row({ speed: 'fast' }));
+      mocks.updateThread.mockResolvedValue(row({ speed: 'fast' }));
       rerender({ threadId: THREAD });
-      await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, { fast_mode: true }));
-      await waitFor(() => expect(result.current.tuning.fastMode).toBe(true));
+      await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, { speed: 'fast' }));
+      await waitFor(() => expect(result.current.tuning.speed).toBe('fast'));
 
       rerender({ threadId: THREAD });
       await act(async () => {});

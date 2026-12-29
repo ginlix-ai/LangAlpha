@@ -533,7 +533,7 @@ export function WelcomeFlow({
       i18n.resolvedLanguage ?? i18n.language,
       t('welcome:onboarding.kickoff.threadTitle'),
     );
-    const { model, reasoningEffort, fastMode, reasoningEffortOverride, fastModeOverride, subagentsAllowed } = written.options;
+    const { model, reasoningEffort, speed, reasoningEffortOverride, speedOverride, subagentsAllowed } = written.options;
     clearWelcomeDraft(userId);
     // Replacing the flow's entry, so Back from the chat goes to the page
     // before it rather than into a finished flow. Inside the hand-off, which
@@ -549,10 +549,10 @@ export function WelcomeFlow({
           ...(subagentsAllowed !== undefined ? { subagentsAllowed } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
+          ...(speed ? { speed } : {}),
           // The composer's own picks, which the thread it opens keeps.
           ...(reasoningEffortOverride ? { reasoningEffortOverride } : {}),
-          ...(typeof fastModeOverride === 'boolean' ? { fastModeOverride } : {}),
+          ...(speedOverride ? { speedOverride } : {}),
           handoff: true,
         },
       }),
@@ -591,7 +591,7 @@ export function WelcomeFlow({
           input.focus();
           return;
         }
-        const options = input?.getModelOptions() ?? { model: null, reasoningEffort: null, fastMode: false };
+        const options = input?.getModelOptions() ?? { model: null, reasoningEffort: null, speed: null };
         void handOff({ task: '', attachments: [], options });
       } else if (await save()) finish(SETTINGS_RETURN);
       return;

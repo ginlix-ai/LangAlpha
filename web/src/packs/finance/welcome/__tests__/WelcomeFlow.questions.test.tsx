@@ -140,7 +140,7 @@ describe('WelcomeFlow: the questions and their save', () => {
         },
       ],
       attachmentMeta: null,
-      fastMode: false,
+      speed: 'standard',
       hiddenOpener: true,
       threadTitle: 'Getting started',
       handoff: true,
