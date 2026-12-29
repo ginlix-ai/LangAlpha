@@ -279,7 +279,21 @@
     "statusDelayed15m": "Delayed 15 min",
     "statusLastClose": "Last close",
     "statusChartLive": "Chart live",
-    "statusMixed": "Mixed",
+    "quoteState": {
+      "live": "Quote live",
+      "delayed": "Quote delayed",
+      "stale": "Quote stale",
+      "eod": "Quote at last close",
+      "incomplete": "Quote incomplete"
+    },
+    "chartState": {
+      "live": "Chart live",
+      "delayed": "Chart delayed",
+      "stale": "Chart stale",
+      "eod": "Chart at last close",
+      "incomplete": "Chart incomplete",
+      "failed": "Chart refresh failed"
+    },
     "statusStale": "Stale",
     "statusIncomplete": "Incomplete",
     "statusDelayedMin": "Delayed {{minutes}} min",

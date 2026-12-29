@@ -12,9 +12,10 @@ row's label at write time and report it as fresh for the life of the entry.
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, time, timedelta, timezone
 from enum import StrEnum
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from market_protocol import Tier
 from market_protocol.enums import MarketPhase
@@ -44,7 +45,7 @@ class Freshness(BaseModel):
 
     expected_latest: Optional[int] = Field(None, description="Newest bar/print that should exist now (Unix ms)")
     actual_latest: Optional[int] = Field(None, description="Newest bar/print actually served (Unix ms)")
-    lag_s: Optional[int] = Field(None, description="Seconds behind the expectation; on a closed venue, the shortfall against the session's final bar, except while a delayed feed is still inside its delay after the close")
+    lag_s: Optional[int] = Field(None, description="Seconds behind the expectation. An intraday series counts only finished bars it does not hold, in trading time: the bar still forming, a lunch break and a night are not lag. On a closed venue, the shortfall against the session's final bar, except while a delayed feed is still inside its delay after the close")
     label: FreshnessLabel = Field(FreshnessLabel.UNKNOWN, description="live / delayed / stale / incomplete / unknown")
     measured: bool = Field(False, description="False when the label came from the declared tier: nothing carried a timestamp, or the measurement could not show the declared delay")
     source: Optional[str] = Field(None, description="Provider that filled the measured series or quote")
@@ -102,7 +103,7 @@ _TIER_LABELS = {
     Tier.EOD: FreshnessLabel.STALE,
 }
 
-# Bound on the daily trading-day walk; anything further behind is stale either way.
+# Bound on the walks over trading days and sessions; anything further behind is stale either way.
 _MAX_DAYS_BEHIND = 12
 
 
@@ -174,14 +175,93 @@ def _unmeasured(
     )
 
 
+def _bar_ms(bar: Any) -> Optional[int]:
+    """The time *bar* (a dict or a model) opened at, or None without one."""
+    t = bar.get("time") if isinstance(bar, dict) else getattr(bar, "time", None)
+    return int(t) if isinstance(t, (int, float)) and t > 0 else None
+
+
 def _last_bar_ms(bars: Iterable[Any]) -> Optional[int]:
-    """Newest bar timestamp in *bars* (dicts or models), or None when empty."""
-    latest: Optional[int] = None
-    for bar in bars or ():
-        t = bar.get("time") if isinstance(bar, dict) else getattr(bar, "time", None)
-        if isinstance(t, (int, float)) and t > 0 and (latest is None or t > latest):
-            latest = int(t)
-    return latest
+    """Newest bar timestamp in *bars*, or None when empty."""
+    return max((t for t in map(_bar_ms, bars or ()) if t is not None), default=None)
+
+
+# How long after a bar's period ends a feed may take to publish it before the
+# series counts as missing it: the minute of transport QUOTE_LIVE_S allows a print.
+_BAR_PUBLISH_S = 60
+
+
+def _off_the_clock(clock: InstrumentClock, at_ms: int, period_ms: int) -> int:
+    """How far *at_ms* is past a whole multiple of the period on the venue's wall clock."""
+    offset = datetime.fromtimestamp(at_ms / 1000, tz=clock.tz).utcoffset() or timedelta()
+    return (at_ms + int(offset.total_seconds() * 1000)) % period_ms
+
+
+# Days of held bars to look back through for one that shows the grid.
+_GRID_DAYS = 3
+
+
+def _cut_on_the_clock(clock: InstrumentClock, bars: Iterable[Any], actual: int, period_ms: int) -> bool:
+    """Whether *bars* open on the clock's hour, not counted from the session's open.
+
+    A 09:30 session cut on the hour has a 10:00 bar, so its first one lasts
+    half an hour; cut from its open, the first bar runs to 10:30. A day whose
+    only bar is the opening one cannot say, so the newest day that can is read.
+    """
+    opens = sorted((t for t in map(_bar_ms, bars) if t is not None and t <= actual), reverse=True)
+    for _ in range(_GRID_DAYS):
+        if not opens:
+            break
+        newest = opens[0]
+        midnight = datetime.fromtimestamp(newest / 1000, tz=clock.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = int(midnight.timestamp() * 1000)
+        for opened, closed in clock.bar_windows_ms(start, newest + 1):
+            after_first = [t for t in opens if opened < t < closed]
+            if after_first and _off_the_clock(clock, opened, period_ms):
+                return any(not _off_the_clock(clock, t, period_ms) for t in after_first)
+        opens = [t for t in opens if t < start]
+    return False
+
+
+def _missing_bars(
+    clock: InstrumentClock, actual: int, period_s: int, moment: datetime, on_the_clock: bool,
+) -> tuple[int, int]:
+    """(open of the newest finished bar, seconds of finished bars after *actual*).
+
+    Counted forward from the end of the bar that opened at *actual*, so within
+    a session it holds whichever grid a provider cuts its bars on. The bar
+    still forming is not missing, and only the clock's trading windows count: a
+    bar ends early at a lunch break or a close, and the next one opens with the
+    next window, short where the bars are cut *on_the_clock* and the window
+    opens off it. With nothing missing the newest bar is *actual*. A series
+    more than ``_MAX_DAYS_BEHIND`` old is counted over those days alone.
+    """
+    period = period_s * 1000
+
+    def lasts(opened: int) -> int:
+        return period - _off_the_clock(clock, opened, period) if on_the_clock else period
+
+    end_ms = int(moment.timestamp() * 1000)
+    beyond = end_ms - _MAX_DAYS_BEHIND * 86_400_000 - actual
+    actual += max(0, beyond // period * period)
+    newest, missing = actual, 0
+    held_until: int | None = None
+    for opened, closed in clock.bar_windows_ms(actual, end_ms):
+        start = opened
+        if held_until is None:
+            held_until = actual + lasts(actual)
+            start = max(opened, held_until)
+        first = lasts(start)
+        if start >= closed:
+            continue
+        # The last window runs to *moment*; the others ended, and closed their last bar early.
+        finished = closed - start
+        if closed == end_ms:
+            finished = 0 if finished < first else finished - (finished - first) % period
+        if finished:
+            newest = start if finished <= first else start + first + (finished - first - 1) // period * period
+            missing += finished
+    return newest, missing // 1000
 
 
 def measure_bars(
@@ -196,18 +276,21 @@ def measure_bars(
 ) -> Freshness:
     """Freshness of an intraday series against its venue clock.
 
-    Open venue: lag is the expectation minus the last bar — within one interval
-    is ``live``, within 15 minutes ``delayed``, beyond that ``stale``. Closed
-    venue: the question is completeness, not lag, so the last bar is compared to
-    the session's final anchor with one interval of tolerance; so is a US
-    series overnight, though its venue reads open. That tolerance is
-    what absorbs the Shanghai closing auction, which providers label 14:59 or
-    15:00 by their own convention; ``lag_s`` then carries the shortfall past it,
-    unless a delayed feed is still inside its delay, when it stays the lag to
-    the close.
-    A feed declared delayed has its delay counted on the session clock
-    (``_delayed_lag``), so a lunch break or a night never reads it stale, nor
-    the quarter hour after the close incomplete.
+    Open venue: a series is late by the finished bars it does not hold, in
+    trading time (``_missing_bars``): none is ``live``, about 15 minutes' worth
+    ``delayed``, more ``stale``. A one-hour chart is current with its 11:00 bar
+    until 14:00 where 12:00 to 13:00 is a lunch break, since the 13:00 bar is
+    still forming. Closed venue: the question is completeness, not lag, so the
+    last bar is compared to the session's final anchor with one interval of
+    tolerance; so is a US series overnight, though its venue reads open. That
+    tolerance is what absorbs the Shanghai closing auction, which providers
+    label 14:59 or 15:00 by their own convention; ``lag_s`` then carries the
+    shortfall past it, unless a delayed feed is still inside its delay.
+    A feed declared delayed that holds every bar its delay allows reads
+    ``delayed``, never stale or incomplete. Where its bars are as wide as the
+    delay the count cannot show it (a one-hour bar published 15 minutes late
+    is an hour of missing bars), nor can it before the first bar of a session is
+    due, so ``measured`` is false and the declared delay stands.
     A *source* whose bars stop at the regular session is read on the
     regular-only clock: a complete series ending at the close is not stale
     through the after-hours and pre-market it never covers.
@@ -226,45 +309,43 @@ def measure_bars(
     # A bar is stamped at its open, so none can start after now.
     if expected <= 0 or actual > int(moment.timestamp() * 1000) + _FUTURE_SKEW_MS:
         return _unmeasured(actual, source, closed, interval)
-    lag = max(0, (expected - actual) // 1000)
-    delayed_lag = (
-        _delayed_lag(lambda at: clock.expected_latest_bar_ms(interval, at), moment, actual, period)
-        if tier == Tier.DELAYED_15M else None
-    )
-    catching_up = delayed_lag is not None and delayed_lag <= _delayed_ceiling(period)
 
+    on_the_clock = _cut_on_the_clock(clock, bars, actual, period * 1000)
+
+    def holds_all_due(behind_s: int) -> bool:
+        """Whether every bar a feed *behind_s* late has published by now is here."""
+        at = moment - timedelta(seconds=behind_s + _BAR_PUBLISH_S)
+        return _missing_bars(clock, actual, period, at, on_the_clock)[1] == 0
+
+    declared_delayed = tier == Tier.DELAYED_15M
     measured = True
     if _settled(clock, moment, closed):
-        shortfall = max(0, lag - period)
-        if shortfall and catching_up:
+        lag = max(0, (expected - actual) // 1000 - period)
+        if lag and declared_delayed and holds_all_due(DELAYED_LAG_CEILING_S):
             # Inside the delay after the close a delayed feed has not shown
-            # the final bars yet. Only the delayed lag can say so: the lag to
-            # the close stops growing once the session ends.
+            # the final bars yet.
             label = FreshnessLabel.DELAYED
         else:
-            label = FreshnessLabel.LIVE if shortfall == 0 else FreshnessLabel.INCOMPLETE
-            lag = shortfall
+            label = FreshnessLabel.LIVE if lag == 0 else FreshnessLabel.INCOMPLETE
             if _declared_delay_stands(tier, clock, moment, label):
                 label = FreshnessLabel.DELAYED
                 measured = False
-    elif lag <= period:
-        label = FreshnessLabel.LIVE
-        if tier == Tier.DELAYED_15M and period >= DELAYED_LAG_CEILING_S:
-            # A bar as wide as the declared delay cannot show that delay: the
-            # current 4-hour bar exists whether the feed is 15 minutes behind
-            # or not. The measurement is real but silent, so the declaration
-            # stands and ``measured`` says the label was not proven.
+    else:
+        expected, lag = _missing_bars(clock, actual, period, moment, on_the_clock)
+        # A feed 15 minutes behind could hold this bar too, so holding all that
+        # are due does not prove it current: the first minutes after an open.
+        delayed_would_hold = actual <= int(moment.timestamp() * 1000) - DELAYED_LAG_CEILING_S * 1000
+        silent = period >= DELAYED_LAG_CEILING_S or (delayed_would_hold and holds_all_due(0))
+        if declared_delayed and silent and holds_all_due(DELAYED_LAG_CEILING_S):
             label = FreshnessLabel.DELAYED
             measured = False
-    elif lag <= _delayed_ceiling(period) or catching_up:
-        # Either lag may be the honest one: the wall-clock lag while the moment
-        # sits in a lunch break (its anchor holds at the break), the delayed
-        # lag when a gap lies between the last bar and the moment.
-        label = FreshnessLabel.DELAYED
-        if catching_up:
-            lag = min(lag, delayed_lag)
-    else:
-        label = FreshnessLabel.STALE
+        elif holds_all_due(0):
+            label = FreshnessLabel.LIVE
+        # The ceiling allows for the bar still forming, which this lag leaves out.
+        elif lag + period <= _delayed_ceiling(period):
+            label = FreshnessLabel.DELAYED
+        else:
+            label = FreshnessLabel.STALE
 
     return Freshness(
         expected_latest=expected,
@@ -276,6 +357,36 @@ def measure_bars(
         interval=interval,
         closed=closed,
     )
+
+
+def may_be_quiet(freshness: Freshness, tier: Tier | None) -> bool:
+    """Whether the bars a realtime series lacks may never have existed.
+
+    A feed publishes no bar for a minute without a qualifying trade, so the
+    clock alone cannot tell a thin stock from a late feed. A delayed feed's
+    declared delay stands either way.
+    """
+    return tier == Tier.REALTIME and freshness.label in (
+        FreshnessLabel.DELAYED, FreshnessLabel.STALE, FreshnessLabel.INCOMPLETE,
+    )
+
+
+def allow_for_quiet(
+    freshness: Freshness, bars: Iterable[Any], quote: Mapping[str, Any] | None,
+) -> Freshness:
+    """*freshness* with the lateness withdrawn when *bars* seem to end at the newest minute traded.
+
+    ``last_minute_close`` is the close of the newest minute bar the *quote*'s
+    feed knows, and a bar of any width closes where its last minute did. Equal
+    closes make the gap ambiguous, not absent, since a later minute can trade
+    at the same price, so the series reads ``unknown`` and never ``live``. The
+    last trade's time cannot settle it: an odd lot moves it and makes no bar.
+    """
+    newest = max(bars or (), key=lambda bar: bar.get("time") or 0, default=None)
+    closes = (newest or {}).get("close"), (quote or {}).get("last_minute_close")
+    if not all(isinstance(c, (int, float)) and c > 0 for c in closes) or not math.isclose(*closes, rel_tol=1e-9):
+        return freshness
+    return _unmeasured(freshness.actual_latest, freshness.source, freshness.closed, freshness.interval)
 
 
 def _quote_expected_ms(clock: InstrumentClock, at: datetime) -> int:
@@ -357,8 +468,9 @@ def measure_quote(
     elif lag <= QUOTE_LIVE_S:
         label = FreshnessLabel.LIVE
     elif lag <= _delayed_ceiling(QUOTE_LIVE_S) or catching_up:
-        # As for bars: the wall-clock lag through a lunch break, the delayed
-        # lag across a gap behind the moment.
+        # Either lag may be the honest one: the wall-clock lag through a lunch
+        # break (its anchor holds at the break), the delayed lag across a gap
+        # behind the moment.
         label = FreshnessLabel.DELAYED
         if catching_up:
             lag = min(lag, delayed_lag)

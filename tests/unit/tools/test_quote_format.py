@@ -377,9 +377,26 @@ class TestFreshnessSplitsTheStamp:
                 at=_FIXED_ET,
             )
         assert stamp.split("\n") == [
-            "[Delayed 15m: NVDA $233.45 (+2.31%) @ 2026-07-01 14:22:05 ET]",
             "[Freshness unknown: AAPL $233.45 (+2.31%)]",
+            "[Last price 10m ago: NVDA $233.45 (+2.31%) @ 2026-07-01 14:22:05 ET]",
         ]
+
+    @pytest.mark.parametrize("tier, said, not_said", [
+        ("realtime", "last price 7m ago", "delayed"),
+        (None, "last price 7m ago", "delayed"),
+        ("delayed_15m", "delayed 15m", "last price"),
+    ])
+    def test_only_a_delayed_feed_is_called_fifteen_minutes_late(self, tier, said, not_said):
+        quiet = {**self._hk_delayed(), "tier": tier, "as_of": int(self._HK_1030.timestamp() * 1000) - 7 * 60_000}
+        line = format_quote_line(quiet, at=self._HK_1030)
+        assert f"({said}, 2026-07-02 10:23:00 HKT)" in line
+        assert not_said not in line
+
+    def test_a_quiet_price_is_as_old_as_its_trade_not_its_last_quote(self):
+        now = self._HK_1030.timestamp() * 1000
+        quiet = {**self._hk_delayed(), "tier": "realtime",
+                 "as_of": int(now) - 7 * 60_000, "last_trade_at": int(now) - 14 * 60_000}
+        assert "(last price 14m ago, 2026-07-02 10:16:00 HKT)" in format_quote_line(quiet, at=self._HK_1030)
 
 
 def test_block_clock_uses_the_clock_its_rows_share():

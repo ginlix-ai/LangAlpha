@@ -53,7 +53,7 @@ export function LegendLead({ symbol, quote: live, onSwitchSymbol, showName = fal
   const { headline, places } = q;
   const fullName = [q.displayName, q.displaySecondaryName].filter(Boolean).join(' ');
 
-  const { label, dot } = headerStatus(t, q, source);
+  const { label, rest, dot } = headerStatus(t, q, source);
   // A replayed chart is at no session; what stands there is the time it is at.
   const status = replay ? (
     <span className="legend-lead-status legend-lead-status--replay">
@@ -70,6 +70,7 @@ export function LegendLead({ symbol, quote: live, onSwitchSymbol, showName = fal
     >
       <span className="legend-lead-dot" />
       {label}
+      {rest && <span className="legend-lead-status-rest"> · {rest}</span>}
     </span>
   );
 

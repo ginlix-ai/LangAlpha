@@ -74,10 +74,6 @@ _NOT_SYMBOL = re.compile(r"[^A-Z0-9^]")
 #: other venue's codes are this long and start with a zero.
 _PADDED_HK = re.compile(r"0[0-9]{4}")
 
-# Fills the ranking stopped waiting for, held so they run to the end and
-# write their quotes through. Execution context only: nothing reads it.
-_draining: set[asyncio.Task] = set()
-
 
 class NoSearchSource(Exception):
     """No financial data provider is configured to search."""
@@ -223,18 +219,10 @@ class QuoteTradedValue:
         # fetch_quotes, not get_quotes: get_quotes swallows a fill that failed
         # for some instruments when others answered, and an order missing
         # them must not be cached as a complete one.
-        fill = asyncio.ensure_future(QuoteCacheService.get_instance().fetch_quotes(refs, user_id=user_id))
-        done, _ = await asyncio.wait({fill}, timeout=timeout)
-        if not done:
-            _draining.add(fill)
-            fill.add_done_callback(_drained)
-            logger.info("symbol_search.liquidity_timeout | symbols=%d", len(refs))
+        answer = await QuoteCacheService.get_instance().quotes_within(refs, user_id, timeout)
+        if answer is None:  # ranking is a nicety; the search still answers
             return Figures({}, False)
-        try:
-            quotes, failure = fill.result()
-        except Exception as exc:  # noqa: BLE001 (ranking is a nicety; the search still answers)
-            logger.warning("symbol_search.liquidity_failed | error=%s", type(exc).__name__)
-            return Figures({}, False)
+        quotes, failure = answer
         if failure is not None:
             logger.info("symbol_search.liquidity_partial | unreached=%d", len(failure.refs))
         now_ms = int(time.time() * 1000)
@@ -245,12 +233,6 @@ class QuoteTradedValue:
                 for symbol in instruments.get(ref.instrument_key, (ref, []))[1]:
                     values[symbol] = value
         return Figures(values, failure is None)
-
-
-def _drained(task: asyncio.Task) -> None:
-    _draining.discard(task)
-    if not task.cancelled() and task.exception() is not None:
-        logger.info("symbol_search.late_fill_failed | error=%s", type(task.exception()).__name__)
 
 
 class TableTradedValue:

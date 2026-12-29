@@ -13,9 +13,9 @@ from market_protocol import InstrumentRef, MarketPhase
 from .currency import DisplaySpec, fmt_count, fmt_price, fmt_quote, quote_spec
 from .display import _is_us_clock, _market_status_line, venue_phase
 from .quote_format import (
-    FRESHNESS_WORDS,
     close_settled,
     current_price,
+    freshness_words,
     holds_close,
     holds_last_print,
     price_clock,
@@ -213,7 +213,9 @@ def _day_change_line(change: Any, change_pct: Any, cur: DisplaySpec) -> List[str
     return [f"**Day Change (from prev close):** {sign}{change:.{cur.decimals}f} / {sign}{change_pct:.3f}%"]
 
 
-def _quote_heading(freshness: Dict[str, Any], held: bool = False) -> str:
+def _quote_heading(
+    freshness: Dict[str, Any], held: bool = False, tier: Any = None, printed: Optional[datetime] = None,
+) -> str:
     """The quote section's title, naming any freshness short of current.
 
     Only a row measured or declared current is called real-time. A delayed one
@@ -225,7 +227,7 @@ def _quote_heading(freshness: Dict[str, Any], held: bool = False) -> str:
     """
     if holds_close(freshness):
         return "### Quote (last close)"
-    words = FRESHNESS_WORDS.get(freshness.get("label"))
+    words = freshness_words(freshness, tier, printed=printed)
     if held and not words:
         return "### Quote (no overnight trade)"
     return f"### Quote ({words})" if words else "### Real-Time Quote"
@@ -278,7 +280,7 @@ def quote_lines(inp: "CompanyInputs") -> List[str]:
     # foreign listing; snapshot.market_status is US-centric).
     is_us = _is_us_clock(inp.ref)
     held = snap is not None and is_us and holds_last_print(snap, inp.ref)
-    out = [_quote_heading(freshness, held)]
+    out = [_quote_heading(freshness, held, stamp.get("tier"), print_time(snap) if snap is not None else None)]
     status_line = _market_status_line(
         inp.ref, is_us, label, current_time_et,
         price_clock(snap, inp.ref, freshness) if is_us and snap is not None

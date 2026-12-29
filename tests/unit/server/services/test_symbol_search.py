@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.server.services import symbol_search as ss
+from src.server.services.cache.quote_cache_service import QuoteCacheService
 
 
 def _row(symbol, name="", **extra):
@@ -106,6 +107,8 @@ class _Quotes:
     def get_instance(self):
         return self
 
+    quotes_within = QuoteCacheService.quotes_within
+
     async def fetch_quotes(self, refs, user_id=None):
         self.asked.append([ref.instrument_key for ref in refs])
         await asyncio.sleep(self.delay)
@@ -154,8 +157,6 @@ class TestQuoteTradedValue:
         fake = quotes({"NVDA": {"price": 100, "volume": 10}}, delay=0.2)
         assert await ss.QuoteTradedValue().figures(["NVDA"], "u1", 0.01) == ss.Figures({}, False)
         await asyncio.wait_for(fake.finished.wait(), 1)
-        await asyncio.sleep(0)
-        assert not ss._draining
 
 
 class _Cache:

@@ -14,6 +14,7 @@ from .currency import DisplaySpec, fmt_price
 from .prices import _calculate_price_statistics
 from .quote_format import (
     FRESHNESS_WORDS,
+    freshness_words,
     current_price,
     holds_close,
     inside_delay,
@@ -94,7 +95,7 @@ def _level_as_of(q: Dict[str, Any]) -> Optional[str]:
     elif label == FreshnessLabel.LIVE:
         state = "live"
     else:
-        state = FRESHNESS_WORDS.get(label, "freshness unknown")
+        state = freshness_words(freshness, q.get("tier")) or "freshness unknown"
     return f"{clock}, {state}"
 
 
