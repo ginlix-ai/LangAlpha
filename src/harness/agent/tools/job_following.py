@@ -7,8 +7,10 @@ run's shelf, which ends the watch when it ends the job, or to the thread's
 ledger, whose settle ends it in the application. The watch goes with the
 ledger's row as the row's write turns out, a cancel meanwhile included
 (``command_handoff._Held``), so a job the ledger owns is never unwatched by
-the call that wrote its row. Progress is shown, never waited for, so nothing
-here holds a call up or fails it.
+the call that wrote its row. What a job printed is found by its call whoever
+ends the watch, so a cancelled call has its output kept (``keep_output``)
+apart from it. Progress is shown, never waited for, so nothing here holds a
+call up or fails it.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from harness.agent.host import JobAddress, JobProgress, host
+from harness.agent.host import JobAddress, host
 from harness.agent.tools.command_handoff import run_id_of
 from harness.core.sandbox.jobs.runner import JobRef
 
@@ -28,7 +30,7 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
-#: The longest a call waits on the host to watch or unwatch its job.
+#: The longest a call waits on the host over its job.
 _TELL_TIMEOUT_S = 2.0
 
 
@@ -39,21 +41,25 @@ class ProgressWatch:
     def __init__(self, call: CommandCall) -> None:
         self._call = call
         self._address: JobAddress | None = None
+        #: The newest job, for ``keep_output``: whoever its watch went to.
+        self._newest: JobAddress | None = None
 
     async def launched(self, ref: JobRef) -> None:
         """Watch a job about to launch (``JobContext.on_launch``); a code
         run's rerun is a job of its own, and the one before it has ended."""
         await self.ended()
-        address = progress_address(self._call, ref)
-        if address is not None and host().progress is not None:
+        address = self._newest = progress_address(self._call, ref)
+        progress = host().progress
+        if address is not None and progress is not None:
             self._address = address
-            await _tell("watch", lambda progress: progress.watch(address), address)
+            await _tell("watch the progress", progress.watch, address)
 
     def hand_over(self) -> ProgressWatch:
         """The watch, for whoever keeps the job past the call: the call's
         own end leaves it alone from now on."""
         kept = ProgressWatch(self._call)
         kept._address, self._address = self._address, None
+        kept._newest = self._newest
         return kept
 
     def take_back(self, kept: ProgressWatch) -> None:
@@ -64,23 +70,25 @@ class ProgressWatch:
     async def ended(self) -> None:
         """The job ended: its progress closes."""
         address, self._address = self._address, None
-        if address is not None:
-            await _tell("unwatch", lambda progress: progress.unwatch(address), address)
+        progress = host().progress
+        if address is not None and progress is not None:
+            await _tell("unwatch the progress", progress.unwatch, address)
+
+    async def keep_output(self) -> None:
+        """No result carries what the job printed: its log stays findable."""
+        outputs = host().outputs
+        if self._newest is not None and outputs is not None:
+            await _tell("keep the output", outputs.keep, self._newest)
 
 
 async def _tell(
-    what: str, act: Callable[[JobProgress], Awaitable[None]], address: JobAddress
+    what: str, act: Callable[[JobAddress], Awaitable[None]], address: JobAddress
 ) -> None:
-    progress = host().progress
-    if progress is None:
-        return
     try:
         async with asyncio.timeout(_TELL_TIMEOUT_S):
-            await asyncio.shield(act(progress))
-    except Exception as e:  # noqa: BLE001 - progress never fails a call
-        logger.debug(
-            f"Could not {what} a job's progress", command_id=address.command_id, error=str(e)
-        )
+            await asyncio.shield(act(address))
+    except Exception as e:  # noqa: BLE001 - neither ever fails a call
+        logger.debug(f"Could not {what} of a job", command_id=address.command_id, error=str(e))
 
 
 def progress_address(call: CommandCall, ref: JobRef) -> JobAddress | None:

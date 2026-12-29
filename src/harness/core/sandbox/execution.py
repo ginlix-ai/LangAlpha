@@ -335,12 +335,18 @@ def _job_dirs(
     return code_dir, ref.log_path.rpartition("/")[0]
 
 
-async def _stop_quietly(sandbox: "Sandbox", ref: _jobs.JobRef) -> list[dict]:
+async def _stop_quietly(
+    sandbox: "Sandbox", ref: _jobs.JobRef, *, keep_log: bool = False
+) -> list[dict]:
     """Stop a job and drop its files, never raising: what is unwinding matters
-    more. Returns the MCP calls its trace held, none when the stop failed."""
+    more. Returns the MCP calls its trace held, none when the stop failed.
+    ``keep_log`` only ends it: the trace then goes with the jobs' prune."""
     if sandbox.runtime is None:
         return []
     try:
+        if keep_log:
+            await asyncio.shield(_jobs.stop_job(_JobExec(sandbox), ref))
+            return []
         return await asyncio.shield(_jobs.discard_job(_JobExec(sandbox), ref))
     except asyncio.CancelledError:
         raise
@@ -422,11 +428,12 @@ async def _launch(
     run: Callable[[], Awaitable[_jobs.JobOutcome]],
 ) -> _jobs.JobOutcome:
     """A launch, through ``_drive_job``. A cancel stops the job too: its
-    caller has no handle to stop it by yet."""
+    caller has no handle to stop it by yet. Its log stays, since the call
+    returns nothing of what it printed."""
     try:
         return await _drive_job(sandbox, handle, run)
     except asyncio.CancelledError:
-        await _stop_quietly(sandbox, handle.ref)
+        await _stop_quietly(sandbox, handle.ref, keep_log=True)
         raise
 
 

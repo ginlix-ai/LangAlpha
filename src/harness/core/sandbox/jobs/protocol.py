@@ -305,7 +305,9 @@ _OUTBOX_SH = (
 # and a small trace with it, its ``raised`` record (``RAISED_FILE``) when it
 # wrote one, and its outbox (``jo``) when it wrote to it, and is reaped unless
 # its output was cut, in which case the log is what the agent reads and the
-# state stays with it. Reaping moves the log and trace into the job's
+# state stays with it, or a stop reached it, whose log is read later where it
+# is (a launch given up by its call can still be waiting when the stop
+# lands). Reaping moves the log and trace into the job's
 # directory: out of the agent's way at once, and still there for a retried
 # call to report again, as the outbox, which never leaves it, is.
 _REPORT_SH = _OUTBOX_SH + (
@@ -327,7 +329,7 @@ _REPORT_SH = _OUTBOX_SH + (
     f'[ $y = 0 ] || [ $y -gt {_TRACE_INLINE_MAX} ] || cat "$t"; '
     f'[ ! -s "$1/raised" ] || {{ printf "\\n%s R\\n" "$N"; tail -c {_RAISED_READ_MAX} "$1/raised"; }}; '
     f'[ ! -s "$1/{OUTBOX_FILE}" ] || jo "$1"; '
-    f"[ $s = reaped ] || [ $z -gt {OUTPUT_INLINE_MAX} ] || "
+    f'[ $s = reaped ] || [ -e "$1/stop" ] || [ $z -gt {OUTPUT_INLINE_MAX} ] || '
     f'{{ echo "${{e:-{_VANISHED_MARK}}}" > "$1/reaped"; mv -f "$o" "$1/log"; '
     f'[ $y -gt {_TRACE_INLINE_MAX} ] || [ ! -e "$t" ] || mv -f "$t" "$1/trace"; }}; }}\n'
 )
@@ -673,6 +675,11 @@ def end_read_script(ref: JobRef, nonce: str, *, trace: bool) -> str:
     return f"{_PREAMBLE}N={nonce}\n{_OUTBOX_SH}{trace_sh}jo {_q(ref.state_dir)}\n"
 
 
+# Marks ``$d`` stopped. A mark it has keeps its time, which the prune counts
+# from: each reconcile names a stopped job again until the prune takes it.
+_MARK_SH = '[ -e "$d/stop" ] || : > "$d/stop"; '
+
+
 def end_jobs_script(
     jobs_dir: str, command_ids: Sequence[str] | None, nonce: str, *, mark: bool
 ) -> str:
@@ -689,13 +696,13 @@ def end_jobs_script(
         dirs = '"$JD"/*/'
     else:
         dirs = " ".join(_q(f"{jobs_dir}/{cid}") for cid in command_ids) or ":"
-    mark_sh = ': > "$d/stop"; ' if mark else ""
+    mark_sh = _MARK_SH if mark else ""
     return (
         f"{_PREAMBLE}N={nonce}\n{PROC_SH}JD={_q(jobs_dir)}; P=; n=0\n"
         f"for d in {dirs}; do d=${{d%/}}; [ -d \"$d\" ] || continue; {mark_sh}"
         '[ ! -f "$d/exit" ] || continue; '
         'p=; t=; { read -r p t < "$d/pid"; } 2>/dev/null; '
-        'case $p in ""|*[!0-9]*) : > "$d/stop"; continue;; esac; '
+        f'case $p in ""|*[!0-9]*) {_MARK_SH}continue;; esac; '
         'psig TERM "$p" "$t" || continue; P="$P $p"; n=$((n+1)); done\n'
         f"pgrace {_STOP_GRACE_TENTHS} $P\n"
         'printf "\\n%s E %s\\n" "$N" "$n"\n'
