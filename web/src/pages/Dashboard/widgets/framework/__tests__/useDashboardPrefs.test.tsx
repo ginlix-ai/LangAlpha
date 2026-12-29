@@ -337,6 +337,34 @@ describe('useDashboardPrefs', () => {
     expect(result.current.prefs.widgets.map((w) => w.id)).toEqual(['saved-1']);
   });
 
+  it('sends a rejected adjustment once, however often the grid makes it again, until a write lands', () => {
+    prefsState.current = {
+      other_preference: {
+        dashboard: { version: DASHBOARD_PREFS_VERSION, widgets: [{ id: 'saved-1', type: 'news.feed', config: {} }], layouts: {} },
+      },
+    };
+    mockMutate.mockImplementation((_payload, opts: { onError: (err: unknown) => void }) => opts.onError(new Error('503')));
+    const { result } = renderHookWithProviders(() => useDashboardPrefs(), { queryClient: makePrimedClient() });
+    const adjust = () => {
+      act(() => result.current.update({ lastBreakpoint: 'md' }, { adjust: true }));
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    };
+    adjust();
+    adjust();
+    adjust();
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledTimes(1);
+
+    // The reader's own edit still goes, and its landing lets adjustments save again.
+    mockMutate.mockImplementation((_payload, opts: { onSuccess: () => void }) => opts.onSuccess());
+    act(() => result.current.update({ lastBreakpoint: 'lg' }, { immediate: true }));
+    expect(mockMutate).toHaveBeenCalledTimes(2);
+    adjust();
+    expect(mockMutate).toHaveBeenCalledTimes(3);
+  });
+
   it('saves an adjustment to a saved layout', () => {
     prefsState.current = {
       other_preference: {
