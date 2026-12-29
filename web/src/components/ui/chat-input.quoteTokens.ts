@@ -201,6 +201,8 @@ export function readGivenBack(
     if (tokenAround(typed, at, taken)) return link;
     const known = threads.find((f) => f.ref === thread.ref);
     const mention = known ?? threadMention(thread, [...takenWords(), ...typedWords]);
+    // A label its token would not spell out again, a long one or a second one for the thread, stays a link.
+    if (formatThreadLink(mention) !== link) return link;
     // Hard against other text, or another link, its token would not be read back, so it stays a link.
     const [before, after] = [typed.slice(Math.max(0, at - 1), at), typed.slice(at + link.length, at + link.length + 2)];
     if (before === ')' || !new RegExp(wordTokenPattern(mention.token)).test(before + mention.token + after)) return link;

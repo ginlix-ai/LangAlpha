@@ -50,6 +50,13 @@ describe('thread mentions', () => {
     expect(spellOutMentions(text, [], mentions.filter((m) => m.kind === 'thread'))).toBe(sent);
   });
 
+  it.each([
+    'Compare [Original](/chat/t/plan-1234) and [Renamed](/chat/t/plan-1234)', `See [${'long '.repeat(30)}label](/chat/t/plan-1234)`,
+  ])('keeps the words of a link that are not its thread\'s title: %j', (sent) => {
+    const { text, mentions } = readGivenBack(sent, [], []);
+    expect(spellOutMentions(text, [], mentions.filter((m) => m.kind === 'thread'))).toBe(sent);
+  });
+
   it('stays a mention in brackets', () => {
     expect(heldInDraft([plan], 'as before (@launch-plan-4821)')).toEqual([plan]);
     expect(spellOutMentions('(@launch-plan-4821)', [], [plan])).toBe(`(${LINK})`);
