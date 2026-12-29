@@ -24,6 +24,7 @@ import { feedProblem } from './feed-url.mjs'
 import { helperExtraFiles, helperProblem } from './helper-bundle.mjs'
 import { HELPER_BINARY, launchAgentPlist } from './launch-agent.mjs'
 import { notarize, notarizeAuth as findNotarizeAuth, staple } from './notarize.mjs'
+import { writeUpdateFloor } from './update-floor.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.join(here, '..')
@@ -502,6 +503,21 @@ if (feed && !passthrough.includes('--dir')) {
     process.exit(1)
   }
   console.log(`[build] update manifests: ${manifests.join(', ')}`)
+  // The Mac feed's alone: a build for Windows or Linux in the same folder
+  // compares the floor with its own system's version, and refuses every update.
+  const macManifest = `${channel}-mac.yml`
+  if (manifests.includes(macManifest)) {
+    const versions = findApps(dist).map((app) => spawnSync('plutil',
+      ['-extract', 'LSMinimumSystemVersion', 'raw', path.join(app, 'Contents', 'Info.plist')],
+      { encoding: 'utf8' }).stdout.trim())
+    try {
+      const floor = writeUpdateFloor(path.join(dist, macManifest), versions)
+      console.log(`[build] an update needs macOS ${versions[0]} (Darwin ${floor}) or later`)
+    } catch (err) {
+      console.error(`[build] ${err.message}`)
+      process.exit(1)
+    }
+  }
 }
 
 function findStaleFeeds(dir, depth = 0) {

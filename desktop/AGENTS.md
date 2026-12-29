@@ -998,6 +998,12 @@ at all.** Without it there is no manifest, and a build with no manifest installs
 perfectly and then never updates, which is why the build script fails hard when a
 feed was set but no manifest came out.
 
+**A Mac manifest also names the oldest macOS its app runs on** (`minimumSystemVersion`,
+`scripts/update-floor.mjs`), which electron-builder leaves out. An installed app refuses an
+update that needs a later macOS than it has; with nothing named, it would install one that
+cannot open. The value is read off the packaged app, so an Electron that raises the floor
+stops the build until its Darwin version is listed.
+
 **The feed is https** (`scripts/feed-url.mjs`, checked by both `build.mjs` and
 `write-build-config.mjs`), or `file://` or `http://` on loopback to rehearse an
 update. On Windows and Linux it is all an update is held to: electron-updater
