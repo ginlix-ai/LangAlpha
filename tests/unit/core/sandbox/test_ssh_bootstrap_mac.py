@@ -103,3 +103,38 @@ def test_a_failed_chromium_download_leaves_no_stamp(tmp_path):
     install()
     assert stamp.read_text().strip() == recipe_hash(groups)
     assert f"browsers={bootstrap.layer_hashes(groups)['browsers']}" in layers.read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+@pytest.mark.parametrize(("system", "builds"), [("Darwin", False), ("Linux", True)])
+def test_a_mac_takes_only_packages_with_a_wheel(tmp_path, system, builds):
+    """The newest cryptography has none for an Intel Mac, and building it there
+    needs headers and compilers most Macs lack."""
+    home = tmp_path / "home"
+    p = bootstrap.RuntimePaths.of(str(home / bootstrap.STATE_DIR), str(home / bootstrap.RUNTIMES / "r1"))
+    (home / bootstrap.COMPUTERS / "c1").mkdir(parents=True)
+    (home / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD).write_text("r1\n")
+    shim, bin_dir, venv_bin = tmp_path / "shim", Path(p.bin), Path(p.venv_bin)
+    for d in (shim, bin_dir, venv_bin):
+        d.mkdir(parents=True)
+    scripts = {
+        shim / "uname": f'#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo {system} ;; esac\n',
+        shim / "tmutil": "#!/bin/sh\nexit 0\n",
+        bin_dir / "uv": f'#!/bin/sh\n[ "$1" = --version ] && echo "uv {bootstrap.UV_VERSION}"\n'
+        f'[ "$1 $2" = "pip install" ] && echo "$@" >> {tmp_path}/installs\nexit 0\n',
+        bin_dir / "uvx": f'#!/bin/sh\necho "uvx {bootstrap.UV_VERSION}"\n',
+        bin_dir / "rg": f"#!/bin/sh\necho ripgrep {bootstrap.RIPGREP_VERSION}\n",
+        venv_bin / "python": "#!/bin/sh\nexit 0\n",
+    }
+    for path, text in scripts.items():
+        path.write_text(text)
+        path.chmod(0o755)
+    subprocess.run(
+        ["bash", "-c", bootstrap.bootstrap_script(lock_wait_s=5, computer="c1")],
+        env={"PATH": f"{shim}:/usr/bin:/bin", "HOME": str(home)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    [install] = (tmp_path / "installs").read_text().splitlines()
+    assert ("--no-build" not in install.split()) is builds
