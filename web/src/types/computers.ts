@@ -633,6 +633,8 @@ export interface SshPairing {
   cli_command?: string | null;
   /** One line for PowerShell on a Windows PC. */
   windows_command?: string | null;
+  /** Opens, on a Windows PC that command connected, the program there that puts its connection right. */
+  windows_fix_link?: string | null;
   linux_helper_pairing_code?: string | null;
   script_url: string;
   expires_at: string;

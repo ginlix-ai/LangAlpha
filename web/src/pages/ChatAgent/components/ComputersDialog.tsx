@@ -630,6 +630,7 @@ function ComputersPanel({
               onSubmit={submitReconnect}
               busy={reconnect.isPending}
               error={reconnect.error}
+              onCommand={opened.view === 'details' && opened.reconnect === 'command'}
               onAddInstead={(pick) => {
                 reconnect.reset();
                 setTarget(null);

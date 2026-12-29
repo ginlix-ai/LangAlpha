@@ -349,6 +349,16 @@
       "submitting": "正在重新安装..."
     },
     "reconnect": {
+      "fix": {
+        "open": "在这台电脑上修复",
+        "useCommand": "使用命令",
+        "here": "如果你正在使用这台电脑，{{brand}} 可以检查并重新启动连接。你的文件会保留在原处。",
+        "elsewhere": "正在使用手机或其他电脑？请在这台 Windows 电脑上打开“开始”菜单，选择“Fix {{brand}}”。",
+        "there": "请在这台 Windows 电脑上打开“开始”菜单，选择“Fix {{brand}}”。它会检查并重新启动连接。你的文件会保留在原处。",
+        "opened": "正在等待电脑连接。浏览器可能会先询问是否打开修复程序。",
+        "notOpened": "没有打开？请打开“开始”菜单，选择“Fix {{brand}}”，或使用命令。",
+        "connected": "{{name}} 已重新连接。"
+      },
       "runThere": "以 {{username}} 身份在那台计算机上运行",
       "runOnPc": "在那台电脑上用 PowerShell 运行",
       "reinstalls": "如果辅助程序损坏或丢失，这条命令会重新安装它。",
