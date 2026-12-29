@@ -22,7 +22,7 @@
    right. No card around it, so the form reads as the page it opened on. */
 /* Its rows parted by a card's divider (rule-t, rule-b on the stack): dashed
    in Terminal, a hairline in Soft. */
-.automation-form-rows > * + * {
+.automation-form-rows > :where(:not(:first-child)) {
   border-top: 1px var(--cs-rule-style, solid) var(--color-shell-divider, var(--color-border-muted));
 }
 

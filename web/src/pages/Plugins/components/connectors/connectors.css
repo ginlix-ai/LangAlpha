@@ -11,7 +11,7 @@
   margin: 0 -10px;
 }
 .connector-minis > .surface-section { margin-top: 0; padding: 0 10px; min-width: 0; }
-.connector-groups > * + * { margin-top: 30px; }
+.connector-groups > :where(:not(:first-child)) { margin-top: 30px; }
 .connector-groups > .surface-section + .surface-section { margin-top: 30px; }
 
 .connector-line-code {

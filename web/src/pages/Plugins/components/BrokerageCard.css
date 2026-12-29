@@ -86,7 +86,7 @@
   font-size: 0.75rem;
   color: var(--color-text-tertiary);
 }
-.broker-card-meta > * + *::before { content: '·'; margin-right: 6px; color: var(--color-text-quaternary); }
+.broker-card-meta > :where(:not(:first-child))::before { content: '·'; margin-right: 6px; color: var(--color-text-quaternary); }
 .broker-card-meta a { position: relative; z-index: 1; color: inherit; }
 .broker-card-meta a:hover { color: var(--color-text-primary); text-decoration: underline; text-underline-offset: 2px; }
 /* What a working connection may do, then the menu. The menu is always drawn:

@@ -65,9 +65,10 @@
    still counts as the last. v3 put it on top of every shown child after the
    first, over the child's own margins. The containers whose children bring
    margins of their own, or that read the gap off the next sibling (FoldPanel),
-   use this to keep v3's placement. */
+   use this to keep v3's placement. Counted with nth-child rather than v3's
+   `~`: see __tests__/siblingRules.test.ts. */
 @utility sibling-space-y-* {
-  & > :not([hidden]) ~ :not([hidden]) {
+  & > :nth-child(n + 2 of :not([hidden])) {
     margin-top: calc(var(--spacing) * --value(number));
     margin-bottom: 0;
   }
