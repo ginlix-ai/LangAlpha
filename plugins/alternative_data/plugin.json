@@ -24,6 +24,7 @@
           "description": "Web scraping with anti-bot bypass and markdown extraction",
           "instruction": "Use scrape_page for one URL, scrape_pages for batches. Start with mode='fast'; use 'browser' for JS-rendered pages, 'stealth' for bot-protected sites (add solve_cloudflare=true if still blocked). extraction: markdown|html|text.",
           "tool_exposure_mode": "summary",
+          "listed_together": true,
           "icon": "https://raw.githubusercontent.com/D4Vinci/Scrapling/e7ca95cc051757b0d8036d047a1c56980600d421/docs/assets/logo.png"
         },
         "monid": {

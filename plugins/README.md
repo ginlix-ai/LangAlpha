@@ -93,6 +93,12 @@ instead of bending `mcp.json`:
   from code, a subagent nor a direct tool, and a skill whose `needs_servers`
   names it is withheld. A word only a pack that does not run defines is
   ignored; one nothing defines leaves the server out, logged as an error.
+  `"listed_together": true`, read here only, lets the backend read a stdio
+  server's tools at startup from one process that imports every server that
+  says so, instead of launching each. Say it only of a script that keeps its
+  server in a module-level `mcp`, runs it under `if __name__ == "__main__":`,
+  and lists the same tools there as alone; one that crashes or hangs there is
+  launched on its own instead.
   `"save_results": true`, never read from an uploaded plugin, keeps a copy of
   every successful reply the server gives the agent's code (an error reply
   is not kept), for a server whose calls cost money: a script that dies after

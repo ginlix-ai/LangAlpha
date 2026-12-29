@@ -85,6 +85,7 @@ class ServerMeta(BaseModel):
     audience: MCPAudience | None = None
     identity_headers: dict[str, str] = Field(default_factory=dict)
     save_results: bool = False
+    listed_together: bool = False
     # Bundles only: the tool word whose switch takes the server off a turn
     # with the word's tools (``server_tool_words``).
     tool_word: str | None = None
@@ -363,6 +364,7 @@ def _server(
         "audience": meta.audience,
         "identity_headers": dict(meta.identity_headers),
         "save_results": meta.save_results,
+        "listed_together": meta.listed_together,
     }
     if transport == "stdio":
         return MCPServerConfig(

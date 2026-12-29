@@ -902,6 +902,10 @@ class MCPServerConfig(BaseModel):
     # paid call can read the reply back rather than pay again. Only for a
     # trusted server: the client ignores it on a user or organization one.
     save_results: bool = False
+    # Whether boot may read this server's tools from a process it shares with
+    # others that say so (``harness.core.mcp_shared_listing``). Only for a
+    # bundle's own script, which lists there what it lists alone.
+    listed_together: bool = False
 
     @property
     def relay_bound(self) -> bool:

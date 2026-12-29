@@ -400,6 +400,7 @@ _BUNDLE_ONLY = frozenset(
         "auth",
         "host_arguments",
         "identity_headers",
+        "listed_together",
         "readiness",
         "relay",
         "save_results",

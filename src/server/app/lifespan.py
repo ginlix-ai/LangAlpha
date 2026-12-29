@@ -585,7 +585,7 @@ async def _lifespan(
         try:
             core_config = runtime.agent_config.to_core_config()
             mcp_registry = MCPRegistry(core_config)
-            await mcp_registry.connect_all(retry_builtin_remote=True)
+            await mcp_registry.connect_all(retry_builtin_remote=True, share_bundled=True)
             await mcp_registry.freeze()
             set_global_registry(mcp_registry)
             logger.info(
