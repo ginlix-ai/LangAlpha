@@ -233,6 +233,15 @@ describe('ChatInput: the @ menu', () => {
     expect(box).not.toHaveAttribute('aria-activedescendant');
   });
 
+  it('points at the menu that opened, not the one still closing', async () => {
+    const { box, type } = open();
+    await screen.findByText('New here');
+    const before = box.getAttribute('aria-controls');
+    type('/');
+    expect(box.getAttribute('aria-controls')).toBeTruthy();
+    expect(box.getAttribute('aria-controls')).not.toBe(before);
+  });
+
   it('finds a thread by a handle it had before a rename', async () => {
     const none = { threads: [], turns: [], files: [], next_cursor: { threads: null, turns: null, files: null }, failed: [] };
     vi.mocked(searchConversations).mockImplementation(async ({ q }) => (q === 'old-name-7310' ? {
