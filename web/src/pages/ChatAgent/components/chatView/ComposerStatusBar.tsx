@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronUp } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { consoleUrl } from '@/config/supportLinks';
@@ -13,7 +12,7 @@ import type { WarmingDisplay } from '../../utils/warmWorkspace';
 import type { UsageTotals } from '../../utils/api';
 import { isBotUsage } from '../../utils/threadUsage';
 import type { TokenUsage } from '../../session/tokenUsage';
-import { connectionLineShows, statusIsConnection } from '../../utils/computerStatus';
+import { connectionLineShows, ownConnection, statusIsConnection } from '../../utils/computerStatus';
 import { openComputersPanel } from '../../hooks/computerPanelStore';
 import { useThisMac } from '../../hooks/useRemoteControl';
 import { useMachinePower } from '../../hooks/useComputerActions';
@@ -30,7 +29,7 @@ import { ThreadUsagePanel } from './ThreadUsagePanel';
 import { useDeploymentSpend } from './useDeploymentSpend';
 
 const TRIGGER = cn(
-  'press tap-target inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 outline-hidden transition-colors',
+  'press tap-target inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 outline-hidden transition-colors',
   'hover:bg-foreground/5 hover:text-(--color-text-secondary) data-[state=open]:bg-foreground/5 data-[state=open]:text-(--color-text-secondary)',
   'focus-visible:ring-2 focus-visible:ring-ring',
 );
@@ -99,6 +98,7 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
   const [open, setOpen] = useState(false);
   const thisMac = useThisMac({ enabled: computer?.kind === 'ssh' });
   const trouble = computer && thisMac.of(computer)?.trouble;
+  const network = !starting && computer ? ownConnection(computer)?.helper?.network : null;
   const noteSpeaks = !!computer && !shown?.failure && connectionLineShows(computer);
 
   return (
@@ -137,14 +137,22 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
         className={cn('w-72', PANEL)}
       >
         {computer && Icon && (
-          <div className="mb-1.5 flex items-center gap-2">
+          <div className="flex items-center gap-2">
             <Icon aria-hidden="true" className="size-4 flex-none text-(--color-text-tertiary)" />
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">{computer.name}</span>
+            <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium">{computer.name}</span>
+            {!starting && (
+              <ComputerStatusIndicator
+                computer={computer}
+                glyphSize={10}
+                connectionSpokenElsewhere={noteSpeaks && !network}
+                className="flex-none text-(--color-text-secondary)"
+              />
+            )}
           </div>
         )}
         {starting ? (
           <>
-            <div className="flex items-center gap-1.5 text-(--color-text-secondary)">
+            <div className="mt-1.5 flex items-center gap-1.5 text-(--color-text-secondary)">
               <span aria-hidden="true" className="inline-flex"><Loader size={10} className="text-(--color-accent-primary)" /></span>
               <span>{t(archived ? 'chatView:chat.workspaceStateArchivedTitle' : 'chatView:chat.workspaceStateStartingTitle')}</span>
             </div>
@@ -157,9 +165,6 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
           </>
         ) : computer && (
           <>
-            <div className="text-(--color-text-secondary)">
-              <ComputerStatusIndicator computer={computer} glyphSize={10} connectionSpokenElsewhere={noteSpeaks} />
-            </div>
             {/* A plain Start after a failed one would only fail again, so
                 the reason and its fix come first, as in the details. */}
             {shown?.failure ? (
@@ -169,11 +174,12 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
             ) : statusIsConnection(computer) ? (
               <ConnectionNotes
                 computer={computer}
-                className="mt-2"
+                className="mt-1.5 leading-relaxed"
+                brief
                 onKeepAwake={() => openComputersPanel({ view: 'details', computerId: computer.computer_id, focus: 'keepAwake' })}
               />
             ) : (
-              <p className="mt-2 text-(--color-text-tertiary)">{t('chatView:chat.statusBar.computerNote')}</p>
+              <p className="mt-1.5 leading-relaxed text-(--color-text-tertiary)">{t('chatView:chat.statusBar.computerNote')}</p>
             )}
           </>
         )}
@@ -200,10 +206,14 @@ function ComputerActions({ computer, starting, power: { powerBusy, power, error 
     {error != null && (
       <p role="alert" className="mt-2 text-(--color-icon-danger)">{denialMessage(error, t)}</p>
     )}
-    <div className="mt-3 flex items-center justify-end gap-2">
-      <Button size="sm" variant="outline" onClick={openDetails}>
+    <div className="mt-2 flex items-center gap-2">
+      <button
+        type="button"
+        className="press tap-target mr-auto rounded-sm text-(--color-text-secondary) underline-offset-2 outline-hidden hover:text-(--color-text-primary) hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={openDetails}
+      >
         {t('chatView:chat.statusBar.computerDetails')}
-      </Button>
+      </button>
       {!starting && (
         <>
           <StartFailureAction computer={computer} actions={actions} />

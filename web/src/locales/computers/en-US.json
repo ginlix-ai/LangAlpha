@@ -1,5 +1,11 @@
 {
   "computer": {
+    "health": {
+      "networkSlow": "It is answering slowly right now, so work on it may take longer.",
+      "networkDrops_one": "It lost its connection {{count}} time in the last day. A VPN, proxy or weak Wi-Fi can cause this.",
+      "networkDrops_other": "It lost its connection {{count}} times in the last day. A VPN, proxy or weak Wi-Fi can cause this.",
+      "networkDropsAtLeast": "It lost its connection {{max}} or more times in the last day. A VPN, proxy or weak Wi-Fi can cause this."
+    },
     "dependencies": {
       "title": "System dependencies",
       "checking": "Checking system tools…",

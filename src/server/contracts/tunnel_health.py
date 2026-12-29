@@ -69,6 +69,13 @@ _UNCLEAN_MAX = 10
 # counts each crash.
 _SAME_RUN = timedelta(seconds=3)
 
+# Losses of a tunnel's connection with no word from its machine, kept this long
+# and this many at most.
+DROPS_WINDOW = timedelta(hours=24)
+DROPS_MAX = 50
+# How long after an answer that came too late the machine's link reads as slow.
+SLOW_FOR = timedelta(minutes=15)
+
 # An update that has not reconnected in this long reads as silent.
 _UPDATE_TAKES = timedelta(minutes=5)
 # A detail's free text, as a helper wrote it, is kept to this.
@@ -303,6 +310,8 @@ class Reading:
     detail: Dict[str, Any]
     helper_version: Optional[str]
     crashes_24h: int
+    drops_24h: int
+    slow: bool
     reported_at: Optional[datetime]
 
     def away(self, *, helper: bool) -> Optional[TunnelAway]:
@@ -354,6 +363,8 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
         return None
     stored = Stored.of(row)
     reported_at = _aware(row.get("reported_at"))
+    drops = [t for t in (_aware(t) for t in row.get("drops") or ()) if t]
+    slow_at = _aware(row.get("slow_at"))
 
     def reading(reason: Health, since: Optional[datetime]) -> Reading:
         return Reading(
@@ -362,6 +373,8 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
             detail=stored.detail,
             helper_version=stored.helper_version,
             crashes_24h=len(_recent(stored.unclean, now)),
+            drops_24h=sum(now - t <= DROPS_WINDOW for t in drops),
+            slow=slow_at is not None and now - slow_at <= SLOW_FOR,
             reported_at=reported_at,
         )
 

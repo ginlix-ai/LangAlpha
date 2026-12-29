@@ -134,6 +134,10 @@ export interface ComputerSshHealth {
   helper_version: string | null;
   /** Unclean ends of the helper in the last 24 hours. */
   crashes_24h: number;
+  /** Times its network lost the connection in the last 24 hours. Absent from an older server. */
+  drops_24h?: number;
+  /** It answered too late to be used in the last few minutes. Absent from an older server. */
+  slow?: boolean;
   /** When the helper last sent a failure report. */
   reported_at: string | null;
 }

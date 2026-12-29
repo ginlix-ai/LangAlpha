@@ -761,6 +761,8 @@
       "outdatedMac": "This Mac's {{brand}} app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update {{brand}} on this Mac.",
       "outdated": "Its helper is out of date, so it can't say why it disconnects or run diagnostics. Update the helper on that machine.",
       "keepAwakeLink": "Keep it awake",
+      "networkSlowShort": "Slow connection",
+      "networkDropsShort": "Unstable connection",
       "crashed_one": "Its helper stopped unexpectedly {{count}} time in the last day and restarted.",
       "crashed_other": "Its helper stopped unexpectedly {{count}} times in the last day and restarted.",
       "crashedAtLeast": "Its helper stopped unexpectedly {{max}} or more times in the last day and restarted.",

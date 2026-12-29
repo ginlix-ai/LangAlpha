@@ -207,9 +207,10 @@ async def reconcile_once() -> int:
 
 
 async def tell_untold_health() -> int:
-    """Tell each owner whose helper's crash count grew, as the gateway
-    stamped it; how many were told. Best effort, as every feed event: one
-    lost only leaves the crash to the app's next read of the list."""
+    """Tell each owner whose helper crashed, or whose machine's network
+    dropped it or answered late, as the gateway stamped it; how many were
+    told. Best effort, as every feed event: one lost only leaves it to the
+    app's next read of the list."""
     owners = await health_db.take_untold_health()
     for owner in owners:
         await publish_user_event(owner, {"type": HEALTH_EVENT})

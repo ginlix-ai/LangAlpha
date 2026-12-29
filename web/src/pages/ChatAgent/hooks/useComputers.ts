@@ -38,6 +38,9 @@ import { recordPrepareFailure, recordPrepareStage, recordRuntimeProgress } from 
 /** How often the list is re-read while a spec change runs. */
 export const SPEC_CHANGE_POLL_MS = 3000;
 
+/** How often the list is read again while a machine on it reads as slow. */
+export const SLOW_POLL_MS = 60_000;
+
 /**
  * Reconnect pacing for a status stream that closed mid-transition. The first
  * retry is quick because the common cause is the server's own stream cap; the
@@ -79,17 +82,22 @@ export function cachedComputer(queryClient: QueryClient, computerId: string | nu
  *
  * A spec change runs on the server after its request has answered and no
  * status frame names its outcome, so the list re-reads itself while any row
- * has one in progress. Observers share the timer: every fetch resets them all.
+ * has one in progress. Nor does one say that a slow machine is quick again,
+ * which the server works out from the time passed. Observers share the timer:
+ * every fetch resets them all.
  */
 export function computersList() {
   return queryOptions({
     queryKey: queryKeys.computers.lists(),
     queryFn: () => getComputers(),
     staleTime: 30_000,
-    refetchInterval: (query) =>
-      query.state.data?.computers.some((c) =>
-        activeSpecChange(c) || (c.ssh?.runtime_upgrade && c.ssh.runtime_upgrade !== 'failed'),
-      ) ? SPEC_CHANGE_POLL_MS : false,
+    refetchInterval: (query) => {
+      const computers = query.state.data?.computers ?? [];
+      const changing = computers.some((c) =>
+        activeSpecChange(c) || (c.ssh?.runtime_upgrade && c.ssh.runtime_upgrade !== 'failed'));
+      if (changing) return SPEC_CHANGE_POLL_MS;
+      return computers.some((c) => c.ssh?.health?.slow) && SLOW_POLL_MS;
+    },
   });
 }
 

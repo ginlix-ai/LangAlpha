@@ -412,6 +412,12 @@ class ComputerSSHHealth(BaseModel):
     crashes_24h: int = Field(
         0, description="Runs of the helper that followed an unclean end in the last 24 hours"
     )
+    drops_24h: int = Field(
+        0, description="Times its network lost the connection in the last 24 hours, up to 50"
+    )
+    slow: bool = Field(
+        False, description="Whether it answered too late to be used in the last 15 minutes"
+    )
     reported_at: Optional[datetime] = Field(
         None, description="When the machine last sent a signed failure report"
     )

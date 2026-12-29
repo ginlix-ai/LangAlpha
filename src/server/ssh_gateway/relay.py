@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Protocol
+from collections.abc import Callable
+from typing import Protocol, cast
 
 import asyncssh
 
@@ -21,6 +22,7 @@ from harness.core.sandbox.providers.ssh_errors import (
     GATEWAY_NOT_CONNECTED,
 )
 from src.server.ssh_gateway.endings import Ending
+from src.server.ssh_gateway.uplink import MIN_WINDOW, Uplink
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ class Forward(Protocol):
     tunnel_id: str
     listen_host: str
     listen_port: int
+    uplink: Uplink
 
     @property
     def login(self) -> MachineLogin: ...
@@ -73,8 +76,12 @@ class _MachineSide(asyncssh.SSHForwarder):
     come.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, uplink: Uplink) -> None:
         super().__init__()
+        self._uplink = uplink
+        self._channel: asyncssh.SSHTCPChannel | None = None
+        # What a resume has handed over so far, or None outside one.
+        self._resumed: int | None = None
         self._worker: _WorkerSide | None = None  # once its channel is open
         self._held = b""
         self._held_eof = False
@@ -83,15 +90,25 @@ class _MachineSide(asyncssh.SSHForwarder):
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         super().connection_made(transport)
+        self._channel = cast(asyncssh.SSHTCPChannel, transport)
         self._join_due = asyncio.get_running_loop().call_later(
             _JOIN_TIMEOUT_S, self._join_overdue
         )
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        if self._channel is not None:
+            self._uplink.closed(self._channel)
+        super().connection_lost(exc)
 
     def _join_overdue(self) -> None:
         if self._worker is None:
             self.close()
 
     def data_received(self, data: bytes, datatype: int | None = None) -> None:
+        if self._resumed is not None:
+            self._resumed += len(data)
+        else:
+            self._arrived(len(data))
         if self._worker is not None:
             super().data_received(data, datatype)
         elif not self._released:
@@ -99,6 +116,22 @@ class _MachineSide(asyncssh.SSHForwarder):
                 self.close()
             else:
                 self._held += data
+
+    def _arrived(self, size: int) -> None:
+        if self._channel is not None:
+            self._uplink.received(self._channel, size)
+
+    def resume_reading(self) -> None:
+        """Take what the channel held while the worker was behind, all of it
+        within this call, as one arrival: packet by packet it would read as an
+        uplink fast enough to be granted the most."""
+        self._resumed = 0
+        try:
+            super().resume_reading()
+        finally:
+            size, self._resumed = self._resumed, None
+            if size:
+                self._arrived(size)
 
     def eof_received(self) -> bool:
         if self._worker is None:
@@ -149,9 +182,12 @@ class _WorkerSide(asyncssh.SSHForwarder):
 
 class AbandonedOpens:
     """Per machine connection, the channel opens a worker gave up on that are
-    still unanswered."""
+    still unanswered. One answered too late for any worker is told to
+    ``late`` with the forward it was asked on: the machine is there, and
+    slow. One never answered says nothing of the kind."""
 
-    def __init__(self) -> None:
+    def __init__(self, late: Callable[[Forward], None]) -> None:
+        self._late = late
         self._pending: dict[asyncssh.SSHServerConnection, set[asyncio.Future]] = {}
 
     def pending_for(self, conn: asyncssh.SSHServerConnection) -> int:
@@ -175,6 +211,8 @@ class AbandonedOpens:
             if task.cancelled() or task.exception() is not None:
                 return  # refused, or let go with its connection
             _, peer = task.result()
+            if loop.time() - asked >= GATEWAY_CHANNEL_OPEN_TIMEOUT_S:
+                self._late(fwd)
             logger.info(
                 "Tunnel %s answered a channel open after %ds; closing the channel",
                 fwd.tunnel_id,
@@ -230,11 +268,12 @@ async def open_relay(
     asked = asyncio.get_running_loop().time()
     opening = asyncio.ensure_future(
         fwd.conn.create_connection(
-            _MachineSide,
+            lambda: _MachineSide(fwd.uplink),
             fwd.listen_host,
             fwd.listen_port,
             orig_host,
             orig_port,
+            window=MIN_WINDOW,
         )
     )
     try:

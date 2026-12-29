@@ -17,6 +17,7 @@ import {
   CONNECTION_PHASES,
   type AwayReason,
   type ConnectionPhase,
+  type NetworkTrouble,
   type OwnConnection,
   type OwnMachineWay,
   type ShownAway,
@@ -219,4 +220,12 @@ function failedCheckPhrase(t: Translate, check: HelperCheck): string {
   // acronym ("SFTP") kept.
   const label = checkLabel(t, check.name).replace(/^(\p{Lu})(?=\p{Ll})/u, (c) => c.toLowerCase());
   return t('computer.health.why.other', { check: label, failure: failureWords(t, check.failure) });
+}
+
+/** The machine's network trouble in a sentence, and what may be behind it. */
+export function networkWords(t: Translate, trouble: NetworkTrouble): string {
+  if (trouble.kind === 'slow') return t('computers:computer.health.networkSlow');
+  return trouble.capped
+    ? t('computers:computer.health.networkDropsAtLeast', { max: trouble.count })
+    : t('computers:computer.health.networkDrops', { count: trouble.count });
 }

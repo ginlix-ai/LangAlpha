@@ -372,7 +372,23 @@ class TestHowItReads:
             "detail": {"last_run": "unclean", "attempts": 2},
             "helper_version": "0.2.0",
             "crashes_24h": 4,
+            "drops_24h": 0,
+            "slow": False,
         }
+
+    def test_drops_count_for_a_day_and_a_late_answer_for_minutes(self):
+        row = _row(
+            live=True,
+            state="live",
+            health="connected",
+            health_since=NOW,
+            drops=[NOW - timedelta(hours=h) for h in (1, 23, 25)],
+            slow_at=NOW - timedelta(minutes=5),
+        )
+
+        reading = health.read(row, NOW)
+        assert (reading.drops_24h, reading.slow) == (2, True)
+        assert not health.read(row, NOW + timedelta(minutes=15)).slow
 
 
 class TestAHelperTooOldToSpeak:
