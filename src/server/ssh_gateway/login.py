@@ -19,6 +19,7 @@ from src.server.database import ssh_tunnels as tunnels_db
 from src.server.ssh_gateway import algorithms
 from src.server.ssh_gateway.control import ControlSession
 from src.server.ssh_gateway.endings import Ending, LoginEnding
+from src.server.ssh_gateway.uplink import Uplink
 
 if TYPE_CHECKING:
     from src.server.ssh_gateway.server import Gateway
@@ -63,6 +64,8 @@ class Forward(asyncssh.SSHListener):
         self.tunnel_id = login.tunnel_id
         self.listen_host = listen_host
         self.listen_port = listen_port
+        # What its machine may have on the way here, over every relay on it.
+        self.uplink = Uplink()
         # Dials use a forward only once the database has its tunnel connected.
         self.ready = False
 

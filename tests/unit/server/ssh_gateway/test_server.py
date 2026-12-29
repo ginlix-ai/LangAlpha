@@ -603,7 +603,7 @@ class TestWhatALoginMayHold:
 class _SilentConn(_Conn):
     """A machine that never answers a channel open."""
 
-    async def create_connection(self, *args: object) -> None:
+    async def create_connection(self, *args: object, **kwargs: object) -> None:
         await asyncio.Event().wait()
 
 
@@ -626,7 +626,7 @@ class _LateConn(_Conn):
         self.answer = asyncio.Event()
         self.peers: list[_Peer] = []
 
-    async def create_connection(self, *args: object) -> tuple[object, _Peer]:
+    async def create_connection(self, *args: object, **kwargs: object) -> tuple[object, _Peer]:
         await self.answer.wait()
         peer = _Peer()
         self.peers.append(peer)
@@ -744,9 +744,10 @@ class TestDials:
 
 
 class TestTheHeldBytesAreCapped:
-    def test_a_machine_end_that_sends_past_the_cap_is_closed(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_a_machine_end_that_sends_past_the_cap_is_closed(self, monkeypatch):
         monkeypatch.setattr(relay, "_MAX_HELD_BYTES", 8)
-        machine = relay._MachineSide()
+        machine = relay._MachineSide(relay.Uplink())
         machine.data_received(b"SSH-2.0")
         machine.data_received(b"-machine\r\n")
 
