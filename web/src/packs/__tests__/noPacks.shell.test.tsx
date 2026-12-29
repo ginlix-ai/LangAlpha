@@ -28,7 +28,7 @@ vi.mock('@/lib/lazyWithMotion', async () => {
       },
     });
   };
-  return { lazyWithMotion: stub, preloadableLazy: stub };
+  return { lazyWithMotion: stub, preloadableLazy: stub, lazyView: () => () => null };
 });
 vi.mock('@/pages/ChatAgent/ChatAgent', () => ({ default: function ChatAgent() { return null; } }));
 vi.mock('@/components/NetworkBanner/NetworkBanner', () => ({ default: () => null }));

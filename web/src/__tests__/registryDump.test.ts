@@ -77,7 +77,7 @@ vi.mock('@/lib/lazyWithMotion', async () => {
       },
     });
   };
-  return { lazyWithMotion: stub('motion'), preloadableLazy: stub('plain') };
+  return { lazyWithMotion: stub('motion'), preloadableLazy: stub('plain'), lazyView: () => () => null, useViewLoaded: () => false };
 });
 
 const { page, nothing } = vi.hoisted(() => ({
