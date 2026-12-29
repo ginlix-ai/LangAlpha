@@ -849,7 +849,7 @@ function ChatInput({
     return send;
   }, [canSend, aside, message, effectiveMarketWatch, draftSubagents, takeFiles,
     heldMentions, inline, mayName, chips, resetMentions, slashCommands, resetSlash,
-    sentModel, sentEffort, sentSpeed, ownOverrides, widgetSnapshots, dropDraft, t]);
+    sentModel, sentEffort, sentSpeed, ownOverrides, widgetSnapshots, clearDeck, dropDraft, t]);
   const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
     [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
   const latestSend = useLatestRef({ takeSend, draft });
@@ -896,7 +896,7 @@ function ChatInput({
     onSend(send);
     return true;
   }, [canSend, startsSideChat, onSideChat, latestSend, draft, takeSend,
-    slashCommands, onAction, resetSlash, discardFiles, resetMentions, widgetSnapshots, onSend]);
+    slashCommands, onAction, resetSlash, discardFiles, resetMentions, widgetSnapshots, clearDeck, onSend]);
   useEffect(() => {
     holdsRef.current = filesHold;
     sendRef.current = handleSend;
