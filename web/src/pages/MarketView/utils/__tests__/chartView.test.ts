@@ -27,13 +27,14 @@ function weekdayBars(count: number, last = Date.UTC(2026, 9, 30) / 1000): number
 }
 
 const settings: ChartSettings = { ma: [20], rsi: 7, candle: 'hollow', volume: ['session'], scale: 'log' };
-const base = { symbol: 'GOOG', theme: 'dark' as const, locale: 'zh-CN' as const, width: 1180.4, height: 760, settings };
+const base = { id: 'view', symbol: 'GOOG', theme: 'dark' as const, locale: 'zh-CN' as const, width: 1180.4, height: 760, settings };
 
 describe('buildChartView', () => {
   it('names the visible window in the chart time convention, sized to the canvas', () => {
     const bars = minuteSessions(['2026-10-29', '2026-10-30']);
     const view = buildChartView({ ...base, interval: '1min', barTimes: bars, range: { from: 960, to: 1919 } });
     expect(view).toEqual({
+      id: 'view',
       symbol: 'GOOG', timeframe: '1min', theme: 'dark', locale: 'zh-CN',
       from: '2026-10-30T04:00', to: '2026-10-30T19:59', width: 1180, height: 760, settings,
     });

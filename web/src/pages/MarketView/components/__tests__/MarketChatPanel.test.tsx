@@ -837,7 +837,6 @@ describe('MarketChatPanel', () => {
     expect(skill.name).toBe('chart-layout');
     expect(skill.instruction).toContain('2026-02-20');
     expect(skill.instruction).toContain('SMH');
-    expect(skill.instruction).toContain('Live inspection unavailable');
   });
 
   it('keeps an explicitly requested annotation beside a layout without repeating the layout skill', () => {

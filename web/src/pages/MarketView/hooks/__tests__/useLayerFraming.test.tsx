@@ -30,6 +30,7 @@ const args = (layers: UseLayerFramingArgs['layers']): UseLayerFramingArgs => ({
   grid: { bars: [] } as unknown as UseLayerFramingArgs['grid'],
   layers,
   chartKey: KEY,
+  viewId: 'view',
   symbol: 'NVDA',
   interval: '1day',
   theme: 'light',

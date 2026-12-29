@@ -104,7 +104,7 @@ test('the TradingView chart is offered only to a user who turned it on', async (
   // The embed cannot be captured, so the picture sent is the built-in chart's and says so.
   await modes.last().click();
   await page.getByRole('button', { name: 'Capture chart' }).click();
-  await expect(page.locator('img[src^="data:image/jpeg"]').first()).toBeVisible();
+  await expect(page.locator('img[src^="data:image/png"]').first()).toBeVisible();
   await page.route('**/threads/**/messages', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'));
   const composer = page.getByRole('textbox', { name: 'Message to the agent' });

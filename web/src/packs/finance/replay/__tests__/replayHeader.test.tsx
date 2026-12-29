@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { LegendLead, LegendStats } from '@/pages/MarketView/components/StockLegendStrip';
 import StockHeader from '@/pages/MarketView/components/StockHeader';
-import { ChartReplayViewContext, describeReplay, type ChartReplayView } from '../chartReplayView';
+import { ChartReplayViewContext, describeReplay, replayStop, type ChartReplayView } from '../chartReplayView';
 import { createValueStore } from '@/lib/valueStore';
 import { deriveStockQuote } from '@/pages/MarketView/hooks/useStockQuoteModel';
 import { quoteAsOf, replayBaseline } from '../replayQuote';
@@ -120,14 +120,13 @@ describe('the phone header in a replay', () => {
 describe('a capture of a chart in replay', () => {
   it('says the bars after the playhead are hidden, with the quote as of that bar', () => {
     const lines = describeReplay(view, live)!;
-    expect(lines[0]).toBe('Bar replay: the chart stops at 2020-05-04; the bars after it are hidden, and the figures here are as of that bar.');
+    expect(replayStop(view)).toBe('Bar replay: the chart stops at 2020-05-04; the bars after it are hidden, and the figures here are as of that bar.');
     expect(lines).toContain('Price at that bar: $73.29 (+$1.02 / 1.41%)');
     expect(lines.join('\n')).not.toContain('337.76');
   });
 
   it('says they show greyed when Show future is on', () => {
-    const [first] = describeReplay({ ...view, showFuture: true }, live)!;
-    expect(first).toBe('Bar replay: the chart stops at 2020-05-04; the bars after it are drawn greyed out (Show future is on), and the figures here are as of that bar.');
+    expect(replayStop({ ...view, showFuture: true })).toBe('Bar replay: the chart stops at 2020-05-04; the bars after it are drawn greyed out (Show future is on), and the figures here are as of that bar.');
   });
 
   it('describes nothing while the chart is live', () => {

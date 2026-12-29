@@ -3,22 +3,38 @@ import { test, expect, mockAPI } from './fixtures.js';
 import { WORKSPACE, switchTheme, bars, sendLayoutQuestion } from './market-view-helpers.js';
 
 function watchLayoutPng(mode) {
-  const root = document.querySelector('.layout-viewport');
+  const shown = document.querySelector('.market-chart-container');
   const encode = HTMLCanvasElement.prototype.toDataURL;
-  let attempt = 0;
+  window.failures = 0;
   HTMLCanvasElement.prototype.toDataURL = function (...args) {
     const png = encode.apply(this, args);
-    if (args[0] === 'image/png' && Math.abs(this.width - root.clientWidth) <= 1 && Math.abs(this.height - root.clientHeight) <= 1) {
-      if (mode === 'invalidate') {
-        root.dataset.navigation = 'changed-' + ++attempt;
-        window.invalidations = attempt;
-      } else {
-        HTMLCanvasElement.prototype.toDataURL = encode;
-        window.replacementPng = png;
+    if (args[0] === 'image/png' && Math.abs(this.width - shown.offsetWidth) <= 1 && Math.abs(this.height - shown.offsetHeight) <= 1) {
+      if (mode === 'fail') {
+        window.failures++;
+        throw new Error('No picture');
       }
+      HTMLCanvasElement.prototype.toDataURL = encode;
+      window.replacementPng = png;
     }
     return png;
   };
+}
+
+/** Keeps the panel's picture back, and the capture with it, until `releasePanel`. */
+function holdCapture(page, id = 'monthly-returns') {
+  return page.evaluate(({ timeout, id }) => {
+    window.releasePanel = null;
+    // Keep the fallback from committing a partial PNG before we release the reply.
+    const schedule = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === timeout ? 60000 : ms, ...args);
+    const panel = document.querySelector('[data-panel="' + id + '"]');
+    window.addEventListener('message', function hold(event) {
+      if (event.source !== panel.contentWindow || !event.data?.png) return;
+      window.removeEventListener('message', hold, true);
+      event.stopImmediatePropagation();
+      window.releasePanel = () => window.dispatchEvent(new MessageEvent('message', event));
+    }, true);
+  }, { timeout: PANEL_CAPTURE_MS, id });
 }
 
 test('a delayed quick-query screenshot leaves a newer layout prompt in place', async ({ page }) => {
@@ -34,20 +50,7 @@ test('a delayed quick-query screenshot leaves a newer layout prompt in place', a
   const composer = page.getByRole('textbox', { name: 'Message to the agent' });
   const quick = page.locator('.market-quick-query-card').first();
   const query = await quick.innerText();
-  const holdCapture = () => page.evaluate(timeout => {
-    window.releasePanel = null;
-    // Keep the fallback from committing a partial PNG before we release the reply.
-    const schedule = window.setTimeout;
-    window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === timeout ? 60000 : ms, ...args);
-    const panel = document.querySelector('[data-panel="monthly-returns"]');
-    window.addEventListener('message', function hold(event) {
-      if (event.source !== panel.contentWindow || !event.data?.png) return;
-      window.removeEventListener('message', hold, true);
-      event.stopImmediatePropagation();
-      window.releasePanel = () => window.dispatchEvent(new MessageEvent('message', event));
-    }, true);
-  }, PANEL_CAPTURE_MS);
-  await holdCapture();
+  await holdCapture(page);
   await quick.click();
   await page.waitForFunction(() => !!window.releasePanel);
   const send = page.getByRole('button', { name: 'Send message', exact: true });
@@ -70,7 +73,7 @@ test('a delayed quick-query screenshot leaves a newer layout prompt in place', a
   const month = page.frameLocator('[data-panel="monthly-returns"]').getByRole('button').first();
   await month.click();
   await expect(month).toHaveAttribute('aria-pressed', 'true');
-  await holdCapture();
+  await holdCapture(page);
   await page.getByRole('button', { name: 'Capture chart' }).click();
   await page.waitForFunction(() => !!window.releasePanel);
   await page.getByRole('status').filter({ hasText: 'Attaching chart' }).getByRole('button', { name: 'Cancel' }).click();
@@ -104,12 +107,10 @@ test('a failed quick query cannot send an earlier chart, while manual recapture 
   await month.click();
   await expect(month).toHaveAttribute('aria-pressed', 'true');
 
-  // Invalidate each finished capture, even if the monthly panel missed
-  // its deadline and the chart was exported without that panel's PNG.
-  await page.evaluate(watchLayoutPng, 'invalidate');
+  await page.evaluate(watchLayoutPng, 'fail');
   await capture.click();
   await expect(page.getByText("Couldn't add the image").first()).toBeVisible({ timeout: 10000 });
-  expect(await page.evaluate(() => window.invalidations)).toBe(2);
+  expect(await page.evaluate(() => window.failures)).toBe(1);
   expect(await image.getAttribute('src')).toBe(original);
   const quick = page.locator('.market-quick-query-card').first();
   const question = await quick.innerText();
@@ -117,7 +118,7 @@ test('a failed quick query cannot send an earlier chart, while manual recapture 
   await expect(image).toHaveCount(0);
   const composer = page.getByRole('textbox', { name: 'Message to the agent' });
   await expect(composer).toHaveValue(question);
-  await expect.poll(() => page.evaluate(() => window.invalidations), { timeout: 10000 }).toBe(4);
+  await expect.poll(() => page.evaluate(() => window.failures), { timeout: 10000 }).toBe(2);
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled({ timeout: 10000 });
   await page.route('**/threads/**/messages', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
   const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/messages'));
@@ -125,12 +126,57 @@ test('a failed quick query cannot send an earlier chart, while manual recapture 
   expect((await sent).postDataJSON().additional_context.filter(c => c.type === 'image')).toEqual([]);
 });
 
+test('moving on while the picture is made neither fails it nor changes what it says', async ({ page }) => {
+  await mockAPI(page, {
+    'GET /workspaces': { workspaces: [WORKSPACE], total: 1, limit: 50, offset: 0 },
+    'GET /market-data/daily/stocks/AAPL': { data: bars },
+  });
+  await page.setViewportSize({ width: 1800, height: 1090 });
+  await page.goto('/market?symbol=AAPL&layout=big-moves&ws=ws-mine');
+  const rows = page.frameLocator('[data-panel="big-moves"]').getByRole('button');
+  await rows.first().waitFor();
+  const pane = page.locator('.layout-pane').first();
+  const plot = await pane.boundingBox();
+  const reading = pane.locator('header');
+  const latest = await reading.innerText();
+
+  await holdCapture(page, 'big-moves');
+  await page.getByRole('button', { name: 'Capture chart' }).click();
+  await page.waitForFunction(() => !!window.releasePanel);
+  await page.mouse.move(plot.x + plot.width * 0.3, plot.y + plot.height * 0.5);
+  await expect.poll(() => reading.innerText()).not.toBe(latest);
+  await rows.first().click();
+  await expect(rows.first()).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => window.releasePanel());
+  const image = page.locator('img[alt="Chart"]');
+  await expect(image).toBeVisible();
+
+  // The thumbnail opens the picture that goes out.
+  await page.getByRole('button', { name: 'Preview Chart' }).click();
+  const preview = page.getByRole('dialog').getByRole('img');
+  await expect(preview).toBeVisible();
+  const src = await preview.getAttribute('src');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.route('**/threads/**/messages', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/messages'));
+  await page.getByRole('textbox', { name: 'Message to the agent' }).fill('What is this?');
+  await page.keyboard.press('Enter');
+  const attached = (await sent).postDataJSON().additional_context.find(c => c.type === 'image');
+  expect(attached.data).toBe(src);
+  const context = JSON.parse(attached.description.split('\n').find(line => line.startsWith('{')));
+  expect(context.panes[0].asOf).toBe(new Date(bars.at(-1).time).toISOString().slice(0, 10));
+  expect(context.selectedPeriod).toBeUndefined();
+  expect(attached.description).not.toContain('Selected in');
+});
+
 function panelPixels(page, png, ids) {
   return page.evaluate(async ({ png, ids }) => {
     const image = new Image();
     image.src = png;
     await image.decode();
-    const root = document.querySelector('.layout-viewport').getBoundingClientRect();
+    const root = document.querySelector('.market-chart-container').getBoundingClientRect();
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
@@ -185,7 +231,7 @@ test('only the sending layout replies with a chart and sandboxed panels', async 
   }
   const [payload, second] = await Promise.all([openLayout(page), openLayout(other)]);
   expect(payload.additional_context.filter(c => c.type === 'skills')).toEqual([
-    { type: 'skills', name: 'chart-layout', instruction: expect.stringContaining('Live inspection available') },
+    { type: 'skills', name: 'chart-layout', instruction: expect.stringContaining('Visible data: ') },
   ]);
   const instruction = payload.additional_context.find(c => c.type === 'skills').instruction;
   const context = JSON.parse(instruction.split('Visible data: ')[1]);
@@ -615,4 +661,44 @@ test('one-minute layout chat describes the drawn candles and sends UTC replay co
   expect(context.panes[0]).toMatchObject({ candle: 'standard', asOf: '2026-12-01T09:49' });
   expect(payload.chart_views[0].to).toBe('2026-12-01T09:49:00');
   expect(payload.chart_views[0].layout.windows[0][1]).toBe('2026-12-01T14:49:00');
+});
+
+test('a panel scrolled part way out of view stays under the bars around it in the picture', async ({ page }) => {
+  await mockAPI(page, {
+    'GET /workspaces': { workspaces: [WORKSPACE], total: 1, limit: 50, offset: 0 },
+    'GET /market-data/daily/stocks/AAPL': { data: bars },
+  });
+  await page.setViewportSize({ width: 1100, height: 620 });
+  await page.goto('/market?symbol=AAPL&layout=pattern-explorer&ws=ws-mine');
+  await page.frameLocator('[data-panel="monthly-returns"]').getByRole('button').first().waitFor();
+  // A mark over the toolbar, right above a panel that runs on beneath it.
+  const spot = await page.evaluate(() => {
+    const shown = document.querySelector('.market-chart-container');
+    const scroller = document.querySelector('.history-split');
+    scroller.scrollTop = scroller.scrollHeight;
+    const edge = scroller.getBoundingClientRect().top;
+    const panel = Array.from(document.querySelectorAll('.market-panel-frame'), (el) => el.getBoundingClientRect())
+      .find((rect) => rect.top < edge - 14 && rect.bottom > edge);
+    if (!panel) return null;
+    const box = shown.getBoundingClientRect();
+    const at = { x: panel.left + 30 - box.left, y: edge - 12 - box.top };
+    const mark = document.createElement('div');
+    mark.style.cssText = `position:absolute;left:${at.x}px;top:${at.y}px;width:10px;height:10px;z-index:99;background:rgb(255,0,255)`;
+    shown.appendChild(mark);
+    return { ...at, width: box.width };
+  });
+  expect(spot).not.toBeNull();
+  await page.getByRole('button', { name: 'Capture chart' }).click();
+  const src = await page.locator('img[alt="Chart"]').getAttribute('src');
+  const pixel = await page.evaluate(async ({ src, spot }) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const scale = image.width / spot.width;
+    return [...ctx.getImageData((spot.x + 5) * scale, (spot.y + 5) * scale, 1, 1).data];
+  }, { src, spot });
+  expect(pixel).toEqual([255, 0, 255, 255]);
 });

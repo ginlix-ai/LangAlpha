@@ -345,12 +345,21 @@ def test_the_report_names_what_the_chart_draws_and_whose_choice_it_is(tmp_path):
     assert line(theirs, theirs) == ["The chart itself draws RSI 7, hollow candles, log scale (as the user has it set)."]
 
 
+def test_a_chart_and_a_layout_of_one_ticker_are_told_apart(monkeypatch):
+    monkeypatch.setenv(protocol.CHART_VIEWS_ENV, json.dumps([
+        {"symbol": "SPY", "timeframe": "5min", "layout": {"id": "x"}}, {"symbol": "SPY", "timeframe": "5min"}]))
+    assert _view.user_view("SPY", "5min")[0].layout is None
+    assert _view.user_view("SPY", "5min", layout=True)[0].layout == {"id": "x"}
+
+
 def test_settings_are_the_users_on_every_chart(monkeypatch):
     settings = {"ma": [], "candle": "standard", "volume": [], "scale": "normal"}
     monkeypatch.setenv(protocol.CHART_VIEWS_ENV, json.dumps([
         {"symbol": "AAPL", "timeframe": "1day", "layout": {"id": "x"}},
         {"symbol": "NVDA", "timeframe": "1day", "settings": settings}]))
-    assert _view.user_settings() == settings
+    assert _view.user_settings(None) == settings
+    own = {**settings, "rsi": 7}
+    assert _view.user_settings(_view.UserView(symbol="AAPL", timeframe="1day", settings=own)) == own
 
 
 def test_profile_candles_get_the_finer_bars_they_are_built_from(tmp_path):

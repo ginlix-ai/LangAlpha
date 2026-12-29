@@ -15,23 +15,19 @@ vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) 
 const { load, panelParts } = vi.hoisted(() => ({ load: vi.fn(), panelParts: [] as { pack: string; part: object }[] }));
 vi.mock('virtual:packs/filePanel', () => ({ default: panelParts }));
 
-// The chart renders the host's actions inside its replay view, as MarketChart does.
-const { surface, replaying } = vi.hoisted(() => ({ surface: vi.fn(), replaying: { current: false } }));
-vi.mock('@/pages/MarketView/components/MarketChartSurface', async () => {
-  const { ChartReplayViewContext } = await import('@/packs/finance/replay/chartReplayView');
-  const { createValueStore } = await import('@/lib/valueStore');
-  return {
-    MarketChartSurface: (props: Record<string, unknown>) => {
-      surface(props);
-      const view = createValueStore(replaying.current ? { quote: (q: never) => q, status: 'Replay · May 4, 2020', at: '2020-05-04', shape: '', showFuture: false } : null);
-      return (
-        <div data-testid="chart-surface" data-symbol={props.symbol as string} data-timeframe={props.timeframe as string}>
-          <ChartReplayViewContext.Provider value={view}>{props.headerActions as React.ReactNode}</ChartReplayViewContext.Provider>
-        </div>
-      );
-    },
-  };
-});
+const { surface } = vi.hoisted(() => ({ surface: vi.fn() }));
+vi.mock('@/pages/MarketView/components/MarketChartSurface', () => ({
+  MarketChartSurface: (props: Record<string, unknown>) => {
+    surface(props);
+    React.useImperativeHandle(props.snapshotRef as React.Ref<unknown>, () => async () => (
+      { png: 'data:image/png;base64,AA==', report: 'Bar replay: the chart stops at 2020-05-04' }), []);
+    return (
+      <div data-testid="chart-surface" data-symbol={props.symbol as string} data-timeframe={props.timeframe as string}>
+        {props.headerActions as React.ReactNode}
+      </div>
+    );
+  },
+}));
 
 // The server has said which packs it runs, which the feed waits for.
 function renderWithProviders(ui: React.ReactElement) {
@@ -59,7 +55,6 @@ const replayProp = () => surface.mock.lastCall![0].replay as ReplayRequest | nul
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
-  replaying.current = false;
 });
 
 describe('a chart tab opened in replay', () => {
@@ -107,17 +102,6 @@ describe('a chart tab opened in replay', () => {
     expect(replayProp()).toMatchObject({ status: 'ready', feed: FEED });
   });
 
-  it('holds back Add chart to context while the tab asks for a replay, before the chart has one', async () => {
-    const onAddContext = vi.fn();
-    load.mockResolvedValueOnce(FEED);
-    renderWithProviders(<FilePanel workspaceId="ws" onClose={() => {}} files={[]} onAddContext={onAddContext}
-      target={chart({ symbol: 'AAPL', replay: { source: 'backtest', ref: 'run-12' } })} />);
-    const button = await screen.findByRole('button', { name: 'Exit the replay to add the chart to context' });
-    expect(button).toHaveAttribute('aria-disabled', 'true');
-    act(() => button.click());
-    expect(onAddContext).not.toHaveBeenCalled();
-  });
-
   it('leaves the replay when a layout is picked, since a layout draws none', async () => {
     load.mockResolvedValueOnce(FEED);
     renderWithProviders(<FilePanel workspaceId="ws" onClose={() => {}} files={[]}
@@ -156,24 +140,15 @@ describe('a chart tab opened in replay', () => {
     expect(load).not.toHaveBeenCalled();
   });
 
-  it('holds back Add chart to context while the chart replays, and says why', async () => {
+  it('hands over a replay as it stands, a picture being of whatever is on screen', async () => {
     const onAddContext = vi.fn();
-    replaying.current = true;
+    load.mockResolvedValueOnce(FEED);
     renderWithProviders(<FilePanel workspaceId="ws" onClose={() => {}} files={[]} onAddContext={onAddContext}
-      target={chart({ symbol: 'AAPL' })} />);
-    const button = await screen.findByRole('button', { name: 'Exit the replay to add the chart to context' });
-    expect(button).toHaveAttribute('aria-disabled', 'true');
-    act(() => button.click());
-    expect(onAddContext).not.toHaveBeenCalled();
-  });
-
-  it('adds the live chart to context once it is not replaying', async () => {
-    const onAddContext = vi.fn();
-    renderWithProviders(<FilePanel workspaceId="ws" onClose={() => {}} files={[]} onAddContext={onAddContext}
-      target={chart({ symbol: 'AAPL' })} />);
+      target={chart({ symbol: 'AAPL', replay: { source: 'backtest', ref: 'run-12' } })} />);
     const button = await screen.findByRole('button', { name: 'Add chart to context' });
     act(() => button.click());
-    expect(onAddContext).toHaveBeenCalledWith(expect.objectContaining({ source: 'chart', label: 'AAPL · 1day' }));
+    await waitFor(() => expect(onAddContext).toHaveBeenCalled());
+    expect((await onAddContext.mock.calls[0][0].card).text).toContain('Bar replay: the chart stops at 2020-05-04');
   });
 
   it('opens a live chart with no replay at all', async () => {
