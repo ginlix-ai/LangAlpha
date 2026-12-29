@@ -23,7 +23,7 @@ import {
   type ShowLayersRequest,
 } from '../stores/layerViewStore';
 import type { StoredChartLayer } from '../types/chartLayer';
-import type { SingleChartView } from '../types/chartView';
+import type { ChartSettings, SingleChartView } from '../types/chartView';
 import type { ChartKey } from '@/lib/bars/chartId';
 import type { TimeGrid } from '../utils/chartLayer/timeGrid';
 import { chartLayersKey } from '../utils/chartLayerCache';
@@ -48,6 +48,7 @@ export interface UseLayerFramingArgs {
   symbol: string;
   interval: string;
   theme: 'light' | 'dark';
+  settings: ChartSettings;
   defaultView: DefaultBarsView | undefined;
   /** Off on the TradingView chart, which has no view to report. */
   enabled: boolean;
@@ -98,6 +99,7 @@ export function useLayerFraming({
   symbol,
   interval,
   theme,
+  settings,
   defaultView,
   enabled,
   loading,
@@ -140,6 +142,7 @@ export function useLayerFraming({
       range: chart.timeScale().getVisibleLogicalRange(),
       width: rect.width,
       height: rect.height,
+      settings,
     });
   };
 

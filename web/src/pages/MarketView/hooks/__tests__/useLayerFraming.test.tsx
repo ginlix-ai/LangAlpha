@@ -33,6 +33,7 @@ const args = (layers: UseLayerFramingArgs['layers']): UseLayerFramingArgs => ({
   symbol: 'NVDA',
   interval: '1day',
   theme: 'light',
+  settings: { ma: [20, 50], rsi: null, candle: 'standard', volume: ['session'], scale: 'normal' },
   defaultView: undefined,
   enabled: true,
   loading: false,

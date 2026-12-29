@@ -64,6 +64,18 @@ def test_invalid_rejected(bad):
         ChartView.model_validate(_view(**bad))
 
 
+SETTINGS = {"ma": [20, 50], "rsi": 7, "candle": "hollow", "volume": ["session"], "scale": "log"}
+
+
+def test_what_the_chart_draws_is_kept():
+    assert ChartView.model_validate(_view(settings=SETTINGS)).model_dump() == _view(settings=SETTINGS)
+
+
+@pytest.mark.parametrize("bad", ["junk", {}, {**SETTINGS, "candle": "renko"}, {**SETTINGS, "ma": [0]}])
+def test_unreadable_settings_leave_the_view(bad):
+    assert ChartView.model_validate(_view(settings=bad)).model_dump() == _view()
+
+
 def test_an_invalid_view_is_dropped_not_the_request():
     request = _request(chart_views=[_view(theme="sepia"), "junk", _view()])
     assert request.chart_views == [ChartView.model_validate(_view())]

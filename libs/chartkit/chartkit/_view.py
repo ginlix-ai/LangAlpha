@@ -41,6 +41,8 @@ class UserView:
     #: The reader's language (``en-US``, ``zh-CN``), for the chart's own text.
     locale: str | None = None
     layout: dict | None = None
+    #: What they have the single chart draw: ``ma``, ``rsi``, ``candle``, ``volume``, ``scale``.
+    settings: dict | None = None
 
     @property
     def window(self) -> tuple[str, str] | None:
@@ -96,6 +98,7 @@ def user_views() -> list[UserView]:
             start=v.get("from") if isinstance(v.get("from"), str) and v.get("from") else None,
             end=v.get("to") if isinstance(v.get("to"), str) and v.get("to") else None,
             layout=v.get("layout") if isinstance(v.get("layout"), dict) else None,
+            settings=v.get("settings") if isinstance(v.get("settings"), dict) else None,
             locale=v.get("locale") if isinstance(v.get("locale"), str) and len(v["locale"]) <= 35 else None,
         ))
     return views
@@ -104,6 +107,11 @@ def user_views() -> list[UserView]:
 def user_locale() -> str | None:
     """The reader's language, from any chart they sent: it is theirs, not one chart's."""
     return next((v.locale for v in user_views() if v.locale), None)
+
+
+def user_settings() -> dict | None:
+    """What the user has the single chart draw, from any chart they sent: one choice for all their charts."""
+    return next((v.settings for v in user_views() if v.settings), None)
 
 
 def _clamp(v, lo, hi) -> int | None:

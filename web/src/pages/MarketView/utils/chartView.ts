@@ -9,7 +9,7 @@
 
 import { displaySpelling } from '@/lib/bars/exchanges';
 import type { Locale } from '@/lib/locale';
-import type { SingleChartView } from '../types/chartView';
+import type { ChartSettings, SingleChartView } from '../types/chartView';
 import { normalizeTimeframe } from '@/lib/bars/chartId';
 import { gridFor, indexToSeconds, layerTimeToSeconds, resolveIndex, secondsToLayerTime } from './chartLayer/timeGrid';
 import type { LogicalFrame } from './layerFrame';
@@ -28,6 +28,7 @@ export function buildChartView({
   range,
   width,
   height,
+  settings,
 }: {
   symbol: string;
   interval: string;
@@ -37,6 +38,7 @@ export function buildChartView({
   range: LogicalFrame | null;
   width: number;
   height: number;
+  settings: ChartSettings;
 }): SingleChartView | null {
   if (!symbol || barTimes.length === 0 || !range) return null;
   if (!Number.isFinite(range.from) || !Number.isFinite(range.to)) return null;
@@ -61,6 +63,7 @@ export function buildChartView({
     to: secondsToLayerTime(toSecs, daily),
     width: w,
     height: h,
+    settings,
   };
 }
 

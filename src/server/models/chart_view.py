@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, ValidatorFunctionWrapHandler, field_validator, model_validator
 
 from src.tools.chart_annotation.schemas import Timeframe
 
@@ -51,6 +51,16 @@ class LayoutView(BaseModel):
     right: list[Annotated[float, Field(ge=0, le=20_000)]] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
 
 
+class ChartSettings(BaseModel):
+    """What the reader has the single chart draw; no ``rsi`` is RSI off."""
+
+    ma: list[Annotated[int, Field(ge=1, le=500)]] = Field(max_length=10)
+    rsi: Annotated[int, Field(ge=2, le=200)] | None = None
+    candle: Literal["standard", "hollow", "heikin-ashi", "ohlc", "volume-profile"]
+    volume: list[Literal["session", "profile", "bubbles"]] = Field(max_length=3)
+    scale: Literal["normal", "log", "percent"]
+
+
 class ChartView(BaseModel):
     """One chart on screen: symbol, interval, theme, language, visible range and size."""
 
@@ -68,6 +78,17 @@ class ChartView(BaseModel):
     # the snapshot's default rather than losing the view.
     locale: Optional[str] = None
     layout: LayoutView | None = Field(default=None, exclude_if=lambda v: v is None)
+    settings: ChartSettings | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @field_validator("settings", mode="wrap")
+    @classmethod
+    def _readable_settings(cls, v: Any, validate: ValidatorFunctionWrapHandler) -> Optional[ChartSettings]:
+        # Like the locale: unreadable settings cost the snapshot those, not the view.
+        try:
+            return validate(v)
+        except ValidationError:
+            logger.warning("Dropped a chart view's settings")
+            return None
 
     @model_validator(mode="after")
     def _primary_window(self):

@@ -1,5 +1,6 @@
 import type { Locale } from '@/lib/locale';
 import type { Timeframe } from '@/lib/bars/chartId';
+import type { CandleType, VolumeType } from '@/packs/finance/marketLayouts/model.mjs';
 
 /**
  * What a chart on screen looks like, sent with a chat message so the agent's
@@ -24,6 +25,20 @@ export interface LayoutWindow {
   manual?: boolean[];
 }
 
+/**
+ * What the reader has the single chart draw. Theirs across symbols, and only
+ * their browser holds it, so a snapshot has no other way to know it.
+ */
+export interface ChartSettings {
+  /** Periods of the moving averages shown. */
+  ma: number[];
+  /** Period of the RSI pane, or null when it is off. */
+  rsi: number | null;
+  candle: CandleType;
+  volume: VolumeType[];
+  scale: 'normal' | 'log' | 'percent';
+}
+
 type ViewInfo = {
   symbol: string;
   timeframe: Timeframe;
@@ -35,7 +50,7 @@ type ViewInfo = {
   height: number;
 };
 
-export type SingleChartView = ViewInfo & { from: string; to: string; layout?: undefined };
+export type SingleChartView = ViewInfo & { from: string; to: string; settings: ChartSettings; layout?: undefined };
 // A layout can have healthy panes even when the primary interval has no bars.
 export type ChartView = SingleChartView | (ViewInfo & { layout: LayoutWindow } & (
   { from: string; to: string } | { from: null; to: null }

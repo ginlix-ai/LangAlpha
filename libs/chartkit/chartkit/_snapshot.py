@@ -4,7 +4,7 @@ The render page is the app's ``MarketChart`` alone, run in the sandbox's headles
 (``_renderer``). The chart paints the user's bars from the market-data tool, asked for the windows
 the app's chart asks for (``_bars_source``), not the agent's DataFrame, which draws the candles
 only when the tool cannot answer. Theme, size and window are the user's when their message carried
-their chart's view (``_view``), and a layer is framed by the rule the live chart frames it with
+their chart's view (``_view``), as are its indicators, and a layer is framed by the rule the live chart frames it with
 when it lands. The printed report (``_report``) says what the picture cannot.
 """
 
@@ -23,7 +23,7 @@ from .protocol import SNAPSHOT_DIR_ENV
 from ._renderer import RENDERER, SnapshotJob, SnapshotUnavailable
 from ._report import report
 from ._util import _fail, chart_bars, job_env
-from ._view import choose_frame, choose_look, user_locale, user_view
+from ._view import choose_frame, choose_look, user_locale, user_settings, user_view
 from .data import ohlc_missing
 
 
@@ -82,6 +82,10 @@ def _take(call: str, asked: _Asked, *, symbol: str, tf: str, tz: str, df, idx, l
           notes: list[str] | None = None, counts: str = "") -> dict:
     user, others = user_view(symbol, tf)
     look = choose_look(call, symbol, tf, user, others, asked.theme, asked.width, asked.height)
+    look_line = look.line
+    if user and user.layout:
+        look_line = (f"The user has a multi-pane layout open on {symbol} {tf}, not this chart: "
+                     "`la layouts inspect --current` shows it.")
     frame = choose_frame(call, asked.view, layer, user, tf, tz)
     out = _out_path(asked.path, name, call)
     df_rows, df_gap = None, None
@@ -94,9 +98,10 @@ def _take(call: str, asked: _Asked, *, symbol: str, tf: str, tz: str, df, idx, l
     job = SnapshotJob(
         symbol=symbol, timeframe=tf, tz=tz, layer=layer, path=str(out),
         theme=look.theme, width=look.width, height=look.height, locale=user_locale() or "en-US",
+        settings=user_settings(),
         bars=ChartBars(symbol, tf, tz, df_rows, df_gap), frame=frame, user=user,
         currency=(getattr(df, "attrs", {}) or {}).get("currency") if df is not None else None,
-        df=df, idx=idx, look_line=look.line, notes=tuple(notes or ()), counts=counts,
+        df=df, idx=idx, look_line=look_line, notes=tuple(notes or ()), counts=counts,
     )
     try:
         rendered = RENDERER.run(job)

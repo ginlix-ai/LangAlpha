@@ -27,6 +27,7 @@ import { useHiddenLayers } from '../stores/layerViewStore';
 import type { BuiltinIndicators } from '../utils/chartLayer/builtinDuplicates';
 import type { LayerFrameReporter } from '../utils/chartLayer/layerReport';
 import type { StoredChartLayer } from '../types/chartLayer';
+import type { ChartSettings } from '../types/chartView';
 import type { ChartKey } from '@/lib/bars/chartId';
 import { installChartLayersDevHelper } from '../utils/chartLayersDevHelper';
 import { clipLayers } from '@/packs/finance/replay/clipLayers';
@@ -115,6 +116,8 @@ export interface ChartLayerIntegrationArgs {
   symbol: string;
   interval: string;
   theme: string;
+  /** What the reader has the chart draw, for its view. */
+  settings: ChartSettings;
   enabled: boolean;
   /** Off while a selection tool is armed: its gestures own the chart. */
   explainEnabled: boolean;
@@ -143,6 +146,7 @@ export function useChartLayerIntegration({
   symbol,
   interval,
   theme,
+  settings,
   enabled,
   explainEnabled,
   defaultView,
@@ -161,6 +165,7 @@ export function useChartLayerIntegration({
     symbol,
     interval,
     theme: layerTheme,
+    settings,
     defaultView,
     enabled,
     loading,

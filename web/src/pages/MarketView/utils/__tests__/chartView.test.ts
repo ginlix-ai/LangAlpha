@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildChartView, logicalRangeForTimes } from '../chartView';
+import type { ChartSettings } from '../../types/chartView';
 
 const DAY = 86400;
 const MIN = 60;
@@ -25,7 +26,8 @@ function weekdayBars(count: number, last = Date.UTC(2026, 9, 30) / 1000): number
   return out;
 }
 
-const base = { symbol: 'GOOG', theme: 'dark' as const, locale: 'zh-CN' as const, width: 1180.4, height: 760 };
+const settings: ChartSettings = { ma: [20], rsi: 7, candle: 'hollow', volume: ['session'], scale: 'log' };
+const base = { symbol: 'GOOG', theme: 'dark' as const, locale: 'zh-CN' as const, width: 1180.4, height: 760, settings };
 
 describe('buildChartView', () => {
   it('names the visible window in the chart time convention, sized to the canvas', () => {
@@ -33,7 +35,7 @@ describe('buildChartView', () => {
     const view = buildChartView({ ...base, interval: '1min', barTimes: bars, range: { from: 960, to: 1919 } });
     expect(view).toEqual({
       symbol: 'GOOG', timeframe: '1min', theme: 'dark', locale: 'zh-CN',
-      from: '2026-10-30T04:00', to: '2026-10-30T19:59', width: 1180, height: 760,
+      from: '2026-10-30T04:00', to: '2026-10-30T19:59', width: 1180, height: 760, settings,
     });
   });
 

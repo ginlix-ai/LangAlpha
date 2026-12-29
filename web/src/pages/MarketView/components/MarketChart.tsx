@@ -65,7 +65,9 @@ import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComme
 import { useChartComments } from '../hooks/useChartComments';
 import { Eye, EyeOff, SlidersHorizontal, Settings2, Maximize2, Minimize2, ChevronDown, Plus, Minus, RotateCcw, Menu } from 'lucide-react';
 
-import { loadPref, savePref } from '../utils/prefs';
+import { loadPref, loadRsiPref, savePref } from '../utils/prefs';
+import { SCALE_NAMES } from '../utils/chartSettings';
+import { useSavePref } from '../hooks/useSavePref';
 import type { Freshness, SnapshotData } from '@/types/market';
 import type { BarData } from '../hooks/useMarketDataWS';
 import { useOnClickOutside } from '@/hooks/useOnClickOutside';
@@ -333,10 +335,10 @@ const MarketChart = React.memo(function MarketChart({
   // Keep the periods when a group is hidden. Older preferences used [] for no MAs.
   const [maPeriods, setMaPeriods] = useState<number[]>(() => loadPref('maPeriods', DEFAULT_ENABLED_MA));
   const [showMa, setShowMa] = useState(() => maPeriods.length > 0 && loadPref<boolean>('showMa', true) !== false);
-  const [rsiPeriod, setRsiPeriod] = useState<number>(() => loadPref('rsiPeriod', 14));
-  const [showRsi, setShowRsi] = useState(() => loadPref<boolean>('showRsi', true) !== false);
+  const [rsi, setRsi] = useState(loadRsiPref);
+  const showRsi = rsi.shown;
   const enabledMaPeriods = showMa ? maPeriods : NO_MAS;
-  const activeRsiPeriod = showRsi ? rsiPeriod : null;
+  const activeRsiPeriod = showRsi ? rsi.period : null;
 
   // Chart mode: 'custom' (our lightweight-charts) or 'tradingview' (full TV widget) (persisted)
   const [chartMode, setChartMode] = useState<string>(() => loadPref('chartMode', 'custom'));
@@ -460,16 +462,14 @@ const MarketChart = React.memo(function MarketChart({
   const symbolRef = useRef(symbol);
   useEffect(() => { symbolRef.current = symbol; }, [symbol]);
 
-  // Persist user preferences to localStorage
-  useEffect(() => { savePref('maPeriods', maPeriods); }, [maPeriods]);
-  useEffect(() => { savePref('showMa', showMa); }, [showMa]);
-  useEffect(() => { savePref('showRsi', showRsi); }, [showRsi]);
-  useEffect(() => { savePref('rsiPeriod', rsiPeriod); }, [rsiPeriod]);
-  useEffect(() => { savePref('chartMode', chartMode); }, [chartMode]);
-  useEffect(() => { savePref('overlayVisibility', overlayVisibility); }, [overlayVisibility]);
-  useEffect(() => { savePref('priceScaleMode', priceScaleMode); }, [priceScaleMode]);
-  useEffect(() => { savePref('magnetMode', magnetMode); }, [magnetMode]);
-  useEffect(() => { savePref('annotationsVisible', annotationsVisible); }, [annotationsVisible]);
+  useSavePref('maPeriods', maPeriods);
+  useSavePref('showMa', showMa);
+  useSavePref('rsi', rsi);
+  useSavePref('chartMode', chartMode);
+  useSavePref('overlayVisibility', overlayVisibility);
+  useSavePref('priceScaleMode', priceScaleMode);
+  useSavePref('magnetMode', magnetMode);
+  useSavePref('annotationsVisible', annotationsVisible);
 
   // Keep chart theme ref synced for stable callbacks
   const ctRef = useRef(ct);
@@ -1355,6 +1355,13 @@ const MarketChart = React.memo(function MarketChart({
     symbol,
     interval,
     theme,
+    settings: {
+      ma: enabledMaPeriods,
+      rsi: activeRsiPeriod,
+      candle: priceStyle.candle ?? 'standard',
+      volume: [...(priceStyle.volumeOverlays ?? ['session'])],
+      scale: SCALE_NAMES[priceScaleMode] ?? 'normal',
+    },
     enabled: isCustom,
     explainEnabled: !chartComments.mode,
     defaultView,
@@ -1660,7 +1667,7 @@ const MarketChart = React.memo(function MarketChart({
       <div className="dropdown-section">
         <button type="button" className="indicator-toggles-label indicator-visibility tap-target"
           title={showRsi ? t('marketView:chart.hideRsi') : t('marketView:chart.showRsi')}
-          aria-pressed={showRsi} onClick={() => setShowRsi(!showRsi)}>
+          aria-pressed={showRsi} onClick={() => setRsi({ ...rsi, shown: !showRsi })}>
           {showRsi ? <Eye size={14} /> : <EyeOff size={14} />} RSI
         </button>
         <div className="indicator-toggles">
@@ -1672,7 +1679,7 @@ const MarketChart = React.memo(function MarketChart({
               style={activeRsiPeriod === p ? { color: 'var(--color-accent-primary)', borderColor: 'var(--color-accent-primary)' } : undefined}
               aria-label={`RSI (${p})`}
               aria-pressed={activeRsiPeriod === p}
-              onClick={() => { setRsiPeriod(p); setShowRsi(true); }}
+              onClick={() => setRsi({ period: p, shown: true })}
             >
               {p}
             </button>
@@ -1763,7 +1770,7 @@ const MarketChart = React.memo(function MarketChart({
   const hasIndicators = showRsi || showMa;
   const readouts = <IndicatorReadouts indicators={indicators} decimals={displayCurrency.decimals}
     periods={enabledMaPeriods} period={activeRsiPeriod} trigger={indicatorTrigger}
-    hideMa={handleToggleMa} hideRsi={() => setShowRsi(false)} />;
+    hideMa={handleToggleMa} hideRsi={() => setRsi({ ...rsi, shown: false })} />;
 
   const renderViewButtons = () => (
     <>
