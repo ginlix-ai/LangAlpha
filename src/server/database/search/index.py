@@ -455,18 +455,37 @@ async def stale_turns_since(
         async with conn.cursor(row_factory=class_row(StaleThread)) as cur:
             await cur.execute(
                 f"""
-                SELECT r.conversation_thread_id::text AS thread_id,
-                       array_agg(r.turn_index ORDER BY r.turn_index) AS turns
-                FROM conversation_responses r
-                JOIN conversation_threads t
-                  ON t.conversation_thread_id = r.conversation_thread_id
-                JOIN workspaces w ON w.workspace_id = t.workspace_id
-                {_STALE_TURN}
-                  AND r.usage_settled_at >= %(since)s
-                  AND w.status <> 'deleted'
-                  {keyset}
-                GROUP BY r.conversation_thread_id
-                ORDER BY {_BY_THREAD.order_by}
+                -- The window's threads first, in order, then a thread at a time
+                -- until the page is full. As one join under the ORDER BY and
+                -- LIMIT, the planner could walk every thread there is for the
+                -- first stale one, and most passes have none. The window's runs
+                -- by themselves, or it could walk the runs of every thread.
+                WITH recent AS MATERIALIZED (
+                    SELECT r.conversation_thread_id, r.conversation_response_id
+                    FROM conversation_responses r
+                    WHERE r.usage_settled_at >= %(since)s
+                      {keyset}
+                )
+                SELECT o.conversation_thread_id::text AS thread_id, stale.turns
+                FROM (
+                    SELECT r.conversation_thread_id,
+                           array_agg(r.conversation_response_id) AS runs
+                    FROM recent r
+                    GROUP BY r.conversation_thread_id
+                    ORDER BY {_BY_THREAD.order_by}
+                ) o
+                CROSS JOIN LATERAL (
+                    SELECT array_agg(r.turn_index ORDER BY r.turn_index) AS turns
+                    FROM conversation_responses r
+                    JOIN conversation_threads t
+                      ON t.conversation_thread_id = r.conversation_thread_id
+                    JOIN workspaces w ON w.workspace_id = t.workspace_id
+                    {_STALE_TURN}
+                      AND r.conversation_response_id = ANY(o.runs)
+                      AND w.status <> 'deleted'
+                    HAVING count(*) > 0
+                ) stale
+                ORDER BY o.conversation_thread_id DESC
                 LIMIT %(limit)s
                 """,
                 params,
