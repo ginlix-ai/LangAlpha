@@ -29,6 +29,12 @@ import './Sidebar.css';
 // never fetches the button or its copy.
 const AppUpdate = lazy(withCopy(() => import('./AppUpdate'), ['appUpdate']));
 
+/** The strip's ref: index.html's fallback strip stands down while this one is
+ *  in the page. Set on that element, so nothing else is restyled. */
+function handOverWindowDrag(strip: HTMLDivElement | null) {
+  document.getElementById('window-drag')?.toggleAttribute('data-handed-over', strip !== null);
+}
+
 interface AppSidebarProps {
   /** Out of the layout, Arc-style; the shell owns it and the content column. */
   hidden: boolean;
@@ -145,7 +151,7 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
       onPointerEnter={peek.panelHover?.onPointerEnter}
       onPointerLeave={peek.panelHover?.onPointerLeave}
     >
-      <div className="sidebar-window-drag" aria-hidden="true" />
+      <div ref={handOverWindowDrag} className="sidebar-window-drag" aria-hidden="true" />
       {/* The panel's share of the top bar, under the bar's corner. */}
       <div className="sidebar-panel-header" data-chrome="drag" />
 

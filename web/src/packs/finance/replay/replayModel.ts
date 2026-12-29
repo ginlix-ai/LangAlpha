@@ -92,16 +92,7 @@ export function stretchFinder({ interval, stretches }: Pick<ReplayFeed, 'interva
  */
 export function chartClock(feedInterval: string, tz: string): (t: number) => number {
   if (isDailyInterval(feedInterval)) return feedMoment(feedInterval);
-  // The zone's offset holds for the hour, and an Intl read per row is slow on a long ledger.
-  const offsets = new Map<number, number>();
-  const offsetAt = (hour: number) => {
-    let offset = offsets.get(hour);
-    if (offset === undefined) {
-      offset = utcMsToChartSec(hour * 3600 * 1000, tz) - hour * 3600;
-      offsets.set(hour, offset);
-    }
-    return offset;
-  };
+  const offsetAt = (hour: number) => utcMsToChartSec(hour * 3600 * 1000, tz) - hour * 3600;
   return (t) => {
     const hour = Math.floor(t / 3600);
     const offset = offsetAt(hour);
