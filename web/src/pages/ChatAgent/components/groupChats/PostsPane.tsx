@@ -120,7 +120,9 @@ export function PostsPane({
     lastKey: last?.key ?? null,
     lastMine: !!last && last.author.kind === 'member' && last.author.user_id === meId,
     count: posts.length,
-    hasMore: place.hasMore,
+    // A page that failed waits for the button: a list too short to scroll
+    // reads back on its own, and would ask again at once for as long as it fails.
+    hasMore: place.hasMore && !place.olderFailed,
     loadingOlder: place.loadingOlder,
     loadOlder: place.loadOlder,
     active,
