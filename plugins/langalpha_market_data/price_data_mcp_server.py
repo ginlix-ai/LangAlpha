@@ -103,6 +103,7 @@ except ModuleNotFoundError:  # imported as a package module (tests)
         resolve_interval,
     )
 
+from mcp_servers._asset_class import COMMODITIES, AssetClassError, pair_class, price_places, symbol_in_class
 from mcp_servers._dates import (
     NEW_YORK,
     Bounds,
@@ -356,7 +357,8 @@ async def _fetch_stock_series(
     if ref and ref.asset_class in (AssetClass.CRYPTO, AssetClass.FX):
         # Explicit pair spellings resolve even with an equity hint. The stock
         # endpoint silently returns no bars for these.
-        asset = "crypto" if ref.asset_class == AssetClass.CRYPTO else "forex"
+        # A coin whose ticker is also a currency code (MNTUSD) reads as FX in the ref.
+        asset = "forex" if pair_class(symbol) == "forex" else "crypto"
         return await _fetch_asset_series(symbol, asset, interval, start_date, end_date)
     (name, _), (ok, err) = await asyncio.gather(
         _names.display_names(resolved[1]),
@@ -551,7 +553,7 @@ async def _fetch_chain_bars(
             symbol=display,
         ))
 
-    places = minor_unit_places(legacy)
+    places = minor_unit_places(legacy) or price_places(legacy, "commodity")
     window = None
     try:
         # An intraday bound FMP would drop, or a reversed window, is refused
@@ -697,6 +699,12 @@ async def get_asset_data(
             supported=_ASSET_TYPES,
         )
 
+    try:
+        symbol = symbol_in_class(symbol, at)
+    except AssetClassError as exc:
+        held = {"supported": list(COMMODITIES)} if at == "commodity" else {}
+        return error_from_exception(exc, "Invalid symbol.", symbol=symbol, **held)
+
     if at == "stock":
         env, err = await _fetch_stock_series(symbol, interval, start_date, end_date)
     else:
@@ -786,7 +794,7 @@ async def _fetch_asset_series(
         rows = window.rows(rows)
 
     env = {
-        "data": _display_rows(rows or [], symbol, intraday=intraday),
+        "data": _display_rows(rows or [], symbol, intraday=intraday, places=price_places(symbol, at)),
         "source": "fmp",
         "symbol": display,
         "interval": canonical,

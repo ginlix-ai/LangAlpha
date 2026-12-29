@@ -38,6 +38,7 @@ _LOCK_VOLATILE_KEYS: frozenset[str] = frozenset({"installedAt", "updatedAt"})
 # ship and hash them explicitly whenever any builtin server file ships, or the
 # servers crash on import in synced sandboxes (and prune would delete them).
 _MCP_SHARED_RUNTIME_FILES: tuple[str, ...] = (
+    "_asset_class.py",
     "_bootstrap.py",
     "_browser.py",
     "_dates.py",
