@@ -553,7 +553,7 @@ async def _fetch_chain_bars(
             symbol=display,
         ))
 
-    places = minor_unit_places(legacy)
+    places = minor_unit_places(legacy) or price_places(legacy, "commodity")
     window = None
     try:
         # An intraday bound FMP would drop, or a reversed window, is refused

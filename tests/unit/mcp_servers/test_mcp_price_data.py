@@ -579,11 +579,25 @@ class TestGetAssetData:
         client.get_commodity_price.return_value = [
             {"date": "2025-01-02", "open": 445.75, "high": 445.75, "low": 445.75, "close": 445.75, "volume": 7}
         ]
-        with patch(f"{_MOD}.get_fmp_client", return_value=client):
+        client.get_stock_price.return_value = client.get_commodity_price.return_value
+        with _force_fmp_path(mod), patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_asset_data(symbol, asset_class="commodity")
+            as_stock = await mod.get_stock_data(symbol)
 
-        assert result["currency"] == "USD"
-        assert (result["data"][0]["close"], result["data"][0]["volume"]) == (close, 7)
+        for answer in (result, as_stock):
+            assert answer["currency"] == "USD"
+            assert (answer["data"][0]["close"], answer["data"][0]["volume"]) == (close, 7)
+
+    @pytest.mark.asyncio
+    async def test_a_fund_whose_ticker_ends_in_usx_is_not_in_cents(self):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        client = _fmp_client()
+        client.get_stock_price.return_value = [{"date": "2025-01-02", "close": 49.24}]
+        with _force_fmp_path(mod), patch(f"{_MOD}.get_fmp_client", return_value=client):
+            result = await mod.get_stock_data("DFUSX")
+
+        assert result["data"][0]["close"] == 49.24
 
     @pytest.mark.asyncio
     async def test_a_coin_named_like_a_currency_is_crypto_when_asked_for_as_a_stock(self):

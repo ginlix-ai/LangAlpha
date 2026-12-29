@@ -72,6 +72,7 @@ from data_client.normalize import (
 )
 from data_client.langalpha_data import close_langalpha_data_mcp_client, get_langalpha_data_mcp_client
 from data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
+from mcp_servers._asset_class import price_places
 from mcp_servers._envelope import (
     STOCK_INTERVALS,
     chronological,
@@ -929,7 +930,7 @@ async def get_technical_indicator(
                 if isinstance(row, dict) and row.get("date") else row
                 for row in rows
             ]
-        places = minor_unit_places(symbol)
+        places = minor_unit_places(symbol) or price_places(api, "commodity")
         if places:
             fields = ["open", "high", "low", "close"]
             if indicator not in {"rsi", "williams", "adx"}:
