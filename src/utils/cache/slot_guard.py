@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from uuid import uuid4
@@ -65,6 +65,18 @@ async def acquire_slot_member(
     return SlotAdmission(
         allowed=True, current=current, limit=limit, slot_id=slot_id, admitted_at=now
     )
+
+
+async def slots_held(redis, keys: Sequence[str], *, stale_after: int) -> list[int]:
+    """How many live holders each of ``keys`` has, in one round trip, for
+    callers waiting their turn to look before they ask again. A refused
+    admission counts itself until it rolls back, so asking on every look costs
+    more and can turn away another caller while a slot is free."""
+    after = f"({time.time() - stale_after}"
+    pipe = redis.pipeline(transaction=False)
+    for key in keys:
+        pipe.zcount(key, after, "+inf")
+    return await pipe.execute()
 
 
 async def extend_slot_member(redis, key: str, slot_id: str, *, score: float) -> None:

@@ -62,10 +62,24 @@ class _FakePipeline:
         self._ops.append(("expire", key, ttl))
         return self
 
+    def zcount(self, key, lo, hi):
+        self._ops.append(("zcount", key, lo, hi))
+        return self
+
     async def execute(self):
         results = []
+        if self._ops[0][0] == "zcount":
+            self._redis.looks += 1
+            if self._redis.fail_looks:
+                raise ConnectionError("redis dropped the read")
+        else:
+            self._redis.admissions += 1
         for op in self._ops:
-            if op[0] == "zremrangebyscore":
+            if op[0] == "zcount":
+                # The holders past the exclusive bound, the only form a look asks.
+                scores = self._redis.zsets.get(op[1], {}).values()
+                results.append(sum(s > float(op[2].removeprefix("(")) for s in scores))
+            elif op[0] == "zremrangebyscore":
                 _, key, _lo, hi = op
                 members = self._redis.zsets.setdefault(key, {})
                 removed = [m for m, s in members.items() if s <= hi]
@@ -87,8 +101,11 @@ class FakeRedis:
     def __init__(self, fail=False):
         self.zsets: dict[str, dict[str, float]] = {}
         self.fail = fail
+        self.fail_looks = False
+        self.admissions = 0
+        self.looks = 0
 
-    def pipeline(self):
+    def pipeline(self, transaction=True):
         if self.fail:
             raise ConnectionError("redis is down")
         return _FakePipeline(self)
@@ -218,6 +235,61 @@ class TestAdmission:
         assert _holders(redis) == {}
 
     @pytest.mark.asyncio
+    async def test_a_freed_slot_is_taken_at_once_however_long_the_run_has_waited(
+        self, redis
+    ):
+        """The wait between looks must not grow, or the longest-queued run is the
+        last to notice a freed slot. While it waits it only reads: an admission
+        that is refused counts itself, which can refuse another run too."""
+        key = code_run_key("comp-1")
+        redis.zsets[key] = {"someone-else": time.time()}
+        admitted_at: list[float] = []
+
+        async def queued():
+            async with code_run_slot("comp-1", tier="standard"):
+                admitted_at.append(time.monotonic())
+
+        run = asyncio.create_task(queued())
+        await asyncio.sleep(1.0)
+        assert redis.admissions == 1 and 8 <= redis.looks <= 21
+        redis.zsets[key].clear()
+        freed_at = time.monotonic()
+        await run
+        assert admitted_at[0] - freed_at < 0.3
+        assert redis.admissions == 2
+
+    @pytest.mark.asyncio
+    async def test_a_crowded_worker_looks_no_more_often_in_all(self, redis):
+        """Every look is a round trip on the worker's event loop, so one serves
+        all its queued runs, whichever computers they wait for. A freed slot
+        goes to the run that has waited longest, and wakes no other."""
+        keys = [code_run_key(f"comp-{c}") for c in range(5)]
+        for key in keys:
+            redis.zsets[key] = {"someone-else": time.time()}
+        admitted: list[int] = []
+
+        async def queued(i: int):
+            async with code_run_slot(f"comp-{i % 5}", tier="standard"):
+                admitted.append(i)
+                await asyncio.sleep(60)
+
+        runs = []
+        for i in range(100):
+            runs.append(asyncio.create_task(queued(i)))
+            await asyncio.sleep(0)
+        await asyncio.sleep(1.0)
+        assert 8 <= redis.looks <= 21 and redis.admissions == 100
+        redis.zsets[keys[3]].clear()
+        await asyncio.sleep(0.3)
+        assert admitted == [3] and redis.admissions == 101
+        for run in runs:
+            run.cancel()
+        await asyncio.gather(*runs, return_exceptions=True)
+        assert code_admission._queued == []
+        # Nothing queued, so nothing looks.
+        await asyncio.wait_for(code_admission._looker, 1)
+
+    @pytest.mark.asyncio
     async def test_a_performance_machine_admits_two_at_once(self, redis):
         entered = asyncio.Event()
 
@@ -306,6 +378,39 @@ class TestFailOpen:
         # The other holder's member is untouched: a fail-open run holds nothing
         # and so can never release a slot it did not take.
         assert list(_holders(redis)) == ["someone-else"]
+
+    @pytest.mark.asyncio
+    async def test_redis_lost_while_queued_runs_unbounded(self, redis, monkeypatch):
+        monkeypatch.setattr(code_admission, "_LOOKS_LOST_S", 0.2)
+        redis.zsets[code_run_key("comp-1")] = {"someone-else": time.time()}
+
+        async def queued():
+            async with code_run_slot("comp-1", tier="standard") as slot_id:
+                return slot_id
+
+        run = asyncio.create_task(queued())
+        await asyncio.sleep(0.05)
+        redis.fail_looks = True
+        assert await asyncio.wait_for(run, 1) is None
+
+    @pytest.mark.asyncio
+    async def test_a_short_loss_of_redis_does_not_start_the_queued_runs(self, redis):
+        """Looks come so often that every queued run meets a restart."""
+        key = code_run_key("comp-1")
+        redis.zsets[key] = {"someone-else": time.time()}
+
+        async def queued():
+            async with code_run_slot("comp-1", tier="standard") as slot_id:
+                return slot_id
+
+        run = asyncio.create_task(queued())
+        await asyncio.sleep(0.05)
+        redis.fail_looks = True
+        await asyncio.sleep(0.4)
+        assert not run.done()
+        redis.fail_looks = False
+        redis.zsets[key].clear()
+        assert await asyncio.wait_for(run, 1) is not None
 
     @pytest.mark.asyncio
     async def test_a_release_failure_does_not_break_the_run(
