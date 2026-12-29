@@ -358,8 +358,7 @@ export function forgetThreadDraft(threadId: string): void {
  *  for: what they wrote should not wait on this device for whoever uses it
  *  next. Taken while they are still signed in, with the headers that can
  *  delete the server's copies (those in open composers too, which close as the
- *  account goes), and run once the sign-out has gone through: a failed one
- *  leaves them signed in, drafts and all. */
+ *  account goes), and run once they are signed out here. */
 export async function composerDraftsClearer(): Promise<() => void> {
   const user = storageUser();
   if (!user) return () => {};

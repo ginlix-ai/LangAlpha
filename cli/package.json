@@ -32,5 +32,5 @@
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
   },
-  "packageManager": "pnpm@12.6.0"
+  "packageManager": "pnpm@12.30.1"
 }

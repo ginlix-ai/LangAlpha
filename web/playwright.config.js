@@ -45,14 +45,18 @@ const NO_PACKS_SPEC = /no-packs\.spec\.js/;
  * answers the chunks without a directory listing per request). Each app
  * builds into its own directory, since the env it bakes in differs.
  *
+ * Vite refuses a second dev server or build of one checkout. The two apps here
+ * have their own ports and directories, and may run beside a dev server you
+ * already have open, so they pass that check by.
+ *
  * @param {number} port
  * @param {string | null} outDir
  * @param {string} [buildArgs]
  */
 function serve(port, outDir, buildArgs = '') {
-  if (!outDir) return { command: `npm run dev -- --port ${port}`, timeout: 60_000 };
+  if (!outDir) return { command: `npm run dev -- --port ${port} --bypass-lock`, timeout: 60_000 };
   return {
-    command: `npx vite build --outDir ${outDir} --logLevel error${buildArgs}`
+    command: `npx vite build --outDir ${outDir} --logLevel error --bypass-lock${buildArgs}`
       + ` && node e2e/preview-server.js --port ${port} --outDir ${outDir}`,
     // Playwright starts the servers one after the other, so each build has
     // its own budget, and a 4-vCPU runner builds several times slower than

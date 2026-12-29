@@ -524,7 +524,7 @@ jobs:
     # source of truth). A mismatch makes playwright test fail on a browser/
     # library version error.
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
     defaults:
       run:
         working-directory: web
