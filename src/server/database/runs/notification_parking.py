@@ -427,19 +427,21 @@ _BEHIND_SQL = (
     " AND (h.created_at, h.hook_outbox_id) < (o.created_at, o.hook_outbox_id)"
 )
 
-# The stale heads, and the stale rows queued behind one of them.
+# The stale heads, and the stale rows queued behind one of them. No row is
+# both: a head is parked and a queued row is not. Two arms rather than an OR,
+# which the open-rows index cannot serve, so it read every row kept.
 _STALE_REPORTS_SQL = f"""
 WITH heads AS (
-    SELECT o.hook_outbox_id, o.ordering_key, o.created_at
+    SELECT o.hook_outbox_id, o.hook_type, o.ordering_key, o.created_at
     FROM hook_outbox o
     WHERE {_STALE_HEAD_SQL}
 )
-SELECT o.hook_outbox_id, o.hook_type, o.created_at,
-       o.hook_outbox_id IN (SELECT hook_outbox_id FROM heads) AS head
+SELECT hook_outbox_id, hook_type, created_at, TRUE AS head FROM heads
+UNION ALL
+SELECT o.hook_outbox_id, o.hook_type, o.created_at, FALSE AS head
 FROM hook_outbox o
-WHERE o.hook_outbox_id IN (SELECT hook_outbox_id FROM heads)
-   OR ({_STALE_QUEUED_SQL}
-       AND EXISTS (SELECT 1 FROM heads h WHERE {_BEHIND_SQL}))
+WHERE {_STALE_QUEUED_SQL}
+  AND EXISTS (SELECT 1 FROM heads h WHERE {_BEHIND_SQL})
 """
 
 _CLOSE_SET_SQL = "SET status = 'done', completed_at = NOW(), next_retry_at = NULL"

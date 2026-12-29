@@ -117,3 +117,18 @@ async def test_reviving_dead_cleanup_reads_no_history(outbox, reads):
 
     assert [str(r["hook_outbox_id"]) for r in revived] == [due]
     assert read < FEW
+
+
+async def test_closing_stale_reports_reads_no_history(outbox, reads):
+    from src.server.database.runs.notification_parking import stale_parked_reports
+
+    week = timedelta(days=8)
+    head = await _job(reads.conn, outbox, "task_report_back", "pending", age=week, parked=True)
+    behind = await _job(reads.conn, outbox, "needs_input_wake", "pending", age=timedelta(days=7.5))
+    await _job(reads.conn, outbox, "task_report_back", "pending", age=timedelta(days=6))
+    await reads.conn.execute("ANALYZE hook_outbox")
+
+    stale, read = await reads("hook_outbox", stale_parked_reports)
+
+    assert {str(r["hook_outbox_id"]): r["head"] for r in stale} == {head: True, behind: False}
+    assert read < FEW
