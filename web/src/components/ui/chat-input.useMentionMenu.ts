@@ -70,7 +70,9 @@ function listed(thread: Thread): MentionThread | null {
  * the menu lists none (`mentionGroups`).
  */
 export function useMentionMenu({ threadId, workspaceId }: MentionPlace, open: boolean, query: string, files?: readonly string[] | null) {
-  const { data: allBots = NO_BOTS, enabled: botsOn, isPending: botsPending } = useBots();
+  const { data: cachedBots = NO_BOTS, enabled: botsOn, isPending: botsPending } = useBots();
+  // The list stays cached after the feature is turned off.
+  const allBots = botsOn ? cachedBots : NO_BOTS;
   const chatBot = conversationBotOf(allBots, threadId);
   const { ids: sharedIds, pending: sharedPending } = useSharedWorkspaceIds();
   const ownBotId = chatBot && !chatBot.shared ? chatBot.bot_id : null;

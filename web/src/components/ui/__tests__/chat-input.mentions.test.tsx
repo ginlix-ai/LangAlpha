@@ -11,6 +11,7 @@ import ChatInput, { type ChatInputProps } from '../chat-input';
 const api = vi.hoisted(() => ({
   shared: { enabled: false, data: undefined as unknown, isError: false },
   botsPending: false,
+  botsOn: true,
   byWorkspace: [] as unknown[],
   recent: [] as unknown[],
   botThreads: [] as unknown[],
@@ -30,7 +31,7 @@ vi.mock('../use-toast', () => ({ useToast: () => ({ toast: vi.fn() }), toast: vi
 vi.mock('@/hooks/useBots', async (actual) => {
   const bot = (name: string, more = {}) => ({ bot_id: name, name, handle: name.toLowerCase(), settings: {}, thread_id: `chat-${name}`, ...more });
   const data = [bot('Sage'), bot('Quill'), bot('Team', { shared: { workspace_id: 'ws-s', workspace_name: 'Desk', may_edit: false } })];
-  return { ...(await actual<object>()), useBots: () => (api.botsPending ? { data: undefined, isPending: true, enabled: true } : { data, isPending: false, enabled: true }), useBotThreads: () => ({ data: { threads: api.botThreads }, isLoading: false }) };
+  return { ...(await actual<object>()), useBots: () => (api.botsPending ? { data: undefined, isPending: true, enabled: true } : { data, isPending: false, enabled: api.botsOn }), useBotThreads: () => ({ data: { threads: api.botThreads }, isLoading: false }) };
 });
 vi.mock('@/hooks/useSharedWorkspaces', async (actual) => ({
   ...(await actual<object>()),
@@ -76,6 +77,7 @@ beforeEach(() => {
   vi.mocked(searchConversations).mockResolvedValue({ threads: [], turns: [], files: [], next_cursor: { threads: null, turns: null, files: null }, failed: [] });
   api.shared = { enabled: false, data: undefined, isError: false };
   api.botsPending = false;
+  api.botsOn = true;
   api.byWorkspace = [thread('t1', 'Old here', 1), thread('t2', 'New here', 4), thread('self', 'This one', 9)];
   api.recent = [thread('t2', 'New here', 4), thread('t3', 'Launch plan', 8, { workspace_id: 'ws-2' })];
   api.botThreads = [thread('t4', 'Digest', 2)];
@@ -95,6 +97,12 @@ describe('ChatInput: the @ menu', () => {
     await waitFor(() => expect(listed()).toEqual([
       ["Sage's threads", ['Digest']], ['Recent threads', ['Launch plan', 'New here']], ['Bots', ['Quill']],
     ]));
+  });
+
+  it('offers no bot once the feature is off, though their list is still cached', async () => {
+    api.botsOn = false;
+    open({ threadId: 'self' });
+    await waitFor(() => expect(listed()).toEqual([['In this workspace', ['New here', 'Old here']], ['Recent threads', ['Launch plan']]]));
   });
 
   it('has no group of its own for the Chief of Staff', async () => {
