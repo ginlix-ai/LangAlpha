@@ -1,6 +1,6 @@
 """The charts a user is looking at as they send, a request's ``chart_views``.
 
-Never rendered into the prompt: the turn's sandbox jobs read them as
+The prompt names them in one line at most (``on_screen_reminder``); the turn's sandbox jobs read them as
 chartkit's ``CHART_VIEWS_ENV`` (``src/server/utils/chart_view_context.py``), so a chart
 snapshot the agent takes in that turn looks like what the user sees. They only
 shape the turn's snapshots, so an invalid one is dropped rather than failing
@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 # Exchange-local wall clock, no zone: the chart's own time convention.
 _VIEW_TIME = r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$"
 _LOCALE = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
+_VIEW_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 ViewDate = Annotated[str, Field(pattern=_VIEW_TIME)]
@@ -42,7 +43,7 @@ class LayoutSelection(BaseModel):
 class LayoutView(BaseModel):
     """The originating tab and pane windows for layout previews."""
 
-    id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    id: str = Field(pattern=f"^{_VIEW_ID.pattern}$")
     linked: bool
     selection: LayoutSelection | None = Field(default=None, exclude_if=lambda v: v is None)
     timeframes: list[Timeframe] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
@@ -64,6 +65,8 @@ class ChartSettings(BaseModel):
 class ChartView(BaseModel):
     """One chart on screen: symbol, interval, theme, language, visible range and size."""
 
+    # What the tab answers a live capture by; a layout's is ``layout.id``.
+    id: str | None = Field(default=None, exclude_if=lambda v: v is None)
     symbol: str = Field(..., min_length=1, max_length=32)
     timeframe: Timeframe
     theme: Literal["dark", "light"]
@@ -79,6 +82,11 @@ class ChartView(BaseModel):
     locale: Optional[str] = None
     layout: LayoutView | None = Field(default=None, exclude_if=lambda v: v is None)
     settings: ChartSettings | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _readable_id(cls, v: Any) -> Optional[str]:
+        return v if isinstance(v, str) and _VIEW_ID.fullmatch(v) else None
 
     @field_validator("settings", mode="wrap")
     @classmethod

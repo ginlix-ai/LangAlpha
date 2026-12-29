@@ -84,8 +84,8 @@ def _take(call: str, asked: _Asked, *, symbol: str, tf: str, tz: str, df, idx, l
     look = choose_look(call, symbol, tf, user, others, asked.theme, asked.width, asked.height)
     look_line = look.line
     if user and user.layout:
-        look_line = (f"The user has a multi-pane layout open on {symbol} {tf}, not this chart: "
-                     "`la layouts inspect --current` shows it.")
+        look_line = (f"The user has a layout open on {symbol} {tf}, not this chart: "
+                     "`la charts inspect` shows it.")
     frame = choose_frame(call, asked.view, layer, user, tf, tz)
     out = _out_path(asked.path, name, call)
     df_rows, df_gap = None, None
@@ -98,7 +98,7 @@ def _take(call: str, asked: _Asked, *, symbol: str, tf: str, tz: str, df, idx, l
     job = SnapshotJob(
         symbol=symbol, timeframe=tf, tz=tz, layer=layer, path=str(out),
         theme=look.theme, width=look.width, height=look.height, locale=user_locale() or "en-US",
-        settings=user_settings(),
+        settings=user_settings(user),
         bars=ChartBars(symbol, tf, tz, df_rows, df_gap), frame=frame, user=user,
         currency=(getattr(df, "attrs", {}) or {}).get("currency") if df is not None else None,
         df=df, idx=idx, look_line=look_line, notes=tuple(notes or ()), counts=counts,

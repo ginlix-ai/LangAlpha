@@ -327,7 +327,7 @@ turn is waiting for approval, 7 the turn failed or was cancelled.
 
 In the agent's sandbox, `la layouts snapshot file.json --symbol NVDA` renders a private draft with ChartKit and prints its PNG path and a report of pane sizes, candle spacing and clipping. Use `--view user` for windows sent with the turn for the same symbol and timeframe, `--view mobile` or `--view desktop` for presets, or pass `--width`, `--height` and `--theme`. Test a panel click with `--select PANEL:CHOICE`, using a month for `monthly-returns` or a 1-based row number for `similar-periods`, `big-moves`, `drawdowns`, `squeezes`, `opening-range` and custom panels. No layout is published by this command.
 
-`la layouts inspect --current` requests a one-time capture of the visible chart area from the MarketView layout that sent this turn. It needs that tab to be open and connected. The image travels through a short-lived cache to the agent's chart folder.
+`la charts inspect` requests a one-time capture of each chart that was on screen when the message was sent, a single chart or a layout, as the user sees it. It needs that tab to be open and connected. The image travels through a short-lived cache to the agent's chart folder.
 
 `la layouts list` shows saved layouts and private previews. Use `la layouts get ID` for the editable JSON. `la layouts publish file.json --symbol NVDA` returns a private MarketView preview path. To propose a revision, add `--update ID --revision N` using the revision you read. To refine a pending preview, use `--replace-preview ID --seen TIME` with the exact `updated_at` from `la layouts get ID --json`. The user saves or discards the preview in MarketView. These commands use a computer token or the local OSS server.
 
