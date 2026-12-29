@@ -14,7 +14,7 @@ from harness.agent.middleware.model_resilience import (
     build_fallback_pairs,
 )
 from harness.config import AgentConfig
-from src.llms.client_copy import at_standard_speed
+from src.llms.client_copy import without_fast
 from src.llms.model_identity import client_effort, client_label
 
 
@@ -66,7 +66,7 @@ def turn_model(
     guidance = turn_guidance(config, name)
     steady = None if background or llm_override is not None else config.steady_llm_client
     if steady is None:
-        steady = at_standard_speed(client)
+        steady = without_fast(client)
     for each in (client, steady):
         if each is not None:
             stamp_call_metadata(

@@ -659,7 +659,7 @@ class TestSummaryFallback:
         def client(**kwargs):
             return create_llm("deepseek-v4.1-flash-fireworks", api_key="k", **kwargs)
 
-        fast, standard, spare = client(fast=True), client(), _summary_model("spare")
+        fast, standard, spare = client(speed="fast"), client(), _summary_model("spare")
         assert not is_other_model(standard, fast)
 
         def tried_after(model, fallback=None):

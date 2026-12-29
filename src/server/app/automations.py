@@ -259,7 +259,7 @@ async def update_automation(
         http_request, principal, "edit", automation_id=str(automation_id), body=request
     )
     try:
-        fields = request.model_dump(exclude_none=True)
+        fields = request.saved_fields()
         if fields.get("metadata"):
             fields["metadata"] = _caller_metadata(fields["metadata"])
         automation = await handler.update_automation(

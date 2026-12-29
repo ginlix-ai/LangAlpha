@@ -39,12 +39,12 @@ describe('widgetSendParts', () => {
 describe('newThreadCarry', () => {
   it("keeps the composer's picks and this thread's settings, and leaves out what is unset", () => {
     expect(newThreadCarry(
-      { model: 'm-box', reasoningEffort: 'high', fastMode: false },
+      { model: 'm-box', reasoningEffort: 'high', speed: 'standard' },
       { allowed: false },
-      { reasoningEffort: 'low', fastMode: null },
-    )).toEqual({ model: 'm-box', reasoningEffort: 'high', fastMode: false, subagentsAllowed: false, reasoningEffortOverride: 'low' });
-    expect(newThreadCarry(undefined, { allowed: null }, { reasoningEffort: undefined, fastMode: true }))
-      .toEqual({ fastModeOverride: true });
+      { reasoningEffort: 'low', speed: null },
+    )).toEqual({ model: 'm-box', reasoningEffort: 'high', speed: 'standard', subagentsAllowed: false, reasoningEffortOverride: 'low' });
+    expect(newThreadCarry(undefined, { allowed: null }, { reasoningEffort: undefined, speed: 'fast' }))
+      .toEqual({ speedOverride: 'fast' });
   });
 });
 

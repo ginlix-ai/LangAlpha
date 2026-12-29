@@ -29,9 +29,11 @@ from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
 from src.server.models.command import FailureReason
 from src.server.models.conversation import ThreadSender
+from src.server.models.speed import AsksSpeed
 from src.server.models.thread_post import ThreadPostFile
 from src.server.utils.pg_sanitize import uuid_text
 
+from src.llms.preferences import Speed
 from src.llms.reasoning import ReasoningLevel, TurnEffort
 
 # The key is stored in a UUID column.
@@ -521,7 +523,7 @@ ReportSource = Annotated[
 ]
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(AsksSpeed):
     """Request model for streaming chat endpoint."""
 
     # Identity fields (user_id comes from Bearer token JWT sub claim)
@@ -680,11 +682,12 @@ class ChatRequest(BaseModel):
         "to use the thread's effort or the user's Settings.",
     )
 
-    fast_mode: Optional[bool] = Field(
+    speed: Optional[Speed] = Field(
         default=None,
-        description="When True, runs this turn's model at its fast speed, which "
-        "usually costs more. Ignored on a model with one speed. Omitted, the "
-        "turn runs the thread's own, else the user's Settings.",
+        description="The speed this turn runs at: `flex` costs less and can wait "
+        "for spare capacity, `fast` answers sooner and costs more. A model "
+        "without it runs Standard. Omitted, the turn runs the thread's own, "
+        "else the user's Settings.",
     )
 
     keep_full_context: bool = Field(

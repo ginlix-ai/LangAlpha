@@ -60,7 +60,7 @@ export const composerSend: {
   holding: boolean;
 } = {
   attachments: [],
-  options: { model: null, reasoningEffort: null, fastMode: false },
+  options: { model: null, reasoningEffort: null, speed: 'standard' },
   givenBack: [],
   holding: false,
 };
@@ -91,7 +91,7 @@ export function resetWelcomeMocks() {
   resolveChatWorkspace.mockResolvedValue('home-1');
   getPreferences.mockReset();
   composerSend.attachments = [];
-  composerSend.options = { model: null, reasoningEffort: null, fastMode: false };
+  composerSend.options = { model: null, reasoningEffort: null, speed: 'standard' };
   composerSend.givenBack = [];
   composerSend.holding = false;
   warmWorkspace.mockClear();

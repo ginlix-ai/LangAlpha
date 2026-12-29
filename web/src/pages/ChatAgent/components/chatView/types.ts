@@ -1,5 +1,6 @@
 /** ChatView's local type contracts, carved out of ChatView.tsx (5.9b). */
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
+import type { Speed } from '@/types/api';
 import type { AttachmentMeta } from '../../utils/fileUpload';
 import type { SubagentTokenUsage } from '../../utils/tokenUsage';
 
@@ -13,14 +14,14 @@ export interface LocationState {
   model?: string;
   /** The level `initialMessage` runs at, as the sending composer showed it. */
   reasoningEffort?: string;
-  fastMode?: boolean;
+  speed?: Speed;
   /**
-   * The effort and fast-mode picks of the composer that sent `initialMessage`,
+   * The effort and speed picks of the composer that sent `initialMessage`,
    * which the thread that send starts keeps as its own. Absent follows
    * Settings.
    */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
   /**
    * The Subagents toggle of the composer that sent `initialMessage`, for
    * the thread that send starts. Absent leaves it to the user's default.
@@ -173,7 +174,7 @@ export interface SlashCommand {
 export interface ModelOptions {
   model?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   /**
    * Per-message Watch-toggle state. When on, `handleSendWithAttachments`
    * appends a `market-watch` skills item to `additional_context`.
@@ -190,10 +191,10 @@ export interface ModelOptions {
    * thread (`useThreadSubagents`).
    */
   subagentsAllowed?: boolean;
-  /** The thread's own effort and fast mode, carried only by the send that
+  /** The thread's own effort and speed, carried only by the send that
    *  creates the thread (`useThreadTuning`). */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
 }
 
 export interface ActionCommand {

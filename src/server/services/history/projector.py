@@ -553,6 +553,7 @@ MODEL_FALLBACK_FIELDS = (
     "to_model",
     "to_paid_by",
     "to_provider",
+    "from_speed",
     "to_speed",
     "from_is_primary",
     "status_code",

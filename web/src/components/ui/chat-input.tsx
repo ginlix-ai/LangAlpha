@@ -26,7 +26,8 @@ import type { TurnModel } from '@/types/chat';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, MentionedFile, ModelOptions, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from './chat-input.helpers';
 import { useTierAllows } from '@/hooks/useTierAllows';
-import { fastOffPlan, offersFast, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
+import { SPEEDS, offeredSpeeds, offersPersistent, persistentClosed, resolveEffort, runSpeed, speedOffPlan } from '@/lib/modelTuning';
+import type { Speed } from '@/types/api';
 import { PERSISTENT } from '@/lib/effortLabels';
 import { ChatInputWidgetDeck, SlashCommandList } from './chat-input.parts';
 import { MentionList } from './chat-input.mentionList';
@@ -64,7 +65,7 @@ const FILES_PLACEHOLDER = {
 } as const;
 
 /** A thread that follows Settings for both. */
-const FOLLOWS_SETTINGS = { reasoningEffort: null, fastMode: null } as const;
+const FOLLOWS_SETTINGS = { reasoningEffort: null, speed: null } as const;
 
 export interface ChatInputHandle {
   getModelOptions: () => ModelOptions;
@@ -186,7 +187,7 @@ export interface ChatInputProps {
    *  pill shows (`useThreadModel`'s `sendModel`); unset, the pill's. */
   sendModel?: string | null;
   /**
-   * The thread's own reasoning effort and fast mode, over what Settings gives
+   * The thread's own reasoning effort and speed, over what Settings gives
    * its model, owned by a thread host (`useThreadTuning`), which also receives
    * each pick: the level, or null to follow Settings again. A composer with no
    * thread behind it leaves all three unset: it then holds the picks itself,
@@ -195,7 +196,7 @@ export interface ChatInputProps {
    */
   tuning?: ThreadTuning;
   onPickReasoningEffort?: ((effort: string | null) => void) | null;
-  onPickFastMode?: ((fast: boolean | null) => void) | null;
+  onPickSpeed?: ((speed: Speed | null) => void) | null;
   /** No model menu: a thread whose model is not its sender's to pick (a
    *  workspace bot runs on its editors' choice, and the server drops a pick). */
   modelHidden?: boolean;
@@ -293,10 +294,10 @@ function ChatInput({
   model: hostModel,
   onPickModel = null,
   sendModel: hostSendModel,
-  // Thread effort and fast mode
+  // Thread effort and speed
   tuning: hostTuning,
   onPickReasoningEffort = null,
-  onPickFastMode = null,
+  onPickSpeed = null,
   modelHidden = false,
   // All models used in this thread (listed under the favorites)
   threadModels: threadModelsProp = [],
@@ -372,11 +373,10 @@ function ChatInput({
   const settingsEffort = settingsTuning.reasoning_effort && reasoningEfforts.length > 0
     ? resolveEffort(settingsTuning.reasoning_effort, reasoningEfforts)
     : settingsTuning.reasoning_effort;
-  const settingsFast = settingsTuning.fast_mode;
 
   // The thread's own picks over Settings. A thread host owns them. Without
   // one the composer holds them, following Settings until touched.
-  const [ownTuning, setOwnTuning] = useState<{ reasoningEffort: string | null; fastMode: boolean | null }>(FOLLOWS_SETTINGS);
+  const [ownTuning, setOwnTuning] = useState<{ reasoningEffort: string | null; speed: Speed | null }>(FOLLOWS_SETTINGS);
   const tuning = hostTuning === undefined ? ownTuning : hostTuning;
   // What a send carries as the turn's level, and what the pill shows of it.
   // Saves and Settings writes are optimistic and not awaited, so between a
@@ -403,15 +403,26 @@ function ChatInput({
       : tuning.reasoningEffort === PERSISTENT
         ? (pillModel && offersPersistent(modelMetadata[pillModel], modelPayers[pillModel]) ? PERSISTENT : settingsEffort)
         : resolveEffort(tuning.reasoningEffort, reasoningEfforts);
-  // Fast on credits can need a higher plan than the model; short of it the
-  // composer shows the standard speed the server runs.
-  const fastLocked = !!pillModel && fastOffPlan(modelMetadata[pillModel], modelPayers[pillModel], tierAllows);
-  const resolvedFastMode = fastLocked ? false : tuning.fastMode === undefined ? null : tuning.fastMode ?? settingsFast;
+  // A speed can need a higher plan than its model on credits. Short of it, or
+  // on a model without the speed, the composer shows the Standard the server
+  // runs. A send still names the speed as chosen where only the model lacks
+  // it, as the level goes out unclamped above: the catalog may not be read
+  // yet, and a subagent's model may have the speed.
+  const pillMeta = pillModel ? modelMetadata[pillModel] : undefined;
+  const pillPayer = pillModel ? modelPayers[pillModel] : undefined;
+  const speedsOffPlan = useMemo(
+    () => SPEEDS.filter((speed) => speedOffPlan(pillMeta, speed, pillPayer, tierAllows)),
+    [pillMeta, pillPayer, tierAllows],
+  );
+  const onPlan = (speed: Speed) => (speedsOffPlan.includes(speed) ? 'standard' : speed);
+  const settingsSpeed = runSpeed(pillMeta, onPlan(settingsTuning.speed));
+  const sentSpeed = tuning.speed === undefined ? null : onPlan(tuning.speed ?? settingsTuning.speed);
+  const resolvedSpeed = sentSpeed && runSpeed(pillMeta, sentSpeed);
   // A composer with no thread behind it hands its picks to the thread its
   // send starts, which keeps them as its own.
   const ownOverrides = useMemo(() => (hostTuning === undefined ? {
     ...(ownTuning.reasoningEffort !== null ? { reasoningEffortOverride: ownTuning.reasoningEffort } : {}),
-    ...(ownTuning.fastMode !== null ? { fastModeOverride: ownTuning.fastMode } : {}),
+    ...(ownTuning.speed !== null ? { speedOverride: ownTuning.speed } : {}),
   } : {}), [hostTuning, ownTuning]);
 
   // The Subagents switch a send names. A thread host owns it. Without one the
@@ -438,7 +449,7 @@ function ChatInput({
     else onPickModel?.(model);
   }, [pillModel, hostModel, setOwnModel, onPickModel]);
 
-  const hasSpeeds = offersFast(pillModel ? modelMetadata[pillModel] : undefined);
+  const hasSpeeds = offeredSpeeds(pillMeta).length > 0;
 
   // Widget context deck state. Snapshots arrive via ContextBus.attach (when
   // the user clicks "+" on any widget on the page) or via addWidgetSnapshot
@@ -552,7 +563,7 @@ function ChatInput({
       return {
         model: sentModel,
         reasoningEffort: sentEffort,
-        fastMode: resolvedFastMode,
+        speed: sentSpeed,
         marketWatch: effectiveMarketWatch,
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
@@ -640,7 +651,7 @@ function ChatInput({
     focus() {
       textareaRef.current?.focus();
     },
-  }), [setWidgetSnapshots, sentModel, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening]);
+  }), [setWidgetSnapshots, sentModel, sentEffort, sentSpeed, effectiveMarketWatch, draftSubagents, ownOverrides, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening]);
 
   // Subscribe to ContextBus so this input mirrors the global widget-context
   // deck. Multiple chat inputs can be visible simultaneously (hero card +
@@ -698,14 +709,14 @@ function ChatInput({
     else onPickReasoningEffort?.(effort);
   }, [tuning.reasoningEffort, hostTuning, onPickReasoningEffort]);
 
-  // Speed has no Default of its own in the menu, so the side Settings is on
-  // stands for it: flipping there follows Settings again.
-  const handleFastModeChange = useCallback((fast: boolean) => {
-    const next = fast === settingsFast ? null : fast;
-    if (next === tuning.fastMode) return;
-    if (hostTuning === undefined) setOwnTuning((prev) => ({ ...prev, fastMode: next }));
-    else onPickFastMode?.(next);
-  }, [settingsFast, tuning.fastMode, hostTuning, onPickFastMode]);
+  // Speed has no Default of its own in the menu, so the speed Settings gives
+  // this model stands for it: picking that one follows Settings again.
+  const handleSpeedChange = useCallback((speed: Speed) => {
+    const next = speed === settingsSpeed ? null : speed;
+    if (next === tuning.speed) return;
+    if (hostTuning === undefined) setOwnTuning((prev) => ({ ...prev, speed: next }));
+    else onPickSpeed?.(next);
+  }, [settingsSpeed, tuning.speed, hostTuning, onPickSpeed]);
 
   const { tokenLayerRef } = useTextareaFit({ textareaRef, chatContainerRef, chatContainer, message, chipCount: chips.length, tokenCount: draftTokens.length });
 
@@ -806,7 +817,7 @@ function ChatInput({
       modelOptions: {
         model: sentModel,
         reasoningEffort: sentEffort,
-        fastMode: resolvedFastMode,
+        speed: sentSpeed,
         marketWatch: effectiveMarketWatch,
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
@@ -826,7 +837,7 @@ function ChatInput({
     return send;
   }, [canSend, aside, message, effectiveMarketWatch, draftSubagents, takeFiles,
     heldMentions, inline, mayName, chips, resetMentions, slashCommands, resetSlash,
-    sentModel, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, t]);
+    sentModel, sentEffort, sentSpeed, ownOverrides, widgetSnapshots, dropDraft, t]);
   const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
     [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
   const latestSend = useLatestRef({ takeSend, draft });
@@ -958,11 +969,11 @@ function ChatInput({
     reasoningEffort: resolvedEffort,
     defaultEffort: settingsEffort,
     onReasoningEffortChange: handleReasoningEffortChange,
-    fastMode: resolvedFastMode,
-    onFastModeChange: handleFastModeChange,
-    fastBlocked: fastLocked ? t('chatView:chat.modelSelector.speedFastNeedsPlan') : undefined,
+    speed: resolvedSpeed,
+    onSpeedChange: handleSpeedChange,
+    speedsOffPlan,
     persistent,
-  }), [t, fastLocked, resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedFastMode, handleFastModeChange, persistent]);
+  }), [speedsOffPlan, resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedSpeed, handleSpeedChange, persistent]);
 
   // A compaction just landed counts too: the ring stays, empty, until the
   // next call reports the window it left.

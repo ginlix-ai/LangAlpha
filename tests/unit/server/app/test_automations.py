@@ -370,6 +370,23 @@ async def test_update_automation(client):
     assert resp.json()["name"] == "Updated"
 
 
+@pytest.mark.parametrize("sent, saved", [
+    # "From Settings" is a null, which has to reach the row.
+    ({"speed": None}, {"speed": None}),
+    ({"speed": "flex"}, {"speed": "flex"}),
+    ({"name": "X", "llm_model": None}, {"name": "X"}),
+])
+@pytest.mark.asyncio
+async def test_update_automation_saves_a_null_speed_only(client, sent, saved):
+    with patch(
+        f"{HANDLER}.update_automation", new_callable=AsyncMock, return_value=_automation()
+    ) as update:
+        resp = await client.patch(f"/api/v1/automations/{AUTO_ID}", json=sent)
+
+    assert resp.status_code == 200
+    assert saved in (*update.await_args.args, *update.await_args.kwargs.values())
+
+
 @pytest.mark.asyncio
 async def test_update_automation_not_found(client):
     fake_id = str(uuid.uuid4())

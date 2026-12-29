@@ -4,7 +4,7 @@ Tests for trigger_compaction() — the manual /compact endpoint handler.
 Manual /compact is sent as the agent's own model call between turns
 (``ask_between_turns``), on an agent built and resolved as the thread's next
 turn would be: the user's compaction_model, the thread's own model, effort,
-fast mode, workspace and role. An agent that compacts nothing falls back to
+speed, workspace and role. An agent that compacts nothing falls back to
 the summarizer alone (``compact_messages``) on the same config.
 """
 
@@ -163,7 +163,7 @@ def _asked(answer=None, *, error=None):
 @pytest.fixture(autouse=True)
 def thread_row():
     """The thread's row and its workspace, as ``thread_route`` reads them: an
-    analyst's workspace, no model, effort or fast mode of its own. Tests
+    analyst's workspace, no model, effort or speed of its own. Tests
     change the dict in place, or patch the reads themselves."""
     meta = plain_row(workspace_id="ws-1")
     workspace = {"workspace_id": "ws-1", "user_id": "user-1", "status": "running"}
@@ -400,7 +400,7 @@ async def test_manual_compact_runs_the_default_when_the_threads_model_cannot_run
 @pytest.mark.asyncio
 @pytest.mark.parametrize("home", [False, True], ids=["analyst", "chief_of_staff"])
 async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread_row, home):
-    """The thread's own effort and fast mode, in the workspace and role its
+    """The thread's own effort and speed, in the workspace and role its
     next turn runs in, reach the resolver, and the agent is built in that
     role: a call between turns sends that turn's prompt and tools, or the
     provider's cache misses."""
@@ -409,7 +409,7 @@ async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread
 
     workspace_id = get_home_workspace_id("user-1") if home else "ws-1"
     thread_row["meta"].update(
-        workspace_id=workspace_id, reasoning_effort="high", fast_mode=True
+        workspace_id=workspace_id, reasoning_effort="high", speed="fast"
     )
     thread_row["workspace"]["workspace_id"] = workspace_id
     stub_resolve = _stub_thread_agent()
@@ -432,7 +432,8 @@ async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread
         None,
         True,
         reasoning_effort="high",
-        fast_mode=True,
+        speed="fast",
+        use="chat",
         thread_id="thread-1",
         enabled_subagents=None,
         workspace_id=workspace_id,
@@ -1645,7 +1646,7 @@ async def test_a_compaction_between_turns_reads_when_the_previous_run_settled():
         assert (await _previous_run("t-1")).previous_run_settled_at == settled
     refused = {"status": "error", "usage_settled_at": datetime(2026, 3, 1, 15, 0, tzinfo=UTC), "metadata": {"pending_input": {}}}
 
-    async def _latest(thread_id, *, without_key=None):
+    async def _latest(thread_id, *, without_key=None, **kwargs):
         return {"status": "completed", "usage_settled_at": settled} if without_key == "pending_input" else refused
 
     with patch(latest, new=_latest):

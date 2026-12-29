@@ -221,7 +221,7 @@ describe('useChatMessages — model retry/fallback resilience', () => {
 
     const noted = () => (assistantOf(result)?.contentSegments || []).filter((s) => s.type === 'notification');
     await waitFor(() => expect(noted()).toHaveLength(1));
-    expect(noted()[0]).toMatchObject({ notice: { kind: 'fallback', to: 'model-alpha', speed: 'standard' } });
+    expect(noted()[0]).toMatchObject({ notice: { kind: 'fallback', to: 'model-alpha', leftSpeed: 'fast' } });
     expect(result.current.modelStatus).toBeNull();
     expect(result.current.fallbackSuggestion).toBeNull();
 

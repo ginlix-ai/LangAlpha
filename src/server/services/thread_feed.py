@@ -98,10 +98,10 @@ async def publish_thread_tuning(
     thread_id: str,
     workspace_id: Optional[str],
     reasoning_effort: Optional[str],
-    fast_mode: Optional[bool],
+    speed: Optional[str],
     llm_model: Optional[str] = None,
 ) -> None:
-    """Tuning hint: a thread's effort and fast mode live only on its row, so a
+    """Tuning hint: a thread's effort and speed live only on its row, so a
     tab with the thread open learns of a pick made in another one only from
     this event or its next read of the thread. A stale tab would otherwise
     send the level it still shows."""
@@ -110,7 +110,9 @@ async def publish_thread_tuning(
     )
     # Always present: null is the thread following the user's Settings.
     event["reasoning_effort"] = reasoning_effort
-    event["fast_mode"] = fast_mode
+    event["speed"] = speed
+    # The phone app's name for it, from before Flex.
+    event["fast_mode"] = None if speed is None else speed == "fast"
     # A hand-off can move the model alone. Without the hint an open
     # composer could send its old model straight back on the next turn.
     if llm_model is not None:

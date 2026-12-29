@@ -353,18 +353,49 @@ def _representative_rate(
     return None
 
 
+#: What a rate card holds that is money per token, wherever it is nested.
+_RATE_KEYS = frozenset({"rate", "input", "cached_input", "cache_5m", "cache_1h", "output"})
+
+
+def card_at_speed(pricing: Dict[str, Any], speed: Optional[str]) -> Dict[str, Any]:
+    """``pricing`` for a call served at ``speed``: every rate times the card's
+    ``speed_rates`` for it. The card itself for Standard, and for a speed it
+    names no multiple for (a model whose fast id has a card of its own)."""
+    multiple = (pricing.get("speed_rates") or {}).get(speed)
+    if multiple is None:
+        return pricing
+
+    def scaled(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: item * multiple
+                if key in _RATE_KEYS and isinstance(item, (int, float))
+                else scaled(item)
+                for key, item in value.items()
+                if key != "speed_rates"
+            }
+        return [scaled(item) for item in value] if isinstance(value, list) else value
+
+    return scaled(pricing)
+
+
 def get_list_rates(
-    model_name: str, provider: Optional[str] = None
+    model_name: str, provider: Optional[str] = None, *, speed: Optional[str] = None
 ) -> Optional[Tuple[float, float]]:
     """Representative (input, output) USD per 1M tokens, or None when unpriced.
 
     Resolves through :func:`find_model_pricing` (provider to parent fallback,
     aliases, tiered rates). One source for the price the picker prints and the
-    estimate its cost marks fall back on, so the two cannot disagree.
+    estimate its cost marks fall back on, so the two cannot disagree. ``speed``
+    gives the model's rates at it, None where its card has none for it.
     """
     pricing = find_model_pricing(model_name, provider)
     if not pricing:
         return None
+    if speed is not None:
+        if speed not in (pricing.get("speed_rates") or {}):
+            return None
+        pricing = card_at_speed(pricing, speed)
     pin = _representative_rate(pricing, 'input', 'input_tiers')
     pout = _representative_rate(pricing, 'output', 'output_tiers')
     if pin is None or pout is None:

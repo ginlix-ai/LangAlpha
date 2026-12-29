@@ -6,6 +6,10 @@ import type { SharedThreadInfo } from './sharedWorkspaces';
 import type { ThreadPostFile } from './bots';
 import type { PackCommandReport, PackRequestContext } from '@/packs/wire';
 
+/** How fast a turn runs, and so what it costs: Flex waits for spare capacity
+ *  and is cheaper, Fast jumps the queue and is dearer. */
+export type Speed = 'flex' | 'standard' | 'fast';
+
 // --- User ---
 
 export interface User {
@@ -490,8 +494,8 @@ export interface Thread {
   /** The thread's own reasoning effort; null (or absent, from an older server)
    *  follows Settings for the thread's model. */
   reasoning_effort?: string | null;
-  /** The thread's own fast mode; null (or absent) follows Settings. */
-  fast_mode?: boolean | null;
+  /** The thread's own speed; null (or absent) follows Settings. */
+  speed?: Speed | null;
   /** Only on a model change's response: the model the thread was on is
    *  writing out, for the new one, a summary only its provider can read. */
   summary_handoff?: boolean | null;
@@ -842,7 +846,7 @@ export interface ChatMessageBody extends ArtifactCommentSendFields, PackRequestC
   expected_latest_run_id?: string;
   llm_model?: string;
   reasoning_effort?: string;
-  fast_mode?: true;
+  speed?: Speed;
   hitl_response?: HitlResponseBody;
 }
 

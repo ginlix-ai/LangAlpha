@@ -18,7 +18,9 @@ from pydantic import (
 )
 
 from src.server.models.report import PlatformStatus, ReportClient, ReportFollowUp
+from src.server.models.speed import AsksSpeed, ShowsSpeed
 
+from src.llms.preferences import Speed
 from src.llms.reasoning import TurnEffort
 from src.server.utils.thread_stamp import SCANNED_CHARS
 
@@ -77,7 +79,7 @@ class BotChatRef(BaseModel):
     workspace_name: Optional[str] = Field(None, description="The workspace's name now.")
 
 
-class WorkspaceThreadListItem(BaseModel):
+class WorkspaceThreadListItem(ShowsSpeed):
     """Response model for a thread in list view."""
     thread_id: str = Field(..., description="Thread ID")
     workspace_id: str = Field(..., description="Workspace ID")
@@ -132,9 +134,9 @@ class WorkspaceThreadListItem(BaseModel):
         "composer. NULL = follows the user's Settings (the model's own "
         "level, else the account default, else the model's).",
     )
-    fast_mode: Optional[bool] = Field(
+    speed: Optional[Speed] = Field(
         None,
-        description="The thread's own fast mode, picked in its composer. "
+        description="The thread's own speed, picked in its composer. "
         "NULL = follows the user's Settings.",
     )
     bot_id: Optional[str] = Field(
@@ -386,7 +388,7 @@ class WorkspaceMessagesResponse(BaseModel):
 
 # ==================== Thread Management Request/Response Models ====================
 
-class ThreadCreateRequest(BaseModel):
+class ThreadCreateRequest(AsksSpeed):
     """Request model for POST /api/v1/threads (pre-creation with auto-title).
 
     Resolves its workspace as the message-send path does, Home's id included,
@@ -449,9 +451,9 @@ class ThreadCreateRequest(BaseModel):
         description="The thread's own reasoning effort, or `persistent`; omitted, the thread "
         "follows the user's Settings until a PATCH sets one.",
     )
-    fast_mode: Optional[bool] = Field(
+    speed: Optional[Speed] = Field(
         default=None,
-        description="The thread's own fast mode; omitted, the thread follows "
+        description="The thread's own speed; omitted, the thread follows "
         "the user's Settings until a PATCH sets one.",
     )
     shared_with_workspace: bool = Field(
@@ -497,7 +499,7 @@ class ThreadForkRequest(BaseModel):
     )
 
 
-class ThreadCreateResponse(BaseModel):
+class ThreadCreateResponse(ShowsSpeed):
     """201 body of POST /api/v1/threads — the created row.
 
     ``title`` is the creation-time stamp: the title the request named, else
@@ -518,16 +520,16 @@ class ThreadCreateResponse(BaseModel):
     reasoning_effort: Optional[str] = Field(
         None, description="The effort the create stored; null follows Settings."
     )
-    fast_mode: Optional[bool] = Field(
-        None, description="The fast mode the create stored; null follows Settings."
+    speed: Optional[Speed] = Field(
+        None, description="The speed the create stored; null follows Settings."
     )
     created_at: datetime
     updated_at: datetime
 
 
-class ThreadUpdateRequest(BaseModel):
+class ThreadUpdateRequest(AsksSpeed):
     """Request model for updating a thread (title, pin, archive, model,
-    subagent switch, effort, fast mode).
+    subagent switch, effort, speed).
 
     Only fields explicitly present in the request are applied — the endpoint
     reads ``model_fields_set``, so ``{"is_pinned": true}`` cannot clear the
@@ -563,9 +565,10 @@ class ThreadUpdateRequest(BaseModel):
         "offers, since the model can change under it. null returns the thread "
         "to the user's Settings.",
     )
-    fast_mode: Optional[bool] = Field(
+    speed: Optional[Speed] = Field(
         None,
-        description="The thread's fast mode from its next turn. null returns "
+        description="The thread's speed from its next turn: `flex` costs less "
+        "and can wait, `fast` costs more. A model without it runs Standard. null returns "
         "the thread to the user's Settings.",
     )
 

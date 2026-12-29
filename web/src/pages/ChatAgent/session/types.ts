@@ -7,7 +7,7 @@
 import type React from 'react';
 import type { ChatMessage, TurnModel } from '@/types/chat';
 import type { ActionRequest, ToolCallData } from '@/types/sse';
-import type { ReportSource } from '@/types/api';
+import type { ReportSource, Speed } from '@/types/api';
 import type { SubagentTokenUsage } from '../utils/tokenUsage';
 import type { DecisionTarget } from './interrupts/toolApprovalCard';
 import type { StreamRefs, UpdateSubagentCard } from './streamRefs';
@@ -176,7 +176,7 @@ export interface FallbackSuggestion {
 interface ModelOptions {
   model?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   /**
    * Widget context snapshots attached to this send. Stored on the
    * UserMessage so the chat history can render them as inline chip cards
@@ -189,12 +189,12 @@ interface ModelOptions {
    */
   subagentsAllowed?: boolean;
   /**
-   * The effort and fast mode the thread this send creates keeps as its own
-   * (`useThreadTuning`), apart from `reasoningEffort`/`fastMode`, which are
+   * The effort and speed the thread this send creates keeps as its own
+   * (`useThreadTuning`), apart from `reasoningEffort`/`speed`, which are
    * this turn's. A send on a live thread carries none, for the same reason.
    */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
   /** In a shared workspace, the thread this send creates is shared with
    *  everyone there from its first message; absent, its starter's alone. */
   sharedWithWorkspace?: boolean;

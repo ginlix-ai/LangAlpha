@@ -24,7 +24,7 @@ from langchain.chat_models import BaseChatModel
 
 from src.config.settings import get_compaction_timeout
 from src.llms import LLM, create_llm
-from src.llms.client_copy import at_standard_speed
+from src.llms.client_copy import without_fast
 from src.llms.model_spec import summary_reasoning_effort
 from src.llms.provider_compaction import deferred_text, readable_text
 
@@ -358,13 +358,13 @@ class Summarizer:
         """The model tried after this one: the agent's own when it is another
         model, as this summarizer's fallback when that is the same model at
         the summary level; else this summarizer's fallback, since the same
-        model would most likely fail again. A fast turn's model writes it at
-        standard speed: the higher price is the turn's own calls' to pay."""
+        model would most likely fail again. A Fast turn's model writes it off
+        Fast, whose price is the turn's own calls' to pay."""
         if not is_other_model(self.model, agent_model):
             return self.fallback
         if self.fallback is not None and not is_other_model(agent_model, self.fallback):
             return self.fallback
-        return at_standard_speed(agent_model) or agent_model
+        return without_fast(agent_model) or agent_model
 
 
 async def _own_summary(

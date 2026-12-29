@@ -160,7 +160,7 @@ describe('ChatView send while scrolled up', () => {
 
   function send() {
     const onSend = chatInput.props!.onSend as (send: ComposerSend) => void;
-    act(() => onSend({ text: 'and the next quarter?', files: [], mentions: [], commands: [], message: 'and the next quarter?', modelOptions: { model: null, reasoningEffort: null, fastMode: null } }));
+    act(() => onSend({ text: 'and the next quarter?', files: [], mentions: [], commands: [], message: 'and the next quarter?', modelOptions: { model: null, reasoningEffort: null, speed: null } }));
     expect(chatState.handleSendMessage).toHaveBeenCalledTimes(1);
   }
 

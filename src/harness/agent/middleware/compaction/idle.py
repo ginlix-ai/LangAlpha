@@ -99,7 +99,7 @@ _ADDRESS_FIELDS = ("anthropic_api_url", "openai_api_base", "base_url")
 def request_digest(request: ModelRequest) -> str:
     """sha256 of what keys a request's prompt cache besides its system and
     messages: its tools, which the API caches ahead of the system, the model
-    and settings it is sent with (thinking, effort, fast mode, betas), and the
+    and settings it is sent with (thinking, effort, speed, betas), and the
     account it is sent on, as far as its client says. A call between turns
     that differs from the turn's in any of them reads none of the prefix the
     turn cached."""

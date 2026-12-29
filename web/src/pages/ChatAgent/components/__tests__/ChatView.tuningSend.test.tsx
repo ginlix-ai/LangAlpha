@@ -1,5 +1,5 @@
 /**
- * A thread's own effort and fast mode reach the server two ways: a pick on a
+ * A thread's own effort and speed reach the server two ways: a pick on a
  * live thread is PATCHed on its row, so a send there carries only the turn's
  * level; a landing composer's picks arrive in the navigation state and ride
  * the first send, whose create stores them, and are what the new thread's
@@ -12,6 +12,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createTestQueryClient } from '@/test/utils';
+import type { Speed } from '@/types/api';
 
 const mocks = vi.hoisted(() => ({
   getThread: vi.fn(),
@@ -83,21 +84,21 @@ beforeEach(() => {
   mocks.setValue.mockReset();
 });
 
-describe('ChatView: the thread\'s effort and fast mode', () => {
+describe('ChatView: the thread\'s effort and speed', () => {
   it('shows the row\'s own and leaves the override off a send on a live thread', async () => {
     mocks.getWorkspace.mockResolvedValue({ workspace_id: WORKSPACE_ID, name: 'Harness WS', status: 'active' });
-    mocks.getThread.mockResolvedValue({ thread_id: THREAD_ID, reasoning_effort: 'high', fast_mode: null });
+    mocks.getThread.mockResolvedValue({ thread_id: THREAD_ID, reasoning_effort: 'high', speed: null });
     mountChatView(ChatView);
 
-    await waitFor(() => expect(chatInput.props?.tuning).toEqual({ reasoningEffort: 'high', fastMode: null }));
+    await waitFor(() => expect(chatInput.props?.tuning).toEqual({ reasoningEffort: 'high', speed: null }));
     const options = send({ reasoningEffort: 'high' });
     expect(options).toMatchObject({ reasoningEffort: 'high' });
     expect(options.reasoningEffortOverride).toBeUndefined();
-    expect(options.fastModeOverride).toBeUndefined();
+    expect(options.speedOverride).toBeUndefined();
 
     mocks.updateThread.mockReturnValue(new Promise(() => {}));
-    act(() => { void (chatInput.props!.onPickFastMode as (next: boolean | null) => Promise<boolean>)(true); });
-    await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD_ID, { fast_mode: true }));
+    act(() => { void (chatInput.props!.onPickSpeed as (next: Speed | null) => Promise<boolean>)('fast'); });
+    await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD_ID, { speed: 'fast' }));
   });
 
   it("carries a landing composer's picks on the first send, beside the turn's level", async () => {
@@ -109,9 +110,9 @@ describe('ChatView: the thread\'s effort and fast mode', () => {
         workspaceId: WORKSPACE_ID,
         initialMessage: 'hello',
         reasoningEffort: 'low',
-        fastMode: true,
+        speed: 'fast',
         reasoningEffortOverride: 'low',
-        fastModeOverride: true,
+        speedOverride: 'fast',
       },
     };
     const queryClient = createTestQueryClient();
@@ -126,10 +127,10 @@ describe('ChatView: the thread\'s effort and fast mode', () => {
     await waitFor(() => expect(chatState.handleSendMessage).toHaveBeenCalledTimes(1));
     expect(chatState.handleSendMessage.mock.calls[0][3]).toMatchObject({
       reasoningEffort: 'low',
-      fastMode: true,
+      speed: 'fast',
       reasoningEffortOverride: 'low',
-      fastModeOverride: true,
+      speedOverride: 'fast',
     });
-    expect(chatInput.props?.tuning).toEqual({ reasoningEffort: 'low', fastMode: true });
+    expect(chatInput.props?.tuning).toEqual({ reasoningEffort: 'low', speed: 'fast' });
   });
 });

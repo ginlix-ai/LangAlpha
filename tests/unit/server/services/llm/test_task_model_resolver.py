@@ -103,7 +103,9 @@ def _config(**overrides):
     return SimpleNamespace(**{
         "credential_source": CredentialSource.PLATFORM,
         "compaction": SimpleNamespace(profile="standard"),
+        "run_speed": "standard",
         "claude_code": False,
+        "llm_client": None,
         "claude_code_admitted": None,
         "claude_code_pins": None,
         "subsidiary_llm_clients": {},
@@ -414,3 +416,12 @@ async def test_a_sign_in_that_needs_renewing_is_refused_by_the_account_name(worl
         "again. Ask the user to sign in again in Settings, or leave model out."
     )
     assert refused.reason == "the user's Acme Plan sign-in needs signing in again"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("run", "task"), [("flex", "flex"), ("fast", "standard"), ("standard", "standard")])
+async def test_the_task_runs_at_the_speed_the_run_gives_its_helpers(world, run, task):
+    """Read off the run, not its client: the main model may have no Flex."""
+    await _resolve(world, "other-model", config=_config(run_speed=run))
+
+    assert world.client_calls[-1][1]["speed"] == task

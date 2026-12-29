@@ -37,7 +37,7 @@ vi.mock('@/hooks/useTurnModels', () => ({ useTurnDefaultModel: () => null }));
 vi.mock('@/hooks/useFavoriteModels', () => ({ useFavoriteModels: () => ({ models: [], add: vi.fn(), remove: vi.fn() }) }));
 vi.mock('@/hooks/useProviderCatalog', () => ({ useProviderCatalog: () => ({ entryFor: () => undefined }) }));
 vi.mock('@/hooks/useModelProfile', () => ({
-  useEffectiveTuning: () => ({ efforts: [], effective: { reasoning_effort: null, fast_mode: null } }),
+  useEffectiveTuning: () => ({ efforts: [], effective: { reasoning_effort: null, speed: null } }),
 }));
 vi.mock('@/hooks/usePayerLabel', () => ({ usePayerLabel: () => () => '' }));
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));

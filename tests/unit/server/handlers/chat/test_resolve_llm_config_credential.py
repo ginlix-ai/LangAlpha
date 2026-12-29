@@ -176,7 +176,7 @@ async def test_a_fast_platform_turn_builds_its_client_up_front():
 
     platform_client = _FakeClient("platform")
     with _entered(_common_patches(platform_client=platform_client)):
-        cfg = await resolve_llm_config(_make_config(), "u", "main-model", False, fast_mode=True)
+        cfg = await resolve_llm_config(_make_config(), "u", "main-model", False, speed="fast")
 
     assert cfg.credential_source == CredentialSource.PLATFORM
     assert cfg.llm_client is platform_client
@@ -191,11 +191,11 @@ async def test_a_role_with_no_model_of_its_own_runs_a_fast_turn_at_standard_spee
     from src.server.services.llm.config import resolve_llm_config
 
     model = "deepseek-v4.1-flash-fireworks"
-    fast, standard = (create_llm(model, api_key="k", fast=f).model for f in (True, False))
-    client = create_llm(model, api_key="k", fast=True)
+    fast, standard = (create_llm(model, api_key="k", speed=s).model for s in ("fast", "standard"))
+    client = create_llm(model, api_key="k", speed="fast")
     patches = _common_patches(**({"byok": client} if own_key else {"platform_client": client}))
     with _entered(patches):
-        cfg = await resolve_llm_config(_make_config(), "u", "main-model", own_key, fast_mode=True)
+        cfg = await resolve_llm_config(_make_config(), "u", "main-model", own_key, speed="fast")
 
     assert cfg.llm_client.model == fast
     assert cfg.client_for_role("subagent:desk", fallback_to_main=True).model == standard
@@ -419,22 +419,6 @@ def test_compaction_runs_at_medium_else_high(efforts, expected):
         ]
 
     assert compaction.reasoning_effort == expected
-
-
-def test_role_registry_buys_no_priority_tier():
-    """Priority is bought per call, so one fast turn must not become N.
-
-    Decided rather than overlooked: the field exists on the role and is left
-    unset here, which is the one place to change it.
-    """
-    from src.server.services.llm.clients import role_registry
-
-    cfg = _make_config(compaction="cm", fetch="fm")
-    model_pref = {"fast_mode": True, "profiles": {"cm": {"fast_mode": True}}}
-
-    roles = role_registry(cfg, model_pref)
-
-    assert [r.fast for r in roles] == [False, False]
 
 
 def test_role_registry_compacts_on_the_turns_model_when_none_is_named():

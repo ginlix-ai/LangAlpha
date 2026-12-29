@@ -262,6 +262,18 @@ def _error_codes(exc: BaseException) -> set[str]:
     return {code for code in codes if isinstance(code, str)}
 
 
+_NAMES_SPEED = re.compile(r"service[ _]tier|fast[ _-]?mode|\bflex\b|\bspeed\b", re.IGNORECASE)
+
+
+def refuses_speed(exc: BaseException, status_code: int | None = None) -> bool:
+    """Whether a 400 or 403 is about the speed the call asked for: one the
+    provider stopped offering on the model, or that the account was never
+    given. The same call at Standard still answers."""
+    if status_code is None:
+        status_code = extract_status_code(exc)
+    return status_code in (400, 403) and _NAMES_SPEED.search(str(exc)) is not None
+
+
 def is_retryable_error(exc: BaseException, status_code: int | None = None) -> bool:
     """Whether retrying the same model could plausibly succeed.
 

@@ -194,6 +194,7 @@ async def _from_digest(thread_id: str, run_id: str, user_id: str, reply_payer: s
         ),
         user_prompt=digest_prompt(text),
         slot="background",
+        waited_on=True,
         reasoning_effort="low",
         between_turns=BetweenTurns(thread_id, "prompt_suggestion", reply_payer),
     )

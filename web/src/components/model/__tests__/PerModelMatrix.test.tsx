@@ -36,6 +36,7 @@ const metadata: Record<string, ModelMetadataEntry> = {
   'native-claude': { provider: 'p', native_compaction: 'anthropic' },
   'native-gpt': { provider: 'p', native_compaction: 'openai' },
   'quick-model': { provider: 'p', fast: { cost: 2.5 } },
+  'three-speeds': { provider: 'p', fast: { cost: 2.5 }, flex: { input_cost: 0.5 } },
 };
 
 /** A row only appears for a model that already carries some override, so give
@@ -115,10 +116,25 @@ describe('PerModelMatrix guidance cell', () => {
 });
 
 describe('PerModelMatrix speed cell', () => {
-  it('says what Fast costs before it is picked', () => {
-    renderMatrix({ fast_mode: true });
-    const cell = screen.getByLabelText('quick-model Speed') as HTMLSelectElement;
-    expect([...cell.options].map((o) => o.textContent)).toEqual(['Default (Fast · 2.5×)', 'Standard', 'Fast · 2.5×']);
+  const options = (model: string) =>
+    [...(screen.getByLabelText(`${model} Speed`) as HTMLSelectElement).options].map((o) => o.textContent);
+
+  it('lists the speeds the model has, with what each costs before it is picked', () => {
+    renderMatrix({ speed: 'fast' });
+    expect(options('quick-model')).toEqual(['Default (Fast · 2.5×)', 'Standard', 'Fast · 2.5×']);
+    expect(options('three-speeds')).toEqual(['Default (Fast · 2.5×)', 'Flex · 0.5× input price', 'Standard', 'Fast · 2.5×']);
+    expect(screen.queryByLabelText('wide-model Speed')).toBeNull();
+  });
+
+  it('names Standard as the default where the model lacks the speed chats run', () => {
+    renderMatrix({ speed: 'flex' });
+    expect(options('quick-model')[0]).toBe('Default (Standard)');
+    expect(options('three-speeds')[0]).toBe('Default (Flex · 0.5× input price)');
+  });
+
+  it('keeps a stored speed the model lacks on the list, so it can be cleared', () => {
+    renderMatrix({}, { profiles: { 'wide-model': { speed: 'fast' } } });
+    expect(options('wide-model')).toEqual(['Default (Standard)', 'Fast']);
   });
 });
 

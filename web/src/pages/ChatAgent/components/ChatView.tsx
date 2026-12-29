@@ -260,7 +260,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // auto-send below clears the route state.
   const [navModel] = useState(() => (typeof state?.model === 'string' && state.model ? state.model : null));
   // The navigation bringing a new thread's first message, with the landing
-  // composer's Subagents, effort and fast-mode picks. Read per navigation
+  // composer's Subagents, effort and speed picks. Read per navigation
   // rather than frozen: a new chat's view stays cached while unsent, and the
   // next one takes it up.
   const landingNav =
@@ -272,7 +272,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     ? {
       key: location.key,
       reasoningEffort: typeof landingNav.reasoningEffortOverride === 'string' ? landingNav.reasoningEffortOverride : null,
-      fastMode: typeof landingNav.fastModeOverride === 'boolean' ? landingNav.fastModeOverride : null,
+      speed: landingNav.speedOverride ?? null,
     }
     : null;
   // The thread the welcome flow opens, captured at mount for the same reason.
@@ -1616,7 +1616,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         attachmentMeta,
         model,
         reasoningEffort,
-        fastMode,
+        speed,
         widgetSnapshots,
         packContext,
         skills,
@@ -1633,7 +1633,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         void Promise.resolve(handleSendMessage(initialMessage ?? '', mergedContext, attachmentMeta || null, {
           model,
           reasoningEffort,
-          fastMode,
+          speed,
           widgetSnapshots,
           packContext,
           subagentsAllowed: subagentsToSend,
@@ -2264,7 +2264,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           onToggleSubagents={threadSubagents.setAllowed}
                           tuning={threadTuning.tuning}
                           onPickReasoningEffort={threadTuning.setReasoningEffort}
-                          onPickFastMode={threadTuning.setFastMode}
+                          onPickSpeed={threadTuning.setSpeed}
                           modelHidden={!!sharedBot}
                           selectedWorkspaceId={workspaceId}
                           inHome={isHome}

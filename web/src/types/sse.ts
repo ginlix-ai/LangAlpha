@@ -262,6 +262,9 @@ export interface ModelFallbackEvent extends BaseSSEEvent {
   attempts_on_from?: number;
   /** Set where only the speed changed: `to_model` is `from_model`. */
   to_speed?: 'standard';
+  /** The speed that had no room for the call, beside `to_speed`. Absent on
+   *  events saved before Flex, which all left Fast. */
+  from_speed?: 'fast' | 'flex';
 }
 
 /**

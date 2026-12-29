@@ -430,7 +430,7 @@ async def test_only_a_hand_off_keeps_explicit_effort_in_start(
     )
     conn = object()
     picks = ThreadPicks.for_send(request, {"reasoning_effort": "low"}, dispatched=dispatched)
-    keep = AsyncMock(return_value=Tuning(model, effort or "low", False))
+    keep = AsyncMock(return_value=Tuning(model, effort or "low", None))
     with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
         events = await _run_to_sentinel(
             request,
@@ -453,7 +453,7 @@ async def test_only_a_hand_off_keeps_explicit_effort_in_start(
     if handoff and not refused:
         publish.assert_awaited_once_with(
             user_id="u-1", thread_id="t-1", workspace_id="ws-1",
-            llm_model=model, reasoning_effort=effort or "low", fast_mode=False,
+            llm_model=model, reasoning_effort=effort or "low", speed=None,
         )
     else:
         publish.assert_not_awaited()
@@ -467,7 +467,7 @@ async def test_a_hand_off_steered_into_a_turn_on_its_model_keeps_it_on_the_threa
     send of the user's own is not held to the running turn's model."""
     from src.server.handlers.chat.request_prep import HandOffSteered
 
-    keep = AsyncMock(return_value=Tuning("m-a", None, False))
+    keep = AsyncMock(return_value=Tuning("m-a", None, None))
     named = Pick("m-a", seen="m-pin")
     with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
         await _run_to_sentinel(
@@ -483,7 +483,7 @@ async def test_a_hand_off_steered_into_a_turn_on_its_model_keeps_it_on_the_threa
         keep.assert_awaited_once_with("t-1", model=named, effort=None)
         publish.assert_awaited_once_with(
             user_id="u-1", thread_id="t-1", workspace_id="ws-1",
-            llm_model="m-a", reasoning_effort=None, fast_mode=False,
+            llm_model="m-a", reasoning_effort=None, speed=None,
         )
     else:
         keep.assert_not_awaited()

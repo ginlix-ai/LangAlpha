@@ -54,6 +54,14 @@ def posted_by_server(query_type: Optional[str], platform: Optional[str]) -> bool
     return is_notification_type(query_type) and not platform
 
 
+#: Run metadata: the speed the run's settings came to, which a turn that
+#: carries the run on keeps, and a call between turns runs at to read the prompt
+#: cache the run left.
+RUN_SPEED_META = "speed"
+
+#: The query types of the turns a wake starts.
+WAKE_QUERY_TYPES = frozenset({"wakeup", "market_target"})
+
 # The one wake turn that may end without a reply.
 WAKE_QUERY_TYPE = "wakeup"
 
@@ -106,7 +114,7 @@ def classify_origin(run_meta: Mapping[str, Any], query_type: Optional[str]) -> R
         )
     ):
         return "report"
-    if query_type in ("wakeup", "market_target"):
+    if query_type in WAKE_QUERY_TYPES:
         return query_type
     return "turn"
 

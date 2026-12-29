@@ -7,7 +7,7 @@ the vocabulary both sides agree on, so it has to stay cheap to import.
 """
 
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import Any, Literal, get_args
 
 #: Keys that moved out of ``other_preference`` into their own column, and so
 #: may still be found there on a row written before the move. The Background
@@ -29,7 +29,6 @@ MOVED_MODEL_KEYS: tuple[str, ...] = (
     "custom_providers",
     "compaction_profile",
     "reasoning_effort",
-    "fast_mode",
 )
 
 #: How much prompt scaffolding a model gets. Lean is a strict subset of
@@ -90,6 +89,21 @@ def compaction_profile_for(entry: dict[str, Any] | None) -> str | None:
 SUGGESTION_CONTEXTS: tuple[str, ...] = ("digest", "thread")
 
 
+#: How fast a model runs, against its price: Flex waits for spare capacity and
+#: costs less, Fast answers sooner and costs more. A model without the one
+#: asked for runs Standard.
+Speed = Literal["flex", "standard", "fast"]
+SPEEDS: tuple[Speed, ...] = get_args(Speed)
+
+#: What a run is for, which picks the account setting its speed comes from.
+#: ``background`` is every call that belongs to no conversation, so a feature
+#: added later lands there, where Fast is not offered.
+RunUse = Literal["chat", "wakeup", "automation", "background"]
+
+#: The value of ``wakeup_speed`` and ``automation_speed`` that follows chats.
+SAME_AS_CHAT = "chat"
+
+
 @dataclass(frozen=True)
 class Tuning:
     """The settings a user may set per account or per model.
@@ -101,7 +115,8 @@ class Tuning:
     prompt_guidance: str | None = None
     compaction_profile: str | None = None
     reasoning_effort: str | None = None
-    fast_mode: bool | None = None
+    #: A chat's speed (``SPEEDS``). None runs Standard.
+    speed: str | None = None
     #: Whether a model whose provider can compact the conversation itself
     #: does. None leaves it on.
     native_compaction: bool | None = None
@@ -113,6 +128,15 @@ class Tuning:
     #: (``SUGGESTION_CONTEXTS``). None goes by who pays for the turn. The
     #: account's alone.
     suggestion_context: str | None = None
+    #: The speed of a run a wake-up starts: ``SAME_AS_CHAT`` or a speed. None
+    #: is the chat's, whose prompt cache it continues. The account's alone, as
+    #: the two below are.
+    wakeup_speed: str | None = None
+    #: The speed of an automation that sets none. None runs Standard.
+    automation_speed: str | None = None
+    #: The speed of work outside any conversation, never Fast. None runs
+    #: Standard.
+    background_speed: str | None = None
 
 
 #: Every setting :class:`Tuning` holds. Derived from it so the field list and
@@ -122,7 +146,10 @@ TUNING_FIELDS: tuple[str, ...] = tuple(f.name for f in fields(Tuning))
 #: Settings the account holds for every model: no per-model profile may set
 #: them, and one a profile stored anyway is not read, so the account's switch
 #: is the whole answer.
-ACCOUNT_FIELDS: frozenset[str] = frozenset({"cold_compaction", "suggestion_context"})
+ACCOUNT_FIELDS: frozenset[str] = frozenset({
+    "cold_compaction", "suggestion_context",
+    "wakeup_speed", "automation_speed", "background_speed",
+})
 
 #: Settings a per-model profile may override.
 PROFILE_FIELDS: tuple[str, ...] = tuple(f for f in TUNING_FIELDS if f not in ACCOUNT_FIELDS)
@@ -160,6 +187,10 @@ def validate_tuning(
         ("prompt_guidance", GUIDANCE_LEVELS),
         ("compaction_profile", COMPACTION_PROFILE_NAMES),
         ("suggestion_context", SUGGESTION_CONTEXTS),
+        ("speed", SPEEDS),
+        ("wakeup_speed", (SAME_AS_CHAT, *SPEEDS)),
+        ("automation_speed", (SAME_AS_CHAT, *SPEEDS)),
+        ("background_speed", ("flex", "standard")),
     ):
         value = values.get(field)
         if value is not None and value not in valid:
@@ -167,7 +198,7 @@ def validate_tuning(
                 field, f"{where}.{field} must be one of {sorted(valid)}"
             )
 
-    for field in ("fast_mode", "native_compaction", "cold_compaction"):
+    for field in ("native_compaction", "cold_compaction"):
         flag = values.get(field)
         if flag is not None and not isinstance(flag, bool):
             raise TuningError(field, f"{where}.{field} must be a boolean")
@@ -242,7 +273,8 @@ def resolve_turn_tuning(
     model: str | None,
     *,
     reasoning_effort: str | None = None,
-    fast_mode: bool | None = None,
+    speed: str | None = None,
+    use: RunUse = "chat",
 ) -> Tuning:
     """:func:`resolve_tuning` with what this turn asked for on top.
 
@@ -250,10 +282,28 @@ def resolve_turn_tuning(
     which beats the account value. Only the model the request named takes the
     override, so a subagent running a different model resolves on its own
     settings rather than inheriting a level chosen for the composer's pick.
+
+    ``speed`` always comes back settled, by what the run is for (``use``): a
+    wake-up's and an automation's own setting stand in front of the chat's.
     """
     tuning = resolve_tuning(model_pref, model)
     return replace(
         tuning,
         reasoning_effort=reasoning_effort or tuning.reasoning_effort,
-        fast_mode=fast_mode if fast_mode is not None else tuning.fast_mode,
+        speed=_run_speed(tuning, speed, use),
     )
+
+
+def _run_speed(tuning: Tuning, asked: str | None, use: RunUse) -> str:
+    """The speed a run of ``use`` goes at. ``asked`` is the thread's or the
+    message's own for a chat and a wake-up on it, the automation's own for an
+    automation, and the caller's for background work it has to have soon."""
+    if use == "background":
+        return asked or tuning.background_speed or "standard"
+    if use == "automation" and not asked:
+        setting = tuning.automation_speed or "standard"
+        if setting != SAME_AS_CHAT:
+            return setting
+    if use == "wakeup" and tuning.wakeup_speed not in (None, SAME_AS_CHAT):
+        return tuning.wakeup_speed
+    return asked or tuning.speed or "standard"

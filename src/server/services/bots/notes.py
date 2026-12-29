@@ -45,11 +45,15 @@ FIRST_AT = 3
 #: How many more of their messages before the notes are written again.
 REFRESH_EVERY = 20
 
-# Nobody waits on this call, so the cap is looser than the title's.
-_LLM_TIMEOUT_S = 30.0
+# Nobody waits on this call, so the cap is looser than the title's. It holds
+# for each try: a Flex one can sit in its provider's queue past it, and is then
+# asked again at standard speed.
+_LLM_TIMEOUT_S = 100.0
+# Both tries and the lookups around them, inside the lock below.
+_CALL_TIMEOUT_S = 220.0
 # How long one call keeps another turn's from starting. Never released: a turn
 # that read the mark before the call moved it asks for the lock after that.
-_CALL_LOCK_MS = 60_000
+_CALL_LOCK_MS = 240_000
 # What the call reads: the latest messages, each cut, since the notes carry
 # what came before.
 _MESSAGES = 30
@@ -192,17 +196,16 @@ async def _written(
 ) -> str | None:
     """The notes the call writes, or None on any failure or an empty answer."""
     try:
-        result = await asyncio.wait_for(
-            llm_service.complete(
+        async with asyncio.timeout(_CALL_TIMEOUT_S):
+            result = await llm_service.complete(
                 user_id=user_id,
                 system_prompt=SYSTEM_PROMPT,
                 user_prompt=build_user_prompt(current, messages),
                 response_schema=BotNotesSchema,
                 slot="background",
                 between_turns=use,
-            ),
-            timeout=_LLM_TIMEOUT_S,
-        )
+                timeout=_LLM_TIMEOUT_S,
+            )
     except asyncio.CancelledError:
         raise
     except asyncio.TimeoutError:

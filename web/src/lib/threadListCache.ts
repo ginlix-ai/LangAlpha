@@ -97,16 +97,16 @@ export function patchThreadHandle(queryClient: QueryClient, threadId: string, ha
 }
 
 /**
- * A thread's model, effort and fast mode, as a save on it answered, into
+ * A thread's model, effort and speed, as a save on it answered, into
  * every cached row of it: the lists, a bot's conversation among them, whose
  * model and effort are the bot's. The detail moves with the save itself
  * (`useThreadFieldSave`).
  */
 export function patchThreadTuning(
   queryClient: QueryClient,
-  saved: Pick<Thread, 'thread_id' | 'llm_model' | 'reasoning_effort' | 'fast_mode'>,
+  saved: Pick<Thread, 'thread_id' | 'llm_model' | 'reasoning_effort' | 'speed'>,
 ): void {
-  const fields = { llm_model: saved.llm_model, reasoning_effort: saved.reasoning_effort, fast_mode: saved.fast_mode };
+  const fields = { llm_model: saved.llm_model, reasoning_effort: saved.reasoning_effort, speed: saved.speed };
   const differs = (t: Thread) => (Object.keys(fields) as (keyof typeof fields)[])
     .some((k) => fields[k] !== undefined && (t[k] ?? null) !== (fields[k] ?? null));
   const known = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));

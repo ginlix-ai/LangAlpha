@@ -270,6 +270,12 @@ const BASE_SETTINGS = {
   modelAccess: { section: 'model', anchor: 'model-access', labelKey: 'modelAccess.title', descKey: 'models:modelAccess.description' },
   defaultModels: { section: 'model', anchor: 'default-models', labelKey: 'settings:defaultModels', descKey: 'settings:defaultModelsDesc' },
   defaultModelScope: { section: 'model', anchor: 'default-model-scope', labelKey: 'settings:defaultModelChange.scopeLabel', descKey: 'settings:defaultModelChange.scopeDesc' },
+  // Drawn as Chat, Wakeups and so on under the Speed heading, names too bare
+  // for a list of results.
+  chatSpeed: { section: 'model', anchor: 'chat-speed', labelKey: 'settings:speed.chatResult', descKey: 'settings:speed.chatDesc' },
+  wakeupSpeed: { section: 'model', anchor: 'wakeup-speed', labelKey: 'settings:speed.wakeupsResult', descKey: 'settings:speed.wakeupsDesc' },
+  automationSpeed: { section: 'model', anchor: 'automation-speed', labelKey: 'settings:speed.automationsResult', descKey: 'settings:speed.automationsDesc' },
+  backgroundSpeed: { section: 'model', anchor: 'background-speed', labelKey: 'settings:speed.backgroundResult', descKey: 'settings:speed.backgroundDesc' },
   quickAccess: { section: 'model', anchor: 'quick-access', labelKey: 'settings:starredModels', descKey: 'settings:starredModelsDesc' },
   modelDetail: { section: 'model', anchor: 'model-detail', labelKey: 'settings:modelTuning.showAdvanced', descKey: 'settings:modelTuning.showAdvancedDesc' },
   accountDefaults: { section: 'model', anchor: 'account-defaults', labelKey: 'settings:modelTuning.sectionDefaults', advanced: true },

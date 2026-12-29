@@ -107,6 +107,8 @@ class CallRecord(TypedDict):
     # The client's own stamp, which outranks a lookup by name.
     pricing_model_id: Optional[str]
     pricing_provider: Optional[str]
+    # Fast or Flex, as served; None at standard speed.
+    speed: Optional[str]
     # Flattened by extract_token_usage: input, output, cached, cache write tokens.
     usage: Dict[str, Any]
     billing_type: str
@@ -211,6 +213,7 @@ def price_call(record: CallRecord, resolve: Optional[PricingResolver] = None) ->
     """
     from src.llms.pricing_utils import (
         calculate_total_cost,
+        card_at_speed,
         has_schedule,
         parse_stamp,
         resolve_schedule,
@@ -260,6 +263,9 @@ def price_call(record: CallRecord, resolve: Optional[PricingResolver] = None) ->
         # this exists to size, and every pre-branch record has one end.
         if anchor_at is not None and other_at is not None:
             straddled = resolve_schedule(pricing, other_at)[1] != window
+
+    if card:
+        card = card_at_speed(card, record.get("speed"))
 
     # Cost is 0 when pricing is unavailable or seat-priced, but token counts
     # are still aggregated so usage is never lost.

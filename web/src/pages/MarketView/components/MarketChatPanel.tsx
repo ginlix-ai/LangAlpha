@@ -906,7 +906,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         onToggleSubagents={threadSubagents.setAllowed}
         tuning={threadTuning.tuning}
         onPickReasoningEffort={threadTuning.setReasoningEffort}
-        onPickFastMode={threadTuning.setFastMode}
+        onPickSpeed={threadTuning.setSpeed}
         emptyWorkspacesHint={emptyWorkspacesHint}
         workspaces={workspaces}
         selectedWorkspaceId={selectedWorkspaceId}

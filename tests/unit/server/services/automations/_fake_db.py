@@ -175,6 +175,7 @@ class FakeAutomationsDb:
         next_run_at: Any = None,
         workspace_id: str | None = None,
         llm_model: str | None = None,
+        speed: str | None = None,
         additional_context: list[dict[str, Any]] | None = None,
         thread_strategy: str = "new",
         conversation_thread_id: str | None = None,

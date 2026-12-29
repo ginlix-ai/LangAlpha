@@ -147,6 +147,7 @@ describe('formStateToPayload', () => {
       'instruction',
       'max_failures',
       'name',
+      'speed',
       'thread_strategy',
       'timezone',
       'trigger_type',
@@ -252,6 +253,25 @@ describe('automationToFormState', () => {
     );
     expect(timeIn(new Date(form.next_run_at), 'America/New_York')).toEqual({ hour: 14, minute: 15 });
     expect(formStateToPayload(form, HOME).next_run_at).toBe('2026-10-28T18:15:00.000Z');
+  });
+});
+
+describe('an automation\'s own speed', () => {
+  it('follows Settings until one is picked, and again once it is let go', () => {
+    expect(formStateToPayload(PLACED, HOME).speed).toBeNull();
+    const original = makeAutomation({ speed: 'flex' });
+    const opened = automationToFormState(original, 'UTC', HOME);
+    expect(opened.speed).toBe('flex');
+    expect(isFormChanged(opened, { ...opened })).toBe(false);
+    const cleared: FormState = { ...opened, speed: null };
+    expect(isFormChanged(opened, cleared)).toBe(true);
+    const patch = formStateToUpdatePayload(cleared, opened, original, HOME);
+    expect(patch.speed).toBeNull();
+    expect(patch).not.toHaveProperty('cron_expression');
+  });
+
+  it('reads an automation saved before speeds as following Settings', () => {
+    expect(automationToFormState(makeAutomation(), 'UTC', HOME).speed).toBeNull();
   });
 });
 
@@ -494,7 +514,7 @@ describe('an edit of each template', () => {
   it.each(cases)('%s restates the settings a create states, and its trigger only once changed', (id, change, triggerKeys) => {
     const { automation, initial } = reopened(filled(id));
     const settings = pick(formStateToPayload(initial, initial.place), [
-      'name', 'workspace_id', 'instruction', 'thread_strategy', 'max_failures', 'delivery_config',
+      'name', 'workspace_id', 'instruction', 'thread_strategy', 'speed', 'max_failures', 'delivery_config',
     ]);
     const untouched = formStateToUpdatePayload(initial, initial, automation, initial.place);
     expect(untouched).toEqual({ ...settings, description: initial.description });

@@ -159,7 +159,7 @@ async def create_thread_endpoint(
             platform=request.platform,
             subagents_allowed=request.subagents_allowed,
             reasoning_effort=request.reasoning_effort,
-            fast_mode=request.fast_mode,
+            speed=request.speed,
             created_by=x_user_id if is_holder(route.owner_id) else None,
             shared_with_workspace=request.shared_with_workspace,
         )
@@ -190,7 +190,7 @@ async def create_thread_endpoint(
         msg_type=row["msg_type"],
         subagents_allowed=row["subagents_allowed"],
         reasoning_effort=row.get("reasoning_effort"),
-        fast_mode=row.get("fast_mode"),
+        speed=row.get("speed"),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

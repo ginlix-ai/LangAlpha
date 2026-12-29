@@ -19,6 +19,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import type { Speed } from '@/types/api';
 import { useNavigate, useParams, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -331,14 +332,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     attachments: ReadyAttachment[] = [],
     slashCommands: Array<{ type: string; skillName?: string; name?: string }> = [],
     {
-      model, reasoningEffort, fastMode, subagentsAllowed, reasoningEffortOverride, fastModeOverride,
+      model, reasoningEffort, speed, subagentsAllowed, reasoningEffortOverride, speedOverride,
     }: {
       model?: string | null;
       reasoningEffort?: string | null;
-      fastMode?: boolean | null;
+      speed?: Speed | null;
       subagentsAllowed?: boolean;
       reasoningEffortOverride?: string;
-      fastModeOverride?: boolean;
+      speedOverride?: Speed;
     } = {},
   ) => {
     if ((!message.trim() && (!attachments || attachments.length === 0)) || isSendingMessage || !workspaceId) {
@@ -370,9 +371,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
           ...(attached.meta.length > 0 ? { attachmentMeta: attached.meta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
+          ...(speed ? { speed } : {}),
           ...(reasoningEffortOverride !== undefined ? { reasoningEffortOverride } : {}),
-          ...(fastModeOverride !== undefined ? { fastModeOverride } : {}),
+          ...(speedOverride !== undefined ? { speedOverride } : {}),
           ...privacySendOptions,
         },
       });

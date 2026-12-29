@@ -1,5 +1,6 @@
 import type { UploadFailure } from '@/lib/partUpload';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
+import type { Speed } from '@/types/api';
 
 /** Where a composer file's upload stands. */
 export type TileUpload =
@@ -104,13 +105,13 @@ export interface SlashCommand {
 }
 
 /**
- * A thread's own reasoning effort and fast mode, over what Settings gives its
+ * A thread's own reasoning effort and speed, over what Settings gives its
  * model. Null follows Settings; undefined is a thread whose row has not been
  * read, which claims neither.
  */
 export interface ThreadTuning {
   reasoningEffort: string | null | undefined;
-  fastMode: boolean | null | undefined;
+  speed: Speed | null | undefined;
 }
 
 export interface ModelOptions {
@@ -118,17 +119,17 @@ export interface ModelOptions {
   /** This turn's level, as the composer shows it; null names none, and the
    *  server runs the thread's own, else Settings. */
   reasoningEffort: string | null;
-  fastMode: boolean | null;
+  speed: Speed | null;
   /** Per-message market-watch toggle — stamps live prices for tracked tickers. */
   marketWatch?: boolean;
   /** The Subagents pick of a composer with no thread host, for the thread its
    *  send starts; absent leaves the user's default to the server. */
   subagentsAllowed?: boolean;
-  /** The effort and fast-mode picks of a composer with no thread host, which
+  /** The effort and speed picks of a composer with no thread host, which
    *  the thread its send starts keeps as its own; absent follows Settings.
-   *  `reasoningEffort`/`fastMode` stay the turn's level either way. */
+   *  `reasoningEffort`/`speed` stay the turn's level either way. */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
   /**
    * Widget context snapshots attached via the deck rail. Forwarded to the
    * backend as `additional_context` items of `type: "widget"`. Image-bearing

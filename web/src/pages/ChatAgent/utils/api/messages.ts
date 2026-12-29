@@ -7,7 +7,7 @@ import { authSessionCheck } from '@/lib/authResets';
 import type { PromptSuggestion } from '@/lib/promptSuggestions';
 import { api } from '@/api/client';
 import { writePackContext, type PackRequestContext } from '@/packs/wire';
-import type { ArtifactCommentSendFields, CommentSend, WorkflowRunStatus } from '@/types/api';
+import type { ArtifactCommentSendFields, CommentSend, Speed, WorkflowRunStatus } from '@/types/api';
 import type { CancelOutcome, HeldSteer } from '../cancelOutcome';
 import { bearerTokenOf, refreshAccessToken } from '@/lib/authToken';
 import { PING_STREAM_BEAT_MS, RUN_STREAM_BEAT_MS, watchStreamSilence } from '@/lib/streamSilence';
@@ -72,7 +72,7 @@ interface StreamTurnOptions {
   onEvent?: OnStreamEvent;
   llmModel?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   /** Called with the run id from the response headers, before the first
    *  event, so a disconnect that early still knows which run to rejoin. */
   onRunIdResolved?: ((runId: string, threadId: string | null) => void) | null;
@@ -145,7 +145,7 @@ export async function sendChatMessageStream(
     expectedLatestRunId = null,
     llmModel = null,
     reasoningEffort = null,
-    fastMode = null,
+    speed = null,
     platform = null,
     device = null,
     onRunIdResolved = null,
@@ -189,7 +189,7 @@ export async function sendChatMessageStream(
   }
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
-  if (fastMode != null) body.fast_mode = fastMode;
+  if (speed != null) body.speed = speed;
   if (platform) body.platform = platform;
   if (device) body.device = device;
   if (threadSettings.subagentsAllowed !== undefined) body.subagents_allowed = threadSettings.subagentsAllowed;
@@ -221,7 +221,7 @@ export async function sendRetryStream(
   onEvent: (event: Record<string, unknown>) => void = () => {},
   llmModel: string | null = null,
   reasoningEffort: string | null = null,
-  fastMode: boolean | null = null,
+  speed: Speed | null = null,
   onRunIdResolved: ((runId: string, threadId: string | null) => void) | null = null,
   signal: AbortSignal | null = null,
   requestKey: string | null = null,
@@ -235,7 +235,7 @@ export async function sendRetryStream(
   if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
-  if (fastMode != null) body.fast_mode = fastMode;
+  if (speed != null) body.speed = speed;
   if (requestKey) body.request_key = requestKey;
   if (runId) body.run_id = runId;
   if (additionalContext) body.additional_context = additionalContext;
@@ -1010,7 +1010,7 @@ export async function sendHitlResponse(
     onEvent = () => {},
     llmModel = null,
     reasoningEffort = null,
-    fastMode = null,
+    speed = null,
     onRunIdResolved = null,
     signal = null,
     requestKey = null,
@@ -1025,7 +1025,7 @@ export async function sendHitlResponse(
   if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
-  if (fastMode != null) body.fast_mode = fastMode;
+  if (speed != null) body.speed = speed;
   if (requestKey) body.request_key = requestKey;
   return await postSSEStream(`/api/v1/threads/${threadId}/messages`, body, { onEvent, onRunIdResolved, signal });
 }

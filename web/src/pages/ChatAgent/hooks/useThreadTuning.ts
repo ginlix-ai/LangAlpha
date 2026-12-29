@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { ThreadTuning } from '@/components/ui/chat-input.types';
-import type { Thread } from '@/types/api';
+import type { Speed, Thread } from '@/types/api';
 import { threadDetailQuery } from '../utils/threadQueries';
 import { useThreadFieldSave } from './useThreadFieldSave';
 
-type TuningField = 'reasoning_effort' | 'fast_mode';
+type TuningField = 'reasoning_effort' | 'speed';
 type Override<F extends TuningField> = Exclude<Thread[F], undefined>;
 
 /** A pick the row does not hold yet. Boxed, since null is a pick too: the
@@ -16,7 +16,7 @@ type Hold<V> = { value: V } | null;
 /** What a thread's first send stores as its own, beside the turn's level. */
 export interface TuningToSend {
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
 }
 
 interface UseThreadTuningOptions {
@@ -28,11 +28,11 @@ interface UseThreadTuningOptions {
    * A new chat's view stays cached while unsent and the next such navigation
    * takes it up, so a new `key` replaces whatever the view held.
    */
-  landing?: { key: string; reasoningEffort: string | null; fastMode: boolean | null } | null;
+  landing?: { key: string; reasoningEffort: string | null; speed: Speed | null } | null;
 }
 
 /**
- * A chat view's thread's own reasoning effort and fast mode: what its
+ * A chat view's thread's own reasoning effort and speed: what its
  * composer shows over Settings, what the send creating the thread stores, and
  * the one place a pick on a live thread is saved.
  *
@@ -64,24 +64,24 @@ export function useThreadTuning({ threadId, landing = null }: UseThreadTuningOpt
     landing: landing && { key: landing.key, value: landing.reasoningEffort },
     failedMessage: t('chatView:chat.pills.effortFailed'),
   });
-  const fast = useThreadOverride({
+  const speed = useThreadOverride({
     liveThreadId,
     thread,
-    field: 'fast_mode',
-    landing: landing && { key: landing.key, value: landing.fastMode },
-    failedMessage: t('chatView:chat.pills.fastModeFailed'),
+    field: 'speed',
+    landing: landing && { key: landing.key, value: landing.speed },
+    failedMessage: t('chatView:chat.pills.speedFailed'),
   });
 
   const tuning = useMemo<ThreadTuning>(
-    () => ({ reasoningEffort: effort.value, fastMode: fast.value }),
-    [effort.value, fast.value],
+    () => ({ reasoningEffort: effort.value, speed: speed.value }),
+    [effort.value, speed.value],
   );
   const toSend = useMemo<TuningToSend>(() => ({
     ...(effort.toSend !== undefined ? { reasoningEffortOverride: effort.toSend } : {}),
-    ...(fast.toSend !== undefined ? { fastModeOverride: fast.toSend } : {}),
-  }), [effort.toSend, fast.toSend]);
+    ...(speed.toSend !== undefined ? { speedOverride: speed.toSend } : {}),
+  }), [effort.toSend, speed.toSend]);
 
-  return { tuning, toSend, setReasoningEffort: effort.set, setFastMode: fast.set };
+  return { tuning, toSend, setReasoningEffort: effort.set, setSpeed: speed.set };
 }
 
 function useThreadOverride<F extends TuningField>({

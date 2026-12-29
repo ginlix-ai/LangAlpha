@@ -62,6 +62,8 @@ describe('the base strings finance rewords', () => {
       'settings:features.groups.dashboard.description',
       'settings:features.groups.dashboard.title',
       'settings:menubar.signedOut.body',
+      'settings:speed.backgroundDesc',
+      'settings:speed.wakeupsDesc',
       'translation:onboarding.gettingStarted.tasks.firstChat.desc',
       'translation:sharedWorkspace.create.namePlaceholder',
       'translation:workspace.cosStarter2',

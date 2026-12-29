@@ -175,12 +175,15 @@ async def cache_clock_attempt(
     """The attempt whose settle time the thread's prompt cache counts from
     (``run_settled_at``): ``latest``, its newest attempt, unless that one's
     input never reached the graph, so it made no model call and refreshed no
-    cache; then the newest attempt whose input did, read again."""
+    cache; then the newest attempt before it whose input did, read again, which
+    is never a turn that has started since."""
     if read_pending_input(latest) is None:
         return latest
     from src.server.database.runs import lifecycle as tl_db
 
-    return await tl_db.get_latest_attempt(thread_id, without_key=PENDING_INPUT_KEY)
+    return await tl_db.get_latest_attempt(
+        thread_id, before_run=latest.get("run_seq"), without_key=PENDING_INPUT_KEY
+    )
 
 
 def needs_resend(stamp: Mapping[str, Any]) -> bool:
@@ -371,6 +374,6 @@ async def input_rerun_request(
         request_key=body.request_key if body else None,
         llm_model=body.llm_model if body else None,
         reasoning_effort=body.reasoning_effort if body else None,
-        fast_mode=body.fast_mode if body else None,
+        speed=body.speed if body else None,
         keep_full_context=bool(body and body.keep_full_context),
     )

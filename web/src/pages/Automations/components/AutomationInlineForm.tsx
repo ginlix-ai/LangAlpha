@@ -158,6 +158,7 @@ export default function AutomationInlineForm({
             patch={patch}
             open={moreOpen}
             onOpenChange={setMoreOpen}
+            llmModel={opened.automation?.llm_model}
             deliveryAttempts={opened.automation?.last_execution?.delivery_result}
             deliveryProblems={refused}
           />

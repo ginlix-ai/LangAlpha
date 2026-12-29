@@ -1,6 +1,6 @@
 """Which model a send runs, and what the thread keeps, in ``_handle_send_message``.
 
-Effort and fast mode follow the same order. An analyst hand-off also keeps
+Effort and speed follow the same order. An analyst hand-off also keeps
 any explicit effort, guarded by the value the route read.
 
 One thread read authorizes the send and gives the model the thread holds; the
@@ -56,7 +56,8 @@ def _app():
 
 @contextmanager
 def _send_stubs(
-    *, owner_id, stored_model=None, turn_model=None, stored_effort=None, stored_fast=None
+    *, owner_id, stored_model=None, turn_model=None, stored_effort=None, stored_speed=None,
+    latest_run=None,
 ):
     """Everything past the route stubbed; yields the mocks a test asserts on.
 
@@ -72,7 +73,7 @@ def _send_stubs(
             workspace_id="ws-placeholder",
             llm_model=stored_model,
             reasoning_effort=stored_effort,
-            fast_mode=stored_fast,
+            speed=stored_speed,
         )
         if owner_id is not None
         else None
@@ -108,6 +109,10 @@ def _send_stubs(
         patch(f"{THREADS_MOD}.observe_chat_stream", side_effect=lambda gen, **_: gen),
         patch("src.server.dependencies.usage_limits.release_burst_slot", new=AsyncMock()),
         patch(f"{THREADS_MOD}._assert_stream_transport_ready", new=AsyncMock()),
+        patch(
+            "src.server.database.runs.lifecycle.get_latest_attempt",
+            new=AsyncMock(return_value=latest_run),
+        ),
     ):
         yield mocks
 
@@ -156,21 +161,46 @@ async def test_a_turn_naming_no_model_runs_the_threads_own():
     ("stored", "sent", "runs"),
     [
         ((None, None), {}, (None, None)),
-        (("xhigh", True), {}, ("xhigh", True)),
-        (("xhigh", True), {"reasoning_effort": "low", "fast_mode": False}, ("low", False)),
+        (("xhigh", "fast"), {}, ("xhigh", "fast")),
+        (("xhigh", "fast"), {"reasoning_effort": "low", "speed": "flex"}, ("low", "flex")),
+        (("xhigh", "fast"), {"fast_mode": False}, ("xhigh", "standard")),
     ],
-    ids=["settings", "threads-own", "sends-own"],
+    ids=["settings", "threads-own", "sends-own", "phone-app-sends-own"],
 )
 async def test_a_turn_runs_the_sends_tuning_else_the_threads_own(stored, sent, runs):
     # None reaches the resolver, which applies Settings.
     with _send_stubs(
-        owner_id=USER, stored_effort=stored[0], stored_fast=stored[1]
+        owner_id=USER, stored_effort=stored[0], stored_speed=stored[1]
     ) as m:
         resp = await _send(tuning=sent)
 
     assert resp.status_code == 200
     kwargs = m["resolve"].await_args.kwargs
-    assert (kwargs["reasoning_effort"], kwargs["fast_mode"]) == runs
+    assert (kwargs["reasoning_effort"], kwargs["speed"]) == runs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sent", "runs"),
+    [
+        ({"query_type": "system"}, ("flex", "chat")),
+        ({"query_type": "system", "speed": "standard"}, ("standard", "chat")),
+        ({"query_type": "wakeup"}, ("fast", "wakeup")),
+        ({}, ("fast", "chat")),
+    ],
+    ids=["a-report", "naming-its-own", "a-wake", "a-persons"],
+)
+async def test_a_turn_past_an_automations_run_resolves_at_its_speed(sent, runs):
+    fired = {"status": "completed", "metadata": {"automation_id": "a-1", "speed": "flex"}}
+    with (
+        _send_stubs(owner_id=USER, stored_speed="fast", latest_run=fired) as m,
+        patch(f"{THREADS_MOD}._get_service_token", return_value="svc-token"),
+    ):
+        resp = await _send(headers={"X-Service-Token": "svc-token"}, tuning=sent)
+
+    assert resp.status_code == 200
+    kwargs = m["resolve"].await_args.kwargs
+    assert (kwargs["speed"], kwargs["use"]) == runs
 
 
 @pytest.mark.asyncio

@@ -481,6 +481,7 @@ async def create_automation(
         next_run_at=next_run_at,
         workspace_id=workspace_id,
         llm_model=data.llm_model,
+        speed=data.speed,
         additional_context=data.additional_context,
         thread_strategy=data.thread_strategy,
         conversation_thread_id=(
@@ -526,8 +527,9 @@ async def update_automation(
         user_id: Owner user ID
         fields: The fields to change, read through AutomationUpdate against
             the stored kind of trigger. REST drops None fields before they
-            get here, so a None ``conversation_thread_id`` was named on
-            purpose: the agent's thread "new" clearing the pin.
+            get here (``AutomationUpdate.saved_fields``), all but ``speed``,
+            so a None ``conversation_thread_id`` was named on purpose: the
+            agent's thread "new" clearing the pin.
         conn, model_pref, delivery_checked: as ``create_automation`` takes them
         current: the row as a caller holding the user's automation locks
             already read it, which spares reading it again.

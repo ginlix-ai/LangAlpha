@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -158,12 +158,14 @@ async def brief_kept_at_head(graph: Any, thread_id: str, values: dict) -> HandOf
 
 
 async def brief_for_turn(
-    values: dict, session: Any, inputs: AgentInputs, *, user_id: str, route: TurnRoute, reader: str
+    values: dict, session: Any, inputs: AgentInputs, *, user_id: str, route: TurnRoute, reader: str,
+    after: Mapping[str, Any] | None = None,
 ) -> HandOffBrief | None:
     """The brief a turn on the Claude Code model ``reader`` starting from
     ``values`` (``brief_owed_at``) opens on, written now on the turn's own
     session and inputs. None when none was written, which leaves the turn the
-    server's digest. The turn keeps what it is handed, so a retry of it, and
+    server's digest. ``after`` is the run before the turn, whose speed and
+    tools the brief is written at. The turn keeps what it is handed, so a retry of it, and
     a regenerate or an edit just after it (``brief_kept_at_head``), reads it
     rather than pay for it again."""
     from src.server.services.agent_build import build_agent_graph_with_session
@@ -174,7 +176,7 @@ async def brief_for_turn(
     try:
         async with asyncio.timeout(_budget()):
             meta = await get_thread_auth_meta(thread_id) or {}
-            resolve = await _resolver(user_id, thread_id, meta, route, inputs.identity)
+            resolve = await _resolver(user_id, thread_id, meta, route, inputs.identity, after)
             async for writer in _writers(thread_id, resolve, reader):
                 try:
                     built = await build_agent_graph_with_session(

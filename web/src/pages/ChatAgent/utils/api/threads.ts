@@ -4,7 +4,7 @@
 import { api, type RequestConfig } from '@/api/client';
 import { authSessionCheck } from '@/lib/authResets';
 import { apiErrorStatus } from '@/api/errors';
-import type { Thread, ThreadHandleHit, ThreadsResponse } from '@/types/api';
+import type { Speed, Thread, ThreadHandleHit, ThreadsResponse } from '@/types/api';
 import type { WakeupCancelResponse, WakeupsResponse } from '@/types/wakeups';
 import type { CommandOutput, CommandOutputSource, CommandStopResponse, CommandsResponse } from '@/types/commands';
 import type { Automation } from '@/types/automation';
@@ -18,7 +18,7 @@ export interface ThreadCreatedInfo {
   msg_type: string;
   /** The tuning overrides the create stored, echoed back; null follows Settings. */
   reasoning_effort?: string | null;
-  fast_mode?: boolean | null;
+  speed?: Speed | null;
 }
 
 /**
@@ -48,14 +48,14 @@ export async function createThreadWithTitle(opts: {
   /** In a shared workspace, start the thread shared with everyone there;
    *  left out, it is the starter's alone. */
   sharedWithWorkspace?: boolean;
-  /** The thread's own effort and fast mode, picked before it existed. Left
+  /** The thread's own effort and speed, picked before it existed. Left
    *  out, the thread follows Settings. */
   reasoningEffort?: string;
-  fastMode?: boolean;
+  speed?: Speed;
   timeoutMs?: number;
 }): Promise<ThreadCreatedInfo> {
   const {
-    workspaceId, firstQuery, title, platform, timezone, llmModel, subagentsAllowed, reasoningEffort, fastMode, sharedWithWorkspace,
+    workspaceId, firstQuery, title, platform, timezone, llmModel, subagentsAllowed, reasoningEffort, speed, sharedWithWorkspace,
     timeoutMs = 8000,
   } = opts;
 
@@ -67,7 +67,7 @@ export async function createThreadWithTitle(opts: {
   if (llmModel !== undefined) body.llm_model = llmModel;
   if (subagentsAllowed !== undefined) body.subagents_allowed = subagentsAllowed;
   if (reasoningEffort !== undefined) body.reasoning_effort = reasoningEffort;
-  if (fastMode !== undefined) body.fast_mode = fastMode;
+  if (speed !== undefined) body.speed = speed;
   if (sharedWithWorkspace) body.shared_with_workspace = true;
 
   const { data } = await api.post<ThreadCreatedInfo>('/api/v1/threads', body, { timeout: timeoutMs });
@@ -378,14 +378,14 @@ export interface ThreadUpdates {
   /** The thread's own reasoning effort, stored as sent. `null` returns it to
    *  following Settings. */
   reasoning_effort?: string | null;
-  /** The thread's own fast mode, stored as sent. `null` returns it to
+  /** The thread's own speed, stored as sent. `null` returns it to
    *  following Settings. */
-  fast_mode?: boolean | null;
+  speed?: Speed | null;
 }
 
 /**
  * Update user-editable thread fields (title, pin, archive, model, subagents,
- * effort, fast mode) via PATCH.
+ * effort, speed) via PATCH.
  * Only the keys present in `updates` are applied server-side.
  */
 export async function updateThread(threadId: string, updates: ThreadUpdates, config?: RequestConfig): Promise<Thread> {

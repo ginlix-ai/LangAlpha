@@ -33,7 +33,7 @@ AUTOMATION_COLUMNS = """
     automation_id, user_id, name, file_name, description,
     trigger_type, cron_expression, timezone, trigger_config,
     next_run_at, last_run_at,
-    instruction, workspace_id, llm_model, additional_context,
+    instruction, workspace_id, llm_model, speed, additional_context,
     thread_strategy, conversation_thread_id,
     status, max_failures, failure_count, disable_reason,
     delivery_config, metadata,
@@ -150,6 +150,7 @@ async def create_automation(
     next_run_at: Optional[datetime] = None,
     workspace_id: Optional[str] = None,
     llm_model: Optional[str] = None,
+    speed: Optional[str] = None,
     additional_context: Optional[List[Dict[str, Any]]] = None,
     thread_strategy: str = "new",
     conversation_thread_id: Optional[str] = None,
@@ -180,7 +181,7 @@ async def create_automation(
                             automation_id, user_id, name, file_name, description,
                             trigger_type, cron_expression, timezone, trigger_config,
                             next_run_at,
-                            instruction, workspace_id, llm_model, additional_context,
+                            instruction, workspace_id, llm_model, speed, additional_context,
                             thread_strategy, conversation_thread_id,
                             status, max_failures, failure_count,
                             delivery_config, metadata,
@@ -190,7 +191,7 @@ async def create_automation(
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, %s,
                             %s,
-                            %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s,
                             %s, %s,
                             'active', %s, 0,
                             %s, %s,
@@ -202,7 +203,7 @@ async def create_automation(
                         trigger_type, cron_expression, timezone,
                         Json(trigger_config or {}),
                         next_run_at,
-                        instruction, workspace_id, llm_model,
+                        instruction, workspace_id, llm_model, speed,
                         Json(additional_context) if additional_context else None,
                         thread_strategy, conversation_thread_id,
                         max_failures,
@@ -426,14 +427,14 @@ async def update_automation(
     """
     nullable_fields = {
         "next_run_at", "last_run_at", "conversation_thread_id", "disable_reason",
-        "description", "llm_model",
+        "description", "llm_model", "speed",
     }
     builder = UpdateQueryBuilder()
 
     # Simple text/enum fields
     for field in [
         "name", "description", "cron_expression", "timezone",
-        "instruction", "workspace_id", "llm_model",
+        "instruction", "workspace_id", "llm_model", "speed",
         "thread_strategy", "conversation_thread_id",
         "status", "max_failures", "failure_count", "disable_reason",
         "next_run_at", "last_run_at",

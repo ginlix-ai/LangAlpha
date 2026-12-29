@@ -100,7 +100,7 @@ export interface Bot {
   /** The workspace its conversation lives in (Home for `all`). */
   thread_workspace_id: string | null;
   /** Its conversation as the thread lists give a thread: its run state, its
-   *  handle, and the model, effort and fast mode it runs on, which are the
+   *  handle, and the model, effort and speed it runs on, which are the
    *  bot's (null follows the person's default). No thread list holds it: the
    *  list's read keeps these rows as one (`botsQuery`), where thread patches
    *  reach them, so the app reads it there and not off the bot. Null while it

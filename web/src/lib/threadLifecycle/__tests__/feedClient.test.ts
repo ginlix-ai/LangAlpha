@@ -584,13 +584,13 @@ describe('threadLifecycleFeed — thread_compacted', () => {
 });
 
 describe('threadLifecycleFeed — thread_tuning', () => {
-  it('rereads an open thread whose effort or fast mode moved, and skips one that already agrees', async () => {
+  it('rereads an open thread whose effort or speed moved, and skips one that already agrees', async () => {
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     startThreadLifecycleFeed(queryClient);
     await flush();
 
-    queryClient.setQueryData(queryKeys.threads.detail('t1'), { thread_id: 't1', reasoning_effort: 'low', fast_mode: null });
-    queryClient.setQueryData(queryKeys.threads.detail('t2'), { thread_id: 't2', reasoning_effort: 'high', fast_mode: null });
+    queryClient.setQueryData(queryKeys.threads.detail('t1'), { thread_id: 't1', reasoning_effort: 'low', speed: null });
+    queryClient.setQueryData(queryKeys.threads.detail('t2'), { thread_id: 't2', reasoning_effort: 'high', speed: null });
     // From a server that predates the fields: absent follows Settings, as null does.
     queryClient.setQueryData(queryKeys.threads.detail('t3'), { thread_id: 't3' });
 
@@ -602,7 +602,7 @@ describe('threadLifecycleFeed — thread_tuning', () => {
         thread_id,
         workspace_id: 'w1',
         reasoning_effort: thread_id === 't3' ? null : 'high',
-        fast_mode: null,
+        speed: null,
       });
     }
     await flush(400);
@@ -617,7 +617,7 @@ describe('threadLifecycleFeed — thread_tuning', () => {
     startThreadLifecycleFeed(queryClient);
     await flush();
     const key = queryKeys.threads.detail('t1');
-    const tuning = { reasoning_effort: 'low', fast_mode: null };
+    const tuning = { reasoning_effort: 'low', speed: null };
     queryClient.setQueryData(key, { thread_id: 't1', llm_model: 'old', ...tuning });
     invalidate.mockClear();
     conns[0].emit({
@@ -648,7 +648,7 @@ describe('threadLifecycleFeed — thread_tuning', () => {
       thread_id: 't1',
       workspace_id: 'w1',
       reasoning_effort: 'high',
-      fast_mode: true,
+      speed: 'fast',
     });
     await flush(400);
 

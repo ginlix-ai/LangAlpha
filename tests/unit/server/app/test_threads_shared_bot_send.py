@@ -108,7 +108,7 @@ def _reached():
 async def test_someone_let_in_sends_as_themselves_on_the_bots_model():
     reached = _reached()
     with _conversation(reached) as (workflow, gate, model, _resolve):
-        resp = await _send(llm_model="their-own", reasoning_effort="high", fast_mode=True)
+        resp = await _send(llm_model="their-own", reasoning_effort="high", speed="fast")
     assert resp.status_code == 200
     reached.assert_awaited_once_with(THREAD, CALLER, meta=META)
     kwargs = workflow.call_args.kwargs
@@ -118,7 +118,7 @@ async def test_someone_let_in_sends_as_themselves_on_the_bots_model():
     # Runs in the holder's workspace, its conversation's.
     assert kwargs["route"].owner_id == HOLDER and kwargs["route"].workspace_id == WS
     # What the send named of the model and tuning is dropped: the editors'.
-    assert (request.llm_model, request.reasoning_effort, request.fast_mode) == (None, None, None)
+    assert (request.llm_model, request.reasoning_effort, request.speed) == (None, None, None)
     assert (model.await_args.kwargs["named"], model.await_args.kwargs["held"]) == (None, "editors-model")
     assert gate.await_args.args[0] == CALLER
 
@@ -128,14 +128,14 @@ async def test_someone_let_in_sends_as_themselves_on_the_bots_model():
 async def test_a_persons_own_bot_and_a_plain_thread_keep_what_the_send_names(meta):
     reached = _reached()
     with _conversation(reached, meta) as (workflow, _gate, model, _resolve):
-        resp = await _send(llm_model="their-own", reasoning_effort="high", fast_mode=True)
+        resp = await _send(llm_model="their-own", reasoning_effort="high", speed="fast")
     assert resp.status_code == 200
     # Their own thread: no shared-access lookup, and no bot conversation.
     reached.assert_not_awaited()
     kwargs = workflow.call_args.kwargs
     assert not kwargs["identity"].bot_conversation
     request = kwargs["request"]
-    assert (request.llm_model, request.reasoning_effort, request.fast_mode) == ("their-own", "high", True)
+    assert (request.llm_model, request.reasoning_effort, request.speed) == ("their-own", "high", "fast")
     assert model.await_args.kwargs["named"] == "their-own"
 
 

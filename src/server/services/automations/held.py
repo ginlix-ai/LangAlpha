@@ -124,8 +124,11 @@ async def automation_target(
         except ValidationError:
             return None  # The route's own 422.
     if fields is None:
-        # What the route saves: it drops a field the body sets to null.
-        fields = body.model_dump(exclude_none=True) if body is not None else {}
+        # What the route saves.
+        if isinstance(body, AutomationUpdate):
+            fields = body.saved_fields()
+        else:
+            fields = body.model_dump(exclude_none=True) if body is not None else {}
     moved = "workspace_id" in fields
     workspace_id = fields.get("workspace_id", stored.get("workspace_id"))
     if not workspace_id:

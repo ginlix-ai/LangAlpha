@@ -266,9 +266,10 @@ describe('ChatInput: the thread owns the model', () => {
   it('lifts device-local tuning for the default when nothing is saved', () => {
     mocks.preferences = { model_preference: {} };
     localStorage.setItem('reasoning_effort:model-default', 'low');
+    localStorage.setItem('fast_mode:model-default', 'true');
     render(tree());
     expect(mocks.mutate).toHaveBeenCalledWith(
-      { model_preference: { profiles: { 'model-default': { reasoning_effort: 'low' } } } },
+      { model_preference: { profiles: { 'model-default': { reasoning_effort: 'low', speed: 'fast' } } } },
       expect.anything(),
     );
   });

@@ -603,7 +603,7 @@ async def _handle_send_message(
             # (``/workspace-bots``): a member's turn runs on them and saves
             # none of its own on the thread.
             request = request.model_copy(
-                update={"llm_model": None, "reasoning_effort": None, "fast_mode": None}
+                update={"llm_model": None, "reasoning_effort": None, "speed": None}
             )
         # No turn of any kind (a message, a steer, an edit, an answer, a
         # retry) runs in a group chat: refused before the send touches it.
@@ -667,6 +667,7 @@ async def _handle_send_message(
         from src.server.handlers.chat.thread_picks import ThreadPicks
         from src.server.services.llm import thread_model
         from src.server.services.thread_agent import thread_resolver
+        from src.server.services.report_back.handoff import carry
         from src.server.services.agent_profiles import TurnBot
         from src.server.models.bot import conversation_bot_id
         from src.server.dependencies.usage_limits import enforce_credit_limit
@@ -682,7 +683,10 @@ async def _handle_send_message(
         # The bot whose own conversation it is, read once for the turn: its
         # config is resolved under the scope its agent is built and run with.
         turn_bot = await TurnBot.of_thread(thread_meta, user_id=identity.owner)
-        # Likewise a turn naming no effort or fast mode runs the thread's own
+        speed, use = await carry.turn_speed(
+            request, thread_meta, thread_id, resent=is_dispatch and retry_of_run_id is not None
+        )
+        # Likewise a turn naming no effort or speed runs the thread's own
         # (``thread_resolver`` says when the row decides).
         resolve = thread_resolver(
             user_id,
@@ -692,7 +696,8 @@ async def _handle_send_message(
             thread=thread_meta,
             is_byok=is_byok,
             reasoning_effort=getattr(request, "reasoning_effort", None),
-            fast_mode=getattr(request, "fast_mode", None),
+            speed=speed,
+            use=use,
             enabled_subagents=request.subagents_enabled,
             bot=turn_bot,
         )
@@ -1845,7 +1850,7 @@ async def retry_thread(
                 request_key=(body.request_key if body else None),
                 llm_model=(body.llm_model if body else None),
                 reasoning_effort=(body.reasoning_effort if body else None),
-                fast_mode=(body.fast_mode if body else None),
+                speed=(body.speed if body else None),
                 keep_full_context=bool(body and body.keep_full_context),
                 **await retried_replay_fields(thread_id, latest["turn_index"]),
             )

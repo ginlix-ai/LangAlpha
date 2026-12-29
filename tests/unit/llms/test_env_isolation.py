@@ -119,7 +119,7 @@ def test_anthropic_user_key_sends_only_the_users_key(base_url, caplog):
 
 def test_a_copied_user_key_client_sends_only_the_users_key():
     """A copy builds SDK clients of its own, which read the environment again."""
-    fast = create_llm("deepseek-v4.1-flash-fireworks", api_key=USER_KEY, fast=True)
+    fast = create_llm("deepseek-v4.1-flash-fireworks", api_key=USER_KEY, speed="fast")
     standard = at_standard_speed(fast)
     for llm in (fast, standard, copy_client(standard, max_retries=0)):
         for sdk_client in (llm._client, llm._async_client):

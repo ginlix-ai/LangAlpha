@@ -13,6 +13,10 @@
     "notifyWakeupDesc": "Agent 按约定回来查看，或价格提醒触发时。",
     "notifyStartedDesc": "价格提醒或自动化开始时静默显示一条通知，完成后替换为结果。唤醒只在有发现时通知你。"
   },
+  "speed": {
+    "wakeupsDesc": "价格到位、订单成交或到了设定时间，Agent 自己回到对话继续工作时。",
+    "backgroundDesc": "市场简报、机器人笔记等不需要你等待结果的任务。"
+  },
   "menubar": {
     "signedOut": {
       "body": "登录后，这里会显示市场行情、你的投资组合和 Agent 的工作进度。"
