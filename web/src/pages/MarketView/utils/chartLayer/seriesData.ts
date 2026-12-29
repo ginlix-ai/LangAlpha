@@ -70,6 +70,26 @@ export function seriesRuns(s: LayerSeries, pts: readonly SnappedPoint[], grid: T
   return s.type === 'histogram' ? [[...pts]] : splitRuns(grid, pts);
 }
 
+/**
+ * The parts of a line's runs that another line's runs do not draw. The point
+ * where the other line starts or stops stays, so the two meet.
+ */
+export function runsOutside(runs: readonly SnappedPoint[][], other: readonly SnappedPoint[][]): SnappedPoint[][] {
+  const drawn = (a: SnappedPoint, b: SnappedPoint) =>
+    other.some((r) => r[0].time <= a.time && b.time <= r[r.length - 1].time);
+  const out: SnappedPoint[][] = [];
+  for (const run of runs) {
+    if (run.length === 1 && !drawn(run[0], run[0])) out.push(run);
+    let part: SnappedPoint[] | null = null;
+    for (let i = 1; i < run.length; i++) {
+      if (drawn(run[i - 1], run[i])) part = null;
+      else if (part) part.push(run[i]);
+      else out.push(part = [run[i - 1], run[i]]);
+    }
+  }
+  return out;
+}
+
 export interface FillPoint {
   time: number;
   a: number;

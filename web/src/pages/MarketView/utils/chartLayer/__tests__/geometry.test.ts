@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChartLayer, LayerDrawing, StoredChartLayer } from '../../../types/chartLayer';
 import { withAlpha } from '../../canvasKit';
 import { mergeAxisLines, type AxisLineSpec } from '../axisLines';
-import { planBuiltinDuplicates, rsiPeriodOf, smaPeriodOf, type BuiltinIndicators } from '../builtinDuplicates';
+import { planBuiltinDuplicates, rsiHosts, rsiPeriodOf, smaPeriodOf, type BuiltinIndicators } from '../builtinDuplicates';
 import { extendSegment } from '../canvasGeom';
 import { fillOf, hasAlpha } from '../color';
 import { BUILTIN_RSI } from '../chartPlan';
@@ -27,7 +27,7 @@ import { LAYER_FALLBACK } from '../layerTheme';
 import { Painter } from '../painter';
 import type { XMapper } from '../xMapper';
 import { fillBetween, splitRuns } from '../seriesData';
-import { buildTimeGrid, indexToSeconds, layerTimeToSeconds, resolveIndex, snapToGrid, timeToIndex, type TimeGrid } from '../timeGrid';
+import { buildTimeGrid, indexToSeconds, layerTimeToSeconds, makeTimeGrid, resolveIndex, snapToGrid, timeToIndex, type TimeGrid } from '../timeGrid';
 
 const DAY = 86400;
 const sec = (t: string) => layerTimeToSeconds(t)!;
@@ -315,6 +315,105 @@ describe('planLayerChart', () => {
     expect([...plan.series.values()].map((p) => [p.s.id, p.paneKey])).toEqual([['r2', BUILTIN_RSI]]);
     expect(plan.panes.size).toBe(0);
     expect(plan.notes[0]).toMatch(/^test: layer pane 'RSI 14' merged into built-in RSI \(14\)/);
+  });
+
+  it("draws one RSI pane for two layers' RSI of a period, on the one that runs latest", () => {
+    const rsi = (values: number[], levels: ChartLayer['levels'] = []) => layer({
+      panes: [{ id: 'rsi', title: 'RSI 14' }], series: [{ ...line('r', 'rsi', values), title: 'RSI 14' }], levels });
+    const older = { ...rsi([40, 50], [{ price: 30, pane: 'rsi', title: 'Oversold' }]), layer_id: 'older' };
+    const newer = { ...rsi([40, 50, 55]), layer_id: 'newer' };
+    const other = { ...layer({ panes: [{ id: 'rsi', title: 'RSI 7' }], series: [{ ...line('r', 'rsi', [60, 70]), title: 'RSI 7' }] }), layer_id: 'other' };
+    const off = { rsiPeriod: null, maPeriods: [], volume: false };
+    const { plan } = compile([older, newer, other], grid, off);
+    expect([...plan.series.values()].map((p) => p.paneKey)).toEqual(['newer|pane|rsi', 'other|pane|rsi']);
+    expect(plan.axisLines.map((l) => l.host)).toEqual(['newer|pane|rsi']);
+    expect(plan.notes[0]).toContain('merged into another RSI (14)');
+    // With the newer one hidden, the older draws its own again.
+    expect([...compile([older], grid, off).plan.panes.keys()]).toEqual(['older|pane|rsi']);
+  });
+
+  describe('with RSI in several layers', () => {
+    const off = { rsiPeriod: null, maPeriods: [], volume: false };
+    type Lines = Record<string, number[]>;
+    const pane = (id: string, title: string, lines: Lines, height?: number) => ({
+      ...layer({
+        panes: [{ id: 'p', title, height }],
+        series: Object.entries(lines).map(([name, values]) => ({ ...line(name, 'p', values), title: name })),
+      }),
+      layer_id: id,
+    });
+    const drawn = (layers: Parameters<typeof compile>[0], builtins: BuiltinIndicators = off) =>
+      [...compile(layers, grid, builtins).plan.series.values()].map((p) => `${p.s.title} in ${p.paneKey}`);
+
+    it("goes by a line's own period before its pane's title", () => {
+      expect(drawn([pane('a', 'RSI', { 'RSI 7': [40, 50] }), pane('b', '', { 'RSI 14': [40, 50, 55] })]))
+        .toEqual(['RSI 7 in a|pane|p', 'RSI 14 in b|pane|p']);
+      // A line named only "RSI" is what its pane says it is.
+      const seven = pane('a', 'RSI 7', { RSI: [40, 50] });
+      expect(drawn([seven, pane('b', '', { 'RSI 14': [40, 50, 55] })])).toEqual(['RSI in a|pane|p', 'RSI 14 in b|pane|p']);
+      expect(drawn([seven], { ...off, rsiPeriod: 7 })).toEqual([]);
+    });
+
+    it('never takes a line derived from RSI for the RSI', () => {
+      const average = pane('a', 'RSI 7', { 'RSI MA 9': [40, 50, 55] });
+      const seven = pane('b', 'RSI 7', { 'RSI 7': [40, 50] });
+      expect(drawn([average, seven])).toEqual(['RSI MA 9 in b|pane|p', 'RSI 7 in b|pane|p']);
+      expect(drawn([average], { ...off, rsiPeriod: 7 })).toEqual([`RSI MA 9 in ${BUILTIN_RSI}`]);
+    });
+
+    it('never gives way to an RSI the grid cannot place', () => {
+      const lost = pane('b', 'RSI 14', { 'RSI 14': [40] });
+      lost.layer.series[0].data = [{ time: '2199-01-04', value: 50 }];
+      expect(drawn([pane('a', 'RSI 14', { 'RSI 14': [40, 50] }), lost])).toEqual(['RSI 14 in a|pane|p']);
+    });
+
+    it('goes by the latest line when a pane holds two of one period', () => {
+      expect(drawn([pane('a', '', { 'RSI 14': [40], 'RSI(14)': [40, 50, 55] }), pane('b', '', { 'RSI 14': [40, 50] })]))
+        .toEqual(['RSI 14 in a|pane|p', 'RSI(14) in a|pane|p']);
+    });
+
+    it('still draws the part of an older line that the newer one does not reach', () => {
+      const older = pane('a', 'RSI 14', { 'RSI 14': [40, 50, 55] });
+      const newer = pane('b', 'RSI 14', { 'RSI 14': [40, 50, 55, 60] });
+      newer.layer.series[0].data = newer.layer.series[0].data.slice(2);
+      const { plan } = compile([older, newer], grid, off);
+      expect([...plan.series.values()].map((p) => [p.paneKey, p.data.map((d) => d.value), p.continued]))
+        .toEqual([['b|pane|p', [40, 50, 55], true], ['b|pane|p', [55, 60], false]]);
+      // Only the newer line's value is current, so the caption names that one alone.
+      expect([...plan.panes.values()].map((p) => p.entries.length)).toEqual([1]);
+    });
+
+    it('still draws an older line across a hole in the newer one', () => {
+      const wide = weekdayBars('2026-10-01', 10);
+      const on = (id: string, bars: number[]) => {
+        const p = pane(id, 'RSI 14', { 'RSI 14': [] });
+        p.layer.series[0].data = bars.map((k) => ({ time: new Date(wide[k] * 1000).toISOString().slice(0, 10), value: 40 + k }));
+        return p;
+      };
+      const { plan } = compile([on('a', [0, 1, 2, 3, 4, 5, 6, 7, 8]), on('b', [0, 1, 2, 7, 8, 9])], buildTimeGrid(wide, DAY, null), off);
+      // The older line meets the newer one on both sides of the hole, and is not drawn under it.
+      expect([...plan.series.values()].map((p) => [p.s.id, p.data.map((d) => d.value - 40), p.continued]))
+        .toEqual([['RSI 14', [2, 3, 4, 5, 6, 7], true], ['RSI 14', [0, 1, 2], true], ['RSI 14', [7, 8, 9], false]]);
+    });
+
+    it("opens the shared pane with its host's title and height, whichever layer comes first", () => {
+      const { plan } = compile(
+        [pane('a', 'Momentum', { 'RSI 14': [40, 50], Signal: [45, 48] }, 0.12), pane('b', 'RSI 14', { 'RSI 14': [40, 50, 55] }, 0.3)], grid, off);
+      expect([...plan.panes].map(([key, p]) => [key, p.title, p.height])).toEqual([['b|pane|p', 'RSI 14', 0.3]]);
+      // An untitled one reads as it does with no other layer.
+      const titles = (layers: Parameters<typeof compile>[0]) => [...compile(layers, grid, off).plan.panes.values()].map((p) => p.title);
+      for (const signal of [[45, 48, 50], []]) {
+        const untitled = pane('b', '', { Signal: signal, 'RSI 14': [40, 50, 55] });
+        expect(titles([pane('a', 'RSI 14', { 'RSI 14': [40, 50], Trend: [50, 50] }), untitled])).toEqual(titles([untitled]));
+      }
+    });
+
+    it('keeps a pane that compares periods whole, less what the chart draws itself', () => {
+      const both = pane('a', '', { 'RSI 7': [40, 50], 'RSI 14': [40, 50] });
+      const seven = pane('b', '', { 'RSI 7': [40, 50, 55] });
+      expect(drawn([both, seven])).toEqual(['RSI 7 in a|pane|p', 'RSI 14 in a|pane|p', 'RSI 7 in b|pane|p']);
+      expect(drawn([both, seven], { ...off, rsiPeriod: 14 })).toEqual([`RSI 7 in ${BUILTIN_RSI}`, 'RSI 7 in b|pane|p']);
+    });
   });
 });
 
@@ -652,6 +751,8 @@ describe('built-in duplicates', () => {
       { id: 'ema', title: 'EMA 20', pane: 'price', type: 'line', data: [{ time: '2026-10-01', value: 1 }] },
     ],
   }).layer;
+  const planFor = (l: ChartLayer, builtins: BuiltinIndicators) =>
+    planBuiltinDuplicates({ layer_id: 'test', layer: l }, builtins, rsiHosts([], builtins, makeTimeGrid([], [], DAY)));
 
   it('reads RSI and SMA periods from their usual names only', () => {
     expect(rsiPeriodOf('RSI 14')).toBe(14);
@@ -664,17 +765,17 @@ describe('built-in duplicates', () => {
   });
 
   it("joins an RSI pane of the built-in's period to the built-in pane and skips the copy", () => {
-    const plan = planBuiltinDuplicates(base, { rsiPeriod: 14, maPeriods: [20, 50], volume: true });
-    expect([...plan.intoRsi]).toEqual(['rsi']);
+    const plan = planFor(base, { rsiPeriod: 14, maPeriods: [20, 50], volume: true });
+    expect([...plan.intoRsi].map(([pane, host]) => [pane, host.key])).toEqual([['rsi', BUILTIN_RSI]]);
     expect([...plan.skipSeries].sort()).toEqual(['r', 'sma']);
     expect(plan.notes[0]).toBe("layer pane 'RSI 14' merged into built-in RSI (14); its 'RSI 14' not drawn twice");
   });
 
   it('keeps an RSI of another period, an EMA, and a series a fill needs', () => {
-    const plan = planBuiltinDuplicates(base, { rsiPeriod: 7, maPeriods: [50], volume: true });
+    const plan = planFor(base, { rsiPeriod: 7, maPeriods: [50], volume: true });
     expect(plan.intoRsi.size).toBe(0);
     expect(plan.skipSeries.size).toBe(0);
-    const filled = planBuiltinDuplicates({ ...base, fills: [{ a: 'sma', b: 'ema', color: '#888888' }] }, { rsiPeriod: null, maPeriods: [20], volume: true });
+    const filled = planFor({ ...base, fills: [{ a: 'sma', b: 'ema', color: '#888888' }] }, { rsiPeriod: null, maPeriods: [20], volume: true });
     expect(filled.skipSeries.has('sma')).toBe(false);
   });
 
@@ -684,9 +785,9 @@ describe('built-in duplicates', () => {
       series: [{ id: 'v', title: 'Volume', pane: 'vol', type, data: [{ time: '2026-10-01', value: 1e6 }] }],
     }).layer;
     const builtins = { rsiPeriod: null, maPeriods: [], volume: true };
-    expect([...planBuiltinDuplicates(volumePane('histogram'), builtins).dropPanes]).toEqual(['vol']);
+    expect([...planFor(volumePane('histogram'), builtins).dropPanes]).toEqual(['vol']);
     // A line of volume (smoothed, say) is not what the floor histogram shows.
-    const line = planBuiltinDuplicates(volumePane('line'), builtins);
+    const line = planFor(volumePane('line'), builtins);
     expect(line.dropPanes.size).toBe(0);
     expect(line.skipSeries.size).toBe(0);
   });
@@ -699,6 +800,6 @@ describe('built-in duplicates', () => {
         { id: 'm', title: 'MACD', pane: 'rsi', type: 'line' as const, data: [{ time: '2026-10-01', value: -3 }] },
       ],
     };
-    expect(planBuiltinDuplicates(macd, { rsiPeriod: 14, maPeriods: [], volume: false }).intoRsi.size).toBe(0);
+    expect(planFor(macd, { rsiPeriod: 14, maPeriods: [], volume: false }).intoRsi.size).toBe(0);
   });
 });

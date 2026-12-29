@@ -22,6 +22,8 @@ export interface SeriesPlan {
   /** The element key a hover on any of its runs explains. */
   elKey: string;
   data: SnappedPoint[];
+  /** A later run, or another layer's line, carries this one on, so its last value is not the current one. */
+  continued?: boolean;
 }
 
 export interface PanePlan {
@@ -54,7 +56,8 @@ export const EMPTY_PLAN: LayerChartPlan = { series: new Map(), panes: new Map(),
 /** The pane key a layer pane's elements land in, or null when the pane is not drawn. */
 export function paneKeyOf(layerKey: string, paneId: string, plan?: BuiltinPlan): string | null {
   if (paneId === 'price') return 'price';
-  if (plan?.intoRsi.has(paneId)) return BUILTIN_RSI;
+  const host = plan?.intoRsi.get(paneId);
+  if (host) return host.key;
   if (plan?.dropPanes.has(paneId)) return null;
   return `${layerKey}|pane|${paneId}`;
 }

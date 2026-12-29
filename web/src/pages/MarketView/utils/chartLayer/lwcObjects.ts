@@ -119,13 +119,13 @@ type SeriesStyle =
   | { type: 'area'; options: AreaSeriesPartialOptions }
   | { type: 'histogram'; options: HistogramSeriesPartialOptions };
 
-function seriesStyle(s: LayerSeries, key: string, color: string, inPricePane: boolean): SeriesStyle {
+function seriesStyle(s: LayerSeries, key: string, color: string, inPricePane: boolean, continued = false): SeriesStyle {
   const common = {
     priceLineVisible: false,
     // A price-pane line is labelled at its end on the canvas; a pane of its own
     // reads its value off the axis, as RSI does, and names it in the pane's
     // caption rather than in a pill beside every value.
-    lastValueVisible: !inPricePane,
+    lastValueVisible: !inPricePane && !continued,
     title: '',
   };
   if (s.type === 'histogram') {
@@ -269,9 +269,9 @@ export function reconcileSeries(
 
   const font = labelFontOf(chart);
   const keys = new Map<ISeriesApi<SeriesType>, string>();
-  for (const [key, { s, paneKey, elKey, data }] of plan.series) {
+  for (const [key, { s, paneKey, elKey, data, continued }] of plan.series) {
     const inPrice = paneKey === 'price';
-    const style = seriesStyle(s, key, s.color ?? colors.neutral, inPrice);
+    const style = seriesStyle(s, key, s.color ?? colors.neutral, inPrice, continued);
     let entry = live.series.get(key);
     if (!entry) {
       safe(() => {
