@@ -23,6 +23,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 
+from tests.integration.drive_helpers import waiting_on_a_lock
 from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
 from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
 from tests.integration.thread_fixtures import app_rows
@@ -669,15 +670,20 @@ async def test_once_the_bot_is_off_it_no_one_reads_it_or_becomes_its_starter(s, 
 
 
 # -- a reset and a move against a call --------------------------------------------
+# On the session's event loop, where the pool can open a second connection: on
+# one, the two sides queue for it and never meet at the bot's lock. In a task
+# group, so a side a failed test leaves behind doesn't keep its locks.
 
 
-async def _held(work, hold: float = 0.6):
-    """``work`` in a transaction kept open for ``hold`` seconds after it."""
+async def _held(work, test_pool, holding: asyncio.Event):
+    """``work`` in a transaction that sets ``holding`` once it has its locks,
+    and stays open until another session waits on one of them."""
     from src.server.database import pool
 
     async with pool.get_db_connection() as conn, conn.transaction():
         done = await work(conn)
-        await asyncio.sleep(hold)
+        holding.set()
+        await waiting_on_a_lock(test_pool, conn)
         return done
 
 
@@ -693,56 +699,65 @@ def _move(s):
     return lambda conn: shared_bots.move_bot(conn, s.bot, DESK_HOLDER, s.macro, MACRO_HOLDER)
 
 
+@pytest.mark.asyncio(loop_scope="session")
 @pytest.mark.parametrize("change", [_reset, _move], ids=["reset", "move"])
-async def test_a_call_that_holds_the_bot_first_is_never_dropped(s, monkeypatch, change):
+async def test_a_call_that_holds_the_bot_first_is_never_dropped(
+    s, test_db_pool, monkeypatch, change
+):
     """The reset or the move waits for the post to commit, then finds its
     call and is refused."""
-    from src.server.database import shared_bots, thread_posts
+    from src.server.database import pool, shared_bots, thread_posts
 
     enqueue = thread_posts._enqueue_mention
+    holding = asyncio.Event()
 
-    async def slow(*args, **kwargs):
-        filed = await enqueue(*args, **kwargs)
-        await asyncio.sleep(0.8)
+    async def held(cur, *args, **kwargs):
+        filed = await enqueue(cur, *args, **kwargs)
+        holding.set()
+        await waiting_on_a_lock(test_db_pool, cur.connection)
         return filed
 
-    monkeypatch.setattr(thread_posts, "_enqueue_mention", slow)
-    call = asyncio.create_task(_call(s, s.one))
-    await asyncio.sleep(0.3)
-    with pytest.raises(shared_bots.BotBusy):
-        await _held(change(s), hold=0)
-    assert await call
+    monkeypatch.setattr(thread_posts, "_enqueue_mention", held)
+    async with asyncio.TaskGroup() as sides:
+        sides.create_task(_call(s, s.one))
+        await holding.wait()
+        with pytest.raises(shared_bots.BotBusy):
+            async with pool.get_db_connection() as conn, conn.transaction():
+                await change(s)(conn)
     talk = (await _conversations(s))[s.one]["id"]
     (job,) = await _rows("SELECT conversation_thread_id::text AS id, status FROM hook_outbox")
     assert job == {"id": talk, "status": "pending"}
 
 
-async def test_a_call_waiting_on_a_reset_starts_a_new_conversation(s):
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_call_waiting_on_a_reset_starts_a_new_conversation(s, test_db_pool):
     await _call(s, s.one)
     old = (await _conversations(s))[s.one]["id"]
     await _rows("DELETE FROM hook_outbox")
 
-    reset = asyncio.create_task(_held(_reset(s)))
-    await asyncio.sleep(0.2)
-    call = asyncio.create_task(_call(s, s.one))
-    await asyncio.sleep(0.2)
-    assert not call.done()
-    assert [o["thread_id"] for o in await reset] == [old]
-    await call
+    holding = asyncio.Event()
+    async with asyncio.TaskGroup() as sides:
+        reset = sides.create_task(_held(_reset(s), test_db_pool, holding))
+        await holding.wait()
+        sides.create_task(_call(s, s.one))
+    assert [o["thread_id"] for o in reset.result()] == [old]
     new = (await _conversations(s))[s.one]["id"]
     assert new != old
     (job,) = await _rows("SELECT conversation_thread_id::text AS id FROM hook_outbox")
     assert job["id"] == new
 
 
-async def test_a_call_waiting_on_a_move_is_judged_where_the_bot_lives_now(s):
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_call_waiting_on_a_move_is_judged_where_the_bot_lives_now(s, test_db_pool):
     """Cy reaches both, so the desk's chat is now another workspace's chat
     to the bot: its conversation is made there, and shared with nobody."""
-    move = asyncio.create_task(_held(_move(s)))
-    await asyncio.sleep(0.2)
-    call = asyncio.create_task(_status(_call(s, s.one)))
-    assert await move == []
-    status, _ = await call
+    holding = asyncio.Event()
+    async with asyncio.TaskGroup() as sides:
+        move = sides.create_task(_held(_move(s), test_db_pool, holding))
+        await holding.wait()
+        call = sides.create_task(_status(_call(s, s.one)))
+    assert move.result() == []
+    status, _ = call.result()
     talks = await _conversations(s)
     if status == 200:
         assert (talks[s.one]["ws"], talks[s.one]["shared"]) == (s.macro, False)
