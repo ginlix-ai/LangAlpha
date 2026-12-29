@@ -387,6 +387,11 @@ def test_december_26_closures_roll_to_monday(closed):
     assert roll(closed) == d(closed.year, 12, 29)
 
 
+def test_the_december_24_2026_closure_rolls_past_christmas_and_the_weekend():
+    assert not is_business_day(d(2026, 12, 24))
+    assert roll(d(2026, 12, 24)) == d(2026, 12, 28)
+
+
 def test_a_padded_fiscal_year_end_parses():
     quarters = [Filing("10-Q", end + timedelta(days=40), end) for end in (d(2025, 3, 31), d(2025, 6, 30), d(2025, 9, 30))]
     assert report_currency(quarters, as_of=d(2026, 11, 1), fiscal_year_end="  1231").verdict == "overdue"
