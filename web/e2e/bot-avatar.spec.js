@@ -170,9 +170,18 @@ test('stays above the composer on send and keeps working through a pat', async (
   });
   const composer = page.locator('[data-handoff="composer"]');
   const avatar = page.getByRole('button', { name: 'Pat Sprout' });
-  await sampleFrames(page, () => ({
-    width: document.querySelector('[data-bot-flight]')?.getBoundingClientRect().width,
-  }));
+  // Read at the flight's midpoint, whichever frame it is: a slow machine may
+  // draw none while the character is between its two sizes.
+  await sampleFrames(page, () => {
+    const el = document.querySelector('[data-bot-flight]');
+    const flight = el?.getAnimations()[0];
+    if (!flight) return {};
+    const now = flight.currentTime;
+    flight.currentTime = flight.effect.getTiming().duration / 2;
+    const { width } = el.getBoundingClientRect();
+    flight.currentTime = now;
+    return { width };
+  });
   await avatar.dragTo(composer.locator('textarea'));
   await expect(page.locator('[data-bot-flight]')).toHaveCount(0);
   // The same flight grows the header character to its full size.
