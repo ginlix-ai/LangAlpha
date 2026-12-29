@@ -1,9 +1,9 @@
 """Turn an exported container into the archive WSL imports, named by its
 digest beside the release manifest, which then names it."""
 
-import gzip
 import hashlib
 import json
+import lzma
 import sys
 import tarfile
 from pathlib import Path
@@ -15,8 +15,7 @@ made = manifest.with_suffix(".wsl.new")
 leave = {".dockerenv", "etc/resolv.conf", "etc/hostname", "etc/hosts"}
 with (
     tarfile.open(source) as old,
-    made.open("wb") as raw,
-    gzip.GzipFile("", "wb", 9, raw, mtime=0) as packed,
+    lzma.open(made, "wb") as packed,
     tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as new,
 ):
     for member in old:
