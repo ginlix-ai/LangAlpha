@@ -65,6 +65,7 @@ from src.server.services.persistence.transfer import (
     ScanMark,
     ScanResult,
     ScanRules,
+    inline_pack_prefix,
     is_deferred,
     scan_workspace,
 )
@@ -549,6 +550,7 @@ async def _sync_locked(
         max_file_bytes=scan_cap,
         layout=layout,
         max_history_bytes=rules.max_history_bytes,
+        spent_packs=None if blobs_on else inline_pack_prefix(workspace_id),
     )
     result.scan_mark = ScanMark.of(scan, sandbox, rules)
     # Pruning treats "in the manifest but not the sandbox" as a user
