@@ -9,11 +9,11 @@ connection's status writes yield to it, so a machine whose tunnel is up is not
 brought back to running between the repair and the start that must run on it.
 """
 
+import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from harness.config.core import SSHConfig
-from harness.core.sandbox.runtime import RuntimeHealth
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.database.runtime_upgrade import pending
 from src.server.database.computer import clear_computer_start_failure, get_computer, update_ssh_runtime
@@ -24,6 +24,7 @@ from src.server.models.computer import (
     ComputerSSHReconnectTarget,
     ComputerStatus,
 )
+from src.server.models.computer_ssh import ComputerSSHInstallation
 from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.computer_manager._lifecycle import ComputerHasWork
 from src.server.services.computer_usage.causes import computer_cause
@@ -37,6 +38,7 @@ from src.server.services.ssh_computer_repair import (
     renew_reconnect_tunnel,
     take_back_folder,
 )
+from src.server.services.windows_start import is_windows, starts_with_windows
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +73,16 @@ class ComputerRepairMixin:
         runtime = await self._linux_runtime(computer)
         return await runtime.preview_install(options)
 
-    async def check_ssh_runtime(self, computer: dict) -> RuntimeHealth:
+    async def check_ssh_runtime(self, computer: dict) -> ComputerSSHInstallation:
         runtime = await self._linux_runtime(computer)
-        return await runtime.check_installation(self.config.to_core_config().config_file_dir)
+        check = runtime.check_installation(self.config.to_core_config().config_file_dir)
+        if not is_windows(computer):
+            return ComputerSSHInstallation(**await check, automatic_start=None)
+        health, starts = await asyncio.gather(check, starts_with_windows(runtime))
+        return ComputerSSHInstallation(**health, automatic_start=starts)
+
+    async def turn_on_automatic_start(self, computer: dict) -> bool | None:
+        return await starts_with_windows(await self._linux_runtime(computer), turn_on=True)
 
     async def repair_ssh_runtime(self, decided: dict, *, start: RepairStart) -> None:
         """Restart in place with a fresh runtime and the same profile and consent."""

@@ -22,9 +22,16 @@ from harness.core.sandbox.providers.ssh_errors import (
     SSHFolderMarked,
     connect_failure,
 )
-from harness.core.sandbox.runtime import RuntimeHealth, SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.config.product import get_product
-from src.server.models.computer_ssh import RuntimeDetails, RuntimePreview, RuntimeSelection, SystemDependencies
+from src.server.models.computer_ssh import (
+    ComputerSSHAutomaticStart,
+    ComputerSSHInstallation,
+    RuntimeDetails,
+    RuntimePreview,
+    RuntimeSelection,
+    SystemDependencies,
+)
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import account, browser_settings
 from src.server.services.background_starts import schedule_start
@@ -130,6 +137,7 @@ from src.server.services.ssh_computers import (
 from src.server.services.ssh_runtime_settings import RuntimeSettingsConflict, save_runtime_choice
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.system_dependencies import system_dependencies
+from src.server.services.windows_start import is_windows
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
@@ -838,12 +846,26 @@ async def preview_ssh_runtime(computer_id: str, principal: ComputerWritePrincipa
 
 
 @router.post("/{computer_id}/ssh/runtime/check")
-async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> RuntimeHealth:
+async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> ComputerSSHInstallation:
     """Check the installation without starting the computer or changing files."""
     computer = await _owned_runtime(computer_id, principal)
     async with _computer_action_errors("check runtime", computer_id):
         with _repair_refusals():
             return await _computer_manager().check_ssh_runtime(computer)
+
+
+@router.post("/{computer_id}/ssh/automatic-start")
+async def turn_on_automatic_start(computer_id: str, principal: ComputerWritePrincipal) -> ComputerSSHAutomaticStart:
+    """Have Windows start the computer by itself again, on a PC that no longer
+    does. Nothing on it restarts. Null when the PC did not say how it went."""
+    computer = await _owned_machine(computer_id, principal)
+    if not is_windows(computer):
+        raise HTTPException(status_code=409, detail="A Windows PC is required.")
+    async with _computer_action_errors("turn on automatic start", computer_id):
+        with _repair_refusals():
+            return ComputerSSHAutomaticStart(
+                automatic_start=await _computer_manager().turn_on_automatic_start(computer)
+            )
 
 
 @router.post("/{computer_id}/ssh/runtime/repair", response_model=ComputerActionResponse, status_code=202)

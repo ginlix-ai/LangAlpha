@@ -4513,6 +4513,37 @@ async def test_computer_browser_installation(browser_client, computer, method, e
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("distro", "asked"), [("Windows (Ubuntu 24.04 LTS)", True), ("Ubuntu 24.04 LTS", False)])
+async def test_only_a_windows_pc_is_asked_how_it_starts(client, computer, distro, asked):
+    from src.server.services.computer_manager._repair import ComputerRepairMixin
+
+    row = {**computer, "kind": "ssh", "status": "running", "config": {"machine": {"distro": distro, "arch": "x86_64"}},
+           "provider_config": {"host": "pc", "username": "me", "os": "Linux", "helper": True}}
+    health = dict(python=True, packages=True, tools=True, files=True, browser=False)
+    manager = ComputerRepairMixin()
+    manager.config = MagicMock()
+    runtime = AsyncMock()
+    runtime.check_installation.return_value = health
+    manager._linux_runtime = AsyncMock(return_value=runtime)
+    with (
+        patch("src.server.services.ssh_computer_info.profiles_available", return_value=True),
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch("src.server.services.computer_manager._repair.starts_with_windows", AsyncMock(return_value=False)) as ask,
+    ):
+        check = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/check")
+        assert check.json() == {**health, "automatic_start": False if asked else None}
+        assert ask.await_count == asked
+        turned_on = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/automatic-start")
+    if asked:
+        assert turned_on.json() == {"automatic_start": False}
+        ask.assert_awaited_with(runtime, turn_on=True)
+    else:
+        assert turned_on.status_code == 409
+        ask.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["check", "repair", "upgrade", "browser", "dependencies"])
 async def test_ssh_runtime_obeys_machine_policy(client, browser_client, computer, action):
     from fastapi import HTTPException

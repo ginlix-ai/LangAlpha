@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.server.app import computers_ssh as routes
+from src.server.services import windows_start
 from src.server.services.ssh_pairing import linux_helper, windows_helper
 
 _IMAGE = b"environment"
@@ -112,6 +113,42 @@ async def test_what_stays_on_the_pc_holds_no_code(release, monkeypatch):
     assert await windows_helper.fix_link() == "langalpha-tunnel-12345678:fix"
     assert "$key = 'langalpha-tunnel-12345678'" in script
     assert not re.search(r"fix\.ps1[^\n]*%1", script)
+
+
+class _PC:
+    """A connected PC, whose PowerShell prints *said*."""
+
+    def __init__(self, said):
+        self.said, self.ran = said, []
+
+    async def run_on_machine(self, script, *, timeout):
+        self.ran.append(script)
+        if isinstance(self.said, Exception):
+            raise self.said
+        return self.said
+
+
+@pytest.mark.parametrize(
+    ("said", "starts"),
+    [
+        ("start=on\n", True),
+        ("start=off\n", False),
+        ("", None),
+        ("start=", None),
+        (TimeoutError(), None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_pc_that_does_not_say_how_it_starts_is_not_known(monkeypatch, said, starts):
+    monkeypatch.setattr(
+        windows_start, "deployment_tunnel_name", AsyncMock(return_value="tunnel-12345678")
+    )
+    pc = _PC(said)
+    assert await windows_start.starts_with_windows(pc) is starts
+    # Neither runs the whole fix, which can restart what the agent is using.
+    assert pc.ran[0].count("fix.ps1") == pc.ran[0].count("fix.ps1) -Check") == 1
+    await windows_start.starts_with_windows(pc, turn_on=True)
+    assert pc.ran[1].count("fix.ps1") == pc.ran[1].count("fix.ps1) -Start") == 1
 
 
 @pytest.mark.asyncio

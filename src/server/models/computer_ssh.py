@@ -5,6 +5,7 @@ from typing import Any, List, Literal, Optional, get_args
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from harness.core.sandbox.runtime import RuntimeHealth
 from src.config.product import get_product
 from src.config.ssh_release import RuntimeOption
 from src.server.contracts.tunnel_health import Health
@@ -428,6 +429,23 @@ class ComputerSSHHealth(BaseModel):
     reported_at: Optional[datetime] = Field(
         None, description="When the machine last sent a signed failure report"
     )
+
+
+class ComputerSSHAutomaticStart(BaseModel):
+    automatic_start: Optional[bool] = Field(
+        None,
+        description=(
+            "On a Windows PC, whether Windows keeps the computer's Linux "
+            "environment running by itself; null when the PC did not say, and on "
+            "any other machine"
+        ),
+    )
+
+
+class ComputerSSHInstallation(RuntimeHealth):
+    """What a check of the machine found, with ``ComputerSSHAutomaticStart``'s answer."""
+
+    automatic_start: bool | None
 
 
 class ComputerSSHRuntimeNote(BaseModel):
