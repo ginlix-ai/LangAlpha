@@ -285,6 +285,15 @@ def share_membership_read(user_id: str) -> None:
         reads.user_id, reads.value, reads.read_at = user_id, None, None
 
 
+def forget_shared_read() -> None:
+    """Have the next read of this request ask again: something said the
+    membership changed, and a feed connection is one request for as long as
+    its tab is open."""
+    reads = _REQUEST_READS.get()
+    if reads is not None:
+        reads.value, reads.read_at = None, None
+
+
 def _shared_read(user_id: str) -> Optional[_RequestReads]:
     reads = _REQUEST_READS.get()
     if reads is None or not reads.open or reads.user_id != user_id:

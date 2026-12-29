@@ -393,6 +393,61 @@ async def test_a_feed_event(patched_get_db_connection, cleanup_tables, seats, pu
             assert all("private_to" not in f for f in told), who
 
 
+async def test_a_change_of_reach_nobody_was_told_of_is_found_at_the_next_event(
+    patched_get_db_connection, cleanup_tables, seats, published
+):
+    """Every change of who reaches a workspace moves its access revision in
+    its own transaction, and each event carries it. So a connection that was
+    found outside hears the workspace's next event though the
+    ``shared_members`` event was lost, and one that lost it hears nothing."""
+    from src.server.database import shared_workspaces as shared_db
+    from src.server.services.shared_workspaces.feed import SharedFeed
+    from src.server.services.thread_feed import publish_thread_title
+
+    async with patched_get_db_connection() as conn:
+        s = await _seed(conn)
+
+    ada = await SharedFeed.open(ADA)
+
+    async def told() -> list[str]:
+        published.clear()
+        await publish_thread_title(
+            user_id=None, thread_id=s.shared, workspace_id=s.ws, title="Orchid", shared_org=ORG
+        )
+        return [f["type"] for f in await ada.on_event(dict(published[0]))]
+
+    async def revision() -> int:
+        return (await shared_db.get_shared_workspace(s.ws)).access_revision
+
+    async def edit(added=None, roles=None) -> None:
+        expected = await revision()
+        async with patched_get_db_connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await shared_db.advance_access(cur, s.ws, expected)
+            await shared_db.edit_members(cur, s.ws, NATE, added or {}, roles or {})
+
+    async def audience(everyone: bool) -> None:
+        await shared_db.set_audience(
+            s.ws, everyone=everyone, team_ids=() if everyone else (TEAM,), by=NATE,
+            expected=await revision(),
+        )
+
+    assert await told() == [] == await told()
+    await edit(added={ADA: "member"})
+    assert await told() == ["thread_title"]
+    await edit(roles={ADA: "manager"})
+    assert await told() == ["thread_title"]
+    await edit(roles={ADA: None})
+    assert await told() == ["shared_access_ended"]
+    assert await told() == []
+    await audience(everyone=True)
+    assert await told() == ["thread_title"]
+    await audience(everyone=False)
+    assert await told() == ["shared_access_ended"]
+    assert await told() == []
+    await shared_db.make_manager(s.ws, ADA, NATE, expected=await revision())
+    assert await told() == ["thread_title"]
+
+
 async def _frames(stream, n: int) -> list[str]:
     out = []
     async for frame in stream:

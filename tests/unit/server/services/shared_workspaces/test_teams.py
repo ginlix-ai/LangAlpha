@@ -366,7 +366,7 @@ async def test_the_notice_tells_their_open_feeds():
             MagicMock(side_effect=lambda *_: acts.append("shared")),
         ) as stop,
         patch(
-            "src.server.services.shared_workspaces.feed.publish_user_event",
+            "src.server.services.shared_workspaces.feed.publish_user_event_strict",
             AsyncMock(side_effect=lambda *_: acts.append("feed")),
         ) as published,
     ):

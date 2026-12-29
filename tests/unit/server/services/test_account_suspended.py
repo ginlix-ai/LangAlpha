@@ -258,6 +258,12 @@ async def test_an_answer_older_than_its_age_limit_is_read_again():
             clock[0] += membership._SHARED_READ_MAX_AGE + 0.1
             await account.account_for("u")
             assert _mgets(cache) == 2
+            # Told of a change, it does not wait for that.
+            await account.account_for("u")
+            assert _mgets(cache) == 2
+            membership.forget_shared_read()
+            await account.account_for("u")
+            assert _mgets(cache) == 3
 
 
 @pytest.mark.asyncio
