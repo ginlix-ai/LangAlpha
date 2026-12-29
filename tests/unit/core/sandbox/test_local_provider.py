@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from harness.core.sandbox.providers import (
     is_machine_kind,
     provider_class,
 )
+from harness.core.sandbox.providers import _local_spawn, _script_run, local_runtime
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
 from harness.core.sandbox.providers._ssh_shell import layout_script
 from harness.core.sandbox.providers.local import (
@@ -242,6 +244,23 @@ class TestARealCommand:
         written = alive.stat().st_mtime_ns
         await asyncio.sleep(0.5)
         assert alive.stat().st_mtime_ns == written
+
+
+    @pytest.mark.asyncio
+    async def test_what_a_command_leaves_running_holds_up_no_answer(
+        self, allowed, monkeypatch, tmp_path
+    ):
+        """uvloop's own child keeps a second copy of each output pipe, so one
+        left running, its output sent elsewhere, still held the answer back."""
+        if sys.platform != "linux" or not _local_spawn._has_pidfd():
+            pytest.skip("the loop starts the child here")
+        monkeypatch.setattr(_script_run, "AFTER_EXIT_QUIET_S", 20.0)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        async with asyncio.timeout(10):
+            result = await local_runtime._to_end(
+                "sleep 30 >/dev/null 2>&1 </dev/null & echo $!", timeout=15
+            )
+        os.kill(int(result.stdout), signal.SIGKILL)
 
 
 class TestInstallGroups:
