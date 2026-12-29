@@ -29,6 +29,26 @@ it('shows the latest price when two updates share a timestamp', async () => {
   await waitFor(() => expect(result.current.quotes.AAPL?.price).toBe(11));
 });
 
+it('gives back the same quotes until a row changes, to a caller that builds its list each render', () => {
+  const queryClient = new QueryClient();
+  for (const symbol of ['AAPL', 'MSFT']) queryClient.setQueryData(queryKeys.quote.detail(symbol), { symbol, price: 10 });
+  const { result, rerender } = renderHookWithProviders(
+    () => useQuotes(['aapl', 'MSFT'], { refetchInterval: false }),
+    { queryClient },
+  );
+  const { quotes, pending } = result.current;
+  rerender();
+  expect(result.current.quotes).toBe(quotes);
+  expect(result.current.pending).toBe(pending);
+
+  act(() => { queryClient.setQueryData(queryKeys.quote.detail('AAPL'), { symbol: 'AAPL', price: 11 }); });
+  return waitFor(() => {
+    expect(result.current.quotes.AAPL?.price).toBe(11);
+    expect(result.current.quotes.MSFT).toBe(quotes.MSFT);
+    expect(result.current.pending).toBe(pending);
+  });
+});
+
 it('polls a symbol on its interval while two sockets write each second\'s trade to its row', async () => {
   vi.useFakeTimers();
   let volume = 0;
