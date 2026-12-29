@@ -7,6 +7,8 @@ import { searchConversations } from '@/api/search';
 import { getRecentThreads, getWorkspaceThreads } from '@/pages/ChatAgent/utils/api';
 import { recentThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import ChatInput, { type ChatInputProps } from '../chat-input';
+import { copyDraft } from '../chat-input.clipboard';
+import { quoteToken } from '../chat-input.draftTokens';
 import { words } from './tokenWords';
 
 const api = vi.hoisted(() => ({
@@ -287,6 +289,18 @@ describe('ChatInput: the @ menu', () => {
     expect(box.value).toBe(before);
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(onSend.mock.calls[0][0].message).toBe('[Plan](/chat/t/plan-4821) ');
+  });
+
+  it('pastes a long quote as the quote it was, though its words alone would be a pasted card', async () => {
+    const quote = { kind: 'quote', snippet: 'Revenue grew. '.repeat(200), from: { kind: 'message', speaker: 'Agent' } } as const;
+    const token = quoteToken(quote.snippet, []);
+    const clip = clipboard();
+    copyDraft({ setData: (type: string, value: string) => { clip.kept[type] = value; } } as unknown as DataTransfer, token, [{ ...quote, token }]);
+    const { box, onSend } = open({}, '');
+    clip.paste(box);
+    expect(words(box.value)).toMatch(/^Revenue grew/);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.calls[0][0].message).toMatch(/^<quote source="Agent">/);
   });
 
   it('sends a mention that comes first in a side question', async () => {

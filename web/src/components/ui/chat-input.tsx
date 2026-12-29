@@ -51,6 +51,7 @@ import { useComposerDraft } from './chat-input.useDraft';
 import { useTextareaFit } from './chat-input.useTextareaFit';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
+import { pastedDraft } from './chat-input.clipboard';
 import { readGivenBack, spellOutMentions, tokensOf } from './chat-input.draftTokens';
 import { formatContextBlock, restoreSideReference, sideChatReferencePrefix } from './chat-input.wire';
 
@@ -715,7 +716,8 @@ function ChatInput({
     handlePaste(e);
     if (e.defaultPrevented) return;
     const text = e.clipboardData.getData('text/plain');
-    if (!isLargePaste(text)) {
+    // A copied draft is as long as it reads: a long quote in it is a short token.
+    if (!isLargePaste(pastedDraft(e.clipboardData)?.text ?? text)) {
       handleDraftPaste(e);
       return;
     }

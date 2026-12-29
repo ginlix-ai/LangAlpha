@@ -10,9 +10,10 @@ import { threadPath } from '../utils/chatRoutes';
 /** The thread mark and the link's words, in the ink of the text around them. */
 // It wraps as the words around it do, so a long title fills the line it starts
 // on, each part with round ends. It takes no height past its words': the parts
-// sit on neighbouring lines and would touch.
+// sit on neighbouring lines and would touch. A clear border over the line's
+// leading gives a finger the rest of the line's height.
 const CHIP = cn(
-  'box-decoration-clone rounded-md px-1.5 no-underline',
+  'box-decoration-clone border-y-2 border-transparent bg-clip-padding [border-radius:6px/8px] px-1.5 no-underline',
   'bg-(--color-bg-hover) text-(--color-text-primary) transition-colors',
   '[overflow-wrap:anywhere] hover:bg-(--color-border-muted)',
   'outline-hidden focus-visible:ring-2 focus-visible:ring-ring',

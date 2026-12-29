@@ -15,11 +15,13 @@ interface Reading {
   draft: string;
   /** Kept when a token goes, for an undo that brings it back. */
   mentions: TokenMention[];
+  /** It was read before the person's bots had loaded, so a bot in it is still its handle. */
+  botless: boolean;
 }
 
 function read(value: string, bots: readonly Bot[]): Reading {
   const { text, mentions } = readGivenBack(value, [], [], { bots });
-  return { value, draft: text, mentions: tokenMentions(mentions) };
+  return { value, draft: text, mentions: tokenMentions(mentions), botless: bots.length === 0 };
 }
 
 /** The box a sent message is edited in. Its host reads and writes the message as sent. */
@@ -32,14 +34,14 @@ export function EditMessageField({ textareaRef, value, onChange, onKeyDown }: {
   const bots = useOwnBots();
   const [reading, setReading] = useState(() => read(value, bots));
   // An edit the session could not take comes back from the host.
-  if (reading.value !== value) setReading(read(value, bots));
+  if (reading.value !== value || (reading.botless && bots.length > 0)) setReading(read(value, bots));
   const { draft, mentions } = reading;
   const held = heldInDraft(mentions, draft);
 
   const change = (next: string, pasted: readonly MentionedFile[] = []) => {
     const all = tokenMentions(withAdded(mentions, pasted));
     const sent = spellOutMentions(next, heldInDraft(all, next));
-    setReading({ value: sent, draft: next, mentions: all });
+    setReading({ ...reading, value: sent, draft: next, mentions: all });
     onChange(sent);
   };
 

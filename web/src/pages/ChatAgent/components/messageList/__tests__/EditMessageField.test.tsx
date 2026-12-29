@@ -5,8 +5,9 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { EditMessageField } from '../EditMessageField';
 
+const loaded = vi.hoisted(() => ({ bots: [{ bot_id: 'b1', name: 'Sage', handle: 'sage', settings: {}, thread_id: 'chat-sage' }] as object[] }));
 vi.mock('@/hooks/useBots', () => ({
-  useOwnBots: () => [{ bot_id: 'b1', name: 'Sage', handle: 'sage', settings: {}, thread_id: 'chat-sage' }],
+  useOwnBots: () => loaded.bots,
 }));
 
 const QUOTE = '<quote source="Analyst">Revenue grew</quote>\n<reply>by how much?</reply>';
@@ -70,6 +71,17 @@ describe('EditMessageField', () => {
     fireEvent.change(box, { target: { value: 'plain ' } });
     expect(onChange).toHaveBeenLastCalledWith('plain ');
     expect(box.value).toBe('plain ');
+  });
+
+  it("draws a bot's chip once the bots have loaded, with what was typed before then", () => {
+    const { bots } = loaded;
+    loaded.bots = [];
+    const { box, onChange } = renderField('Ask @sage now');
+    expect(document.querySelector('.draft-token-chip')).toBeNull();
+    loaded.bots = bots;
+    fireEvent.change(box, { target: { value: 'Ask @sage later' } });
+    expect(document.querySelector('.draft-token-chip')).toHaveTextContent('Sage');
+    expect(onChange).toHaveBeenLastCalledWith('Ask @sage later');
   });
 
   it('shows a thread and a bot as chips, and hands them back as sent', () => {
