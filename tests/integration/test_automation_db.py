@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import pytest
@@ -108,6 +109,91 @@ class TestGetAndListAutomations:
         items, total = await list_automations(seed_user["user_id"])
         assert total == 3
         assert len(items) == 3
+
+    async def test_pages_of_a_list_made_at_one_moment_neither_repeat_nor_skip(
+        self, seed_user, patched_get_db_connection
+    ):
+        from src.server.database.automation import list_automations
+
+        user = seed_user["user_id"]
+        async with patched_get_db_connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                """
+                INSERT INTO automations (user_id, name, file_name, trigger_type, instruction, created_at)
+                SELECT %s, 'Auto ' || g, 'auto-' || g, 'cron', 'x', now() - (g / 20) * interval '1 hour'
+                  FROM generate_series(1, 60) g
+                """,
+                (user,),
+            )
+            await cur.execute(
+                """
+                INSERT INTO automation_executions (automation_id, status, scheduled_at, created_at)
+                SELECT automation_id, 'completed', now() - n * interval '1 day', now() - n * interval '1 day'
+                  FROM automations, generate_series(1, 3) n
+                 WHERE user_id = %s AND name <> 'Auto 1'
+                """,
+                (user,),
+            )
+
+        whole, total = await list_automations(user, limit=100)
+        paged = [
+            row
+            for offset in range(0, 60, 7)
+            for row in (await list_automations(user, limit=7, offset=offset))[0]
+        ]
+
+        assert total == 60
+        assert paged == whole
+        assert len({row["automation_id"] for row in whole}) == 60
+        created = [row["created_at"] for row in whole]
+        assert created == sorted(created, reverse=True)
+        # One that never ran is listed still, and each has its own newest run.
+        assert [row["name"] for row in whole if row["last_execution"] is None] == ["Auto 1"]
+
+    async def test_a_page_reads_the_runs_of_its_own_rows_only(
+        self, seed_user, patched_get_db_connection, monkeypatch
+    ):
+        """The runs table holds every user's, and the planner would hash it
+        whole to find one run for each row of the page."""
+        from src.server.database import automation
+
+        user = seed_user["user_id"]
+        async with patched_get_db_connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                """
+                INSERT INTO automations (user_id, name, file_name, trigger_type, instruction)
+                SELECT %s, 'Auto ' || g, 'auto-' || g, 'cron', 'x' FROM generate_series(1, 200) g
+                """,
+                (user,),
+            )
+            await cur.execute(
+                """
+                INSERT INTO automation_executions (automation_id, status, scheduled_at)
+                SELECT automation_id, 'completed', now() FROM automations, generate_series(1, 100)
+                """
+            )
+            await cur.execute("ANALYZE automations")
+            await cur.execute("ANALYZE automation_executions")
+
+            @asynccontextmanager
+            async def same_connection(_=None):
+                yield conn
+
+            monkeypatch.setattr(automation, "get_db_connection", same_connection)
+            read = (
+                "SELECT seq_tup_read, idx_tup_fetch FROM pg_stat_xact_user_tables"
+                " WHERE relname = 'automation_executions'"
+            )
+            async with conn.transaction():
+                before = await (await cur.execute(read)).fetchone()
+                rows, _ = await automation.list_automations(user, limit=50, offset=100)
+                after = await (await cur.execute(read)).fetchone()
+
+        assert len(rows) == 50 and all(row["last_execution"] for row in rows)
+        assert after["seq_tup_read"] == before["seq_tup_read"]
+        # Looking for one in flight can walk a row's 100 runs; then its newest,
+        # and that run's columns. The 100 rows before the page cost nothing.
+        assert after["idx_tup_fetch"] - before["idx_tup_fetch"] <= 102 * len(rows)
 
     async def test_list_automations_with_status_filter(
         self, seed_user, patched_get_db_connection
