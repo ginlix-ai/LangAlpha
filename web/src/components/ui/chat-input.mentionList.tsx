@@ -16,7 +16,9 @@ import type { MentionGroup, MentionRow } from './chat-input.mentionMenu';
  *  (`mentionGroups`), or files, which need a
  *  heading only beside those. Presentation only; `useMentions` runs it. Inert while it
  *  closes, as the slash menu is (`SlashCommandList`). */
-export function MentionList({ listRef, groups, pending, query, listsFiles, inBotChat, activeKey, below = false, onSelect, onHover }: {
+export function MentionList({ listId, listRef, groups, pending, query, listsFiles, inBotChat, activeKey, below = false, onSelect, onHover }: {
+  /** The list's id; an option's adds its place in it, which the text box points at. */
+  listId: string;
   listRef: Ref<HTMLDivElement>;
   groups: readonly MentionGroup[];
   /** More rows may still come. */
@@ -42,20 +44,27 @@ export function MentionList({ listRef, groups, pending, query, listsFiles, inBot
   const empty = listsFiles
     ? { matching: t('chatView:chat.mention.noMatchingFiles'), none: t('chatView:chat.mention.noFiles') }
     : { matching: t('chatView:chat.mention.noMatching'), none: t('chatView:chat.mention.nothing') };
+  const rows = groups.flatMap((group) => group.rows);
   return (
     <motion.div
+      id={listId}
+      role={rows.length > 0 ? 'listbox' : 'status'}
+      aria-label={rows.length > 0 ? t('chatView:chat.composer.suggestions') : undefined}
       data-slot="menu"
       className={cn('mention-autocomplete mention-autocomplete-threads', below && 'mention-autocomplete-below')}
       ref={listRef}
       inert={!present}
       {...(below ? MENU_PRESENCE_BELOW : MENU_PRESENCE)}
     >
-      {groups.map(({ id, rows }) => (
+      {groups.map(({ id, rows: listed }) => (
         <div key={id} role="group" aria-label={labels[id]}>
           {(id !== 'files' || groups.length > 1) && <div className="mention-autocomplete-group" aria-hidden>{labels[id]}</div>}
-          {rows.map((row) => (
+          {listed.map((row) => (
             <div
               key={row.key}
+              id={`${listId}-${rows.indexOf(row)}`}
+              role="option"
+              aria-selected={row.key === activeKey}
               data-slot="menu-item"
               className={cn('mention-autocomplete-item', row.key === activeKey && 'is-active')}
               onMouseDown={(e) => { e.preventDefault(); onSelect(row); }}

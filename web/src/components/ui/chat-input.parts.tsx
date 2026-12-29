@@ -472,6 +472,7 @@ export function IconToggle({
  * draft the first press already changed. */
 
 export function SlashCommandList({
+  listId,
   listRef,
   commands,
   activeIndex,
@@ -479,6 +480,8 @@ export function SlashCommandList({
   onSelect,
   onHover,
 }: {
+  /** As `MentionList` takes it. */
+  listId: string;
   listRef: Ref<HTMLDivElement>;
   commands: SlashCommand[];
   activeIndex: number;
@@ -491,6 +494,9 @@ export function SlashCommandList({
   const present = useIsPresent();
   return (
     <motion.div
+      id={listId}
+      role={commands.length > 0 ? 'listbox' : 'status'}
+      aria-label={commands.length > 0 ? t('chatView:chat.composer.suggestions') : undefined}
       data-slot="menu"
       className={cn('mention-autocomplete', below && 'mention-autocomplete-below')}
       ref={listRef}
@@ -503,6 +509,9 @@ export function SlashCommandList({
         commands.map((cmd, idx) => (
           <div
             key={cmd.name}
+            id={`${listId}-${idx}`}
+            role="option"
+            aria-selected={idx === activeIndex}
             data-slot="menu-item"
             className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
             onMouseDown={(e) => { e.preventDefault(); onSelect(cmd); }}

@@ -256,6 +256,7 @@
       "captureChart": "Capture chart",
       "chartAlt": "Chart",
       "send": "Send message",
+      "suggestions": "Suggestions",
       "messageLabel": "Message to the agent",
       "useSuggestion": "Use this suggestion",
       "dropFiles": "Drop files to upload",

@@ -211,6 +211,28 @@ describe('ChatInput: the @ menu', () => {
     expect(vi.mocked(searchConversations).mock.calls.map(([asked]) => asked.q)).toEqual(['embargo-da', 'embargo da']);
   });
 
+  it('names an untitled thread it found as its list would, not by the Markdown of its first message', async () => {
+    vi.mocked(searchConversations).mockResolvedValue({
+      threads: [{ thread_id: 'old', title: 'Compare [Embargo dates](/chat/t/embargo-dates-1200)', handle: 'thread-1300', workspace_id: 'ws-2', workspace_name: 'Launch', automation_name: null, updated_at: '2026-01-01T00:00:00Z', is_pinned: false, has_title: false, match: [] }],
+      turns: [], files: [], next_cursor: { threads: null, turns: null, files: null }, failed: [],
+    });
+    open({}, '@embargo');
+    expect(await screen.findByText('Compare Embargo dates')).toBeInTheDocument();
+  });
+
+  it('tells a screen reader which row Enter takes', async () => {
+    const { box } = open({ threadId: 'self' });
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(3));
+    const chosen = () => document.getElementById(box.getAttribute('aria-activedescendant')!);
+    expect(box).toHaveAttribute('aria-controls', screen.getByRole('listbox').id);
+    expect(chosen()).toHaveTextContent('New here');
+    expect(chosen()).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(chosen()).toHaveTextContent('@sage');
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(box).not.toHaveAttribute('aria-activedescendant');
+  });
+
   it('finds a thread by a handle it had before a rename', async () => {
     const none = { threads: [], turns: [], files: [], next_cursor: { threads: null, turns: null, files: null }, failed: [] };
     vi.mocked(searchConversations).mockImplementation(async ({ q }) => (q === 'old-name-7310' ? {

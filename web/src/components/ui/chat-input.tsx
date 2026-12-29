@@ -749,6 +749,8 @@ function ChatInput({
   // Only over a box with nothing in it at all, and only where a send would
   // start the turn the suggestion is for.
   const suggestionId = useId();
+  const menuId = useId();
+  const chosenRow = mentionsOpen ? mentions.activeIndex : slash.open && slash.filtered.length > 0 ? slash.activeIndex : -1;
   const offered = suggestion && message === '' && !hasContent && slashCommands.length === 0 && !restoringFiles
     && !disabled && !sendHeld && !isLoading && !isCompacting && !isListening ? suggestion : null;
   const acceptSuggestion = useCallback(() => {
@@ -1060,11 +1062,12 @@ function ChatInput({
               their lists the moment they close. */}
           <AnimatePresence>
             {mentionsOpen && (
-              <MentionList key="mentions" {...mentions.list} below={dropdownDirection === 'down'} />
+              <MentionList key="mentions" listId={menuId} {...mentions.list} below={dropdownDirection === 'down'} />
             )}
             {slash.open && (
               <SlashCommandList
                 key="slash"
+                listId={menuId}
                 listRef={slash.listRef}
                 commands={slash.filtered}
                 activeIndex={slash.activeIndex}
@@ -1120,6 +1123,9 @@ function ChatInput({
               // thread is in and is empty while listening.
               aria-label={t("chatView:chat.composer.messageLabel")}
               aria-describedby={offered ? suggestionId : undefined}
+              aria-autocomplete="list"
+              aria-controls={mentionsOpen || slash.open ? menuId : undefined}
+              aria-activedescendant={chosenRow >= 0 ? `${menuId}-${chosenRow}` : undefined}
               placeholder={isListening || offered || chips.length > 0 ? "" : (placeholder ?? t(mentionsFiles ? FILES_PLACEHOLDER[capabilities.placeholderKey] : capabilities.placeholderKey))}
               className={`relative font-content w-full bg-transparent border-0 text-(--color-text-primary) ${isMobile ? 'text-base' : 'text-sm'} placeholder:text-(--color-text-tertiary) resize-none overflow-y-auto leading-relaxed block transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
               rows={minRows}

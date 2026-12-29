@@ -162,6 +162,8 @@ export function useMentions({
     mentionedFiles,
     setMentionedFiles,
     open,
+    /** The place of the row Enter takes; -1 with none. */
+    activeIndex: active ? activeIndex : -1,
     /** What `MentionList` draws. */
     list: { listRef, groups, pending, query, listsFiles, inBotChat, activeKey: active?.key ?? null, onSelect: select, onHover: setActiveKey },
     words,
