@@ -36,6 +36,7 @@ import { ChoiceRow, RowError, refusalLine, type Choice } from './rowParts';
 import { BriefGroup, ToolsGroup } from './BotBriefGroups';
 import { LookGroup } from './BotLookGroup';
 import { DescriptionRow, HandleRow, NameRow } from './aboutRows';
+import { BotMemoryGroup } from './BotMemoryGroup';
 
 export default function BotSettings() {
   const { botId = '' } = useParams<{ botId: string }>();
@@ -205,6 +206,8 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
             onSave={(reply_style) => save('reply_style', { settings: { reply_style } })}
           />
         </SettingsGroup>
+
+        <BotMemoryGroup botId={bot.bot_id} name={bot.name} />
 
         <SettingsGroup>
           <SettingRow label={t('bots:settings.delete')} description={t('bots:settings.deleteDesc')}>

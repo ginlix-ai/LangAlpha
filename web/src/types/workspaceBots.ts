@@ -125,6 +125,3 @@ export interface WorkspaceBotMemory {
   content: string;
   modified_at: string | null;
 }
-
-/** The most the memory file holds, in bytes (the server's store cap). */
-export const WORKSPACE_BOT_MEMORY_MAX_BYTES = 256 * 1024;

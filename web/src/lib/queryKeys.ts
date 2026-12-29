@@ -106,6 +106,12 @@ export const queryKeys = {
     /** A workspace bot's saves, as a mutation key. */
     save:   (botId: string) => [...queryKeys.workspaceBots.all, 'save', botId],
   },
+  // What a bot keeps for itself, a person's bot's or a workspace's. Not under
+  // `bots` or `workspaceBots`: it goes along when the bot moves.
+  botMemory: {
+    all: ['botMemory'],
+    one: (botId: string) => [...queryKeys.botMemory.all, botId],
+  },
   // The thread a handle resolves to (`/threads/by-handle/{handle}`), by the
   // handle lowercased. Not under `threads`: a handle keeps naming its thread,
   // so the prefix invalidations a rename or an archive sends would only ask

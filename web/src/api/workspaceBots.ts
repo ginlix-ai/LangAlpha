@@ -58,8 +58,8 @@ export async function resetWorkspaceBot(botId: string): Promise<WorkspaceBot> {
 }
 
 /** Moves the bot to another shared workspace the caller may make bots in.
- *  Its conversations and memory stay behind. 409 `bot_busy` while it is
- *  working. */
+ *  Its conversations stay behind; its own memory goes with it. 409
+ *  `bot_busy` while it is working. */
 export async function moveWorkspaceBot(botId: string, workspaceId: string): Promise<WorkspaceBot> {
   const { data } = await api.post<WorkspaceBot>(`${one(botId)}/move`, { workspace_id: workspaceId });
   return data;

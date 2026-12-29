@@ -1,8 +1,8 @@
 /**
  * Moving a workspace bot to another shared workspace the viewer may make
- * bots in. What it said and learned stays behind: its conversations become
- * ordinary threads of the old workspace and its memory is that workspace's,
- * so the dialog says so before the move.
+ * bots in. Its own memory goes with it. Its conversations stay behind as
+ * ordinary threads of the old workspace, whose memory it no longer works
+ * with, so the dialog says so before the move.
  */
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
