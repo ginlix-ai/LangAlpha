@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 import pytest
+from market_protocol.enums import MarketPhase
 
 from src.data_client.yfinance.data_source import (
     YFinanceDataSource,
@@ -127,6 +132,59 @@ async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
     assert [r["symbol"] for r in result] == ["AAPL", "MSFT"]
     # Workers can start in either order. Only the returned rows are ordered.
     assert sorted(c.args[0] for c in fetch.call_args_list) == ["AAPL", "MSFT"]
+
+
+@pytest.mark.asyncio
+async def test_a_quote_refresh_leaves_the_default_pool_free():
+    """A watchlist waiting on Yahoo must not hold the pool that DNS lookups
+    and every other ``asyncio.to_thread`` run on."""
+    asked, answered = threading.Semaphore(0), threading.Event()
+    trace: contextvars.ContextVar[str] = contextvars.ContextVar("trace", default="none")
+    trace.set("the request's")
+    seen: set[str] = set()
+
+    def slow_fetch(sym: str, ref) -> dict:
+        seen.add(trace.get())
+        asked.release()
+        answered.wait(10)
+        return {"symbol": sym, "price": 1.0}
+
+    symbols = [f"SYM{chr(65 + i)}" for i in range(5)]
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=2))
+    with patch(
+        "src.data_client.yfinance.data_source._fetch_single_snapshot",
+        side_effect=slow_fetch,
+    ):
+        refresh = asyncio.create_task(YFinanceDataSource().get_snapshots(symbols))
+        try:
+            async with asyncio.timeout(5):
+                for _ in range(2):  # as many calls under way as the default pool has threads
+                    while not asked.acquire(blocking=False):
+                        if refresh.done():
+                            refresh.result()
+                        await asyncio.sleep(0.01)
+            assert await asyncio.wait_for(asyncio.to_thread(lambda: "ran"), 2) == "ran"
+            assert not refresh.done()
+        finally:
+            answered.set()
+        assert [row["symbol"] for row in await refresh] == symbols
+    assert seen == {"the request's"}
+
+
+@pytest.mark.asyncio
+async def test_a_long_watchlist_does_not_put_off_the_pre_market_read():
+    """The refresh waits for both, so the one slow read joins the pool first."""
+    order: list[str] = []
+    source = "src.data_client.yfinance.data_source"
+    with (
+        patch(f"{source}._quote_pool", ThreadPoolExecutor(max_workers=1)),
+        patch(f"{source}.get_calendar") as calendar,
+        patch(f"{source}.yahoo_quotes", side_effect=lambda symbols: order.append("pre-market") or {}),
+        patch(f"{source}._fetch_single_snapshot", side_effect=lambda sym, ref: order.append(sym)),
+    ):
+        calendar.return_value.phase_at.return_value = MarketPhase.PRE
+        await YFinanceDataSource().get_snapshots(["AAPL", "MSFT"])
+    assert order == ["pre-market", "AAPL", "MSFT"]
 
 
 @pytest.mark.asyncio
