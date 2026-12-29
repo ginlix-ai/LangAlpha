@@ -928,13 +928,14 @@ async def test_home_is_backed_up_on_the_computer_the_files_went_to(owed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("which", ["_SEEDED_AGENT_MD", "_OLDER_SEEDED_AGENT_MD"])
 @pytest.mark.parametrize("grown", [False, True], ids=["seed", "grown"])
-async def test_the_seed_check_reads_no_further_than_the_seed(grown):
+async def test_the_seed_check_reads_no_further_than_the_seed(grown, which):
     """The notes file may have grown since its listing; the check stops one
     byte past the seed rather than read it all into memory."""
-    from src.server.services.computer_manager._types import _SEEDED_AGENT_MD
+    from src.server.services.computer_manager import _types
 
-    seed = _SEEDED_AGENT_MD.encode()
+    seed = getattr(_types, which).encode()
     read = []
 
     class Runtime:

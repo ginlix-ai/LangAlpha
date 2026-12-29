@@ -89,7 +89,7 @@ HARNESS_INTERNAL_IMPORTS: Counter[tuple[str, str]] = Counter({
     ("packs", "agent.turn"): 1,
     ("packs", "core.sandbox"): 1,
     ("server", "agent.agent"): 2,
-    ("server", "agent.backends"): 21,
+    ("server", "agent.backends"): 20,
     ("server", "agent.claude_code"): 40,
     ("server", "agent.filesystem_routes"): 1,
     ("server", "agent.limits"): 1,

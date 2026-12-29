@@ -79,6 +79,10 @@ ENVELOPE_CASES: dict[str, dict] = {
         "path": ".agents/user/memory/memory.md",
         "content": "- [Style](feedback_style.md) how they want reports written",
     },
+    "envelope/baseline_open_work.md.j2": {
+        "path": ".agents/bots/4994ebdb/open_work.md",
+        "content": "## Working on\n- The Lisbon memo",
+    },
     "envelope/baseline_identity.md.j2": {
         "name": "Alan",
         "timezone": "America/New_York",
@@ -122,6 +126,7 @@ ALL_CASES = {**STATIC_CASES, **ENVELOPE_CASES}
 BASELINE_TEMPLATES = [
     "envelope/baseline_agentmd.md.j2",
     "envelope/baseline_memory.md.j2",
+    "envelope/baseline_open_work.md.j2",
     "envelope/baseline_identity.md.j2",
     "envelope/baseline_files.md.j2",
     "envelope/baseline_model.md.j2",
@@ -141,6 +146,7 @@ BASELINE_TEMPLATES = [
 ALWAYS_LABELLED = [
     "envelope/baseline_agentmd.md.j2",
     "envelope/baseline_memory.md.j2",
+    "envelope/baseline_open_work.md.j2",
     "envelope/baseline_identity.md.j2",
     "envelope/baseline_files.md.j2",
 ]

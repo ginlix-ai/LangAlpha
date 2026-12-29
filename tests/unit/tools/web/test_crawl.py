@@ -571,6 +571,18 @@ class TestWebCrawlTool:
         assert content.startswith("output_dir .agents/threads is not a folder you can write to.")
         assert adapter.started is None
 
+    async def test_an_output_dir_the_turn_may_not_save_to_is_refused_before_the_crawl(
+        self, monkeypatch
+    ):
+        """Another workspace's memory, on a teammate's call: no route of the
+        turn's covers it, so only the backend's own rule can say."""
+        adapter = FakeAdapter()
+        tools, backend = _make_tools(monkeypatch, adapter)
+        backend.write_refusal = lambda p: "Not saved." if "/.agents/memory/" in p else None
+        content, _ = await tools[0].coroutine(url=SITE, output_dir="../Macro/.agents/memory")
+        assert content.startswith("output_dir ../Macro/.agents/memory is not a folder you can write to.")
+        assert adapter.started is None
+
     async def test_a_job_the_provider_failed_keeps_its_reason(self, monkeypatch):
         adapter = FakeAdapter(
             statuses=[

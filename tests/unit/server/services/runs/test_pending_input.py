@@ -554,6 +554,35 @@ async def test_a_retry_runs_as_whoever_sent_the_turn(pending, stored, origin):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("by_server", [True, False], ids=["server", "client"])
+async def test_only_the_servers_retry_names_the_tasks_it_offers_back(by_server):
+    from src.server.app.threads import messaging
+    from src.server.dependencies.principal import Principal
+
+    failed = {**_failed_run(pending_input={"checkpoint_id": None}), "status": "cancelled"}
+    send = AsyncMock(return_value="stream")
+    auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
+
+    with as_owner("src.server.app.threads.messaging"), \
+         patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
+         patch.object(messaging, "_handle_send_message", new=send), \
+         patch.object(messaging, "is_server_request", return_value=by_server), \
+         patch(
+             "src.server.database.runs.lifecycle.get_latest_attempt",
+             new=AsyncMock(return_value=failed),
+         ), \
+         patch(GET_QUERY, new=AsyncMock(return_value={"content": "hi"})):
+        await messaging.retry_thread(
+            "t-1",
+            Principal("u-1", "session"),
+            AsyncMock(return_value=auth),
+            RetryRequest(workspace_id="ws-1", run_id="run-1", about_tasks=["k1"]),
+        )
+
+    assert send.await_args.args[0].about_tasks == (["k1"] if by_server else None)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "metadata, runs_again",
     [

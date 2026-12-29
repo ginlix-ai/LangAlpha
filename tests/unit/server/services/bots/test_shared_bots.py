@@ -318,13 +318,18 @@ async def test_a_memory_draft_of_the_workspace_it_moved_from_is_refused(mock_db_
 
 
 @pytest.mark.asyncio
-async def test_a_move_landing_between_the_read_and_the_hold_refuses_the_write(mock_db_connection):
+@pytest.mark.parametrize(("write", "code"), [
+    (lambda v: shared.memory_write(v, BOT_ID, WS), "bot_moved"),
+    # The bot's own moves with it: a code the page keeps the draft on.
+    (lambda v: shared.own_memory_write(v, BOT_ID), "workspace_access_changed"),
+], ids=["workspace", "own"])
+async def test_a_move_landing_between_the_read_and_the_hold_refuses_the_write(mock_db_connection, write, code):
     held = AsyncMock(side_effect=shared.db.BotGone)
     with _found(), patch.object(shared.db, "hold_for_chat", held):
         with pytest.raises(HTTPException) as e:
-            async with shared.memory_write(viewer(manages=True), BOT_ID, WS):
+            async with write(viewer(manages=True)):
                 raise AssertionError("wrote after the move")
-    assert _refusal(e) == (409, "bot_moved")
+    assert _refusal(e) == (409, code)
 
 
 # -- reset -----------------------------------------------------------------------

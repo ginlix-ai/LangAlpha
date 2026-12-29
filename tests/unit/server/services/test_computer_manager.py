@@ -4026,6 +4026,30 @@ class TestTheFirstProvision(_Base):
         assert user_id == "user-1"
         seed.assert_awaited_once_with(session.sandbox, "Research", "research-ab12")
 
+    @pytest.mark.asyncio
+    async def test_home_gets_no_project_starter(self):
+        """Its agent.md is the Chief of Staff's, laid out by its own prompt."""
+        from src.server.database.home_workspace import get_home_workspace_id
+
+        manager = _make_manager()
+        home = {
+            "workspace_id": get_home_workspace_id("user-1"),
+            "user_id": "user-1",
+            "name": "Home",
+            "dir_name": "Home",
+        }
+        with (
+            patch.object(
+                manager,
+                "resolve_binding",
+                AsyncMock(return_value=_make_binding("ws-h", provider_ref=None)),
+            ),
+            patch.object(manager, "_recover_sandbox", AsyncMock(return_value=_make_session())),
+            patch.object(manager, "_seed_agent_md", AsyncMock()) as seed,
+        ):
+            await manager._provision_first_sandbox(home, "user-1", start_claim="claim-1")
+        seed.assert_not_awaited()
+
 
 # ---------------------------------------------------------------------------
 # Joining a machine that is already running

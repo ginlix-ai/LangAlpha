@@ -32,17 +32,17 @@ def test_lean_keeps_the_role_and_drops_its_examples():
 
 
 def test_no_shared_section_tells_the_chief_of_staff_to_keep_a_workspace_index():
-    """Home's agent.md is a notebook of what the user is working on. A shared
+    """Home's agent.md holds what the user is working on. A shared
     section that still describes the analyst's index argues with `<role>`, and
     the model kept both layouts side by side when one did."""
     loader = get_loader()
     analyst = loader.get_system_prompt(**_BASE)
     chief = loader.get_system_prompt(**_BASE, role="chief_of_staff")
     for analyst_only in (
-        "Workspace map: purpose, reusable tools",
-        "one line for what the task produced and where",
-        "`agent.md` is about the workspace",
-        "What this workspace is doing",
+        "The description of this workspace, for every thread",
+        "when the task changed what it says about this workspace",
+        "`agent.md` describes this workspace",
+        "Background on this workspace's project",
         # The analyst's example memory files are finance's.
         *(["project_q2_rebalance_thesis.md"] if runs("finance") else []),
     ):
@@ -50,7 +50,21 @@ def test_no_shared_section_tells_the_chief_of_staff_to_keep_a_workspace_index():
         assert analyst_only not in chief
 
 
-def test_an_empty_home_notebook_is_not_seeded_as_a_workspace_index():
+def test_a_bots_prompt_does_not_argue_with_what_it_can_do_or_who_it_is():
+    """A shared bot saves its open work only from a group chat, where it has no
+    wakeup to set. A bot in Home reads that it is the Chief of Staff, so Home's
+    files are not named as someone else's by that title."""
+    loader = get_loader()
+    own = loader.get_system_prompt(**_BASE, bot_memory=True)
+    shared = loader.get_system_prompt(**_BASE, bot_memory=True, bot_shared=True)
+    assert "so set a wakeup" in own and "so set a wakeup" not in shared
+    home = loader.get_system_prompt(
+        **_BASE, role="chief_of_staff", bot_memory=True, bot_in_home=True
+    )
+    assert home.count("Chief of Staff") == 1
+
+
+def test_an_empty_home_agent_md_is_not_seeded_as_a_workspace_index():
     """The empty agent.md line is the first layout the model sees, so it has
     to send each role to its own."""
     loader = get_loader()
@@ -63,7 +77,7 @@ def test_an_empty_home_notebook_is_not_seeded_as_a_workspace_index():
             **role,
         )
 
-    assert "Purpose, Reusable, Open, Deliverables" in empty()
+    assert "Goal, Ground rules, Need to know" in empty()
     chief = empty(role="chief_of_staff")
-    assert "Purpose, Reusable, Open, Deliverables" not in chief
+    assert "Goal, Ground rules, Need to know" not in chief
     assert "<role>" in chief

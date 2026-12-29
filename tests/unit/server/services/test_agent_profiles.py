@@ -14,6 +14,7 @@ import pytest
 
 import src.packs as packs
 from harness.agent import parts
+from harness.agent.bot_memory import BotMemory
 from harness.agent.parts import AgentPart
 from harness.agent.prompts import RegistryTools
 from harness.agent.subagents.ceiling import ToolCeiling, turn_reach
@@ -143,7 +144,8 @@ def test_switches_left_on_set_no_ceiling():
 
 def test_a_turn_scope_reads_the_bots_profile_and_switches(deploy):
     deploy("finance")
-    bot = SimpleNamespace(profile_name="general", tools=_settings(["web"]))
+    memory = BotMemory("bot-1", in_home=True)
+    bot = SimpleNamespace(profile_name="general", tools=_settings(["web"]), memory=memory)
 
     scope = agent_profiles.TurnScope.of(bot)
 
@@ -152,6 +154,8 @@ def test_a_turn_scope_reads_the_bots_profile_and_switches(deploy):
     assert agent_profiles.TurnScope.of(None) is agent_profiles.EVERY_PART
     with scope.bound():
         assert parts.installed() == (RUNTIME,)
+        assert parts.bot_memory() == memory
+    assert parts.bot_memory() is None
     assert RUNTIME in parts.installed() and len(parts.installed()) > 1
 
 

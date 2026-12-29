@@ -21,6 +21,7 @@ vi.mock('@/api/bots', () => ({
   deleteBot: vi.fn(),
   uploadBotPhoto: vi.fn(),
 }));
+vi.mock('@/api/botMemory', () => ({ getBotMemory: vi.fn(async () => ({ files: [], truncated: false })) }));
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { name: 'Research' } }) }));
 vi.mock('@/components/botCharacter/BotStudio', () => ({
   BotStudio: ({ look, onChange, photoUpload }: {

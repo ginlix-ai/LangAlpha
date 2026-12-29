@@ -268,7 +268,7 @@ def history(monkeypatch):
 async def test_the_root_holds_user_workflows_workspaces_and_computer(tree):
     entries = (await tree.list("")).entries
     names = {e["name"] for e in entries}
-    assert names == {"user", "workflows", "workspaces", "computer"}
+    assert names == {"user", "workflows", "bots", "workspaces", "computer"}
     assert {e["type"] for e in entries} == {"dir"}
 
 
@@ -438,17 +438,20 @@ async def test_each_live_folder_links_the_user_files_its_memory_and_transcripts(
         None: [
             ("user", f"{ROOT}/.agents/user"),
             ("workflows", f"{ROOT}/.agents/workflows"),
+            ("bots", f"{ROOT}/.agents/bots"),
             ("computer/threads.jsonl", f"{ROOT}/.agents/threads.jsonl"),
         ],
         HERE: [
             ("user", f"{here}/user"),
             ("workflows", f"{here}/workflows"),
+            ("bots", f"{here}/bots"),
             (f"workspaces/{HERE}/memory", f"{here}/memory"),
             (f"workspaces/{HERE}/transcripts", f"{here}/transcripts"),
         ],
         SECOND: [
             ("user", f"{second}/user"),
             ("workflows", f"{second}/workflows"),
+            ("bots", f"{second}/bots"),
             (f"workspaces/{SECOND}/memory", f"{second}/memory"),
             (f"workspaces/{SECOND}/transcripts", f"{second}/transcripts"),
         ],
@@ -924,12 +927,13 @@ async def test_a_memory_a_command_saves_is_answered_with_its_tiers_note(store):
     """Bash and code write memory through the mount, whose saves say in the
     command's result what a Write's result says."""
     from harness.agent.backends import StoreBackend
+    from harness.agent.backends.rewrite_guards import IndexGuard
     from src.server.services.livefs.routes import adapt
 
     folder = f"{ROOT}/research/.agents/memory/"
     route = adapt(StoreBackend(
         store=store, namespace_factory=lambda: (USER, "memory"), root_prefix=folder,
-        sandbox_backend=MagicMock(), index_key="memory.md", save_note="Say it.",
+        sandbox_backend=MagicMock(), guards={"memory.md": IndexGuard()}, save_note="Say it.",
     ))
     assert (await route.write(f"{folder}rule.md", "x", None)).report == "Say it."
     assert (await route.write(f"{folder}memory.md", "- rule", None)).report is None

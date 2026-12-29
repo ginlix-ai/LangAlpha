@@ -277,6 +277,8 @@ async def test_a_retry_resume_posts_the_retry_route(tasks):
     assert kwargs["route"] == "retry"
     body = dict(kwargs["body"])
     directives = body.pop("additional_context", [])
+    # Whose call started them decides what a bot's retried turn may do.
+    assert body.pop("about_tasks", []) == [task["task_id"] for task in tasks]
     assert body == {
         "run_id": "run-1",
         "workspace_id": "ws-1",
@@ -332,6 +334,16 @@ async def test_a_resume_acks_once_its_turn_is_admitted():
     ):
         assert await notify_turn.run_report_back(_job(), pipeline) is None
     terminal.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_resume_names_the_subagents_it_offers_back():
+    """Whose call started them decides what a bot's resumed turn may do."""
+    key = "00000000-0000-4000-8000-000000000001"
+    _route, body = restart.resume_turn(await _verdict(_state(), [{**_TASK, "parent_run_id": "run-0"}]), key)
+    assert body["about_tasks"] == [_TASK["task_id"]]
+    _route, body = restart.resume_turn(await _verdict(_state()), key)
+    assert "about_tasks" not in body
 
 
 @pytest.mark.asyncio
