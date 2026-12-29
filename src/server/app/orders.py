@@ -26,6 +26,7 @@ from src.server.models.orders import (
     OrderFacets,
     attempt_row_to_response,
 )
+from src.server.services.orders.freshness import stale_reasons
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
 
 logger = logging.getLogger(__name__)
@@ -63,8 +64,12 @@ async def list_orders(
         )
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid cursor")
+    stale = await stale_reasons(user_id, rows)
     return OrderAttemptList(
-        items=[attempt_row_to_response(row) for row in rows],
+        items=[
+            attempt_row_to_response(row, stale_reason=stale.get(row["attempt_id"]))
+            for row in rows
+        ],
         next_cursor=next_cursor,
     )
 
@@ -87,4 +92,5 @@ async def get_order(attempt_id: str, user_id: CurrentUserId) -> OrderAttempt:
     row = await order_history.get_order(user_id, attempt_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    return attempt_row_to_response(row)
+    stale = await stale_reasons(user_id, [row])
+    return attempt_row_to_response(row, stale_reason=stale.get(row["attempt_id"]))

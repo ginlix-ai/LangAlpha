@@ -317,4 +317,43 @@ describe('the order of the list', () => {
     draw(open, { hasMore: true });
     expect(screen.getByRole('heading').textContent).toBe('Open');
   });
+
+  const working = { status: 'working', is_open: true, updated_at: '2020-01-05T12:00:00+00:00' } as const;
+
+  it('says nothing of an open order that is read as usual', () => {
+    const row = draw([attempt({ ...working, stale_reason: null })])();
+    expect(row).not.toHaveTextContent(/Last updated/);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('dates the orders of a disconnected broker, and offers the sign-in once', () => {
+    const row = draw([
+      attempt({ ...working, stale_reason: 'disconnected' }),
+      attempt({ ...working, attempt_id: 'part', status: 'partially_filled', filled_qty: '5', stale_reason: 'disconnected' }),
+      attempt({ ...working, attempt_id: 'other', vendor: 'ibkr', stale_reason: null }),
+    ]);
+    expect(row()).toHaveTextContent(/WorkingLast updated Jan 5, 2020/);
+    expect(row('part')).toHaveTextContent(/5 of 12 filledLast updated Jan 5, 2020/);
+    expect(row('other')).not.toHaveTextContent(/Last updated/);
+    expect(screen.getByRole('status')).toHaveTextContent(/^moomoo is disconnected/);
+    expect(screen.getByRole('link', { name: 'Reconnect' })).toHaveAttribute('href', '/plugins?tab=brokerages&view=connections');
+  });
+
+  it('dates an order a connected broker says nothing about, and asks for no sign-in', () => {
+    const row = draw([attempt({ ...working, stale_reason: 'unanswered' })])();
+    expect(row).toHaveTextContent(/WorkingLast updated Jan 5, 2020/);
+    expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('dates one that waits in the broker\'s app beside its way there', () => {
+    const staged = { ...working, status: 'submitted', mode: 'staged', action_url: 'https://example.com/i/1' } as const;
+    const row = draw([
+      attempt({ ...staged, stale_reason: 'unanswered' }),
+      attempt({ ...staged, attempt_id: 'fresh', stale_reason: null }),
+    ]);
+    expect(within(row()).getByTestId('order-action-link')).toBeInTheDocument();
+    expect(row()).toHaveTextContent(/Last updated Jan 5, 2020/);
+    expect(row('fresh')).not.toHaveTextContent(/Last updated/);
+  });
 });

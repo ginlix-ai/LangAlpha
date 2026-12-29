@@ -97,6 +97,10 @@ export interface OrderAmendment {
   dispatched_at: string | null;
 }
 
+/** Why an open order's status may be old: its brokerage connection is gone, which
+ *  signing in again puts right, or a working one is giving no answer. */
+export type OrderStaleReason = 'disconnected' | 'unanswered';
+
 export interface OrderAttempt {
   attempt_id: string;
   thread_id: string | null;
@@ -140,6 +144,8 @@ export interface OrderAttempt {
   amendments?: OrderAmendment[];
   /** Whether it can still move, as the list is ordered and filtered by. */
   is_open?: boolean;
+  /** Set when `status` is only how the order stood at `updated_at`. */
+  stale_reason?: OrderStaleReason | null;
   created_at: string | null;
   updated_at: string | null;
   /** When a complete vendor listing first lacked this order. An end the

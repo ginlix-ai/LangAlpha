@@ -54,7 +54,7 @@ _COLUMNS = ", ".join(
     vendor tool action mode account_ref order_json approval_required
     decided_at decision_message executed_at dispatched_at
     vendor_order_id route action_url parent_attempt_id failure created_at
-    updated_at unlisted_at
+    unlisted_at
     """.split()
 )
 
@@ -199,15 +199,22 @@ _FILLED = "COALESCE(further.filled_qty, call.filled_qty)"
 # A watch is read back only while a wakeup waits on it. Once none does, its
 # status is only how the order stood then, unless something else still reads
 # the same order: another thread's watch, or a change or cancel sent since.
-_FOLLOWED = f"""EXISTS (
-        SELECT 1 FROM order_attempts AS live
+_FOLLOWING = f"""order_attempts AS live
          WHERE {_same_order("call", "live")}
            AND NOT (live.status = ANY(%(terminal)s))
            AND CASE WHEN live.action = '{OrderAction.WATCH}' THEN EXISTS (
                    SELECT 1 FROM wakeups AS w WHERE w.attempt_id = live.attempt_id AND {pending_sql("w")})
-               ELSE live.status = ANY(%(taken)s) END)"""
+               ELSE live.status = ANY(%(taken)s) END"""
+_FOLLOWED = f"EXISTS (SELECT 1 FROM {_FOLLOWING})"
 _IS_OPEN = f"""(NOT ({_STATUS} = ANY(%(terminal)s)) AND NOT {_PASSED_ON}
     AND (COALESCE(call.action, '') <> '{OrderAction.WATCH}' OR {_FOLLOWED}))"""
+
+# The call a watched order was last heard of through, among those that keep it
+# followed. It can be on another connection than the watch.
+_HEARD = f"""LATERAL (
+        SELECT live.server, live.updated_at FROM {_FOLLOWING}
+           AND call.action = '{OrderAction.WATCH}'
+         ORDER BY live.updated_at DESC, live.attempt_id LIMIT 1)"""
 
 # A fill is a fact however the order ended: one cancelled with 40 of 100 done
 # bought 40.
@@ -231,8 +238,10 @@ _SELECT = f"""
            CASE WHEN further.filled_qty IS NULL THEN call.avg_fill_price
                 ELSE further.avg_fill_price END AS avg_fill_price,
            CASE WHEN further.filled_qty IS NULL THEN call.fees ELSE further.fees END AS fees,
-           {_IS_OPEN} AS is_open, {_TARGET} AS target_order_json
-      FROM {_FROM}
+           {_IS_OPEN} AS is_open, {_TARGET} AS target_order_json,
+           GREATEST(call.updated_at, heard.updated_at) AS updated_at,
+           COALESCE(heard.server, call.server) AS read_server
+      FROM {_FROM} LEFT JOIN {_HEARD} AS heard ON TRUE
 """
 
 # An edit can reuse a turn number. Resolve the original response only for the

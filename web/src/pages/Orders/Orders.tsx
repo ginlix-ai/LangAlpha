@@ -88,6 +88,8 @@ function Orders() {
   return (
     <>
       <div className="orders">
+        {/* Left to the empty states where they say it themselves. */}
+        {(!empty || filtered) && <p className="orders-scope">{t('orders:scope')}</p>}
         {/* A failed list keeps it too: an open order can still load, and the
             eye is what hides its amounts. */}
         {(!empty || filtered || list.error) && (

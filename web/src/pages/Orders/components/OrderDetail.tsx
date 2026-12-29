@@ -20,6 +20,7 @@ import { fillFigure, isOrderLive, isOrderOpen, type OrderAttempt } from '@/pages
 import { DetailOverlay } from '@/pages/Plugins/components/DetailOverlay';
 import { accountLabel } from '../utils/account';
 import { amendmentText, formatOrderTime, orderStopPrice, orderTerms, orderTitle, plainQuantity } from '../utils/format';
+import { StaleOrderNotice } from './StaleNotice';
 import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { orderThreadState } from '@/packs/finance/orderThread';
 import { tradeOf } from '../utils/trade';
@@ -81,8 +82,14 @@ function stepsOf(t: TFunction, order: OrderAttempt, vendorLabel: string, opts: {
   if (!isOrderOpen(order.status)) {
     return [...steps, { label: t(orderStatusShortLabel(order.status, order.mode, named)), at: order.completed_at }];
   }
-  if (!isOrderLive(order)) {
-    return [...steps, { label: t(orderStatusShortLabel(order.status, order.mode, named)), at: order.updated_at }];
+  if (!isOrderLive(order) || order.stale_reason) {
+    // A change can have been sent since the order was last heard of.
+    const heard = Date.parse(order.updated_at ?? '');
+    const later = steps.findIndex((step) => Date.parse(step.at ?? '') > heard);
+    return steps.toSpliced(later < 0 ? steps.length : later, 0, {
+      label: t(orderStatusShortLabel(order.status, order.mode, named)),
+      at: order.updated_at,
+    });
   }
   // Those words say it was sent, which the step above has said. A staged one
   // waits on the user instead, and its sentence says where.
@@ -167,6 +174,7 @@ function Body({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vendo
   ];
   return (
     <>
+      {order.stale_reason && <StaleOrderNotice order={order} vendorLabel={vendorLabel} />}
       {order.failure?.message && <p className="order-reason">{order.failure.message}</p>}
       <Facts
         rows={[
