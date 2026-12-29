@@ -226,6 +226,11 @@ class BackgroundRegistryStore:
         )
         return cancelled
 
+    @staticmethod
+    def unfinished_bills() -> set[asyncio.Task]:
+        """The bills of resumed subagents' earlier rounds still being written."""
+        return BackgroundTaskRegistry.unfinished_bills()
+
     async def cancel_all(self, *, force: bool = False) -> int:
         async with self._lock:
             registries = list(self._registries.items())

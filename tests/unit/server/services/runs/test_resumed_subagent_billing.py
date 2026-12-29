@@ -423,6 +423,11 @@ async def test_a_settled_orphan_is_billed_before_its_slower_sibling_settles():
             False,
             id="shutdown",
         ),
+        pytest.param(
+            {"status": "cancelled", "metadata": {"interrupted_by_restart": True}},
+            True,
+            id="restart",
+        ),
         pytest.param({"status": "error", "metadata": {}}, False, id="error"),
         pytest.param({"status": "in_progress", "metadata": {}}, False, id="unsettled"),
         pytest.param(None, False, id="no_row"),

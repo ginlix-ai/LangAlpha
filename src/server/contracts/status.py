@@ -175,14 +175,19 @@ def is_suspension_stop(row: Optional[Mapping[str, Any]]) -> bool:
 
 # Endings whose subagents are collected and billed. A stop someone asked for
 # (the user's, an agent's, a suspension's) bills them too, killed, for the
-# work they did before it; any other ending (an error, a timeout, a shutdown)
-# is not the account's doing, so its subagents are killed unbilled.
+# work they did before it, and so does a stop the turn is resumed from, whose
+# work is kept (``is_restart_interrupted``). Any other ending (an error, a
+# timeout) is not the account's doing, so its subagents are killed unbilled.
 COLLECTED_ENDINGS = frozenset({"completed", "interrupted"})
 
 
-def bills_subagents(row: Optional[dict[str, Any]]) -> bool:
+def bills_subagents(row: Optional[Mapping[str, Any]]) -> bool:
     """True iff a settled run row's ending bills the subagents it spawned."""
-    return bool(row) and (row.get("status") in COLLECTED_ENDINGS or asked_for(row))
+    return bool(row) and (
+        row.get("status") in COLLECTED_ENDINGS
+        or asked_for(row)
+        or is_restart_interrupted(row)
+    )
 
 
 # A graceful restart stops each running turn and each running subagent run so

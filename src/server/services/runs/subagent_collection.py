@@ -281,7 +281,9 @@ async def _finish_collected(
     *,
     publish_wake: bool,
 ) -> None:
-    """Usage billing + optional settled wake + drain/retire, in that order.
+    """Usage billing + optional settled wake, then the drain and retire in a
+    task of its own: it can wait out a stream's readers, and a collector that
+    has recorded everything must not hold a shutdown for that.
 
     Usage and report-back are ownership-filtered upstream: a stolen task's
     usage is billed by its new owner, and its report-back must be claimed
@@ -293,9 +295,14 @@ async def _finish_collected(
     )
     if publish_wake:
         await publish_settled_wake(buf.thread_id)
-    await await_drain_and_cleanup_tasks(
-        collected_tasks, buf.thread_id, buf.response_id
+    cleanup = asyncio.create_task(
+        await_drain_and_cleanup_tasks(
+            collected_tasks, buf.thread_id, buf.response_id
+        ),
+        name=f"subagent-cleanup-{buf.thread_id}-{buf.response_id}",
     )
+    _cleanup_tasks.add(cleanup)
+    cleanup.add_done_callback(_cleanup_tasks.discard)
 
 
 async def collect_subagent_results_for_turn(
@@ -580,6 +587,8 @@ async def collect_orphaned_subagent_results(
 # and usage persistence. Distinct from the executor's orphan-collector
 # registry — these must never be cancelled by the stop path.
 _collector_tasks: set[asyncio.Task] = set()
+# The same, for the registry cleanup that follows a collector.
+_cleanup_tasks: set[asyncio.Task] = set()
 
 
 def _retain_collector(task: asyncio.Task) -> None:
@@ -594,6 +603,12 @@ def _retain_collector(task: asyncio.Task) -> None:
             )
 
     task.add_done_callback(_discard)
+
+
+def unfinished_collectors() -> set[asyncio.Task]:
+    """The collectors, and the bills and archives of killed runs, that have
+    not recorded everything yet."""
+    return set(_collector_tasks)
 
 
 def _billable_at_run_end(tasks: list, response_id: str) -> list:
