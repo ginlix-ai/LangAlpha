@@ -1,9 +1,10 @@
 {
   "empty": {
-    "noOrders": "暂无订单。 Agent 下单后会显示在这里。",
-    "noBrokerage": "尚未连接券商。连接之后， Agent 下的每一笔订单都会显示在这里。",
+    "noOrders": "暂无订单。这里只显示通过 {{brand}} Agent 下的订单，以及你让它关注的订单。",
+    "noBrokerage": "尚未连接券商。连接之后，通过 {{brand}} Agent 下的每一笔订单都会显示在这里。",
     "noBrokerageAction": "连接券商"
   },
+  "scope": "这里只显示通过 {{brand}} Agent 下的订单，以及你让它关注的订单。",
   "noMatches": "没有符合筛选条件的订单。",
   "loadFailed": "订单加载失败。",
   "loadMoreFailed": "无法加载更多订单。",
@@ -35,6 +36,13 @@
   "filledOf": "已成交 {{filled}} / {{total}}",
   "filledQty": "已成交 {{filled}}",
   "asOf": "截至 {{time}}",
+  "lastUpdated": "最后更新 {{time}}",
+  "stale": {
+    "disconnectedList": "{{vendor}} 已断开连接，进行中的订单无法更新状态。",
+    "disconnected": "{{vendor}} 已断开连接。这笔订单最后更新于 {{time}}。",
+    "unanswered": "{{time}} 之后没有收到 {{vendor}} 的更新。订单状态可能已变化，请在 {{vendor}} 中查看。",
+    "reconnect": "重新连接"
+  },
   "at": "均价 {{price}}",
   "stopAt": "止损价 {{price}}",
   "amendTitle": "{{action}}：{{trade}}",
@@ -121,6 +129,7 @@
     "reviewThread": "在对话中审批",
     "technical": "技术信息",
     "failureKind": "失败类别",
+    "failureMessage": "原始信息",
     "failureCode": "失败代码",
     "route": "路由：{{key}}",
     "target": "目标订单",

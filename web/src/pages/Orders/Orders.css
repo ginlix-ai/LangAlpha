@@ -5,6 +5,14 @@
   container-type: inline-size;
 }
 
+/* What the list covers, since an order placed in the broker's app is not in it. */
+.orders-scope {
+  margin: 0 0 12px;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}
+.orders-notice { margin-top: 16px; }
+
 .orders-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -163,6 +171,9 @@
   .order-row { grid-template-columns: 32px minmax(0, 1fr) minmax(0, auto); }
   .order-time { display: none; }
   .order-outcome { max-width: 9.5rem; }
+  /* A long broker name wraps in its button, which would run off the screen. */
+  .order-outcome a:not(.order-act) { max-width: 100%; padding-inline: 8px; white-space: normal; text-align: start; }
+  .order-outcome a svg { flex-shrink: 0; }
 }
 
 /* ---------- One order's panel ---------- */

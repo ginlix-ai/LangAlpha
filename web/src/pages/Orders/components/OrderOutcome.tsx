@@ -1,6 +1,8 @@
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { orderAmount, orderCurrency } from '@/components/orders/format';
+import { orderFailureText } from '@/components/orders/failure';
 import { OrderActionLink } from '@/components/orders/OrderActionLink';
 import { orderStatusTone, type OrderStatusTone } from '@/components/orders/OrderStatusPill';
 import { clockOrDate } from '@/lib/format';
@@ -20,8 +22,8 @@ const TONE: Record<OrderStatusTone, string | undefined> = {
 };
 
 /** The reason without the prefix the gate writes for the agent, which the verdict beside it already says. */
-function failureText(attempt: OrderAttempt): string {
-  return attempt.failure?.message?.replace(/^Refused:\s*/, '') ?? '';
+function failureText(t: TFunction, attempt: OrderAttempt): string {
+  return orderFailureText(t, attempt).replace(/^Refused:\s*/, '');
 }
 
 /**
@@ -56,10 +58,6 @@ export function OrderOutcome({
       </Link>
     );
   }
-  if (order.action_url && isOrderOpen(order.status)) {
-    return <OrderActionLink href={order.action_url} vendorLabel={vendorLabel} status={order.status} />;
-  }
-
   const trade = tradeOf(order);
   const named = vendorNamedEnd(order.unlisted_at);
   const sentence = orderStatusLabel(order.status, order.mode, vendorLabel, named);
@@ -77,8 +75,9 @@ export function OrderOutcome({
         ? t('orders:filledOf', { filled: plainQuantity(filled), total: plainQuantity(total) })
         : t('orders:filledQty', { filled: plainQuantity(filled) });
   const live = isOrderLive(order);
+  const stale = !!order.stale_reason;
   const progress =
-    live && part && !hidden && total && order.status === 'partially_filled' && Number(total) > 0
+    live && !stale && part && !hidden && total && order.status === 'partially_filled' && Number(total) > 0
       ? Math.min(100, (Number(filled) / Number(total)) * 100)
       : null;
   const price = orderAmount(fillFigure(order.avg_fill_price), trade && orderCurrency(trade), { hidden, locale });
@@ -88,11 +87,20 @@ export function OrderOutcome({
     ? price ? t('orders:detail.filledAt', { qty: size, price }) : t('orders:filledQty', { filled: size })
     : price && t('orders:at', { price });
   const stood = Date.parse(order.updated_at ?? '');
-  // An open status nothing reads any more is a dated one.
-  const asOf = !live && isOrderOpen(order.status) && !Number.isNaN(stood)
-    ? t('orders:asOf', { time: clockOrDate(stood, locale, now) })
+  // An open status nothing reads any more, or nothing can, is a dated one.
+  const asOf = (stale || (!live && isOrderOpen(order.status))) && !Number.isNaN(stood)
+    ? t(stale ? 'orders:lastUpdated' : 'orders:asOf', { time: clockOrDate(stood, locale, now) })
     : '';
-  const detail = order.status === 'filled' ? fill : asOf || quantity || failureText(order);
+  const sub = (text: string) => <span className="order-sub" title={text}>{text}</span>;
+  if (order.action_url && isOrderOpen(order.status)) {
+    return (
+      <>
+        <OrderActionLink href={order.action_url} vendorLabel={vendorLabel} status={order.status} />
+        {stale && asOf && sub(asOf)}
+      </>
+    );
+  }
+  const detail = order.status === 'filled' ? fill : asOf || quantity || failureText(t, order);
   return (
     <>
       <span
@@ -109,11 +117,7 @@ export function OrderOutcome({
         <span className="order-progress" aria-hidden="true">
           <span style={{ width: `${progress}%` }} />
         </span>
-      ) : detail ? (
-        <span className="order-sub" title={detail}>
-          {detail}
-        </span>
-      ) : null}
+      ) : detail ? sub(detail) : null}
     </>
   );
 }

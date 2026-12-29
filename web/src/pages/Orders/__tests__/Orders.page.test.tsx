@@ -229,6 +229,11 @@ describe('the orders page', () => {
     expect(screen.queryByText(/No orders yet/)).toBeNull();
   });
 
+  it('says which orders it lists', async () => {
+    renderPage('/orders');
+    expect(await screen.findByText(/lists only orders placed through .+ Agent/)).toBeInTheDocument();
+  });
+
   it('says the filters missed when there are filters', async () => {
     getOrders.mockResolvedValue({ items: [], next_cursor: null });
     renderPage('/orders?vendor=robinhood');
@@ -496,9 +501,9 @@ describe('the orders page', () => {
 
   // Whether trying again risks a second order turns on this.
   it('says an order was sent only once it left for the broker', async () => {
-    getOrder.mockResolvedValue(attempt({ dispatched_at: null, failure: { kind: 'transport', message: 'It never left.' } }));
+    getOrder.mockResolvedValue(attempt({ status: 'failed', dispatched_at: null, failure: { kind: 'transport', message: 'ConnectError' } }));
     const { unmount } = renderPage(`/orders?detail=order:${ATTEMPT}`);
-    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('It never left.'));
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('could not reach the brokerage'));
     expect(screen.getByRole('dialog')).not.toHaveTextContent('Sent to');
     unmount();
     getOrder.mockResolvedValue(attempt({
@@ -527,6 +532,56 @@ describe('the orders page', () => {
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(dialog).toHaveTextContent('Trading is off.'));
     expect(dialog).not.toHaveTextContent('You approved it');
+  });
+});
+
+describe('an order whose status is old', () => {
+  const open = (stale_reason: OrderAttempt['stale_reason']) =>
+    attempt({
+      status: 'submitted',
+      is_open: true,
+      dispatched_at: '2026-09-09T06:51:20+00:00',
+      completed_at: null,
+      failure: null,
+      stale_reason,
+    });
+  const panel = async (order: OrderAttempt) => {
+    getOrder.mockResolvedValue(order);
+    renderPage(`/orders?detail=order:${ATTEMPT}`);
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('list', { name: 'Timeline' });
+    return dialog;
+  };
+
+  it('is told apart from one read as usual, which waits on the broker', async () => {
+    const dialog = await panel(open(null));
+    expect(within(dialog).getByText('Waiting for moomoo')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('status')).toBeNull();
+  });
+
+  it('offers the sign-in when the connection is the cause', async () => {
+    const dialog = await panel(open('disconnected'));
+    expect(within(dialog).getByRole('status')).toHaveTextContent(/moomoo is disconnected. This order was last updated Sep \d/);
+    expect(within(dialog).getByRole('link', { name: 'Reconnect' })).toBeInTheDocument();
+    expect(within(dialog).queryByText('Waiting for moomoo')).toBeNull();
+    expect(within(dialog).getAllByRole('listitem').at(-1)).toHaveTextContent(/^Sent to moomoo/);
+  });
+
+  it('puts the status it last had before a change sent since', async () => {
+    const dialog = await panel({
+      ...open('disconnected'),
+      status: 'working',
+      updated_at: '2026-09-09T07:00:00+00:00',
+      amendments: [{ attempt_id: 'c', action: 'cancel', order: null, dispatched_at: '2026-09-09T08:00:00+00:00' }],
+    });
+    const steps = within(dialog).getAllByRole('listitem').map((step) => step.querySelector('span')?.textContent);
+    expect(steps.slice(-2)).toEqual(['Working', expect.stringMatching(/cancel/i)]);
+  });
+
+  it('sends the reader to the broker when signing in would not help', async () => {
+    const dialog = await panel(open('unanswered'));
+    expect(within(dialog).getByRole('status')).toHaveTextContent(/No update from moomoo since .*check it in moomoo/);
+    expect(within(dialog).queryByRole('link', { name: 'Reconnect' })).toBeNull();
   });
 });
 

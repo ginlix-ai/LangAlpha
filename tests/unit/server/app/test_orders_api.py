@@ -29,6 +29,7 @@ _CURSOR = encode_cursor(
 
 _LIST = "src.server.app.orders.order_history.list_orders"
 _GET = "src.server.app.orders.order_history.get_order"
+_CONNECTIONS = "src.server.services.orders.freshness.list_connections"
 
 
 def _row(**overrides):
@@ -318,3 +319,31 @@ async def test_a_cursor_needs_no_escaping_to_travel(client):
     token = encode_cursor(Keyset(True, created, _ATTEMPT))
     assert quote(token, safe="") == token
     assert decode_cursor(token) == (True, created, _ATTEMPT)
+
+
+@pytest.mark.parametrize("path", ["/api/v1/orders", f"/api/v1/orders/{_ATTEMPT}"])
+async def test_an_open_order_says_when_its_brokerage_is_disconnected(client, path):
+    row = _row(status="working", is_open=True, read_server="moomoo", updated_at=datetime.now(timezone.utc))
+
+    async def reason(status):
+        connection = {"server_name": "moomoo", "server_url": "https://mcp.moomoo.com/mcp", "status": status}
+        with (
+            patch(_LIST, new=AsyncMock(return_value=([row], None))),
+            patch(_GET, new=AsyncMock(return_value=row)),
+            patch(_CONNECTIONS, new=AsyncMock(return_value=[connection])),
+        ):
+            body = (await client.get(path)).json()
+        return body.get("items", [body])[0]["stale_reason"]
+
+    assert await reason("connected") is None
+    assert await reason("revoked") == "disconnected"
+
+
+@pytest.mark.parametrize(("status", "said"), [("submitting", None), ("refused", "connection_changed")])
+async def test_a_refusal_held_for_a_call_still_out_is_not_told_as_one(client, status, said):
+    """The connection changed under it, and the brokerage may yet have taken the order."""
+    failure = {"kind": "policy", "code": "connection_changed", "message": "so it was not sent"}
+    row = _row(status=status, failure=failure)
+    with patch(_GET, new=AsyncMock(return_value=row)):
+        body = (await client.get(f"/api/v1/orders/{_ATTEMPT}")).json()
+    assert (body["failure"] or {}).get("code") == said

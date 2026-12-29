@@ -433,6 +433,20 @@ async def test_an_order_another_thread_still_watches_is_open(users, attempt, wai
     assert (order.attempt_id, order.is_open) == (latest, True)
 
 
+async def test_a_watch_is_dated_by_whatever_still_reads_its_order(users, attempt):
+    """Its wakeup fired, and the cancel sent since is what the reconciler reads.
+    A change nobody has approved is written later still, and is no word of the order."""
+    read = NOW + timedelta(days=1)
+    watch = await attempt("watch", "partially_filled", updated_at=NOW - timedelta(days=2))
+    await attempt("cancel", "working", updated_at=read, order={"target_ref": "9"}, server="again")
+    await attempt("replace", "proposed", updated_at=read + timedelta(days=1), order={"target_ref": "9"})
+    order = {o.attempt_id: o for o in await _listed(users[0])}[watch]
+    assert (order.is_open, order.updated_at) == (True, read)
+    row = await order_history.get_order(users[0], watch)
+    assert (row["updated_at"], row["read_server"]) == (read, "again")
+    assert row["server"] != "again"
+
+
 async def test_changes_are_told_in_the_order_they_were_sent(users, attempt):
     placed = await attempt("place", "working", days_ago=4)
     held = await attempt("replace", "working", days_ago=3, dispatched_at=NOW, order={"target_ref": "9", "qty": "8"})

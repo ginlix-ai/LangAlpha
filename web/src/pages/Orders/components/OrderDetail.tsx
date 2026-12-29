@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 import { ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
+import { orderFailureText } from '@/components/orders/failure';
 import { HIDDEN, orderAmount, orderCurrency } from '@/components/orders/format';
 import { instrumentLabel } from '@/components/orders/instrument';
 import { ORDER_ASSET_CLASS_KEY, ORDER_SESSION_KEY, ORDER_TIME_IN_FORCE_KEY } from '@/components/orders/labels';
@@ -20,6 +21,7 @@ import { fillFigure, isOrderLive, isOrderOpen, type OrderAttempt } from '@/pages
 import { DetailOverlay } from '@/pages/Plugins/components/DetailOverlay';
 import { accountLabel } from '../utils/account';
 import { amendmentText, formatOrderTime, orderStopPrice, orderTerms, orderTitle, plainQuantity } from '../utils/format';
+import { StaleOrderNotice } from './StaleNotice';
 import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { orderThreadState } from '@/packs/finance/orderThread';
 import { tradeOf } from '../utils/trade';
@@ -81,12 +83,19 @@ function stepsOf(t: TFunction, order: OrderAttempt, vendorLabel: string, opts: {
   if (!isOrderOpen(order.status)) {
     return [...steps, { label: t(orderStatusShortLabel(order.status, order.mode, named)), at: order.completed_at }];
   }
-  if (!isOrderLive(order)) {
-    return [...steps, { label: t(orderStatusShortLabel(order.status, order.mode, named)), at: order.updated_at }];
-  }
   // Those words say it was sent, which the step above has said. A staged one
   // waits on the user instead, and its sentence says where.
   const waiting = order.dispatched_at && ['submitting', 'submitted'].includes(order.status) && order.mode !== 'staged';
+  if (order.stale_reason && waiting) return steps;
+  if (!isOrderLive(order) || order.stale_reason) {
+    // A change can have been sent since the order was last heard of.
+    const heard = Date.parse(order.updated_at ?? '');
+    const later = steps.findIndex((step) => Date.parse(step.at ?? '') > heard);
+    return steps.toSpliced(later < 0 ? steps.length : later, 0, {
+      label: t(orderStatusShortLabel(order.status, order.mode, named)),
+      at: order.updated_at,
+    });
+  }
   const { key, params } = orderStatusLabel(order.status, order.mode, vendorLabel, named);
   return [...steps, { label: waiting ? t('orders:detail.waitingBroker', { vendor: vendorLabel }) : t(key, params), next: true }];
 }
@@ -141,6 +150,7 @@ function Technical({ order }: { order: OrderAttempt }) {
             [t('orders:detail.attemptId'), order.attempt_id],
             [t('orders:detail.failureKind'), order.failure?.kind],
             [t('orders:detail.failureCode'), order.failure?.code],
+            [t('orders:detail.failureMessage'), orderFailureText(t, order) !== order.failure?.message && order.failure?.message],
             ...Object.entries(order.route ?? {}).map(([key, value]): [string, ReactNode] => [
               t('orders:detail.route', { key }),
               String(value),
@@ -161,13 +171,15 @@ function Body({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vendo
   const filled = fillFigure(order.filled_qty);
   const price = orderAmount(fillFigure(order.avg_fill_price), currency, opts);
   const qty = filled && (valuesHidden ? HIDDEN : plainQuantity(filled));
+  const reason = orderFailureText(t, order);
   const duration = [
     trade?.time_in_force && t(ORDER_TIME_IN_FORCE_KEY[trade.time_in_force] ?? trade.time_in_force),
     trade?.session && t(ORDER_SESSION_KEY[trade.session] ?? trade.session),
   ];
   return (
     <>
-      {order.failure?.message && <p className="order-reason">{order.failure.message}</p>}
+      {order.stale_reason && <StaleOrderNotice order={order} vendorLabel={vendorLabel} />}
+      {reason && <p className="order-reason">{reason}</p>}
       <Facts
         rows={[
           [t('orders:detail.order'), orderTerms(t, trade, opts)],

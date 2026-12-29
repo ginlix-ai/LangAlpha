@@ -1,9 +1,10 @@
 {
   "empty": {
-    "noOrders": "No orders yet. When the agent places one, it lands here.",
-    "noBrokerage": "No brokerage connected. Connect one and every order the agent places lands here.",
+    "noOrders": "No orders yet. Only orders placed through {{brand}} Agent, plus any you ask it to watch, appear here.",
+    "noBrokerage": "No brokerage connected. Connect one and every order {{brand}} Agent places appears here.",
     "noBrokerageAction": "Connect a brokerage"
   },
+  "scope": "This page lists only orders placed through {{brand}} Agent, plus any you asked it to watch.",
   "noMatches": "No orders match these filters.",
   "loadFailed": "Could not load orders.",
   "loadMoreFailed": "Could not load more orders.",
@@ -35,6 +36,13 @@
   "filledOf": "{{filled}} of {{total}} filled",
   "filledQty": "{{filled}} filled",
   "asOf": "as of {{time}}",
+  "lastUpdated": "Last updated {{time}}",
+  "stale": {
+    "disconnectedList": "{{vendor}} is disconnected, so its open orders aren't being updated.",
+    "disconnected": "{{vendor}} is disconnected. This order was last updated {{time}}.",
+    "unanswered": "No update from {{vendor}} since {{time}}. The status may have changed, so check it in {{vendor}}.",
+    "reconnect": "Reconnect"
+  },
   "at": "at {{price}}",
   "stopAt": "stop {{price}}",
   "amendTitle": "{{action}}: {{trade}}",
@@ -121,6 +129,7 @@
     "reviewThread": "Review in the conversation",
     "technical": "Technical details",
     "failureKind": "Failure",
+    "failureMessage": "Original message",
     "failureCode": "Failure code",
     "route": "Route: {{key}}",
     "target": "Target order",

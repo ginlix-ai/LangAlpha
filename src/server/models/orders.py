@@ -14,12 +14,12 @@ routes on: two wire shapes, never two readings of the row.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from src.packs.finance.order_governance import RECEIPT_KEY
-from src.server.services.brokerage_orders import Failure
+from src.server.services.brokerage_orders import AttemptStatus, Failure
 
 # The summary's fields, in the order a reader meets them. Anything the ledger
 # carries and this tuple does not name (``raw``, ``extras``, and the vendor,
@@ -40,6 +40,11 @@ _SUMMARY_FIELDS = (
     "session",
     "note",
 )
+
+
+# Why an open order's status may be old: its brokerage connection is gone, which
+# signing in again puts right, or a working one is giving no answer.
+StaleReason = Literal["disconnected", "unanswered"]
 
 
 class OrderFailure(BaseModel):
@@ -128,6 +133,9 @@ class OrderAttempt(BaseModel):
     amendments: list[OrderAmendment] = []
     # Whether it can still move, as the list is ordered and filtered by.
     is_open: bool = False
+    # None while it is being read as usual. Otherwise ``status`` is only how it
+    # stood at ``updated_at``.
+    stale_reason: StaleReason | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     # When a complete vendor listing first lacked this order. An end the
@@ -172,7 +180,9 @@ def _failure(failure: Any) -> OrderFailure | None:
     return OrderFailure(**Failure.from_json(failure).to_json())
 
 
-def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
+def attempt_row_to_response(
+    row: dict[str, Any], *, stale_reason: StaleReason | None = None
+) -> OrderAttempt:
     """One ``order_attempts`` row as the API answers it.
 
     ``asset_class`` is lifted out of the stored order because it is what the
@@ -208,7 +218,11 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
         filled_qty=_opt_str(row.get("filled_qty")),
         avg_fill_price=_opt_str(row.get("avg_fill_price")),
         fees=_fees(row.get("fees")),
-        failure=_failure(row.get("failure")),
+        # On a call still out with the brokerage it is a refusal held for if the
+        # call comes back unsent, and it may not (``_refuse_unsent``).
+        failure=None
+        if row.get("status") == AttemptStatus.SUBMITTING
+        else _failure(row.get("failure")),
         parent_attempt_id=_opt_str(row.get("parent_attempt_id")),
         target_order=_summary(row.get("target_order_json")),
         amendments=[
@@ -221,6 +235,7 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
             for a in row.get("amendments") or ()
         ],
         is_open=bool(row.get("is_open")),
+        stale_reason=stale_reason,
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         unlisted_at=row.get("unlisted_at"),

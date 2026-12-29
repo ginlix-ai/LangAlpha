@@ -66,8 +66,8 @@ export interface OrderOutcomeView {
   /** The reason a person typed when they rejected. Always under its own label:
    *  it answers what the card asked, and it is not the order's note. */
   decisionMessage: string | null;
-  /** The vendor's sentence (or, without one, the kind of failure) and its code. */
-  failure: { message: string | null; code: string | null } | null;
+  /** What says why it failed, as the ledger has it (`orderFailureText`). */
+  failure: { kind: string | null; message: string | null; code: string | null } | null;
   fill: OrderPart[];
   orderId: string | null;
   /** The id names an approval the order is waiting on, not an order: a
@@ -140,13 +140,14 @@ export function orderOutcomeView(
   const fees = orderAmount(text(outcome.fees?.amount), text(outcome.fees?.currency), opts);
   if (fees) fill.push({ field: 'fees', labelKey: FILL_LABEL.fees, value: fees });
 
-  const message = text(outcome.failure?.message) ?? text(outcome.failure?.kind);
+  const kind = text(outcome.failure?.kind);
+  const message = text(outcome.failure?.message);
   const code = text(outcome.failure?.code);
   const orderId = text(outcome.vendor_order_id);
   const shownId = orderId && orderId !== text(order?.target_ref) ? orderId : null;
   return {
     decisionMessage: text(outcome.decision_message),
-    failure: message || code ? { message, code } : null,
+    failure: kind || message || code ? { kind, message, code } : null,
     fill,
     // A cancel answers with the id of the order it cancelled, which the ticket
     // already names; saying it a second time reads as a second order.

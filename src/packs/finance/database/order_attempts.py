@@ -474,8 +474,13 @@ async def complete_attempt(
             return row_as_json(await cur.fetchone())
 
 
-async def refuse_attempt(attempt_id: str, reason: str) -> dict[str, Any] | None:
+async def refuse_attempt(
+    attempt_id: str, reason: str, *, code: str | None = None
+) -> dict[str, Any] | None:
     """End an attempt that never reached a vendor, naming why.
+
+    ``reason`` is worded for the agent. ``code`` is what the app words for a
+    person, in their own language.
 
     The absence of an answer is one of these: an interrupt that came back
     without a decision for this attempt is refused, never approved.
@@ -494,7 +499,7 @@ async def refuse_attempt(attempt_id: str, reason: str) -> dict[str, Any] | None:
                 RETURNING {_COLUMNS}
                 """,
                 (
-                    SafeJson({"kind": "policy", "message": reason}),
+                    SafeJson({"kind": "policy", "code": code, "message": reason}),
                     attempt_id,
                 ),
             )

@@ -277,6 +277,23 @@
       "failed": "失败",
       "unknown": "未知"
     },
+    "orderFailure": {
+      "unclearOrder": "订单内容不明确，未发送。",
+      "accountUnverified": "暂时无法核实账户，订单未发送。",
+      "notApproved": "订单没有获得批准，未发送。",
+      "executionUnavailable": "订单未能取得发送授权，未发送。",
+      "connectionChanged": "订单发出前券商连接有变动，订单未发送。",
+      "approvalChanged": "此类订单现在需要你批准，这笔订单未发送。",
+      "threadDeleted": "发起订单的对话已删除，订单未发送。",
+      "turnReplaced": "发起订单的消息已被编辑或重新生成，订单未发送。",
+      "neverSent": "订单已批准，但没有送达券商。",
+      "notReached": "请求未能送达券商，没有发送。",
+      "noAnswer": "券商没有给出明确结果。再次尝试前，请先在券商处查看订单。",
+      "neverDecided": "订单没有及时获得批准，未发送。",
+      "notFound": "券商没有这笔订单的记录，下单未成功。",
+      "questionDeclined": "券商询问的内容不在你的批准范围内，订单未提交。",
+      "nothingQueued": "没有待处理的行权可以撤销。"
+    },
     "orderOutcome": {
       "orderId": "订单号",
       "approvalId": "审批编号",

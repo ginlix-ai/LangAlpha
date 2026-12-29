@@ -15,6 +15,7 @@ import { amendmentText, formatOrderTime, orderDayLabel, orderStopPrice, orderTer
 import { groupOrders } from '../utils/rows';
 import { tradeOf } from '../utils/trade';
 import { OrderOutcome } from './OrderOutcome';
+import { DisconnectedNotice } from './StaleNotice';
 
 function OrderRow({
   order,
@@ -114,11 +115,15 @@ export function OrdersList({
   const locale = useLocale();
   const now = useNow();
   const { open, days } = groupOrders(orders);
+  const disconnected = [...new Set(open.filter((o) => o.stale_reason === 'disconnected').map((o) => o.vendor))];
   const row = (order: OrderAttempt) => (
     <OrderRow key={order.attempt_id} order={order} hidden={valuesHidden} now={now} onOpen={onOpen} />
   );
   return (
     <div>
+      {disconnected.map((vendor) => (
+        <DisconnectedNotice key={vendor} vendor={vendor} />
+      ))}
       {/* The open ones come first, so they are all here once anything else is. */}
       {open.length > 0 && (
         <Group title={t('orders:openOrders')} count={days.length > 0 || !hasMore ? open.length : undefined}>
