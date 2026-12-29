@@ -44,6 +44,10 @@ def test_a_mentioned_thread_reads_as_its_title():
     assert stamped_title("[docs](/settings)") == "[docs](/settings)"
 
 
+def test_an_escaped_bracket_opens_no_thread_link():
+    assert typed_words(r"\[Launch](/chat/t/launch-plan-4821)") == r"\[Launch](/chat/t/launch-plan-4821)"
+
+
 def test_unclosed_openers_do_not_stall():
     start = time.monotonic()
     typed_words("\\[" * 50_000 + "](/chat/t/")

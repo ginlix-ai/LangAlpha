@@ -16,9 +16,9 @@ const TITLE_MAX = 80;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 /** The whole of a link to a thread and nothing after its reference, which is all
- *  the composer writes. Bounded well past `TITLE_MAX`, so a run of brackets is
- *  not read to the end from each of them. */
-const LINK = /\[((?:\\.|[^\\[\]\n]){1,300})\]\(\/chat\/t\/([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\)/g;
+ *  the composer writes. An escaped bracket opens none, and a title is bounded
+ *  well past `TITLE_MAX`, so a run of brackets is not read again from each. */
+const LINK = /(?<!\\)\[((?:\\.|[^\\[\]\n]){1,300})\]\(\/chat\/t\/([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\)/g;
 
 /** What names a thread in a message. */
 type NamedThread = Pick<ThreadMention, 'ref' | 'title'>;

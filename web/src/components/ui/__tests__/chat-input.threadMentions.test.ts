@@ -39,6 +39,8 @@ describe('thread mentions', () => {
     expect(read.mentions[0]).toMatchObject({ snippet: LINK });
     const untouched = `\`${LINK}\` [settings](/settings) [x](/chat/t/__default__)`;
     expect(rewriteThreadLinks(untouched, () => 'no')).toBe(untouched);
+    const escaped = '\\[Launch](/chat/t/launch-plan-4821)';
+    expect(rewriteThreadLinks(escaped, () => 'no')).toBe(escaped);
     expect(formatThreadLink(plan)).toBe(LINK);
   });
 

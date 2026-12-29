@@ -19,9 +19,9 @@ _QUOTE_OR_CHIP = re.compile(
 _UNCLOSED_QUOTE = re.compile(r'<quote source="[^"]*(?:">|$)')
 _CUT_TAG = re.compile(r"</?[a-z]*$")
 # A thread the person named with `@`, as the composer writes it; its title may
-# hold escaped brackets. Bounded, well past the title the composer writes, so a
-# run of brackets is not read to the end from each of them.
-_THREAD_LINK = re.compile(r"\[((?:\\.|[^\\\[\]\n]){1,300})\]\(/chat/t/[A-Za-z0-9-]+\)")
+# hold escaped brackets. An escaped one opens no link, and a title is bounded well
+# past what the composer writes, so a run of brackets is not read again from each.
+_THREAD_LINK = re.compile(r"(?<!\\)\[((?:\\.|[^\\\[\]\n]){1,300})\]\(/chat/t/[A-Za-z0-9-]+\)")
 _ESCAPED = re.compile(r"\\([\\\[\]])")
 # Stands in for the `<` of a tag that has no close after it, the same length, so
 # no match moves: the patterns above are lazy and would scan to the end from it.
