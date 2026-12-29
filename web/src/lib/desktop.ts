@@ -57,7 +57,8 @@ export interface McpOAuthFlow {
 
 /**
  * Remote control: the shell's background helper, which lets the agent use
- * this Mac as one of the user's computers, reached through a tunnel. Where it
+ * this Mac or Windows PC as one of the user's computers, reached through a
+ * tunnel. On a PC the helper runs in a Linux environment (WSL). Where it
  * cannot run, the shell reads nothing of the helper's and says why.
  */
 export type RemoteControlStatus =
@@ -72,7 +73,7 @@ export type RemoteControlStatus =
     }
   | {
       supported: true;
-      /** The login item: on, off (never registered, or paused), or waiting for the user in System Settings. */
+      /** The login item: on, off (never registered, or paused), or waiting for the user in System Settings (macOS). */
       service: 'on' | 'off' | 'needs_approval';
       /** The helper's own state; null when it has none or the service is off. */
       helper: 'unpaired' | 'connecting' | 'connected' | 'refused' | null;
@@ -80,8 +81,13 @@ export type RemoteControlStatus =
       paired: boolean;
       /** The helper's SSH host key fingerprint, as a computer's `ssh.fingerprint` reports it; null before pairing. */
       fingerprint: string | null;
-      /** The macOS account the agent acts as. */
+      /** The macOS or Windows account whose files and commands the agent can use. */
       account: string;
+      /**
+       * Windows, before pairing: the Linux environments of the person's own that
+       * the agent could work in instead of a new one. None on a Mac.
+       */
+      linux?: { id: string; name: string }[];
       /**
        * A restart of the helper: under way, or given up on after the shell's
        * own tries left it gone. Absent, with `attempts`, on an older shell.
@@ -97,6 +103,8 @@ export type RemoteControlError =
   /** The user said no in the shell's own confirmation. */
   | 'cancelled'
   | 'needs_approval'
+  /** Windows: WSL was just installed, or waits for a restart. The app opens again after it. */
+  | 'needs_restart'
   | 'not_started'
   | 'failed'
   /** A Mac paired before was left running as it was: it could not be taken down, or a
@@ -116,6 +124,16 @@ export type RemoteControlResult =
       /** Null only for `unavailable`. */
       status: RemoteControlStatus | null;
     };
+
+/**
+ * How far turning remote control on has come, on a PC: Windows and WSL are
+ * checked, the Linux environment is downloaded and set up, the PC connects. A
+ * step an earlier try finished is passed over. `percent` only of a download.
+ */
+export interface RemoteControlProgress {
+  step: 'windows' | 'download' | 'linux' | 'connect';
+  percent?: number;
+}
 
 /** What a desktop notification is about; the shell filters by the user's per-kind switches. */
 export type DesktopNotificationKind = 'turn' | 'needs_input' | 'wakeup' | 'automation' | 'started';
@@ -372,17 +390,27 @@ export interface DesktopBridge {
    */
   cancelMcpOAuth?(flowId: string): Promise<boolean>;
   /**
-   * Where remote control stands on this Mac. Every platform answers; only a
-   * packaged macOS 13+ app is `supported`. Like the two below, null to a page
-   * the shell does not count as the app's.
+   * Where remote control stands on this Mac or PC. Every platform answers; only
+   * a packaged app on macOS 13+ or Windows is `supported`. Like the two below,
+   * null to a page the shell does not count as the app's. A Windows shell is
+   * `supported` only to a page that says it knows of PCs, with `pc`.
    */
-  getRemoteControl?(): Promise<RemoteControlStatus | null>;
+  getRemoteControl?(options?: { pc?: boolean }): Promise<RemoteControlStatus | null>;
   /**
-   * Pair this Mac with the pairing at `scriptUrl` and turn the helper on.
-   * Settles once the helper has paired, failed, or given up waiting.
+   * Pair this machine with the pairing at `scriptUrl` and turn the helper on.
+   * Settles once the helper has paired, failed, or given up waiting. `linux` is
+   * the id of the person's own environment to work in, from the status; a PC
+   * gets one of its own without it.
    */
-  enableRemoteControl?(scriptUrl: string): Promise<RemoteControlResult | null>;
-  /** Turn the helper off and delete its folder, keys and tunnel with it. Idempotent. */
+  enableRemoteControl?(scriptUrl: string, options?: { linux?: string }): Promise<RemoteControlResult | null>;
+  /** Steps of an enable under way. Windows only; absent elsewhere and on an older shell. */
+  onRemoteControlProgress?(callback: (progress: RemoteControlProgress) => void): () => void;
+  /** Restart the PC once the user confirms it in the shell's own dialog. Windows only. */
+  restartComputer?(): Promise<boolean>;
+  /**
+   * Turn the helper off and delete its folder, keys and tunnel with it.
+   * Idempotent. On a PC the Linux environment and the files in it stay.
+   */
   disableRemoteControl?(): Promise<RemoteControlStatus | null>;
   /**
    * Get remote control running again, whatever stopped it: restart the helper,
@@ -689,7 +717,7 @@ export function canRemoteControl(): boolean {
 }
 
 export function getRemoteControl(): Promise<RemoteControlStatus | null> {
-  return ask('getRemoteControl');
+  return ask('getRemoteControl', { pc: true });
 }
 
 /** A shell that cannot be asked, or gave no answer, fails as `unavailable`. */
