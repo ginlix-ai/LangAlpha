@@ -1,8 +1,123 @@
 diff --git a/dist/exceljs.bare.js b/dist/exceljs.bare.js
-index cbca4960becb7bd5d6c43a17457c4159df5cb6d6..5361122dff304bd5f96415e742eb215c6da1cbb8 100644
+index cbca4960becb7bd5d6c43a17457c4159df5cb6d6..d4bdeba80168b33b2db2b5cd13d135bca6f3e954 100644
 --- a/dist/exceljs.bare.js
 +++ b/dist/exceljs.bare.js
-@@ -8995,6 +8995,7 @@ class CellXform extends BaseXform {
+@@ -4608,6 +4608,60 @@ const {
+ const {
+   bufferToString
+ } = require('./browser-buffer-decode');
++// The prefix the xforms expect for each namespace; '' is no prefix. XML lets a
++// writer bind any prefix it likes, and some write <x:workbook> or ns1:id="rId1".
++// Strict workbooks use other namespaces, which are read as they are spelled.
++const PREFIXES = {
++  'http://schemas.openxmlformats.org/spreadsheetml/2006/main': '',
++  'http://schemas.openxmlformats.org/package/2006/relationships': '',
++  'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties': '',
++  'http://schemas.openxmlformats.org/officeDocument/2006/relationships': 'r',
++  'http://schemas.openxmlformats.org/package/2006/metadata/core-properties': 'cp',
++  'http://purl.org/dc/elements/1.1/': 'dc',
++  'http://purl.org/dc/terms/': 'dcterms'
++};
++
++function bind(renames, prefix, expected) {
++  if (expected === undefined) renames.delete(prefix);
++  else renames.set(prefix, expected);
++}
++
++// Applies the namespaces an element declares to `renames`, and returns what
++// each prefix meant before so its closing tag can put that back.
++function declare(renames, attributes) {
++  const before = [];
++  for (const name in attributes) {
++    if (name === 'xmlns' || name.startsWith('xmlns:')) {
++      const prefix = name.slice(6);
++      const expected = PREFIXES[attributes[name]];
++      before.push([prefix, renames.get(prefix)]);
++      bind(renames, prefix, expected === prefix ? undefined : expected);
++    }
++  }
++  return before;
++}
++
++function rename(name, renames) {
++  const colon = name.indexOf(':');
++  const expected = renames.get(colon < 0 ? '' : name.slice(0, colon));
++  if (expected === undefined) return name;
++  const local = name.slice(colon + 1);
++  return expected ? `${expected}:${local}` : local;
++}
++
++function renameAttributes(attributes, renames) {
++  const renamed = Object.assign({}, attributes);
++  for (const name in attributes) {
++    // An attribute without a prefix is in no namespace. A renamed one wins over
++    // a foreign attribute already spelled that way.
++    if (name.includes(':')) {
++      const expected = rename(name, renames);
++      if (expected !== name) renamed[expected] = attributes[name];
++    }
++  }
++  return renamed;
++}
++
+ module.exports = async function* (iterable) {
+   // TODO: Remove once node v8 is deprecated
+   // Detect and upgrade old streams
+@@ -4620,18 +4674,45 @@ module.exports = async function* (iterable) {
+     error = err;
+   });
+   let events = [];
+-  saxesParser.on('opentag', value => events.push({
+-    eventType: 'opentag',
+-    value
+-  }));
++  // Whether the tag being read declares a namespace. Almost none do, and looking
++  // through every cell's attributes again slows a large sheet.
++  let declares = false;
++  // What each prefix in force is renamed to, and per open element what to undo.
++  // One table, not one per element: a copy for each would let a small, deeply
++  // nested file take gigabytes.
++  const renames = new Map();
++  const undo = [];
++  saxesParser.on('attribute', ({
++    name
++  }) => {
++    if (name.startsWith('xmlns')) declares = true;
++  });
++  saxesParser.on('opentag', tag => {
++    undo.push(declares ? declare(renames, tag.attributes) : null);
++    declares = false;
++    // A copy: the parser matches the closing tag against the name it read.
++    events.push({
++      eventType: 'opentag',
++      value: renames.size ? Object.assign({}, tag, {
++        name: rename(tag.name, renames),
++        attributes: renameAttributes(tag.attributes, renames)
++      }) : tag
++    });
++  });
+   saxesParser.on('text', value => events.push({
+     eventType: 'text',
+     value
+   }));
+-  saxesParser.on('closetag', value => events.push({
+-    eventType: 'closetag',
+-    value
+-  }));
++  saxesParser.on('closetag', tag => {
++    events.push({
++      eventType: 'closetag',
++      value: renames.size ? {
++        name: rename(tag.name, renames)
++      } : tag
++    });
++    const before = undo.pop();
++    if (before) before.forEach(([prefix, expected]) => bind(renames, prefix, expected));
++  });
+   for await (const chunk of iterable) {
+     saxesParser.write(bufferToString(chunk));
+     // saxesParser.write and saxesParser.on() are synchronous,
+@@ -8995,6 +9076,7 @@ class CellXform extends BaseXform {
            address: node.attributes.r
          };
          this.t = node.attributes.t;
@@ -10,7 +125,7 @@ index cbca4960becb7bd5d6c43a17457c4159df5cb6d6..5361122dff304bd5f96415e742eb215c
          if (node.attributes.s) {
            this.model.styleId = parseInt(node.attributes.s, 10);
          }
-@@ -9007,6 +9008,7 @@ class CellXform extends BaseXform {
+@@ -9007,6 +9089,7 @@ class CellXform extends BaseXform {
          return true;
        case 'v':
          this.currentNode = 'v';
@@ -18,7 +133,7 @@ index cbca4960becb7bd5d6c43a17457c4159df5cb6d6..5361122dff304bd5f96415e742eb215c
          return true;
        case 't':
          this.currentNode = 't';
-@@ -9064,6 +9066,10 @@ class CellXform extends BaseXform {
+@@ -9064,6 +9147,10 @@ class CellXform extends BaseXform {
                  model.result = parseFloat(model.value);
                }
                model.value = undefined;
@@ -29,7 +144,7 @@ index cbca4960becb7bd5d6c43a17457c4159df5cb6d6..5361122dff304bd5f96415e742eb215c
              }
            } else if (model.value !== undefined) {
              switch (this.t) {
-@@ -9153,7 +9159,9 @@ class CellXform extends BaseXform {
+@@ -9153,7 +9240,9 @@ class CellXform extends BaseXform {
          }
          break;
        case Enums.ValueType.Formula:
@@ -40,7 +155,7 @@ index cbca4960becb7bd5d6c43a17457c4159df5cb6d6..5361122dff304bd5f96415e742eb215c
            model.result = utils.excelToDate(model.result, options.date1904);
          }
          if (model.shareType === 'shared') {
-@@ -12365,10 +12373,11 @@ class WorkSheetXform extends BaseXform {
+@@ -12365,10 +12454,11 @@ class WorkSheetXform extends BaseXform {
      const rels = (model.relationships || []).reduce((h, rel) => {
        h[rel.Id] = rel;
        if (rel.Type === RelType.Comments) {
@@ -54,6 +169,108 @@ index cbca4960becb7bd5d6c43a17457c4159df5cb6d6..5361122dff304bd5f96415e742eb215c
          model.comments.forEach((comment, index) => {
            comment.note = Object.assign({}, comment.note, vmlComment[index]);
          });
+diff --git a/lib/utils/parse-sax.js b/lib/utils/parse-sax.js
+index 14c682a731b5e51f999859a03ce4dd4e0bfcbb26..3631c045ff6db6bc6abc78f74aa1d8f7389f71db 100644
+--- a/lib/utils/parse-sax.js
++++ b/lib/utils/parse-sax.js
+@@ -2,6 +2,60 @@ const {SaxesParser} = require('saxes');
+ const {PassThrough} = require('readable-stream');
+ const {bufferToString} = require('./browser-buffer-decode');
+ 
++// The prefix the xforms expect for each namespace; '' is no prefix. XML lets a
++// writer bind any prefix it likes, and some write <x:workbook> or ns1:id="rId1".
++// Strict workbooks use other namespaces, which are read as they are spelled.
++const PREFIXES = {
++  'http://schemas.openxmlformats.org/spreadsheetml/2006/main': '',
++  'http://schemas.openxmlformats.org/package/2006/relationships': '',
++  'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties': '',
++  'http://schemas.openxmlformats.org/officeDocument/2006/relationships': 'r',
++  'http://schemas.openxmlformats.org/package/2006/metadata/core-properties': 'cp',
++  'http://purl.org/dc/elements/1.1/': 'dc',
++  'http://purl.org/dc/terms/': 'dcterms',
++};
++
++function bind(renames, prefix, expected) {
++  if (expected === undefined) renames.delete(prefix);
++  else renames.set(prefix, expected);
++}
++
++// Applies the namespaces an element declares to `renames`, and returns what
++// each prefix meant before so its closing tag can put that back.
++function declare(renames, attributes) {
++  const before = [];
++  for (const name in attributes) {
++    if (name === 'xmlns' || name.startsWith('xmlns:')) {
++      const prefix = name.slice(6);
++      const expected = PREFIXES[attributes[name]];
++      before.push([prefix, renames.get(prefix)]);
++      bind(renames, prefix, expected === prefix ? undefined : expected);
++    }
++  }
++  return before;
++}
++
++function rename(name, renames) {
++  const colon = name.indexOf(':');
++  const expected = renames.get(colon < 0 ? '' : name.slice(0, colon));
++  if (expected === undefined) return name;
++  const local = name.slice(colon + 1);
++  return expected ? `${expected}:${local}` : local;
++}
++
++function renameAttributes(attributes, renames) {
++  const renamed = {...attributes};
++  for (const name in attributes) {
++    // An attribute without a prefix is in no namespace. A renamed one wins over
++    // a foreign attribute already spelled that way.
++    if (name.includes(':')) {
++      const expected = rename(name, renames);
++      if (expected !== name) renamed[expected] = attributes[name];
++    }
++  }
++  return renamed;
++}
++
+ module.exports = async function* (iterable) {
+   // TODO: Remove once node v8 is deprecated
+   // Detect and upgrade old streams
+@@ -14,9 +68,34 @@ module.exports = async function* (iterable) {
+     error = err;
+   });
+   let events = [];
+-  saxesParser.on('opentag', value => events.push({eventType: 'opentag', value}));
++  // Whether the tag being read declares a namespace. Almost none do, and looking
++  // through every cell's attributes again slows a large sheet.
++  let declares = false;
++  // What each prefix in force is renamed to, and per open element what to undo.
++  // One table, not one per element: a copy for each would let a small, deeply
++  // nested file take gigabytes.
++  const renames = new Map();
++  const undo = [];
++  saxesParser.on('attribute', ({name}) => {
++    if (name.startsWith('xmlns')) declares = true;
++  });
++  saxesParser.on('opentag', tag => {
++    undo.push(declares ? declare(renames, tag.attributes) : null);
++    declares = false;
++    // A copy: the parser matches the closing tag against the name it read.
++    events.push({
++      eventType: 'opentag',
++      value: renames.size
++        ? {...tag, name: rename(tag.name, renames), attributes: renameAttributes(tag.attributes, renames)}
++        : tag,
++    });
++  });
+   saxesParser.on('text', value => events.push({eventType: 'text', value}));
+-  saxesParser.on('closetag', value => events.push({eventType: 'closetag', value}));
++  saxesParser.on('closetag', tag => {
++    events.push({eventType: 'closetag', value: renames.size ? {name: rename(tag.name, renames)} : tag});
++    const before = undo.pop();
++    if (before) before.forEach(([prefix, expected]) => bind(renames, prefix, expected));
++  });
+   for await (const chunk of iterable) {
+     saxesParser.write(bufferToString(chunk));
+     // saxesParser.write and saxesParser.on() are synchronous,
 diff --git a/lib/xlsx/xform/sheet/cell-xform.js b/lib/xlsx/xform/sheet/cell-xform.js
 index 41715695a96c4cf02f93f28372c9e1f3a12a3ea6..d6ec76e6ec1d956c13afee5729a9c888dca84ec1 100644
 --- a/lib/xlsx/xform/sheet/cell-xform.js
