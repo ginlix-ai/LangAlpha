@@ -2,6 +2,7 @@ import { LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { isFeatureEnabled, useFeatures, useSetFeatureOverride } from '@/hooks/useFeatures';
+import { CheckIcon } from './CheckIcon';
 import { BROWSER_FEATURE } from '../hooks/useBrowserHere';
 import type { useBrowserInstallation } from '../hooks/useBrowserInstallation';
 
@@ -18,7 +19,10 @@ export function BrowserInstallRow({ browser, checked, disabled }: {
     : state === 'missing' ? t('computers:computer.page.notInstalled') : t('computers:computer.page.checkingBrowser');
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <dt style={{ color: 'var(--color-text-secondary)' }}>{t('computers:computer.ssh.checkBrowser')}</dt>
+      <dt className="flex items-center gap-2" style={{ color: 'var(--color-text-secondary)' }}>
+        {checked !== undefined && <CheckIcon ok={state === 'ready' || (recheck ? false : null)} />}
+        {t('computers:computer.ssh.checkBrowser')}
+      </dt>
       <dd className="flex flex-wrap items-center gap-3">
         <span className="flex items-center gap-2" role="status">
           {browser.busy && <LoaderCircle size={15} className="animate-spin" aria-hidden />}

@@ -155,7 +155,12 @@
       "installation": "Installation",
       "checkHint": "Check Python, tools and managed files.",
       "healthy": "Installation healthy",
-      "repair": "Installation needs repair",
+      "problems_one": "{{count}} thing needs fixing",
+      "problems_other": "{{count}} things need fixing",
+      "fix_one": "Fix {{count}} problem",
+      "fix_other": "Fix {{count}} problems",
+      "fixing": "Fixing…",
+      "startFailed": "Couldn’t turn automatic start back on. On the PC, open the Start menu and choose “Fix {{brand}}”.",
       "checked": "Checked at {{time}}",
       "results": "View results",
       "review": "Review & repair"
@@ -290,6 +295,8 @@
       "checkPassed": "Passed",
       "checkProblem": "Needs repair",
       "checkSkipped": "Not checked",
+      "checkStart": "Automatic start",
+      "checkTurnedOff": "Turned off",
       "checkPython": "Python 3.12",
       "checkPackages": "Python packages",
       "checkTools": "Command-line tools",
@@ -350,6 +357,16 @@
       "submitting": "Reinstalling..."
     },
     "reconnect": {
+      "fix": {
+        "open": "Fix on this PC",
+        "useCommand": "Use a command",
+        "here": "If this is the PC, {{brand}} can check it and start it again. Your files stay in place.",
+        "elsewhere": "On your phone or another computer? On the PC, open the Start menu and choose “Fix {{brand}}”.",
+        "there": "On the PC, open the Start menu and choose “Fix {{brand}}”. It checks the connection and starts it again. Your files stay in place.",
+        "opened": "Waiting for the PC to connect. Your browser may ask before it opens the fix.",
+        "notOpened": "Nothing opened? Open the Start menu and choose “Fix {{brand}}”, or use a command.",
+        "connected": "{{name}} is connected again."
+      },
       "runThere": "Run this on that computer as {{username}}",
       "runOnPc": "Run this in PowerShell on that PC",
       "reinstalls": "It installs the helper again if that is broken or gone.",

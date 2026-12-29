@@ -6,6 +6,9 @@
  * The computer keeps its name, folder and workspaces; only how it is reached
  * changes, and it starts once the server accepts the new connection.
  *
+ * A Windows PC that went offline is offered the program its setup left there
+ * first, with the command one step away.
+ *
  * A Mac's helper can only be paired from the app on a Mac, so anywhere else
  * this says where to go instead. Opened over the Computers dialog, which owns
  * the request; mounted only while open.
@@ -24,11 +27,12 @@ import { StartFailureNote } from './computerParts';
 import { RemoteControlActionButton, RemoteControlSetup } from './remoteControlSetup';
 import { useRemoteControlSetup } from './remoteControlSetupState';
 import { SshSetup } from './sshSetup';
+import { WindowsFix } from './WindowsFix';
 import { useSshSetup } from './sshSetupState';
 import { THIS_MAC_OPTION } from './providerUi';
 import { isWindows } from './machineArt/machine';
 import { formatSshAddress, sshReconnectTarget } from './sshTarget';
-import { reconnectWay, restartRefusal, sameReconnectTarget, startFailureView } from './startFailure';
+import { fixableOnPc, reconnectWay, restartRefusal, sameReconnectTarget, startFailureView } from './startFailure';
 
 interface ReconnectDialogProps {
   computer: Computer;
@@ -45,9 +49,11 @@ interface ReconnectDialogProps {
    * dialog opens on, in place of moving this computer there.
    */
   onAddInstead?: (pick: string) => void;
+  /** Opens on the command, as for a PC whose own fix said it needs a new one. */
+  onCommand?: boolean;
 }
 
-function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, onAddInstead }: ReconnectDialogProps) {
+function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, onAddInstead, onCommand }: ReconnectDialogProps) {
   const { t } = useTranslation();
   const titleId = useId();
   const computerId = computer.computer_id;
@@ -64,6 +70,12 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   const backupOn = computer.files_backup !== false;
   // The take-back a refusal offered, sent with the target it was refused for.
   const [sent, setSent] = useState<ComputerReconnectTarget | null>(null);
+
+  // Kept once chosen: the computer connects while this is open.
+  const [byCommand, setByCommand] = useState(() => onCommand || !fixableOnPc(computer));
+  const fixLink = ssh.pairing.installer?.windows?.fixLink ?? null;
+  // The PC of a server that names no link has no such program.
+  const fixing = pairs && !byCommand && ssh.view === 'pairing' && (!!fixLink || !ssh.pairing.command);
 
   const ready = pairs ? ssh.ready : way === 'thisMac' ? mac.ready : null;
   const target = sshReconnectTarget(ready);
@@ -83,11 +95,11 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   // user has read that its files are not there.
   const moveTo = refusal?.moveTo && refusedHere && sent ? { ...sent, move: true } : null;
 
-  const usable = pairs || way === 'thisMac';
+  const usable = (pairs && !fixing) || way === 'thisMac';
   const footer = (
     <div className="flex items-center justify-end gap-2">
       <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-        {usable ? t('common.cancel') : t('common.close', 'Close')}
+        {usable || (fixing && computer.status !== 'running') ? t('common.cancel') : t('common.close', 'Close')}
       </Button>
       {way === 'thisMac' && mac.action ? (
         <RemoteControlActionButton state={mac} busy={busy} />
@@ -133,7 +145,8 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
     >
       <div className="flex flex-col gap-4">
         {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
-        {pairs && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} only={isWindows(computer.ssh) ? undefined : 'linux'} />}
+        {fixing && <WindowsFix computer={computer} link={fixLink} onUseCommand={() => setByCommand(true)} />}
+        {pairs && !fixing && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} only={isWindows(computer.ssh) ? undefined : 'linux'} />}
         {way === 'thisMac' && (
           <RemoteControlSetup
             state={mac}

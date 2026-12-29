@@ -597,8 +597,37 @@ describe('Reconnect of a Linux helper', () => {
     open();
     await user.click(within(await boxCard()).getByRole('button', { name: 'Reconnect…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    // A PC that is offline is offered its own fix first.
+    await user.click(await within(dialog).findByRole('button', { name: 'Use a command' }));
     expect(await within(dialog).findByText('Getting your command...')).toBeInTheDocument();
     expect(within(dialog).queryByTestId('reconnect-helper')).toBeNull();
+  });
+
+  it('offers the fix on a Windows PC, with the command one step away', async () => {
+    listWith(box({
+      start_failure: null,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux', distro: 'Windows (Ubuntu 24.04 LTS)' },
+    }));
+    mockMint.mockResolvedValue({
+      token: 'tok-re', script_url: 'https://api.example.com/s/script', command: 'curl one | sh',
+      linux_helper_command: 'curl helper | sh', cli_command: 'npx it', windows_command: 'on-windows', windows_fix_link: 'langalpha-tunnel-1:fix',
+      expires_at: '2026-10-25T17:00:00Z', local_only: false,
+    });
+    mockPairing.mockResolvedValue(WAITING);
+    const user = userEvent.setup();
+    const { unmount } = open();
+    await user.click(within(await boxCard()).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    expect(await within(dialog).findByTestId('windows-fix')).toBeInTheDocument();
+    expect(within(dialog).queryByText('on-windows')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Use a command' }));
+    expect(await within(dialog).findByText('on-windows')).toBeInTheDocument();
+    unmount();
+
+    // Sent here by that fix, which could not do without a new command.
+    open({ view: 'details', computerId: ID, reconnect: 'command' });
+    expect(await screen.findByText('on-windows')).toBeInTheDocument();
+    expect(screen.queryByTestId('windows-fix')).toBeNull();
   });
 
   it("shows the helper's own commands with the minted URL, where the server hosts no helper", async () => {

@@ -193,11 +193,23 @@ export async function getSystemDependencies(id: string) {
   return data;
 }
 
-type RuntimeHealth = Record<'python' | 'packages' | 'tools' | 'files' | 'browser', boolean>;
+export interface AutomaticStart {
+  /** Whether Windows keeps the PC's Linux environment running; null when it did not say, and on any other machine. */
+  automatic_start?: boolean | null;
+}
+
+export type RuntimeHealth = Record<'python' | 'packages' | 'tools' | 'files' | 'browser', boolean> & AutomaticStart;
 
 export async function checkComputerRuntime(computerId: string): Promise<RuntimeHealth> {
   const { data } = await api.post<RuntimeHealth>(
     `/api/v1/computers/${computerId}/ssh/runtime/check`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function turnOnAutomaticStart(computerId: string): Promise<AutomaticStart> {
+  const { data } = await api.post<AutomaticStart>(
+    `/api/v1/computers/${computerId}/ssh/automatic-start`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
   return data;
 }

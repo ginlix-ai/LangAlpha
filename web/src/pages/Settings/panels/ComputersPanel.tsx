@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
@@ -8,6 +8,8 @@ import { Loader } from '@/components/ui/loader';
 import type { Computer } from '@/types/api';
 import { computerIdentity, ComputerBadge } from '@/pages/ChatAgent/components/ComputerBadge';
 import { RolePills } from '@/pages/ChatAgent/components/computerParts';
+import { isWindows } from '@/pages/ChatAgent/components/machineArt/machine';
+import { startFailureView } from '@/pages/ChatAgent/components/startFailure';
 import { ComputerStatusIndicator } from '@/pages/ChatAgent/components/computerStatusUi';
 import { newComputerNote } from '@/pages/ChatAgent/components/providerUi';
 import { DiskPercent } from '@/pages/ChatAgent/components/workspaceGallery/DiskPercent';
@@ -38,6 +40,22 @@ export function ComputersPanel() {
     void prefetchComputerProviders(queryClient);
     void prefetchTierQuota(queryClient);
   };
+
+  // The fix on a Windows PC opens this when the PC needs a new command. It does
+  // not know which computer it is here: the one PC that is offline, else the
+  // only PC. With more to choose from, the list is where the person picks.
+  const [params, setParams] = useSearchParams();
+  const wantsCommand = params.get('reconnect') === 'windows' && !!data;
+  useEffect(() => {
+    if (!wantsCommand) return;
+    setParams({ tab: 'computers' }, { replace: true });
+    const pcs = computers.filter((computer) => isWindows(computer.ssh));
+    const away = pcs.filter((computer) => startFailureView(computer)?.remedy === 'reconnect');
+    const [pc, ...more] = away.length ? away : pcs;
+    if (pc && !more.length) {
+      openComputersPanel({ view: 'details', computerId: pc.computer_id, returnTo: 'settings', reconnect: 'command' });
+    }
+  }, [wantsCommand, computers, setParams]);
 
   return (
     // The anchor is the group, as the rows can be none at all: the search

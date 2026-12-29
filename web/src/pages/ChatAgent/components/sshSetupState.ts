@@ -44,7 +44,12 @@ export interface HelperInstaller {
   /** The same through the CLI on npm, where this server's is that one. */
   cliCommand: string | null;
   /** The one for PowerShell on a Windows PC, where this server can set one up. */
-  windows: { command: string; scriptUrl: string } | null;
+  windows: {
+    command: string;
+    scriptUrl: string;
+    /** Opens the program that command left on a PC, which puts its connection right. */
+    fixLink: string | null;
+  } | null;
 }
 
 /** A refusal as the server coded it, with what we know about where it happened. */
@@ -245,7 +250,11 @@ export function useSshSetup(
     scriptUrl: mint.data.script_url.replace(/\/script$/, '/linux-helper'),
     cliCommand: mint.data.cli_command ?? null,
     windows: mint.data.windows_command
-      ? { command: mint.data.windows_command, scriptUrl: mint.data.script_url.replace(/\/script$/, '/windows') }
+      ? {
+          command: mint.data.windows_command,
+          scriptUrl: mint.data.script_url.replace(/\/script$/, '/windows'),
+          fixLink: mint.data.windows_fix_link ?? null,
+        }
       : null,
   } : null;
   const reported = token ? status.data : undefined;

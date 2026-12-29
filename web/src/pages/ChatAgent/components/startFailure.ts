@@ -11,6 +11,7 @@ import { apiErrorDetailMessage, apiErrorObject, apiErrorReason, apiErrorStatus }
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { connectionExplains, ownConnection, ownMachineOffline, statusIsConnection } from '../utils/computerStatus';
 import { underRemoteControl } from '../utils/underRemoteControl';
+import { isWindows } from './machineArt/machine';
 import { activeSpecChange } from './specChangeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -90,6 +91,15 @@ function offlineReconnects(computer: Computer): boolean {
 /** Whether the machine paired again with another account, which only Reconnect undoes. */
 export function pairedElsewhere(computer: Computer): boolean {
   return ownConnection(computer)?.elsewhere ?? false;
+}
+
+/** Failures of the pairing itself, which only the command makes anew. */
+const NEEDS_COMMAND: ReadonlySet<string> = new Set(['auth_failed', 'host_key_mismatch']);
+
+/** Whether starting things again on the PC may bring the computer back, by the program its setup left there. */
+export function fixableOnPc(computer: Computer): boolean {
+  return isWindows(computer.ssh) && ownMachineOffline(computer) && !pairedElsewhere(computer)
+    && computer.ssh?.health?.reason !== 'removed' && !NEEDS_COMMAND.has(computer.start_failure?.code ?? '');
 }
 
 /**

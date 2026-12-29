@@ -2,13 +2,16 @@
 that the Linux helper runs in, and a Windows task that keeps it running.
 
 The machine is a Linux one to everything past this. What is Windows' own is
-in the two scripts: which environment, keeping it up, and taking it all away.
+in the scripts: ``windows.ps1`` sets it up, ``windows_fix.ps1``, kept on the PC,
+checks it and puts it right, ``windows_uninstall.ps1`` takes it all away, and
+``windows_common.ps1`` is what the three share.
 """
 
 from __future__ import annotations
 
 import re
 
+from src.config import env
 from src.config.product import get_product
 from src.config.ssh_release import Artifact, helper_release, windows_release
 from src.server.database.computer import get_computer
@@ -52,22 +55,39 @@ def environment_name(product: str) -> str:
     return re.sub(r"[^A-Za-z0-9._]+", "-", product).strip("-._") or "Agent"
 
 
+def _key(deployment: str) -> str:
+    """What this server's entries on a PC go by, the fix's link among them."""
+    return f"langalpha-{deployment}"
+
+
+async def fix_link() -> str:
+    """Opens the fix on a PC connected here. The PC reads nothing in it."""
+    return f"{_key(await deployment_tunnel_name())}:fix"
+
+
 async def render(pairing: state.PairingState) -> str:
     url = state.script_url(pairing.token, pairing.base).removesuffix("/script")
     product = get_product().name
+    deployment = await deployment_tunnel_name()
     computer = pairing.computer_id and await get_computer(pairing.computer_id)
     images = {arch: _image(arch) for arch in linux_helper.ARCHES}
     values = {
         "PRODUCT": product,
         "ENVIRONMENT": environment_name(product),
-        "DEPLOYMENT": await deployment_tunnel_name(),
+        "DEPLOYMENT": deployment,
+        "KEY": _key(deployment),
         "SERVER": pairing.base,
         "AMD_DIGEST": image.digest if (image := images["x86_64"]) else "",
         "ARM_DIGEST": image.digest if (image := images["aarch64"]) else "",
         "MIRROR": next(image.mirror for image in images.values() if image),
         "DOWNLOAD_CONFIG": state.curl_url_line(url + "/linux-helper/download"),
         "INSTALLER_CONFIG": state.curl_url_line(url + "/linux-helper"),
+        # Settings opens the Reconnect of the PC that is offline, on its command.
+        "RECONNECT_URL": f"{env.PUBLIC_APP_URL}/settings?tab=computers&reconnect=windows",
         "RECONNECTING": tunnel_of(computer) or "" if computer else "",
     }
-    values["UNINSTALLER"] = linux_helper.fill("windows_uninstall.ps1", values, quote)
+    values |= {
+        "UNINSTALLER": linux_helper.fill("windows_uninstall.ps1", values, quote),
+        "FIXER": linux_helper.fill("windows_fix.ps1", values, quote),
+    }
     return linux_helper.fill("windows.ps1", values, quote)

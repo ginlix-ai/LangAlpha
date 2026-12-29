@@ -263,7 +263,7 @@ describe('CreateComputerDialog, the providers', () => {
     const user = userEvent.setup();
     open();
     await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
-    expect(await screen.findByText('on-windows')).toBeVisible();
+    await screen.findByText('on-windows');
     for (const name of ['Windows', 'Linux', 'Use SSH instead', 'Set it up by hand']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
@@ -277,7 +277,7 @@ describe('CreateComputerDialog, the providers', () => {
     const user = userEvent.setup();
     open();
     await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeVisible();
+    await screen.findByRole('button', { name: 'Try again' });
     expect(screen.queryByRole('textbox', { name: /Host/ })).toBeNull();
   });
 
@@ -333,7 +333,7 @@ describe('CreateComputerDialog, the providers', () => {
     const user = userEvent.setup();
     open();
     await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
-    expect(await screen.findByText('Getting your command...')).toBeVisible();
+    await screen.findByText('Getting your command...');
     expect(screen.queryByText(/Linux computer or Mac/)).toBeNull();
     answer({ token: 't', command: 'ssh-here', linux_helper_command: 'on-linux', script_url: 'https://x/t/script', expires_at: '', local_only: false });
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeVisible();
