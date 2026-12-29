@@ -122,6 +122,22 @@ body {
   padding: 0;
 }
 
+/* ---------- What a modal changes on the body ----------
+   Every element inherits from the body, so a property a menu or dialog sets
+   there restyles the whole page, twice per open and close. */
+
+/* Out of view nothing can be pointed at, so Radix's `pointer-events: none`
+   stops here (lib/offscreen.ts). */
+[data-offscreen] {
+  pointer-events: auto;
+}
+
+/* react-remove-scroll's record of the scrollbar it hid. Nothing reads it. */
+@property --removed-body-scroll-bar-size {
+  syntax: '*';
+  inherits: false;
+}
+
 /* Tailwind's preflight carries `:-moz-focusring { outline: auto }` outside any
    layer, so in Firefox it would beat the whole focus layer in tokens.css: its
    own ring on a keyboard focus, and one on a clicked field the layer means to

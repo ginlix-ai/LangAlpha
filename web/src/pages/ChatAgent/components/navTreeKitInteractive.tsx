@@ -5,11 +5,12 @@
  * paint. Each piece draws what its static twin there draws, so the swap
  * changes behaviour and not pixels.
  */
-import type React from 'react';
+import * as React from 'react';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Disclosure, PresenceFold } from '@/components/ui/Disclosure';
 import { AnimatePresence, MotionConfig, motion, type Transition } from '@/lib/framer';
 import { SPRING_INDICATOR, TWEEN } from '@/lib/motion';
+import { trackOffscreen } from '@/lib/offscreen';
 import {
   DndContext,
   DragOverlay,
@@ -85,6 +86,14 @@ function Section({ wsId, disabled, children }: SectionProps) {
     id: wsId,
     disabled: typeof disabled === 'boolean' ? { draggable: disabled, droppable: disabled } : disabled,
   });
+  const sectionRef = React.useCallback((node: HTMLDivElement | null) => {
+    setNodeRef(node);
+    const untrack = trackOffscreen(node);
+    return () => {
+      setNodeRef(null);
+      untrack?.();
+    };
+  }, [setNodeRef]);
   const dragDisabled = typeof disabled === 'boolean' ? disabled : disabled.draggable;
   const style: React.CSSProperties = {
     ...SECTION_STYLE,
@@ -94,7 +103,7 @@ function Section({ wsId, disabled, children }: SectionProps) {
     zIndex: isDragging ? 5 : undefined,
   };
   return (
-    <div ref={setNodeRef} style={style} data-ws-id={wsId}>
+    <div ref={sectionRef} style={style} data-ws-id={wsId}>
       {children({
         dragHandleProps: dragDisabled ? {} : { ...attributes, ...listeners, [DRAG_HANDLE_ATTR]: '' },
         isDragging,

@@ -33,6 +33,7 @@ import {
 import { flushSync } from 'react-dom';
 import type { DragEndEvent, DragStartEvent, Modifier } from '@dnd-kit/core';
 import { importAgain } from '@/lib/importAgain';
+import { trackOffscreen } from '@/lib/offscreen';
 import { whenIdle } from '@/lib/whenIdle';
 import { LANDING_ATTR } from './loadMoreFocus';
 
@@ -100,7 +101,7 @@ function StaticSection({ wsId, disabled, children }: SectionProps) {
   const { onStaticPress } = useNavTree();
   const draggable = !(typeof disabled === 'boolean' ? disabled : disabled.draggable);
   return (
-    <div style={SECTION_STYLE} data-ws-id={wsId}>
+    <div ref={trackOffscreen} style={SECTION_STYLE} data-ws-id={wsId}>
       {children({
         dragHandleProps: draggable ? { ...STATIC_HANDLE_ATTRS, onPointerDown: onStaticPress } : {},
         isDragging: false,
