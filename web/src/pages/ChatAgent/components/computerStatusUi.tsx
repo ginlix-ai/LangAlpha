@@ -78,7 +78,8 @@ export function ComputerStatusIndicator({
   if (ui.shape === 'live') {
     glyph = <Loader size={glyphSize} style={{ color: ui.color }} />;
   } else if (ui.shape === 'icon' && Icon) {
-    glyph = <Icon style={{ width: glyphSize, height: glyphSize, color: ui.color }} />;
+    const size = Math.max(glyphSize, ui.iconMin ?? 0);
+    glyph = <Icon style={{ width: size, height: size, color: ui.color }} />;
   } else {
     glyph = (
       <span

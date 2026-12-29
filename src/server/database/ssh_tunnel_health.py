@@ -36,7 +36,9 @@ _LISTEN_KEEPALIVES = dict(
     keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=6
 )
 
-_HEALTH_COLUMNS = "health, health_detail, health_since, helper_version, helper_os, unclean_runs"
+_HEALTH_COLUMNS = (
+    "health, health_detail, health_since, helper_version, helper_os, unclean_runs, drops"
+)
 
 
 def kick_sql(send: str) -> str:
@@ -96,9 +98,14 @@ async def _rewrite_health(
             new = change(stored, row)
             if new is not None:
                 stamp = "reported_at = NOW(), " if reported else ""
-                # A crash moves no status: the helper is back within its
-                # grace, so the owner is told through take_untold_health.
-                if set(new.unclean) - set(stored.unclean):
+                # Neither a crash nor a drop moves a status: the helper is back
+                # within its grace, so the owner is told through
+                # take_untold_health. A drop is read only while the machine is
+                # connected, so it is its next hello that has something to tell.
+                back = new.health == tunnel_health.CONNECTED != stored.health
+                since = row["now"] - tunnel_health.DROPS_WINDOW
+                dropped = back and any(t > since for t in row["drops"] or ())
+                if set(new.unclean) - set(stored.unclean) or dropped:
                     stamp += "health_untold_at = NOW(), "
                 await cur.execute(
                     f"UPDATE ssh_tunnels SET {stamp}{_SET_HEALTH} "

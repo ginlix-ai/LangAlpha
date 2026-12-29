@@ -1,5 +1,10 @@
 {
   "computer": {
+    "health": {
+      "networkSlow": "它现在响应较慢，在它上面的操作可能需要更久。",
+      "networkDrops_other": "过去 24 小时内断线 {{count}} 次，可能与 VPN、代理或 Wi-Fi 信号弱有关。",
+      "networkDropsAtLeast": "过去 24 小时内断线至少 {{max}} 次，可能与 VPN、代理或 Wi-Fi 信号弱有关。"
+    },
     "dependencies": {
       "title": "系统依赖",
       "checking": "正在检查系统工具…",

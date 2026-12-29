@@ -439,6 +439,8 @@ def test_a_listing_says_why_the_machine_is_away_as_its_helper_said():
         "detail": {"cause": "system sleep"},
         "helper_version": "0.2.0",
         "crashes_24h": 0,
+        "drops_24h": 0,
+        "slow": False,
     }
     assert info.keep_awake is False
     # Unknown with no tunnel rows read, as whether it is up is.

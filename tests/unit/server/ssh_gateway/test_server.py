@@ -659,11 +659,14 @@ class TestDials:
             assert raised.value.reason == relay.GATEWAY_NO_ANSWER
             assert not conn.closed
             assert gateway._forwards[TUNNEL] == [fwd]
+            await _turns()
+            assert tunnels.slow == []  # it may be gone rather than slow
             assert gateway._abandoned.pending_for(conn)
 
             conn.answer.set()
             await _turns()
             assert [p.closed for p in conn.peers] == [True]
+            assert tunnels.slow == [TUNNEL]
             assert not gateway._abandoned.pending_for(conn)
             assert not conn.closed
             # And the next dial, answered in time, relays.
@@ -671,6 +674,27 @@ class TestDials:
             assert [p.closed for p in conn.peers] == [True, False]
         await _settled(gateway)
         assert _liveness(tunnels) == [("up", TUNNEL)]
+
+    @pytest.mark.asyncio
+    async def test_a_late_answer_on_a_replaced_connection_says_nothing_of_the_new_one(
+        self, tunnels, monkeypatch
+    ):
+        monkeypatch.setattr(relay, "GATEWAY_CHANNEL_OPEN_TIMEOUT_S", 0.01)
+        gateway = Gateway(object())  # type: ignore[arg-type]
+        conn = _LateConn()
+        async with _serving(gateway):
+            assert await gateway.add_forward(_forward(gateway, conn))
+            with pytest.raises(asyncssh.ChannelOpenError):
+                await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
+
+            # It answers while the machine's newer connection is being
+            # written, so the word of it waits for that.
+            newer = asyncio.ensure_future(gateway.add_forward(_forward(gateway)))
+            conn.answer.set()
+            assert await newer
+            await _turns()
+            assert [p.closed for p in conn.peers] == [True]
+            assert tunnels.slow == []
 
     @pytest.mark.asyncio
     async def test_a_dial_cancelled_while_waiting_is_closed_when_it_opens(
@@ -692,6 +716,7 @@ class TestDials:
             conn.answer.set()
             await _turns()
             assert [p.closed for p in conn.peers] == [True]
+            assert tunnels.slow == []  # in time, had the worker waited
             assert not conn.closed
 
     @pytest.mark.asyncio
@@ -1056,6 +1081,7 @@ class TestWhyALoginEnded:
                 "tunnel_id": TUNNEL,
                 "cause": Ending.MACHINE_CLOSED,
             }
+            assert tunnels.dropped == []
 
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
@@ -1069,6 +1095,7 @@ class TestWhyALoginEnded:
             ended = await self._until_disconnected(events)
             assert ended["cause"] == Ending.DROPPED
             assert ended["error"]
+            assert tunnels.dropped == [TUNNEL]
 
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
@@ -1082,6 +1109,7 @@ class TestWhyALoginEnded:
 
             ended = await self._until_disconnected(events)
             assert ended["cause"] == Ending.SILENCE
+            assert tunnels.dropped == [TUNNEL]
             conn._transport.resume_reading()
 
     @pytest.mark.enable_socket

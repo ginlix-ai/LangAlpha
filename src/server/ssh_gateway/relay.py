@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Protocol, cast
 
 import asyncssh
@@ -181,9 +182,12 @@ class _WorkerSide(asyncssh.SSHForwarder):
 
 class AbandonedOpens:
     """Per machine connection, the channel opens a worker gave up on that are
-    still unanswered."""
+    still unanswered. One answered too late for any worker is told to
+    ``late`` with the forward it was asked on: the machine is there, and
+    slow. One never answered says nothing of the kind."""
 
-    def __init__(self) -> None:
+    def __init__(self, late: Callable[[Forward], None]) -> None:
+        self._late = late
         self._pending: dict[asyncssh.SSHServerConnection, set[asyncio.Future]] = {}
 
     def pending_for(self, conn: asyncssh.SSHServerConnection) -> int:
@@ -207,6 +211,8 @@ class AbandonedOpens:
             if task.cancelled() or task.exception() is not None:
                 return  # refused, or let go with its connection
             _, peer = task.result()
+            if loop.time() - asked >= GATEWAY_CHANNEL_OPEN_TIMEOUT_S:
+                self._late(fwd)
             logger.info(
                 "Tunnel %s answered a channel open after %ds; closing the channel",
                 fwd.tunnel_id,

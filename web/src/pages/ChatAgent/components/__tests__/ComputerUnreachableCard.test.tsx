@@ -83,6 +83,14 @@ async function open({ latest = true, code = 'not_connected' } = {}) {
 
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 
+it('says a machine that is back keeps dropping, where the message just failed', async () => {
+  shell = status();
+  const health = { reason: 'connected', since: null, detail: {}, helper_version: '0.6.2', crashes_24h: 0, drops_24h: 29, reported_at: null };
+  (getComputers as Mock).mockResolvedValue({ computers: [mac({ status: 'running' }, { tunnel_connected: true, health })], total: 1 });
+  await open();
+  expect(screen.getByText(/lost its connection 29 times in the last day/)).toBeInTheDocument();
+});
+
 describe('on the Mac that did not answer', () => {
   it('restarts a stopped connection and sends once it connects, only once', async () => {
     await open();

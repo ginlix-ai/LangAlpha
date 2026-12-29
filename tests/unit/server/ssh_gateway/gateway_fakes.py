@@ -33,6 +33,8 @@ class _TunnelsDb:
         self.lock_session = "alive"
         self.tunnel_rows: dict[str, dict] = {}
         self.supersede_fails = False
+        self.dropped: list[str] = []
+        self.slow: list[str] = []
 
     async def try_gateway_lock(self, conn: object) -> bool:
         return not self.locked_elsewhere
@@ -57,10 +59,15 @@ class _TunnelsDb:
         self.writes.append(("up", tunnel_id))
         return True
 
-    async def mark_disconnected(self, tunnel_id: str) -> None:
+    async def mark_disconnected(self, tunnel_id: str, *, dropped: bool = False) -> None:
         if self.disconnect_gate is not None:
             await self.disconnect_gate.wait()
         self.writes.append(("down", tunnel_id))
+        if dropped:
+            self.dropped.append(tunnel_id)
+
+    async def mark_slow(self, tunnel_id: str) -> None:
+        self.slow.append(tunnel_id)
 
     async def gateway_beat(self, tunnel_ids) -> set[str]:
         return set(tunnel_ids)

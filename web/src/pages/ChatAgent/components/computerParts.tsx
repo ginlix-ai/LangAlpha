@@ -35,7 +35,7 @@ import { ArtFrame } from './machineArt/ArtFrame';
 import { MachineArt } from './machineArt/MachineArt';
 import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
-import { asTitle, ConnectionNotes, HelperCrashNote } from './connectionNote';
+import { asTitle, ConnectionNotes, HelperCrashNote, NetworkNote } from './connectionNote';
 import { MacTroubleLine, MacTroubleNotice } from './MacTroubleNotice';
 import { pairedElsewhere, startFailureView } from './startFailure';
 import type { SheetAction } from '@/components/modelAccess/tokenTarget';
@@ -257,8 +257,14 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
     // connection's notes it holds only a helper that keeps restarting, and
     // that only when nothing more pressing is said there. An outdated helper
     // waits for the details.
-    const crashes = ownConnection(computer)?.helper?.crashes;
-    return <>{notes[0] ?? (crashes && <HelperCrashNote crashes={crashes} className="computer-card-note" />)}</>;
+    const { network, crashes } = ownConnection(computer)?.helper ?? {};
+    return (
+      <>
+        {notes[0]
+          ?? (network && <NetworkNote trouble={network} className="computer-card-note" />)
+          ?? (crashes && <HelperCrashNote crashes={crashes} className="computer-card-note" />)}
+      </>
+    );
   }
   return (
     <>

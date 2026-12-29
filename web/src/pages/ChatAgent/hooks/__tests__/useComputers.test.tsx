@@ -27,7 +27,7 @@ vi.mock('../../utils/api', () => ({
 }));
 
 import { getComputers, streamComputerEvents, streamWorkspaceEvents } from '../../utils/api';
-import { removeComputerRow, useComputerStatusFanout } from '../useComputers';
+import { computersList, removeComputerRow, SLOW_POLL_MS, useComputerStatusFanout } from '../useComputers';
 import { usePrepareStage, useRuntimeProgress } from '../computerPreparation';
 
 const mockGetComputers = getComputers as Mock;
@@ -420,5 +420,19 @@ describe('removeComputerRow', () => {
     const before = queryClient.getQueryData(key);
     removeComputerRow(queryClient, 'second');
     expect(queryClient.getQueryData(key)).toBe(before);
+  });
+});
+
+describe('the list re-reads itself', () => {
+  function interval(health: object | null) {
+    const query = { state: { data: { computers: [{ kind: 'ssh', status: 'running', ssh: { health } }] } } };
+    const { refetchInterval } = computersList();
+    return typeof refetchInterval === 'function' ? refetchInterval(query as never) : refetchInterval;
+  }
+
+  it('while a machine reads as slow, since nothing else says when it no longer is', () => {
+    expect(interval({ slow: true })).toBe(SLOW_POLL_MS);
+    expect(interval({ slow: false })).toBe(false);
+    expect(interval(null)).toBe(false);
   });
 });
