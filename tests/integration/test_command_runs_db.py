@@ -80,7 +80,7 @@ async def _end(command_id: str, outcome: Outcome, **kw):
 QUIET = Outcome("stopped")
 
 
-async def _handoff(thread, command_id=None, *, description="Run 10-year backtest"):
+async def _handoff(thread, command_id=None, *, description="Run 10-year backtest", run_id=None):
     command_id = command_id or _cid()
     return await cr.record_handoff(
         command_id=command_id,
@@ -88,7 +88,7 @@ async def _handoff(thread, command_id=None, *, description="Run 10-year backtest
         user_id=thread.user_id,
         workspace_id=thread.workspace_id,
         computer_id=thread.computer_id,
-        run_id=str(uuid.uuid4()),
+        run_id=run_id or str(uuid.uuid4()),
         tool_call_id="toolu_1",
         tool="Bash",
         description=description,
@@ -100,6 +100,27 @@ async def _handoff(thread, command_id=None, *, description="Run 10-year backtest
         },
         started_at=datetime.now(timezone.utc) - timedelta(minutes=23),
     )
+
+
+async def test_a_command_keeps_whose_call_launched_it_past_an_edit_of_the_turn(thread, test_db_pool):
+    """Its report is a turn of its own, which must not come back as the
+    owner's because the owner edited the call away."""
+    from src.server.database.conversation.threads_write import truncate_thread_from_turn
+    from src.server.database.runs.teammate_runs import metadata_behind
+
+    run_id = str(uuid.uuid4())
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            """INSERT INTO conversation_responses
+                   (conversation_response_id, conversation_thread_id, turn_index, status, metadata, created_at)
+               VALUES (%s, %s, 0, 'in_progress', '{"teammate": "ben"}', NOW())""",
+            (run_id, thread.id),
+        )
+    theirs = await _handoff(thread, run_id=run_id)
+    await truncate_thread_from_turn(thread.id, 0)
+    assert await metadata_behind(thread.id, command_id=theirs["command_id"]) == [{"teammate": "ben"}]
+    own = await _handoff(thread)
+    assert await metadata_behind(thread.id, command_id=own["command_id"]) == [{"teammate": None}]
 
 
 async def _jobs(pool, thread_id):

@@ -31,7 +31,7 @@ function renderBar(starting: false | 'starting') {
 describe("a workspace bot's composer note", () => {
   it('says the private chat is the reader\'s alone and runs on their credits', () => {
     renderBar(false);
-    expect(screen.getByTestId('shared-bot-chat-note')).toHaveTextContent('Only you see this chat, and it runs on your credits. Files and memory it saves belong to Research.');
+    expect(screen.getByTestId('shared-bot-chat-note')).toHaveTextContent('Only you see this chat, and it runs on your credits. Files it saves belong to Research, and so does what it learns about the work there.');
   });
 
   it('gives way to the computer starting', () => {

@@ -43,6 +43,7 @@ def _resume():
     request.request_key = None
     request.artifact_comment_ids = None
     request.artifact_comments = None
+    request.about_tasks = None
     request.disable_subagents = False
     return request
 

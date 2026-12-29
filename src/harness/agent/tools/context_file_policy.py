@@ -5,7 +5,7 @@ what is past it, and the block is only rebuilt at compaction, far from the
 write that crossed the line. So the Write/Edit result says where the file
 stands the moment it is written, while the model still holds the file, and a
 write that would take the file well past its budget is refused outright: a
-warning alone let notebooks grow to the cap and stay there. The baseline cuts
+warning alone let files grow to the cap and stay there. The baseline cuts
 its copy at the same limit, here too, so what a write is let through is what
 the agent reads.
 """
@@ -15,10 +15,12 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
+from harness.agent.bot_memory import INDEX_KEY, OPEN_WORK_KEY
 from harness.agent.roles import AgentRole
 from harness.core.paths import (
     MEMORY_INDEX_FILENAME,
     MEMORY_USER_DIR,
+    SandboxLayout,
     WorkspaceLayout,
     workspace_relative_path,
 )
@@ -26,7 +28,7 @@ from harness.core.paths import (
 #: What a Chinese, Japanese or Korean character counts for. The files are
 #: injected into every call, so what matters is their token cost, and one of
 #: these characters costs about 2.5 (o200k) to 3.5 (cl100k) times what any
-#: other character does. Counted raw, a notebook in Chinese at the cap cost
+#: other character does. Counted raw, a file in Chinese at the cap cost
 #: three times the tokens of one in English.
 WIDE_CHAR_WEIGHT = 3
 
@@ -51,7 +53,7 @@ _WIDE = re.compile(
 def weighted_size(text: str) -> int:
     """The size every cap here is measured in (see ``WIDE_CHAR_WEIGHT``).
 
-    Counted with ``subn`` rather than ``findall``: a notebook written through
+    Counted with ``subn`` rather than ``findall``: a file written through
     Bash can be megabytes, and a list of one string per CJK character cost
     eight times the file's size before it could be cut.
     """
@@ -94,7 +96,7 @@ class CappedFile(NamedTuple):
         return int(self.budget * HARD_LIMIT_RATIO)
 
 
-# Budgets, in weighted characters. agent.md is a map, one line per entry, so
+# Budgets, in weighted characters. agent.md is one line per entry, so
 # 10k is about 60 lines (some 2.5k tokens); a memory index is 200 pointers of
 # about 120.
 AGENT_MD = CappedFile(
@@ -103,10 +105,21 @@ AGENT_MD = CappedFile(
     "keep each entry to one line, leave findings in the deliverables, and drop "
     "the oldest deliverable lines",
 )
-#: An analyst's agent.md, in the sections Workspace Notes gives, under these
+#: An analyst's agent.md, in the sections the prompt gives, under these
 #: English headings whatever language the entries are in. Home's is laid out
 #: by the Chief of Staff role instead.
-WORKSPACE_AGENT_MD = AGENT_MD._replace(sections=("Purpose", "Reusable", "Open", "Deliverables"))
+WORKSPACE_AGENT_MD = AGENT_MD._replace(
+    advice="keep each entry to one line, leave detail in the files it is in, "
+    "and drop the results least likely to matter again",
+    sections=("Goal", "Ground rules", "Need to know"),
+)
+#: A bot's open work, across its tasks: half the size of an agent.md.
+OPEN_WORK = CappedFile(
+    "open_work.md",
+    5_000,
+    "keep each entry to one line and delete what is done",
+    sections=("Working on", "Waiting on", "Watching"),
+)
 MEMORY_INDEX = CappedFile(
     "memory.md",
     24_000,
@@ -121,6 +134,7 @@ MAX_MEMORY_BLOCK_SIZE = MEMORY_INDEX.limit
 
 _WORKSPACE_MEMORY_INDEX = f"{WorkspaceLayout.MEMORY_DIR}/{MEMORY_INDEX_FILENAME}"
 _USER_MEMORY_INDEX = f"{MEMORY_USER_DIR}/{MEMORY_INDEX_FILENAME}"
+_BOTS = f"{SandboxLayout.BOTS_DIR}/"
 
 
 def agent_md_for(role: AgentRole) -> CappedFile:
@@ -144,8 +158,12 @@ def capped_file(
         return agent_md
     if workspace_key == _WORKSPACE_MEMORY_INDEX:
         return MEMORY_INDEX
-    if workspace_relative_path(path, computer_root) == _USER_MEMORY_INDEX:
+    computer_key = workspace_relative_path(path, computer_root)
+    if computer_key == _USER_MEMORY_INDEX:
         return MEMORY_INDEX
+    if computer_key.startswith(_BOTS):
+        own = computer_key.removeprefix(_BOTS).partition("/")[2]
+        return {INDEX_KEY: MEMORY_INDEX, OPEN_WORK_KEY: OPEN_WORK}.get(own)
     return None
 
 
@@ -259,10 +277,10 @@ _FENCE = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.MULTILINE | re.DOTALL)
 
 
 def _layout_note(capped: CappedFile, text: str) -> str | None:
-    """The ask to move a notebook kept in another layout into its sections.
+    """The ask to move a file kept in another layout into its sections.
 
     Said here rather than in the static prompt, where a sentence about
-    migrating would ride every turn long after the last notebook moved: the
+    migrating would ride every turn long after the last file moved: the
     write result asks while the agent holds the file, and stops once it is done.
     """
     if capped.sections is None:
@@ -271,7 +289,7 @@ def _layout_note(capped: CappedFile, text: str) -> str | None:
         return None
     headings = ", ".join(f"## {name}" for name in capped.sections)
     return (
-        f"Note: {capped.name} is not in the layout Workspace Notes gives. Rewrite it "
+        f"Note: {capped.name} is not in the layout your instructions give. Rewrite it "
         f"into {headings}, under those exact headings and no others, keeping only "
-        f"what still matters: one line per entry, findings left in the deliverables."
+        f"what still matters: one line per entry, detail left in the files it is in."
     )

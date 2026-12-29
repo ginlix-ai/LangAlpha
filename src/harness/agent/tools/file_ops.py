@@ -156,7 +156,7 @@ def create_filesystem_tools(
     ``CompositeFilesystemBackend`` that adds store-backed memory routing;
     the tools see a uniform interface either way. ``record_creators`` is for
     tools on the turn's own computer, whose workspace folder is the turn's.
-    ``agent_md`` is the notebook this agent keeps (``agent_md_for``).
+    ``agent_md`` is the one this agent keeps (``agent_md_for``).
     """
 
     async def _admit(

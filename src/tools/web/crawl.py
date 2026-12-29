@@ -116,7 +116,10 @@ def _cannot_write(backend: Any, path: str) -> bool:
     if backend.filesystem_config.enable_path_validation and not backend.validate_path(path):
         return True
     route_for = getattr(backend, "route_for", None)
+    write_refusal = getattr(backend, "write_refusal", None)
     try:
+        if write_refusal is not None and write_refusal(path):
+            return True
         route = route_for(path) if route_for else None
     except ValueError:  # a `..` across a mount, which every write refuses too
         return True

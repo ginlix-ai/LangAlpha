@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import functools
 import posixpath
-from typing import Any, Callable, Collection, Protocol, Sequence, TypeVar
+from typing import Any, Callable, Protocol, Sequence, TypeVar
 
 import structlog
 
 from harness.agent.backends.results import (
     EditTextResult,
     GrepAnswer,
+    RouteRefused,
     RouteUnavailable,
     WriteTextResult,
 )
@@ -197,8 +198,12 @@ class CompositeFilesystemBackend:
         *,
         sandbox: SandboxBackend,
         routes: Sequence[FilesystemRoute],
+        refuse: Callable[[str], str | None] | None = None,
     ) -> None:
+        """``refuse`` says why a normalized path may not be written, on a route
+        or the disk alike; None where it may."""
         self._sandbox = sandbox
+        self._refuse = refuse
         # Longest prefix wins.
         self._routes: list[FilesystemRoute] = sorted(
             routes, key=lambda b: len(b.root_prefix), reverse=True
@@ -250,6 +255,10 @@ class CompositeFilesystemBackend:
     def sandbox(self) -> SandboxBackend:
         return self._sandbox
 
+    @property
+    def routes(self) -> list[FilesystemRoute]:
+        return list(self._routes)
+
     def __getattr__(self, name: str) -> Any:
         # Only fires when normal attribute lookup fails, so never shadows
         # methods defined on the composite. Delegates non-filesystem ops
@@ -259,22 +268,22 @@ class CompositeFilesystemBackend:
             raise AttributeError(name)
         return getattr(sandbox, name)
 
-    def refusing_writes_under(
-        self, prefixes: Collection[str], error: str
-    ) -> CompositeFilesystemBackend:
-        """This backend with the store routes mounted at ``prefixes`` read-only,
-        refusing a write with ``error``; every other route is shared as is."""
-        return CompositeFilesystemBackend(
-            sandbox=self._sandbox,
-            routes=[
-                route.read_only_view(error) if route.root_prefix in prefixes else route
-                for route in self._routes
-            ],
-        )
-
     def with_routes(self, routes: Sequence[FilesystemRoute]) -> CompositeFilesystemBackend:
         """This backend with ``routes`` mounted beside its own."""
-        return CompositeFilesystemBackend(sandbox=self._sandbox, routes=[*self._routes, *routes])
+        return CompositeFilesystemBackend(
+            sandbox=self._sandbox, routes=[*self._routes, *routes], refuse=self._refuse
+        )
+
+    def refusing(self, refuse: Callable[[str], str | None]) -> CompositeFilesystemBackend:
+        """This backend held to ``refuse`` in place of its own rule. The routes
+        are shared, so what one view writes the other reads."""
+        return CompositeFilesystemBackend(
+            sandbox=self._sandbox, routes=self._routes, refuse=refuse
+        )
+
+    def write_refusal(self, path: str) -> str | None:
+        """Why ``path`` may not be written, None where it may."""
+        return self._refuse(self.normalize_path(path)) if self._refuse is not None else None
 
     def route_for(self, path: str) -> FilesystemRoute | None:
         """The mounted route that owns ``path``, or None where the sandbox does."""
@@ -529,6 +538,8 @@ class CompositeFilesystemBackend:
     async def awrite_text(
         self, file_path: str, content: str
     ) -> bool | WriteTextResult:
+        if refused := self.write_refusal(file_path):
+            raise RouteRefused(refused)
         normalized = self.normalize_path(file_path)
         route = self._route_for(normalized)
         if route is not None:
@@ -553,6 +564,8 @@ class CompositeFilesystemBackend:
         *,
         replace_all: bool = False,
     ) -> EditTextResult:
+        if refused := self.write_refusal(file_path):
+            return {"success": False, "error": refused}
         normalized = self.normalize_path(file_path)
         route = self._route_for(normalized)
         if route is not None:

@@ -317,6 +317,7 @@ export function useDeleteBot() {
         threads: data.threads.filter((t) => t.thread_id !== bot.thread_id),
       });
       queryClient.removeQueries({ queryKey: queryKeys.threads.byBot(bot.bot_id) });
+      queryClient.removeQueries({ queryKey: queryKeys.botMemory.one(bot.bot_id) });
       refreshBots(queryClient);
       if (bot.thread_id) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(bot.thread_id) });
     },

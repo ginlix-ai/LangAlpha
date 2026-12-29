@@ -36,6 +36,7 @@ TOOL_RESULTS = {
 }
 
 BUILD_TOOL_RESULTS = {
+    "teammate_call": "Not done: this turn comes from a teammate's call, and only the user may have you set or cancel a wakeup, which wakes you in their own conversation. Tell the teammate to ask them.",
     "top_header": "Not done:",
     "unknown_arg": "- {k}: not an argument; schedule_wakeup takes triggers, cancel and quiet.",
     "triggers_not_list": "- triggers: a list of trigger entries.",

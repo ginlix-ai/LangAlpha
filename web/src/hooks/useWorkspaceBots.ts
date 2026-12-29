@@ -195,6 +195,7 @@ export function useDeleteWorkspaceBot() {
       mapBots(queryClient, (list) => list.filter((b) => b.bot_id !== bot.bot_id));
       queryClient.removeQueries({ queryKey: queryKeys.workspaceBots.memory(bot.bot_id) });
       queryClient.removeQueries({ queryKey: queryKeys.workspaceBots.calls(bot.bot_id) });
+      queryClient.removeQueries({ queryKey: queryKeys.botMemory.one(bot.bot_id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBots.list() });
       refreshBots(queryClient);
       rereadSeats(queryClient, bot.workspace.workspace_id);

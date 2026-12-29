@@ -48,7 +48,7 @@ from harness.agent.middleware.provider_cache import (
     breakpoint_marker,
     tag_last_text_block,
 )
-from harness.agent.middleware.runtime_context.changes import SourceRead
+from harness.agent.middleware.runtime_context.changes import SourceRead, diff_shows_all
 from harness.agent.middleware.runtime_context.clock import calendar_default
 from harness.agent.middleware.runtime_context.durable import (
     build_update_message,
@@ -93,6 +93,7 @@ from harness.agent.middleware.runtime_context.state import (
     rebuilt_summary,
     state_get,
 )
+from harness.agent.bot_memory import OPEN_WORK_TIER
 from harness.agent.middleware.runtime_context.templates import render_template
 from harness.agent.middleware.runtime_context.turn import (
     NON_CHANGE_ROW_KINDS,
@@ -100,7 +101,7 @@ from harness.agent.middleware.runtime_context.turn import (
 )
 from harness.agent.prompts import release
 from harness.agent.roles import AgentRole
-from harness.agent.tools.context_file_policy import AGENT_MD, MEMORY_INDEX
+from harness.agent.tools.context_file_policy import AGENT_MD, MEMORY_INDEX, OPEN_WORK, visible
 from harness.core.paths import MEMORY_INDEX_FILENAME, lexical_path
 
 logger = logging.getLogger(__name__)
@@ -174,6 +175,10 @@ class MemoryTierSource:
 
     namespace_factory: NamespaceFactory
     display_path: str
+    #: The file read, when it is not the sources' ``index_key``.
+    key: str | None = None
+    #: Told the file's text when the turn's own context shows all of it.
+    shown: Callable[[str], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +194,9 @@ class BaselineSources:
     store_cache: Any | None = None
     memory: dict[str, MemoryTierSource] = field(default_factory=dict)
     index_key: str = MEMORY_INDEX_FILENAME
+    #: Whether the block shows the workspace folder's agent.md. A bot that
+    #: works in Home is not shown the Chief of Staff's.
+    agent_md: bool = True
 
 
 class BaselineContextMiddleware(AgentMiddleware):
@@ -281,6 +289,7 @@ class BaselineContextMiddleware(AgentMiddleware):
         self._store = resolved.store
         self._store_cache = resolved.store_cache
         self._index_key = resolved.index_key
+        self._shows_agent_md = resolved.agent_md
         # A tier without a store can only ever read as "unavailable", which
         # would mark every epoch incomplete and rebuild the block on every
         # turn. A factory with no store is a wiring bug; drop the tier instead.
@@ -372,9 +381,9 @@ class BaselineContextMiddleware(AgentMiddleware):
         self._opened = True
         try:
             epoch = BaselineEpoch.from_state(state_get(state, STATE_BASELINE))
-            advanced, rows = advance_epoch(
-                epoch, await self.read_observations(state), self._render_sections
-            )
+            obs = await self.read_observations(state)
+            advanced, rows = advance_epoch(epoch, obs, self._render_sections)
+            self._say_what_was_shown(advanced or epoch, obs)
             if advanced is None:
                 return None
             if advanced.epoch != epoch.epoch:
@@ -390,6 +399,20 @@ class BaselineContextMiddleware(AgentMiddleware):
         except Exception:  # noqa: BLE001 - context is never worth failing a turn for
             logger.warning("[Baseline] turn-boundary read failed", exc_info=True)
             return None
+
+    def _say_what_was_shown(self, epoch: BaselineEpoch, obs: Observations) -> None:
+        """Tell each tier that asks (``MemoryTierSource.shown``) of a file the
+        block and its row show whole. A subagent's context is not the turn's."""
+        if self._subagent:
+            return
+        reads = {read.kind: read for read in obs.reads if read.available}
+        for tier, source in self._memory.items():
+            read, entry = reads.get(f"memory:{tier}"), epoch.source_entry(f"memory:{tier}")
+            if source.shown is None or read is None or entry is None:
+                continue
+            whole = read.cap is None or visible(read.cap, read.content) == read.content
+            if whole and diff_shows_all(entry.text, read.content, read.path):
+                source.shown(read.content)
 
     def before_agent(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
         # Sync fallback: the async agent won't call this but the protocol requires it.
@@ -460,7 +483,7 @@ class BaselineContextMiddleware(AgentMiddleware):
         rather than given a task each.
         """
         jobs: list[Awaitable[SourceRead]] = []
-        if self._session is not None:
+        if self._session is not None and self._shows_agent_md:
             jobs.append(self._read_agent_md())
         for tier in MEMORY_TIERS:
             if tier in self._memory:
@@ -539,28 +562,35 @@ class BaselineContextMiddleware(AgentMiddleware):
 
     async def _read_memory(self, tier: str) -> SourceRead:
         source = self._memory[tier]
-        read = SourceRead(
-            kind=f"memory:{tier}",
-            update_kind=f"memory_changed:{tier}",
-            path=source.display_path,
-            available=False,
-            provenance={"source": "store", "tier": tier},
-            cap=MEMORY_INDEX,
+        return await self._read_stored(
+            source,
+            SourceRead(
+                kind=f"memory:{tier}",
+                update_kind=f"memory_changed:{tier}",
+                path=source.display_path,
+                available=False,
+                provenance={"source": "store", "tier": tier},
+                cap=OPEN_WORK if tier == OPEN_WORK_TIER else MEMORY_INDEX,
+            ),
         )
+
+    async def _read_stored(self, source: MemoryTierSource, read: SourceRead) -> SourceRead:
+        """``read`` answered from the store file ``source`` names."""
+        key = source.key or self._index_key
         try:
             namespace = source.namespace_factory()
         except Exception:  # noqa: BLE001
             logger.warning("[Baseline] memory namespace resolution failed", exc_info=True)
             return read
         getter = (
-            (lambda: self._store_cache.aget(self._store, namespace, self._index_key))
+            (lambda: self._store_cache.aget(self._store, namespace, key))
             if self._store_cache is not None
-            else (lambda: self._store.aget(namespace, self._index_key))
+            else (lambda: self._store.aget(namespace, key))
         )
         try:
             item = await asyncio.wait_for(getter(), timeout=self._read_timeout_s)
         except Exception:  # noqa: BLE001 - a failed read is not an empty tier
-            logger.warning("[Baseline] memory.md read failed", exc_info=True)
+            logger.warning("[Baseline] %s read failed", key, exc_info=True)
             return read
         read.available = True
         if item is None:
@@ -623,7 +653,9 @@ class BaselineContextMiddleware(AgentMiddleware):
 
         if epoch.has_files:
             parts[SECTION_FILES] = render_template(
-                "envelope/baseline_files.md.j2", guidance=guidance
+                "envelope/baseline_files.md.j2",
+                guidance=guidance,
+                open_work=OPEN_WORK_TIER in epoch.memory,
             )
 
         if epoch.agent_md is not None:
@@ -640,7 +672,9 @@ class BaselineContextMiddleware(AgentMiddleware):
             if entry is None:
                 continue
             parts[f"{SECTION_MEMORY_PREFIX}{tier}"] = render_template(
-                "envelope/baseline_memory.md.j2",
+                "envelope/baseline_open_work.md.j2"
+                if tier == OPEN_WORK_TIER
+                else "envelope/baseline_memory.md.j2",
                 path=entry.path or tier,
                 content=entry.text,
                 readonly=not self._sandbox_enabled,

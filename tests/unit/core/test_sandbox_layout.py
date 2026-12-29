@@ -114,6 +114,7 @@ EXPECTED_RELATIVE = {
     "USER_AGENTS_DIR": ".agents/user/agents",
     "CHANNELS_DIR": ".agents/user/channels",
     "WORKFLOWS_DIR": ".agents/workflows",
+    "BOTS_DIR": ".agents/bots",
     "DRIVE_DIR": ".agents/drive",
     "TMP_DIR": ".agents/tmp",
     "SYSTEM_DIR": ".system",

@@ -31,7 +31,7 @@ read only that last message, so it has to stand on its own.
 - Send it after your last tool call.
 {% else %}
 - Send it after your last tool call. Finish any bookkeeping, such as
-  updating `agent.md`, before you write it.
+  updating {{ "`open_work.md`" if bot_in_home | default(false) else "`agent.md`" }}, before you write it.
 {% endif %}
 {% if guidance | default("detailed") == "detailed" %}
 - Restate the key figures, conclusions and file links even if an update

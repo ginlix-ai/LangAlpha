@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from harness.agent.bot_memory import BotMemory
     from harness.agent.parts import AgentPart
     from harness.agent.subagents.ceiling import ToolCeiling
     from src.server.contracts.group_chat import ChatFor
@@ -176,11 +177,13 @@ class TurnScope:
 
     parts: tuple[AgentPart, ...] | None = None
     ceiling: ToolCeiling | None = None
+    #: What the bot keeps for itself, which its prompt describes.
+    bot_memory: BotMemory | None = None
 
     @classmethod
     def of(cls, bot: BotTurn | None, *, saves_nothing: bool = False) -> TurnScope:
         scope = EVERY_PART if bot is None else cls(
-            scope_parts(bot.profile_name), tool_ceiling(bot.tools)
+            scope_parts(bot.profile_name), tool_ceiling(bot.tools), bot.memory
         )
         if not saves_nothing:
             return scope
@@ -196,7 +199,7 @@ class TurnScope:
     def bound(self) -> Iterator[None]:
         from harness.agent import parts
 
-        with parts.scope(self.parts, ceiling=self.ceiling):
+        with parts.scope(self.parts, ceiling=self.ceiling, bot_memory=self.bot_memory):
             yield
 
 

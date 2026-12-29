@@ -14,7 +14,6 @@ from langgraph.store.memory import InMemoryStore
 
 from harness.agent.backends.langgraph_store import (
     MAX_CONTENT_BYTES,
-    DroppedLinesError,
     InvalidStoreKeyError,
     StoreContentInvalidError,
     StoreContentTooLargeError,
@@ -22,6 +21,7 @@ from harness.agent.backends.langgraph_store import (
     user_memory_namespace,
     workspace_memory_namespace,
 )
+from harness.agent.backends.rewrite_guards import DroppedLinesError, IndexGuard
 from harness.agent.backends.store_cache import RequestScopedStoreCache
 from harness.agent.backends.workflows import workflow_namespace
 from harness.agent.wire import store_label
@@ -636,7 +636,7 @@ class TestIndexKeepsWhatOthersAdded:
         return StoreBackend(
             store=store, namespace_factory=lambda: ("user_abc", "memory"),
             root_prefix=USER_PREFIX, sandbox_backend=sandbox_backend,
-            index_key="memory.md", save_note="say it",
+            guards={"memory.md": IndexGuard()}, save_note="say it",
         )
 
     @pytest.mark.asyncio

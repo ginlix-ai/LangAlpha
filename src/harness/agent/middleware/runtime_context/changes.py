@@ -74,6 +74,29 @@ class SourceRead:
         return self.text or ""
 
 
+def _diff_lines(baseline_text: str, current_text: str, path: str) -> list[str]:
+    return list(
+        difflib.unified_diff(
+            baseline_text.splitlines(),
+            current_text.splitlines(),
+            fromfile=f"{path} (frozen copy)",
+            tofile=f"{path} (this row)",
+            lineterm="",
+            n=_DIFF_CONTEXT_LINES,
+        )
+    )
+
+
+def _fits(diff: list[str]) -> bool:
+    return len(diff) <= DIFF_MAX_LINES and len("\n".join(diff)) <= DIFF_MAX_CHARS
+
+
+def diff_shows_all(baseline_text: str, current_text: str, path: str) -> bool:
+    """Whether a model shown ``baseline_text`` and ``render_diff``'s row knows
+    the whole of ``current_text``."""
+    return _fits(_diff_lines(baseline_text, current_text, path))
+
+
 def render_diff(
     baseline_text: str, current_text: str, path: str, *, readable: bool = True
 ) -> str:
@@ -91,21 +114,10 @@ def render_diff(
     """
     if baseline_text == current_text:
         return f"{path} matches its frozen copy again."
-    lines = list(
-        difflib.unified_diff(
-            baseline_text.splitlines(),
-            current_text.splitlines(),
-            fromfile=f"{path} (frozen copy)",
-            tofile=f"{path} (this row)",
-            lineterm="",
-            n=_DIFF_CONTEXT_LINES,
-        )
-    )
+    lines = _diff_lines(baseline_text, current_text, path)
     if not lines:
         return f"{path} matches its frozen copy again."
-    if not readable and (
-        len(lines) > DIFF_MAX_LINES or len("\n".join(lines)) > DIFF_MAX_CHARS
-    ):
+    if not readable and not _fits(lines):
         if not current_text.strip():
             return f"{path} is empty as of this row."
         return (

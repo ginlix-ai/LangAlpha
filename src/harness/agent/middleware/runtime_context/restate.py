@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from harness.agent.bot_memory import OPEN_WORK_TIER
 from harness.agent.middleware.runtime_context.changes import (
     UPDATE_SCHEMA_VERSION,
     sha256_text,
@@ -62,8 +63,10 @@ _ROW_BLOCKS: dict[str, str] = {
 
 
 def row_block(kind: str) -> str:
-    # The two memory tiers are two blocks with one tag, and a rebuild can fold
+    # The memory tiers are blocks with one tag, and a rebuild can fold
     # one while the other read fails, so the exception has to name the tier.
+    if kind == f"memory_changed:{OPEN_WORK_TIER}":
+        return "<open_work>"
     if kind.startswith("memory_changed:"):
         return f"<memory> for the {kind.split(':', 1)[1]} tier"
     harness = harness_block_for(kind)

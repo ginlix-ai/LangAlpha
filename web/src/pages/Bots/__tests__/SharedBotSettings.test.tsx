@@ -23,6 +23,9 @@ vi.mock('@/api/workspaceBots', () => ({
   resetWorkspaceBot: vi.fn(), getWorkspaceBotMemory: vi.fn(), putWorkspaceBotMemory: vi.fn(), moveWorkspaceBot: vi.fn(),
   openWorkspaceBotChat: vi.fn(), createWorkspaceBot: vi.fn(),
 }));
+vi.mock('@/api/botMemory', () => ({
+  getBotMemory: vi.fn(), putBotMemoryFile: vi.fn(), deleteBotMemoryFile: vi.fn(), clearBotMemory: vi.fn(),
+}));
 vi.mock('@/hooks/useAccount', () => ({
   useAccount: () => ({
     organization: { id: 'org-1', name: 'Acme' }, suspended: false, organizationName: 'Acme', organizationLabel: 'Acme',
@@ -42,6 +45,7 @@ vi.mock('@/pages/ChatAgent/components/bots/BotPickers', () => ({
     </>
   ),
 }));
+import { getBotMemory } from '@/api/botMemory';
 import {
   deleteWorkspaceBot, getWorkspaceBotMemory, listWorkspaceBots, moveWorkspaceBot, putWorkspaceBotMemory,
   resetWorkspaceBot, updateWorkspaceBot,
@@ -106,6 +110,7 @@ const memoryField = () => screen.findByTestId('shared-bot-memory') as Promise<HT
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getBotMemory).mockResolvedValue({ files: [], truncated: false });
   vi.mocked(getWorkspaceBotMemory).mockResolvedValue({ workspace_id: 'w1', content: '# Desk\n- Ana likes short notes.', modified_at: null });
   vi.mocked(updateWorkspaceBot).mockImplementation(async (_id, patch) => ({ ...shared(), ...patch } as WorkspaceBot));
 });
@@ -136,6 +141,20 @@ describe('SharedBotSettings', () => {
     expect(screen.queryByText('Reach')).toBeNull();
     expect(screen.getByText(/The workspace memory of Desk/)).toBeInTheDocument();
     expect(await memoryField()).toBeInTheDocument();
+  });
+
+  it("keeps the bot's own memory apart from the workspace's", async () => {
+    vi.mocked(getBotMemory).mockResolvedValue({
+      files: [{ key: 'memory/feedback_brief_timing.md', content: 'Send the brief at 7.', modified_at: 't1' }], truncated: false,
+    });
+    renderPage();
+    const own = screen.getByRole('region', { name: 'Memory' });
+    expect(own).toHaveTextContent('Only people who can change it can teach it');
+    expect(await within(own).findByRole('button', { name: /Brief timing/ })).toBeInTheDocument();
+    expect(getBotMemory).toHaveBeenCalledWith({ botId: 'sb-1', shared: true }, expect.anything());
+    const workspace = screen.getByRole('region', { name: 'Workspace memory' });
+    expect(workspace).toHaveTextContent('It stays there if the bot moves.');
+    expect(within(workspace).getByTestId('shared-bot-memory')).toBeInTheDocument();
   });
 
   it('saves a row, and its model, through the workspace route', async () => {
@@ -192,7 +211,7 @@ describe('SharedBotSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The memory changed while you were editing.');
     // The bot's new line in, the one it dropped out, and the editor's own kept.
-    const merged = '# Desk\n- Ana likes bullet points.\n- Friday is out for launches.\n';
+    const merged = '# Desk\n- Ana likes bullet points.\n- Friday is out for launches.';
     expect(field.value).toBe(merged);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(putWorkspaceBotMemory).toHaveBeenLastCalledWith('sb-1', merged, 'w1', 't1'));
@@ -215,6 +234,28 @@ describe('SharedBotSettings', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(putWorkspaceBotMemory).toHaveBeenLastCalledWith('sb-1', 'one\ntwo', 'w1', 't1'));
+  });
+
+  it('leaves a draft opened while an earlier save was on its way at the text it began from', async () => {
+    // Else its save would pass for one made over the earlier save, and undo it.
+    let land!: (memory: { workspace_id: string; content: string; modified_at: string }) => void;
+    vi.mocked(putWorkspaceBotMemory)
+      .mockImplementationOnce(() => new Promise((resolve) => { land = resolve; }))
+      .mockImplementationOnce(async (_id, content, workspace_id) => ({ workspace_id, content, modified_at: 't2' }));
+    renderPage();
+    const field = await memoryField();
+    await waitFor(() => expect(field.value).not.toBe(''));
+    const begun = field.value;
+    fireEvent.change(field, { target: { value: `${begun}\none` } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(putWorkspaceBotMemory).toHaveBeenCalledTimes(1));
+    const read = vi.mocked(putWorkspaceBotMemory).mock.calls[0][3];
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.change(field, { target: { value: `${begun}\ntwo` } });
+    land({ workspace_id: 'w1', content: `${begun}\none`, modified_at: 't1' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(putWorkspaceBotMemory).toHaveBeenLastCalledWith('sb-1', `${begun}\ntwo`, 'w1', read));
   });
 
   it("says the memory's size limit, before sending and when the server refuses it", async () => {
@@ -242,7 +283,7 @@ describe('SharedBotSettings', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent("The workspace's memory and everyone's own chats with it are kept.");
+    expect(dialog).toHaveTextContent("Its own memory, the workspace's memory and everyone's own chats with it are kept.");
     expect(resetWorkspaceBot).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start over' }));
     await waitFor(() => expect(resetWorkspaceBot).toHaveBeenCalledWith('sb-1'));
@@ -267,7 +308,7 @@ describe('SharedBotSettings', () => {
     it('offers only the other workspaces they may make bots in, and says what stays', async () => {
       renderPage();
       const dialog = await openMove();
-      expect(dialog).toHaveTextContent('Its conversations and memory stay in Desk, except');
+      expect(dialog).toHaveTextContent('Its own memory goes with it. Its conversations stay in Desk, except');
       const select = within(dialog).getByTestId('move-bot-target') as HTMLSelectElement;
       const names = Array.from(select.options).map((o) => o.textContent);
       // Not Desk (where it is), not Quiet (they may not make bots there).
@@ -322,6 +363,7 @@ describe('SharedBotSettings', () => {
       await waitFor(() => expect(memory.value).toBe('# Desk\n- Ana likes short notes.'));
       expect(memory).toHaveAttribute('readonly');
       expect(getWorkspaceBotMemory).toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Clear memory' })).toBeNull();
 
       const open = screen.getByTestId('shared-bot-open-calls');
       expect(open).toBeEnabled();

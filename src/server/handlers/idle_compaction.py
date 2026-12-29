@@ -331,6 +331,7 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
         project=None,
         parts_scope=scope.parts,
         ceiling=scope.ceiling,
+        bot_memory=scope.bot_memory,
         claude_code=True,
         recorded_as=identity.recorded_as,
         writes_as=BETWEEN_TURNS_NODE,

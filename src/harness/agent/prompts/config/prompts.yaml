@@ -49,6 +49,14 @@ defaults:
   # a shared workspace even without connected files.
   drive_knowledge: false
 
+  # A bot's own conversation, which has a memory tier and an open_work.md of the
+  # bot's own (harness/agent/bot_memory.py). bot_in_home: a bot that works in
+  # no one workspace, so it runs in Home, whose memory and agent.md are the
+  # Chief of Staff's and not its.
+  bot_memory: false
+  bot_in_home: false
+  bot_shared: false
+
   # Gates the main agent's own steering in the shared user_profile component:
   # the profile files, the HTML-deliverable format, and the automations and
   # subagents folders. The baseline renders it true for the main agent and
@@ -226,6 +234,13 @@ envelope:
       cannot open or write the files it points to; subagent reads memory and
       never writes it.
     kwargs: [path, content, readonly, subagent]
+
+  baseline_open_work:
+    template: envelope/baseline_open_work.md.j2
+    description: >-
+      A bot's open work, wrapped in <open_work path=...>.
+      Byte-deterministic.
+    kwargs: [path, content]
 
   baseline_identity:
     template: envelope/baseline_identity.md.j2

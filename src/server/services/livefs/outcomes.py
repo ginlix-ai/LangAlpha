@@ -157,6 +157,8 @@ async def call_context(computer_id: str, call_id: str | None) -> CallContext | N
         run_id=filed.get("run_id"),
         agent=filed.get("agent"),
         platform=filed.get("platform"),
+        bot_id=filed.get("bot_id"),
+        memory_refusals=filed.get("memory_refusals"),
     )
 
 

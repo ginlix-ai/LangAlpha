@@ -96,8 +96,9 @@ from harness.agent.roles import AgentRole
 from harness.agent.filesystem_routes import (
     DriveView,
     build_filesystem_backend,
+    for_subagent,
+    refusing,
     resolve_identity_gates,
-    subagent_backend,
 )
 from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     get_prebuilt_workflows,
@@ -176,6 +177,8 @@ from harness.agent.parts import (
     merge_by_part,
     web_tools,
 )
+from harness.agent import parts as agent_parts
+from harness.agent.bot_memory import BotMemory, refusals_in
 from harness.agent.parts import installed as installed_parts
 from harness.agent.subagents.ceiling import (
     CeilingPlan,
@@ -293,6 +296,7 @@ class AgentBuilder:
         part_build: PromptBuild | None = None,
         ask_user_enabled: bool = True,
         saves_nothing: bool = False,
+        bot: BotMemory | None = None,
     ) -> str:
         """Build the static system prompt (excludes time/profile for cacheability).
 
@@ -320,6 +324,9 @@ class AgentBuilder:
         ``drive`` is what of the Drive the section names: the team and
         organization spaces only a user in an organization has, and the
         knowledge bases.
+        ``bot`` is the bot whose own conversation the prompt is for, which
+        has a memory of its own; the prompt says what it is for and leaves its
+        path, which differs by bot, to the baseline, so bots share a prefix.
         ``part_build`` is what the installed parts read to set their
         variables (``part_prompt_vars``), passed beside the agent's own; None
         renders none of theirs.
@@ -340,6 +347,8 @@ class AgentBuilder:
             user_memory_enabled=user_memory_enabled,
             user_data_enabled=user_data_enabled,
             **(drive or DriveView()).prompt_vars(),
+            bot_memory=bot is not None,
+            **(bot.prompt_vars() if bot is not None else {}),
             plan_enabled=plan_enabled,
             web_enabled=web_enabled,
             bash_enabled=bash_enabled,
@@ -411,6 +420,7 @@ class AgentBuilder:
         member_context: MemberContext | None = None,
         tool_ceiling: ToolCeiling | None = None,
         attended: bool = True,
+        memory_refusals: Mapping[str, str] | None = None,
     ) -> Any:
         """Create a deepagent with PTC pattern capabilities.
 
@@ -423,6 +433,12 @@ class AgentBuilder:
                 command still running at its wait is stopped): a
                 conversation many people call in turn, where the one whose
                 call a turn answers is gone once it ends.
+            memory_refusals: The memory tiers (``user``, ``workspace``,
+                ``bot``, ``open_work``) and the ``agent_md`` this turn may read
+                and not save to, through the file
+                tools or the file mount, each with what a save is told. The
+                turn's bot, whose own tier the build mounts, comes from its
+                scope (``parts.bot_memory``).
             tool_ceiling: The most this turn's main agent and every subagent
                 it starts may use (``ToolCeiling``); None is no limit. The
                 servers it and the turn's parts scope leave the turn
@@ -599,6 +615,10 @@ class AgentBuilder:
         # turn's ceiling taking Bash off, no agent of the turn binds it, the
         # main agent included (``CeilingPlan.cap``).
         bash_off = "bash" in sets_off(tool_ceiling)
+        bot = agent_parts.bot_memory() if gates.memory else None
+        if bot is not None:
+            memory_refusals = bot.refusals(memory_refusals)
+        agent_md = agent_md_for(role)
         call_context = CallContext(
             workspace_id=workspace_id_for_memory,
             thread_id=thread_id,
@@ -611,6 +631,8 @@ class AgentBuilder:
                     if bash_off or "bash" not in defn.tools
                 ),
             ),
+            bot_id=bot.bot_id if bot is not None else None,
+            memory_refusals=dict(memory_refusals) if memory_refusals else None,
         )
         # Past threads the file tools read in process, on a machine no file
         # mount ever serves; where one may, its links show them instead.
@@ -627,7 +649,9 @@ class AgentBuilder:
             layout=workspace_layout,
             call=call_context,
             history_routes=history_routes,
+            bot=bot,
         )
+        filesystem_backend = refusing(filesystem_backend, memory_refusals)
 
         # No member's memory is on a shared workspace's computer: its folder
         # is closed to every agent of the turn, so nothing left on the disk
@@ -655,7 +679,7 @@ class AgentBuilder:
                 sandbox=backend,
                 layout=workspace_layout,
                 operation_callback=operation_callback,
-                agent_md=agent_md_for(role),
+                agent_md=agent_md,
             )
             if member_context is not None and store is not None
             else None
@@ -889,7 +913,6 @@ class AgentBuilder:
         # `filesystem_backend` is the composite when a store is wired; otherwise
         # it's the plain sandbox backend. Tools see a uniform rich-method
         # surface either way.
-        agent_md = agent_md_for(role)
         read_file, write_file, edit_file = create_filesystem_tools(
             filesystem_backend,
             operation_callback=operation_callback,
@@ -907,22 +930,17 @@ class AgentBuilder:
             *search_tools,
         ]
         shared_tools.extend(filesystem_tools)
-        # A subagent's own Read, Write and Edit, over a view whose memory
-        # refuses writes. Glob and Grep never write, so they are shared.
-        subagent_files = subagent_backend(filesystem_backend, workspace_layout)
-        subagent_filesystem_tools = (
-            filesystem_tools
-            if subagent_files is filesystem_backend
-            else [
-                *create_filesystem_tools(
-                    subagent_files,
-                    operation_callback=operation_callback,
-                    record_creators=True,
-                    agent_md=agent_md,
-                ),
-                *search_tools,
-            ]
-        )
+        # A subagent's own Read, Write and Edit, which save no memory. Glob
+        # and Grep never write, so they are shared.
+        subagent_filesystem_tools = [
+            *create_filesystem_tools(
+                for_subagent(filesystem_backend, memory_refusals),
+                operation_callback=operation_callback,
+                record_creators=True,
+                agent_md=agent_md,
+            ),
+            *search_tools,
+        ]
 
         # WebSearch and WebFetch, from the installed part that gives them;
         # with none the build binds no web tool and ``web`` binds nothing.
@@ -1164,7 +1182,7 @@ class AgentBuilder:
                 skill_registry=subagent_skill_registry,
                 scratchpad=scratchpad.folder if scratchpad is not None else None,
                 model=turn.role_label,
-                prompt_vars=gates.prompt_vars(),
+                prompt_vars={**gates.prompt_vars(), "bot_in_home": bot is not None and bot.in_home},
                 shared=not own_data,
                 drive=drive_view,
                 ceiling=ceiling,
@@ -1240,9 +1258,14 @@ class AgentBuilder:
             is still this thread's, so it hands off to it, where the computer
             lets one move to the background; the mount serves it the
             computer's root, which is no workspace's folder."""
+            # None of its workspaces is the turn's own.
+            elsewhere = refusals_in(memory_refusals, here=False)
             there = SandboxBackend(target.sandbox, operation_callback=operation_callback)
             there_call = CallContext(
-                workspace_id=None, thread_id=thread_id, timezone=call_context.timezone
+                workspace_id=None,
+                thread_id=thread_id,
+                timezone=call_context.timezone,
+                memory_refusals=elsewhere,
             )
             machine = {
                 "thread_id": short_thread_id,
@@ -1266,7 +1289,11 @@ class AgentBuilder:
             built = [
                 create_execute_code_tool(there, mcp_registry, allowed_servers=server_reach, **machine),
                 create_execute_bash_tool(there, allowed_servers=bash_servers, **machine),
-                *create_filesystem_tools(there, operation_callback=operation_callback),
+                *create_filesystem_tools(
+                    refusing(there, elsewhere),
+                    operation_callback=operation_callback,
+                    agent_md=agent_md,
+                ),
                 create_glob_tool(there),
                 create_grep_tool(there),
             ]
@@ -1342,6 +1369,7 @@ class AgentBuilder:
             part_build=part_build_prompt,
             ask_user_enabled=attended,
             saves_nothing=saves_nothing,
+            bot=bot,
         )
         # Read once: the baseline freezes this value per epoch, and the
         # prompt is sent with the frozen one (FrozenPromptMiddleware).

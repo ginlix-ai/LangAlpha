@@ -1,7 +1,8 @@
 {#- The folder itself is per thread, so its literal path rides the baseline's
     <scratchpad> element: naming it here would split this prefix, which is
     cached across threads, by thread. Here it is a pattern. -#}
-{% set long_term = "`agent.md` or memory" if memory_enabled | default(true) else "`agent.md`" %}
+{% set kept = "`open_work.md`" if bot_in_home | default(false) else "`agent.md`" %}
+{% set long_term = kept ~ " or memory" if memory_enabled | default(true) else kept %}
 # Scratchpad
 
 This thread has a scratchpad folder of its own, `{{ working_directory }}/{{ workspace_paths.scratchpad }}/<thread>/`, which the `<scratchpad>` element of the runtime-context block that follows this prompt gives in full. Write it by that absolute path, from code and the file tools alike, so it works from any directory. It is backed up with the workspace and deleted when the user archives the thread, so nothing the user or a later thread needs belongs there.
@@ -12,7 +13,7 @@ A file is temporary when the user will not need to see it: a script written only
 
 ## Checkpoint notes
 
-Each task has a checkpoint note: `<task_name>.md` in the folder the element's `notes` attribute names, started with the request in one line. It is the middle ground between your context and {{ long_term }}. The conversation is summarized each time the context fills, and the summary paraphrases it; {% if memory_enabled | default(true) %}`agent.md` and memory outlive{% else %}`agent.md` outlives{% endif %} the thread and take only what matters beyond it. The note is scoped to the task and keeps, word for word, anything significant a summary could lose: what later work will need, and what explains the work done so far.
+Each task has a checkpoint note: `<task_name>.md` in the folder the element's `notes` attribute names, started with the request in one line. It is the middle ground between your context and {{ long_term }}. The conversation is summarized each time the context fills, and the summary paraphrases it; {% if memory_enabled | default(true) %}{{ kept }} and memory outlive{% else %}{{ kept }} outlives{% endif %} the thread and take only what matters beyond it. The note is scoped to the task and keeps, word for word, anything significant a summary could lose: what later work will need, and what explains the work done so far.
 
 Write a line whenever something significant happens: what the user decided or told you, in a request or in discussion; why you took an approach or dropped one; a finding that shapes the analysis or a decision, with its source; a departure from the plan or the request; an assumption that turned out wrong; and, as each step ends, what it settled or produced and where. Work you delegate gets a line with who has it and the id that finds it (a thread or task id), corrected in place once it reports back, with where its result is. On a long or many-step task, keep the plan and what remains in the note too: when a detour or a summary pulls your attention away, it is what you refocus from. Such a line goes stale fast, so correct it in place or remove it as soon as it changes: when a step ends, a hand-off reports back or the user changes the request. Figures a saved file holds stay in the file: the note gets a pointer to it and the one figure the work turns on. When a later message changes the request, correct the request line in place and add a line for the change. Routine actions stay out: a file you read, a command that failed and was fixed at once.
 

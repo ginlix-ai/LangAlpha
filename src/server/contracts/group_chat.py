@@ -39,7 +39,7 @@ TURN_REFUSED = "group_chat"
 CHAT_CONVERSATION_REFUSED = "bot_chat_conversation"
 
 #: The run config key naming the member whose call to another person's bot
-#: the turn answers (``report_back.mention.teammate_of``). The turn runs as
+#: the turn answers (``bots.teammate_turns``), or that led to it. The turn runs as
 #: the bot's owner, but a teammate's words carry none of the owner's
 #: authority: the tools that act past the turn's own computer and chat on
 #: the owner's say read it (:func:`teammate_call`).

@@ -14,13 +14,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from langgraph.store.memory import InMemoryStore
-
-from harness.agent.backends.langgraph_store import ReadOnlyStoreError
 from harness.agent.filesystem_routes import (
     IdentityGates,
     build_filesystem_backend,
-    subagent_backend,
 )
 from harness.core.paths import (
     MEMORY_INDEX_FILENAME,
@@ -196,28 +192,3 @@ class TestOtherRoutesStayOnTheComputer:
         )
 
         assert _prefixes(backend) == expected
-
-
-class TestSubagentView:
-    """A subagent's file tools read the user's memory and leave writing it to
-    the parent, as its prompt says."""
-
-    @pytest.mark.asyncio
-    async def test_memory_refuses_a_subagents_writes_and_shows_the_parents(self):
-        layout = SandboxLayout(ROOT).for_workspace("acme-ab12")
-        backend, _ = build_filesystem_backend(
-            backend=_backend(),
-            gates=_gates(),
-            store=InMemoryStore(),
-            user_id=USER,
-            workspace_id=WORKSPACE,
-            layout=layout,
-        )
-        view = subagent_backend(backend, layout)
-
-        for path in (f"{ROOT}/{MEMORY_USER_DIR}/notes.md", f"{ROOT}/acme-ab12/.agents/memory/notes.md"):
-            assert await backend.awrite_text(path, "kept\n")
-            with pytest.raises(ReadOnlyStoreError, match="parent agent's to write"):
-                await view.awrite_text(path, "changed\n")
-            assert (await view.aedit_text(path, "kept", "changed"))["success"] is False
-            assert "kept" in await view.aread_range(path)

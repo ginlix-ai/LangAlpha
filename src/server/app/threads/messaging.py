@@ -329,6 +329,7 @@ _SERVER_ONLY_FIELDS = (
     "surface_rules",
     "external_thread_id",
     "steer_job_id",
+    "about_tasks",
     "artifact_comments",
     "checked_computer_id",
 )
@@ -1870,6 +1871,8 @@ async def retry_thread(
         request = request.model_copy(update={"checked_computer_id": checked})
     if body and body.require_side_chat:
         request = request.model_copy(update={"require_side_chat": True})
+    if body and body.about_tasks and is_server_request(raw_request):
+        request = request.model_copy(update={"about_tasks": body.about_tasks})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     return await _handle_send_message(

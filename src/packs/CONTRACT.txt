@@ -77,6 +77,14 @@ src.packs.turn_inputs: def (ids: TurnIds) -> dict[str, Any]
 src.packs.wakeup_kinds: def () -> tuple[str, ...]
 
 [harness.agent.parts: what a part is built from]
+harness.agent.bot_memory.BotMemory: dataclass frozen
+harness.agent.bot_memory.BotMemory.bot_id: required field #1 str
+harness.agent.bot_memory.BotMemory.folder: property str
+harness.agent.bot_memory.BotMemory.in_home: field #2 bool = False
+harness.agent.bot_memory.BotMemory.namespace: property tuple[str, ...]
+harness.agent.bot_memory.BotMemory.prompt_vars: method def (self) -> dict[str, bool]
+harness.agent.bot_memory.BotMemory.refusals: method def (self, given: Mapping[str, str] | None) -> dict[str, str]
+harness.agent.bot_memory.BotMemory.shared: field #3 bool = False
 harness.agent.parts.AFTER_PLAN: constant str = 'after_plan'
 harness.agent.parts.AgentPart: dataclass frozen
 harness.agent.parts.AgentPart.bundles: field Callable[[], Sequence[str]] | None = None
@@ -108,9 +116,11 @@ harness.agent.parts.AgentPart.withheld_skills: field Callable[[SkillBuild], Iter
 harness.agent.parts.BEFORE_PLAN: constant str = 'before_plan'
 harness.agent.parts.CallContext: dataclass frozen
 harness.agent.parts.CallContext.agent: field #5 str | None = None
+harness.agent.parts.CallContext.bot_id: field #9 str | None = None
 harness.agent.parts.CallContext.can_run_la: property bool
 harness.agent.parts.CallContext.computer_id: field #8 str | None = None
 harness.agent.parts.CallContext.for_call: method def (self, config: Mapping[str, Any] | None) -> CallContext
+harness.agent.parts.CallContext.memory_refusals: field #10 Mapping[str, str] | None = None
 harness.agent.parts.CallContext.no_bash: field #6 tuple[str, ...] = ()
 harness.agent.parts.CallContext.platform: field #7 str | None = None
 harness.agent.parts.CallContext.run_id: field #4 str | None = None
@@ -676,6 +686,12 @@ harness.SandboxBackend
 harness.Session
 harness.SessionManager
 harness.__version__
+harness.agent.bot_memory: module
+harness.agent.bot_memory.BotMemory
+harness.agent.bot_memory.bot_memory_namespace
+harness.agent.bot_memory.file_refusal
+harness.agent.bot_memory.folder_name
+harness.agent.bot_memory.refusals_in
 harness.agent.graph: module
 harness.agent.graph.SessionProvider
 harness.agent.graph.build_agent_graph
@@ -714,6 +730,7 @@ harness.agent.parts.TurnCalendar
 harness.agent.parts.WebTools
 harness.agent.parts.WheelRelease
 harness.agent.parts.absent
+harness.agent.parts.bot_memory
 harness.agent.parts.ceiling
 harness.agent.parts.install
 harness.agent.parts.installed

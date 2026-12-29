@@ -1,0 +1,35 @@
+/* A bot's memory in its settings (BotMemoryGroup.tsx). A row is a
+   .settings-machine that unfolds, one level down from the card, so it takes
+   the card's corners through its item. */
+.bot-memory-item:first-child,
+.bot-memory-item:first-child > .settings-machine { border-top-left-radius: inherit; border-top-right-radius: inherit; }
+.bot-memory-item:last-child,
+.bot-memory-item:last-child > .settings-machine[aria-expanded='false'] { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
+
+.bot-memory-open { padding: 6px 16px 14px; }
+
+/* A lesson as prose, at the settings page's own size. */
+.bot-memory-text {
+  max-height: 26rem;
+  overflow-y: auto;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.bot-memory-text > :first-child { margin-top: 0; }
+.bot-memory-text > :last-child { margin-bottom: 0; }
+.bot-memory-text :is(h1, h2, h3, h4) { margin: 14px 0 4px; font-size: inherit; font-weight: 600; color: var(--color-text-primary); }
+.bot-memory-text p { margin: 0 0 8px; }
+.bot-memory-text :is(ul, ol) { margin: 0 0 8px; padding-left: 20px; }
+.bot-memory-text ul { list-style: disc; }
+.bot-memory-text ol { list-style: decimal; }
+.bot-memory-text li { margin: 3px 0; }
+.bot-memory-text li::marker { color: var(--color-text-quaternary); }
+.bot-memory-text strong { font-weight: 600; color: var(--color-text-primary); }
+.bot-memory-text :is(a, button) { color: var(--color-text-primary); text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.bot-memory-text code { font-family: var(--font-mono); font-size: 0.92em; }
+.bot-memory-text :is(pre, table) { display: block; max-width: 100%; margin: 0 0 8px; overflow-x: auto; }
+.bot-memory-text :is(th, td) { padding: 4px 12px 4px 0; text-align: left; vertical-align: top; }
+.bot-memory-text blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 1px solid var(--color-border-default); }
+.bot-memory-text hr { margin: 12px 0; border: 0; border-top: 1px solid var(--color-border-muted); }

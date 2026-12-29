@@ -1,4 +1,4 @@
-"""Shared helpers for routers that read and write the agent long-term store.
+"""Shared helpers for what reads and writes the agent long-term store for people.
 
 memory.py (user/workspace memory) and workflows.py share the same BaseStore
 wire protocol, auth + timeout story, and list-pagination shape. Anything that
@@ -9,6 +9,8 @@ the future doesn't fork the pattern.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, Callable, Optional, TypeVar
 
@@ -46,6 +48,12 @@ def require_store(store: Any) -> Any:
 
 def coerce_str(value: Any, default: str = "") -> str:
     return value if isinstance(value, str) else default
+
+
+def stored_text(value: Any) -> str:
+    """The text a store item holds, whose oldest ones keep it as lines."""
+    raw = value.get("content") if isinstance(value, dict) else None
+    return "\n".join(raw) if isinstance(raw, list) else coerce_str(raw)
 
 
 def validate_key(key: str) -> None:
@@ -122,6 +130,33 @@ async def adelete(store: Any, namespace: tuple[str, ...], key: str) -> None:
         ) from exc
 
 
+def text_value(content: str, was: Any = None) -> dict[str, Any]:
+    """A text file's row as the agent's own writes store one, over ``was``,
+    the row it replaces."""
+    now = datetime.now(UTC).isoformat()
+    created = was.get("created_at") if isinstance(was, dict) else None
+    return {
+        "content": content,
+        "encoding": "utf-8",
+        "created_at": created if isinstance(created, str) else now,
+        "modified_at": now,
+    }
+
+
+@asynccontextmanager
+async def write_lock(store: Any, namespace: tuple[str, ...]) -> AsyncIterator[None]:
+    """The lock the agent's own saves take too, so the two doors serialize
+    across workers; a wait past its limit answers as the store's own timeouts
+    do."""
+    try:
+        async with namespace_write_lock(store, namespace):
+            yield
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="Long-term store timed out. Retry shortly."
+        ) from exc
+
+
 async def write_text(
     store: Any,
     namespace: tuple[str, ...],
@@ -129,12 +164,14 @@ async def write_text(
     content: str,
     *,
     check: Callable[[Optional[str]], None],
+    after: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Replace the text file ``key`` with ``content`` as the agent's own
     writes store one, under the namespace's write lock so no write of the
     agent's lands between the read and the put; the stored value. ``check``
     is given when the file last changed (None for no file) and refuses the
-    write by raising, so a copy read before that replaces nothing. 413 past
+    write by raising, so a copy read before that replaces nothing. ``after``
+    runs once it is stored, under the same lock. 413 past
     ``MAX_TEXT_BYTES``, 400 for a NUL, 504 when the store or its lock is
     slow."""
     if len(content.encode("utf-8")) > MAX_TEXT_BYTES:
@@ -143,24 +180,14 @@ async def write_text(
         )
     if "\x00" in content:
         raise HTTPException(status_code=400, detail="Text cannot hold a NUL character.")
-    try:
-        async with namespace_write_lock(store, namespace):
-            existing = await aget(store, namespace, key)
-            now = datetime.now(UTC).isoformat()
-            was = existing.value if existing is not None else None
-            check(coerce_str(was.get("modified_at")) or None if isinstance(was, dict) else None)
-            created = was.get("created_at") if isinstance(was, dict) else None
-            value = {
-                "content": content,
-                "encoding": "utf-8",
-                "created_at": created if isinstance(created, str) else now,
-                "modified_at": now,
-            }
-            await aput(store, namespace, key, value)
-    except TimeoutError as exc:
-        raise HTTPException(
-            status_code=504, detail="Long-term store timed out. Retry shortly."
-        ) from exc
+    async with write_lock(store, namespace):
+        existing = await aget(store, namespace, key)
+        was = existing.value if existing is not None else None
+        check(coerce_str(was.get("modified_at")) or None if isinstance(was, dict) else None)
+        value = text_value(content, was)
+        await aput(store, namespace, key, value)
+        if after is not None:
+            await after()
     return value
 
 

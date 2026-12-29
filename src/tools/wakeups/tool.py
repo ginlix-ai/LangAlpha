@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from harness.agent.middleware.wakeups import TOOL_NAME
 from harness.agent.wire import ENDS_TURN
+from src.server.contracts.group_chat import TEAMMATE_CALL_CONFIG_KEY
 from src.server.database.wakeups import arm as arm_db
 from src.server.database.wakeups import cancel as cancel_db
 from src.server.database.wakeups import read as read_db
@@ -185,6 +186,9 @@ async def _execute(
         # A build outside a thread never binds the tool; this guards a caller
         # that invokes it directly.
         return TOOL_RESULTS["none"], _artifact(), False
+    if (call.triggers or call.cancel is not None) and configurable.get(TEAMMATE_CALL_CONFIG_KEY):
+        # A wakeup would come back as the user's own turn, on a teammate's words.
+        return BUILD_TOOL_RESULTS["teammate_call"], _artifact(changed=changed_this_turn(messages, args)), True
 
     # Both changes first and the monitors told at once, so a read-back that
     # fails after them cannot hide what they did.

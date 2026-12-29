@@ -776,6 +776,16 @@ class ChatRequest(BaseModel):
         "Internal use only.",
     )
 
+    # Internal: the background tasks a turn the server makes is about without
+    # reporting on one, as ``report_source`` does: those a restart stopped, or
+    # one that ended with a follow-up unread. Whose call started them decides
+    # what a bot's turn may do (``bots.teammate_turns``).
+    about_tasks: Optional[List[str]] = Field(
+        default=None,
+        description="The background tasks this server-made turn is about. "
+        "Internal use only.",
+    )
+
     # Internal: the parked steer this turn is posted for. START claims the
     # job in its own transaction, so a steer some running turn already read
     # never also becomes a turn of its own.

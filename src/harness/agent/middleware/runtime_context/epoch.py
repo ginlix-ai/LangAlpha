@@ -21,6 +21,7 @@ from datetime import datetime
 from html import escape
 from typing import Any, Literal
 
+from harness.agent.bot_memory import BOT_TIER, OPEN_WORK_TIER
 from harness.agent.middleware.runtime_context.changes import (
     UPDATE_SCHEMA_VERSION,
     SourceRead,
@@ -50,7 +51,7 @@ from harness.agent.tools.context_file_policy import visible
 from src.config.product import get_product
 
 # Rendered in a fixed order so the block is byte-identical for equal inputs.
-MEMORY_TIERS: tuple[str, ...] = ("user", "workspace")
+MEMORY_TIERS: tuple[str, ...] = ("user", "workspace", BOT_TIER, OPEN_WORK_TIER)
 
 
 # ---------------------------------------------------------------------------

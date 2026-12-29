@@ -16,14 +16,16 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from harness.core.paths import MEMORY_INDEX_FILENAME
 from src.server import runtime
-from src.server.app._store_helpers import (
+from src.server.utils.store_files import (
     aget,
     coerce_str,
     require_store,
+    stored_text,
     workspace_memory,
     write_text,
 )
-from src.server.app.bots import _PHOTO_FORM, _out, _read_photo
+from src.server.app.bots import _MEMORY_KEY, _PHOTO_FORM, _out, _read_photo
+from src.server.models.bot import BotMemoryFile, BotMemoryFileIn, BotMemoryOut
 from src.server.models.workspace_bot import (
     BotCall,
     BotCallCaller,
@@ -40,6 +42,7 @@ from src.server.models.workspace_bot import (
     WorkspaceBotUpdateIn,
     WorkspaceRef,
 )
+from src.server.services.bots import memory as bot_memory
 from src.server.services.bots import shared
 from src.server.services.bots.shared_rights import Viewer, viewer_for
 from src.server.utils.api import CurrentUserId
@@ -191,7 +194,7 @@ async def read_workspace_bot_memory(bot_id: str, viewer: Reader) -> WorkspaceBot
     item = await aget(store, workspace_memory(holder, workspace_id), MEMORY_INDEX_FILENAME)
     value = item.value if item is not None and isinstance(item.value, dict) else {}
     return WorkspaceBotMemoryOut(
-        content=coerce_str(value.get("content")),
+        content=stored_text(value),
         modified_at=coerce_str(value.get("modified_at")) or None,
         workspace_id=workspace_id,
     )
@@ -214,3 +217,36 @@ async def write_workspace_bot_memory(
     return WorkspaceBotMemoryOut(
         content=value["content"], modified_at=value["modified_at"], workspace_id=workspace_id
     )
+
+
+@router.get("/{bot_id}/own-memory", response_model=BotMemoryOut)
+async def read_workspace_bot_own_memory(bot_id: str, viewer: Reader) -> BotMemoryOut:
+    """What the bot keeps for itself, taught by its editors; it moves with
+    the bot. ``/memory`` is the workspace's, which stays."""
+    return await bot_memory.read(str((await shared.get_bot(viewer, bot_id))["bot_id"]))
+
+
+@router.put("/{bot_id}/own-memory", response_model=BotMemoryFile)
+async def write_workspace_bot_own_memory(
+    bot_id: str, body: BotMemoryFileIn, viewer: Writer
+) -> BotMemoryFile:
+    """Replace one file (the bot's editors). 409 ``memory_changed`` once it
+    was saved since ``modified_at``; 413 past 256 KiB."""
+    async with shared.own_memory_write(viewer, bot_id) as held:
+        return await bot_memory.write(held, body.key, body.content, body.modified_at)
+
+
+@router.delete("/{bot_id}/own-memory/file", status_code=204)
+async def delete_workspace_bot_own_memory_file(
+    bot_id: str, viewer: Writer, key: Annotated[str, _MEMORY_KEY]
+) -> None:
+    """Delete one file, and the index's lines that link to it (its editors)."""
+    async with shared.own_memory_write(viewer, bot_id) as held:
+        await bot_memory.delete(held, key)
+
+
+@router.delete("/{bot_id}/own-memory", status_code=204)
+async def clear_workspace_bot_own_memory(bot_id: str, viewer: Writer) -> None:
+    """Delete everything the bot keeps for itself (its editors)."""
+    async with shared.own_memory_write(viewer, bot_id) as held:
+        await bot_memory.clear(held)

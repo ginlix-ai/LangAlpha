@@ -569,3 +569,30 @@ class BotSuggestOut(BaseModel):
     workspace_id: Optional[str] = Field(
         None, description="The workspace the bot's work seems to belong in, if any."
     )
+
+
+class BotMemoryFile(BaseModel):
+    key: str = Field(
+        description="``open_work.md``, the bot's open work; ``memory/memory.md``, the index its "
+        "conversations open with; or ``memory/<name>.md``, a file the index points to."
+    )
+    content: str
+    modified_at: Optional[str] = None
+
+
+class BotMemoryOut(BaseModel):
+    """What a bot keeps for itself."""
+
+    files: list[BotMemoryFile]
+    truncated: bool = Field(False, description="There are more files than one answer lists.")
+
+
+class BotMemoryFileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=512)
+    content: str = Field(description="The whole file, replacing what it held.")
+    modified_at: Optional[str] = Field(
+        description="``modified_at`` as the read returned it, null for a file that is not "
+        "there. Once it was saved since, the write is refused (409 ``memory_changed``)."
+    )

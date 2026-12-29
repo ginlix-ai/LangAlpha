@@ -498,6 +498,33 @@ async def conversation_by_handle(user_id: str, handle: str) -> Optional[str]:
     return str(row[0]) if row else None
 
 
+async def bot_ids(user_id: str) -> list[str]:
+    """The ids of the bots ``user_id`` owns: a person's, or a shared
+    workspace's holder's."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT bot_id FROM bots WHERE user_id = %s", (user_id,))
+            return [str(r[0]) for r in await cur.fetchall()]
+
+
+async def owed_from_home(bot_id: str) -> Optional[str]:
+    """What the bot kept in Home that is still to be copied to its own memory:
+    ``all``, ``open_work``, or None once it was, was cleared, or the bot is gone."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT memory_from_home FROM bots WHERE bot_id = %s", (bot_id,))
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+
+async def set_owed_from_home(bot_id: str, owed: Optional[str]) -> None:
+    async with pool.get_db_connection() as conn:
+        await conn.execute(
+            "UPDATE bots SET memory_from_home = %s WHERE bot_id = %s AND memory_from_home IS NOT NULL",
+            (owed, bot_id),
+        )
+
+
 async def list_handles(user_id: str) -> set[str]:
     """The handles the person's bots hold, in lower case."""
     async with pool.get_db_connection() as conn:

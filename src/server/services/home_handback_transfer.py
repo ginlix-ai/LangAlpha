@@ -427,10 +427,10 @@ async def _folder_of(manager: Any, workspace_id: str, user_id: str) -> Tuple[Any
 
 
 async def _is_seeded(runtime: Any, folder: str, size: int) -> bool:
-    from src.server.services.computer_manager._types import _SEEDED_AGENT_MD
+    from src.server.services.computer_manager._types import STARTER_AGENT_MDS
 
-    seeded = _SEEDED_AGENT_MD.encode()
-    if size != len(seeded):
+    seeded = next((s for s in map(str.encode, STARTER_AGENT_MDS) if len(s) == size), None)
+    if seeded is None:
         return False
     # Read no further than the seed: the file may have grown since its listing.
     got = bytearray()

@@ -52,7 +52,21 @@ _RESOLVE_AFTER_S = 24 * 60 * 60
 # so brief contention is expected.
 _MACHINE_DECISION_LOCK_TIMEOUT_MS = 30_000
 
-_SEEDED_AGENT_MD = """# Workspace Notes
+_SEEDED_AGENT_MD = """# Project
+
+<!--
+This is a starter template. Replace these comments with real content
+as you work. The system prompt has full guidelines on what to maintain.
+-->
+
+## Goal
+
+## Ground rules
+
+## Need to know
+"""
+
+_OLDER_SEEDED_AGENT_MD = """# Workspace Notes
 
 <!--
 This is a starter template. Replace these comments with real content
@@ -67,6 +81,9 @@ as you work. The system prompt has full guidelines on what to maintain.
 
 ## Deliverables
 """
+
+#: Every starter a folder may hold: an agent.md that is one was never written in.
+STARTER_AGENT_MDS = (_SEEDED_AGENT_MD, _OLDER_SEEDED_AGENT_MD)
 
 
 def row_facts(row: Mapping[str, Any]) -> Dict[str, Any]:

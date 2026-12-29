@@ -40,6 +40,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 
 from src.server.database import pool
+from src.server.database.runs.teammate_runs import TEAMMATE_RUN_META
 from src.server.database.runs.thread_activity import TURN_END_SQL
 from src.server.database.shared_workspaces import former_member_sql
 from src.server.models.command import CommandStatus, FailureReason, StopMark
@@ -216,11 +217,14 @@ async def record_handoff(
                     command_id, conversation_thread_id, user_id, workspace_id,
                     computer_id, run_id, tool_call_id, tool, description,
                     command_preview, log_path, job_ref, started_at,
-                    mcp_trace, stopped_by, next_check_at
+                    mcp_trace, stopped_by, next_check_at, teammate
                 )
                 SELECT %s, t.conversation_thread_id, %s, %s, %s, %s, %s, %s, %s,
                        %s, %s, %s, %s, %s,
-                       CASE WHEN t.archived_at IS NOT NULL THEN 'archive' END, NOW()
+                       CASE WHEN t.archived_at IS NOT NULL THEN 'archive' END, NOW(),
+                       (SELECT r.metadata->>'{TEAMMATE_RUN_META}'
+                          FROM conversation_responses r
+                         WHERE r.conversation_response_id = %s::uuid)
                 FROM conversation_threads t
                 WHERE t.conversation_thread_id = %s::uuid
                 ON CONFLICT (command_id) DO NOTHING
@@ -240,6 +244,7 @@ async def record_handoff(
                     SafeJson(job_ref),
                     started_at,
                     SafeJson(list(mcp_trace)) if mcp_trace else None,
+                    normalize_uuid(run_id) if run_id else None,
                     thread_id,
                 ),
             )

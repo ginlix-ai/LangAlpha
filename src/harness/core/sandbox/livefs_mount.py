@@ -83,6 +83,11 @@ class CallContext:
     #: token, never from what a command filed. None for the file tools in
     #: process, whose computer is the one ``workspace_id`` runs on.
     computer_id: str | None = None
+    #: The bot whose own turn this is, the one agent that saves to that bot's
+    #: folder, and the memory tiers the turn may not save to, each with what
+    #: a save is told.
+    bot_id: str | None = None
+    memory_refusals: Mapping[str, str] | None = None
 
     def for_call(self, config: Mapping[str, Any] | None) -> CallContext:
         """This context as one tool call runs it, with the run, the agent
@@ -252,7 +257,11 @@ def _added(output: str, more: str) -> str:
     return f"{output}\n\n{more}" if more else output
 
 
-_MEMORY_MARKERS = (f"{MEMORY_USER_DIR}/", f"{WorkspaceLayout.MEMORY_DIR}/")
+_MEMORY_MARKERS = (
+    f"{MEMORY_USER_DIR}/",
+    f"{WorkspaceLayout.MEMORY_DIR}/",
+    f"{SandboxLayout.BOTS_DIR}/",
+)
 _SERVED_DIRS = (
     SandboxLayout.AUTOMATIONS_DIR,
     SandboxLayout.USER_AGENTS_DIR,

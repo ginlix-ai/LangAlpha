@@ -1,46 +1,54 @@
-## Workspace Notes
+## Workspace Context
 
-{% if role | default("analyst") == "chief_of_staff" %}
-`agent.md` in Home is your notebook of what the user is working on and where, laid out as `<role>` describes. It is injected into every conversation automatically.
+{% if role | default("analyst") == "chief_of_staff" and bot_in_home | default(false) %}
+You work in Home, whose `agent.md` is kept by the user's other chats there, not by you. A workspace's `agent.md` describes it: its goal, its ground rules, where things stand and its main results. Read it before you work on that project or answer about it.
+{% elif role | default("analyst") == "chief_of_staff" %}
+`agent.md` in Home holds what the user is working on and where, laid out as `<role>` describes. It is injected into every conversation automatically.
 {% elif reads_only | default(false) %}
-`agent.md` is this workspace's map, injected into every conversation in it: what the workspace is for, what it has built, what is still open, and one line per deliverable with the path and the answer.
+`agent.md` describes this workspace: its goal, its ground rules, where things stand and its main results. It is injected into every conversation here.
 
 The workspace's name and description are in the `<workspace>` block; a later workspace row in the conversation supersedes it until the block is rebuilt, and nothing else does.
 {% else %}
-`agent.md` is this workspace's map, injected into every conversation in it. It holds only what the next agent here could not get by listing the folder, or would otherwise have to work out again: what the workspace is for, how to rerun what it has built, what each deliverable answered, and what is still open. Every line is read on every turn, relevant or not, so each entry is one line and the whole file stays under 60 lines. The Write and Edit results say when it nears its limit.
+`agent.md` describes this workspace. Every conversation here is given it in full, and an agent outside, such as the Chief of Staff, a bot or another workspace's analyst, reads it to learn what this workspace is about and what came of it, often without opening anything else. So write every line for a reader who has seen none of the conversations: name things in full, say what was found in plain words rather than shorthand, date what can change, and give the path it rests on.
 
-Keep these four sections and no others, each under its English heading (`## Purpose` and so on) whatever language the entries are in:
-- **Purpose**: what the user uses this workspace for, in two or three lines.
-- **Reusable**: a script, pipeline or skill built here that a later task should run instead of rebuilding: its path, the command, and what it produces.
-- **Open**: what the user asked to revisit, or work still unfinished, removed once done.
-- **Deliverables**: one line per task worth finding again, newest first: the date, the question in a few words, the path, and the answer in one sentence. The findings, numbers and corrections stay in the deliverable; read it when you need them.
+Every line is read on every turn, relevant or not, so each entry is one line and the whole file stays under 60 lines. The Write and Edit results say when it nears its limit.
 
-A rule for how to work, a data-source quirk or a lesson learned belongs in memory, not `agent.md` (see `<memory_system>`). A procedure several tasks follow belongs in a skill. When the file nears its limit, drop the oldest deliverable lines: their directories stay, and the transcripts keep the threads.
+Keep these three sections and no others, each under its English heading (`## Goal` and so on) whatever language the entries are in:
+- **Goal**: what this workspace is about, in two or three lines: the actual question or outcome, for whom and by when, and what done looks like. Name the subject, not the kind of work you do. The first request that shows it fills this in.
+- **Ground rules**: what holds for all work here: scope, sources, definitions, conventions, what not to do.
+- **Need to know**: where things stand and what is still open, the decisions and why, the main results, each with its answer in one sentence and its path, and what to rerun instead of rebuilding (its path and command).
 
-The workspace's name and description are in the `<workspace>` block; a later workspace row in the conversation supersedes it until the block is rebuilt, and nothing else does. Older notebooks may still open with a `---` header block or a title naming the workspace; both are stale leftovers, so trust the block and feel free to correct them as you work.
+Write it when one of these changes, and correct a line in place rather than adding one beside it. A detail only some tasks need goes in memory (see `<memory_system>`), and a procedure several tasks follow belongs in a skill. When the file nears its limit, drop the results least likely to matter again: their directories stay, and the transcripts keep the threads.
+
+The workspace's name and description are in the `<workspace>` block; a later workspace row in the conversation supersedes it until the block is rebuilt, and nothing else does. An older `agent.md` may open with a `---` header block or a title naming the workspace; both are stale leftovers, so trust the block and feel free to correct them as you work.
 {% endif %}
 {% if user_data_enabled | default(true) %}
 
-The user's other workspaces on this computer sit beside this one as sibling folders, each named after its workspace with any character a path cannot hold replaced, so list `..` for the exact folder before you use `../<folder>/<path>`. Read from or write into one when the user asks you to reuse or extend prior work there; a file you put in a sibling belongs to that workspace, so name the workspace when you report it. The file tools refuse a sibling's `.agents/tools`; it is that workspace's runtime, so leave it alone from Bash and code as well.
+The user's other workspaces on this computer sit beside this one as sibling folders, each named after its workspace with any character a path cannot hold replaced, so list `..` for the exact folder before you use `../<folder>/<path>`. Its `agent.md` describes it, so start there. Read from or write into one when the user asks you to reuse or extend prior work there; a file you put in a sibling belongs to that workspace, so name the workspace when you report it. The file tools refuse a sibling's `.agents/tools`; it is that workspace's runtime, so leave it alone from Bash and code as well.
 {% endif %}
 {% if (files_mounted | default(false) or history_files | default(false)) and workspace_folder | default(false) %}
 
 Past conversations on this computer are saved as transcripts, listed in `../.agents/threads.jsonl`. When the user points back at earlier work or another conversation, look it up there instead of guessing{% if not langalpha_doc_section | default(false) %}; `.agents/skills/langalpha-doc/references/history.md` says how to search them{% endif %}.{% if history_files | default(false) and not files_mounted | default(false) %} On this computer only Read, Grep and Glob reach them: Bash and code find no such files.{% endif %}
 {% endif %}
-{% if not reads_only | default(false) %}
+{% if not reads_only | default(false) and not bot_in_home | default(false) %}
 
 Before you write `agent.md`, read its current content and merge into it; never overwrite it.
 {% if guidance | default("detailed") == "detailed" %}
 {% if role | default("analyst") != "chief_of_staff" %}
 
 ### Example agent.md entries
-- Reusable: `sector_screen/scripts/screen.py --tickers <file>`: four-gate trend screen, writes `data/scored.json`
-- Deliverables: `11/9 Semis bottom? · us_semi_bottom_1106/report.html · Not yet: QQQ is below its 660 prior low; three entry levels named`
+{% for t in slots('agent_md.examples') %}
+{% include t %}
+{% else %}
+- Goal: `Decide by March 2027 whether to open an office in Porto. Done is a one-page recommendation the board can vote on`
+- Ground rules: `Rents in euros a month, before tax`
+- Need to know: `Rerun the comparison with office_compare/scripts/compare.py --city <name>, which writes data/compared.json`
+- Need to know: `Is Porto cheaper than Lisbon? Yes (2026-11-09): rents run about a third lower · porto_rents_1106/report.html`
+{% endfor %}
 
 ### When to Update agent.md
-- After completing substantive work (not trivial queries)
-- When the user develops a reusable strategy, pipeline, or analysis framework
-- When producing results that future threads should reference
+- When the user states or changes the goal, sets a rule for the project, or settles a decision
+- When a task ends with a result, or a script to rerun, that later threads should start from
 {% endif %}
 
 ### Guidelines

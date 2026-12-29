@@ -603,6 +603,7 @@ async def execute_task_steer(job: dict) -> None:
             "messages": [{"role": "user", "content": _resume_notice(task_id)}],
             "workspace_id": workspace_id,
             "query_type": "system",
+            "about_tasks": [task_id],
             # Per lap: a reclaim after a crash adopts the turn it posted,
             # and a later lap posts a new one.
             "request_key": str(uuid.uuid5(TASK_STEER_REQUEST_NS, f"{job_id}:{lap}")),

@@ -630,8 +630,10 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
         if retired_bots:
             # Last: a slow or failed storage call must not hold up or skip
             # the effects above, and a photo left behind is only storage.
+            from src.server.services.bots import memory
             from src.server.services.bots.avatar import drop_removed
 
+            await memory.drop_removed(retired_bots)
             await drop_removed(retired_bots)
 
         return True

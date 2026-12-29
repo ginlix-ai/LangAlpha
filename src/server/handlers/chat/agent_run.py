@@ -134,6 +134,8 @@ from src.server.services.metered_charges import charge_owed
 from src.server.services.report_back.handoff import carry
 from src.server.contracts.handoff_keys import BOT_HANDS_TO_CONFIG_KEY, ORIGIN_THREAD_META
 from src.server.contracts.group_chat import TEAMMATE_CALL_CONFIG_KEY
+from src.server.database.runs.teammate_runs import TEAMMATE_RUN_META
+from src.server.services.bots.teammate_turns import teammate_behind
 from src.server.services.runs.admission import (
     RunScope,
     begin_run,
@@ -727,12 +729,16 @@ async def astream_agent_workflow(
             # The group chat call the turn answers: its own, or the one of the
             # turn it continues, whose calls it then takes over. A delivery
             # of another call continues nothing.
-            answering, calls_of = {}, None
+            answering, calls_of, teammate = {}, None, None
             if prior_thread.bot_id:
                 carried_call = carry.carried_mention(request, prior)
                 answering = mention_rb.run_metadata(request.report_source) or carried_call
                 if mention_rb.answers(answering) == mention_rb.answers(carried_call):
                     calls_of = carry.carried_run(request, prior)
+                if not identity.shared:
+                    teammate = await teammate_behind(
+                        request, prior, answering, thread_id=thread_id, owner_id=user_id
+                    )
             # A resume or a retry names no automation run of its own: it sends for
             # the one the turn it continues sent for.
             if automation_delivery.delivery_of_turn(extra_configurable or {}) is None:
@@ -809,6 +815,7 @@ async def astream_agent_workflow(
                     **({BOT_RUN_META: prior_thread.bot_id} if prior_thread.bot_id else {}),
                     # A turn that answers a call owes the group chat an answer.
                     **answering,
+                    **({TEAMMATE_RUN_META: teammate} if teammate else {}),
                     **home.run_metadata(),
                     **identity.stamp(run_metadata),
                 },
@@ -975,6 +982,7 @@ async def astream_agent_workflow(
             bot=bot,
             answers=mention_rb.answers(answering),
             call=mention_rb.call_of(answering),
+            teammate=teammate,
         )
         from src.server.services.report_back.steer import SteeredReportInbox
 
@@ -1275,8 +1283,8 @@ async def astream_agent_workflow(
         if inputs.bot is not None and inputs.bot.hands_to:
             # Where a hand-off naming no workspace goes (``delegate_to_analyst``).
             graph_config["configurable"][BOT_HANDS_TO_CONFIG_KEY] = inputs.bot.hands_to
-        if not identity.shared and (teammate := mention_rb.teammate_of(answering, user_id)):
-            # A teammate's call runs as the owner, with none of their say.
+        if teammate:
+            # A teammate's call, and what it set off, runs as the owner, with none of their say.
             graph_config["configurable"][TEAMMATE_CALL_CONFIG_KEY] = teammate
         steer_input_id = await open_with_steers_ahead(
             thread_id, run_id, request, input_state, own_chat

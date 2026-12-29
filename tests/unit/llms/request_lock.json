@@ -49,7 +49,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -190,7 +190,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "1c6b30dd5738cd2882e5a67ed3c4869f56a0b0f3ed9ad0259efc6eebf0e100e7",
+   "system_prompt_sha256": "bd33ed3eacdc8af478fce5148ca2b711dd38494825e103f567c794b5a2ae2216",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -281,7 +281,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -422,7 +422,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "3dfc5aad49799e7ef2b070a096e9fff0adad4cc24362cc9208df4347f692361a",
+   "system_prompt_sha256": "87f86eeb0e966ab0daaeabdc8458d2b6145a3ee93e4eee4895ffd6eaca323a51",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -513,7 +513,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -654,7 +654,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "1c6b30dd5738cd2882e5a67ed3c4869f56a0b0f3ed9ad0259efc6eebf0e100e7",
+   "system_prompt_sha256": "bd33ed3eacdc8af478fce5148ca2b711dd38494825e103f567c794b5a2ae2216",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -745,7 +745,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -886,7 +886,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "1c6b30dd5738cd2882e5a67ed3c4869f56a0b0f3ed9ad0259efc6eebf0e100e7",
+   "system_prompt_sha256": "bd33ed3eacdc8af478fce5148ca2b711dd38494825e103f567c794b5a2ae2216",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -977,7 +977,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1113,7 +1113,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1249,7 +1249,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1385,7 +1385,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1531,7 +1531,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1677,7 +1677,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1823,7 +1823,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1969,7 +1969,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2109,7 +2109,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2249,7 +2249,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2389,7 +2389,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2529,7 +2529,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2665,7 +2665,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2801,7 +2801,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2942,7 +2942,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3087,7 +3087,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3228,7 +3228,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3373,7 +3373,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3514,7 +3514,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3659,7 +3659,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3800,7 +3800,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3945,7 +3945,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4087,7 +4087,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4229,7 +4229,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4371,7 +4371,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4513,7 +4513,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4653,7 +4653,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4793,7 +4793,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4926,7 +4926,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5064,7 +5064,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5200,7 +5200,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5333,7 +5333,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5471,7 +5471,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5607,7 +5607,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5740,7 +5740,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5873,7 +5873,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6009,7 +6009,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6145,7 +6145,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6283,7 +6283,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6421,7 +6421,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6559,7 +6559,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6697,7 +6697,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6835,7 +6835,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",

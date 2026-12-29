@@ -30,6 +30,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
+from harness.agent.bot_memory import BotMemory
 from harness.agent.roles import AgentRole
 from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.turn_kinds import posted_by_server
@@ -213,10 +214,19 @@ class BotTurn:
     #: Whether its turn saves nothing (``TurnScope``), so its section points
     #: at no file or memory to keep anything in.
     reads_only: bool = False
+    #: What it keeps for itself; None for a turn read with no bot row's id.
+    memory: Optional[BotMemory] = None
+    #: Whether Home's memory and agent.md, which it kept before it had its
+    #: own, are still to be copied to it (``bots.memory.copy_from_home``):
+    #: ``all``, ``open_work`` or None.
+    memory_from_home: Optional[str] = None
 
     @classmethod
     def of_row(cls, row: Mapping[str, Any]) -> BotTurn:
+        from src.server.database.shared_workspaces import is_holder
+
         settings = settings_of(row)
+        shared = is_holder(row.get("user_id"))
         hands_to = row.get("reach") == "all" and row.get("workspace_id")
         return cls(
             shared_by=shared_by(row),
@@ -231,6 +241,10 @@ class BotTurn:
             profile_name=settings.profile,
             tone=settings.tone,
             tools=settings.tools,
+            memory=BotMemory(
+                str(row["bot_id"]), in_home=row.get("reach") == "all" and not shared, shared=shared
+            ),
+            memory_from_home=row.get("memory_from_home"),
         )
 
     @property

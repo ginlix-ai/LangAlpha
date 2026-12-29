@@ -51,7 +51,11 @@ from src.server.database.home_stand_in import (
     stand_in_needed,
 )
 from src.server.database.user import get_user
-from src.server.database.home_workspace import get_home_workspace_id, is_home_row
+from src.server.database.home_workspace import (
+    get_home_workspace_id,
+    is_home_row,
+    is_reserved_row,
+)
 from src.server.database.workspace_folders import folder_allocation, takes_name_folders
 from src.server.database.workspace_move import (
     primary_candidate,
@@ -696,11 +700,14 @@ class MachineLifecycleMixin:
         session = await self._recover_sandbox(
             binding, user_id, self._core_config_for(binding)
         )
-        await self._seed_agent_md(
-            session.sandbox,
-            workspace.get("name") or "",
-            workspace.get("dir_name"),
-        )
+        # The starter has a project's sections. Home's are the Chief of Staff's,
+        # which its prompt asks for while the file is missing.
+        if not is_reserved_row(workspace):
+            await self._seed_agent_md(
+                session.sandbox,
+                workspace.get("name") or "",
+                workspace.get("dir_name"),
+            )
         return session
 
     @asynccontextmanager

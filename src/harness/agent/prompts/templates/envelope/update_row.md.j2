@@ -163,6 +163,9 @@ The file mount is serving again on this computer.
 {% if update.kind == "agent_md_changed" %}
 {% set subject = "agent.md" %}
 {% set block = "<agentmd>" %}
+{% elif update.kind == "memory_changed:open_work" %}
+{% set subject = "open_work.md" %}
+{% set block = "<open_work>" %}
 {% elif update.kind.startswith("memory_changed:") %}
 {% set subject = (update.kind.split(":", 1)[1] | capitalize) ~ " memory index" %}
 {% set block = "<memory>" %}

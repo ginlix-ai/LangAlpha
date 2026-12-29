@@ -3,10 +3,10 @@
  * person who made it, opened from its row in the sidebar's Bots section and
  * from its chat's header. It lives in its workspace, so it has no seats and
  * no place of a person's; in their stead where it lives (and a move to
- * another workspace), who changes it, the calls to it, the workspace's
- * memory it works with, and a way to start its calls over. Each row saves on
- * its own, at once, as a person's bot's do. Anyone else in the workspace who
- * lands here reads it with every control off.
+ * another workspace), who changes it, the calls to it, its own memory and the
+ * workspace's it works with, and a way to start its calls over. Each row saves
+ * on its own, at once, as a person's bot's do. Anyone else in the workspace
+ * who lands here reads it with every control off.
  */
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -14,20 +14,16 @@ import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
-import { apiErrorDetailMessage, apiErrorObject, apiErrorStatus } from '@/api/errors';
+import { apiErrorDetailMessage, apiErrorObject } from '@/api/errors';
 import { useBot, useBotOptions } from '@/hooks/useBots';
-import { useLocale } from '@/hooks/useLocale';
-import { useNow } from '@/hooks/useNow';
 import {
   useDeleteWorkspaceBot, useSaveWorkspaceBotMemory, useResetWorkspaceBot, useUpdateWorkspaceBot,
   useUploadWorkspaceBotPhoto, useWorkspaceBot, useWorkspaceBotMemory,
 } from '@/hooks/useWorkspaceBots';
-import { relativeTime } from '@/lib/format';
-import { WORKSPACE_BOT_MEMORY_MAX_BYTES, type WorkspaceBot, type WorkspaceBotPatch } from '@/types/workspaceBots';
+import type { WorkspaceBot, WorkspaceBotPatch } from '@/types/workspaceBots';
 import { botCallsPath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { useOpenBotChat } from '@/pages/ChatAgent/components/bots/useOpenBotChat';
 import { SettingRow, SettingsCardBody, SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
@@ -39,9 +35,10 @@ import { ChoiceRow, RowError, refusalLine } from './rowParts';
 import { BriefGroup, ToolsGroup } from './BotBriefGroups';
 import { LookGroup } from './BotLookGroup';
 import { DescriptionRow, EditorsRow, HandleRow, NameRow, WorkspaceRow } from './aboutRows';
+import { BotMemoryGroup } from './BotMemoryGroup';
+import { MemoryEditor } from './MemoryEditor';
 import { MoveBotDialog } from './MoveBotDialog';
-
-const MEMORY_MAX_KB = WORKSPACE_BOT_MEMORY_MAX_BYTES / 1024;
+import { useMemoryDraft } from './useMemoryDraft';
 
 export default function SharedBotSettings() {
   const { botId = '' } = useParams<{ botId: string }>();
@@ -191,8 +188,9 @@ function SharedBotSettingsBody({ bot }: { bot: WorkspaceBot }) {
           {editable && <StartOverGroup bot={bot} />}
         </fieldset>
 
-        {/* Outside the fieldset: a reader still selects and scrolls it. */}
-        <MemoryGroup bot={bot} workspace={workspace} />
+        {/* Outside the fieldset: a reader still opens, selects and scrolls it. */}
+        <BotMemoryGroup shared botId={bot.bot_id} name={bot.name} editable={editable} />
+        <WorkspaceMemoryGroup bot={bot} workspace={workspace} />
 
         {/* Outside it too: a reader sees the calls from the chats they reach. */}
         <SettingsGroup>
@@ -288,147 +286,55 @@ function SharedModelRow({ bot, error, onSave }: {
   );
 }
 
-/** The bytes `text` takes as the server stores it. */
-function byteSize(text: string): number {
-  return new TextEncoder().encode(text).length;
-}
-
-/** What a draft was begun from: the text, and when that was last changed. */
-interface MemoryRead {
-  text: string;
-  at: string | null;
-}
-
-/** `draft`, begun from `read`, with what `latest` has done since: the lines it
- *  dropped go, unless the draft changed them, and those it gained join at the
- *  end. A line both changed is there twice, for the editor to settle. */
-function withLatest(draft: string, read: string, latest: string): string {
-  // A textarea hands back "\n" whatever break the file has.
-  const lines = (text: string) => text.split(/\r\n|\r|\n/);
-  const before = new Set(lines(read));
-  const now = lines(latest);
-  const kept = lines(draft).filter((line) => !line.trim() || !before.has(line) || now.includes(line));
-  const known = new Set([...before, ...kept]);
-  const gained = now.filter((line) => line.trim() && !known.has(line));
-  return gained.length ? `${kept.join('\n').replace(/\n+$/, '')}\n${gained.join('\n')}\n` : kept.join('\n');
-}
-
 /**
  * The memory of the bot's workspace, which every chat and call there
  * carries: read and written whole. Everyone the workspace reaches reads it
- * here; only someone who may change the bot edits it. The agent writes it as
- * it works, so a draft is held apart from the saved text until its save
- * lands or the editor drops it, and it belongs to the workspace it was read
- * from: a bot that moves leaves the draft behind. What the bot saved since the
- * draft was begun joins the draft before it can be saved over.
+ * here; only someone who may change the bot edits it. A draft belongs to the
+ * workspace it was read from: a bot that moves leaves the draft behind.
  */
-function MemoryGroup({ bot, workspace }: { bot: WorkspaceBot; workspace: string }) {
+function WorkspaceMemoryGroup({ bot, workspace }: { bot: WorkspaceBot; workspace: string }) {
   const { t } = useTranslation();
-  const locale = useLocale();
-  const now = useNow();
   const id = useId();
-  const noteId = useId();
   const editable = bot.can_edit;
   const memory = useWorkspaceBotMemory(bot.bot_id, true);
   const saveMemory = useSaveWorkspaceBotMemory(bot.bot_id);
-  const [heldDraft, setHeld] = useState<{ text: string; from: string; read: MemoryRead } | null>(null);
-  const [error, setError] = useState<'moved' | 'changed' | 'tooLarge' | 'failed' | null>(null);
   const source = memory.data?.workspace_id;
-  const ours = heldDraft && heldDraft.from === source ? heldDraft : null;
-  const held = ours?.text ?? null;
-  const saved = memory.data?.content ?? '';
-  const read = ours?.read ?? { text: saved, at: memory.data?.modified_at ?? null };
-  const draft = held ?? saved;
-  const dirty = held !== null && held !== saved;
-  const tooLarge = byteSize(draft) > WORKSPACE_BOT_MEMORY_MAX_BYTES;
-  const tooLargeLine = t('bots:shared.memory.tooLarge', { size: MEMORY_MAX_KB });
-
-  // Read again and bring what the bot saved into the draft, for the editor to
-  // look over and save.
-  const takeChanges = async () => {
-    const { data } = await memory.refetch();
-    if (!data || data.workspace_id !== source) {
-      setError('failed');
-      return;
-    }
-    const latest = { text: data.content, at: data.modified_at ?? null };
-    setHeld((h) => h && { ...h, text: withLatest(h.text, h.read.text, latest.text), read: latest });
-    setError('changed');
-  };
-
-  const submit = () => {
-    if (!source) return;
-    const sent = draft;
-    setError(null);
-    saveMemory.mutate({ content: sent, workspaceId: source, modifiedAt: read.at }, {
-      // Typed on while it saved: the rest of the draft begins from what was saved.
-      onSuccess: (now) => setHeld((h) => (
-        !h || h.text === sent ? null : { ...h, read: { text: now.content, at: now.modified_at ?? null } }
-      )),
-      onError: (err) => {
-        const refused = apiErrorObject(err)?.type;
-        if (refused === 'bot_moved') {
-          setHeld(null);
-          setError('moved');
-        } else if (refused === 'memory_changed') {
-          void takeChanges();
-        } else {
-          setError(apiErrorStatus(err) === 413 ? 'tooLarge' : 'failed');
-        }
-      },
-    });
-  };
-  const errorLine = error === 'moved' ? t('bots:shared.memory.moved', { workspace })
-    : error === 'changed' ? t('bots:shared.memory.changedSince')
-    : error === 'tooLarge' ? tooLargeLine
-    : error === 'failed' ? t('bots:shared.memory.saveFailed')
-    : tooLarge ? tooLargeLine : null;
+  const savedAt = memory.data?.modified_at ?? null;
+  const state = useMemoryDraft({
+    saved: { text: memory.data?.content ?? '', at: savedAt },
+    source,
+    save: (content, modifiedAt) => saveMemory.mutateAsync({ content, workspaceId: source!, modifiedAt })
+      .then((now) => ({ text: now.content, at: now.modified_at })),
+    reread: async () => {
+      const { data, isError } = await memory.refetch();
+      return !isError && data?.workspace_id === source ? { text: data!.content, at: data!.modified_at } : null;
+    },
+  });
 
   let content: ReactNode;
   if (memory.isPending) {
-    content = <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('bots:shared.memory.loading')}</p>;
+    content = <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('bots:memory.loading')}</p>;
   } else if (memory.isError && !memory.data) {
     content = (
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('bots:shared.memory.loadFailed')}{' '}
+        {t('bots:memory.loadFailed')}{' '}
         <button type="button" className="underline underline-offset-4" onClick={() => void memory.refetch()}>
           {t('common.retry')}
         </button>
       </p>
     );
   } else {
-    const changed = memory.data?.modified_at ? relativeTime(memory.data.modified_at, locale, now) : '';
     content = (
-      <>
-        <Textarea
-          id={id}
-          data-testid="shared-bot-memory"
-          rows={10}
-          value={draft}
-          aria-describedby={noteId}
-          aria-invalid={tooLarge || undefined}
-          placeholder={t('bots:shared.memory.empty', { name: bot.name })}
-          readOnly={!editable}
-          onChange={(e) => { if (source) setHeld({ text: e.target.value, from: source, read }); setError(null); }}
-          className="resize-y font-mono text-xs leading-relaxed"
-        />
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <p id={noteId} className="mr-auto text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {changed ? t('bots:shared.memory.changed', { time: changed }) : t('bots:shared.memory.limit', { size: MEMORY_MAX_KB })}
-          </p>
-          {editable && dirty && (
-            <>
-              <Button type="button" variant="ghost" size="sm" onClick={() => { setHeld(null); setError(null); }}>
-                {t('common.cancel')}
-              </Button>
-              <Button type="button" size="sm" disabled={tooLarge || saveMemory.isPending} aria-busy={saveMemory.isPending} onClick={submit}>
-                {t('common.save')}
-              </Button>
-            </>
-          )}
-        </div>
-        {errorLine && <RowError message={errorLine} />}
-      </>
+      <MemoryEditor
+        id={id}
+        testId="shared-bot-memory"
+        state={state}
+        savedAt={savedAt}
+        label={editable ? undefined : t('bots:shared.memory.title')}
+        placeholder={t('bots:shared.memory.empty', { workspace })}
+        movedLine={t('bots:shared.memory.moved', { workspace })}
+        readOnly={!editable}
+      />
     );
   }
   return (
@@ -439,8 +345,8 @@ function MemoryGroup({ bot, workspace }: { bot: WorkspaceBot; workspace: string 
   );
 }
 
-/** Clears its conversation for every group chat; the memory and everyone's
- *  own chats with it stay. */
+/** Clears its conversation for every group chat; its memory, the workspace's
+ *  and everyone's own chats with it stay. */
 function StartOverGroup({ bot }: { bot: WorkspaceBot }) {
   const { t } = useTranslation();
   const reset = useResetWorkspaceBot(bot.bot_id);

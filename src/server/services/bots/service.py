@@ -462,8 +462,9 @@ async def _audience_org(owner_id: str, workspace_id: str) -> str | None:
 async def delete_bot(user_id: str, bot_id: str) -> None:
     """Archive the bot's conversations and delete the bot in one transaction,
     then end what archiving a thread ends (its wakeups and background
-    commands), and delete its photo. The threads it handed work to stay
-    where they are, unmarked."""
+    commands), and delete its memory and its photo. The threads it handed
+    work to stay where they are, unmarked."""
+    from src.server.services.bots import memory
     from src.server.services.bots.avatar import drop_removed
     from src.server.services.thread_archive import thread_archived
 
@@ -475,6 +476,7 @@ async def delete_bot(user_id: str, bot_id: str) -> None:
     for thread in archived:
         await thread_archived(user_id=user_id, **thread, shared_org=org)
     logger.info("[bots] deleted bot_id=%s", bot_id)
+    await memory.drop_removed(removed)
     # Last: a slow or failed storage call must not hold up or skip what
     # archiving ends, and a photo left behind is only storage.
     await drop_removed(removed)
