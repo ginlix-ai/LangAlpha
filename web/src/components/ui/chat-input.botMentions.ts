@@ -11,7 +11,7 @@
  * to `CALLS_MAX` bots, each answering on its own: once the draft calls that
  * many, the others are shown and cannot be picked.
  */
-import { escapeToken } from './chat-input.quoteTokens';
+import { escapeToken } from './chat-input.tokens';
 import type { BotOwnerFace } from '@/pages/ChatAgent/components/bots/OwnedBotAvatar';
 import type { RuleSetter } from '@/types/api';
 import type { BotOwnerKind, BotUnavailable, HomeWorkspace, StoredBotLook } from '@/types/bots';

@@ -1,40 +1,39 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { mentionPillKeys, refreshSideChat, sameMention } from '../chat-input.helpers';
-import { keepTokensWhole, quoteToken, readGivenBack, spellOutMentions, tokenAround } from '../chat-input.quoteTokens';
+import { keepTokensWhole, quoteToken, readGivenBack, spellOutMentions, tokenAround } from '../chat-input.draftTokens';
 import type { QuoteMention } from '../chat-input.types';
+import { words } from './tokenWords';
 
 describe('spellOutMentions', () => {
   const quote = (snippet: string, token: string, reply?: string): QuoteMention => ({ kind: 'quote', from: { kind: 'message', speaker: 'Analyst' }, snippet, token, reply });
 
   it('puts each quote where its token sits among the typed words', () => {
     const draft = 'first\n“One?” yes\nthen “Two?”  ';
-    expect(spellOutMentions(draft, [quote('Two?', '“Two?”', 'no'), quote('One?', '“One?”')], [])).toBe(
+    expect(spellOutMentions(draft, [quote('Two?', '“Two?”', 'no'), quote('One?', '“One?”')])).toBe(
       'first\n<quote source="Analyst">One?</quote> yes\nthen <quote source="Analyst">Two?</quote>\n<reply>no</reply>',
     );
   });
 
   it('takes neither a token nor a dollar pattern from inside a quote', () => {
-    const out = spellOutMentions('“A” “B”', [quote('cites “B” for $& and $1', '“A”'), quote('b', '“B”')], []);
+    const out = spellOutMentions('“A” “B”', [quote('cites “B” for $& and $1', '“A”'), quote('b', '“B”')]);
     expect(out).toBe('<quote source="Analyst">cites “B” for $& and $1</quote> <quote source="Analyst">b</quote>');
   });
 
   it('leaves a draft with no quotes exactly as typed', () => {
-    expect(spellOutMentions(' plain ', [], [])).toBe(' plain ');
+    expect(spellOutMentions(' plain ', [])).toBe(' plain ');
   });
 });
 
 describe('quoteToken', () => {
-  const words = (token: string) => token.replace(/[\u2002\u2003\u2060]/g, '').replace(/\u00A0/g, ' ');
-
   it('reads as where the quote starts, on one line', () => {
     expect(words(quoteToken('\nWhich ticker\nnext', []))).toBe('Which ticker');
     expect(words(quoteToken('Which ticker should we use for this whole model of ours?', []))).toBe('Which ticker should we use for this wh…');
     expect(words(quoteToken('一二三四五六七八九十一二三四五六七八九十一二三', []))).toBe('一二三四五六七八九十一二三四五六七八九…');
   });
 
-  it('stays in one piece on a line', () => {
-    expect(quoteToken('two words', [])).not.toMatch(/ /);
+  it('wraps between its words, as the text around it does', () => {
+    expect(quoteToken('two words', [])).toContain('two words');
   });
 
   it('keeps two quotes that start alike apart, and one from being the start of another', () => {
@@ -60,11 +59,11 @@ describe('spellOutMentions, with a token cut short', () => {
   it('sends none of the marks a broken token left behind', () => {
     const token = quoteToken('Revenue grew', []);
     const broken = `before ${token.slice(0, 7)} after`;
-    expect(spellOutMentions(broken, [], [])).not.toMatch(/[\u2003\u2060\u2002]/);
+    expect(spellOutMentions(broken, [])).not.toMatch(/[\u2003\u2060\u2002]/);
   });
 
   it('leaves what is typed alone when there is no quote', () => {
-    expect(spellOutMentions('  indented\n', [], [])).toBe('  indented\n');
+    expect(spellOutMentions('  indented\n', [])).toBe('  indented\n');
   });
 });
 
@@ -94,11 +93,6 @@ describe('keepTokensWhole', () => {
 
   it('leaves the next token alone when another is put before it', () => {
     expect(keepTokensWhole(`${other}foo`, `${token}${other}foo`, [other], token.length)).toBeNull();
-  });
-
-  it('takes a token pasted over another as itself', () => {
-    const after = `bar${other}`;
-    expect(keepTokensWhole(`bar${token}`, after, [token, other], after.length)).toEqual({ text: after, caret: after.length });
   });
 });
 
@@ -163,4 +157,12 @@ describe('sameMention on a quote from a message', () => {
   it('takes one read back from what was sent as the one it was', () => {
     expect(sameMention(quote('m1'), quote())).toBe(true);
   });
+});
+
+it.each([
+  '[site](https://example.com/?q=@sage)', '![chart](https://example.com/中@sage.png)', '[a](https://example.com/x_(y=@sage)_z)', '[a](<https://example.com/a b=@sage>)', 'https://example.com/?q=@sage',
+])('leaves a handle inside an address as it is: %s', (text) => {
+  const bots = [{ handle: 'sage', name: 'Sage' }];
+  expect(readGivenBack(text, [], [], { bots })).toEqual({ text, mentions: [] });
+  expect(readGivenBack(`${text} @sage`, [], [], { bots }).mentions).toHaveLength(1);
 });

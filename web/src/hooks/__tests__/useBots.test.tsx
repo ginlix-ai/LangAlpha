@@ -9,10 +9,11 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { cachedThreadRow, patchThreadTuning } from '@/lib/threadListCache';
 import type { Thread } from '@/types/api';
+import type { Bot } from '@/types/bots';
 import { botsClient, makeBot } from '@/pages/ChatAgent/components/bots/__tests__/fixtures';
 import { queryKeys } from '@/lib/queryKeys';
 import {
-  botsQuery, useBotConversation, useBotOptions, useBots, useCreateBot, useUpdateBot, useUploadBotPhoto,
+  botsQuery, useBotConversation, useBotOptions, useBots, useCreateBot, useOwnBots, useUpdateBot, useUploadBotPhoto,
 } from '../useBots';
 
 vi.mock('@/api/bots', () => ({
@@ -26,6 +27,16 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => { resolve = r; });
   return { promise, resolve };
 }
+
+describe("the person's own bots", () => {
+  const shared: Bot['shared'] = { workspace_id: 'ws', workspace_name: null, may_edit: false };
+  it.each([[true, ['b1']], [false, []]])('are listed only with the feature on (%s), without a shared one', (on, ids) => {
+    const client = botsClient({ on, bots: [makeBot({ bot_id: 'b1' }), makeBot({ bot_id: 'b2', shared })] });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useOwnBots(), { wrapper });
+    expect(result.current.map((bot) => bot.bot_id)).toEqual(ids);
+  });
+});
 
 describe("the bots' conversations", () => {
   it('are read with the list, and take a thread patch', async () => {

@@ -136,6 +136,14 @@ export function useBots({ fresh = false, read = true }: { fresh?: boolean; read?
   return { data, isPending, isError, refetch, enabled };
 }
 
+const NO_BOTS: Bot[] = [];
+
+/** The person's own bots, none while the feature is off, though the list stays cached. */
+export function useOwnBots(): Bot[] {
+  const { data, enabled } = useBots();
+  return useMemo(() => (enabled && data ? data.filter((bot) => !bot.shared) : NO_BOTS), [enabled, data]);
+}
+
 /** The conversations of `bots` the sidebar follows, by thread id. */
 export interface BotsAtWork {
   /** At work or waiting on their person, as the run states have it. */

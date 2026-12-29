@@ -1,12 +1,16 @@
 /** The `@` menu in the composer: what it offers by place, and what a pick sends. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { searchConversations } from '@/api/search';
 import { getRecentThreads, getWorkspaceThreads } from '@/pages/ChatAgent/utils/api';
 import { recentThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import ChatInput, { type ChatInputProps } from '../chat-input';
+import { copyDraft } from '../chat-input.clipboard';
+import { quoteToken } from '../chat-input.draftTokens';
+import { threadMention } from '../chat-input.threadMentions';
+import { words } from './tokenWords';
 
 const api = vi.hoisted(() => ({
   shared: { enabled: false, data: undefined as unknown, isError: false },
@@ -126,7 +130,7 @@ describe('ChatInput: the @ menu', () => {
     const { box, onSend } = open({ selectedWorkspaceId: 'ws-s' });
     await screen.findByText('Team notes');
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(box.value).toBe('@team-notes-4821 ');
+    expect(words(box.value)).toBe('Team notes ');
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(onSend.mock.calls[0][0].message).toBe('[Team notes](/chat/t/s1) ');
   });
@@ -165,48 +169,171 @@ describe('ChatInput: the @ menu', () => {
     await waitFor(() => expect(listed()[0]).toEqual(['Recent threads', ['Launch plan']]));
   });
 
-  it('sends a picked thread as a link to it, keeping its handle in the draft', async () => {
+  it('sends a picked thread as a link to it, showing its title in the draft', async () => {
     const { box, onSend } = open({}, 'Compare with @launch');
     await screen.findByText('Launch plan');
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(box.value).toBe('Compare with @launch-plan-4821 ');
+    expect(words(box.value)).toBe('Compare with Launch plan ');
+    expect(document.querySelector('.draft-token-chip svg')).toBeInTheDocument();
     expect(document.querySelector('.mention-autocomplete:not([inert])')).toBeNull();
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(onSend.mock.calls[0][0]).toMatchObject({
-      text: 'Compare with @launch-plan-4821 ',
       message: 'Compare with [Launch plan](/chat/t/launch-plan-4821) ',
-      mentions: [{ kind: 'thread', ref: 'launch-plan-4821', title: 'Launch plan', token: '@launch-plan-4821', workspaceId: 'ws-2' }],
+      mentions: [{ kind: 'thread', ref: 'launch-plan-4821', title: 'Launch plan', workspaceId: 'ws-2' }],
     });
   });
 
-  it('keeps the word a thread has when it is picked again', async () => {
+  it('is one mention when its thread is picked again', async () => {
     const { box, type, onSend } = open({}, '@launch');
     await screen.findByText('Launch plan');
     fireEvent.keyDown(box, { key: 'Enter' });
     type(`${box.value}and @launch`);
     await waitFor(() => expect(listed().flat(2)).toContain('Launch plan'));
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(box.value).toBe('@launch-plan-4821 and @launch-plan-4821 ');
+    expect(words(box.value)).toBe('Launch plan and Launch plan ');
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(onSend.mock.calls[0][0].message).toBe('[Launch plan](/chat/t/launch-plan-4821) and [Launch plan](/chat/t/launch-plan-4821) ');
   });
 
-  it("gives a thread a word that is no file's", async () => {
-    const { box, type, onSend } = open({ files: ['new-here-4821'] }, '@new');
-    await screen.findByText('New here');
+  it('holds two threads of one title apart, and frees the words of one deleted', async () => {
+    api.byWorkspace = [thread('p1', 'Plan', 1), thread('p2', 'Plan', 4, { handle: 'plan-7310' })];
+    api.recent = [];
+    const { box, type, onSend } = open({}, '@plan');
+    await screen.findAllByText('Plan');
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(box.value).toBe('@new-here-4821-2 ');
-    type(`${box.value}and @new-here-4821`);
-    fireEvent.keyDown(box, { key: 'Escape' });
+    type(`${box.value}and @plan`);
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(2));
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(onSend.mock.calls[0][0].message).toBe('[New here](/chat/t/new-here-4821) and @new-here-4821');
+    expect(words(box.value)).toBe('Plan and Plan 2 ');
+    box.setSelectionRange(0, 0);
+    fireEvent.keyDown(box, { key: 'Delete' });
+    expect(words(box.value)).toBe(' and Plan 2 ');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.calls[0][0].message).toBe(' and [Plan](/chat/t/plan-4821) ');
   });
 
-  it('writes a picked bot as its handle', async () => {
-    const { box } = open({}, '@sag');
+  it("shows a picked bot's name and sends its handle", async () => {
+    const { box, onSend } = open({}, '@sag');
     await screen.findByText('Sage');
     fireEvent.keyDown(box, { key: 'Tab' });
-    expect(box.value).toBe('@sage ');
+    expect(words(box.value)).toBe('Sage ');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.calls[0][0]).toMatchObject({ message: '@sage ', mentions: [{ kind: 'bot', handle: 'sage' }] });
+  });
+
+  it('tints the handle of a bot typed by hand', async () => {
+    const { type } = open({}, '');
+    type('ask @sage first');
+    expect(document.querySelector('.draft-token')).toHaveTextContent('@sage');
+  });
+
+  /** A clipboard, and the copy, cut and paste that go through it. */
+  const clipboard = () => {
+    const kept: Record<string, string> = {};
+    const clipboardData = { items: [], setData: (type: string, value: string) => { kept[type] = value; }, getData: (type: string) => kept[type] ?? '' };
+    const over = (box: HTMLTextAreaElement, start: number, end: number) => { box.focus(); box.setSelectionRange(start, end); };
+    return {
+      kept,
+      cut: (box: HTMLTextAreaElement) => { over(box, 0, box.value.length); fireEvent.cut(box, { clipboardData }); },
+      paste: (box: HTMLTextAreaElement, start = box.value.length, end = start) => { over(box, start, end); fireEvent.paste(box, { clipboardData }); },
+    };
+  };
+  const pickPlan = async (handle: string) => {
+    api.byWorkspace = [thread(handle, 'Plan', 1, { handle })];
+    api.recent = [];
+    const view = open({}, '@plan');
+    await screen.findAllByText('Plan');
+    fireEvent.keyDown(view.box, { key: 'Enter' });
+    return view;
+  };
+
+  it('keeps what a chip names when it is cut and pasted, beside another of that title', async () => {
+    const clip = clipboard();
+    const first = await pickPlan('plan-4821');
+    clip.cut(first.box);
+    expect(first.box.value).toBe('');
+    expect(clip.kept['text/plain']).toBe('[Plan](/chat/t/plan-4821) ');
+    cleanup();
+
+    const { box, onSend } = await pickPlan('plan-7310');
+    clip.paste(box);
+    expect(words(box.value)).toBe('Plan Plan 2 ');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.calls[0][0].message).toBe('[Plan](/chat/t/plan-7310) [Plan](/chat/t/plan-4821) ');
+  });
+
+  it('puts a pasted chip in the place of the one selected, words after it included', async () => {
+    const clip = clipboard();
+    const first = await pickPlan('plan-4821');
+    clip.cut(first.box);
+    clip.paste(first.box);
+    expect(words(first.box.value)).toBe('Plan ');
+    clip.paste(first.box, 0, first.box.value.length);
+    fireEvent.keyDown(first.box, { key: 'Enter' });
+    expect(first.onSend.mock.calls[0][0].message).toBe('[Plan](/chat/t/plan-4821) ');
+  });
+
+  it('restores the thread a deleted chip named, though its namesake was pasted since', async () => {
+    const clip = clipboard();
+    const other = await pickPlan('plan-7310');
+    clip.cut(other.box);
+    cleanup();
+
+    const { box, onSend } = await pickPlan('plan-4821');
+    const before = box.value;
+    fireEvent.keyDown(box, { key: 'Backspace' });
+    clip.paste(box);
+    expect(words(box.value)).toBe('Plan ');
+    // The browser hands back the text it had, a diff of which would cut into the token.
+    fireEvent.input(box, { target: { value: before }, inputType: 'historyUndo' });
+    expect(box.value).toBe(before);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.calls[0][0].message).toBe('[Plan](/chat/t/plan-4821) ');
+  });
+
+  it('pastes a long quote as the quote it was, though its words alone would be a pasted card', async () => {
+    const quote = { kind: 'quote', snippet: 'Revenue grew. '.repeat(200), from: { kind: 'message', speaker: 'Agent' } } as const;
+    const token = quoteToken(quote.snippet, []);
+    const clip = clipboard();
+    copyDraft({ setData: (type: string, value: string) => { clip.kept[type] = value; } } as unknown as DataTransfer, token, [{ ...quote, token }]);
+    const { box, onSend } = open({}, '');
+    clip.paste(box);
+    expect(words(box.value)).toMatch(/^Revenue grew/);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.calls[0][0].message).toMatch(/^<quote source="Agent">/);
+  });
+
+  it('sends a thread pasted over a command its title names, and does not run the command', async () => {
+    const onAction = vi.fn();
+    const { box, onSend } = open({ onAction }, '/comp');
+    await waitFor(() => expect(document.querySelector('.slash-cmd-name')).toHaveTextContent('/compact'));
+    fireEvent.mouseDown(document.querySelector('.slash-cmd-name')!.closest('.mention-autocomplete-item')!);
+    await waitFor(() => expect(box.value).toContain('/compact'));
+    const mention = threadMention({ ref: 'how-to-4821', title: 'How to /compact' }, []);
+    const clip = clipboard();
+    copyDraft({ setData: (kind: string, value: string) => { clip.kept[kind] = value; } } as unknown as DataTransfer, mention.token, [mention]);
+    clip.paste(box, 0, box.value.length);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onAction).not.toHaveBeenCalled();
+    expect(onSend.mock.calls[0][0].message).toBe('[How to /compact](/chat/t/how-to-4821)');
+  });
+
+  it('sends a mention that comes first in a side question', async () => {
+    const sent = vi.fn();
+    const { box } = open({ onSideChat: (take) => sent(take()) }, '/btw @sag');
+    await screen.findByText('Sage');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(sent.mock.calls[0][0].message).toBe('@sage ');
+  });
+
+  it('takes a chip out whole with one Backspace', async () => {
+    const { box } = open({}, 'ask @sag');
+    await screen.findByText('Sage');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Backspace' });
+    expect(box.value).toBe('ask ');
   });
 
   it('finds an older thread through the search', async () => {
@@ -269,7 +396,7 @@ describe('ChatInput: the @ menu', () => {
     const { box } = open({}, '@plan-1234');
     await screen.findByText('Rates');
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(box.value).toBe('@plan-1234 ');
+    expect(words(box.value)).toBe('Rates ');
   });
 
   it('holds Enter while the bots load', async () => {
@@ -316,7 +443,7 @@ describe('ChatInput: the @ menu with file_mentions on', () => {
     const { box } = open({ files: ['sage/notes.md'] }, '@sage');
     await waitFor(() => expect(listed()[0]).toEqual(['Bots', ['Sage']]));
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(box.value).toBe('@sage ');
+    expect(words(box.value)).toBe('Sage ');
   });
 
   it('waits for the thread of a whole handle before it takes a file', async () => {
@@ -332,7 +459,7 @@ describe('ChatInput: the @ menu with file_mentions on', () => {
     });
     await screen.findByText('Old plan');
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(box.value).toBe('@old-plan-1200 ');
+    expect(words(box.value)).toBe('Old plan ');
   });
 
   it('takes no file while a bot of that handle may still come', async () => {

@@ -1,15 +1,15 @@
 /* ====== ChatInput — tokens in the draft ====== */
 
-/* A `/skill` or `@file` where it was typed. The tint is drawn on a copy of the
+/* A `/skill`, `@file` or mention where it was typed. The tint is drawn on a copy of the
    draft under the textarea, with the same text in the same place: a textarea
    can hold no markup, and the words stay the textarea's own, so a tint a pixel
-   out is the worst that a mismatch can do. Its outline is a shadow rather than
-   padding, which would move the text out from over the words it marks. The
+   out is the worst that a mismatch can do. Its room at the sides is padding a
+   margin takes back, so the text stays over the words it marks. The
    layer sits over the textarea, letting everything through but a quote's token,
    which the pointer has to reach for its hover card.
 
-   A textarea can't color one word or hold an icon, so a draft with a quote in it
-   hands its words to the layer, and the textarea keeps the caret, the selection
+   A textarea can't color one word or hold an icon, so a draft with a quote, a
+   thread or a bot in it hands its words to the layer, and the textarea keeps the caret, the selection
    and all the input. `text-fill-color` is what hides them: the caret follows
    `color`. */
 .draft-token-layer {
@@ -17,6 +17,11 @@
   z-index: 1;
   top: 0;
   left: 0;
+  /* Room for the outline of a token at either end of a line, which this would
+     clip. The words keep the textarea's place and width. */
+  box-sizing: content-box;
+  margin-inline: -2px;
+  padding-inline: 2px;
   overflow: hidden;
   color: transparent;
   pointer-events: none;
@@ -25,11 +30,15 @@
 }
 
 .draft-token {
-  border-radius: 3px;
+  /* A pixel of shadow above and below at most: a line leaves about two, and two
+     tokens can sit on neighbouring lines. */
+  margin-inline: -1px;
+  padding-inline: 1px;
+  border-radius: 4px;
   /* This layer can sit above the textarea's own glyphs. */
   --draft-mark: color-mix(in srgb, var(--color-graphite) 12%, transparent);
   background-color: var(--draft-mark);
-  box-shadow: 0 0 0 2px var(--draft-mark);
+  box-shadow: 0 0 0 1px var(--draft-mark);
 }
 
 .draft-token-layer[data-shows-text] {
@@ -41,14 +50,45 @@
 }
 
 .draft-token-quote {
-  position: relative;
   color: var(--color-graphite);
   cursor: text;
   pointer-events: auto;
 }
 
-/* Over the room the token's own text leaves at its start. */
-.draft-token-quote > svg {
+/* A thread or a bot, as its chip once sent. Its token holds the room inside it,
+   so it leaves the spaces beside it to the text. A long one runs on to the next
+   line, each part of it with round ends. */
+.draft-token-chip {
+  margin-inline: 0;
+  padding-inline: 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* The blank room at a token's start, which its icon is placed over. It never
+   breaks, so the icon stays put on a token that runs over two lines. */
+.draft-token-lead {
+  position: relative;
+}
+
+.draft-token-mark {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1em;
+  color: var(--color-text-tertiary);
+  transform: translateY(-50%);
+}
+
+.draft-token-mark > svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+
+.draft-token-quote svg {
   position: absolute;
   top: 50%;
   left: 0;
