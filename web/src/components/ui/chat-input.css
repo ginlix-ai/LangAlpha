@@ -17,6 +17,11 @@
   z-index: 1;
   top: 0;
   left: 0;
+  /* Room for the outline of a token at either end of a line, which this would
+     clip. The words keep the textarea's place and width. */
+  box-sizing: content-box;
+  margin-inline: -2px;
+  padding-inline: 2px;
   overflow: hidden;
   color: transparent;
   pointer-events: none;

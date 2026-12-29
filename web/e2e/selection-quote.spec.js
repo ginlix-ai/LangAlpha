@@ -333,7 +333,9 @@ test.describe('quoting a selection', () => {
     await draft.pressSequentially('and a few more words to make this draft wrap at the narrower width');
     const widths = () => page.evaluate(() => {
       const textarea = document.querySelector('.chat-input-container textarea');
-      return [textarea.clientWidth, document.querySelector('.chat-input-container .draft-token-layer').offsetWidth];
+      const layer = document.querySelector('.chat-input-container .draft-token-layer');
+      const { paddingLeft, paddingRight } = getComputedStyle(layer);
+      return [textarea.clientWidth, layer.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)];
     });
     const before = await widths();
     // The column holds its width until the window is narrower than it is.
