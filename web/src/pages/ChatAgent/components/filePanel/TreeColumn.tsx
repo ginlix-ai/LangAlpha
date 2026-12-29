@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  Blocks,
   ArrowUpDown, CheckSquare, HardDrive, LayoutDashboard, RefreshCw, Search, Settings, Trash2, Upload, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -63,6 +64,8 @@ export interface TreeColumnProps {
   onUpload: () => void;
   /** Set while a file is being sent; the upload button becomes its cancel. */
   onCancelUpload: (() => void) | null;
+  /** This workspace's connectors and skills. */
+  onOpenWorkspaceSettings: (() => void) | null;
   onOpenSettings: (() => void) | null;
   /** The backup restore did not finish, so the listing may be short. */
   filesRestoreIncomplete: boolean;
@@ -253,9 +256,19 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                   {t('filePanel:systemDirs')}
                 </button>
               )}
+              {props.onOpenWorkspaceSettings && (
+                <button
+                  className="file-panel-icon-btn tap-target"
+                  onClick={props.onOpenWorkspaceSettings}
+                  aria-label={t('chatView:chat.workspaceSettings')}
+                  title={t('chatView:chat.workspaceSettings')}
+                >
+                  <Blocks className="h-4 w-4" />
+                </button>
+              )}
               {props.onOpenSettings && (
                 <button
-                  className="file-panel-icon-btn"
+                  className="file-panel-icon-btn tap-target"
                   onClick={props.onOpenSettings}
                   aria-label={t('chatView:chat.computerSettings')}
                   title={t('chatView:chat.computerSettings')}

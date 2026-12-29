@@ -48,6 +48,7 @@ from src.server.models.skill import (
     SkillSaveResult,
     SkillsResponse,
 )
+from src.server.models.workspace_selection import WorkspaceSelectionInput
 from src.server.services import skill_archive_storage
 from src.server.services.features import (
     get_disabled_builtin_skills,
@@ -78,6 +79,7 @@ from src.server.services.user_skills.listing import (
     assemble_skills,
     builtin_info,
     builtin_skill,
+    BundleState,
     bundle_state,
     catalog_info,
     offered_platform_skills,
@@ -102,6 +104,7 @@ from src.server.dependencies.principal import WorkspaceWriteUserId, computer_cal
 from src.server.services.org_catalog.delivery import catalog_delivery
 from src.server.services.workspace_files import sandbox_if_running
 from src.server.services.workspace_manager import WorkspaceManager
+from src.server.services.workspace_selection import apply_workspace_selection
 from src.server.utils.api import (
     CurrentUserId,
     OptionalUserId,
@@ -230,6 +233,11 @@ async def _upload_skill_archive(
     )
 
 
+def _refuse_bundle_off(bundles: BundleState, name: str) -> None:
+    if bundles.of(name)[1] is False:
+        raise HTTPException(status_code=409, detail=_BUNDLE_DISABLED)
+
+
 async def _catalog_names(user_id: str) -> frozenset[str]:
     """The organization's skill names that mark a row of the user's own as
     shadowed in the answer. Read ahead of a write, so a failed read cannot
@@ -286,6 +294,40 @@ async def patch_skill(
     return builtin_info(skill, enabled=name not in disabled, overrides=overrides)
 
 
+@router.patch("/{name}/workspaces", status_code=204)
+@handle_api_exceptions("choose workspaces for skill", logger)
+async def set_skill_workspaces(
+    name: str, body: WorkspaceSelectionInput, user_id: CurrentUserId
+) -> None:
+    """Choose the workspaces this skill is on in, new ones included.
+
+    For any skill every workspace gets: platform, the user's own or the
+    organization's. A workspace's own copy of the name is another skill, and
+    keeps its switch.
+    """
+    _validate_name_param(name)
+    row_id = None
+    # An organization's skill takes its name from the user's own.
+    if name not in await _catalog_names(user_id):
+        row = await get_user_skill(user_id, name)
+        if row is not None:
+            off = not row["enabled"]
+            row_id = row["user_skill_id"]
+            if body.switches_on and row["plugin_enabled"] is False:
+                raise HTTPException(status_code=409, detail=_BUNDLE_DISABLED)
+        elif builtin_skill(name) is not None:
+            off = body.switches_on and name in await get_disabled_builtin_skills(user_id)
+        else:
+            raise HTTPException(status_code=404, detail="Skill not found")
+        if off and body.switches_on:
+            raise HTTPException(status_code=409, detail=_USER_LEVEL_DISABLED)
+        if row is None and body.switches_on:
+            _refuse_bundle_off(await bundle_state(user_id), name)
+    await apply_workspace_selection(
+        user_id, "skill", name, body, missing="Skill not found", row_id=row_id
+    )
+
+
 @router.post("/{name}/move", response_model=SkillInfo)
 @handle_api_exceptions("move skill", logger)
 async def move_skill(name: str, body: SkillMoveInput, user_id: CurrentUserId):
@@ -307,13 +349,14 @@ async def move_skill(name: str, body: SkillMoveInput, user_id: CurrentUserId):
     for ws in (body.from_workspace_id, body.to_workspace_id):
         if ws is not None:
             await _require_owned_workspace(ws, user_id)
-    names = await _catalog_names(user_id)
+    catalog = await catalog_delivery(user_id)
     try:
         row = await move_user_skill(
             user_id,
             name,
             from_workspace_id=body.from_workspace_id,
             to_workspace_id=body.to_workspace_id,
+            name_is_orgs=catalog.may_hold(name),
         )
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
@@ -322,7 +365,7 @@ async def move_skill(name: str, body: SkillMoveInput, user_id: CurrentUserId):
     for ws in (body.from_workspace_id, body.to_workspace_id):
         if ws is not None:
             WorkspaceManager.schedule_skill_reconcile(ws, user_id, source="ws_move")
-    return own_row_info(row, names)
+    return own_row_info(row, catalog.names)
 
 
 async def _refuse_plugin_owned(user_id: str, name: str) -> None:
@@ -349,7 +392,10 @@ async def delete_skill(name: str, user_id: CurrentUserId):
             detail="Built-in skills can be disabled, not deleted",
         )
     await _refuse_plugin_owned(user_id, name)
-    row = await delete_user_skill(user_id, name, hand_made=True)
+    row = await delete_user_skill(
+        user_id, name, hand_made=True,
+        name_is_orgs=(await catalog_delivery(user_id)).may_hold(name),
+    )
     if row is None:
         # A plugin may have taken the name since it was read.
         await _refuse_plugin_owned(user_id, name)
@@ -644,9 +690,7 @@ async def patch_workspace_skill(
     # gone, which is the one outcome worse than refusing: the same asymmetry a
     # user-level disable already has, so it answers the same way.
     if body.enabled:
-        _, bundle_on = (await bundle_state(user_id)).of(name)
-        if bundle_on is False:
-            raise HTTPException(status_code=409, detail=_BUNDLE_DISABLED)
+        _refuse_bundle_off(await bundle_state(user_id), name)
     await set_workspace_skill_disable(workspace_id, name, not body.enabled)
     _schedule_disable_reconcile(workspace_id, user_id)
     overrides = free_overrides(await get_skill_command_overrides(user_id), catalog.names)

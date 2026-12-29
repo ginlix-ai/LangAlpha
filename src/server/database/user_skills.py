@@ -35,6 +35,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from src.server.database import pool
+from src.server.database.new_workspace_disables import forget_skill
 from src.server.database.pool import get_db_connection
 from src.server.database.session_lock import await_settled
 from src.server.database.user_lock import lock_user_writes
@@ -756,6 +757,7 @@ async def move_user_skill(
     *,
     from_workspace_id: str | None,
     to_workspace_id: str | None,
+    name_is_orgs: bool = False,
 ) -> dict[str, Any] | None:
     """Re-scope a skill row (user tier ↔ one workspace) in place.
 
@@ -768,7 +770,8 @@ async def move_user_skill(
     every workspace of the user for a move onto or off the user tier. Those
     markers describe the inherited skill, and the move either makes it the
     one every workspace inherits or leaves none to inherit, where a marker
-    left behind would disable it again once it moves back up.
+    left behind would disable it again once it moves back up. With
+    ``name_is_orgs`` they stay, as in ``delete_user_skill``.
 
     A plugin-owned row cannot move INTO a workspace; that raises ValueError
     and the route turns it into a 409. Detaching it on the way down was the
@@ -864,7 +867,8 @@ async def move_user_skill(
                 row = _row_to_dict(await cur.fetchone())
                 if row is None:
                     return None
-                if from_workspace_id is None or to_workspace_id is None:
+                on_account = from_workspace_id is None or to_workspace_id is None
+                if on_account and not name_is_orgs:
                     await cur.execute(
                         "DELETE FROM workspace_skill_disables "
                         "WHERE name = %s AND workspace_id IN ("
@@ -872,7 +876,8 @@ async def move_user_skill(
                         "WHERE user_id = %s)",
                         (name, user_id),
                     )
-                else:
+                    await forget_skill(cur, user_id, name)
+                elif not name_is_orgs:
                     for ws in (from_workspace_id, to_workspace_id):
                         await cur.execute(
                             "DELETE FROM workspace_skill_disables "
@@ -983,6 +988,7 @@ async def delete_user_skill(
     workspace_id: str | None = None,
     owned_by_plugin: str | None = None,
     hand_made: bool = False,
+    name_is_orgs: bool = False,
     conn=None,
 ) -> dict[str, Any] | None:
     """Delete a skill row in one scope, returning it so the caller can drop
@@ -993,12 +999,21 @@ async def delete_user_skill(
     silently overridden. Same predicate as the catalog's delete. ``hand_made``
     is the other side of it: a row no plugin owns, so an install that takes
     the name after the caller read it keeps its skill.
+
+    ``name_is_orgs`` says an organization's skill answers to the name, so what
+    the user chose for it, by workspace and for new ones, was chosen for that
+    skill and stays.
     """
     async with get_db_connection(conn) as db:
         async with db.transaction():
             async with db.cursor(row_factory=dict_row) as cur:
                 if workspace_id is not None:
                     await _lock_skill_sync_xact(cur, workspace_id)
+                else:
+                    # A workspace create copies the skill's choice into markers
+                    # this delete could not see until it commits, so the two
+                    # take turns.
+                    await lock_user_writes(cur, user_id)
                 await cur.execute(
                     f"DELETE FROM user_skills WHERE user_id = %s AND name = %s "
                     f"AND workspace_id IS NOT DISTINCT FROM %s "
@@ -1012,7 +1027,7 @@ async def delete_user_skill(
                 )
                 row = _row_to_dict(await cur.fetchone())
                 if row:
-                    if workspace_id is None:
+                    if workspace_id is None and not name_is_orgs:
                         # The deny-list markers describe THIS skill; leaving
                         # them would silently disable a later same-name
                         # upload (a different identity) in those workspaces.
@@ -1026,6 +1041,7 @@ async def delete_user_skill(
                             "WHERE user_id = %s)",
                             (name, user_id),
                         )
+                        await forget_skill(cur, user_id, name)
                     logger.info(
                         "[user_skills] delete user_id=%s workspace_id=%s name=%s",
                         user_id, workspace_id, name,

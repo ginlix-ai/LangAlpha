@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readChecklist } from '../ScopeControl';
+import { readChecklist } from '../../utils/reach';
 
 const scopeReach = (...args: Parameters<typeof readChecklist>) => readChecklist(...args).reach;
 

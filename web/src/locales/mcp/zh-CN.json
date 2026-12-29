@@ -21,40 +21,26 @@
     "pasteFirst": "请先粘贴值。"
   },
   "list": {
-    "title": "连接器",
     "addServer": "添加连接器",
-    "importJson": "导入 JSON",
-    "importHint": "粘贴 Claude Desktop 或 Cursor 格式的 mcpServers JSON 配置",
     "atCap": "你的账户已达到 {{max}} 个连接器的上限。请先在插件页移除一个。",
     "empty": "还没有连接器。添加一个，或导入 JSON 配置。"
   },
   "tab": {
-    "plugins": "插件",
-    "pluginsHint": "你账户中的连接器、技能、登录与密钥",
-    "accountHint": "连接器保存在你的账户中，并按工作区开启。在此添加的连接器在你的其他工作区以及之后新建的工作区中保持关闭，直到你在那里开启它。",
     "addNote": "将连接器添加到你的账户，并仅在当前工作区开启。你的其他工作区（包括之后新建的）默认不开启它。",
     "editTitle": "编辑连接器",
     "editSave": "保存并应用到所有工作区",
-    "startingWorkspace": "工作区启动中。启动完成后会自动检查你的连接器。",
-    "workspaceStopped": "工作区已停止。保存连接器会重新启动工作区并检查该连接器。",
     "savedWithWarnings": "连接器已保存（含提示）"
   },
   "row": {
-    "builtin": "内置",
-    "account": "账户",
-    "accountHint": "已安装在你的账户中。在此关闭只影响当前工作区。",
     "userDisabled": "已在插件页停用",
-    "toolCount_other": "{{count}} 个工具",
     "setupSecret": "设置 {{name}}",
-    "manageInPlugins": "在插件页管理",
-    "removeHint": "关闭即可在此停用。如需从账户中移除，请前往插件页。",
-    "reconnectInPlugins": "在插件页重新连接",
     "edit": "编辑",
     "testConnection": "测试连接",
     "delete": "删除",
     "enableAria": "启用 {{name}}",
     "disableAria": "禁用 {{name}}",
-    "actionsAria": "{{name}} 的操作"
+    "actionsAria": "{{name}} 的操作",
+    "toolCount_other": "{{count}} 个工具"
   },
   "status": {
     "connected": "已连接",
@@ -68,10 +54,7 @@
   "lifecycle": {
     "verifying": "验证中…",
     "starting": "工作区启动中…",
-    "waiting": "等待工作区启动",
-    "applying": "应用到 Agent…",
-    "appliesOnStart": "工作区启动后生效",
-    "ready": "就绪"
+    "waiting": "等待工作区启动"
   },
   "discover": {
     "failed": "无法列出它的工具",
@@ -89,7 +72,7 @@
     "detectedStdio": "本地命令，在你的工作区中运行",
     "detectedSse": "通过旧版 SSE 访问的远程连接器",
     "filledFrom": "已从“{{name}}”填充。",
-    "filledFromMore_other": "已从“{{name}}”填充。配置中还有 {{count}} 个连接器，可用“导入 JSON”一次添加。",
+    "filledFromMore_other": "已从“{{name}}”填充。配置中还有 {{count}} 个连接器。",
     "nameLabel": "名称",
     "namePlaceholder": "my_server",
     "nameHint": "字母、数字和下划线。已根据地址推荐，可自行修改。",
@@ -174,7 +157,8 @@
     "envKeyInvalid": "“{{name}}”不能用作变量名。请以字母或下划线开头，其后使用字母、数字、- 或 _。",
     "headerNameInvalid": "“{{name}}”不能用作请求头名称。请以字母或下划线开头，其后使用字母、数字、- 或 _。",
     "secretRefMalformed": "密钥引用不完整，请写成 ${vault:NAME}。",
-    "hostVariable": "这里不会替换 $NAME 这样的变量。请直接填写值，或用 ${vault:NAME} 引用已保存的密钥。"
+    "hostVariable": "这里不会替换 $NAME 这样的变量。请直接填写值，或用 ${vault:NAME} 引用已保存的密钥。",
+    "importAll": "导入全部 {{count}} 个"
   },
   "probe": {
     "checking": "正在检查连接器…",

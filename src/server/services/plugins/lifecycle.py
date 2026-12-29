@@ -58,6 +58,7 @@ from src.server.services.mcp_validation import (
     McpSignInRequired,
     SignInNeeded,
 )
+from src.server.services.org_catalog.delivery import catalog_delivery
 from src.server.services.plugins.bundled import bundled_names
 from src.server.services.plugins.checks import (
     CheckedServers,
@@ -500,6 +501,7 @@ async def uninstall_plugin(
     servers: list[dict[str, Any]] = []
     skills: list[dict[str, Any]] = []
     subagents: list[str] = []
+    catalog = await catalog_delivery(user_id)
     async with plugin_fan_out_lock(user_id):
         # Outside the transaction, only to name the fence. The authoritative
         # enumeration is the one under the row lock below.
@@ -528,6 +530,7 @@ async def uninstall_plugin(
                             skill["name"],
                             workspace_id=skill.get("workspace_id"),
                             owned_by_plugin=plugin_id,
+                            name_is_orgs=catalog.may_hold(skill["name"]),
                             conn=conn,
                         )
                         if row:

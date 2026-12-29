@@ -1,19 +1,17 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
-  deriveLifecycle,
+  checkingNoteKey,
   needsDiscoveryProbe,
   PROBE_KICK_WINDOW_MS,
   probeRowState,
   probeStillLanding,
   showsWorkspaceDetail,
-  type McpLifecycleInput,
 } from '../mcpState';
 import { canDisconnectOauth, isOauthBroken, needsOauthConnect } from '../oauthState';
 import type {
   EffectiveServer,
   McpOauthStatus,
-  McpStatus,
   ProbeVerdict,
 } from '../../../utils/api';
 import { httpCatalogServer } from '@/test/factories';
@@ -134,199 +132,31 @@ describe('needsDiscoveryProbe', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// deriveLifecycle
-// ---------------------------------------------------------------------------
-
-const BASE: McpLifecycleInput = {
-  status: 'pending',
-  enabled: true,
-  origin: 'user',
-  checking: false,
-  synced: false,
-  sandboxRunning: true,
-};
-
-describe('deriveLifecycle — terminal views', () => {
-  it('a builtin is always its plain pill, whatever the apply axis says', () => {
-    expect(deriveLifecycle({ ...BASE, origin: 'builtin', status: 'connected', synced: false }))
-      .toEqual({ kind: 'status', status: 'connected', enabled: true });
-  });
-
-  it('a disabled row is a pill before anything else is considered', () => {
-    expect(deriveLifecycle({ ...BASE, enabled: false, status: 'disabled', oauthStatus: 'revoked' }))
-      .toEqual({ kind: 'status', status: 'disabled', enabled: false });
-  });
-
-  it('a broken OAuth connection is the dominant truth', () => {
-    expect(deriveLifecycle({ ...BASE, origin: 'user', oauthStatus: 'revoked' }))
-      .toEqual({ kind: 'oauth', status: 'revoked' });
-  });
-
-  it('a connected OAuth row with no snapshot yet reads as plain Pending, not Verifying', () => {
-    expect(deriveLifecycle({ ...BASE, origin: 'user', oauthStatus: 'connected' }))
-      .toEqual({ kind: 'status', status: 'pending', enabled: true });
-  });
-
-  it('resolved-but-unhealthy statuses are pills', () => {
-    for (const status of ['error', 'needs_secret', 'unknown'] as const) {
-      expect(deriveLifecycle({ ...BASE, status })).toEqual({ kind: 'status', status, enabled: true });
-    }
-  });
-
-  it('collapses to the connected pill once verified AND applied', () => {
-    expect(deriveLifecycle({ ...BASE, status: 'connected', synced: true }))
-      .toEqual({ kind: 'status', status: 'connected', enabled: true });
-  });
-});
-
-describe('deriveLifecycle — progress track', () => {
-  it('an in-flight probe is Verifying', () => {
-    expect(deriveLifecycle({ ...BASE, checking: true })).toMatchObject({
-      kind: 'progress',
-      phase: 'verifying',
-      labelKey: 'mcp:lifecycle.verifying',
-      verifyState: 'active',
-      readyState: 'todo',
+describe('checkingNoteKey', () => {
+  const note = (server: Partial<EffectiveServer>, at: Partial<Parameters<typeof checkingNoteKey>[1]> = {}) =>
+    checkingNoteKey(makeServer(server), {
+      checking: false,
+      sandboxRunning: true,
+      sandboxWarming: false,
+      ...at,
     });
+
+  it('says what an unchecked connector waits on', () => {
+    expect(note({})).toBe('mcp:lifecycle.verifying');
+    expect(note({}, { sandboxRunning: false, sandboxWarming: true })).toBe('mcp:lifecycle.starting');
+    expect(note({}, { sandboxRunning: false })).toBe('mcp:lifecycle.waiting');
   });
 
-  it('pending on a running sandbox self-verifies', () => {
-    expect(deriveLifecycle(BASE)).toMatchObject({ phase: 'verifying', verifyState: 'active' });
+  it('says a check in flight whatever the row last knew', () => {
+    expect(note({ status: 'connected' }, { checking: true })).toBe('mcp:lifecycle.verifying');
   });
 
-  it('pending while a warm is in flight is Starting, not a dead Waiting', () => {
-    expect(deriveLifecycle({ ...BASE, sandboxRunning: false, sandboxWarming: true })).toMatchObject({
-      phase: 'starting',
-      labelKey: 'mcp:lifecycle.starting',
-      verifyState: 'active',
-    });
-  });
-
-  it('pending on a stopped, non-warming sandbox is Waiting', () => {
-    expect(deriveLifecycle({ ...BASE, sandboxRunning: false })).toMatchObject({
-      phase: 'waiting',
-      labelKey: 'mcp:lifecycle.waiting',
-      verifyState: 'todo',
-      readyState: 'todo',
-    });
-  });
-
-  it('verified but not applied is Applying, with the verify node done', () => {
-    expect(deriveLifecycle({ ...BASE, status: 'connected' })).toMatchObject({
-      phase: 'applying',
-      labelKey: 'mcp:lifecycle.applying',
-      verifyState: 'done',
-      readyState: 'active',
-    });
-  });
-
-  it('verified on a stopped sandbox promises the apply on start instead', () => {
-    expect(deriveLifecycle({ ...BASE, status: 'connected', sandboxRunning: false })).toMatchObject({
-      phase: 'applying',
-      labelKey: 'mcp:lifecycle.appliesOnStart',
-    });
-  });
-
-  it('a probe in flight on an already-connected row still reads Verifying', () => {
-    // Ordering: an explicit "Test connection" beats the apply axis in the label.
-    expect(deriveLifecycle({ ...BASE, status: 'connected', checking: true })).toMatchObject({
-      phase: 'verifying',
-      verifyState: 'done',
-      readyState: 'active',
-    });
-  });
-});
-
-describe('deriveLifecycle — the two branches removed as unreachable', () => {
-  // Exhaustive sweep of the input space, as proof rather than argument.
-  //
-  //  - `readyState: 'done'` required verified AND synced, and that pair returns
-  //    the connected pill one guard earlier. Dead for ANY input, coherent or not.
-  //  - the "Ready" label required a status that is neither pending nor connected
-  //    to survive every terminal guard, which leaves only 'disabled' — and
-  //    `status === 'disabled'` always travels with `enabled === false`, which
-  //    returns the disabled pill. Dead for every input the backend can produce.
-  //
-  // The type alone can't express that pairing, so `coherent()` states it: the
-  // backend sets status='disabled' exactly on the not-enabled branch
-  // (`_row_for` in app/mcp_servers.py), and the optimistic toggle in
-  // useMcpServers writes enabled+status together for the same reason.
-  const STATUSES: McpStatus[] = ['connected', 'error', 'needs_secret', 'disabled', 'pending', 'unknown'];
-  const OAUTH: Array<McpOauthStatus | null> = [null, 'connected', 'needs_reauth', 'refresh_ambiguous', 'revoked'];
-  const ORIGINS: Array<EffectiveServer['origin']> = ['builtin', 'user'];
-  const BOOLS = [true, false];
-
-  function everyView(): Array<{ input: McpLifecycleInput; view: ReturnType<typeof deriveLifecycle> }> {
-    const out: Array<{ input: McpLifecycleInput; view: ReturnType<typeof deriveLifecycle> }> = [];
-    for (const status of STATUSES)
-      for (const oauthStatus of OAUTH)
-        for (const origin of ORIGINS)
-          for (const enabled of BOOLS)
-            for (const checking of BOOLS)
-              for (const synced of BOOLS)
-                for (const sandboxRunning of BOOLS)
-                  for (const sandboxWarming of BOOLS) {
-                    const input: McpLifecycleInput = {
-                      status, oauthStatus, origin, enabled,
-                      checking, synced, sandboxRunning, sandboxWarming,
-                    };
-                    out.push({ input, view: deriveLifecycle(input) });
-                  }
-    return out;
-  }
-
-  /** Drop the pairing the backend cannot emit: 'disabled' while still enabled. */
-  const coherent = ({ input }: { input: McpLifecycleInput }) =>
-    !(input.status === 'disabled' && input.enabled);
-
-  it('never marks the ready node done — for ANY input, coherent or not', () => {
-    const offenders = everyView().filter(
-      ({ view }) => view.kind === 'progress' && String(view.readyState) === 'done',
-    );
-    expect(offenders).toEqual([]);
-  });
-
-  it('never emits the "Ready" label — a fully-ready row is the connected pill', () => {
-    const offenders = everyView().filter(
-      ({ view }) => view.kind === 'progress' && view.labelKey === 'mcp:lifecycle.ready',
-    );
-    expect(offenders).toEqual([]);
-  });
-
-  it('the only status that reaches the track is pending or connected', () => {
-    const reached = new Set(
-      everyView().filter(coherent).filter(({ view }) => view.kind === 'progress')
-        .map(({ input }) => input.status),
-    );
-    expect([...reached].sort()).toEqual(['connected', 'pending']);
-  });
-
-  it('degrades the impossible enabled+disabled pairing to Waiting, not a contradictory Ready', () => {
-    // The residual the old code labelled "Ready" while rendering a track with
-    // nothing done. If a backend regression ever produces it, the honest read
-    // is "waiting" — which is what the old `data-phase` already said.
-    expect(deriveLifecycle({ ...BASE, status: 'disabled', enabled: true })).toMatchObject({
-      kind: 'progress',
-      phase: 'waiting',
-      labelKey: 'mcp:lifecycle.waiting',
-      readyState: 'todo',
-    });
-  });
-
-  it('label and phase agree by construction on every reachable input', () => {
-    // The old code derived them separately; the only input where they diverged
-    // was the unreachable 'disabled'-while-enabled residual.
-    const byPhase: Record<string, string[]> = {
-      verifying: ['mcp:lifecycle.verifying'],
-      starting: ['mcp:lifecycle.starting'],
-      applying: ['mcp:lifecycle.applying', 'mcp:lifecycle.appliesOnStart'],
-      waiting: ['mcp:lifecycle.waiting'],
-    };
-    for (const { view } of everyView()) {
-      if (view.kind !== 'progress') continue;
-      expect(byPhase[view.phase]).toContain(view.labelKey);
-    }
+  it('is silent on a row nothing is going to check', () => {
+    expect(note({ status: 'connected' })).toBeNull();
+    expect(note({ status: 'error' })).toBeNull();
+    expect(note({ enabled: false }, { checking: true })).toBeNull();
+    expect(note({ origin: 'builtin' })).toBeNull();
+    expect(note({ oauth_status: 'connected' })).toBeNull();
   });
 });
 

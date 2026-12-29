@@ -13,7 +13,6 @@ import {
   getWorkspaceMcpServers,
   addWorkspaceMcpServer,
   updateWorkspaceMcpServer,
-  setWorkspaceMcpServerEnabled,
   discoverWorkspaceMcpServer,
   importWorkspaceMcpServers,
   getMcpCatalog,
@@ -26,7 +25,6 @@ import {
   updateMcpCatalogServer,
   deleteMcpCatalogServer,
   setMcpCatalogServerEnabled,
-  setMcpCatalogServerNewWorkspaces,
   setMcpCatalogServerBinding,
   mergeToolBinding,
   mergeOrderApproval,
@@ -45,48 +43,9 @@ import {
  * React Query hooks for MCP server config — mirror `useWorkspaces` /
  * `useApiKeys` patterns. A mutation bumps `config_version` in the DB and the
  * backend kicks a background apply that warms the sandbox if needed and brings
- * the live agent up to the new version; the GET reports the session's
- * `applied_config_version` so the row's lifecycle reflects real verify + apply
- * progress. Here we just invalidate the relevant caches.
- *
- * The enabled toggle is OPTIMISTIC with rollback on error (plan requirement):
- * the row flips instantly, and reverts if the PATCH fails.
+ * the live agent up to the new version. Here we just invalidate the relevant
+ * caches.
  */
-
-// ---------------------------------------------------------------------------
-// Anti-flicker
-// ---------------------------------------------------------------------------
-
-/**
- * Returns `value`, but suppresses a sub-`delayMs` dip from `true` to `false`:
- * once true, it stays true through a brief drop and only flips false if `value`
- * is still false after `delayMs`. An initial-mount false (or a value that goes
- * true) propagates immediately — only the true→false edge is debounced.
- *
- * Used for the MCP **apply axis** (`synced`). Every config mutation bumps the
- * workspace-wide `config_version`, so the instant you toggle ANY server, every
- * connected row's `applied >= config` check goes false for a frame until the
- * background apply catches up — flashing "Applying to agent…" on rows you never
- * touched (and churning the toggled row through Verifying→Applying→Connected).
- * Holding the last `true` across that fast apply keeps the pills steady; an
- * apply that genuinely lags past `delayMs` still surfaces "Applying…" honestly.
- */
-export function useDelayedFalse(value: boolean, delayMs: number): boolean {
-  const [shown, setShown] = useState(value);
-  const latest = useRef(value);
-  useEffect(() => {
-    latest.current = value;
-    if (value) {
-      setShown(true);
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (!latest.current) setShown(false);
-    }, delayMs);
-    return () => clearTimeout(timer);
-  }, [value, delayMs]);
-  return shown;
-}
 
 // ---------------------------------------------------------------------------
 // Queries
@@ -96,12 +55,11 @@ export function useDelayedFalse(value: boolean, delayMs: number): boolean {
  * Why the per-workspace poll is still running — and whether that reason is safe
  * to poll indefinitely. Three outcomes:
  *  - `{ poll: false }` — settled (or nothing to watch): stop.
- *  - `{ poll: true, bounded: false }` — a *backend-driven* wait (sandbox warming,
- *    or a numeric apply still catching up). These always resolve on their own
- *    (an apply can even defer behind a long agent turn), so poll freely.
+ *  - `{ poll: true, bounded: false }` — a *backend-driven* wait (sandbox warming).
+ *    It always resolves on its own, so poll freely.
  *  - `{ poll: true, bounded: true, sig }` — the *only* thing outstanding is
- *    discovery of `pending` rows. That advances via McpTab's auto-probe, which
- *    fires at most once per mount and never retries; if a probe can't move a row
+ *    discovery of `pending` rows. That advances via the Connectors tab's
+ *    auto-probe, which fires at most once per mount and never retries; if a probe can't move a row
  *    off `pending` (a thrown probe, or discovery that never settles server-side)
  *    the row stays `pending` forever. `sig` fingerprints the pending set so the
  *    caller can stop once it has been static too long instead of spinning.
@@ -115,16 +73,7 @@ function settleState(data: EffectiveServerList | undefined): SettleState {
   if (!data) return { poll: false };
   if (data.sandbox_warming) return { poll: true, bounded: false };
   if (!data.sandbox_running) return { poll: false };
-  // `applied_config_version == null` means no warm session has applied MCP config
-  // yet — that's a *settled* state for an idle running sandbox, NOT "behind".
-  // (An in-flight apply surfaces as `sandbox_warming` above, or as a numeric
-  // applied version that lags `config_version`.) Treating null as behind would
-  // poll forever while the panel is open; only a numeric lag counts as applying.
-  const applyingBehind =
-    data.applied_config_version != null &&
-    data.applied_config_version < data.config_version;
-  if (applyingBehind) return { poll: true, bounded: false };
-  // Exactly the rows McpTab will auto-probe (`needsDiscoveryProbe`).
+  // Exactly the rows the Connectors tab will auto-probe (`needsDiscoveryProbe`).
   const pending = data.servers.filter(needsDiscoveryProbe).map((s) => s.name).sort();
   if (pending.length === 0) return { poll: false };
   return { poll: true, bounded: true, sig: pending.join(',') };
@@ -133,8 +82,8 @@ function settleState(data: EffectiveServerList | undefined): SettleState {
 // A verify-only poll whose pending set hasn't changed in this long has stalled:
 // the mount-once auto-probe has already run and won't retry, so continuing to
 // poll just spins. Comfortably clears the backend's ~15s discovery debounce, so
-// a slow-but-resolving probe is never cut short. Warming/applying are exempt
-// (they're backend-bounded) — only the stuck-`pending` case is capped.
+// a slow-but-resolving probe is never cut short. Warming is exempt (it is
+// backend-bounded) — only the stuck-`pending` case is capped.
 const MAX_VERIFY_STALL_MS = 30_000;
 
 export function useWorkspaceMcpServers(workspaceId: string | null | undefined, enabled = true) {
@@ -146,7 +95,7 @@ export function useWorkspaceMcpServers(workspaceId: string | null | undefined, e
     queryFn: () => getWorkspaceMcpServers(workspaceId!),
     enabled: enabled && !!workspaceId,
     staleTime: 15_000,
-    // Self-stopping poll: ~2.5s while settling, off once verified + applied — or
+    // Self-stopping poll: ~2.5s while settling, off once verified — or
     // once a stuck verify-only wait exceeds MAX_VERIFY_STALL_MS.
     refetchInterval: (query) => {
       const state = settleState(query.state.data);
@@ -401,51 +350,6 @@ export function useUpdateWorkspaceMcpServer(workspaceId: string) {
   });
 }
 
-/** Optimistic enabled toggle with rollback on error. */
-export function useToggleWorkspaceMcpServer(workspaceId: string) {
-  const queryClient = useQueryClient();
-  const key = queryKeys.mcp.workspace(workspaceId);
-  return useMutation({
-    mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) =>
-      setWorkspaceMcpServerEnabled(workspaceId, name, enabled),
-    onMutate: async ({ name, enabled }) => {
-      await queryClient.cancelQueries({ queryKey: key });
-      const previous = queryClient.getQueryData<EffectiveServerList>(key);
-      if (previous) {
-        queryClient.setQueryData<EffectiveServerList>(key, {
-          ...previous,
-          servers: previous.servers.map((s) =>
-            s.name === name
-              // Reconcile status with the new enabled state in the SAME optimistic
-              // write so the row never churns through transient labels:
-              //  - Disabling → 'disabled' (a clean muted pill).
-              //  - Enabling → optimistic 'connected'. Toggling `enabled` doesn't
-              //    change the discovery fingerprint, so re-enabling a server that
-              //    was set up before reconnects from the cached schema with no
-              //    re-verify — jump straight to the steady pill instead of flashing
-              //    "Verifying…/Applying…". If it turns out unhealthy (missing
-              //    secret / config changed while off), the refetch corrects it
-              //    within a poll. Paired with the apply-axis anti-flicker
-              //    (useDelayedFalse on `synced`) so the version bump this mutation
-              //    triggers doesn't immediately bounce it back out of 'connected'.
-              ? { ...s, enabled, status: enabled ? 'connected' : 'disabled' }
-              : s,
-          ),
-        });
-      }
-      return { previous };
-    },
-    onError: (_err, _vars, context) => {
-      if (context?.previous) queryClient.setQueryData(key, context.previous);
-    },
-    onSettled: () => {
-      // The switch writes this workspace's marker, which the Plugins scope
-      // checklist reads off the catalog too.
-      invalidateMcpFanout(queryClient);
-    },
-  });
-}
-
 /**
  * Bulk-import a standard `mcpServers` blob (parsed JSON object). The backend
  * auto-extracts inline literal credentials into the account vault, so that
@@ -461,29 +365,6 @@ export function useImportWorkspaceMcpServers(workspaceId: string) {
     onSuccess: () => {
       invalidateMcpFanout(queryClient);
       queryClient.invalidateQueries({ queryKey: queryKeys.userVault.all });
-    },
-  });
-}
-
-/** Per-workspace enable toggle with the workspace id in the vars, for the
- * Plugins scope checklist, which addresses many workspaces from one row
- * (useToggleWorkspaceMcpServer serves the single-workspace pages). Writes
- * tombstones / builtin markers, so the catalog and builtin views change too:
- * whole-prefix invalidation. */
-export function useSetMcpServerEnabledInWorkspace() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      workspaceId,
-      name,
-      enabled,
-    }: {
-      workspaceId: string;
-      name: string;
-      enabled: boolean;
-    }) => setWorkspaceMcpServerEnabled(workspaceId, name, enabled),
-    onSuccess: () => {
-      invalidateMcpFanout(queryClient);
     },
   });
 }
@@ -598,24 +479,6 @@ export function useToggleMcpCatalogServer() {
   return useMutation({
     mutationFn: ({ name, enabled }: NameEnabled) => setMcpCatalogServerEnabled(name, enabled),
     ...optimisticCatalogRow(queryClient, (s, { enabled }: NameEnabled) => ({ ...s, enabled })),
-  });
-}
-
-/**
- * The scope menu's "On in new workspaces" on a user server. Optimistic on the
- * catalog row because the item keeps its menu open: until the refetch lands
- * the check would still show the old value, and a second click would resend
- * the one just written rather than undo it.
- */
-export function useSetMcpServerNewWorkspaces() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ name, enabled }: NameEnabled) =>
-      setMcpCatalogServerNewWorkspaces(name, enabled),
-    ...optimisticCatalogRow(queryClient, (s, { enabled }: NameEnabled) => ({
-      ...s,
-      enabled_in_new_workspaces: enabled,
-    })),
   });
 }
 

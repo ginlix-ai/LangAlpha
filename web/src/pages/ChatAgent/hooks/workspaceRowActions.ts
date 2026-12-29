@@ -12,6 +12,7 @@ import shellParts from 'virtual:packs/shell';
 import { refreshBots } from '@/lib/artifactCache';
 import { forgetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
 import { queryKeys } from '@/lib/queryKeys';
+import { rereadQueries } from '@/lib/rereadQueries';
 import { isCachedSharedWorkspace } from '@/lib/sharedWorkspaceFeed';
 import { scrollMemory } from '@/lib/scrollMemory';
 import { forgetNavPanelExpansion } from '../components/navExpansionStore';
@@ -40,15 +41,15 @@ export function invalidateWorkspaceMembership(queryClient: QueryClient): void {
 
 /**
  * Refresh after a workspace is created or duplicated. Besides membership, the
- * new workspace starts with every account server new workspaces start without
- * switched off, and a duplicate also copies what its source switched off,
- * built-ins included. The Plugins scope badges read those switches off both
- * the catalog and the built-in list.
+ * new workspace starts with every connector and skill new workspaces start
+ * without switched off, and a duplicate copies what its source switched off.
+ * The Plugins pages read those switches off the three account lists.
  */
 export function invalidateNewWorkspace(queryClient: QueryClient): void {
   invalidateWorkspaceMembership(queryClient);
-  void queryClient.invalidateQueries({ queryKey: queryKeys.mcp.catalog() });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.mcp.builtins() });
+  rereadQueries(queryClient, queryKeys.mcp.catalog());
+  rereadQueries(queryClient, queryKeys.mcp.builtins());
+  rereadQueries(queryClient, queryKeys.skills.all);
 }
 
 /**

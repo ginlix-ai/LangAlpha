@@ -257,8 +257,9 @@ export type McpOauthStatus =
 /** One row in the effective per-workspace MCP list. */
 export interface EffectiveServer {
   name: string;
-  /** 'user' = one of the account's servers (removed at /plugins). */
-  origin: 'builtin' | 'user';
+  /** 'user' = one of the account's servers (removed at /plugins); 'org' =
+   *  one the organization provides. */
+  origin: 'builtin' | 'user' | 'org';
   transport: McpTransport;
   enabled: boolean;
   /** True on every account row: an edit here changes the account server, so
@@ -300,8 +301,7 @@ export interface EffectiveServer {
    * read-only here and points at Plugins.
    */
   disabled_scope?: 'workspace' | 'user' | null;
-  /** Set when the row was installed by an Agent Plugins package (badge only;
-   * the row is managed at /plugins). */
+  /** The plugin the row came with, installed or shipped with the app. */
   plugin_name?: string | null;
 }
 
@@ -337,13 +337,6 @@ export interface EffectiveServerList {
    *  answers 409. */
   max_servers: number;
   config_version: number;
-  /**
-   * The MCP config version the *running* session has actually applied (loaded
-   * into the live agent), or null when no warm session exists. When this has
-   * caught up to `config_version`, the latest config is live — the
-   * version-accurate "synced" signal. Null/behind ⇒ "applying / will apply".
-   */
-  applied_config_version?: number | null;
   /**
    * True while the sandbox is transitioning *up* toward running (a proactive
    * MCP apply, or workspace entry, kicked a warm). Lets the UI keep polling and
@@ -436,8 +429,7 @@ export interface CatalogServer {
   /** Whether a workspace created later starts with this server on. False for
    * a server added from a workspace: it was wanted there, not everywhere, so
    * the next workspace should not start with it on. Changing it touches no
-   * existing workspace. Builtins and skills have no such setting and always
-   * start on. */
+   * existing workspace. */
   enabled_in_new_workspaces?: boolean;
   /** Set when the row was installed by an Agent Plugins package. Editing a
    * plugin-owned row detaches it (the badge clears; updates skip it). */
@@ -823,13 +815,6 @@ export async function deleteMcpCatalogServer(name: string) {
 export async function setMcpCatalogServerEnabled(name: string, enabled: boolean) {
   const { data } = await api.patch(`/api/v1/mcp/servers/${name}/enabled`, { enabled });
   return data as { name: string; enabled: boolean; warnings?: string[] };
-}
-
-/** Whether workspaces created later start with this server on. 404 once the
- *  server is gone. Brokerage rows live in the same table and take it too. */
-export async function setMcpCatalogServerNewWorkspaces(name: string, enabled: boolean) {
-  const { data } = await api.patch(`/api/v1/mcp/servers/${name}/new-workspaces`, { enabled });
-  return data as { name: string; enabled_in_new_workspaces: boolean };
 }
 
 /** Change how a catalog server's tools reach the model. 422 when a tool that

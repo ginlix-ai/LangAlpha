@@ -14,6 +14,7 @@ from typing import Any, Literal, TypeVar
 
 from harness.agent.middleware.skills import builtin_skills, list_skills
 from src.server.database.account_disables import AccountDisables, list_account_disables
+from src.server.database.new_workspace_disables import list_new_workspace_disables
 from src.server.database.user_skills import (
     list_all_user_skills,
     list_enabled_user_skills,
@@ -315,13 +316,15 @@ async def assemble_all_scopes(user_id: str, include_disabled: bool) -> dict[str,
 
     No shadowing or workspace-disable filtering here: each row appears exactly
     once, tagged with its scope (``workspace_id``) and, for all-workspaces
-    entries, the deny-list of workspaces that switched it off.
+    entries, the deny-list of workspaces that switched it off and whether a new
+    workspace starts with it.
     """
     (
         disabled_builtins,
         overrides,
         bundles,
         disables,
+        kept_out,
         catalog,
         rows,
     ) = await asyncio.gather(
@@ -329,6 +332,7 @@ async def assemble_all_scopes(user_id: str, include_disabled: bool) -> dict[str,
         get_skill_command_overrides(user_id),
         bundle_state(user_id),
         list_skill_disables_for_user(user_id),
+        list_new_workspace_disables(user_id),
         catalog_delivery(user_id),
         list_all_user_skills(user_id),
     )
@@ -336,6 +340,10 @@ async def assemble_all_scopes(user_id: str, include_disabled: bool) -> dict[str,
     disables_by_name: dict[str, list[str]] = {}
     for d in disables:
         disables_by_name.setdefault(d["name"], []).append(d["workspace_id"])
+
+    def reach(info: SkillInfo) -> None:
+        info.disabled_workspace_ids = sorted(disables_by_name.get(info.name, []))
+        info.enabled_in_new_workspaces = info.name not in kept_out.skills
 
     skills: list[SkillInfo] = []
     for entry in await offered_platform_skills(user_id, bundles.disables):
@@ -348,14 +356,12 @@ async def assemble_all_scopes(user_id: str, include_disabled: bool) -> dict[str,
             command_override=overrides.get(entry["name"]),
             bundles=bundles,
         )
-        info.disabled_workspace_ids = sorted(
-            disables_by_name.get(entry["name"], [])
-        )
+        reach(info)
         skills.append(info)
 
     for r in catalog.rows:
         info = catalog_info(r)
-        info.disabled_workspace_ids = sorted(disables_by_name.get(r["name"], []))
+        reach(info)
         skills.append(info)
 
     user_names = {r["name"] for r in rows if not r.get("workspace_id")}
@@ -366,8 +372,6 @@ async def assemble_all_scopes(user_id: str, include_disabled: bool) -> dict[str,
         if r.get("workspace_id"):
             info.shadows_inherited = r["name"] in user_names
         else:
-            info.disabled_workspace_ids = sorted(
-                disables_by_name.get(r["name"], [])
-            )
+            reach(info)
         skills.append(info)
     return {"skills": skills}

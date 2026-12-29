@@ -23,41 +23,27 @@
     "pasteFirst": "Paste the value first."
   },
   "list": {
-    "title": "Connectors",
     "addServer": "Add connector",
-    "importJson": "Import JSON",
-    "importHint": "Paste an mcpServers JSON config, as Claude Desktop or Cursor writes it",
     "atCap": "Your account is at its limit of {{max}} connectors. Remove one in Plugins first.",
     "empty": "No connectors yet. Add one or import a JSON config."
   },
   "tab": {
-    "plugins": "Plugins",
-    "pluginsHint": "Connectors, skills, sign-ins and keys on your account",
-    "accountHint": "Connectors live on your account and are switched on per workspace. One you add here stays off in your other workspaces, and in new ones, until you switch it on there.",
     "addNote": "Adds the connector to your account and switches it on only in this workspace. Your other workspaces, including new ones, start with it off.",
     "editTitle": "Edit connector",
     "editSave": "Save for all workspaces",
-    "startingWorkspace": "Starting the workspace. Your connectors are checked as soon as it's up.",
-    "workspaceStopped": "The workspace is stopped. Saving a connector starts it again and checks the connector.",
     "savedWithWarnings": "Connector saved with warnings"
   },
   "row": {
-    "builtin": "built-in",
-    "account": "account",
-    "accountHint": "Installed on your account. Switching it off here affects only this workspace.",
     "userDisabled": "Disabled in Plugins",
-    "toolCount_one": "{{count}} tool",
-    "toolCount_other": "{{count}} tools",
     "setupSecret": "Set up {{name}}",
-    "manageInPlugins": "Manage in Plugins",
-    "removeHint": "Switch it off to stop using it here. To remove it from your account, go to Plugins.",
-    "reconnectInPlugins": "Reconnect in Plugins",
     "edit": "Edit",
     "testConnection": "Test connection",
     "delete": "Delete",
     "enableAria": "Enable {{name}}",
     "disableAria": "Disable {{name}}",
-    "actionsAria": "Actions for {{name}}"
+    "actionsAria": "Actions for {{name}}",
+    "toolCount_one": "{{count}} tool",
+    "toolCount_other": "{{count}} tools"
   },
   "status": {
     "connected": "Connected",
@@ -71,10 +57,7 @@
   "lifecycle": {
     "verifying": "Verifying…",
     "starting": "Starting workspace…",
-    "waiting": "Waiting for workspace to start",
-    "applying": "Applying to agent…",
-    "appliesOnStart": "Applies when workspace starts",
-    "ready": "Ready"
+    "waiting": "Waiting for workspace to start"
   },
   "discover": {
     "failed": "Couldn't list its tools",
@@ -93,8 +76,8 @@
     "detectedStdio": "Local command, runs in your workspace",
     "detectedSse": "Remote connector over legacy SSE",
     "filledFrom": "Filled from \"{{name}}\".",
-    "filledFromMore_one": "Filled from \"{{name}}\". {{count}} more connector in the config: use Import JSON to add them all.",
-    "filledFromMore_other": "Filled from \"{{name}}\". {{count}} more connectors in the config: use Import JSON to add them all.",
+    "filledFromMore_one": "Filled from \"{{name}}\". The config holds {{count}} more connector.",
+    "filledFromMore_other": "Filled from \"{{name}}\". The config holds {{count}} more connectors.",
     "nameLabel": "Name",
     "namePlaceholder": "my_server",
     "nameHint": "Letters, digits and underscores. Suggested from the address; change it if you like.",
@@ -179,7 +162,8 @@
     "envKeyInvalid": "\"{{name}}\" can't be a variable name. Start with a letter or underscore, then use letters, digits, - or _.",
     "headerNameInvalid": "\"{{name}}\" can't be a header name. Start with a letter or underscore, then use letters, digits, - or _.",
     "secretRefMalformed": "This secret reference is incomplete. Write it as ${vault:NAME}.",
-    "hostVariable": "Variables like $NAME aren't filled in here. Use the value itself, or ${vault:NAME} for a key in Secrets."
+    "hostVariable": "Variables like $NAME aren't filled in here. Use the value itself, or ${vault:NAME} for a key in Secrets.",
+    "importAll": "Import all {{count}}"
   },
   "probe": {
     "checking": "Checking the connector…",

@@ -7,13 +7,11 @@ import type { BulkTarget } from '../components/useBulkSelection';
 import type { PluginListSurface } from '../hooks/usePluginListSurface';
 
 const api = vi.hoisted(() => ({
-  setWorkspaceMcpServerEnabled: vi.fn(async () => ({})),
-  setMcpCatalogServerNewWorkspaces: vi.fn(async () => ({})),
+  saveWorkspaceSelection: vi.fn(async () => {}),
 }));
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  setWorkspaceMcpServerEnabled: api.setWorkspaceMcpServerEnabled,
-  setMcpCatalogServerNewWorkspaces: api.setMcpCatalogServerNewWorkspaces,
+  saveWorkspaceSelection: api.saveWorkspaceSelection,
 }));
 vi.mock('@/pages/ChatAgent/utils/api/workspaces', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -24,17 +22,35 @@ import { queryKeys } from '@/lib/queryKeys';
 import { useMcpBulkActions } from '../hooks/useMcpBulkActions';
 
 beforeEach(() => {
-  api.setWorkspaceMcpServerEnabled.mockClear();
-  api.setMcpCatalogServerNewWorkspaces.mockClear();
+  api.saveWorkspaceSelection.mockClear();
 });
 
 /**
  * Bulk "All workspaces" has to reach the workspaces not created yet too, or a
  * server added from a workspace keeps a badge reading "2 workspaces" after the
- * button promised all of them. Only user rows have the setting, and only the
- * ones whose flag is off need the call.
+ * button promised all of them. Only the rows whose flag is off need the call.
  */
 describe('useMcpBulkActions: All workspaces', () => {
+  it("sets a built-in's choice for new workspaces, and leaves one that has it", async () => {
+    const builtin = (name: string, kept?: boolean): BuiltinMcpServer => ({
+      name, description: '', transport: 'stdio', enabled: true, enabled_in_new_workspaces: kept,
+    });
+    const run = vi.fn<(targets: BulkTarget[]) => void>();
+    const surface = {
+      selection: { selected: new Set(['builtin:kept_out', 'builtin:on']) },
+      run,
+    } as unknown as PluginListSurface;
+    const { result } = renderHookWithProviders(() =>
+      useMcpBulkActions({
+        builtins: [builtin('kept_out', false), builtin('on')], catalog: [], surface, workspaces: [],
+      }),
+    );
+    expect(result.current.scope.everywhereCount).toBe(1);
+    result.current.scope.onEverywhere();
+    for (const target of run.mock.calls[0][0]) await target.run();
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([['builtin', 'kept_out', { new_workspaces: true }]]);
+  });
+
   it('turns new workspaces on beside the deny clears, on user rows that start off', async () => {
     const workspaces = [
       { id: 'ws-a', name: 'Alpha' },
@@ -48,7 +64,7 @@ describe('useMcpBulkActions: All workspaces', () => {
       disabled_workspace_ids: ['ws-a'],
     };
     const catalog = [
-      // Switched off in one workspace and in new ones: both steps, one target.
+      // Switched off in one workspace and in new ones: one save.
       catalogServer({ name: 'off_both', enabled_in_new_workspaces: false, disabled_workspace_ids: ['ws-b'] }),
       // Nothing to clear, but new workspaces still start without it.
       catalogServer({ name: 'off_new', enabled_in_new_workspaces: false }),
@@ -71,7 +87,9 @@ describe('useMcpBulkActions: All workspaces', () => {
     const { result } = renderHookWithProviders(() =>
       useMcpBulkActions({ builtins: [builtin], catalog, surface, workspaces }),
     );
-    expect(result.current.scope.everywhereCount).toBe(3);
+    // User rows count once Home, one of their workspaces, is known.
+    expect(result.current.scope.everywhereCount).toBe(1);
+    await waitFor(() => expect(result.current.scope.everywhereCount).toBe(3));
 
     result.current.scope.onEverywhere();
     const targets = run.mock.calls[0][0];
@@ -82,18 +100,15 @@ describe('useMcpBulkActions: All workspaces', () => {
     ]);
     for (const target of targets) await target.run();
 
-    expect(api.setMcpCatalogServerNewWorkspaces.mock.calls).toEqual([
-      ['off_both', true],
-      ['off_new', true],
-    ]);
-    expect(api.setWorkspaceMcpServerEnabled.mock.calls).toEqual([
-      ['ws-a', 'builtin_srv', true],
-      ['ws-b', 'off_both', true],
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([
+      ['builtin', 'builtin_srv', { workspaces: { 'ws-a': true } }],
+      ['server', 'off_both', { workspaces: { 'ws-b': true }, new_workspaces: true }],
+      ['server', 'off_new', { new_workspaces: true }],
     ]);
 
-    // A refused flag fails the row's own target, which is what the runner
+    // A refused save fails the row's own target, which is what the runner
     // counts toward "N failed".
-    api.setMcpCatalogServerNewWorkspaces.mockRejectedValueOnce(new Error('gone'));
+    api.saveWorkspaceSelection.mockRejectedValueOnce(new Error('gone'));
     const offNew = targets.find((target) => target.key === 'catalog:off_new');
     await expect(offNew?.run()).rejects.toThrow('gone');
   });
@@ -121,10 +136,12 @@ describe('useMcpBulkActions: Only in', () => {
     const catalog = [
       // Already off in Beta; only what the next workspace starts with changes.
       catalogServer({ name: 'on_new', enabled_in_new_workspaces: true, disabled_workspace_ids: ['ws-b'] }),
-      // No flag: counts as on, so both steps run.
+      // No flag: counts as on, so one save carries both.
       catalogServer({ name: 'absent' }),
       // Already only in Alpha, new workspaces included: left out of the run.
-      catalogServer({ name: 'already_only', enabled_in_new_workspaces: false, disabled_workspace_ids: ['ws-b'] }),
+      catalogServer({
+        name: 'already_only', enabled_in_new_workspaces: false, disabled_workspace_ids: ['ws-b', 'home-1'],
+      }),
     ];
     const run = vi.fn<(targets: BulkTarget[]) => void>();
     const surface = {
@@ -142,6 +159,7 @@ describe('useMcpBulkActions: Only in', () => {
     const { result } = renderHookWithProviders(() =>
       useMcpBulkActions({ builtins: [builtin], catalog, surface, workspaces }),
     );
+    await waitFor(() => expect(result.current.scope.onlyInCount).toBe(4));
     result.current.scope.onOnlyIn(['ws-a']);
     const targets = run.mock.calls[0][0];
     expect(targets.map((target) => target.key).sort()).toEqual([
@@ -151,13 +169,10 @@ describe('useMcpBulkActions: Only in', () => {
     ]);
     for (const target of targets) await target.run();
 
-    expect(api.setMcpCatalogServerNewWorkspaces.mock.calls).toEqual([
-      ['on_new', false],
-      ['absent', false],
-    ]);
-    expect(api.setWorkspaceMcpServerEnabled.mock.calls).toEqual([
-      ['ws-b', 'builtin_srv', false],
-      ['ws-b', 'absent', false],
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([
+      ['builtin', 'builtin_srv', { workspaces: { 'ws-b': false }, new_workspaces: false }],
+      ['server', 'on_new', { workspaces: { 'home-1': false }, new_workspaces: false }],
+      ['server', 'absent', { workspaces: { 'ws-b': false, 'home-1': false }, new_workspaces: false }],
     ]);
   });
 });
@@ -195,7 +210,9 @@ describe('useMcpBulkActions: All workspaces and Home', () => {
     const targets = run.mock.calls[0][0];
     expect(targets.map((target) => target.key)).toEqual(['catalog:user_srv']);
     for (const target of targets) await target.run();
-    expect(api.setWorkspaceMcpServerEnabled.mock.calls).toEqual([['home-1', 'user_srv', true]]);
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([
+      ['server', 'user_srv', { workspaces: { 'home-1': true } }],
+    ]);
   });
 });
 
@@ -235,10 +252,9 @@ describe('useMcpBulkActions: Only in and Home', () => {
     result.current.scope.onOnlyIn(['ws-a']);
     for (const target of run.mock.calls[0][0]) await target.run();
 
-    expect(api.setWorkspaceMcpServerEnabled.mock.calls).toEqual([
-      ['ws-b', 'builtin_srv', false],
-      ['ws-b', 'user_srv', false],
-      ['home-1', 'user_srv', false],
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([
+      ['builtin', 'builtin_srv', { workspaces: { 'ws-b': false }, new_workspaces: false }],
+      ['server', 'user_srv', { workspaces: { 'ws-b': false, 'home-1': false } }],
     ]);
   });
 });
@@ -281,7 +297,7 @@ describe('useMcpBulkActions: a row a check refused', () => {
  * on would land in workspaces the user never picked from that row.
  */
 describe('useMcpBulkActions: a plugin that is off', () => {
-  it('leaves its rows out of both scope actions, as their checklists do', () => {
+  it('leaves its rows out of both scope actions, as their checklists do', async () => {
     const workspaces = [
       { id: 'ws-a', name: 'Alpha' },
       { id: 'ws-b', name: 'Beta' },
@@ -299,7 +315,7 @@ describe('useMcpBulkActions: a plugin that is off', () => {
     const { result } = renderHookWithProviders(() =>
       useMcpBulkActions({ builtins: [], catalog, surface, workspaces }),
     );
-    expect(result.current.scope.everywhereCount).toBe(1);
+    await waitFor(() => expect(result.current.scope.everywhereCount).toBe(1));
 
     result.current.scope.onEverywhere();
     result.current.scope.onOnlyIn(['ws-a']);

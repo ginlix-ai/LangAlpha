@@ -12,10 +12,10 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
-import type { ScopeWorkspace } from './ScopeControl';
+import type { ScopeWorkspace } from '../utils/reach';
 
 /**
- * The bulk counterpart of the row ScopeControl, rendered in the select-mode
+ * The bulk counterpart of the WorkspaceReach checklist, rendered in the select-mode
  * action bar. Same scope states, applied to the whole selection: all
  * workspaces, only a chosen set of workspaces (deny-list), or, where the tab
  * has workspace-tier rows, moved into one workspace (tier change). Each entry

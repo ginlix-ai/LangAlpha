@@ -19,6 +19,7 @@ Endpoints (user-scoped):
 - PUT    /api/v1/mcp/servers/{name}
 - PATCH  /api/v1/mcp/servers/{name}/enabled
 - PATCH  /api/v1/mcp/servers/{name}/new-workspaces
+- PATCH  /api/v1/mcp/servers/{name}/workspaces
 - PATCH  /api/v1/mcp/servers/{name}/binding
 - DELETE /api/v1/mcp/servers/{name}
 
@@ -45,6 +46,7 @@ from src.server.database.mcp_servers import (
     get_catalog_server,
     list_catalog_servers,
     list_scope_markers_for_user,
+    runs_on_account,
     set_catalog_server_new_workspace_default,
     update_catalog_server,
 )
@@ -62,9 +64,15 @@ from src.server.models.mcp_server import (
     catalog_row_to_response,
     parse_mcp_servers_payload,
 )
+from src.server.models.workspace_selection import WorkspaceSelectionInput
 from src.server.services import activity
+from src.server.services.account import refuse_user_connector
 from src.server.services.activity import Action
-from src.server.services.mcp_catalog import apply_catalog_enabled, detach_warning
+from src.server.services.mcp_catalog import (
+    apply_catalog_enabled,
+    detach_warning,
+    refuse_missing_sign_in,
+)
 from src.server.services.mcp_catalog_view import (
     catalog_write_warnings,
     decorate_row,
@@ -83,6 +91,7 @@ from src.server.services.mcp_probe import probe_configured, probe_result
 from src.server.services.mcp_saves import CatalogAdd, ServerEdit, parse_server
 from src.server.services.mcp_validation import check_servers
 from src.server.services.vault_invalidation import after_secrets_changed
+from src.server.services.workspace_selection import ACCOUNT_OFF, apply_workspace_selection
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
 
 logger = logging.getLogger(__name__)
@@ -628,6 +637,39 @@ async def set_new_workspace_default(
         "name": name,
         "enabled_in_new_workspaces": row["enabled_in_new_workspaces"],
     }
+
+
+@router.patch("/servers/{name}/workspaces", status_code=204)
+@handle_api_exceptions("choose workspaces for MCP server", logger)
+async def set_server_workspaces(
+    name: str, body: WorkspaceSelectionInput, user_id: CurrentUserId
+) -> None:
+    """Choose the workspaces this server is on in, new ones included."""
+    row = await get_catalog_server(user_id, name)
+    if row is None:
+        raise HTTPException(status_code=404, detail="MCP server not found")
+    if body.switches_on:
+        # The account's own switch answers first: signing in would not turn
+        # on a server the account keeps off.
+        if not runs_on_account(row):
+            raise HTTPException(status_code=409, detail=ACCOUNT_OFF)
+        await refuse_user_connector(
+            user_id, "Turning on a connector", url=row.get("url")
+        )
+        await refuse_missing_sign_in(user_id, row)
+    saved = await apply_workspace_selection(
+        user_id, "server", name, body,
+        missing="MCP server not found", row_id=row["user_mcp_server_id"],
+    )
+    for action, moved in (
+        (Action.CONNECTOR_ON, saved.on), (Action.CONNECTOR_OFF, saved.off),
+    ):
+        for workspace_id in moved:
+            activity.record(
+                user_id, action, resource=("mcp_server", name),
+                workspace_id=workspace_id,
+                detail={"name": name, "scope": "workspace"},
+            )
 
 
 @router.delete("/servers/{name}")

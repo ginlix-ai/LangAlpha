@@ -3,13 +3,15 @@ import {
   deleteSkill,
   deleteWorkspaceSkill,
   moveSkill,
+  saveWorkspaceSelection,
   setSkillEnabled,
   setWorkspaceSkillEnabled,
 } from '@/pages/ChatAgent/utils/api';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api';
 import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
 import type { BulkScopeSpec } from '../components/BulkScopeMenu';
-import { scopeLocked, type ScopeWorkspace } from '../components/ScopeControl';
+import { scopeLocked } from '../utils/scopeOff';
+import type { ScopeWorkspace } from '../utils/reach';
 import { buildBulkActions, type BulkActions } from '../utils/bulkActions';
 import { isEffectivelyEnabled, isPluginOwned, isPluginSuppressed } from '../utils/provenance';
 import { skillRowKey } from '../utils/rowKeys';
@@ -21,7 +23,9 @@ export function useSkillBulkActions(
   /** The rows on screen, not the whole account: see useBulkSelection. */
   visibleSkills: readonly SkillInfo[],
   surface: PluginListSurface,
-  workspaces: ScopeWorkspace[],
+  /** Null until the list is read: a choice made against part of it would
+   *  leave the rest as they were. */
+  workspaces: ScopeWorkspace[] | null,
 ): BulkActions & { scope: BulkScopeSpec } {
   const { t } = useTranslation();
   const homeId = useHomeWorkspaceId() ?? null;
@@ -31,23 +35,25 @@ export function useSkillBulkActions(
   // A workspace row goes to its workspace's endpoint, everything else to the account's.
   const workspaceOf = (s: SkillInfo) => (s.origin === 'workspace' ? s.workspace_id : null);
 
-  // Same eligibility as each row's own ScopeControl: the deny-list checklist
+  // Same eligibility as each row's own WorkspaceReach: the deny-list checklist
   // exists on user-tier rows it does not lock; tier moves exist for the user's own
   // uploads and workspace rows (plugin skills stay put, a shadowing workspace
   // row can't surface to a tier where its name is taken). An own row an
-  // organization skill shadows has no checklist: its workspace switch would
-  // reach the organization's skill of the name instead.
+  // organization skill shadows has no checklist: the name's choice is the
+  // organization's skill's.
   const scope = useScopeBulk<SkillInfo>(selected, {
-    workspaces,
+    workspaces: workspaces ?? [],
     run: (targets) => surface.run(targets, { verb: 'scope', noun: 'skill' }),
     key: skillRowKey,
     name: (s) => s.name,
     denyMarkers: (s) =>
-      s.origin !== 'workspace' && !scopeLocked(s) && !s.shadowed_by_org ? (s.disabled_workspace_ids ?? []) : null,
+      s.origin !== 'workspace' && !scopeLocked(s) && !s.shadowed_by_org && workspaces && homeId
+        ? (s.disabled_workspace_ids ?? [])
+        : null,
     // Home, which every deny checklist lists.
     homeWorkspaceId: () => homeId,
-    setWorkspaceEnabled: (s, workspaceId, enabled) =>
-      setWorkspaceSkillEnabled(workspaceId, s.name, enabled),
+    newWorkspacesOn: (s) => s.enabled_in_new_workspaces ?? true,
+    save: (s, selection) => saveWorkspaceSelection('skill', s.name, selection),
     promote: (s) =>
       s.origin === 'workspace' && s.workspace_id && !s.shadows_inherited
         ? () => moveSkill(s.name, s.workspace_id as string, null)
