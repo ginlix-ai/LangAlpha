@@ -254,3 +254,36 @@ async def test_a_hand_off_no_turn_read_starts_its_turn_on_the_model_it_named(nam
 
     body = mocks["post"].await_args.kwargs["body"]
     assert body.get("llm_model") == named
+
+
+@pytest.mark.asyncio
+async def test_a_message_queued_for_the_next_turn_is_sent_as_it_was_written():
+    """Its model, files and cards go with it, where a steer keeps its cards alone."""
+    files = [{"type": "file", "attachment_id": "a-1", "description": "q3.csv"}, CARD]
+    mocks = await _execute(
+        _payload(
+            widget_contexts=[CARD],
+            own_turn={"llm_model": "m-1", "additional_context": files, "locale": "en-US"},
+        )
+    )
+
+    body = mocks["post"].await_args.kwargs["body"]
+    assert body["llm_model"] == "m-1"
+    assert body["additional_context"] == files
+    assert body["locale"] == "en-US"
+    assert body["steer_job_id"] == JOB_ID
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "own_turn, outcome, kept",
+    [({"locale": "en-US"}, "drop", True), ({"locale": "en-US"}, "deleted", False), (None, "drop", False)],
+)
+async def test_a_refused_turn_keeps_only_a_message_the_tray_lists(own_turn, outcome, kept):
+    mocks = await _execute(
+        _payload(**({"own_turn": own_turn} if own_turn else {})),
+        post=AsyncMock(return_value=(outcome, None)),
+    )
+
+    assert [c.kwargs["max_attempts"] for c in mocks["defer"].await_args_list] == [0] * kept
+    assert mocks["finish"].await_count == int(not kept)

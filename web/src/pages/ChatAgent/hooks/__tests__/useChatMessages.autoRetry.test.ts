@@ -134,7 +134,7 @@ const sideDraft = (): ComposerDraft => ({ text: QUESTION, commands: [], files: [
 
 async function mountAndSend(
   additionalContext: Record<string, unknown>[] | null = null,
-  options: { draft?: ComposerDraft; subagentsAllowed?: boolean; packContext?: { chart_views: ChartView[] } } = {},
+  options: { draft?: ComposerDraft; subagentsAllowed?: boolean; nextTurn?: boolean; packContext?: { chart_views: ChartView[] } } = {},
 ) {
   const rendered = renderHookWithProviders(() => useChatMessages(WS, TID));
   await waitFor(() => expect(mockReplay).toHaveBeenCalled());
@@ -370,6 +370,19 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     const [first, again] = sendPosts();
     expect(first.body.subagents_allowed).toBe(false);
     expect(again.body.subagents_allowed).toBe(false);
+  });
+
+  it('still queues a message for the next turn when it resends one', async () => {
+    onSend = (n) => n === 1
+      ? sse('run-1', [STARTING, retryFrame(1, 'resend')], { drop: true })
+      : sse('run-2', ['event: steering_accepted\ndata: {"position": 1, "next_turn": true}\n\n'], { drop: false });
+
+    const { result } = await mountAndSend(null, { nextTurn: true });
+    await advance(1000);
+
+    expect(sendPosts().map((p) => p.body.next_turn)).toEqual([true, true]);
+    expect(result.current.queuedTurns.map((q) => q.content)).toEqual([QUESTION]);
+    expect(result.current.messages).toHaveLength(0);
   });
 
   it('sends the context the send carried with /retry', async () => {

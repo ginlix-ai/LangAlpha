@@ -80,6 +80,7 @@ export function chatInputMock() {
 /** Idle-state return for the mocked useChatMessages. */
 const baseChatState = () => ({
   messages: [] as Record<string, unknown>[],
+  queuedTurns: [],
   isLoading: false,
   hasActiveSubagents: false,
   awaitingReportBack: false,

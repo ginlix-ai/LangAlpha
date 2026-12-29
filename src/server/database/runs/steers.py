@@ -62,6 +62,13 @@ _STEER_TAKER_SQL = (
 _SEND_NOW_SQL = "COALESCE(({a}.payload->>'send_now')::boolean, false)"
 
 
+# The uploads that messages still queued for a turn of their own name, by id.
+QUEUED_UPLOADS_SQL = f"""SELECT ctx->>'attachment_id'
+    FROM hook_outbox o,
+         jsonb_array_elements(o.payload->'own_turn'->'additional_context') ctx
+    WHERE {_steer_sql(_LIVE_STEER_SQL)} AND ctx->>'attachment_id' IS NOT NULL"""
+
+
 def steer_ordering_key(thread_id: str, task_id: Optional[str] = None) -> str:
     """A steer's chain: the thread's own, apart from its report-backs so a
     parked steer never blocks one, or the task's."""
@@ -992,22 +999,54 @@ async def send_steer_now(
 ) -> bool:
     """Mark the user's steer Send now, while it still waits to be read;
     whether one was. A command the agent waits on is then moved to the
-    background however busy it is (``run_inbox_arrived``)."""
+    background however busy it is (``run_inbox_arrived``). One queued for the
+    next turn becomes a steer of this one, unless it carries files, which only
+    a turn of its own can take."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 f"""
                 UPDATE hook_outbox o
-                SET payload = o.payload || '{{"send_now": true}}'::jsonb
+                SET payload = (o.payload - 'own_turn') || '{{"send_now": true}}'::jsonb
                 WHERE o.ordering_key = %s
                   AND o.idempotency_key = %s
                   AND o.payload->>'user_id' = %s
                   AND {_steer_sql(_LIVE_STEER_SQL)}
+                  AND NOT COALESCE((o.payload->>'needs_own_turn')::boolean, false)
                 RETURNING o.hook_outbox_id
                 """,
                 (ordering_key, idempotency_key, user_id),
             )
             return await cur.fetchone() is not None
+
+
+async def take_back_steer(
+    thread_id: str, *, idempotency_key: str, user_id: str
+) -> Optional[Dict[str, Any]]:
+    """End the user's message while no turn has it, and give it back as they
+    wrote it (``_returned_entry``); None when one does, or it already ended.
+    One its executor is posting ends too: START then refuses that turn
+    (``claim_steer_for_turn``)."""
+    async with pool.get_db_connection() as conn:
+        async with conn.transaction():
+            async with conn.cursor(row_factory=dict_row) as cur:
+                rows = await _end_thread_steers(
+                    cur,
+                    {
+                        "okey": steer_ordering_key(thread_id),
+                        "run_id": None,
+                        "key": idempotency_key,
+                        "user_id": user_id,
+                    },
+                    "o.idempotency_key = %(key)s"
+                    " AND o.payload->>'user_id' = %(user_id)s"
+                    f" AND {_IS_USER_SQL}"
+                    " AND NOT (o.payload ? 'dispatched_run_id')"
+                    f" AND NOT {_steer_sql(_STEER_HELD_SQL)}",
+                    "returned",
+                )
+                await _give_back_comments(conn, rows, thread_id)
+    return _returned_entry(rows[0]) if rows else None
 
 
 async def has_live_hand_off(analyst_thread_id: str, home_thread_id: str) -> bool:
@@ -1185,6 +1224,19 @@ def _returned_entry(row: Dict[str, Any]) -> Dict[str, Any]:
         entry["artifact_comments"] = shown
     if cards := payload.get("widget_contexts"):
         entry["widget_contexts"] = cards
+    if (own_turn := payload.get("own_turn")) is not None:
+        entry["next_turn"] = True
+        if payload.get("needs_own_turn"):
+            entry["needs_own_turn"] = True
+        if payload.get("exhausted"):
+            entry["refused"] = True
+        # Named only: the bytes stay with the message.
+        if files := [
+            {"name": ctx.get("description") or "", "type": ctx["type"]}
+            for ctx in own_turn.get("additional_context") or []
+            if ctx.get("type") in ("image", "pdf", "file")
+        ]:
+            entry["files"] = files
     return entry
 
 

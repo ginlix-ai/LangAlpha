@@ -4,6 +4,7 @@
     "recall": "Bring {{name}} back to the header",
     "placeholder": "Message {{name}}",
     "placeholderLoading": "Type a follow-up to steer {{name}}...",
+    "placeholderLoadingKeys": "Steer {{name}}, or press {{keys}} to queue...",
     "emptyHint": "Say hello, or ask {{name}} for something.",
     "emptyLearns": "Just start. {{name}} works out what it's for from your first few messages.",
     "wroteDescription": "{{name}} wrote down what it's for",

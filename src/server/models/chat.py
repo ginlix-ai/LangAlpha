@@ -559,6 +559,15 @@ class ChatRequest(AsksSpeed):
         "(interrupts included) is dropped.",
     )
 
+    next_turn: bool = Field(
+        default=False,
+        description="Queue this message instead of steering: while a turn runs, "
+        "hold it whole (model, files and context included) and open the "
+        "thread's next turn with it once that turn completes. With no turn "
+        "running it is an ordinary send. Answered with `steering_accepted` "
+        "carrying `next_turn: true`.",
+    )
+
     # Idempotency (v4 attempt chain): one logical send = one request_key,
     # reused verbatim across network retransmits. The server dedups on it
     # (globally unique), so a lost-response resubmit reconnects to the

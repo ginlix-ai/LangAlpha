@@ -208,6 +208,7 @@
     },
     "forkFailed": "Couldn't open a new chat from here. Try again.",
     "requestFailed": "Failed to process request",
+    "queuedFilesNotReturned": "A queued message came back without its files. Attach them again.",
     "steeringNotEditable": "Steering messages can't be edited",
     "forkTitle": "{{title}} (fork)",
     "forkDivider": {
@@ -849,6 +850,17 @@
     "stopping": "Stopping…",
     "placeholderStopped": "Stopped — send a message to continue",
     "placeholderLoading": "Type a follow-up to steer the agent...",
+    "placeholderLoadingKeys": "Steer the agent, or press {{keys}} to queue...",
+    "queue": {
+      "label": "Queued messages",
+      "hint": "Goes out as its own message once the agent finishes",
+      "refused": "Couldn't send",
+      "refusedStatus": "A queued message couldn't be sent",
+      "actionFailed": "That didn't go through. The message is still queued.",
+      "refusedHint": "Edit it and send it again, or it goes out after the next turn",
+      "edit": "Edit",
+      "cancel": "Cancel"
+    },
     "placeholderSubagentsRunning": "Workers still running. Send a message or click a worker to instruct it.",
     "sideChat": {
       "title": "Side chat",

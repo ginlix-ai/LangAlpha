@@ -74,6 +74,8 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     messageError: null,
     threadId: h.threadId,
     threadModels: {},
+    queuedTurns: [],
+    isOwnRun: () => false,
     handleSendMessage: h.handleSendMessage,
     stopWorkflow: h.stopWorkflow,
     watchCommentSends: () => () => {},

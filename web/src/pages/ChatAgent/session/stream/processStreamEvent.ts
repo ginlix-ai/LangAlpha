@@ -437,6 +437,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // Handle steering_accepted events for the MAIN agent (user sent a message while agent streams).
     // Subagent steering_accepted events are handled below in the isSubagent block.
     if (eventType === 'steering_accepted' && !isSubagent) {
+      // Queued for the next turn: this one never delivers it.
+      if (event.next_turn) return;
       // The steering_accepted event's own `_eventId` is the boundary: every
       // earlier event in the Redis stream has a smaller id, every later one
       // has a larger id. Use it directly so the rollback filter knows what
@@ -559,6 +561,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       });
       if (clearedErrors.length > 0) rt.setMessageError((prev) => (clearedErrors.includes(prev) ? null : prev));
       for (const key of settledKeys) rt.requestKeyRef.current.delivered(key);
+      for (const e of entries) if ('request_key' in e && e.request_key) rt.leaveQueue(e.request_key);
 
       // 3. Create new assistant message placeholder (steering continuation — not a new backend turn),
       //    above any steer still waiting. Random suffix: the turn's first bubble uses the same

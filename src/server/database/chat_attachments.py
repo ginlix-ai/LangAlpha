@@ -336,7 +336,11 @@ async def expire_uploads(limit: int, error: str) -> list[ChatAttachmentRow]:
 
 
 async def expire_unsent(older_than: timedelta, limit: int, error: str) -> list[ChatAttachmentRow]:
-    """End ready attachments no message used within ``older_than``."""
+    """End ready attachments no message used within ``older_than``. One a
+    message queued for the next turn names is that message's, however long it
+    waits: its turn marks it sent."""
+    from src.server.database.runs.steers import QUEUED_UPLOADS_SQL
+
     return await _many(
         f"""
         UPDATE chat_attachments
@@ -345,6 +349,7 @@ async def expire_unsent(older_than: timedelta, limit: int, error: str) -> list[C
             SELECT attachment_id FROM chat_attachments
             WHERE state = 'ready' AND sent_at IS NULL
               AND ready_at < NOW() - %(older_than)s
+              AND attachment_id::text NOT IN ({QUEUED_UPLOADS_SQL})
             ORDER BY ready_at
             LIMIT %(limit)s
             FOR UPDATE SKIP LOCKED

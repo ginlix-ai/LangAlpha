@@ -24,6 +24,8 @@ import { useWidgetPromptActions } from '../../ChatAgent/components/chatView/useW
 import { newThreadCarry } from '../../ChatAgent/components/chatView/newThreadCarry';
 import { ThreadMessageContext, useThreadMessageAction } from '../../ChatAgent/contexts/ThreadMessageContext';
 import { usePublishFile } from '../../ChatAgent/components/chatView/usePublishFile';
+import { QueuedTray } from '../../ChatAgent/components/chatView/QueuedTray';
+import { useForeignRunCatchUp } from '../../ChatAgent/hooks/useForeignRunCatchUp';
 import { useComposerGiveBack } from '../../ChatAgent/components/chatView/useComposerGiveBack';
 import { SubagentTelemetryContext, useHistoryTelemetry } from '../../ChatAgent/components/SubagentTelemetryContext';
 import { CliQueueLine } from '../../ChatAgent/components/CliQueueNotice';
@@ -403,6 +405,15 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // The market panel's thread is what the user is looking at — same active
   // contract as ChatAgent (no unseen dot for watched finishes, seen on open).
   useActiveThreadPublisher(hidden ? null : threadId);
+  // A queued message opens its turn on the server, and this shows it.
+  useForeignRunCatchUp({
+    threadId,
+    isActive: !hidden,
+    busy: isLoading || isLoadingHistory,
+    awaitingReportBack: chat.awaitingReportBack,
+    isOwnRun: chat.isOwnRun,
+    catchUp: chat.reconnectIfStaleRun,
+  });
   // The thread once the server has named it; undefined for a new chat.
   const realThreadId = threadId && threadId !== '__default__' ? threadId : undefined;
 
@@ -887,6 +898,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       )}
 
       {captureStatus}
+      <QueuedTray chat={chat} composer={chatInputRef} />
       <ChatInput
         threadTurnModels={threadTurnModels}
         sendHeld={!!captureStatus}

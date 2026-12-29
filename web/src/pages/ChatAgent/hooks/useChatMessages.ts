@@ -28,6 +28,7 @@ import type { CancelOutcome, HeldSteer } from '../utils/cancelOutcome';
 // Imported from the dependency-free signal module (not `../utils/api`) so this
 // keeps decoding wire status even in the hook tests that fully mock `../utils/api`.
 import { reportOwedForStatus, shouldArmForStatus } from '../utils/reportBackSignal';
+import { useQueuedTurns } from './useQueuedTurns';
 import { useReportBackWatch } from './useReportBackWatch';
 import { useChatFeedback } from './useChatFeedback';
 import { toast } from '@/components/ui/use-toast';
@@ -63,6 +64,7 @@ import { createRequestKeyTracker, sendFingerprint, sharedSideIds, type SendOutco
 import { commentSendOf, openerMatchText, readArtifactCommentsShown } from '../components/artifactComments/artifactCommentSend';
 import { afterCompaction, withServerTotals, withoutServerTotals } from '../session/tokenUsage';
 import { readSender } from '../session/turnSender';
+import type { QueuedSend, QueuedTurn } from '../session/queuedTurns';
 import { BUSY_REFUSAL_KEYS, admissionRefusalWords, createForkRefusalRecovery, forkRefusalMessage, isOthersTurnRefusal, isRecoverableRetryRefusal, isStaleForkRefusal, type BusyCode, type ForkCut } from './utils/forkRefusal';
 import { createEditDraftStore, sameDraftMessage, type EditDraft } from './utils/editDrafts';
 import { settleStoppedBubble } from '../session/stream/stopBubble';
@@ -700,6 +702,14 @@ export function useChatMessages(
   // retransmits of the same send until its first frame proves acceptance.
   // It also settles each request's file comments, which the host watches.
   const [requestKeys] = useState(createRequestKeyTracker);
+  const { queuedTurns, sendQueuedNow, editQueued, cancelQueued, ...queue } = useQueuedTurns({
+    threadId,
+    idle: !isLoading && !isLoadingHistory,
+    onMissed: () => requestThreadReload(),
+    onSteered: (row) => showSentNow(row),
+    onEdit: (returned) => giveBackStoppedSteers([returned], []),
+    onCancel: (requestKey, returned) => settleCancelled(requestKey, returned),
+  });
   const { queuedShares } = requestKeys;
   const requestKeyRef = useRef(requestKeys);
   // What each failed reply's Retry sends, once the client stops retrying it,
@@ -853,6 +863,7 @@ export function useChatMessages(
     historyPendingTaskToolCallIdsRef,
     recentlySentTrackerRef,
     requestKeyRef,
+    leaveQueue: (key) => { if (queue.dequeue(key)) requestKeys.delivered(key); },
     offloadBatchRef,
     replayedRunIdsRef,
     subagentStateRefsRef,
@@ -996,6 +1007,7 @@ export function useChatMessages(
         // bubbles go with the messages above, so nothing would ever send them.
         notRunningGenRef.current += 1;
         dropParked();
+        queue.clear();
         setIsCompacting(false);
         // A send held on the thread we're leaving is no wait of B's, nor
         // is its CLI wait or where its turn ran. A workspace starting is
@@ -1475,10 +1487,14 @@ export function useChatMessages(
       // blanket completion of inline subagent cards: each is born with its real
       // status from the replayed task-artifact stamp, and one would clobber a
       // legitimately 'cancelled' card.
-      const pendingSteers = (status.pending_steers ?? []).filter((p) => p.content || p.artifact_comments || p.widget_contexts?.length);
+      const pendingSteers = (status.pending_steers ?? []).filter((p) => !p.next_turn && (p.content || p.artifact_comments || p.widget_contexts?.length));
       const pendingKeys = new Set(pendingSteers.map((p) => p.request_key).filter((key): key is string => !!key));
       const settleEndedRun = (ok: boolean) => {
         if (cancelled || sessionEpochRef.current !== sessionEpochAtStart) return;
+        // In the commit that draws the turns: a queued message leaves the tray
+        // as its own turn shows. A status that could not be read names none.
+        const listed = status.pending_steers;
+        if (ok && listed) queue.sync(listed, snapshotAtMs);
         // A steer a give-up kept queued, in a run that ended without the
         // replay delivering it, is queued no more unless the status still
         // lists it: the server made it a turn of its own, which shows when it
@@ -2027,6 +2043,16 @@ export function useChatMessages(
     }
   };
 
+  /** Rolls back the side chat receipts of messages no turn will read. */
+  const dropShares = (keys: Set<string>) => {
+    for (const key of keys) queuedShares.delete(key);
+    // Queue the rollback ahead of the next Add without delaying the
+    // composer's handoff. Add also checks missing receipts on the server.
+    void undoReturnedShares(threadId, keys).catch((error) => {
+      console.warn('[stopWorkflow] could not roll back side chat receipts', error);
+    });
+  };
+
   /**
    * Puts the user's steers a stop took back into the composer, oldest first,
    * and removes the bubbles that showed them waiting: those the run handed
@@ -2038,7 +2064,8 @@ export function useChatMessages(
     returned: readonly HeldSteer[],
     unsent: readonly {
       message: string;
-      steerId: string;
+      /** Its bubble; one queued for the next turn has none. */
+      steerId?: string;
       additionalContext?: Record<string, unknown>[] | null;
       attachmentMeta?: AttachmentMeta[] | null;
       modelOptions?: SendOptions;
@@ -2047,11 +2074,14 @@ export function useChatMessages(
   ) => {
     const transcript = liveMessages.get();
     const keyOf = (m: ChatMessage) => (m as { requestKey?: string }).requestKey;
-    const drop = new Set<string>(unsent.map((u) => u.steerId));
+    const drop = new Set<string>(unsent.flatMap((u) => u.steerId ?? []));
     const parts: (string | ComposerDraft)[] = [];
     const seen = new Set<string>();
     const returnedKeys = new Set<string>();
-    const restore: HeldSteer[] = [];
+    // Oldest first: each as the server has it, or whole where this tab still
+    // holds what it sent (one queued for the next turn).
+    const back: (HeldSteer | QueuedSend)[] = [];
+    let filesLost = false;
     const drafts: ComposerDraft[] = [];
     for (const steer of returned) {
       const key = steer.request_key;
@@ -2075,43 +2105,40 @@ export function useChatMessages(
           && !m.steeringDelivered && !!m.steering && String(m.content ?? '').trim() === text);
         if (copy) drop.add(copy.id as string);
       }
-      restore.push(steer);
+      const sent = key ? queue.dequeue(key)?.sent : undefined;
+      if (!sent && steer.files?.length) filesLost = true;
+      back.push(sent ?? steer);
     }
+    const restore = back.filter((b): b is HeldSteer => 'content' in b);
     const chips = returnedKeys.size ? returnedSideDrafts(threadId, restore, atStop) : null;
     if (returnedKeys.size) {
-      for (const key of returnedKeys) queuedShares.delete(key);
-      // Queue the rollback ahead of the next Add without delaying the
-      // composer's handoff. Add also checks missing receipts on the server.
-      void undoReturnedShares(threadId, returnedKeys).catch((error) => {
-        console.warn('[stopWorkflow] could not roll back side chat receipts', error);
-      });
+      dropShares(returnedKeys);
     }
     if (threadIdRef.current !== threadId) return;
-    for (const steer of restore) {
-      const restored = steer.request_key && chips?.get(steer.request_key);
-      if (restored) drafts.push(restored);
-      parts.push(restored || steer.content);
-    }
     // One that never went comes back as the composer held it, its pills and
     // files with its text; one sent without that, as the text that went.
-    for (const u of unsent) {
-      const draft = u.modelOptions?.draft;
+    for (const b of [...back, ...unsent]) {
+      const draft = 'content' in b
+        ? b.request_key && chips?.get(b.request_key)
+        : b.modelOptions?.draft;
       if (draft) drafts.push(draft);
-      parts.push(draft ?? u.message);
+      parts.push(draft || ('content' in b ? b.content : b.message));
     }
     if (drop.size > 0) setMessages((prev) => prev.filter((m) => !drop.has(m.id as string)));
     // One handoff preserves the order of plain and chip-bearing steers.
     const plain = drafts.length ? '' : joinDrafts(parts).text;
     if (plain) giveBackSteering(plain);
     // The box's draft has its files, but not a picture its host sent beside them.
-    const files = unsent.flatMap((u) => [
+    const whole = [...back.filter((b): b is QueuedSend => !('content' in b)), ...unsent];
+    const files = whole.flatMap((u) => [
       ...(u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)),
       ...inlinePicturesOf(u.attachmentMeta),
     ]);
     const cards = [
       ...restore.flatMap((s) => s.widget_contexts ?? []),
-      ...unsent.flatMap((u) => u.modelOptions?.widgetSnapshots ?? []),
+      ...whole.flatMap((u) => u.modelOptions?.widgetSnapshots ?? []),
     ];
+    if (filesLost) setMessages((prev) => appendMessage(prev, createNotificationMessage(t('chatView:chat.queuedFilesNotReturned'), 'warning')));
     if (drafts.length > 0 || files.length > 0 || cards.length > 0) {
       setReturnedDraft((prev) => ({
         // Joined to what an earlier stop gave back too, whose tokens may read as these.
@@ -2121,6 +2148,29 @@ export function useChatMessages(
         widgetSnapshots: cards.length > 0 ? [...(prev?.widgetSnapshots ?? []), ...cards] : prev?.widgetSnapshots,
       }));
     }
+  };
+
+  /** Draws a queued message sent into the running turn, waiting to be read. */
+  const showSentNow = (row: QueuedTurn) => {
+    const steer: UserMessage = {
+      ...createUserMessage(row.content, newestTurn(liveMessages.get()) ?? undefined, {
+        widgetSnapshots: row.widgetSnapshots, artifactComments: row.artifactComments,
+      }),
+      steering: true,
+      steerAccepted: true,
+      requestKey: row.requestKey,
+      ...(currentRunIdRef.current ? { steeredRunId: currentRunIdRef.current } : {}),
+    };
+    setMessages((prev) => appendMessage(prev, steer));
+  };
+
+  /** Lets go of what a cancelled message was sent with. */
+  const settleCancelled = (requestKey: string, returned: HeldSteer) => {
+    const comments = readArtifactCommentsShown(returned.artifact_comments);
+    if (comments) requestKeys.returned(comments);
+    requestKeys.spend(requestKey);
+    requestKeys.settle(requestKey, 'dropped');
+    dropShares(new Set([requestKey]));
   };
 
   /**
@@ -2169,6 +2219,149 @@ export function useChatMessages(
   };
 
   /**
+   * POSTs a message to the turn this view shows running, which only answers
+   * that the server holds it (`onAccepted`), or throws its refusal.
+   */
+  const postSteer = async (
+    { message, additionalContext, modelOptions }: Pick<QueuedSend, 'message' | 'additionalContext' | 'modelOptions'>,
+    requestKey: string,
+    onAccepted: (event: Record<string, unknown>) => void,
+  ): Promise<void> => {
+    const { artifactComments, packContext, nextTurn } = modelOptions;
+    // The refusal the stream answered with, once it started: the same answer
+    // the route gives as a 409 before it does.
+    const answered: { refusal: Record<string, unknown> | null } = { refusal: null };
+    let accepted = false;
+    const result = await sendChatMessageStream(message, workspaceId, threadId, {
+      requireSideChat: !!sideChat,
+      onEvent: (event) => {
+        if (event.event === 'steering_accepted') {
+          accepted = true;
+          onAccepted(event);
+          return;
+        }
+        // A steer-only POST carries no turn of its own: its one other
+        // answer is a refusal.
+        if (event.event === 'error' && !answered.refusal) answered.refusal = event;
+      },
+      additionalContext,
+      locale: userLocale,
+      timezone: userTimezone,
+      platform,
+      device: sendingDevice(),
+      onRunIdResolved: () => requestKeys.spend(requestKey),
+      requestKey,
+      steerOnly: true,
+      // A steer runs as the turn it joins; one queued is a turn of its own.
+      ...(nextTurn ? {
+        nextTurn,
+        llmModel: modelOptions.model || null,
+        reasoningEffort: modelOptions.reasoningEffort || null,
+        speed: modelOptions.speed ?? null,
+        keepFullContext: modelOptions.keepFullContext,
+      } : {}),
+      artifactComments: commentSendOf(artifactComments),
+      packContext,
+    });
+    const frame = answered.refusal;
+    if (frame) {
+      const text = typeof frame.error === 'string' ? frame.error : '';
+      throw Object.assign(new Error(text || 'Failed to send message'), {
+        status: 409,
+        errorInfo: { code: frame.code, message: text },
+      });
+    }
+    // No answer, and no way to know: a delivery can still clear a steer. One
+    // queued has nothing else to say it got there, so it needs the answer.
+    if (!accepted && (nextTurn || result.disconnected)) throw new Error('Failed to send message');
+  };
+
+  /** After a steer's POST ends: what waited on its answer goes on. */
+  const steerAnswered = (seq: number) => {
+    steersInFlightRef.current.delete(seq);
+    if (notRunningSendsRef.current.length > 0) setNotRunningTick((n) => n + 1);
+    // A load deferred to this answer runs now, unless a stream it started
+    // holds it until that stream lets go.
+    if (steersInFlightRef.current.size === 0 && pendingMuxResyncRef.current && !isStreamingRef.current) {
+      pendingMuxResyncRef.current = false;
+      setReloadTrigger((n) => n + 1);
+    }
+  };
+
+  /**
+   * Queues a message to be a turn of its own once the running one ends. It
+   * shows in the tray, never the transcript, so one that does not get there
+   * goes back to the composer; one the turn ended before goes out as a send.
+   */
+  const handleSendQueued = async (send: QueuedSend, { requestKey: key, shown }: Resend = {}) => {
+    const { message, additionalContext, attachmentMeta, modelOptions } = send;
+    const { artifactComments, draft, widgetSnapshots } = modelOptions;
+    const gen = notRunningGenRef.current;
+    const steeredTurn = newestTurn(liveMessages.get()) ?? undefined;
+    const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSendOf(artifactComments), draft, widgetSnapshots), {
+      alongside: true, key: key ?? queue.keyFor(send), comments: artifactComments,
+      sideIds: sharedSideIds(draft), shareDraft: draft,
+      onAccepted: onSideChatAccepted(threadId, draft, steeredTurn, true, queuedShares),
+    });
+    // The bubble it waited in, held through a compaction or behind another send.
+    if (shown?.userId) setMessages((prev) => prev.filter((m) => m.id !== shown.userId));
+    queue.enqueue(requestKey, send);
+    const seq = ++steerSeqRef.current;
+    let ended: SendOutcome = 'dropped';
+    steersInFlightRef.current.set(seq, gen);
+    try {
+      await postSteer(send, requestKey, (event) => {
+        // A server from before this one queued nothing: it took a steer.
+        if (event.next_turn) queue.held(requestKey);
+        else {
+          const row = queue.dequeue(requestKey);
+          if (row) showSentNow(row);
+        }
+        requestKeys.settle(requestKey, 'accepted', typeof event.turn_index === 'number' ? event.turn_index : steeredTurn);
+      });
+    } catch (err: unknown) {
+      if ((err as Error)?.name === 'AbortError') return;
+      const { status, errorInfo } = err as { status?: number; errorInfo?: Record<string, unknown> };
+      if (status === 409 && errorInfo?.code === 'duplicate_request' && errorInfo.run_id) {
+        // An earlier try got there and only its answer was lost. The next
+        // load says whether it still waits.
+        requestKeys.settle(requestKey, 'accepted', duplicateTurn(errorInfo), errorInfo.steered === true);
+        queue.held(requestKey);
+        pendingMuxResyncRef.current = true;
+        return;
+      }
+      // Off the queue already: a stop gave it back, or its thread was left.
+      if (!queue.dequeue(requestKey)) {
+        requestKeys.spend(requestKey);
+        return;
+      }
+      if (status === 409 && errorInfo?.code === 'not_running' && !wasStoppedRef.current) {
+        parkForNextTurn(send, requestKey, seq);
+        ended = 'handedOff';
+        return;
+      }
+      if (wasStoppedRef.current) requestKeys.spend(requestKey);
+      else {
+        console.error('Error queueing message:', err);
+        const banner = meetRefusal(err).banner ?? t('chatView:chat.sendFailed');
+        const refused = isClientError(err);
+        ended = { refused: banner, awaitingDelivery: !refused };
+        // With no answer the server may hold it after all, which a load shows.
+        if (!refused) {
+          pendingMuxResyncRef.current = true;
+          queue.unanswered(requestKey, send);
+        }
+        refusalAfterReloadRef.current = { epoch: sessionEpochRef.current, banner };
+        setMessageError(banner);
+      }
+      giveBackStoppedSteers([], [send]);
+    } finally {
+      requestKeys.settle(requestKey, ended);
+      steerAnswered(seq);
+    }
+  };
+
+  /**
    * Sends a message into the turn this view shows running, as a steer. The
    * POST may only steer (`steer_only`): the view's loading state lags the
    * server's by the stream's tail, so the turn may already be over, and then
@@ -2184,7 +2377,7 @@ export function useChatMessages(
     modelOptions: SendOptions = {},
     resend: Resend = {},
   ) => {
-    const { widgetSnapshots, artifactComments, packContext } = modelOptions;
+    const { widgetSnapshots, artifactComments } = modelOptions;
     const commentSend = commentSendOf(artifactComments);
     // The refused-steer queue the steer belongs to, for a refusal to rejoin
     // it only if no thread switch has ended it since.
@@ -2212,65 +2405,31 @@ export function useChatMessages(
     setMessages((prev) => appendMessage(prev,userMessage));
     const seq = ++steerSeqRef.current;
 
-    // The refusal the stream answered with, once it started: the same answer
-    // the route gives as a 409 before it does.
-    const answered: { refusal: Record<string, unknown> | null } = { refusal: null };
     // How the POST ended for the steer's comments, unless the server answered first.
     let ended: SendOutcome = 'dropped';
     steersInFlightRef.current.set(seq, gen);
-    let accepted = false;
     try {
-      const result = await sendChatMessageStream(message, workspaceId, threadId, {
-        requireSideChat: !!sideChat,
-        onEvent: (event) => {
-          if (event.event === 'steering_accepted') {
-            accepted = true;
-            // Snapshot the boundary so the primary stream's steering_delivered
-            // handler can roll back leaked content. The event's own `_eventId`
-            // is the natural boundary in the Redis stream; fall back to the
-            // local counter for tests/legacy flows without `_eventId`.
-            steeringAtOrderRef.current = computeSteeringBoundary(event, contentOrderCounterRef.current);
-            // The comments the server took, which may be fewer than were
-            // sent: one sent or deleted meanwhile is left out.
-            const taken = readArtifactCommentsShown(event.artifact_comments);
-            // Update the user message to reflect steering status
-            setMessages((prev) =>
-              updateMessage(prev,userMessage.id as string, (msg) => ({
-                ...msg,
-                steering: true,
-                steerAccepted: true,
-                queuePosition: event.position,
-                ...(taken ? { artifactComments: taken } : {}),
-              }))
-            );
-            requestKeys.settle(requestKey, 'accepted', typeof event.turn_index === 'number' ? event.turn_index : steeredTurn);
-            return;
-          }
-          // A steer-only POST carries no turn of its own: its one other
-          // answer is a refusal.
-          if (event.event === 'error' && !answered.refusal) answered.refusal = event;
-        },
-        additionalContext,
-        locale: userLocale,
-        timezone: userTimezone,
-        platform,
-        device: sendingDevice(),
-        onRunIdResolved: () => requestKeys.spend(requestKey),
-        requestKey,
-        steerOnly: true,
-        artifactComments: commentSend,
-        packContext,
+      await postSteer({ message, additionalContext, modelOptions }, requestKey, (event) => {
+        // Snapshot the boundary so the primary stream's steering_delivered
+        // handler can roll back leaked content. The event's own `_eventId`
+        // is the natural boundary in the Redis stream; fall back to the
+        // local counter for tests/legacy flows without `_eventId`.
+        steeringAtOrderRef.current = computeSteeringBoundary(event, contentOrderCounterRef.current);
+        // The comments the server took, which may be fewer than were
+        // sent: one sent or deleted meanwhile is left out.
+        const taken = readArtifactCommentsShown(event.artifact_comments);
+        // Update the user message to reflect steering status
+        setMessages((prev) =>
+          updateMessage(prev,userMessage.id as string, (msg) => ({
+            ...msg,
+            steering: true,
+            steerAccepted: true,
+            queuePosition: event.position,
+            ...(taken ? { artifactComments: taken } : {}),
+          }))
+        );
+        requestKeys.settle(requestKey, 'accepted', typeof event.turn_index === 'number' ? event.turn_index : steeredTurn);
       });
-      const frame = answered.refusal;
-      if (frame) {
-        const text = typeof frame.error === 'string' ? frame.error : '';
-        throw Object.assign(new Error(text || 'Failed to send message'), {
-          status: 409,
-          errorInfo: { code: frame.code, message: text },
-        });
-      }
-      // No answer, and no way to know: a delivery can still clear this.
-      if (result.disconnected && !accepted) throw new Error('Failed to send message');
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') return;
       const code = (err as { errorInfo?: { code?: unknown } })?.errorInfo?.code;
@@ -2323,14 +2482,7 @@ export function useChatMessages(
       setMessageError(banner);
     } finally {
       requestKeys.settle(requestKey, ended);
-      steersInFlightRef.current.delete(seq);
-      if (notRunningSendsRef.current.length > 0) setNotRunningTick((n) => n + 1);
-      // A load deferred to this answer runs now, unless a stream it started
-      // holds it until that stream lets go.
-      if (steersInFlightRef.current.size === 0 && pendingMuxResyncRef.current && !isStreamingRef.current) {
-        pendingMuxResyncRef.current = false;
-        setReloadTrigger((n) => n + 1);
-      }
+      steerAnswered(seq);
     }
   };
 
@@ -2389,17 +2541,27 @@ export function useChatMessages(
     modelOptions: SendOptions,
     { requestKey: key, shown }: Resend = {},
   ): void => {
+    const send = { message, additionalContext, attachmentMeta, modelOptions };
+    const opensTurn = modelOptions.nextTurn || needsOwnTurn(additionalContext);
     // Parked with the others, it holds its comments until it goes out.
     const requestKey = requestKeys.take(
       sendFingerprint(threadId, message, commentSendOf(modelOptions.artifactComments), modelOptions.draft, modelOptions.widgetSnapshots),
-      { alongside: true, key, comments: modelOptions.artifactComments, sideIds: sharedSideIds(modelOptions.draft) },
+      { alongside: true, key: key ?? (opensTurn ? queue.keyFor(send) : undefined), comments: modelOptions.artifactComments, sideIds: sharedSideIds(modelOptions.draft) },
     );
+    parkForNextTurn(send, requestKey, ++steerSeqRef.current, shown?.userId);
+  };
+
+  /** Shows a message waiting in the transcript, to go out as a send once the
+   *  view lets the ended turn go. */
+  const parkForNextTurn = (
+    { message, additionalContext, attachmentMeta, modelOptions }: QueuedSend, requestKey: string, seq: number, bubbleId?: string,
+  ): void => {
     const waiting: ChatMessage = {
       ...createUserMessage(message, newestTurn(liveMessages.get()) ?? undefined, {
         attachments: attachmentMeta,
         widgetSnapshots: modelOptions.widgetSnapshots,
         artifactComments: modelOptions.artifactComments,
-        id: shown?.userId,
+        id: bubbleId,
       }),
       steering: true,
       requestKey,
@@ -2413,7 +2575,7 @@ export function useChatMessages(
       modelOptions,
       requestKey,
       steerId: waiting.id as string,
-      seq: ++steerSeqRef.current,
+      seq,
     });
   };
 
@@ -2511,7 +2673,21 @@ export function useChatMessages(
     heldRetriesRef.current.set(bubbleId, { bubbleId, request: retryRequest(null, additionalContext), cut: null });
   };
 
-  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, packContext, onTaken }: SendOptions = {}, resend: Resend = {}) => {
+  /** A message for the next turn, sent as this view saw nothing running, met a
+   *  turn it had yet to see: it waits in the tray and what was drawn for it
+   *  goes. The reload shows that turn. */
+  const movedToTray = (event: SSEEvent, requestKey: string, { queued }: TurnRequest, drawn: readonly (string | null | undefined)[]): boolean => {
+    if (event.event !== 'steering_accepted' || !event.next_turn || !queued) return false;
+    setMessages((prev) => prev.filter((m) => !drawn.includes(m.id)));
+    queue.enqueue(requestKey, queued);
+    queue.held(requestKey);
+    requestThreadReload();
+    return true;
+  };
+
+  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, packContext, nextTurn, onTaken }: SendOptions = {}, resend: Resend = {}) => {
+    /** What a send this view does not make now goes out with when it does. */
+    const kept: SendOptions = { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, artifactComments, keepFullContext, packContext, nextTurn, draft };
     // A new chat's placeholder is no thread a send can be found in.
     const tookIn = (tid: string | null | undefined) => {
       if (tid && tid !== '__default__') onTaken?.(tid);
@@ -2527,9 +2703,23 @@ export function useChatMessages(
     // (clicking around never reorders; new threads surface via the new-id rule).
     if (!sideChat) bumpThreadNavOrder(workspaceId, threadIdRef.current);
 
-    // The three branches below park or steer a send in a chat that is busy. A
+    // The branches below park or steer a send in a chat that is busy. A
     // hidden opener only ever opens a new chat, which is never busy, so they
     // carry neither of its options.
+
+    // One queued for the next turn is the server's to hold, through a
+    // compaction too, whose end it waits out before it answers. Behind a
+    // message only this tab holds, it waits its turn here.
+    if (isLoading && nextTurn) {
+      if (resend.requestKey === undefined && notRunningSendsRef.current.length > 0) {
+        queueBehindRefused(message, additionalContext, attachmentMeta, kept, resend);
+        tookIn(threadId);
+        return;
+      }
+      const queued = handleSendQueued({ message, additionalContext, attachmentMeta, modelOptions: kept }, resend);
+      tookIn(threadId);
+      return queued;
+    }
 
     // If the agent is compacting its context, hold this message and auto-send
     // it once compaction finishes (mirrors the backend admission gate, which
@@ -2568,7 +2758,7 @@ export function useChatMessages(
         additionalContext,
         attachmentMeta,
         // The draft rides along, for a stop to give back as the composer held it.
-        modelOptions: { model, reasoningEffort, speed, widgetSnapshots, artifactComments, keepFullContext, packContext, draft },
+        modelOptions: { model, reasoningEffort, speed, widgetSnapshots, artifactComments, keepFullContext, packContext, nextTurn, draft },
         messageId: queuedMessage.id as string,
         requestKey,
       };
@@ -2583,7 +2773,7 @@ export function useChatMessages(
 
     // The resend of a refused steer is the queue's own; anything else waits behind it.
     if (resend.requestKey === undefined && notRunningSendsRef.current.length > 0) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, artifactComments, keepFullContext, packContext, draft }, { shown: resend.shown });
+      queueBehindRefused(message, additionalContext, attachmentMeta, kept, { shown: resend.shown });
       tookIn(threadId);
       return;
     }
@@ -2593,7 +2783,7 @@ export function useChatMessages(
     // steer does, behind any sent before it; a stop gives it back to the
     // composer.
     if (isLoading && needsOwnTurn(additionalContext)) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, artifactComments, keepFullContext, packContext, draft }, resend);
+      queueBehindRefused(message, additionalContext, attachmentMeta, kept, resend);
       tookIn(threadId);
       return;
     }
@@ -2601,7 +2791,7 @@ export function useChatMessages(
     // If agent is already streaming, send as steering message
     if (isLoading) {
       // The steer takes its request before its first wait.
-      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, artifactComments, keepFullContext, packContext, draft }, resend);
+      const steered = handleSendSteering(message, additionalContext, attachmentMeta, kept, resend);
       tookIn(threadId);
       return steered;
     }
@@ -2745,6 +2935,7 @@ export function useChatMessages(
     const requestKey = keyNow ?? takeKey(effectiveThreadId);
     const sentRequest = sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext });
     sentRequest.sideIds = sideIds;
+    if (nextTurn) sentRequest.queued = { message, additionalContext, attachmentMeta, modelOptions: kept };
     if (sideIds?.length) sentRequest.shareDraft = draft;
     sentRequest.sideDraftKey = sideKey;
     sentRequest.onAccepted = accepted;
@@ -2780,6 +2971,7 @@ export function useChatMessages(
           if (overlapsHistory && userMessage && event.run_id) dropReplayedSend(runtime, event.run_id, userMessage.id);
           spendNextSummary();
         }
+        if (movedToTray(event, requestKey, sentRequest, [userMessage?.id, assistantMessageId])) return;
         processStreamFrame(event);
       };
 
@@ -2793,6 +2985,7 @@ export function useChatMessages(
         reasoningEffort: reasoningEffort || null,
         speed: speed ?? null,
         keepFullContext,
+        nextTurn,
         platform,
         device: sendingDevice(),
         // Latch run_id AND the server-assigned thread_id from Content-Location,
@@ -3595,6 +3788,7 @@ export function useChatMessages(
           }
         }
         if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
+        if (movedToTray(event, requestKey, request, [sendUserId, assistantMessageId])) return;
         processStreamFrame(event);
       };
 
@@ -3647,6 +3841,7 @@ export function useChatMessages(
             threadSettings: { subagentsAllowed: request.subagentsAllowed },
             artifactComments: request.artifactComments,
             packContext: request.packContext,
+            nextTurn: !!request.queued,
           });
 
       // User hit stop: stopWorkflow already finalized + tore down. Exception: a
@@ -4127,6 +4322,10 @@ export function useChatMessages(
     handleSendMessage,
     stopWorkflow,
     stopCompaction,
+    queuedTurns,
+    sendQueuedNow,
+    editQueued,
+    cancelQueued,
     pendingInterrupt,
     ...interruptAnswers,
     tokenUsage,

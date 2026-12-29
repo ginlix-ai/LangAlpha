@@ -99,10 +99,12 @@ _STEER_HELD_SQL = """({a}.payload ? 'steered_run_id' AND (
 # A hand-off from one Home thread is never taken by a run that reports back
 # to another: that run's report would go to the wrong Home. Nor is a hand-off
 # naming a model taken by a run on another, which keeps the model it started
-# on; left untaken, it starts a turn of its own on its model.
+# on; left untaken, it starts a turn of its own on its model. Nor is a message
+# its sender queued for the next turn (``own_turn``) taken by any run.
 _TAKEABLE_STEER_SQL = (
     "(" + _LIVE_STEER_SQL + " AND NOT " + _STEER_HELD_SQL
     + " AND NOT ({a}.payload ? 'dispatched_run_id')"
+    " AND NOT ({a}.payload ? 'own_turn')"
     " AND (NOT COALESCE(({a}.payload->>'chat_app')::boolean, false)"
     " OR {a}.run_id = %(run_id)s::uuid)"
     " AND NOT EXISTS (SELECT 1 FROM conversation_responses fr"

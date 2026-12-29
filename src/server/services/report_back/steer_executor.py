@@ -103,9 +103,11 @@ async def execute_steer(job: dict) -> None:
         ):
             logger.info(f"{_LOG} Steer {job_id} on thread {thread_id}: {outcome}")
 
-    async def repark() -> None:
+    async def repark(*, spent: bool = False) -> None:
+        # ``spent`` parks it as out of attempts at once: only a later turn's
+        # ending or the user moves it, not the claim safety net.
         status = await parking_db.defer_claimed_job(
-            job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
+            job_id, attempts=attempts, max_attempts=0 if spent else MAX_ATTEMPTS
         )
         logger.info(f"{_LOG} Re-parked {subject} on {thread_id} (status={status})")
 
@@ -159,6 +161,9 @@ async def execute_steer(job: dict) -> None:
             "steer_job_id": job_id,
             "artifact_comments": payload.get("artifact_comments"),
             "additional_context": payload.get("widget_contexts"),
+            # One queued for its own turn is sent as it was written, its
+            # files, model and cards included.
+            **(payload.get("own_turn") or {}),
         }
     else:
         body = await _agent_steer_body(payload, job_id, workspace_id, thread_id)
@@ -195,6 +200,12 @@ async def execute_steer(job: dict) -> None:
         return
     if outcome == "cap":
         await repark()
+        return
+    if outcome == "drop" and "own_turn" in payload:
+        # Accepted as the user's next message and shown in their tray, so it
+        # stays there, marked refused, to go again after a later turn or be
+        # taken back. Asked again now, it would be refused again.
+        await repark(spent=True)
         return
     if outcome in ("deleted", "drop"):
         await finish("dropped")

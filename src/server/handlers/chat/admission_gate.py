@@ -120,7 +120,8 @@ def steer_allowed(
     automation's instruction is a turn of its own) meet a running peer with a
     409 instead. A hand-off naming a model rides only a turn running on it
     (``wait_or_steer``'s ``on_model``), and one naming an effort none, since
-    a running turn keeps the effort it started at.
+    a running turn keeps the effort it started at. A message held for the next
+    turn (``next_turn``) may carry what a steer cannot.
     """
     if dispatched:
         return (
@@ -133,7 +134,7 @@ def steer_allowed(
         steerable
         and request.retry_of_run_id is None
         and not is_fork
-        and not needs_own_turn(request)
+        and (request.next_turn or not needs_own_turn(request))
     )
 
 
@@ -225,6 +226,8 @@ async def wait_or_steer(
     written_by: MemberSender | None = None,
     checked_computer_id: str | None = None,
     on_model: str | None = None,
+    own_turn: dict | None = None,
+    own_turn_only: bool = False,
 ) -> tuple[bool, str | HandOffSteered | None]:
     """Admit a new turn, steer the running one, or 409.
 
@@ -267,6 +270,9 @@ async def wait_or_steer(
     started on that model, read off the run here rather than by the sender
     before its approval wait, and meets any other run with a 409, since a
     running turn keeps its model.
+    ``own_turn`` holds the message for a turn of its own instead of steering
+    the running one (``steering.own_turn_fields``); ``own_turn_only`` marks
+    one no turn could take as a steer (``needs_own_turn``).
 
     Admission states (see ``LocalRunExecutor.wait_for_admission``):
     - ``"fresh"``     → start a new turn ``(True, None)``; with ``steer_only``,
@@ -335,6 +341,8 @@ async def wait_or_steer(
             written_by=written_by,
             checked_computer_id=checked_computer_id,
             llm_model=on_model,
+            own_turn=own_turn,
+            needs_own_turn=own_turn_only,
         )
         if agent is not None:
             idempotency_key = agent.idempotency_key
@@ -360,6 +368,8 @@ async def wait_or_steer(
                 "position": result["position"],
                 "turn_index": active_row.get("turn_index"),
             }
+            if own_turn is not None:
+                accepted["next_turn"] = True
             if artifact_comments is not None:
                 accepted["artifact_comments"] = artifact_comments.model_dump(
                     mode="json"
