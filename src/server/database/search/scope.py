@@ -218,21 +218,26 @@ def said_sql(params: dict[str, Any], scope: Scope) -> str:
         return between(column, scope.since, scope.until, params)
 
     sent_at = "COALESCE(sent.at, s.turn_at)"
+    # A turn and what was sent while it ran come from one read of its row. An
+    # arm of their own for the few that hold such messages had no index to find
+    # them by, and the planner looked for them in every user's turns.
     sources = [f"""
-        SELECT o.*, s.turn_index, s.turn_at AS at, 'turn' AS source, '' AS item,
-               s.user_text, s.answer_text
+        SELECT o.*, s.turn_index, said.at, 'turn' AS source, said.item,
+               said.user_text, said.answer_text
         FROM owned o
         JOIN thread_search_turns s ON s.conversation_thread_id = o.held_in AND {SHOWN_TURN}
-        WHERE {copied("thread_search_turns", """x.turn_index = s.turn_index
-            AND x.user_text = s.user_text AND x.answer_text = s.answer_text""")}
-          {dated("s.turn_at")}""", f"""
-        SELECT o.*, s.turn_index, {sent_at}, 'turn', sent.id, sent.text, ''
-        FROM owned o
-        JOIN thread_search_turns s ON s.conversation_thread_id = o.held_in AND {SHOWN_TURN}
-        CROSS JOIN LATERAL {SENT_DURING}
-        WHERE s.sent_during <> '[]'
-          AND {copied("thread_search_turns", "x.turn_index = s.turn_index AND x.sent_during = s.sent_during")}
-          {dated(sent_at)}"""]
+        CROSS JOIN LATERAL (
+            SELECT s.turn_at AS at, '' AS item, s.user_text, s.answer_text
+            WHERE {copied("thread_search_turns", """x.turn_index = s.turn_index
+                AND x.user_text = s.user_text AND x.answer_text = s.answer_text""")}
+              {dated("s.turn_at")}
+            UNION ALL
+            SELECT {sent_at}, sent.id, sent.text, ''
+            FROM {SENT_DURING}
+            WHERE s.sent_during <> '[]'
+              AND {copied("thread_search_turns", "x.turn_index = s.turn_index AND x.sent_during = s.sent_during")}
+              {dated(sent_at)}
+        ) said"""]
     if scope.tasks:
         # A borrowed turn's tasks are left out: which of them the fork
         # carried, and so could open, is in its own ledger, not the source's.

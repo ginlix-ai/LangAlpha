@@ -597,6 +597,24 @@ async def test_a_send_of_comments_is_found_by_its_words_alone_and_read_again_onc
     assert await stale() == {thread: [1]}
 
 
+async def test_a_turn_is_read_once_for_its_words_and_what_was_sent_during_it(world, monkeypatch):
+    """Read on their own, the messages sent during turns have no index, and a
+    search by a user with enough threads scanned every user's turns for them."""
+    statements = []
+
+    async def capture(_row, sql, params, **_kwargs):
+        statements.append((sql, params))
+        return []
+
+    monkeypatch.setattr(read, "fetch", capture)
+    await read.search_turns(Scope(MAYA), ["margin"], limit=5, per_thread=3)
+    [(sql, params)] = statements
+    rows = await (await world.conn.execute(f"EXPLAIN (COSTS OFF) {sql}", params)).fetchall()
+
+    # Once to match, and once for the texts of the page's rows.
+    assert str(rows).count("on thread_search_turns s") == 2
+
+
 async def test_a_walk_a_previous_build_saved_starts_over(world):
     fresh = index.Walk(None, 0.0, False)
     await world.run("UPDATE thread_search_walk SET words_slice_at = NULL")
