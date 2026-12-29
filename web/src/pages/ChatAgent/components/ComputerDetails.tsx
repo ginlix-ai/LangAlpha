@@ -46,7 +46,7 @@ import { activeSpecChange, effectiveTier } from './specChangeUi';
 import { COMPUTER_NAME_MAX, computerNameTakenMessage } from '../utils/computerName';
 import { MakePrimaryButton } from './MakePrimaryDialog';
 import { providerLabel, providerIsOwnMachine, providerManagesSpec } from './providerUi';
-import { localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
+import { isWindows, localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { ComputerFacts } from './computerFacts';
 import { ComputerClaudeCode } from './ComputerClaudeCode';
 import { ComputerConnection } from './ComputerConnection';
@@ -244,7 +244,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         <RuntimeUpdateNote note={computer.ssh.runtime_note} />
       )}
       {canCheck && (overview || page === 'check' || page === 'runtime' || browserPage) && (
-          <RuntimeHealth key={computer.computer_id + computer.status + profile} id={computer.computer_id}
+          <RuntimeHealth key={computer.computer_id + computer.status + profile} id={computer.computer_id} windows={isWindows(computer.ssh)}
             browserEnabled={computer.status === 'running' ? browserHere : undefined} browserPage={browserPage}
             overview={page !== 'check'} onReview={() => { setCheckFrom(page); setPage('check'); }} />
       )}

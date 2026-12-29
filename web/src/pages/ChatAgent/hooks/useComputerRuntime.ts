@@ -2,7 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useComputer } from './useComputers';
 import { queryKeys } from '@/lib/queryKeys';
 import type { ComputersResponse, SshRuntimeChoice } from '@/types/api';
-import { getRuntimeDetails, previewRuntime, checkComputerRuntime, repairComputerRuntime, setComputerRuntime, upgradeComputerRuntime } from '../utils/api';
+import { getRuntimeDetails, previewRuntime, checkComputerRuntime, repairComputerRuntime, setComputerRuntime, turnOnAutomaticStart, upgradeComputerRuntime, type RuntimeHealth } from '../utils/api';
 import { patchComputerStatusInCaches } from '../utils/warmWorkspace';
 
 export function useSetComputerRuntime(id: string) {
@@ -35,6 +35,19 @@ export function useCheckComputerRuntime(id: string) {
     mutate: () => check.refetch({ cancelRefetch: false }),
     reset: () => client.resetQueries({ queryKey }),
   };
+}
+
+/** Has a Windows PC start by itself again, and says so in the last check. */
+export function useTurnOnAutomaticStart(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { automatic_start } = await turnOnAutomaticStart(id);
+      // Anything else leaves the check as it was: a problem still to fix.
+      if (!automatic_start) throw new Error('Windows did not turn it on');
+      client.setQueryData<RuntimeHealth>(queryKeys.computers.runtimeHealth(id), (last) => last && { ...last, automatic_start });
+    },
+  });
 }
 
 export function useRuntimeDetails(id: string) {
