@@ -1,6 +1,7 @@
-import { sameMention } from './chat-input.helpers';
-import type { MentionedFile, QuoteContext, QuoteMention } from './chat-input.types';
-import { formatQuoteBlock, rewriteQuoteBlocks } from './chat-input.wire';
+import { mentionWords, sameMention } from './chat-input.helpers';
+import { formatThreadLink, rewriteThreadLinks, threadMention } from './chat-input.threadMentions';
+import type { MentionedFile, QuoteContext, QuoteMention, ThreadMention } from './chat-input.types';
+import { formatQuoteBlock, rewriteQuoteBlocks, rewriteTyped } from './chat-input.wire';
 
 /** What a quote's chip reads: where the quote starts, on one line. */
 export function quotePreview(snippet: string): string {
@@ -43,9 +44,21 @@ export function quoteToken(snippet: string, taken: string[]): string {
 
 export const tokensOf = (mentions: MentionedFile[]) => mentions.flatMap((f) => (f.kind === 'quote' ? [f.token] : []));
 
-/** A quote lasts as long as its token: a host can replace the draft wholesale. */
+export const escapeToken = (token: string) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Where a word may start: after nothing that carries on a word, a path or code. */
+const WORD_START = '(?<![\\w@/.#`-])';
+
+/** A `/skill`, `@file` or `@thread` where it is a word of its own: a bracket or a
+ *  sentence may close around it, but nothing carry on the word or its path. */
+export const wordTokenPattern = (token: string) => `${WORD_START}${escapeToken(token)}(?![\\w-]|[./#:]\\w)`;
+
+/** A quote or a thread lasts as long as its token: a host can replace the draft wholesale. */
 export const heldInDraft = <M extends MentionedFile>(mentions: M[], draft: string): M[] =>
-  mentions.filter((f) => f.kind !== 'quote' || draft.includes(f.token));
+  mentions.filter((f) => {
+    if (f.kind === 'quote') return draft.includes(f.token);
+    return f.kind !== 'thread' || new RegExp(wordTokenPattern(f.token)).test(draft);
+  });
 
 /** The token the caret is strictly inside, whose text a keystroke there would break. */
 export function tokenAround(text: string, caret: number, tokens: string[]): { start: number; end: number } | null {
@@ -57,18 +70,23 @@ export function tokenAround(text: string, caret: number, tokens: string[]): { st
   return null;
 }
 
-export const escapeToken = (token: string) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
- * The draft as it goes out, each quote where its token sits. One pass, because a
- * quote's text may hold the words of another's token. A token's marks that stand
- * for no quote, pasted in from elsewhere, are nothing for the agent to read.
+ * The draft as it goes out, each quote where its token sits and each thread as a
+ * link to it. One pass, because a quote's text may hold the words of another's
+ * token. A token's marks that stand for no quote, pasted in from elsewhere, are
+ * nothing for the agent to read.
  */
-export function spellOutQuotes(draft: string, quotes: QuoteMention[]): string {
-  const pattern = new RegExp([...quotes.map((f) => escapeToken(f.token)), QUOTE_TOKEN_LEAD, JOIN].join('|'), 'g');
+export function spellOutMentions(draft: string, quotes: QuoteMention[], threads: ThreadMention[]): string {
+  const pattern = new RegExp([
+    ...quotes.map((f) => escapeToken(f.token)),
+    ...threads.map((f) => wordTokenPattern(f.token)),
+    QUOTE_TOKEN_LEAD, JOIN,
+  ].join('|'), 'g');
   const spelled = draft.replace(pattern, (piece) => {
     const quote = quotes.find((f) => f.token === piece);
-    return quote ? formatQuoteBlock(quote) : '';
+    if (quote) return formatQuoteBlock(quote);
+    const thread = threads.find((f) => f.token === piece);
+    return thread ? formatThreadLink(thread) : '';
   });
   return quotes.length > 0 ? spelled.trim() : spelled;
 }
@@ -122,18 +140,30 @@ export function keepTokensWhole(before: string, after: string, tokens: string[],
  * What comes back to a draft that holds `held`. A token is how the send finds its
  * quote, so a returning quote stands on the token the draft has for the same words
  * and reply, and takes new words when its own now stand for something else. A
- * message returns spelled out, so its quote blocks read back into tokens too.
+ * message returns spelled out, so its quote blocks and thread links read back into
+ * tokens too.
  */
 export function readGivenBack(
   text: string, mentions: MentionedFile[], held: MentionedFile[],
 ): { text: string; mentions: MentionedFile[] } {
   const known = held.filter((f) => f.kind === 'quote');
   const taken = [...tokensOf(held), ...tokensOf(mentions)];
+  const threads = held.filter((f) => f.kind === 'thread');
   const renamed = new Map<string, string>();
   const fresh: MentionedFile[] = [];
+  const takenWords = () => mentionWords([...held, ...fresh]);
   const standsFor = (quote: QuoteContext) => known.find((f) => sameMention(f, quote) && f.reply === quote.reply);
 
   for (const m of mentions) {
+    if (m.kind === 'thread') {
+      const known = threads.find((f) => sameMention(f, m));
+      const mention = known ?? threadMention({ ...m, handle: m.token.slice(1) }, takenWords());
+      if (mention.token !== m.token) renamed.set(m.token, mention.token);
+      if (known) continue;
+      threads.push(mention);
+      fresh.push(mention);
+      continue;
+    }
     if (m.kind !== 'quote') {
       if (!held.some((p) => sameMention(p, m))) fresh.push(m);
       continue;
@@ -152,7 +182,7 @@ export function readGivenBack(
 
   // One pass, because one token's new words may be another's old ones.
   const swapped = renamed.size === 0 ? text : text.replace(
-    new RegExp([...renamed.keys()].map(escapeToken).join('|'), 'g'),
+    new RegExp([...renamed.keys()].map((token) => (token.startsWith('@') ? wordTokenPattern(token) : escapeToken(token))).join('|'), 'g'),
     (token) => renamed.get(token) ?? token,
   );
   const tokened = rewriteQuoteBlocks(swapped, (quote) => {
@@ -164,5 +194,23 @@ export function readGivenBack(
     fresh.push(mention);
     return mention.token;
   });
-  return { text: tokened, mentions: fresh };
+  // A word typed as it is, a bot's handle for one, stays that and no thread's.
+  const typedWords: string[] = tokened.match(new RegExp(`${WORD_START}@[\\w-]+`, 'g')) ?? [];
+  const named = rewriteTyped(tokened, (typed) => rewriteThreadLinks(typed, (thread, link, at) => {
+    // A quote's token may read as a link, and is the quote's.
+    if (tokenAround(typed, at, taken)) return link;
+    const known = threads.find((f) => f.ref === thread.ref);
+    const mention = known ?? threadMention(thread, [...takenWords(), ...typedWords]);
+    // A label its token would not spell out again, a long one or a second one for the thread, stays a link.
+    if (formatThreadLink(mention) !== link) return link;
+    // Hard against other text, or another link, its token would not be read back, so it stays a link.
+    const [before, after] = [typed.slice(Math.max(0, at - 1), at), typed.slice(at + link.length, at + link.length + 2)];
+    if (before === ')' || !new RegExp(wordTokenPattern(mention.token)).test(before + mention.token + after)) return link;
+    if (!known) {
+      threads.push(mention);
+      fresh.push(mention);
+    }
+    return mention.token;
+  }));
+  return { text: named, mentions: fresh };
 }

@@ -76,6 +76,10 @@ describe('sentMessageWords', () => {
     expect(sentMessageWords(`first ${said('One?', 'yes')} then\n${said('Two?')}`)).toBe('first yes then');
   });
 
+  it('names a mentioned thread by its title', () => {
+    expect(sentMessageWords('Follow up on [Launch \\[v2\\]](/chat/t/launch-plan-4821), please')).toBe('Follow up on Launch [v2], please');
+  });
+
   it('falls back to what was quoted, then to a chart by name', () => {
     expect(sentMessageWords(said('One?'))).toBe('One?');
     expect(sentMessageWords(formatContextBlock({ ...chartChip, snippet: 'hint' }, t))).toBe('context.chartInPanel: AAPL 1D');

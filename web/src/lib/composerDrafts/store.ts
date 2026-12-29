@@ -57,6 +57,7 @@ const quoteOrigin = z.union([
 ]);
 const mentionSchema = z.union([
   z.object({ kind: z.literal('file'), path: str }),
+  z.object({ kind: z.literal('thread'), ref: str, title: str, token: str, workspaceId: z.optional(str) }),
   z.object({ kind: z.literal('quote'), snippet: str, reply: z.optional(str), from: quoteOrigin, token: str }),
   z.object({ kind: z.literal('chip'), label: str, snippet: str, source: z.enum(['paste', 'chart']) }),
   z.object({

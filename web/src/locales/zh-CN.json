@@ -938,7 +938,7 @@
     "cliQueue": {
       "runMore": "调高同时运行数"
     },
-    "placeholderDefault": "输入 / 调用技能，@ 引用文件",
+    "placeholderDefault": "输入 / 调用技能，@ 提及对话和 Bot",
     "modelSelector": {
       "effortNone": "关闭",
       "effortMinimal": "极简",
@@ -1536,7 +1536,7 @@
       "accept": "允许访问",
       "required": "请选择你本人有权限访问的组织或团队云盘。"
     },
-    "placeholder": "输入 / 使用命令，@ 引用文件",
+    "placeholder": "输入 / 使用命令，@ 提及对话",
     "kicker": "共享 · {{organization}}",
     "sectionLabel": "{{organization}} 的共享工作区",
     "edit": "编辑工作区",

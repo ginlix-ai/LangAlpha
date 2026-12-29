@@ -159,6 +159,14 @@
       "label": "Claude Code 模式",
       "description": "通过 Claude Code 运行你的 Claude 对话，用量计入你自己的 Claude 套餐。它用专为 {{brand}} 生成的 setup token 登录。Claude Code 在你自己的电脑上运行；如果此服务器提供该选项，也可以在云端计算机上运行，使用你的 setup token。请在设置的“模型接入”中选择运行位置。"
     },
+    "file_mentions": {
+      "label": "用 @ 引用文件",
+      "description": "在输入框中输入 @ 时，列出工作区的文件，而不是你的对话和 Bot。输入对话或 Bot 的标识，也能找到它。",
+      "cost": "不产生额外费用",
+      "on_if": "你经常边输入边让 Agent 看某个文件。",
+      "off_if": "你提到对话和 Bot 的时候比文件多。",
+      "good_to_know": "无论开关，都可以从文件面板把文件加进消息。在群聊中，@ 仍用来呼叫 Bot。"
+    },
     "page_tabs": {
       "label": "页面标签",
       "description": "把打开的页面作为标签排在窗口顶部，不用侧边栏也能在对话、行情和仪表盘之间切换。",

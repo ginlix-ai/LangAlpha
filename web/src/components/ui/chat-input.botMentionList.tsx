@@ -10,7 +10,7 @@ import { botToken, CALLS_MAX, type BotMenu, type BotRow } from './chat-input.bot
 
 /** The `@` menu of a group chat's composer: the bots in this chat, then the
  *  person's others. Presentation only; `useBotMentions` runs it. Inert while
- *  it closes, as the file menu is (`MentionAutocompleteList`). */
+ *  it closes, as every composer's menu is (`MentionList`). */
 export function BotMentionList({ listRef, menu, activeIndex, onSelect, onHover, inFlow = false }: {
   listRef: Ref<HTMLDivElement>;
   menu: BotMenu;

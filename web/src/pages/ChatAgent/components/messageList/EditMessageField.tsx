@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type KeyboardEvent, type RefObject } from 'react';
 import { DraftTokenLayer } from '@/components/ui/chat-input.composerParts';
-import { heldInDraft, readGivenBack, spellOutQuotes } from '@/components/ui/chat-input.quoteTokens';
-import type { QuoteMention } from '@/components/ui/chat-input.types';
+import { heldInDraft, readGivenBack, spellOutMentions } from '@/components/ui/chat-input.quoteTokens';
+import type { QuoteMention, ThreadMention } from '@/components/ui/chat-input.types';
 import { useWholeTokens } from '@/components/ui/chat-input.useQuoteTokens';
 import { isImeComposing } from '@/lib/ime';
 import '@/components/ui/chat-input.css';
@@ -9,15 +9,21 @@ import '@/components/ui/chat-input.css';
 interface Reading {
   /** The message as it goes out, which is what the box's host holds. */
   value: string;
-  /** The same with each quote standing as its token, as the composer shows one. */
+  /** The same with each quote and thread standing as its token, as the composer shows one. */
   draft: string;
   /** Kept when a token goes, for an undo that brings it back. */
   quotes: QuoteMention[];
+  threads: ThreadMention[];
 }
 
 function read(value: string): Reading {
   const { text, mentions } = readGivenBack(value, [], []);
-  return { value, draft: text, quotes: mentions.filter((m) => m.kind === 'quote') };
+  return {
+    value,
+    draft: text,
+    quotes: mentions.filter((m) => m.kind === 'quote'),
+    threads: mentions.filter((m) => m.kind === 'thread'),
+  };
 }
 
 /** The box a sent message is edited in. Its host reads and writes the message as sent. */
@@ -30,16 +36,17 @@ export function EditMessageField({ textareaRef, value, onChange, onKeyDown }: {
   const [reading, setReading] = useState(() => read(value));
   // An edit the session could not take comes back from the host.
   if (reading.value !== value) setReading(read(value));
-  const { draft, quotes } = reading;
+  const { draft, quotes, threads } = reading;
   const held = heldInDraft(quotes, draft);
+  const threadTokens = threads.map((f) => f.token);
 
   const change = (next: string) => {
-    const sent = spellOutQuotes(next, heldInDraft(quotes, next));
-    setReading({ value: sent, draft: next, quotes });
+    const sent = spellOutMentions(next, heldInDraft(quotes, next), threads);
+    setReading({ value: sent, draft: next, quotes, threads });
     onChange(sent);
   };
 
-  const whole = useWholeTokens({ textareaRef, text: draft, setText: change, quoteTokens: held.map((f) => f.token) });
+  const whole = useWholeTokens({ textareaRef, text: draft, setText: change, quoteTokens: held.map((f) => f.token), wordTokens: threadTokens });
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -52,7 +59,7 @@ export function EditMessageField({ textareaRef, value, onChange, onKeyDown }: {
     <div className="relative">
       <DraftTokenLayer
         text={draft}
-        tokens={[]}
+        tokens={threadTokens}
         quotes={held}
         layerRef={null}
         onQuotePress={whole.handleQuotePress}

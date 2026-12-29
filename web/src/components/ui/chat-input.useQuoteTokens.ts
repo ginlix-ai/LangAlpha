@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type Keyb
 import { flushSync } from 'react-dom';
 import { focusWithoutRing } from '@/lib/inputModality';
 import { sameMention } from './chat-input.helpers';
-import { escapeToken, heldInDraft, keepTokensWhole, quoteToken, tokenAround, tokensOf } from './chat-input.quoteTokens';
+import { heldInDraft, keepTokensWhole, quoteToken, tokenAround, tokensOf, wordTokenPattern } from './chat-input.quoteTokens';
 import type { QuoteContext } from './chat-input.types';
 import type { MentionsMachine } from './chat-input.useMentions';
 
@@ -72,7 +72,7 @@ export function useWholeTokens({ textareaRef, text, setText, quoteTokens, wordTo
       // A token goes whole: half a skill's name is no skill, only stray text.
       const before = text.slice(0, caret);
       const token = quoteTokens.find((tok) => before.endsWith(tok) || before.endsWith(`${tok} `))
-        ?? wordTokens.find((tok) => new RegExp(`(^|\\s)${escapeToken(tok)} ?$`).test(before));
+        ?? wordTokens.find((tok) => new RegExp(`${wordTokenPattern(tok)} ?$`).test(before));
       if (token) {
         e.preventDefault();
         takeOut(before.lastIndexOf(token), caret);

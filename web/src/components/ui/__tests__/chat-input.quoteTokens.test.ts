@@ -1,26 +1,26 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { mentionPillKeys, refreshSideChat, sameMention } from '../chat-input.helpers';
-import { keepTokensWhole, quoteToken, readGivenBack, spellOutQuotes, tokenAround } from '../chat-input.quoteTokens';
+import { keepTokensWhole, quoteToken, readGivenBack, spellOutMentions, tokenAround } from '../chat-input.quoteTokens';
 import type { QuoteMention } from '../chat-input.types';
 
-describe('spellOutQuotes', () => {
+describe('spellOutMentions', () => {
   const quote = (snippet: string, token: string, reply?: string): QuoteMention => ({ kind: 'quote', from: { kind: 'message', speaker: 'Analyst' }, snippet, token, reply });
 
   it('puts each quote where its token sits among the typed words', () => {
     const draft = 'first\n“One?” yes\nthen “Two?”  ';
-    expect(spellOutQuotes(draft, [quote('Two?', '“Two?”', 'no'), quote('One?', '“One?”')])).toBe(
+    expect(spellOutMentions(draft, [quote('Two?', '“Two?”', 'no'), quote('One?', '“One?”')], [])).toBe(
       'first\n<quote source="Analyst">One?</quote> yes\nthen <quote source="Analyst">Two?</quote>\n<reply>no</reply>',
     );
   });
 
   it('takes neither a token nor a dollar pattern from inside a quote', () => {
-    const out = spellOutQuotes('“A” “B”', [quote('cites “B” for $& and $1', '“A”'), quote('b', '“B”')]);
+    const out = spellOutMentions('“A” “B”', [quote('cites “B” for $& and $1', '“A”'), quote('b', '“B”')], []);
     expect(out).toBe('<quote source="Analyst">cites “B” for $& and $1</quote> <quote source="Analyst">b</quote>');
   });
 
   it('leaves a draft with no quotes exactly as typed', () => {
-    expect(spellOutQuotes(' plain ', [])).toBe(' plain ');
+    expect(spellOutMentions(' plain ', [], [])).toBe(' plain ');
   });
 });
 
@@ -56,15 +56,15 @@ describe('tokenAround', () => {
   });
 });
 
-describe('spellOutQuotes, with a token cut short', () => {
+describe('spellOutMentions, with a token cut short', () => {
   it('sends none of the marks a broken token left behind', () => {
     const token = quoteToken('Revenue grew', []);
     const broken = `before ${token.slice(0, 7)} after`;
-    expect(spellOutQuotes(broken, [])).not.toMatch(/[\u2003\u2060\u2002]/);
+    expect(spellOutMentions(broken, [], [])).not.toMatch(/[\u2003\u2060\u2002]/);
   });
 
   it('leaves what is typed alone when there is no quote', () => {
-    expect(spellOutQuotes('  indented\n', [])).toBe('  indented\n');
+    expect(spellOutMentions('  indented\n', [], [])).toBe('  indented\n');
   });
 });
 

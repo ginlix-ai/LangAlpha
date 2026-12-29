@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { replaceEqualDeep, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiErrorObject } from '@/api/errors';
 import { queryKeys } from '@/lib/queryKeys';
@@ -10,7 +11,8 @@ import type {
 import { capabilitiesOf, type WorkspaceCapabilities } from '@/lib/workspaceCapabilities';
 import { rereadRules } from '@/lib/ruleRefusal';
 import { sharedRefusal } from '@/lib/sharedWorkspaceRefusal';
-import { useFeatureEnabled } from './useFeatures';
+import { useFeatureEnabled, useFeatures } from './useFeatures';
+import { useUser } from './useUser';
 import { useAccount } from './useAccount';
 
 /** Whether shared workspaces are on for this account: an active member of an
@@ -45,6 +47,26 @@ export function useSharedEntry(workspaceId: string | null | undefined): SharedWo
   if (!enabled || !workspaceId) return null;
   if (isLoading && !data) return undefined;
   return data?.workspaces.find((e) => e.workspace.workspace_id === workspaceId) ?? null;
+}
+
+/**
+ * The ids of the caller's shared workspaces, for what must not take a shared
+ * one for a personal one: undefined until the flags, the account and the list
+ * are all read, where `useSharedWorkspaces` reads as off or empty. They stay so
+ * once a read has given up, since what an earlier one brought may lack a
+ * workspace joined since; `pending` is whether they may still come.
+ */
+export function useSharedWorkspaceIds(): { ids: ReadonlySet<string> | undefined; pending: boolean } {
+  const flags = useFeatures();
+  const flag = useFeatureEnabled('shared_workspaces');
+  const { user, isError: userUnread } = useUser();
+  const { unknown } = useAccount();
+  const { data, enabled, isError } = useSharedWorkspaces();
+  const failed = flags.isError || (flag && (userUnread || unknown || isError));
+  const read = !failed && !!flags.data && (!flag || (!!user && (!enabled || !!data)));
+  const entries = enabled ? data?.workspaces : undefined;
+  const ids = useMemo(() => (read ? new Set(entries?.map((e) => e.workspace.workspace_id)) : undefined), [read, entries]);
+  return { ids, pending: !read && !failed };
 }
 
 /** What the workspace offers its surfaces (`capabilitiesOf`). */

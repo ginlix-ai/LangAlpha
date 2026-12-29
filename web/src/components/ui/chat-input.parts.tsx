@@ -17,7 +17,7 @@ import { isImageFile } from '@/pages/ChatAgent/utils/fileUpload';
 import type { UploadFailure } from '@/lib/partUpload';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import { WidgetContextDeck } from '@/components/chatContext/WidgetContextDeck';
-import { CHIP_PRESENCE, MENU_PRESENCE, getSlashCommandIcon } from './chat-input.helpers';
+import { CHIP_PRESENCE, MENU_PRESENCE, MENU_PRESENCE_BELOW, getSlashCommandIcon } from './chat-input.helpers';
 import { SUBAGENT_CORE, SUBAGENT_SEATS } from './subagents-rings.geometry';
 import type { FileAttachment, SlashCommand } from './chat-input.types';
 
@@ -461,9 +461,9 @@ export function IconToggle({
   );
 }
 
-/* --- @MENTION / /SLASH AUTOCOMPLETE LISTS ---
+/* --- /SLASH AUTOCOMPLETE LIST ---
  * Presentation only — the matching, selection and keyboard machinery lives in
- * chat-input.useMentions / chat-input.useSlashCommands. Each root is the
+ * chat-input.useSlashCommands. Its root, as the @ menu's (chat-input.mentionList), is the
  * motion element an AnimatePresence around it opens and closes; the menu is
  * absolutely placed, so the motion stays on the element itself, where a
  * wrapper would take a gap in the composer's column and, while it moved, be
@@ -471,75 +471,47 @@ export function IconToggle({
  * hold the draft as it was, and a second press on one would splice into the
  * draft the first press already changed. */
 
-export function MentionAutocompleteList({
-  listRef,
-  files,
-  activeIndex,
-  hasWorkspaceFiles,
-  onSelect,
-  onHover,
-}: {
-  listRef: Ref<HTMLDivElement>;
-  files: string[];
-  activeIndex: number;
-  hasWorkspaceFiles: boolean;
-  onSelect: (path: string) => void;
-  onHover: (idx: number) => void;
-}) {
-  const { t } = useTranslation();
-  const present = useIsPresent();
-  return (
-    <motion.div data-slot="menu" className="mention-autocomplete" ref={listRef} inert={!present} {...MENU_PRESENCE}>
-      {files.length === 0 ? (
-        <div className="mention-autocomplete-empty">
-          {hasWorkspaceFiles ? t('chatView:chat.mention.noMatching') : t('chatView:chat.mention.noFiles')}
-        </div>
-      ) : (
-        files.map((filePath, idx) => {
-          const name = filePath.split('/').pop();
-          const dir = filePath.includes('/') ? filePath.slice(0, filePath.lastIndexOf('/')) : '';
-          return (
-            <div
-              key={filePath}
-              data-slot="menu-item"
-              className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
-              onMouseDown={(e) => { e.preventDefault(); onSelect(filePath); }}
-              onMouseMove={() => onHover(idx)}
-            >
-              <FileText className="h-4 w-4 shrink-0 text-(--color-icon-muted)" />
-              <span className="file-name">{name}</span>
-              {dir && <span className="file-path">{dir}/</span>}
-            </div>
-          );
-        })
-      )}
-    </motion.div>
-  );
-}
-
 export function SlashCommandList({
+  listId,
   listRef,
   commands,
   activeIndex,
+  below = false,
   onSelect,
   onHover,
 }: {
+  /** As `MentionList` takes it. */
+  listId: string;
   listRef: Ref<HTMLDivElement>;
   commands: SlashCommand[];
   activeIndex: number;
+  /** Opens under the composer, for one high on its page. */
+  below?: boolean;
   onSelect: (cmd: SlashCommand) => void;
   onHover: (idx: number) => void;
 }) {
   const { t } = useTranslation();
   const present = useIsPresent();
   return (
-    <motion.div data-slot="menu" className="mention-autocomplete" ref={listRef} inert={!present} {...MENU_PRESENCE}>
+    <motion.div
+      id={listId}
+      role={commands.length > 0 ? 'listbox' : 'status'}
+      aria-label={commands.length > 0 ? t('chatView:chat.composer.suggestions') : undefined}
+      data-slot="menu"
+      className={cn('mention-autocomplete', below && 'mention-autocomplete-below')}
+      ref={listRef}
+      inert={!present}
+      {...(below ? MENU_PRESENCE_BELOW : MENU_PRESENCE)}
+    >
       {commands.length === 0 ? (
         <div className="mention-autocomplete-empty">{t('chatView:chat.slashCommand.noMatching')}</div>
       ) : (
         commands.map((cmd, idx) => (
           <div
             key={cmd.name}
+            id={`${listId}-${idx}`}
+            role="option"
+            aria-selected={idx === activeIndex}
             data-slot="menu-item"
             className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
             onMouseDown={(e) => { e.preventDefault(); onSelect(cmd); }}

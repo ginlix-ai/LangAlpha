@@ -196,6 +196,19 @@
   max-height: min(340px, 45dvh);
 }
 
+/* Under a composer that sits high on its page. */
+.mention-autocomplete.mention-autocomplete-below {
+  top: 100%;
+  bottom: auto;
+  margin: 6px 0 0;
+  transform-origin: top center;
+}
+
+/* Room for every group before anything is typed. */
+.mention-autocomplete.mention-autocomplete-threads {
+  max-height: min(388px, 50dvh);
+}
+
 .mention-autocomplete.mention-autocomplete-in-flow {
   position: static;
   margin-bottom: 4px;
@@ -208,7 +221,7 @@
   color: var(--color-text-tertiary);
 }
 
-/* A group's name over its rows: the bots in this chat, then the person's others. */
+/* A group's name over its rows. */
 .mention-autocomplete-group {
   padding: 6px 10px 2px;
   font-size: 0.6875rem;
@@ -254,6 +267,19 @@
   flex: none;
   max-width: 50%;
   padding-left: 8px;
+}
+
+/* A thread's workspace, which gives way to the title, and when it last moved, which never clips. */
+.mention-autocomplete-item .thread-place {
+  display: flex;
+  gap: 4px;
+  flex: none;
+  max-width: 40%;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
 }
 
 /* A bot the person cannot call: listed, with why, and never picked. */

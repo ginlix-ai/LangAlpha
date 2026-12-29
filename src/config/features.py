@@ -376,6 +376,28 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    # What the composer's ``@`` lists, read by the web app alone. A message
+    # sent under either setting reads the same to the agent.
+    "file_mentions": FeatureSpec(
+        key="file_mentions",
+        label="Mention files with @",
+        description=(
+            "Typing @ in the message box lists the workspace's files instead of "
+            "your threads and bots. Type a thread's or bot's handle to find it too."
+        ),
+        enabled=True,
+        gate=FeatureGate.OPT_IN,
+        category=FeatureCategory.CHAT,
+        guide=FeatureGuide(
+            on_if="you often point the agent at a particular file as you type.",
+            off_if="you refer to your threads and bots more than to files.",
+            cost="No extra cost",
+            good_to_know=(
+                "Either way, you can add a file to a message from the file panel. "
+                "In a group chat, @ still calls bots."
+            ),
+        ),
+    ),
     "page_tabs": FeatureSpec(
         key="page_tabs",
         label="Page tabs",

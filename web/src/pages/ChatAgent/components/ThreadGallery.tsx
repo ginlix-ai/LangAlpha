@@ -517,7 +517,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 draftKey={draftKeys.newThread(workspaceId)}
                 onSend={({ message, files, commands, modelOptions }: ComposerSend) => handleSendMessage(message, files, commands, modelOptions)}
                 disabled={isSendingMessage || !workspaceId}
-                files={ownFiles}
+                files={ownFilesLoading ? null : ownFiles}
                 dropdownDirection="down"
                 // The turn this composer sends lands in this workspace, so the
                 // slash menu has to be scoped to it too: without this it lists
