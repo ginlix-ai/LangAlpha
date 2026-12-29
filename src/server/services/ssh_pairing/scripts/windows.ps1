@@ -123,6 +123,9 @@ function New-Linux {
 
 # Windows stops an environment nothing runs in, so a task holds it open. Its
 # repeat brings it back within a minute; while it runs, a repeat does nothing.
+# Ours comes back sooner: its task starts it again itself after 5, 10 and 20
+# seconds, then ends and leaves the next start to the repeat. A distribution of
+# the person's own is theirs to stop for a while, to move it or back it up.
 function Register-Keeper($linux) {
   # One deleted by hand leaves its task, which would hold a later one of its name.
   # By our own record: an administrator is shown other people's tasks too.
@@ -131,12 +134,17 @@ function Register-Keeper($linux) {
   $gone | ForEach-Object { Get-ScheduledTask "$key-$_" -ErrorAction SilentlyContinue } | Unregister-ScheduledTask -Confirm:$false
   Set-Content -LiteralPath "$folder\tasks" (@($kept | Where-Object { $gone -notcontains $_ }) + $linux.Id | Select-Object -Unique)
   # LANGALPHA_KEEPS names this server, so that removing its task ends no other's.
-  $as, $hold = if ($own -and $linux.Id -eq $own.Id) { "-u $($own.Login) ", 'stay-open' } else { '', 'sleep infinity' }
+  $keeps = "--exec env LANGALPHA_KEEPS=$deployment"
+  # ping waits a second less than it counts; `timeout` needs a keyboard. No wait
+  # may outlast Connect-Linux's own for this, as a start during one does nothing.
+  $hold = if ($own -and $linux.Id -eq $own.Id) {
+    "cmd.exe /d /c ""for %n in (1 6 11 21) do @(ping.exe -n %n 127.0.0.1 >nul & wsl.exe -d $($own.Name) -u $($own.Login) $keeps stay-open)"""
+  } else { "wsl.exe -d $($linux.Name) $keeps sleep infinity" }
   $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
   $task = @{
     TaskName = "$key-$($linux.Id)"
     Description = "Keeps $($linux.Name) running so $product can reach this PC."
-    Action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless wsl.exe -d $($linux.Name) $as--exec env LANGALPHA_KEEPS=$deployment $hold"
+    Action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless $hold"
     Trigger = @(
       New-ScheduledTaskTrigger -AtLogOn -User $me
       New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)

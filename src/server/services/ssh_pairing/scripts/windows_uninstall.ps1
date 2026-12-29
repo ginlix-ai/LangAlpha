@@ -24,8 +24,9 @@ function Stop-Keeper($task) {
   $null = $task | Disable-ScheduledTask -ErrorAction Stop
   $task | Stop-ScheduledTask -ErrorAction Stop
   $held = $task.Actions[0].Arguments -replace '^--headless ', ''
-  Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | Where-Object { $_.CommandLine -eq $held } |
-    ForEach-Object { Stop-Process $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  # With all it started, or what starts the environment again would.
+  Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe' OR Name = 'cmd.exe'" | Where-Object { $_.CommandLine -eq $held } |
+    ForEach-Object { & cmd.exe /d /c "taskkill.exe /f /t /pid $($_.ProcessId) >nul 2>nul" }
 }
 
 # Copies the home, and any workspaces in a hidden folder there or outside it.
