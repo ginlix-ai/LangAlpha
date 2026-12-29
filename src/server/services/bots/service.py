@@ -21,7 +21,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from fastapi import HTTPException
 
@@ -483,17 +483,22 @@ async def delete_bot(user_id: str, bot_id: str) -> None:
 
 
 async def bot_work_threads(
-    user_id: str, bot_id: str, *, limit: int, offset: int
+    user_id: str,
+    bot_id: str,
+    *,
+    limit: int,
+    offset: int,
+    sort_by: Literal["created_at", "updated_at"] = "created_at",
 ) -> tuple[list[dict[str, Any]], int]:
-    """The rows of the threads the bot handed work to, newest first, as the
-    thread list reads them."""
+    """The rows of the threads the bot handed work to, latest by ``sort_by``
+    first, as the thread list reads them."""
     from src.server.database.conversation import get_threads_for_user
 
     bot_id = _bot_id(bot_id)
     if not await bots_db.has_bot(bot_id, user_id):
         _not_found()
     return await get_threads_for_user(
-        user_id, limit=limit, offset=offset, sort_by="created_at", work_of_bot=bot_id
+        user_id, limit=limit, offset=offset, sort_by=sort_by, work_of_bot=bot_id
     )
 
 
