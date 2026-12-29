@@ -146,8 +146,8 @@ export function useDraftTokens({
   mentions: Pick<MentionsMachine, 'mentionedFiles' | 'setMentionedFiles' | 'removeMention'>;
   /** The words of the draft that stand for a skill or a file. */
   draftTokens: string[];
-  /** After an edit made here, which no change of the field tells of. */
-  onEdit: (draft: string) => void;
+  /** After an edit made here, which no change of the field tells of. `pasted` are the mentions it brought. */
+  onEdit: (draft: string, pasted: readonly MentionedFile[]) => void;
 }) {
   const heldMentions = useMemo(() => heldInDraft(mentionedFiles, message), [mentionedFiles, message]);
   const inline = useMemo(() => tokenMentions(heldMentions), [heldMentions]);
@@ -183,7 +183,7 @@ export function useDraftTokens({
     text: message,
     setText: (next, pasted = []) => {
       setMessage(next);
-      onEdit(next);
+      onEdit(next, pasted);
       if (pasted.length > 0) setMentionedFiles((prev) => withAdded(prev, pasted));
     },
     mentions: mentionedFiles,

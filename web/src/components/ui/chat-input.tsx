@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 import { isChatCard, type WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 import type { TurnModel } from '@/types/chat';
-import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, ModelOptions, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
+import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, MentionedFile, ModelOptions, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from './chat-input.helpers';
 import { useTierAllows } from '@/hooks/useTierAllows';
 import { fastOffPlan, offersFast, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
@@ -499,8 +499,8 @@ function ChatInput({
 
   // Pills whose /{command} or @mention text was deleted go with it, though a
   // thread's title may read the same.
-  const pruneDraft = useCallback((draft: string) => {
-    const typed = tokensOf(mentionedFiles).reduce((text, token) => text.replaceAll(token, ' '), draft);
+  const pruneDraft = useCallback((draft: string, pasted: readonly MentionedFile[] = []) => {
+    const typed = tokensOf([...mentionedFiles, ...pasted]).reduce((text, token) => text.replaceAll(token, ' '), draft);
     pruneSlash(typed);
     pruneMentions(typed);
   }, [mentionedFiles, pruneSlash, pruneMentions]);
@@ -514,7 +514,7 @@ function ChatInput({
   } = useDraftTokens({
     textareaRef, message, setMessage, mentions, draftTokens,
     // The word a menu was open for may be gone with what was cut.
-    onEdit: (draft) => { pruneDraft(draft); closeMentions(); closeSlash(); },
+    onEdit: (draft, pasted) => { pruneDraft(draft, pasted); closeMentions(); closeSlash(); },
   });
 
   // A draft replaces the box's words outright: `giveBack` appends to them,

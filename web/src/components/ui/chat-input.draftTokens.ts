@@ -2,7 +2,7 @@ import { sameMention } from './chat-input.helpers';
 import { formatThreadLink, rewriteThreadLinks, threadMention } from './chat-input.threadMentions';
 import { escapeToken, FILL_TAIL, JOIN, mintToken, shown, TOKEN_LEAD } from './chat-input.tokens';
 import type { BotMention, MentionedFile, QuoteContext, ThreadMention, TokenMention } from './chat-input.types';
-import { mapOutsideCode } from '@/pages/ChatAgent/utils/markdownSegments';
+import { ADDRESS, mapOutsideCode } from '@/pages/ChatAgent/utils/markdownSegments';
 import { formatQuoteBlock, rewriteQuoteBlocks, rewriteTyped } from './chat-input.wire';
 
 /** A token while `readGivenBack` reads the text around it. Its first is past the one `blocksOutsideCode` marks code with. */
@@ -224,9 +224,10 @@ export function readGivenBack(
     });
     if (bots.length === 0) return linked;
     const byHandle = new Map(bots.map((bot) => [`@${bot.handle}`, bot]));
-    return mapOutsideCode(linked, (prose, from) => prose.replace(new RegExp([...byHandle.keys()].map(wordTokenPattern).join('|'), 'g'), (word, at: number) => {
+    const handles = new RegExp([ADDRESS, ...[...byHandle.keys()].map(wordTokenPattern)].join('|'), 'g');
+    return mapOutsideCode(linked, (prose, from) => prose.replace(handles, (word, at: number) => {
       const bot = byHandle.get(word);
-      // Code may end where the handle starts.
+      // An address is no handle, and code may end where the handle starts.
       if (!bot || RUNS_IN_AT_END.test(linked.slice(0, from + at))) return word;
       return mask((known.find((f) => f.kind === 'bot' && f.handle === bot.handle) ?? add(botMention(bot, taken, goneTokens))).token);
     }));

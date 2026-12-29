@@ -57,12 +57,14 @@ const quoteOrigin = z.union([
   z.object({ kind: z.literal('message'), speaker: str, message: z.optional(str) }),
 ]);
 const chipToken = str.check(z.startsWith(TOKEN_LEAD));
+// Quotes kept before their tokens had marks are still words of a draft. None is empty, which every text holds.
+const quoteTokenKept = str.check(z.minLength(1));
 const mentionSchema = z.union([
   z.object({ kind: z.literal('file'), path: str }),
   // One kept while a thread stood as its `@handle` is dropped, which leaves that word.
   z.object({ kind: z.literal('thread'), ref: str, title: str, token: chipToken, workspaceId: z.optional(str) }),
   z.object({ kind: z.literal('bot'), handle: str, name: str, token: chipToken }),
-  z.object({ kind: z.literal('quote'), snippet: str, reply: z.optional(str), from: quoteOrigin, token: str }),
+  z.object({ kind: z.literal('quote'), snippet: str, reply: z.optional(str), from: quoteOrigin, token: quoteTokenKept }),
   z.object({ kind: z.literal('chip'), label: str, snippet: str, source: z.enum(['paste', 'chart']) }),
   z.object({
     kind: z.literal('chip'), source: z.literal('side-chat'), label: str, snippet: str,

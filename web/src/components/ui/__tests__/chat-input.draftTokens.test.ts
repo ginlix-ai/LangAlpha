@@ -158,3 +158,11 @@ describe('sameMention on a quote from a message', () => {
     expect(sameMention(quote('m1'), quote())).toBe(true);
   });
 });
+
+it.each([
+  '[site](https://example.com/?q=@sage)', '![chart](https://example.com/中@sage.png)', '[a](https://example.com/x_(y=@sage)_z)', '[a](<https://example.com/a b=@sage>)', 'https://example.com/?q=@sage',
+])('leaves a handle inside an address as it is: %s', (text) => {
+  const bots = [{ handle: 'sage', name: 'Sage' }];
+  expect(readGivenBack(text, [], [], { bots })).toEqual({ text, mentions: [] });
+  expect(readGivenBack(`${text} @sage`, [], [], { bots }).mentions).toHaveLength(1);
+});

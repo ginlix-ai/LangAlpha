@@ -31,7 +31,7 @@ describe('a copied draft', () => {
   it('keeps only the mentions this app could have written', () => {
     const mentions = [
       null, 'sage', { ...sage, kind: 'script' }, { ...sage, token: 7 }, { ...sage, token: 'plain words' }, { kind: 'thread', token: sage.token },
-      { kind: 'file', path: '/etc/passwd' }, sage,
+      { kind: 'file', path: '/etc/passwd' }, { kind: 'quote', snippet: 'x', from: { kind: 'message', speaker: 'Agent' }, token: '' }, sage,
     ];
     expect(pastedDraft(clipboard({ [TYPE]: JSON.stringify({ text: 'x', mentions }) }))).toEqual({ text: 'x', mentions: [sage] });
   });

@@ -9,6 +9,7 @@ import { recentThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import ChatInput, { type ChatInputProps } from '../chat-input';
 import { copyDraft } from '../chat-input.clipboard';
 import { quoteToken } from '../chat-input.draftTokens';
+import { threadMention } from '../chat-input.threadMentions';
 import { words } from './tokenWords';
 
 const api = vi.hoisted(() => ({
@@ -301,6 +302,21 @@ describe('ChatInput: the @ menu', () => {
     expect(words(box.value)).toMatch(/^Revenue grew/);
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(onSend.mock.calls[0][0].message).toMatch(/^<quote source="Agent">/);
+  });
+
+  it('sends a thread pasted over a command its title names, and does not run the command', async () => {
+    const onAction = vi.fn();
+    const { box, onSend } = open({ onAction }, '/comp');
+    await waitFor(() => expect(document.querySelector('.slash-cmd-name')).toHaveTextContent('/compact'));
+    fireEvent.mouseDown(document.querySelector('.slash-cmd-name')!.closest('.mention-autocomplete-item')!);
+    await waitFor(() => expect(box.value).toContain('/compact'));
+    const mention = threadMention({ ref: 'how-to-4821', title: 'How to /compact' }, []);
+    const clip = clipboard();
+    copyDraft({ setData: (kind: string, value: string) => { clip.kept[kind] = value; } } as unknown as DataTransfer, mention.token, [mention]);
+    clip.paste(box, 0, box.value.length);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onAction).not.toHaveBeenCalled();
+    expect(onSend.mock.calls[0][0].message).toBe('[How to /compact](/chat/t/how-to-4821)');
   });
 
   it('sends a mention that comes first in a side question', async () => {

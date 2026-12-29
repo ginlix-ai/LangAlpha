@@ -14,6 +14,13 @@ interface Span {
   code: boolean;
 }
 
+/**
+ * Where a markdown link or image leads, from its `](`, or a bare URL, as the
+ * source of a pattern. First in an alternation, it takes the whole address, so
+ * a rewrite of words leaves what looks like one in there alone.
+ */
+export const ADDRESS = '\\]\\((?:<[^<>\\n]*>|(?:[^\\s()<]|\\((?:[^\\s()]|\\([^\\s()]*\\))*\\))*)|https?://[^\\s<\\]]*';
+
 /** Opening fence: up to 3 spaces of indent, then 3+ backticks or tildes. */
 export const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 /** Closing fence: same character as the opener, at least as long, nothing else. */
