@@ -53,7 +53,7 @@ dev-web: ## Start frontend dev server
 # ---------------------------------------------------------------------------
 # Testing
 # ---------------------------------------------------------------------------
-check: export CHECK_TESTS = $(value TESTS)
+check check-backend check-web check-all: export CHECK_TESTS = $(value TESTS)
 check: ## Run the unit tests your change can affect, backend and web (TESTS="path ..." runs just those files or folders)
 	uv run python -m scripts.check
 

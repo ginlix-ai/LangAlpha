@@ -168,6 +168,8 @@ def test_a_change_picks_the_tests_that_depend_on_it(repo: Repo, change, text, pi
     done = repo.check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert repo.ran() == picked
+    if change == "src/job.sh":
+        assert "the tests this change can affect (about 1), progress" in done.stdout
     if change is None:
         assert "nothing this change can affect" in done.stdout
     if change == "notes.md":
@@ -602,6 +604,18 @@ def test_named_tests_run_alone_and_the_next_check_still_looks_at_the_change(web:
 def test_a_name_without_tests_is_not_a_pass(repo: Repo, name, said):
     done = repo.check(name)
     assert done.returncode and said in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("target", ["check-backend", "check-web", "check-all"])
+def test_a_target_that_would_ignore_named_tests_refuses_them(repo: Repo, target):
+    """It ran the whole side instead, for 15 minutes."""
+    repo.write("bin/uv", f'#!/bin/sh\nshift 2\nexec "{sys.executable}" "$@"\n')  # for: uv run python
+    (repo.root / "bin/uv").chmod(0o755)
+    recipe = subprocess.run(
+        ["make", "-s", "-f", str(ROOT / "Makefile"), target, "TESTS=tests/unit/test_double.py"], cwd=repo.root, capture_output=True, text=True,
+        env={**without("MAKE", "CHECK_"), "PATH": f"{repo.root / 'bin'}{os.pathsep}{os.environ['PATH']}"},
+    )
+    assert recipe.returncode and "TESTS= works only with `make check`" in recipe.stderr, recipe.stdout + recipe.stderr
 
 
 def test_only_a_large_run_waits_and_not_for_long(repo: Repo):

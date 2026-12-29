@@ -316,7 +316,7 @@ def backend(root: Path, turn: Turn, workers: int, everything: bool) -> Report:
         tests.begin()
         if not everything:
             tests.mark(choice.tests)
-        say(f"backend: {f'every test ({reason})' if reason else 'the tests this change can affect'}, progress in {report.log.relative_to(root)}")
+        say(f"backend: {f'every test ({reason})' if reason else f'the tests this change can affect (about {todo.due:,})'}, progress in {report.log.relative_to(root)}")
         if reason == NO_MAP:
             say("this first run takes about 6 minutes, or 20 and more on a busy machine, and saves its map only when it finishes. "
                 "Run it in the background if your tool stops a call sooner. Meanwhile, TESTS= runs the files you name beside it")
@@ -547,8 +547,10 @@ def main() -> int:
     parser.add_argument("--only", choices=("backend", "web"), help="check one side")
     parser.add_argument("tests", nargs="*", help="run just these test files or folders, from the root of the repository")
     args = parser.parse_args()
-    if not (args.tests or args.all or args.only):  # from make, which a shell would split and expand
-        args.tests = shlex.split(os.environ.get("CHECK_TESTS", ""))
+    from_make = shlex.split(os.environ.get("CHECK_TESTS", ""))  # which a shell would split and expand
+    if from_make and (args.all or args.only):
+        parser.error("TESTS= works only with `make check`, which takes backend and web tests alike")
+    args.tests = args.tests or from_make
     if args.tests and (args.all or args.only):
         parser.error("name the tests to run, or use --all or --only")
     root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel") or ".").resolve()
