@@ -115,7 +115,7 @@ function revive(t: PersistedTab | StoredPackTab): FileTab {
 function toPersisted({ id: _id, ...body }: PersistableTab): PersistedTab | Record<string, unknown> {
   if (body.kind === 'pack') return { kind: body.packKind, ...packTabKind(body.packKind)?.store(body.spec) };
   if (body.kind === 'drive') {
-    const { tab: _tab, version: _version, against: _against, ask: _ask, section: _section, ...place } = body.loc;
+    const { tab: _tab, version: _version, against: _against, ask: _ask, section: _section, memoList: _memoList, ...place } = body.loc;
     return { ...body, loc: place };
   }
   if (body.kind !== 'file') return body;

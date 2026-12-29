@@ -98,6 +98,22 @@ describe('Drive page: back from an open file, on a phone', () => {
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?memos=1$/);
   });
 
+  it('returns to that list as it was narrowed and sorted', async () => {
+    setup('/drive?memos=1&status=final&ticker=AAPL&sort=name&order=asc&file=research%2Faapl.md');
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to memos' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?memos=1&status=final&ticker=AAPL&sort=name&order=asc$/);
+    await vi.waitFor(() => expect(listMemos).toHaveBeenLastCalledWith('personal', { status: 'final', ticker: 'AAPL', sort: 'name', order: 'asc' }, null));
+  });
+
+  it('keeps what narrows the memo list in the address, and reads no value it does not know', async () => {
+    setup('/drive?memos=1&status=lost&sort=size');
+    await vi.waitFor(() => expect(listMemos).toHaveBeenLastCalledWith('personal', { status: null, ticker: null, sort: 'revised', order: 'desc' }, null));
+    fireEvent.click(await screen.findByRole('button', { name: 'Final' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?memos=1&status=final$/);
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?memos=1$/);
+  });
+
   it('returns to the folder a file was opened from', async () => {
     setup('/drive?file=research%2Faapl.md');
     fireEvent.click(await screen.findByRole('button', { name: 'Back to folder' }));

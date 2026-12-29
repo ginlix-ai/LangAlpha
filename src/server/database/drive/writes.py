@@ -211,7 +211,10 @@ class Tx:
             if row["path"] is None:
                 return base, segments[i:]
             if row["kind"] != "folder":
-                raise DriveError("not_folder", f"{row['path']} is a file, not a folder")
+                blocker = row["path"]
+                raise DriveError(
+                    "not_folder", f"{blocker} is a file, not a folder", {"blocked_by": blocker}
+                )
             base = row["path"]
         return base, []
 

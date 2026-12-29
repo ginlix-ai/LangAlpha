@@ -114,6 +114,7 @@ async def test_a_file_that_cannot_land_leaves_none_of_them(space, db_conn):
     with pytest.raises(DriveError) as refused:
         await _add(space, "new/page", files, folder=True)
     assert refused.value.code == "not_folder"
+    assert refused.value.details == {"blocked_by": "new/page/b"}
     assert await _paths(space) == set() and await _paths(space, "folder") == set()
     kept, counted = await counts_of(db_conn, space.space_id)
     assert kept == counted and kept["entry_count"] == 0

@@ -88,9 +88,11 @@ export function useSaveSharedCopy(onOpen: (route: string) => void) {
         toast({ variant: 'destructive', title: failed, description: t('drive:shared.gone'), duration: 6000 });
         return;
       }
-      const refusal = driveErrorType(err) || to.kind === 'drive'
+      // Two files of the link a Drive takes for one: a name in the way there is saved beside, never refused.
+      const clash = driveErrorType(err) === 'exists';
+      const refusal = !clash && (driveErrorType(err) || to.kind === 'drive')
         ? driveRefusal(err, t, { subject: name, failed, locale, usage }).toast
-        // A computer that would not start, a file too large for it: the server's own sentence says which.
+        // That clash, a computer that would not start, a file too large for it: the server's own sentence says which.
         : { title: failed, description: apiErrorReason(err, t) ?? undefined };
       toast({ variant: 'destructive', ...refusal, duration: 6000 });
     } finally {

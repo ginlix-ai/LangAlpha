@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { MEMO_LIST } from '@/lib/driveLinks';
 import { computeAgentArtifactRouting, driveRouteLocation } from '../agentArtifactRouting';
 import { AGENT_PATH_TRAITS } from '../agentPathTraits';
 import { classifyAgentPath } from '../agentPaths';
@@ -49,7 +50,7 @@ describe('Drive paths', () => {
   });
 
   it('reads any Drive page link as the place it names, and no other page', () => {
-    const loc = (over: object) => ({ space: null, dir: '', file: null, trash: false, memos: false, shared: false, link: null, pane: false, version: null, tab: null, against: null, section: null, ask: null, ...over });
+    const loc = (over: object) => ({ space: null, dir: '', file: null, trash: false, memos: false, memoList: MEMO_LIST, shared: false, link: null, pane: false, version: null, tab: null, against: null, section: null, ask: null, ...over });
     expect(driveRouteLocation('/drive?file=research%2FQ3+notes.md')).toEqual(loc({ file: 'research/Q3 notes.md' }));
     // A link to one of a file's comments opens the file at it.
     expect(driveRouteLocation('/drive?file=plan.md&comment=c-1')).toEqual(loc({ file: 'plan.md', ask: { comment: 'c-1' } }));
@@ -57,6 +58,7 @@ describe('Drive paths', () => {
       .toEqual(loc({ space: 'team-1', file: 'plan.md', tab: 'changes', version: 3, against: 1 }));
     expect(driveRouteLocation('/drive?dir=research')).toEqual(loc({ dir: 'research' }));
     expect(driveRouteLocation('/drive?memos=1')).toEqual(loc({ memos: true }));
+    expect(driveRouteLocation('/drive?memos=1&status=final')).toEqual(loc({ memos: true, memoList: { ...MEMO_LIST, status: 'final' } }));
     expect(driveRouteLocation('/drive?trash=1')).toEqual(loc({ trash: true }));
     expect(driveRouteLocation('/drive?shared=1&link=TnVftlXfU0nN')).toEqual(loc({ shared: true, link: 'TnVftlXfU0nN' }));
     expect(driveRouteLocation('/drive')).toEqual(loc({}));

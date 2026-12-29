@@ -41,6 +41,18 @@ export function driveErrorType(err: unknown): DriveErrorType | null {
   return DRIVE_ERROR_TYPES.find((known) => known === type) ?? null;
 }
 
+/** The rule a name or path breaks (`invalid_path`), or null where the server named none. */
+export function driveNameRule(err: unknown): string | null {
+  const reason = apiErrorObject(err)?.reason;
+  return typeof reason === 'string' ? reason : null;
+}
+
+/** The file that stands where a folder on the way is needed (`not_folder`), or null where the server named none. */
+export function driveBlockedBy(err: unknown): string | null {
+  const path = apiErrorObject(err)?.blocked_by;
+  return typeof path === 'string' ? path : null;
+}
+
 /**
  * The server's own sentence for a refusal (`x already exists`, `cannot be
  * restored beside ...`), shown where the person acted. English only: the API

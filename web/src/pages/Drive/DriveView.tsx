@@ -94,7 +94,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   /**
    * The place `next` names, filled in: the space this view is in unless it
    * names another, and beside the memo list, a file opened from it, or moved
-   * while open, keeps the list in view. A list beside the file's pane stays
+   * while open, keeps the list in view, narrowed and sorted as it is. A list beside the file's pane stays
    * beside it wherever it goes (another folder, view or space), the pane
    * empty until a file is picked: only closing the pane (`pane: false`)
    * gives the list its width back, so moving about never changes the layout.
@@ -105,6 +105,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
     ...next,
     space: next.shared ? null : next.space !== undefined ? next.space : current ? spaceLink(current) : null,
     memos: next.memos ?? (!!next.file && loc.memos),
+    memoList: next.memoList ?? (loc.memos ? loc.memoList : null),
     pane: !(next.shared ? next.link : next.file) && (next.pane ?? (!single && (paned || loc.pane))),
   });
   /**
@@ -183,7 +184,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
     if (moved === null) return;
     // The memo list beside it too, as it is now: `correct` would fill it in
     // from the place the move started on.
-    correct(now.file ? { ...withFile(now.loc, moved), memos: now.loc.memos } : { dir: moved });
+    correct(now.file ? { ...withFile(now.loc, moved), memos: now.loc.memos, memoList: now.loc.memoList } : { dir: moved });
   };
   /**
    * An entry gone from the space in view, to its trash or moved to another
@@ -397,7 +398,14 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
             ) : (!single || !fileTakesPage) && loc.shared ? (
               <SharedWithMeView openCode={sharedCode} compact={compact} foot={foot} />
             ) : (!single || !fileTakesPage) && loc.memos ? (
-              <MemosView openPath={file} compact={compact} foot={foot} />
+              <MemosView
+                openPath={file}
+                compact={compact}
+                query={loc.memoList}
+                // Where the list is, corrected rather than moved from: Back leaves it.
+                onQuery={(memoList) => correct({ ...loc, space: undefined, memoList })}
+                foot={foot}
+              />
             ) : (!single || !fileTakesPage) && (
               <DriveList
                 dir={dir}
