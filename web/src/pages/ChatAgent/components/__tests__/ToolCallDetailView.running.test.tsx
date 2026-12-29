@@ -137,9 +137,102 @@ it('a command a subagent set aside shows its output while it runs, and its note 
   expect(await screen.findByText(/Set aside/)).toBeInTheDocument();
 });
 
-it('a call cut off before it answered says so', () => {
-  renderWithProviders(view(call({ isInProgress: false, isComplete: true })));
-  expect(screen.getByText('No result came back.')).toBeInTheDocument();
+describe('a call stopped before it answered', () => {
+  const nothing = { running: false, output: '', truncated: false };
+  const stopped = (over: Partial<ToolCallProcessRecord> = {}) => call({ isInProgress: false, isComplete: true, ...over });
+  // What the runtime leaves on it once the thread takes its next turn.
+  const LEFT = 'Tool call Bash with id call_1 did not complete - no result was recorded. It may have been cancelled or interrupted.';
+
+  it('keeps what was watched, then shows all its command printed', async () => {
+    fetchCommandOutput.mockResolvedValue({ running: true, output: 'row 1\n', truncated: false });
+    const { rerender } = renderWithProviders(view(call()));
+    const box = await screen.findByLabelText('Output');
+    fetchCommandOutput.mockResolvedValue({ running: false, output: 'row 1\nrow 2\n', truncated: false });
+    rerender(view(stopped()));
+    expect(box).toHaveTextContent('row 1');
+    await waitFor(() => expect(box).toHaveTextContent('row 1 row 2'), { timeout: 4000 });
+    expect(screen.getByLabelText('Output')).toBe(box);
+    expect(screen.getByText('Stopped before it finished.')).toBeInTheDocument();
+    expect(fetchCommandOutput).toHaveBeenLastCalledWith(THREAD, { toolCallId: 'call_1', agent: 'main' }, expect.objectContaining({ ended: true }));
+  });
+
+  it('keeps what was watched when its log is gone', async () => {
+    fetchCommandOutput.mockResolvedValue({ running: true, output: 'row 1\n', truncated: false });
+    const { rerender } = renderWithProviders(view(call()));
+    await screen.findByLabelText('Output');
+    fetchCommandOutput.mockResolvedValue(nothing);
+    rerender(view(stopped()));
+    expect(await screen.findByText('Stopped before it finished.', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByLabelText('Output')).toHaveTextContent('row 1');
+  });
+
+  it.each([['at once', undefined], ['after the next turn', { content: LEFT }]])('shows what it printed, opened %s', async (_, toolCallResult) => {
+    fetchCommandOutput.mockResolvedValue({ running: false, output: 'row 1\n', truncated: false });
+    renderWithProviders(view(stopped({ toolCallResult })));
+    expect(screen.queryByText('No result came back.')).not.toBeInTheDocument();
+    expect(await screen.findByText(/row 1/)).toBeInTheDocument();
+    expect(screen.getByText('Stopped before it finished.')).toBeInTheDocument();
+    expect(screen.queryByText(/did not complete/)).not.toBeInTheDocument();
+  });
+
+  it.each(['read while it ran', 'stopped before any read'])('leaves nothing on a later call given its id, open in the same panel and %s', async (when) => {
+    fetchCommandOutput.mockResolvedValue({ running: false, output: 'earlier\n', truncated: false });
+    const { rerender } = renderWithProviders(view(stopped()));
+    expect(await screen.findByText(/earlier/)).toBeInTheDocument();
+    fetchCommandOutput.mockClear();
+    fetchCommandOutput.mockResolvedValue({ running: false, output: '', truncated: false });
+    rerender(view(call()));
+    expect(screen.queryByText(/earlier/)).not.toBeInTheDocument();
+    if (when === 'read while it ran') await waitFor(() => expect(fetchCommandOutput).toHaveBeenCalled(), { timeout: 4000 });
+    rerender(view(stopped()));
+    expect(await screen.findByText('No result came back.', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByText(/earlier/)).not.toBeInTheDocument();
+  });
+
+  it('says no result came back once nothing is found, or the read fails', async () => {
+    fetchCommandOutput.mockResolvedValue(nothing);
+    const { unmount } = renderWithProviders(view(stopped()));
+    expect(await screen.findByText('No result came back.')).toBeInTheDocument();
+    expect(screen.queryByText('Stopped before it finished.')).not.toBeInTheDocument();
+    unmount();
+    fetchCommandOutput.mockRejectedValue(new Error('down'));
+    renderWithProviders(view(stopped()));
+    expect(await screen.findByText('No result came back.')).toBeInTheDocument();
+  });
+
+  it('asks again only now and then while the read keeps failing', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchCommandOutput.mockRejectedValue(new Error('down'));
+      renderWithProviders(view(stopped()));
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(fetchCommandOutput).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(fetchCommandOutput).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('while it waited on a command again shows that command\'s output', async () => {
+    fetchCommandOutput.mockResolvedValue({ running: false, output: 'row 9\n', truncated: false });
+    renderWithProviders(view(stopped({ _agent: 'task:abc', toolCall: { id: 'c2', args: { wait_for: 'bg-7' } } })));
+    expect(await screen.findByText(/row 9/)).toBeInTheDocument();
+    expect(screen.getByText('Stopped before it finished.')).toBeInTheDocument();
+    expect(fetchCommandOutput).toHaveBeenCalledWith(THREAD, { commandId: 'bg-7' }, expect.anything());
+  });
+
+  it('is not one whose command printed such a line of another call', () => {
+    renderWithProviders(view(stopped({ toolCallResult: { content: `${LEFT.replace('call_1', 'call_9')}\nrow 1` } })));
+    expect(screen.getByText(/row 1/)).toBeInTheDocument();
+    expect(fetchCommandOutput).not.toHaveBeenCalled();
+  });
+
+  it('of any other tool never shows the line the runtime left', () => {
+    renderWithProviders(view(stopped({ toolName: 'Grep', toolCall: { id: 'call_1', args: { pattern: 'x' } }, toolCallResult: { content: LEFT } })));
+    expect(screen.getByText('No result came back.')).toBeInTheDocument();
+    expect(fetchCommandOutput).not.toHaveBeenCalled();
+  });
 });
 
 it('output holding a code fence stays one block', () => {

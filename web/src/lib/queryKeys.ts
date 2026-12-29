@@ -362,8 +362,9 @@ export const queryKeys = {
     // background. Under the prefix for the same reason as the wakeups.
     commands:    (threadId: string) => [...queryKeys.threads.all, 'commands', threadId],
     // What a command has printed, read while the call showing it is open.
-    commandOutput: (threadId: string, source: CommandOutputSource | null) =>
-      [...queryKeys.threads.all, 'commandOutput', threadId, source],
+    // `nth` tells later calls given the same id apart, in one open panel.
+    commandOutput: (threadId: string, source: CommandOutputSource | null, nth: number) =>
+      [...queryKeys.threads.all, 'commandOutput', threadId, source, nth],
     // The live progress of every job the server follows in the thread, read
     // while a turn or command runs. Under the prefix for the same reason.
     progress:    (threadId: string) => [...queryKeys.threads.all, 'progress', threadId],

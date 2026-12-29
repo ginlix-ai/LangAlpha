@@ -32,6 +32,8 @@ import { ThreadCommandsContext, useCommandForToolCall } from './commands/threadC
 import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
 import { filePathOf } from './messageList/groupFileToolRuns';
+import { RunGlyph } from './messageList/runCard';
+import { isUnanswered } from './messageList/unansweredCall';
 import { AgentMessageDetail } from './agentMessages/AgentMessageDetail';
 import { MESSAGE_AGENT_TOOL } from './agentMessages/messageCall';
 
@@ -305,7 +307,7 @@ function formatToolInput(toolName: string, args: ToolCallArgs | undefined): Form
 
 /** What a call with nothing to show says: it answered with nothing, or ended before it could answer. */
 function emptyResultKey(proc: ToolCallProcessRecord): string {
-  return proc.toolCallResult ? 'toolArtifact:noResultContent' : 'toolArtifact:endedWithoutResult';
+  return isUnanswered(proc) ? 'toolArtifact:endedWithoutResult' : 'toolArtifact:noResultContent';
 }
 
 interface CodeToolLayoutProps {
@@ -406,7 +408,7 @@ function SearchToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDi
  * A Bash or ExecuteCode call: what its command has printed so far while the
  * call waits on it, then its result. A call that moved to the background
  * returned only that it did, so it shows its command's own output too, for as
- * long as the computer still has it.
+ * long as the computer still has it; so does one stopped before it answered.
  */
 function CommandToolDisplay({ toolName, toolCallProcess, rawContent, active }: CodeToolDisplayProps & { active: boolean }): React.ReactElement {
   const { t } = useTranslation();
@@ -423,10 +425,12 @@ function CommandToolDisplay({ toolName, toolCallProcess, rawContent, active }: C
   let source: CommandOutputSource | null = null;
   // A subagent's call may wait again on a command it set aside, by its id.
   const waitsFor = text(toolCallProcess.toolCall?.args?.wait_for);
-  if (isCallRunning(toolCallProcess)) source = waitsFor ? { commandId: waitsFor } : toolCallId ? { toolCallId, agent } : null;
+  const waitedOn: CommandOutputSource | null = waitsFor ? { commandId: waitsFor } : toolCallId ? { toolCallId, agent } : null;
+  const ended = !waiting && !!waitedOn && isUnanswered(toolCallProcess);
+  if (ended || isCallRunning(toolCallProcess)) source = waitedOn;
   // One a subagent set aside has no row, but can be read while it runs.
   else if (typeof handedOffTo === 'string') source = { commandId: handedOffTo };
-  const { data, dataUpdatedAt, isError, isPending } = useCommandOutput(threadId, source, active);
+  const { data, dataUpdatedAt, isError, isPending, errorUpdateCount } = useCommandOutput(threadId, source, { active, ended });
   const printed = source && data ? terminalText(data.output) : '';
   const result = terminalText(toolName === 'ExecuteCode' ? rawContent.replace(/^SUCCESS\n?/, '') : rawContent);
   // Opened while it ran, it keeps the box it was watched in.
@@ -450,6 +454,9 @@ function CommandToolDisplay({ toolName, toolCallProcess, rawContent, active }: C
     // promise only the result.
     const unread = !threadId || isError;
     output = <OutputNote>{unread ? t('toolArtifact:outputWhenDone') : !isPending && t('toolArtifact:noOutputYet')}</OutputNote>;
+  } else if (ended && threadId && !data?.afterEnd && !errorUpdateCount) {
+    // The read of what it printed is on its way.
+    output = <OutputNote>{null}</OutputNote>;
   } else {
     output = <SettledOutput text={result} call={toolCallProcess} />;
   }
@@ -467,6 +474,12 @@ function CommandToolDisplay({ toolName, toolCallProcess, rawContent, active }: C
               command stands now leads the card, with its job's live progress
               under it. */}
           {waiting ? <RunningCall call={toolCallProcess} startedAt={startedAt} className="px-1" /> : toolCallId && <ToolCallCommandState toolCallId={toolCallId} className="px-1" />}
+          {ended && printed && !data?.running && !command && (
+            <div className="flex items-center gap-1.5 px-1 font-mono text-[0.71875rem] text-(--color-text-tertiary)">
+              <RunGlyph kind="stop" />
+              {t('toolArtifact:stoppedBeforeDone')}
+            </div>
+          )}
           <ToolCallProgress toolCallId={toolCallId} agent={agent} density="regular" className="px-1" />
         </>
       )}
@@ -497,7 +510,9 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
   const thumbnail = toolName === 'Read' && !toolCallProcess.isFailed ? props.artifact?.read_thumbnail : null;
   if (typeof thumbnail === 'string') return <ReadImage call={toolCallProcess} thumbnail={thumbnail} />;
 
-  const rawContent = typeof content === 'string' ? content : content ? String(content) : '';
+  // The line the runtime leaves on a call that never answered is written for the model.
+  const answer = isUnanswered(toolCallProcess) ? '' : content;
+  const rawContent = typeof answer === 'string' ? answer : answer ? String(answer) : '';
   const truncated = parseTruncatedResult(rawContent);
   if (truncated.isTruncated) {
     return (

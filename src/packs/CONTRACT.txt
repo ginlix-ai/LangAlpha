@@ -699,6 +699,7 @@ harness.agent.graph.fetch_user_data_counts
 harness.agent.host: module
 harness.agent.host.ArtifactRecords
 harness.agent.host.CommandLedger
+harness.agent.host.CommandOutputs
 harness.agent.host.CredentialPending
 harness.agent.host.Host
 harness.agent.host.JobAddress

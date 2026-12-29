@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping, Optional
 
 from src.server.database.computer import get_computer
+from src.server.database.conversation import get_thread_auth_meta
 from src.server.database.runs import command_runs as cr_db
 from src.server.models.command import CommandOutputOut
 from src.server.services.commands.computer_jobs import jobs
@@ -51,13 +52,15 @@ async def _reading(what: str) -> AsyncIterator[None]:
 
 
 async def call_output(
-    thread_id: str, tool_call_id: str, agent: str, *, owner_id: str
+    thread_id: str, tool_call_id: str, agent: str, *, owner_id: str, ended: bool = False
 ) -> CommandOutputOut:
     """The output of the job a tool call is waiting on: the newest of that id
     in its lane, unless it was handed off, which ended its call. A provider
     may number calls afresh each turn, so that one is an earlier call's. Not
     running and empty for a call with no job: one that has yet to launch, or
-    whose job ended, which its result covers."""
+    whose job ended, which its result covers. ``ended`` says the call is over
+    with no result, as when its turn was stopped: its job may still be ending,
+    and is read by what the cancel left (``registry.keep_unanswered``) after."""
     async with _reading(f"call {tool_call_id}"):
         job = next(
             (
@@ -68,7 +71,11 @@ async def call_output(
             None,
         )
         if job is None or await cr_db.get_thread_command(thread_id, job.address.command_id):
-            return CommandOutputOut(running=False)
+            # Only for a call that is over: one yet to launch may have the id
+            # of an earlier call that was cancelled.
+            name = registry.call_name(agent, tool_call_id)
+            left = await _left_by(thread_id, name, owner_id) if ended else None
+            return left or CommandOutputOut(running=False)
         read = await _read(job.address.job_ref, job.address.computer_id, owner_id)
     if read.running and job.at:
         read.elapsed_s = max(time.time() - job.at, 0.0)
@@ -79,10 +86,11 @@ async def command_output(
     thread_id: str, command_id: str, *, owner_id: str
 ) -> Optional[CommandOutputOut]:
     """The output of one of the thread's commands: one that moved to the
-    background, running or ended, whose log outlives it, or one still running
-    that has no row of its own, such as a command a subagent set aside and
-    waits on again. Empty once its computer is stopped or its log is gone;
-    None when the thread has no such command."""
+    background, running or ended, whose log outlives it, or one with no row of
+    its own: still running, such as a command a subagent set aside and waits
+    on again, or stopped with the call that waited on it. Empty once its
+    computer is stopped or its log is gone; None when the thread has no such
+    command."""
     async with _reading(command_id):
         row = await cr_db.get_thread_command(thread_id, command_id)
         if row is not None:
@@ -90,7 +98,21 @@ async def command_output(
         for job in await registry.thread_jobs(thread_id):
             if job.address.command_id == command_id:
                 return await _read(job.address.job_ref, job.address.computer_id, owner_id)
-    return None
+        return await _left_by(thread_id, command_id, owner_id)
+
+
+async def _left_by(thread_id: str, name: str, owner_id: str) -> Optional[CommandOutputOut]:
+    """The output of a command whose call was cancelled
+    (``registry.unanswered_job``); None when none is kept. A deleted thread's
+    id can be taken again, by another account too, so one kept before the
+    thread began is not its to show."""
+    left = await registry.unanswered_job(thread_id, name)
+    if left is None:
+        return None
+    thread = await get_thread_auth_meta(thread_id)
+    if thread is None or left.at < thread["created_at"].timestamp():
+        return None
+    return await _read(left.address.job_ref, left.address.computer_id, owner_id)
 
 
 async def _read(job_ref: Mapping[str, Any], computer_id: str, owner_id: str) -> CommandOutputOut:

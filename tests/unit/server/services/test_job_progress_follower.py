@@ -1077,3 +1077,18 @@ async def test_the_hosts_watch_records_the_job_and_pokes_this_workers_manager(ca
     await HOST.progress.unwatch(_address("bg-1"))
     assert await r.jobs_on(COMPUTER) == {}
     assert r.ended_key("bg-1") in cache.client.strings
+
+
+async def test_the_job_of_a_cancelled_call_is_found_by_its_call_and_command_once_unwatched(cache):
+    from src.server.agent_runtime.host import HOST
+
+    address = _address("bg-1")
+    await r.follow(address)
+    name = r.call_name(address.agent, address.tool_call_id)
+    await HOST.progress.unwatch(address)
+    assert await r.unanswered_job(THREAD, name) is None
+    await HOST.outputs.keep(address)
+    assert await r.jobs_on(COMPUTER) == {}
+    for known_by in (name, "bg-1"):
+        assert (await r.unanswered_job(THREAD, known_by)).address == r.canonical(address)
+    assert await r.unanswered_job(THREAD, r.call_name("task:other", address.tool_call_id)) is None

@@ -46,6 +46,7 @@
   "outputWhenDone": "Output shows here when it finishes.",
   "latestOutputOnly": "Showing the latest output only.",
   "endedWithoutResult": "No result came back.",
+  "stoppedBeforeDone": "Stopped before it finished.",
   "input": "Input",
   "output": "Output",
   "resultTooLarge": "Result too large to display inline",

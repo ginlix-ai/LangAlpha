@@ -44,6 +44,7 @@
   "outputWhenDone": "运行结束后，输出会显示在这里。",
   "latestOutputOnly": "仅显示最新的输出。",
   "endedWithoutResult": "没有返回结果。",
+  "stoppedBeforeDone": "运行结束前已停止。",
   "input": "输入",
   "output": "输出",
   "resultTooLarge": "结果过大，无法内联显示",

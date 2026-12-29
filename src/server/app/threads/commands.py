@@ -72,14 +72,19 @@ async def running_call_output(
     x_user_id: ReadUserId,
     tool_call_id: str = Query(min_length=1, max_length=256),
     agent: str = Query(default="main", max_length=128),
+    ended: bool = Query(default=False),
 ):
     """What the command of a Bash or ExecuteCode call still running has
     printed so far. ``agent`` is the lane the call runs on (``main``, or
     ``task:<id>`` for a subagent's), since call ids repeat across lanes. Not
-    running and empty where the call has no command running."""
+    running and empty where the call has no command running. ``ended`` asks for
+    a call that is over with no result, as when its turn was stopped, whose
+    command's log can be read for a week while the computer has it."""
     access = await thread_access(thread_id, x_user_id)
     try:
-        return await output.call_output(thread_id, tool_call_id, agent, owner_id=access.owner_id)
+        return await output.call_output(
+            thread_id, tool_call_id, agent, owner_id=access.owner_id, ended=ended
+        )
     except output.OutputUnavailable as e:
         raise HTTPException(status_code=503, detail="Output is unavailable") from e
 

@@ -102,6 +102,17 @@ class JobProgress(Protocol):
 
 
 @runtime_checkable
+class CommandOutputs(Protocol):
+    """Where a person still finds what a command printed when no result
+    carries it. Without one, such a call shows no output."""
+
+    async def keep(self, address: JobAddress) -> None:
+        """Remember the job of a call that was cancelled, or of a command
+        still set aside at its run's end: its log is all there is of it. The
+        job may still run, or be the ledger's by now."""
+
+
+@runtime_checkable
 class ProvenanceStore(Protocol):
     """Where the sources a turn shows are kept: the content-addressed bodies
     a source's hash names, and the sources the egress relay held for paid
@@ -263,6 +274,7 @@ class Host:
     artifacts: ArtifactRecords | None = None
     mcp_words: McpWords | None = None
     mcp_discovery: McpDiscovery | None = None
+    outputs: CommandOutputs | None = None
 
 
 _host = Host()

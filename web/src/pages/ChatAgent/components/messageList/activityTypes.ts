@@ -1,6 +1,7 @@
 export type LiveState = 'active' | 'completing' | 'completed' | 'failed';
 
 export type ToolCallData = {
+  id?: string;
   args?: Record<string, unknown>;
 };
 

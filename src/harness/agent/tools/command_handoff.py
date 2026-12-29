@@ -69,7 +69,7 @@ _ACT_MARGIN_S = 60
 
 # Stops of jobs whose row a cancelled call was still writing, held so they
 # finish after the call is gone. Execution context only: nothing reads it.
-_after_cancel: set[asyncio.Task[None]] = set()
+_after_cancel: set[asyncio.Future[Any]] = set()
 
 _STOPPED_AFTER_THE_HOUR = "It is stopped an hour after your turn ends."
 # On a computer the idle sweep never stops, nothing ends a command for its
@@ -282,10 +282,11 @@ async def run_command(
     wait. A job not handed off is waited on to the call's clock and stopped
     there, or stopped at its first wait when nothing times the call. Until
     the ledger owns a job, a cancel stops it, since nothing else would ever
-    end it. A job that ended in the call, whichever way, has its outbox
-    published here, once, as the call returns; the watcher publishes one
-    handed off. ``wake`` ends a wait early when something arrives for the
-    agent (see the module doc).
+    end it, and leaves its log, all that is left of what it printed. A job
+    that ended in the call, whichever way, has its outbox published here,
+    once, as the call returns; the watcher publishes one handed off. ``wake``
+    ends a wait early when something arrives for the agent (see the module
+    doc).
     """
     try:
         result, outbox = await _drive(
@@ -299,11 +300,16 @@ async def run_command(
             slot=slot,
             wake=wake,
         )
+        await call.progress.ended()
+        return await _published(result, outbox, call)
+    except asyncio.CancelledError:
+        # Before its progress closes, so its output is never out of reach.
+        await asyncio.shield(call.progress.keep_output())
+        raise
     finally:
         # Its job ended in the call, or was stopped; the watch of one the
         # ledger or the shelf keeps went with it.
         await asyncio.shield(call.progress.ended())
-    return await _published(result, outbox, call)
 
 
 async def _published(result: Result, outbox: Outbox, call: CommandCall) -> Result:
@@ -592,7 +598,12 @@ async def run_shelf() -> AsyncIterator[CommandShelf]:
         yield shelf
     finally:
         current_shelf.reset(token)
-        await asyncio.gather(*(_close_aside(aside) for aside in shelf.take_all()))
+        # Off the shelf, nothing else would stop them, so a cancel meanwhile
+        # ends the wait alone.
+        closing = asyncio.gather(*(_close_aside(aside) for aside in shelf.take_all()))
+        _after_cancel.add(closing)
+        closing.add_done_callback(_after_cancel.discard)
+        await asyncio.shield(closing)
 
 
 async def _end_aside(
@@ -608,7 +619,13 @@ async def _end_aside(
     except BaseException:
         shelf.restore(aside)
         raise
-    await aside.progress.ended()
+    try:
+        await aside.progress.ended()
+    except asyncio.CancelledError:
+        # It ended and its outbox was published, so it is not the run's end's
+        # to stop and publish again: only this answer is lost.
+        await asyncio.shield(aside.progress.keep_output())
+        raise
     return result
 
 
@@ -628,6 +645,8 @@ async def _stop_aside(aside: Aside, said: Callable[[Running, str], str]) -> Resu
 
 
 async def _close_aside(aside: Aside) -> None:
+    # No call answered with what it printed since it was set aside.
+    await aside.progress.keep_output()
     await unfollow(aside)
     command_id = aside.running.ref.command_id
     try:
@@ -684,8 +703,8 @@ class _Held:
         assert running is not None
         return running
 
-    def _stop(self, running: Running) -> Awaitable[Any]:
-        return self._backend.stop_job(running.ref, discard=True)
+    def _stop(self, running: Running, *, discard: bool = False) -> Awaitable[Any]:
+        return self._backend.stop_job(running.ref, discard=discard)
 
     async def hand_over(self, call: CommandCall, hand_off: HandOff) -> bool:
         """Write the held job's row; whether it was written.
@@ -716,10 +735,11 @@ class _Held:
         return recorded
 
     async def stop(self) -> None:
-        """Stop the held job now; a cancel meanwhile does not cut the stop."""
+        """Stop the held job now, its files with it, since the call answers
+        that nothing ran; a cancel meanwhile does not cut the stop."""
         running, self.running = self.running, None
         assert running is not None
-        await asyncio.shield(self._stop(running))
+        await asyncio.shield(self._stop(running, discard=True))
 
     async def release(self) -> None:
         """On a cancel: stop the held job unless the ledger owns it. A row

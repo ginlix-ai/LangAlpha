@@ -492,6 +492,26 @@ async def test_every_wait_stamps_its_job_as_waited_on(shell, computer):
     assert listed.waited_ago is None
 
 
+@pytest.mark.needs_host("ps")
+@pytest.mark.asyncio
+async def test_a_stopped_job_ended_again_keeps_the_time_it_was_stopped(shell, computer):
+    """Its prune counts from that time, and a reconcile at each connect names
+    the job until the prune takes it."""
+    ran, launching = computer.spec("sleep 30"), computer.spec("sleep 30")
+    await jobs.run_job(shell, ran, 0)
+    Path(launching.ref.state_dir).mkdir(parents=True)
+    ids = [ran.ref.command_id, launching.ref.command_id]
+    await jobs.end_jobs(shell, computer.layout.system_jobs, ids, mark=True)
+    marks = [Path(spec.ref.state_dir, "stop") for spec in (ran, launching)]
+    old = time.time() - 300
+    for mark in marks:
+        os.utime(mark, (old, old))
+
+    await jobs.end_jobs(shell, computer.layout.system_jobs, ids, mark=True)
+
+    assert [mark.stat().st_mtime for mark in marks] == pytest.approx([old, old], abs=1)
+
+
 @pytest.mark.asyncio
 async def test_a_computers_stop_keeps_a_job_still_launching_from_starting(shell, computer):
     """A wrapper that has not recorded itself has no group to signal; the
@@ -1124,6 +1144,20 @@ async def test_a_job_ending_as_the_arrival_comes_returns_ended(shell, computer, 
 
 
 @pytest.mark.needs_host("ps")
+@pytest.mark.asyncio
+async def test_a_launch_still_waiting_leaves_the_log_of_a_job_stopped_under_it(shell, computer):
+    """An exec given up can leave its shell waiting. The stop kept the log for
+    whoever asks later, so that wait must not reap it into the job's state,
+    which a prune removes."""
+    spec = computer.spec("echo row 1; sleep 30")
+    launch = asyncio.ensure_future(jobs.run_job(shell, spec, 20))
+    log = Path(spec.ref.log_path)
+    await _until(lambda: log.exists() and log.read_text() == "row 1\n")
+    assert await jobs.stop_job(shell, spec.ref) is True
+    await asyncio.wait_for(launch, 10)
+    assert log.read_text() == "row 1\n"
+
+
 @pytest.mark.asyncio
 async def test_a_cancelled_wait_is_released(shell, computer):
     gate = os.path.join(computer.root, "gate")
