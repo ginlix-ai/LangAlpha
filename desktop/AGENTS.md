@@ -255,6 +255,12 @@ testable from Playwright**: its mouse events are CDP synthesized and never reach
 hit test that owns `-webkit-app-region`, and posting real CoreGraphics events needs
 macOS Accessibility permission. Changes here are checked by dragging the window.
 
+**The main window reopens as it was left**: size, place, maximized or full screen
+(`windowStatePersistence`, kept by Electron in the profile's `Local State` under the window's
+`name`). Electron moves it back on screen when the display it was on is gone. On Wayland the
+compositor places windows, so the place is not kept there. Two open windows with one name is a
+throw, so no other window takes `main`.
+
 **So the frame is feature-detected, not assumed.** After each app load the shell reads the
 page's own declaration, `<meta name="langalpha-window-chrome" content="reserves">` in
 `index.html` (`CHROME_DECLARATION` in `pageFacts.js`), and remembers the answer in `appChrome`;

@@ -343,6 +343,9 @@ describe('leaving onboarding for the app', () => {
     // The frame the app declared is macOS-only; elsewhere the window keeps its titlebar.
     const frame = process.platform === 'darwin' ? 'hiddenInset' : 'default'
     assert.equal(app.options.titleBarStyle, frame, 'the app learned its frame and the window ignored it')
+    assert.equal(app.options.windowStatePersistence, true, 'the app window would open at its first size every time')
+    assert.ok(app.options.name, 'Electron ignores the option on a window with no name')
+    assert.notEqual(console_.options.name, app.options.name, 'two open windows with one name is a throw')
     await new Promise(setImmediate)
     assert.equal(console_.isDestroyed(), true, 'the account window was left behind with nothing to show')
     assert.equal(opened.length, before, 'the app was handed to the system browser')
