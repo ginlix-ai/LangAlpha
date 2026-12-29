@@ -32,3 +32,18 @@ it('keeps scrollbar styling in tokens.css', () => {
   }
   expect(offenders).toEqual([]);
 });
+
+// A `::highlight()` rule that reads a custom property (search and quote marks
+// do) makes Chromium restyle everything under an element whose custom
+// properties change, registered as local or not. A rule for whatever the
+// pointer is over changes every box it enters and leaves, so it sets none.
+it('sets no custom property on whatever is hovered', () => {
+  const tokens = readFileSync(join(SRC, 'styles/tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // Read only by a browser without the styled bar, which is not Chromium.
+  const drawn = tokens.split('@supports not selector(::-webkit-scrollbar)')[0];
+  const onAnything = /(?:^|[{};,])\s*(?::hover|:focus-visible|\[data-scroll-active\])\s*(?:,[^{}]*)?\{[^}]*?--[\w-]+\s*:/;
+  expect(':hover { --a: red; }').toMatch(onAnything);
+  expect('[data-scroll-active], :focus-visible { --a: red }').toMatch(onAnything);
+  expect(':hover { flood-color: var(--a); }').not.toMatch(onAnything);
+  expect(drawn).not.toMatch(onAnything);
+});

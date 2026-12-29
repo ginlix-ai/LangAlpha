@@ -807,24 +807,25 @@ html {
   font-feature-settings: "tnum";
 }
 
-/* Only the paint changes. Chromium needs the pane's style to change to
-   repaint its thumb on hover. Keep that color local to the pane, inherited
-   by its thumb alone, so a scroll doesn't restyle the entire subtree.
-   Match frame geometry in frameStyles.ts and server/utils/frame_scrollbars.py. */
+/* Read where a browser styles its scrollbars by the standard properties alone. */
 @property --scrollbar-thumb {
   syntax: '<color>';
   inherits: false;
   initial-value: transparent;
 }
 
+/* Only the paint changes. A browser repaints a pane's thumb on hover only when
+   the pane's own style changes, so the pane changes a color only SVG filters
+   draw. Never a custom property, however it is registered: the app's
+   ::highlight() rules read custom properties, and with such a rule in the page
+   Chromium restyles everything under an element whose custom properties
+   change, so the pointer crossing into a chat restyled thousands of them.
+   Never column-rule-color either: Safari lays out every element it changes on.
+   Match frame geometry in frameStyles.ts and server/utils/frame_scrollbars.py. */
 @media (forced-colors: none) {
-  [data-scroll-active], :focus-visible { --scrollbar-thumb: var(--color-border-elevated); }
+  [data-scroll-active], :focus-visible { flood-color: var(--color-border-elevated); }
   @media (hover: hover) {
-    :hover { --scrollbar-thumb: var(--color-border-elevated); }
-  }
-
-  @media (prefers-contrast: more) {
-    :root, :root * { --scrollbar-thumb: var(--color-text-tertiary); }
+    :hover { flood-color: var(--color-border-elevated); }
   }
 
   ::-webkit-scrollbar {
@@ -845,11 +846,20 @@ html {
   }
 
   ::-webkit-scrollbar-thumb {
-    --scrollbar-thumb: inherit;
-    background-color: var(--scrollbar-thumb);
+    background-color: transparent;
     background-clip: padding-box;
     border: 3px solid transparent;
     border-radius: calc(var(--scrollbar-size) / 2);
+  }
+
+  :is([data-scroll-active], :focus-visible)::-webkit-scrollbar-thumb {
+    background-color: var(--color-border-elevated);
+  }
+  @media (hover: hover) {
+    :hover::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); }
+  }
+  @media (prefers-contrast: more) {
+    :root::-webkit-scrollbar-thumb, :root *::-webkit-scrollbar-thumb { background-color: var(--color-text-tertiary); }
   }
 
   ::-webkit-scrollbar-thumb:hover,
@@ -859,6 +869,13 @@ html {
 
   /* Non-auto standard properties override the inset rules in Chromium. */
   @supports not selector(::-webkit-scrollbar) {
+    [data-scroll-active], :focus-visible { --scrollbar-thumb: var(--color-border-elevated); }
+    @media (hover: hover) {
+      :hover { --scrollbar-thumb: var(--color-border-elevated); }
+    }
+    @media (prefers-contrast: more) {
+      :root, :root * { --scrollbar-thumb: var(--color-text-tertiary); }
+    }
     * {
       scrollbar-width: thin;
       scrollbar-color: var(--scrollbar-thumb) transparent;
