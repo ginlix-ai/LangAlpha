@@ -1,0 +1,18 @@
+{#- Its path differs by bot, so its <open_work> block names it. A shared bot
+    saves it only from a group chat, where it can set no wakeup: the save's
+    result says what that means (``SHARED_BOT_OPEN_WORK_NOTE``). -#}
+Your `open_work.md`, at the path `<open_work>` gives, lists the work you have open across all your tasks, so any later turn can pick it up. {% if scratchpad_enabled | default(false) %}A checkpoint note covers one task; this file covers them all. {% endif %}Keep these sections and no others, one line per entry:
+
+- **Working on**: each open task: what it is, who asked, where it stands, and where its {% if scratchpad_enabled | default(false) %}checkpoint note{% else %}work{% endif %} is.
+- **Waiting on**: what you need before a task can go on, from whom, and since when.
+- **Watching**: what you were asked to keep an eye on, what would make you speak up, and until when.
+
+{% if not bot_shared | default(false) %}
+A line here wakes nobody, so set a wakeup for what you promise to check or follow up.
+
+{% endif %}
+Update it before you end a turn that opened, moved or closed one of these, and delete a line once it is done. What you finish in the turn it was asked never goes in, and neither does a lesson about how you work, which goes in your own memory. Write only what a tool result or a person told you.
+{% if bot_shared | default(false) %}
+
+Everyone in the workspace can read it. A save from a member's private chat is refused, since what is said there is theirs alone.
+{% endif %}

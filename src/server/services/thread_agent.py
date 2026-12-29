@@ -199,6 +199,9 @@ class AgentInputs:
     #: run with, every installed part and none for any other thread: the
     #: build and the run both take it (``build_kwargs``, ``scoped``).
     scope: TurnScope = EVERY_PART
+    #: What the turn may not save to, by tier, each with what a save is
+    #: told (``bots.memory.refusals``).
+    memory_refusals: Mapping[str, str] | None = None
 
     @property
     def parts_scope(self) -> tuple[AgentPart, ...] | None:
@@ -220,6 +223,7 @@ class AgentInputs:
         bot: TurnBot = NO_BOT,
         answers: str | None = None,
         call: tuple[str | None, str | None, str | None] = (None, None, None),
+        teammate: str | None = None,
     ) -> AgentInputs:
         """``workspace_id`` is the one whose folder the turn runs in;
         ``acting_for`` the thread's, when that is another (Home's turn in its
@@ -230,10 +234,13 @@ class AgentInputs:
         turn answers, which the bot's posts name, and ``call`` that call, its
         caller and its chat's workspace as the turn's stamp keeps them
         (``mention.call_of``). A workspace bot's caller is the turn's sender,
-        whose call every one of its turns answers."""
+        whose call every one of its turns answers. ``teammate`` is the member
+        whose call led to a turn of another person's bot
+        (``bots.teammate_turns``)."""
         from dataclasses import replace
 
         from harness.agent.subagents.ceiling import registry_servers, turn_reach
+        from src.server.services.bots import memory as bot_memory
         from src.server.services.egress.direct_tools import direct_tools_for_turn
         from src.server.services.forks.start import ThreadStart
         from src.server.services.livefs.history_files import private_thread_history
@@ -267,7 +274,7 @@ class AgentInputs:
         with scope.bound():
             reach = turn_reach(registry_servers(tool_view.mcp_registry), scope.ceiling)
         # Independent reads; a failed one raises out of the gather.
-        (project, thread_history), direct_mcp, chat_handle = await asyncio.gather(
+        (project, thread_history), direct_mcp, chat_handle, refused = await asyncio.gather(
             project_reads(),
             # The connectors are the workspace owner's, as on the computer.
             direct_tools_for_turn(
@@ -278,7 +285,15 @@ class AgentInputs:
                 servers=reach,
             ),
             _chat_handle(thread_id if bot.bot_id else None),
+            bot_memory.refusals(bot, sender=identity.sender, teammate=teammate),
         )
+        if bot.bot is not None and bot.bot.memory_from_home:
+            # Before the build, whose first read of the bot's memory finds it.
+            await bot_memory.copy_from_home(
+                session, bot.bot.memory.bot_id, owner_id=identity.owner,
+                home_id=acting_for or workspace_id, project=project,
+                away=acting_for not in (None, workspace_id),
+            )
         own_bot = bot.bot
         # Off the resolve, not the bind, so it moves only when a setting does.
         user_profile = with_pack_profile(user_profile, tool_view.turn_profile)
@@ -316,6 +331,7 @@ class AgentInputs:
             bot=own_bot,
             chat_handle=chat_handle,
             scope=scope,
+            memory_refusals=refused,
         )
 
     def own_chat(self, turn_index: int | None = None) -> OwnChat | None:
@@ -360,6 +376,8 @@ class AgentInputs:
             "part_inputs": self._in_scope(turn_inputs(turn)) if turn is not None else {},
             "parts_scope": self.scope.parts,
             "tool_ceiling": self.scope.ceiling,
+            "bot_memory": self.scope.bot_memory,
+            "memory_refusals": self.memory_refusals,
         }
 
     def _in_scope(self, inputs: dict[str, Any]) -> dict[str, Any]:

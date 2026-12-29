@@ -38,6 +38,7 @@ from harness.config import (
 #: reading the list imports nothing.
 PUBLIC_MODULES: tuple[str, ...] = (
     "harness",  # AgentBuilder, the config classes and their loaders
+    "harness.agent.bot_memory",  # what a bot keeps for itself, and where
     "harness.agent.graph",  # building an agent over a session a caller provides
     "harness.agent.host",  # what the application an agent runs in keeps for it
     "harness.agent.parts",  # what a product area adds to an agent

@@ -223,7 +223,7 @@ def shared_path_visible(scope: ShareScope, client_path: str) -> bool:
     the file routes, and the file mount links them into every workspace folder,
     so only containment would stand between a share link and the user's holdings.
 
-    The workspace's notes file stays out too, whatever the scope: it is the
+    The workspace's agent.md stays out too, whatever the scope: it is the
     agent's own runtime context, and a shared page cannot tell it from a
     deliverable because the share carries no folder name to recognise it by.
     """

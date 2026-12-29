@@ -164,6 +164,8 @@ def resume_turn(owed: OwedResume, request_key: str) -> tuple[str, dict]:
     a directive beside it, else the hidden message."""
     if owed.retry_run_id is None:
         route, body = message_turn(owed, request_key)
+        if owed.tasks:
+            body["about_tasks"] = [task.task_id for task in owed.tasks]
         if owed.subagents_enabled is not None:
             body["subagents_enabled"] = list(owed.subagents_enabled)
         return route, body
@@ -173,6 +175,7 @@ def resume_turn(owed: OwedResume, request_key: str) -> tuple[str, dict]:
         "request_key": request_key,
     }
     if owed.tasks:
+        body["about_tasks"] = [task.task_id for task in owed.tasks]
         body["additional_context"] = [
             {"type": "directive", "content": owed.stopped_tasks_notice(also=False)}
         ]

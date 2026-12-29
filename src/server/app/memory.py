@@ -13,11 +13,12 @@ from harness.agent.backends import (
     workspace_memory_namespace,
 )
 from src.server import runtime
-from src.server.app._store_helpers import (
+from src.server.utils.store_files import (
     aget,
     coerce_str,
     paginate_namespace,
     require_store,
+    stored_text,
     validate_key,
 )
 from src.server.database.workspace import get_workspace as db_get_workspace
@@ -72,7 +73,7 @@ def _value_to_read(tier: str, key: str, value: Any) -> MemoryReadResponse:
     return MemoryReadResponse(
         tier=tier,
         key=key,
-        content=coerce_str(value.get("content")),
+        content=stored_text(value),
         encoding=coerce_str(value.get("encoding"), "utf-8") or "utf-8",
         created_at=coerce_str(value.get("created_at")) or None,
         modified_at=coerce_str(value.get("modified_at")) or None,

@@ -24,6 +24,7 @@ from harness.core.session import Session
 from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
 
 if TYPE_CHECKING:
+    from harness.agent.bot_memory import BotMemory
     from harness.agent.parts import AgentPart
     from harness.agent.subagents.ceiling import ToolCeiling
     from src.server.contracts.group_chat import GroupBot
@@ -250,6 +251,8 @@ async def build_agent_graph_with_session(
     own_chat: "OwnChat | None" = None,
     parts_scope: "tuple[AgentPart, ...] | None" = None,
     tool_ceiling: "ToolCeiling | None" = None,
+    bot_memory: "BotMemory | None" = None,
+    memory_refusals: Mapping[str, str] | None = None,
 ) -> Any:
     """Build a BackgroundSubagentOrchestrator from a pre-acquired session (WorkspaceManager path).
 
@@ -288,14 +291,16 @@ async def build_agent_graph_with_session(
 
     ``parts_scope`` is the agent parts the turn is built with
     (``harness.agent.parts.scope``), None for every installed one, and
-    ``tool_ceiling`` the most its agents may use (``AgentBuilder.build``);
-    both come from the bot whose conversation the thread is
-    (``AgentInputs.scope``). The run's own task sets the same scope
-    (``AgentInputs.scoped``), which the middleware reads as it runs.
+    ``tool_ceiling`` the most its agents may use (``AgentBuilder.build``) and
+    ``bot_memory`` what the bot keeps for itself; all three come from the bot
+    whose conversation the thread is (``AgentInputs.scope``).
+    The run's own task sets the same scope (``AgentInputs.scoped``), which the
+    middleware reads as it runs. ``memory_refusals`` are the memory tiers this
+    turn may not save to.
     """
     # Every part the build reads is the turn's: the scope is set for the
     # whole build, the tasks it starts included.
-    with parts.scope(parts_scope, ceiling=tool_ceiling):
+    with parts.scope(parts_scope, ceiling=tool_ceiling, bot_memory=bot_memory):
         if not any(part is RUNTIME for part in parts.installed()):
             # Without it the build still succeeds, as the agent alone, so a
             # process that skipped the install would serve turns without the
@@ -415,6 +420,7 @@ async def build_agent_graph_with_session(
             transcript_origin=transcript_origin,
             member_context=member_context,
             tool_ceiling=tool_ceiling,
+            memory_refusals=memory_refusals,
         )
 
         logger.debug(

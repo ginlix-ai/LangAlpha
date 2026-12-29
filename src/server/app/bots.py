@@ -25,6 +25,9 @@ from src.server.dependencies.principal import ReadPrincipal, ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
     BotLastMessage,
+    BotMemoryFile,
+    BotMemoryFileIn,
+    BotMemoryOut,
     BotOptionsOut,
     BotProfileOption,
     BotOut,
@@ -40,6 +43,7 @@ from src.server.models.bot import (
 from src.server.models.conversation import WorkspaceThreadsListResponse
 from src.server.models.thread_usage import BotUsageResponse
 from src.server.services.bots import avatar as bot_avatar
+from src.server.services.bots import memory as bot_memory
 from src.server.services.bots import seats
 from src.server.services.automation_excerpt import plain_excerpt
 from src.server.services.bots import service as bots
@@ -333,6 +337,43 @@ async def delete_bot(bot_id: str, user_id: Owner) -> None:
     """Archives the bot's conversation and deletes the bot; the threads it
     handed work to stay where they are."""
     await bots.delete_bot(user_id, bot_id)
+
+
+async def _own_bot(user_id: str, bot_id: str) -> str:
+    return str((await bots.get_bot(user_id, bot_id))["bot_id"])
+
+
+_MEMORY_KEY = Query(min_length=1, max_length=512, description="The file's ``key``.")
+
+
+@router.get("/{bot_id}/memory", response_model=BotMemoryOut)
+async def read_bot_memory(bot_id: str, user_id: Owner) -> BotMemoryOut:
+    """What the bot keeps for itself: how it does its job, apart from what
+    every agent of the person knows."""
+    return await bot_memory.read(await _own_bot(user_id, bot_id))
+
+
+@router.put("/{bot_id}/memory", response_model=BotMemoryFile)
+async def write_bot_memory(bot_id: str, body: BotMemoryFileIn, user_id: Owner) -> BotMemoryFile:
+    """Replace one file. 409 ``memory_changed`` once the bot or anyone saved
+    it since ``modified_at``; 413 past 256 KiB."""
+    return await bot_memory.write(
+        await _own_bot(user_id, bot_id), body.key, body.content, body.modified_at
+    )
+
+
+@router.delete("/{bot_id}/memory/file", status_code=204)
+async def delete_bot_memory_file(
+    bot_id: str, user_id: Owner, key: Annotated[str, _MEMORY_KEY]
+) -> None:
+    """Delete one file, and the index's lines that link to it."""
+    await bot_memory.delete(await _own_bot(user_id, bot_id), key)
+
+
+@router.delete("/{bot_id}/memory", status_code=204)
+async def clear_bot_memory(bot_id: str, user_id: Owner) -> None:
+    """Delete everything the bot keeps for itself."""
+    await bot_memory.clear(await _own_bot(user_id, bot_id))
 
 
 @router.get("/{bot_id}/threads", response_model=WorkspaceThreadsListResponse)

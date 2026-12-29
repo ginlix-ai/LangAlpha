@@ -500,3 +500,8 @@ class RetryRequest(BaseModel):
         None,
         description="The failed send's chart views, as its additional context.",
     )
+    about_tasks: Optional[List[str]] = Field(
+        None,
+        description="The background tasks this retry offers back "
+        "(``ChatRequest.about_tasks``). Internal use only.",
+    )

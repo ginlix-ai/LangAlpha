@@ -86,7 +86,7 @@ make test-chartkit                    # libs/chartkit runs in its own environmen
 
 ## What the agent sees
 
-- Long-term memory (user and workspace tiers) is kept on the LangGraph `BaseStore`. Its index rides the per-thread baseline of the runtime context, frozen at turn start for the prompt cache and rebuilt at compaction; a change by another writer reaches the model as a durable row, not a re-render (`src/harness/agent/middleware/runtime_context/`).
+- Long-term memory (user and workspace tiers, and each bot's own: `src/server/services/bots/AGENTS.md`) is kept on the LangGraph `BaseStore`. Its index rides the per-thread baseline of the runtime context, frozen at turn start for the prompt cache and rebuilt at compaction; a change by another writer reaches the model as a durable row, not a re-render (`src/harness/agent/middleware/runtime_context/`).
 - The file mount (`src/harness/core/sandbox/livefs_runtime/`) serves memory, automations and transcripts as files. It may be unmounted (no FUSE, or an SSH machine): file tools then reach memory and automations in process and code is refused; transcripts reach them in process only on a machine the mount never serves, such as an SSH one, and for a thread its sender keeps private in a shared workspace (`src/harness/core/sandbox/livefs_runtime/AGENTS.md`).
 - Memos are Drive files marked as one (`src/server/services/drive/`); `former_memos.py` there files older memos into each person's Drive.
 - The scratchpad, thread transcripts and a member's own context in shared workspaces each have an `AGENTS.md` beside their code: `src/harness/agent/middleware/compaction/`, `src/harness/agent/transcript/`, `src/harness/agent/middleware/member_context/`.

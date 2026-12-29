@@ -6,10 +6,14 @@ The main agent's prompt renders per role: the analyst's is the base prompt, and 
 Chief of Staff's adds `components/chief_of_staff.md.j2` as a `<role>` section,
 so a change there never touches a workspace's prompt or its cached prefix.
 `workspace_context`, `workspace_paths`, `task_workflow` and `memory` also read
-`role`: Home's `agent.md` is the Chief of Staff's notebook of what the user is
+`role`: Home's `agent.md` holds what the user is
 focused on and where that work lives, laid out in `<role>`, not a workspace's
 index of its own work, and Home's workspace memory is how the user wants it to
-work. A shared section that describes the analyst's
+work. A bot in its own conversation passes `bot_memory`, which adds its own
+memory tier and `components/open_work.md.j2`, its open work, and one that works
+everywhere `bot_in_home`, which takes out Home's `agent.md` and memory. Neither
+prompt names the bot's folder: the `<memory>` and `<open_work>` blocks do, so
+bots share a prefix. A shared section that describes the analyst's
 `agent.md` argues with `<role>`, and the model then keeps both layouts. Subagents
 render these sections without `role`, so they read the analyst's wording.
 A turn that saves nothing (`ToolCeiling.saves_nothing`) passes `reads_only`:
@@ -67,6 +71,7 @@ process installs them, so a fault below stops it there:
   | `memory.user_mandate` | A section on a `user` memory, after the memory types and the dates line, outside a shared workspace |
   | `memory.not_saved_first` | A bullet of what not to save in memory, before the news bullet |
   | `memory.not_saved_last` | A bullet of what not to save in memory, after the news bullet |
+  | `agent_md.examples` | The example entries of a workspace's `agent.md`; with no part filling it, the template's own four |
   | `chief_of_staff.examples` | The rows of the Chief of Staff's examples table; with no part filling it, the template's own two rows |
 
 - **Variables.** `AgentPart.prompt_defaults` adds defaults beside

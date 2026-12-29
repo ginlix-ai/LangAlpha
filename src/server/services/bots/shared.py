@@ -91,6 +91,33 @@ async def _editable(viewer: Viewer, bot_id: str) -> tuple[dict[str, Any], Shared
     return row, shared
 
 
+@asynccontextmanager
+async def _held(
+    row: dict[str, Any], access: SharedAccess, moved: Callable[[], NoReturn]
+) -> AsyncIterator[None]:
+    """Hold the bot in the workspace its editor's right was read in, against a
+    move and a delete, until the caller's write lands. ``moved`` answers
+    once it lives elsewhere, 404 once it is gone."""
+    try:
+        async with pool.get_db_connection() as conn, conn.transaction():
+            await db.hold_for_chat(conn, row["bot_id"], access.holder_id, access.workspace_id)
+            yield
+    except db.BotGone:
+        if await db.get_workspace_bot(row["bot_id"]) is None:
+            _not_found()
+        moved()
+
+
+@asynccontextmanager
+async def own_memory_write(viewer: Viewer, bot_id: str) -> AsyncIterator[str]:
+    """The bot's id, held (``_held``) while an editor changes what it keeps
+    for itself. That moves with it, so a save that meets a move is asked for
+    again, by who may still edit it, and not dropped as the workspace's is."""
+    row, access = await _editable(viewer, bot_id)
+    async with _held(row, access, _access_changed):
+        yield str(row["bot_id"])
+
+
 async def out_rows(viewer: Viewer, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """``rows`` with what the workspace-bots routes add: ``workspace_name``
     (read in one statement for those ``db.list_in`` did not name) and
@@ -484,11 +511,5 @@ async def memory_write(
     expected = normalize_uuid(workspace_id)
     if expected != shared.workspace_id:
         _moved()
-    try:
-        async with pool.get_db_connection() as conn, conn.transaction():
-            await db.hold_for_chat(conn, row["bot_id"], shared.holder_id, shared.workspace_id)
-            yield shared.holder_id, shared.workspace_id
-    except db.BotGone:
-        if await db.get_workspace_bot(row["bot_id"]) is None:
-            _not_found()
-        _moved()
+    async with _held(row, shared, _moved):
+        yield shared.holder_id, shared.workspace_id

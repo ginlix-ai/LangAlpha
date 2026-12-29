@@ -15,10 +15,12 @@ the namespace behind it -- which is what holds the bytes -- never changes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from harness.agent.backends import (
+    SHARED_BOT_MEMORY_NOTE,
+    SHARED_BOT_OPEN_WORK_NOTE,
     SHARED_MEMORY_NOTE,
     CompositeFilesystemBackend,
     NamespaceFactory,
@@ -29,6 +31,17 @@ from harness.agent.backends import (
     user_memory_namespace,
     workflow_namespace,
     workspace_memory_namespace,
+)
+from harness.agent.backends.rewrite_guards import IndexGuard, WholeFileGuard
+from harness.agent.bot_memory import (
+    BOT_TIER,
+    INDEX_KEY,
+    OPEN_WORK_KEY,
+    OPEN_WORK_TIER,
+    BotMemory,
+    USER_TIER,
+    WORKSPACE_TIER,
+    file_refusal,
 )
 from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     get_prebuilt_workflows,
@@ -172,24 +185,70 @@ SUBAGENT_MEMORY_REFUSAL = (
 )
 
 
-def memory_prefixes(backend: Any, layout: WorkspaceLayout | None) -> tuple[str, str]:
-    """Where the user's and the workspace's memory mount over ``backend``."""
-    sandbox_root = backend.computer_root.rstrip("/")
-    layout = layout or SandboxLayout(sandbox_root).for_workspace(None)
-    return f"{sandbox_root}/{MEMORY_USER_DIR}/", f"{layout.memory}/"
+def subagent_refusals(refusals: Mapping[str, str] | None) -> dict[str, str]:
+    """What a subagent may not save to: every memory, which its prompt leaves
+    to the parent, and what the turn it works for may not (``refusals``)."""
+    tiers = (USER_TIER, WORKSPACE_TIER, BOT_TIER, OPEN_WORK_TIER)
+    return {**(refusals or {}), **dict.fromkeys(tiers, SUBAGENT_MEMORY_REFUSAL)}
 
 
-def subagent_backend(backend: Any, layout: WorkspaceLayout | None) -> Any:
-    """``backend`` for a subagent's file tools: memory refuses their writes.
+def refusing(backend: Any, refusals: Mapping[str, str] | None) -> Any:
+    """``backend`` for an agent that may not save to ``refusals``
+    (``file_refusal``): the mount holds its Bash and code to the same."""
 
-    The prompt says a subagent proposes memories rather than saving them, and
-    this holds the file tools to it. Bash and code reach the mount as the main
-    agent's do, which a tool wrapper cannot see.
-    """
-    if not isinstance(backend, CompositeFilesystemBackend):
-        return backend
-    return backend.refusing_writes_under(
-        memory_prefixes(backend.sandbox, layout), SUBAGENT_MEMORY_REFUSAL
+    def refuse(path: str) -> str | None:
+        return file_refusal(
+            path,
+            refusals or {},
+            workspace_dir=backend.workspace_dir,
+            computer_root=backend.computer_root,
+        )
+
+    if isinstance(backend, CompositeFilesystemBackend):
+        return backend.refusing(refuse)
+    return CompositeFilesystemBackend(sandbox=backend, routes=[], refuse=refuse) if refusals else backend
+
+
+def for_subagent(backend: Any, refusals: Mapping[str, str] | None) -> Any:
+    """``backend`` for a subagent's own file tools (``subagent_refusals``). It
+    reads past its parent's rewrite guards, or a list it read would count as
+    seen by the parent, who could then undo what another conversation saved."""
+    if isinstance(backend, CompositeFilesystemBackend):
+        routes = [r.unguarded() if isinstance(r, StoreBackend) else r for r in backend.routes]
+        backend = CompositeFilesystemBackend(sandbox=backend.sandbox, routes=routes)
+    return refusing(backend, subagent_refusals(refusals))
+
+
+def bot_prefix(backend: Any, bot: BotMemory) -> str:
+    """Where what ``bot`` keeps for itself mounts over ``backend``."""
+    return f"{backend.computer_root.rstrip('/')}/{bot.folder}/"
+
+
+def _open_work_guard(bot: BotMemory) -> WholeFileGuard:
+    return WholeFileGuard(note=SHARED_BOT_OPEN_WORK_NOTE if bot.shared else None)
+
+
+def bot_store(
+    backend: Any,
+    bot: BotMemory,
+    store: Any,
+    *,
+    cache: RequestScopedStoreCache | None = None,
+    open_work: WholeFileGuard | None = None,
+) -> StoreBackend:
+    """What ``bot`` keeps for itself, as a filesystem route over ``backend``;
+    ``open_work`` is its list's guard, for a turn whose context shows it."""
+    return StoreBackend(
+        store=store,
+        namespace_factory=lambda: bot.namespace,
+        root_prefix=bot_prefix(backend, bot),
+        sandbox_backend=backend,
+        cache=cache,
+        guards={
+            INDEX_KEY: IndexGuard(),
+            OPEN_WORK_KEY: open_work or _open_work_guard(bot),
+        },
+        save_note=SHARED_BOT_MEMORY_NOTE if bot.shared else None,
     )
 
 
@@ -219,6 +278,7 @@ def build_filesystem_backend(
     layout: WorkspaceLayout | None = None,
     call: CallContext | None = None,
     history_routes: Sequence[Any] = (),
+    bot: BotMemory | None = None,
 ) -> tuple[Any, BaselineSources | None]:
     """Mount the store-backed routes over the sandbox filesystem.
 
@@ -236,6 +296,10 @@ def build_filesystem_backend(
     the host serves where no file mount shows them (``HistoryFiles``). The
     installed parts' routes (``AgentPart.file_routes``) follow the agent's
     own.
+
+    ``bot`` is the bot whose own conversation the turn is on: its folder is
+    mounted, and its index and open work join the baseline. One in Home is
+    shown neither Home's memory, mounted still, nor its agent.md.
     """
     sandbox_root = backend.computer_root.rstrip("/")
     part_routes = [
@@ -276,7 +340,8 @@ def build_filesystem_backend(
         else None
     )
     layout = layout or SandboxLayout(sandbox_root).for_workspace(None)
-    user_memory, workspace_memory = memory_prefixes(backend, layout)
+    user_memory = f"{sandbox_root}/{MEMORY_USER_DIR}/"
+    workspace_memory = f"{layout.memory}/"
 
     # INVARIANT: these closures capture identity at agent-creation time
     # (``user_id`` is bound once per call). Safe only because one agent
@@ -301,7 +366,7 @@ def build_filesystem_backend(
                 root_prefix=user_memory,
                 sandbox_backend=backend,
                 cache=store_cache,
-                index_key=MEMORY_INDEX_FILENAME,
+                guards={MEMORY_INDEX_FILENAME: IndexGuard()},
             )
         )
 
@@ -318,11 +383,16 @@ def build_filesystem_backend(
                 root_prefix=workspace_memory,
                 sandbox_backend=backend,
                 cache=store_cache,
-                index_key=MEMORY_INDEX_FILENAME,
+                guards={MEMORY_INDEX_FILENAME: IndexGuard()},
                 # A shared workspace's build has its memory and no person's.
                 save_note=None if gates.user_memory else SHARED_MEMORY_NOTE,
             )
         )
+
+    open_work: WholeFileGuard | None = None
+    if bot is not None and gates.memory:
+        open_work = _open_work_guard(bot)
+        routes.append(bot_store(backend, bot, store, cache=store_cache, open_work=open_work))
 
     if gates.workflow:
         workflow_root = f"{sandbox_root}/{WORKFLOW_DIR}/"
@@ -374,6 +444,22 @@ def build_filesystem_backend(
         if factory is not None
     }
 
+    if bot is not None and gates.memory:
+        own = bot_prefix(backend, bot)
+        memory_tiers[BOT_TIER] = MemoryTierSource(
+            namespace_factory=lambda: bot.namespace,
+            display_path=f"{own}{INDEX_KEY}",
+            key=INDEX_KEY,
+        )
+        memory_tiers[OPEN_WORK_TIER] = MemoryTierSource(
+            namespace_factory=lambda: bot.namespace,
+            display_path=f"{own}{OPEN_WORK_KEY}",
+            key=OPEN_WORK_KEY,
+            shown=open_work.was_shown if open_work is not None else None,
+        )
+        if bot.in_home:
+            memory_tiers.pop("workspace", None)
+
     return (
         CompositeFilesystemBackend(
             sandbox=backend,
@@ -384,5 +470,6 @@ def build_filesystem_backend(
             store_cache=store_cache,
             memory=memory_tiers,
             index_key=MEMORY_INDEX_FILENAME,
+            agent_md=bot is None or not bot.in_home,
         ),
     )

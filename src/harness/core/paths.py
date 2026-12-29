@@ -162,6 +162,8 @@ class SandboxLayout:
     # code are refused a command that names it.
     CHANNELS_DIR: ClassVar[str] = ".agents/user/channels"
     WORKFLOWS_DIR: ClassVar[str] = ".agents/workflows"
+    # What each bot keeps for itself, a folder per bot (``harness.agent.bot_memory``).
+    BOTS_DIR: ClassVar[str] = ".agents/bots"
     # The Drive: one folder per space the user reaches.
     DRIVE_DIR: ClassVar[str] = ".agents/drive"
     TMP_DIR: ClassVar[str] = ".agents/tmp"
@@ -783,7 +785,7 @@ def is_agent_notes_path(relative_path: str | None) -> bool:
     itself, so it is not a deliverable, whereas a nested ``docs/agent.md`` is a
     file the user asked for. Takes the folder-relative spelling, which is what
     every route judges after folding an absolute sandbox path onto the folder,
-    so ``<dir_name>/agent.md`` here is a nested file and not the notes.
+    so ``<dir_name>/agent.md`` here is a nested file and not that one.
     """
     return (relative_path or "").lstrip("/") == WorkspaceLayout.AGENT_MD_FILE
 

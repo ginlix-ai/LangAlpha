@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from harness.agent.backends.sandbox import SandboxBackend
+    from harness.agent.bot_memory import BotMemory
     from harness.agent.filesystem_routes import IdentityGates
     from harness.agent.middleware.background_subagent.registry import (
         BackgroundTaskRegistry,
@@ -693,13 +694,14 @@ _installed: tuple[AgentPart, ...] = ()
 _absent: tuple[AgentPart, ...] = ()
 
 class _Scope(NamedTuple):
-    """A turn's own parts and tool ceiling, as ``scope`` sets them."""
+    """A turn's own parts, tool ceiling and bot, as ``scope`` sets them."""
 
     kept: tuple[AgentPart, ...]
     #: The process's absent parts, then the installed ones left out.
     absent: tuple[AgentPart, ...]
     left: tuple[AgentPart, ...]
     ceiling: ToolCeiling | None = None
+    bot_memory: BotMemory | None = None
 
 
 # A context variable is the running task's context, copied into every task it
@@ -748,7 +750,10 @@ def install(
 
 @contextmanager
 def scope(
-    parts: Iterable[AgentPart] | None, *, ceiling: ToolCeiling | None = None
+    parts: Iterable[AgentPart] | None,
+    *,
+    ceiling: ToolCeiling | None = None,
+    bot_memory: BotMemory | None = None,
 ) -> Iterator[None]:
     """Build and run agents with only ``parts`` of the installed ones while
     the block runs, in this task and the tasks it starts: ``installed()``
@@ -762,6 +767,8 @@ def scope(
     ``ceiling`` is the turn's tool ceiling (``ceiling()``), held beside the
     parts so a pin can record the configuration it was built under
     (``release.configuration``); the build still takes it as an argument.
+    ``bot_memory`` is what the bot whose conversation this is keeps for
+    itself (``bot_memory()``), beside them for the same reason.
 
     A part that is not installed is refused: a scope narrows what runs and
     never adds to it.
@@ -776,7 +783,9 @@ def scope(
         kept = tuple(part for part in _installed if part in wanted)
         left = tuple(part for part in _installed if part not in wanted)
     token = _scoped.set(
-        _Scope(kept, (*_absent, *left), left, ceiling) if left or ceiling is not None else None
+        _Scope(kept, (*_absent, *left), left, ceiling, bot_memory)
+        if left or ceiling is not None or bot_memory is not None
+        else None
     )
     try:
         yield
@@ -976,6 +985,12 @@ def ceiling() -> ToolCeiling | None:
     """The tool ceiling the turn's scope holds; None outside one."""
     scoped = _scoped.get()
     return None if scoped is None else scoped.ceiling
+
+
+def bot_memory() -> BotMemory | None:
+    """The memory of the bot whose conversation the turn's scope is for, if any."""
+    scoped = _scoped.get()
+    return None if scoped is None else scoped.bot_memory
 
 
 def process_parts() -> tuple[tuple[AgentPart, ...], tuple[AgentPart, ...]]:

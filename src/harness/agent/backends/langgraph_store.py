@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import fnmatch
 import re
 import weakref
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 from langgraph.store.base import BaseStore
 
-from harness.agent.backends.read_window import MAX_READ_CHARS
 from harness.agent.backends.results import EditTextResult, RouteRefused, not_found, resolve_edit
+from harness.agent.backends.rewrite_guards import RewriteGuard
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.agent.backends.store_cache import RequestScopedStoreCache
 from harness.agent.backends.text_grep import compile_grep, grep_texts
@@ -52,18 +53,6 @@ class StoreContentInvalidError(RouteRefused, ValueError):
 _NUL_REFUSAL = "Stored text cannot hold a NUL character (\\x00); keep binary content in a workspace file."
 
 
-class DroppedLinesError(RouteRefused, ValueError):
-    """Raised for a rewrite that drops lines the agent has not read this turn."""
-
-
-#: What Read's clip mark, and the number and break of each line, may take.
-_READ_MARGIN_CHARS = 2_000
-_READ_NUMBER_CHARS = 10
-
-#: The most of the dropped lines a refusal shows; past it the agent reads the
-#: file instead.
-_DROPPED_SHOWN_CHARS = 4_000
-
 #: Said of a save to a memory that everyone in a shared workspace works with,
 #: so nobody finds out later what was kept.
 SHARED_MEMORY_NOTE = (
@@ -71,36 +60,18 @@ SHARED_MEMORY_NOTE = (
     "words what you saved or changed for the team."
 )
 
-
-def _dropped_refusal(name: str, dropped: list[str]) -> tuple[str, bool]:
-    """What refuses such a rewrite, and whether it shows the lines."""
-    many = len(dropped) != 1
-    head = (
-        f"Nothing was written: this drops {len(dropped)} line{'s' if many else ''} of {name}, "
-        "which other conversations add to as well."
-    )
-    lines = "\n".join(dropped)
-    if len(lines) > _DROPPED_SHOWN_CHARS:
-        return f"{head} Read it first, then write it.", False
-    them = "them" if many else "it"
-    return (
-        f"{head} Add yours with Edit, or write it again with {them} kept, or without {them} "
-        f"if you mean to drop {them}:\n{lines}"
-    ), True
-
-
-def _lines_shown(window: str) -> list[str]:
-    """The lines of ``window`` Read shows whole: numbered, and clipped past
-    ``MAX_READ_CHARS``. Counted short rather than long, as a line taken for
-    seen may be dropped."""
-    room = MAX_READ_CHARS - _READ_MARGIN_CHARS
-    shown: list[str] = []
-    for line in window.splitlines():
-        room -= len(line) + _READ_NUMBER_CHARS
-        if room < 0:
-            break
-        shown.append(line)
-    return shown
+#: The same of a save to a shared bot's own memory, which follows the bot.
+SHARED_BOT_MEMORY_NOTE = (
+    "This memory shapes how you work for everyone who calls you, in any workspace. In your "
+    "reply, say in a few words what you saved or changed."
+)
+#: A shared bot's open work is saved only from a group chat, where no wakeup
+#: can be set, and a bot that noted something to watch promised to speak up.
+SHARED_BOT_OPEN_WORK_NOTE = (
+    "Nothing wakes you in a group chat: you look at this again only when someone next calls "
+    "you. If you were asked to watch or follow up on something, say so in your reply, and do "
+    "not promise to come back on your own."
+)
 
 
 class StoreListingIncomplete(RuntimeError):
@@ -242,7 +213,7 @@ class StoreBackend:
         read_only: bool = False,
         read_only_error: str = "This path is read-only from the agent. Ask the user to edit it via the UI.",
         cache: RequestScopedStoreCache | None = None,
-        index_key: str | None = None,
+        guards: Mapping[str, RewriteGuard] | None = None,
         save_note: str | None = None,
     ) -> None:
         if not root_prefix.endswith("/"):
@@ -258,37 +229,26 @@ class StoreBackend:
         # within the same turn pick up the new value. None means disabled
         # (legacy / tests / dev mode).
         self._cache = cache
-        # The tier's index: one file every conversation of the tier adds lines
-        # to, whose rewrite from an old copy would drop the others'. A write
-        # that drops a line the agent neither read nor wrote this turn is
-        # refused once. What its context shows of the index does not count: it
-        # may be cut, or older than the file.
-        self._index_key = index_key
-        self._index_seen: set[str] = set()
+        # The files many conversations rewrite, by key, each with what this
+        # turn's agent must have seen of it.
+        self._guards = guards or {}
         self._save_note = save_note
 
+    def unguarded(self) -> StoreBackend:
+        """These files with no rewrite guard, for an agent other than the one
+        the guards follow: what it reads, that one has not seen."""
+        view = copy.copy(self)
+        view._guards = {}
+        return view
+
     def save_note_for(self, normalized_path: str) -> str | None:
-        """What a save of this file is answered with beside its result; None
-        for the index, whose pointer only follows the save."""
+        """What a save of this file is answered with beside its result."""
         try:
             key = self._path_to_key(normalized_path)
         except InvalidStoreKeyError:
             return None
-        return self._save_note if key != self._index_key else None
-
-    def _refuse_dropping(self, file_path: str, current: str | None, content: str) -> None:
-        """Refuse ``content`` for the index while it drops lines of
-        ``current`` the agent has not seen this turn. Those shown count as
-        seen, so a write that then leaves them out is the agent's choice."""
-        known = self._index_seen.union(content.splitlines())
-        dropped = [
-            line for line in (current or "").splitlines() if line.strip() and line not in known
-        ]
-        if dropped:
-            text, shown = _dropped_refusal(file_path.rsplit("/", 1)[-1], dropped)
-            if shown:
-                self._index_seen.update(dropped)
-            raise DroppedLinesError(text)
+        guard = self._guards.get(key)
+        return self._save_note if guard is None else guard.note
 
     def normalize_path(self, path: str) -> str:
         return self._sandbox.normalize_path(path)
@@ -303,20 +263,6 @@ class StoreBackend:
     @property
     def root_prefix(self) -> str:
         return self._root_prefix
-
-    def read_only_view(self, error: str) -> StoreBackend:
-        """This tier refusing writes with ``error``. The store and the
-        request's cache stay shared, so it reads what a writable view of the
-        tier wrote this turn."""
-        return StoreBackend(
-            store=self._store,
-            namespace_factory=self._namespace_factory,
-            root_prefix=self._root_prefix,
-            sandbox_backend=self._sandbox,
-            read_only=True,
-            read_only_error=error,
-            cache=self._cache,
-        )
 
     def is_writable(self, file_path: str) -> bool:
         return not self._read_only
@@ -403,8 +349,8 @@ class StoreBackend:
         end = start + max(0, limit)
         window = "".join(lines[start:end])
         # Read alone asks for a range; ``aread_text`` serves the tools' own checks.
-        if self._path_to_key(file_path) == self._index_key:
-            self._index_seen.update(_lines_shown(window))
+        if guard := self._guards.get(self._path_to_key(file_path)):
+            guard.was_read(window, content)
         return window
 
     async def awrite_text(
@@ -436,6 +382,7 @@ class StoreBackend:
                 "detail files or shorten the entry."
             )
         namespace = self._namespace()
+        guard = self._guards.get(key)
         try:
             async with namespace_write_lock(self._store, namespace):
                 try:
@@ -457,12 +404,11 @@ class StoreBackend:
                         if existing_item
                         else base_content
                     )
-                if key == self._index_key and check is None:
+                elif guard is not None:
                     # A writer with a check of its own names the version it
                     # goes over (the file mount), which is this and more.
-                    self._refuse_dropping(
-                        file_path, self._content_from_value(existing_value), content
-                    )
+                    current = self._content_from_value(existing_value) or ""
+                    guard.check(file_path.rsplit("/", 1)[-1], current, content)
                 value = self._build_value(content=content, existing=existing_value)
                 try:
                     await asyncio.wait_for(
@@ -480,8 +426,8 @@ class StoreBackend:
                     fields, trace = failure(exc)
                     logger.error("store awrite_text failed", path=file_path, exc_info=trace, **fields)
                     return False
-                if key == self._index_key:
-                    self._index_seen.update(content.splitlines())
+                if guard is not None:
+                    guard.was_written(content)
                 if self._cache is not None:
                     self._cache.invalidate(namespace, key)
         except TimeoutError:
@@ -602,11 +548,8 @@ class StoreBackend:
                         fields, trace = failure(exc)
                         logger.error("store aedit_text failed", path=file_path, exc_info=trace, **fields)
                         return {"success": False, "error": str(exc)}
-                if key == self._index_key:
-                    # Its own lines alone: the edit shows it no other's.
-                    self._index_seen.update(
-                        set(new_content.splitlines()) - set(content.splitlines())
-                    )
+                if guard := self._guards.get(key):
+                    guard.was_edited(content, new_content)
                 # Dropped after a no-op too: the read above may be newer than
                 # what this request cached.
                 if self._cache is not None:

@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from harness.agent import parts
+from harness.agent.bot_memory import BotMemory
 from harness.agent.parts import AgentPart
 from harness.agent.subagents.ceiling import ToolCeiling
 from harness.agent.middleware import compaction as between_turns
@@ -79,9 +80,13 @@ class ThreadAgent:
     #: The tool ceiling its turns run under, bound beside the parts so a
     #: call's pin reads the configuration the turn's does.
     ceiling: ToolCeiling | None = None
+    #: Its bot's own memory (``AgentInputs.scope``), bound for the same reason.
+    bot_memory: BotMemory | None = None
 
     def _scope(self) -> AbstractContextManager[None]:
-        return parts.scope(self.parts_scope, ceiling=self.ceiling)
+        return parts.scope(
+            self.parts_scope, ceiling=self.ceiling, bot_memory=self.bot_memory
+        )
 
     async def ask(self, ask, values: dict | None = None):
         """``ask`` answered by the agent's own model chain
@@ -324,6 +329,7 @@ async def _thread_agent(
         project=inputs.project,
         parts_scope=inputs.parts_scope,
         ceiling=inputs.scope.ceiling,
+        bot_memory=inputs.scope.bot_memory,
         claude_code=isinstance(getattr(effective_config, "llm_client", None), ClaudeCodeTarget),
         recorded_as=identity.recorded_as,
         shared=identity.shared,
