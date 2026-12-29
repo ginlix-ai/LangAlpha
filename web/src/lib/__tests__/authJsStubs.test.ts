@@ -230,16 +230,20 @@ describe('the stubbed client behaves as the real one', () => {
     expect(logout?.headers).toContainEqual(['authorization', expect.stringMatching(/^Bearer ey/)]);
   });
 
-  it.each([401, 404, 500])('signs out when the server answers %i', async (status) => {
-    await same(
+  it.each([401, 404, 500])('leaves no session here when the server answers %i, once asked for this device alone', async (status) => {
+    const log = await same(
       async (open, log) => {
         const auth = open();
         await signIn(auth);
-        log.results.push(await auth.signOut());
+        const { error } = await auth.signOut();
+        log.results.push(error);
+        // As the app's logout does (contexts/AuthContext.tsx).
+        if (error) await auth.signOut({ scope: 'local' });
         log.results.push(await auth.getSession());
       },
       () => new Response(JSON.stringify({ code: status, error_code: 'x', msg: 'no' }), { status, headers: { 'Content-Type': 'application/json' } }),
     );
+    expect(log.results.at(-1)).toEqual({ data: { session: null }, error: null });
   });
 
   it('refuses an unknown sign-out scope the same way', async () => {
