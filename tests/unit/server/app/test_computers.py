@@ -676,6 +676,7 @@ async def test_providers_lists_only_the_default_when_nothing_is_offered(client):
             "allowed": True,
             "tiers": ANY,
             "default_name": "Cloud computer",
+            "keeps_disk_on_resize": False,
         }
     ]
     assert resp.json()["idle_stop"] == {
@@ -701,7 +702,8 @@ async def test_providers_lists_the_default_first_with_what_the_caller_may_pick(
 
     assert resp.status_code == 200
     assert [
-        {k: v for k, v in p.items() if k != "tiers"} for p in resp.json()["providers"]
+        {k: v for k, v in p.items() if k not in ("tiers", "keeps_disk_on_resize")}
+        for p in resp.json()["providers"]
     ] == [
         {"kind": "e2b", "is_default": True, "allowed": True, "default_name": "Cloud computer"},
         {"kind": "daytona", "is_default": False, "allowed": False, "default_name": "Cloud computer"},
@@ -725,6 +727,7 @@ async def test_providers_reads_an_ungated_offer_as_unknown_in_oss_mode(
         "allowed": None,
         "tiers": ANY,
         "default_name": "Cloud computer",
+        "keeps_disk_on_resize": False,
     }
 
 
