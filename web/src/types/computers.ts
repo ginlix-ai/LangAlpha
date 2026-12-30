@@ -457,6 +457,9 @@ export interface ComputerProviderOption {
   /** What a computer created here unnamed is called, before numbering; absent
    *  from an older server. */
   default_name?: string;
+  /** Whether a size change keeps the whole disk, installed programs included,
+   *  and not only the workspace files. Absent from an older server: it doesn't. */
+  keeps_disk_on_resize?: boolean;
 }
 
 /** One size a provider offers, as its server config defines it. */

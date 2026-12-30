@@ -238,6 +238,8 @@
       "descRunning": "Every workspace on this computer is backed up first. The computer is then recreated at the new spec and your files are restored. Workspaces on it are unavailable for a few minutes.",
       "descStopped": "Every workspace on this computer is backed up first. The new spec applies the next time the computer starts, and your files are restored then.",
       "notKept": "Installed packages, caches and running apps aren't kept. The Agent reinstalls what it needs.",
+      "keptRunning": "Your files and installed programs move to the new spec, and the computer restarts. Running apps close, and temporary files and data stored in Docker are cleared. Workspaces on it are unavailable for a minute or two.",
+      "keptStopped": "Your files and installed programs move to the new spec. Temporary files and data stored in Docker are cleared. The computer cannot start for a minute or two while they move.",
       "gitNotKept": "Unpushed git commits, branches and stashes on this computer are not kept.",
       "applying": "Applying...",
       "apply": "Back up and change spec",
