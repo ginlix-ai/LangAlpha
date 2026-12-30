@@ -164,11 +164,11 @@ _ANTHROPIC_COMPATIBLE_HOSTS = frozenset(
 _ZAI_MIDTURN_SYSTEM_MODELS = frozenset({"glm-5.3"})
 
 #: Fireworks serves many vendors' models on one host, each through its own
-#: template, so the split is per model there too: these read the entry as system
-#: at its own position. GLM reads it as part of the user's message, and Muse
-#: Spark ignores it.
+#: template, so the split is per model there too: these read the entry as they do
+#: on their own host. GLM and Kimi read it as part of the user's message (Kimi
+#: follows it on Moonshot's host, never here), and Muse Spark ignores it.
 _FIREWORKS_MIDTURN_SYSTEM_MODELS = re.compile(
-    r"accounts/fireworks/(?:models|routers)/(?:deepseek-v4p1-flash|kimi-k3|minimax-m4)(?:-|p\d|$)"
+    r"accounts/fireworks/(?:models|routers)/(?:deepseek-v4p1-flash|minimax-m4)(?:-|p\d|$)"
 )
 
 _DATE_SUFFIX = re.compile(r"-\d{8}$")
