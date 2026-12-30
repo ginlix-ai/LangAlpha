@@ -1,9 +1,8 @@
 import React, { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { HeldChildren } from '@/components/ui/Disclosure';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
-import { animate } from '@/lib/framer';
 import { isImeComposing } from '@/lib/ime';
-import { TWEEN } from '@/lib/motion';
+import { cssEase, DURATION, EASE_OUT } from '@/lib/motion';
 import { prefersReducedMotion } from '@/lib/reducedMotion';
 import { PIN_SIZE } from './pinPlaces';
 import { useKeptWhileFading } from './useKeptWhileFading';
@@ -121,8 +120,8 @@ export function CommentPopover({
   const [returnTo] = useState(() => (typeof document === 'undefined' ? null : document.activeElement));
   const leftFor = useRef(false);
 
-  // The box fades where it stands on framer's clock, the one its pin, outline
-  // and marked words leave on, and is let go once the fade has played. Held
+  // The box fades where it stands over the exit beat its pin, outline and
+  // marked words leave on, and is let go once the fade has played. Held
   // mounted for it (`forceMount`), so no CSS exit plays: one starts a frame
   // later than a framer one begun in the same commit, so the pin went first,
   // and the pop's shrink drew it toward the corner Radix placed it by.
@@ -131,14 +130,18 @@ export function CommentPopover({
   useLayoutEffect(() => {
     const el = content.current;
     if (open) return;
-    if (!el || prefersReducedMotion()) {
+    if (!el || prefersReducedMotion() || typeof el.animate !== 'function') {
       gone();
       return;
     }
-    const from = Number(getComputedStyle(el).opacity) || 1;
-    const fade = animate(from, 0, { ...TWEEN.exit, onUpdate: (v) => { el.style.opacity = String(v); } });
-    void fade.then(() => gone());
-    return () => fade.stop();
+    const fade = el.animate(
+      [{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }],
+      { duration: DURATION.exit * 1000, easing: cssEase(EASE_OUT), fill: 'forwards' },
+    );
+    fade.onfinish = () => gone();
+    // Cancelled, it leaves nothing on the box, so one reopened mid-fade is
+    // whole again. framer's keeps the opacity it stopped at.
+    return () => fade.cancel();
   }, [open]);
 
   if (!at) return null;
