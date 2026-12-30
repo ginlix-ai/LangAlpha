@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from psycopg.rows import dict_row
 
-from src.server.contracts.status import INTERRUPT_REASONS_AWAITING_ANSWER, RESTART_RESUME_TTL
+from src.server.contracts.status import INTERRUPT_REASONS_AWAITING_ANSWER, resume_open_sql
 from src.server.database import pool
 from src.server.database.home_stand_in import home_stand_in_could_run_sql
 from src.server.database.runs._outbox_sql import (
@@ -25,6 +25,7 @@ from src.server.database.runs.alerts import sql_list as _sql_list
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
 from src.server.database.runs.outbox import (
+    AWAITED_COMPUTER_SINCE,
     AWAITS_COMPUTER,
     _AT_CEILING_SQL,
     _DEAD_REPORT_BACK_COMPENSATION_SQL,
@@ -267,7 +268,10 @@ async def park_for_computer(job_id: str, *, attempts: int, computer_id: str) -> 
         job_id,
         attempts=attempts,
         due="'infinity'::timestamptz",
-        payload_add=f"jsonb_build_object('{AWAITS_COMPUTER}', %(computer)s::text)",
+        payload_add=f"""jsonb_build_object(
+            '{AWAITS_COMPUTER}', %(computer)s::text,
+            '{AWAITED_COMPUTER_SINCE}', COALESCE(
+                (payload->>'{AWAITED_COMPUTER_SINCE}')::float8, EXTRACT(EPOCH FROM NOW())))""",
         params={"computer": computer_id},
     )
 
@@ -320,8 +324,10 @@ async def release_for_reachable_computers() -> List[Dict[str, Any]]:
                       f"o.payload->>'{AWAITS_COMPUTER}'", _TURN_WORKSPACE_SQL)}
                        OR {_STAND_IN_SQL}
                        OR (o.hook_type = '{RESTART_RESUME_HOOK}'
-                           AND o.created_at < NOW() - make_interval(
-                               secs => {int(RESTART_RESUME_TTL.total_seconds())})))
+                           AND NOT EXISTS (
+                               SELECT 1 FROM conversation_responses r
+                               WHERE r.conversation_response_id = o.run_id
+                                 AND {resume_open_sql("r")})))
                 RETURNING o.hook_outbox_id, o.hook_type, o.conversation_thread_id,
                           o.ordering_key
                 """

@@ -36,6 +36,8 @@ For the user:
 
 A tunneled machine comes back by itself once its tunnel is up; nobody needs to start it. A machine dialed directly is tried again the next time it is used.
 
+A message the user sends in the app while its machine is away waits up to a day and runs by itself once the machine is back; a task cut off partway pauses and goes on the same way. Under the chat the user can instead have it answered without the machine, carry on from the backup on a cloud computer, or cancel. A message from a chat app is tried for a minute, then fails.
+
 ## Reasons
 
 | `health.reason` | The user sees | Heals by itself | The user's step |

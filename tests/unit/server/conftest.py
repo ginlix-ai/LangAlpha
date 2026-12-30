@@ -4,13 +4,25 @@ Server-specific test fixtures.
 Provides per-router test clients for isolated route testing.
 """
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
+
+
+@pytest.fixture(autouse=True)
+def _no_turn_waits_for_a_computer():
+    """A send and a stop both read whether the thread's last turn waits for
+    its computer, a row these pool-less tests cannot read. A test of a wait
+    patches it inside this one."""
+    with patch(
+        "src.server.database.runs.restart_resume.waiting_run",
+        AsyncMock(return_value=None),
+    ) as waiting:
+        yield waiting
 
 
 @pytest_asyncio.fixture

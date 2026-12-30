@@ -332,6 +332,9 @@ _SERVER_ONLY_FIELDS = (
     "about_tasks",
     "artifact_comments",
     "checked_computer_id",
+    "without_computer",
+    "resumes_run_id",
+    "waited_s",
 )
 
 
@@ -1613,6 +1616,32 @@ async def get_dispatches_liveness(
     }
 
 
+@router.post("/{thread_id}/answer-without-computer", status_code=202)
+async def answer_without_computer(
+    thread_id: str,
+    x_user_id: CurrentUserId,
+    run_id: UUID = Query(..., description="The waiting run, from the thread's status"),
+):
+    """Run the turn that waits for its computer now, without it.
+
+    409 ``not_waiting`` once the wait is over, which the client answers by
+    reading the thread again: the computer may have come back."""
+    access = await thread_access(thread_id, x_user_id)
+    if access.is_shared:
+        await refuse_others_retry(str(run_id), x_user_id)
+    from src.server.services.computer_wait_actions import answer_without
+
+    if not await answer_without(thread_id, str(run_id)):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "not_waiting",
+                "message": "The turn is not waiting for its computer any more.",
+            },
+        )
+    return {"run_id": str(run_id)}
+
+
 @router.post("/{thread_id}/cancel", status_code=200)
 async def cancel_thread(
     thread_id: str,
@@ -1897,6 +1926,10 @@ async def retry_thread(
         request = request.model_copy(update={"require_side_chat": True})
     if body and body.about_tasks and is_server_request(raw_request):
         request = request.model_copy(update={"about_tasks": body.about_tasks})
+    if body and body.without_computer and is_server_request(raw_request):
+        request = request.model_copy(update={"without_computer": True})
+    if body and body.resumes_run_id and is_server_request(raw_request):
+        request = request.model_copy(update={"resumes_run_id": body.resumes_run_id})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     return await _handle_send_message(

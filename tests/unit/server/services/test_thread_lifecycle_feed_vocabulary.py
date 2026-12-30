@@ -48,6 +48,8 @@ LIFECYCLE_TYPES = {
     "thread_unarchived",
     "automation_waiting",
     "automation_waiting_ended",
+    # A turn stopped waiting for its computer without running.
+    "turn_wait_ended",
     # A settle the push executor judged news, which the desktop app shows.
     "notification",
     # A running job's live progress, from its computer's follower.

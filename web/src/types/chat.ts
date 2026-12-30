@@ -743,6 +743,8 @@ export type UserMessage = {
   /** On a Home turn that ran on the cloud stand-in while Home's own machine
    *  could not be reached: drawn as a quiet line under the message. */
   homeFallback?: import('./sse').HomeFallback;
+  /** The turn's wait for its computer before it ran. */
+  waited?: import('@/pages/ChatAgent/session/computerWait').Waited;
   steeringDelivered?: boolean;
   steering?: boolean;
   /** The request key this view sent the message under. A delivery that
@@ -879,7 +881,7 @@ export type AssistantMessage = {
 /** How the model's reply stopped short, as the stream names it: cut off at
  *  its output limit, or declined by the model. */
 export type EarlyEnd = 'length' | 'refusal';
-export type TurnStop = true | 'suspension' | 'computer_lost' | EarlyEnd;
+export type TurnStop = true | 'suspension' | 'computer_lost' | 'not_sent' | EarlyEnd;
 
 export type NotificationVariant = 'info' | 'success' | 'warning';
 

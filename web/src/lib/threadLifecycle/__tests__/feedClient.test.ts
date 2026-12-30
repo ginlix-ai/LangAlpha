@@ -26,6 +26,8 @@ import {
   resetThreadLifecycle,
 } from '../store';
 import { isThreadRemoved } from '@/lib/deletedThreads';
+import * as workflowStatus from '@/pages/ChatAgent/utils/api/workflowStatus';
+import { putComputerWait, rereadComputerWaits, type KnownWait } from '../computerWait';
 import { CACHE_ONLY_META, queryKeys } from '@/lib/queryKeys';
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import {
@@ -232,6 +234,87 @@ describe('threadLifecycleFeed — thread_archived', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.threads.byWorkspace('w1'),
     });
+  });
+
+  it.each([
+    ['another run of the thread', { type: 'run_started', run_id: 'r2', run_seq: 6 }, true],
+    ['its end without one', { type: 'turn_wait_ended', run_id: 'r1' }, true],
+    ['the end of an earlier wait', { type: 'turn_wait_ended', run_id: 'r0' }, false],
+    ['the late word of its own start', { type: 'run_started', run_id: 'r1', run_seq: 5 }, false],
+  ])('ends a thread\'s wait for its computer on %s', async (_name, event, ends) => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const wait = {
+      runId: 'r1', userId: 'u1', computerId: 'c1', computerName: null, began: false, answersWithout: true, outage: false,
+    };
+    putComputerWait(queryClient, 't-w', wait);
+    conns[0].emit({ event: 'thread_lifecycle', thread_id: 't-w', workspace_id: 'w1', ...event });
+    await flush();
+    expect(queryClient.getQueryData(queryKeys.threads.computerWait('t-w'))).toEqual(ends ? { ...wait, ended: true } : wait);
+  });
+
+  it('loads a thread again whose wait ended though this page knew of none', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const entry = (tid: string) => queryClient.getQueryData<KnownWait>(queryKeys.threads.computerWait(tid));
+    const over = (tid: string, runId = 'r1') => conns[0].emit({ event: 'thread_lifecycle', type: 'turn_wait_ended', thread_id: tid, workspace_id: 'w1', run_id: runId });
+    // Opened as the day ran out: no wait any more, and not yet never sent.
+    over('t-late');
+    // This page stopped the wait itself, and has shown that already.
+    putComputerWait(queryClient, 't-own', { runId: 'r1', userId: 'u1', computerId: null, computerName: null, began: false, answersWithout: true, outage: false });
+    putComputerWait(queryClient, 't-own', null);
+    over('t-own');
+    await flush();
+    expect(entry('t-late')).toMatchObject({ runId: 'r1', ended: true });
+    expect(entry('t-own')).toMatchObject({ runId: 'r1', shown: true });
+    // A later wait of the same thread, on another device.
+    over('t-own', 'r2');
+    await flush();
+    expect(entry('t-own')).toMatchObject({ runId: 'r2', ended: true });
+    expect(entry('t-own')?.shown).toBeUndefined();
+  });
+
+  it('lets nothing said before a wait changed undo the change', async () => {
+    const wait = (runId: string) => ({
+      runId, userId: 'u1', computerId: 'c1', computerName: null, began: false, answersWithout: true, outage: false,
+    });
+    const entry = () => queryClient.getQueryData<KnownWait>(queryKeys.threads.computerWait('t-w'));
+    let answer: (status: unknown) => void = () => {};
+    vi.spyOn(workflowStatus, 'getWorkflowStatus').mockImplementation(() => new Promise((r) => { answer = r as never; }));
+    const askedThen = async (meanwhile: () => void, told: unknown) => {
+      const read = rereadComputerWaits(queryClient, 't-w');
+      meanwhile();
+      answer({ waiting_for_computer: told });
+      await read;
+    };
+    putComputerWait(queryClient, 't-w', wait('r1'));
+    // Stopped while the status that still names it was on its way.
+    await askedThen(() => putComputerWait(queryClient, 't-w', null), { run_id: 'r1' });
+    expect(entry()).toMatchObject({ runId: 'r1', shown: true });
+    // So does the frame that parked it, when it comes late.
+    putComputerWait(queryClient, 't-w', wait('r1'));
+    expect(entry()).toMatchObject({ runId: 'r1', ended: true });
+    // The next turn waits, and the read that knew of none came before it did.
+    putComputerWait(queryClient, 't-w', wait('r2'));
+    await askedThen(() => putComputerWait(queryClient, 't-w', wait('r3')), null);
+    expect(entry()).toEqual(wait('r3'));
+  });
+
+  it('asks about the waits it shows after it was cut off, when one may have ended', async () => {
+    const status = vi.spyOn(workflowStatus, 'getWorkflowStatus').mockImplementation(async (tid) => (
+      { waiting_for_computer: tid === 't-on' ? { run_id: 'r1' } : null } as never));
+    const wait = {
+      runId: 'r1', userId: 'u1', computerId: 'c1', computerName: null, began: false, answersWithout: true, outage: false,
+    };
+    putComputerWait(queryClient, 't-on', wait);
+    putComputerWait(queryClient, 't-over', wait);
+    await rereadComputerWaits(queryClient);
+    const ended = (tid: string) => !!queryClient.getQueryData<KnownWait>(queryKeys.threads.computerWait(tid))?.ended;
+    expect([ended('t-on'), ended('t-over')]).toEqual([false, true]);
+    // One known to be over is not asked about again.
+    status.mockClear();
+    await rereadComputerWaits(queryClient);
+    expect(status.mock.calls.map(([tid]) => tid)).toEqual(['t-on']);
   });
 
   it.each(['thread_archived', 'thread_deleted', 'thread_unarchived'])(

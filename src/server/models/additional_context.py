@@ -66,6 +66,10 @@ class DirectiveContext(AdditionalContextBase):
 
     type: Literal["directive"] = "directive"
     content: str = Field(..., description="Directive text to inject inline with user message")
+    this_try: bool = Field(
+        False,
+        description="The server's note for this try of the message, no part of what was sent",
+    )
 
 
 #: The ``widget_type`` of data a widget the agent drew sends with a message
@@ -203,6 +207,11 @@ AdditionalContext = Annotated[
     ],
     Discriminator(lambda v: v.get("type") if isinstance(v, dict) else getattr(v, "type", None)),
 ]
+
+
+def sent_context(contexts: Optional[List[AdditionalContext]]) -> List[AdditionalContext]:
+    """What the message itself carried, less the server's note for one try."""
+    return [c for c in contexts or () if not getattr(c, "this_try", False)]
 
 
 def format_additional_contexts(contexts: List[AdditionalContextBase]) -> str:

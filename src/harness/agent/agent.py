@@ -24,6 +24,7 @@ from harness.agent.main_state import MainAgentState
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 
+from harness.agent.host import ComputerWatch
 from harness.agent.middleware import (
     AssetGateMiddleware,
     AskUserMiddleware,
@@ -421,6 +422,7 @@ class AgentBuilder:
         tool_ceiling: ToolCeiling | None = None,
         attended: bool = True,
         memory_refusals: Mapping[str, str] | None = None,
+        computer_watch: ComputerWatch | None = None,
     ) -> Any:
         """Create a deepagent with PTC pattern capabilities.
 
@@ -433,6 +435,9 @@ class AgentBuilder:
                 command still running at its wait is stopped): a
                 conversation many people call in turn, where the one whose
                 call a turn answers is gone once it ends.
+            computer_watch: What the turn does when its computer stops
+                answering (``ComputerUnreachableStopMiddleware``). None for a
+                build that runs without one.
             memory_refusals: The memory tiers (``user``, ``workspace``,
                 ``bot``, ``open_work``) and the ``agent_md`` this turn may read
                 and not save to, through the file
@@ -1000,12 +1005,12 @@ class AgentBuilder:
                 # a repeat reaches none of them.
                 RepeatCallGuardMiddleware(),
                 # Outside the error handler below, which would turn its stop
-                # back into a tool result. It stops only a turn nobody
-                # watches; on every other turn it adds the offline note.
+                # back into a tool result.
                 ComputerUnreachableStopMiddleware(
                     sandbox,
                     computer_id=getattr(session, "computer_id", None),
                     stop=turn_context is not None and turn_context.unwatched,
+                    watch=computer_watch,
                 ),
                 ToolArgumentParsingMiddleware(),
                 ComputerArgumentGuardMiddleware(),

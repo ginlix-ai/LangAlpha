@@ -153,7 +153,9 @@ page's own borders in either.
   is away) is one neutral panel, `NoticePanel`: its glyph alone carries the
   tone, red for a failure, amber for something the reader can put right, and
   the button that does it sits beside the words. The panel is
-  never filled with the tone.
+  never filled with the tone. A turn waiting for its computer is the exception: one
+  hairline row in the reply's place (`ComputerWaitNotice`), since it goes on by
+  itself and keeps its height from the first try on.
 - A running turn shows its tool calls on the status line: one line naming the
   current step under the counts of the finished ones, in the same glyphs and
   shimmer. Settings can switch it to a row per call

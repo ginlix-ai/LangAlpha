@@ -15,7 +15,7 @@ function renderStatus(cliQueue: CliQueueWait | null) {
       modelStatus={null}
       isLoading
       retired={null}
-      turnStatus={{ workspaceStarting: false, turnHeld: null, cliQueue }}
+      turnStatus={{ workspaceStarting: false, turnHeld: null, cliQueue, computerAway: false }}
       model={null}
       compaction={null}
       queuedSend={false}

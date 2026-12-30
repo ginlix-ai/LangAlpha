@@ -145,6 +145,14 @@ class MentionFallbackPayload(TypedDict):
     mixed: bool
 
 
+#: The payload field naming the computer a parked job waits for
+#: (``notification_parking.park_for_computer``).
+AWAITS_COMPUTER = "awaits_computer"
+
+#: When such a job first parked for one, in epoch seconds, kept after it is
+#: back: the turn the job opens is that much older than its news.
+AWAITED_COMPUTER_SINCE = "awaited_computer_since"
+
 #: Work a graceful restart stopped on a thread, for the next process to resume
 #: (``services.report_back.restart``).
 RESTART_RESUME_HOOK = "restart_resume"

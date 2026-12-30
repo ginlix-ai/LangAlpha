@@ -111,6 +111,23 @@ class TestOrdering:
             ]
 
     @pytest.mark.asyncio
+    async def test_a_connect_starts_the_turns_that_waited_for_its_machine(self, tunnels):
+        gateway = Gateway(object())  # type: ignore[arg-type]
+        ready: list[bool] = []
+        released = tunnels.release_waiting_turns
+
+        async def release(tunnel_id: str) -> int:
+            # The turn it starts dials at once, so the forward is there first.
+            ready.append(gateway._ready_forward(tunnel_id) is not None)
+            return await released(tunnel_id)
+
+        tunnels.release_waiting_turns = release
+        async with _serving(gateway):
+            assert await gateway.add_forward(_forward(gateway))
+            await _settled(gateway)
+        assert (tunnels.released, ready) == ([TUNNEL], [True])
+
+    @pytest.mark.asyncio
     async def test_a_connect_waits_for_the_previous_run_to_be_marked_down(
         self, tunnels
     ):

@@ -798,6 +798,28 @@ class ChatRequest(AsksSpeed):
         "Internal use only.",
     )
 
+    # Internal: the user chose an answer now over waiting for a computer that
+    # is away (``computer_wait``), so the turn runs without it.
+    without_computer: Optional[bool] = Field(
+        default=None,
+        description="Run without the computer, which is away. Internal use only.",
+    )
+
+    # Internal: the run that waited for its computer which this turn goes on
+    # from. START refuses the turn once a stop ended that wait.
+    resumes_run_id: Optional[str] = Field(
+        default=None,
+        description="The waiting run this turn resumes. Internal use only.",
+    )
+
+    # Internal: how long what is asked has already waited for a computer
+    # (``contracts.status.WAITED_META``), so a turn that carries it out much
+    # later has its orders put to the user.
+    waited_s: Optional[float] = Field(
+        default=None,
+        description="Seconds the message waited for a computer. Internal use only.",
+    )
+
     # Internal: the parked steer this turn is posted for. START claims the
     # job in its own transaction, so a steer some running turn already read
     # never also becomes a turn of its own.

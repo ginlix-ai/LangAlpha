@@ -487,6 +487,26 @@ describe('useChatMessages – a fork names the newest run the view saw', () => {
     expect(sentWith().expectedLatestRunId).toBe('run-failed');
   });
 
+  // `metadata` comes once the computer is there, so neither run sends one.
+  it.each([
+    ['left to wait for its computer', { event: 'run_end', run_id: 'run-3', outcome: 'cancelled', stopped_by: 'computer_lost' }],
+    ['stopped while its computer started', { event: 'workspace_status', status: 'starting', run_id: 'run-3' }],
+  ])('names a run %s', async (_how, last) => {
+    const { result } = await mountThreadOn(pageOf(2, 'run-2'));
+    mockSendStream.mockImplementationOnce(async (_msg: string, _ws: string, _tid: string, { onRunIdResolved, onEvent }: SendOptions) => {
+      onRunIdResolved?.('run-3');
+      onEvent({ thread_id: 'th-1', ...last });
+      return { disconnected: false, aborted: false };
+    });
+    await act(async () => {
+      await result.current.handleSendMessage('question 3');
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await fork(result, 'edit');
+    expect(sentWith().expectedLatestRunId).toBe('run-3');
+  });
+
   it('names none when the server named none, and the fork goes unchecked', async () => {
     const { result } = await mountThread();
 

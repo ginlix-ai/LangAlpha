@@ -18,6 +18,7 @@ import { compactNumber } from '@/lib/format';
 import { readReplyScroll } from '@/lib/replyScroll';
 import { ThreadCommandsContext } from '../../ChatAgent/components/commands/threadCommandsContext';
 import { LiveMessageList } from '../../ChatAgent/components/MessageList';
+import { useComputerHold } from '../../ChatAgent/components/chatView/useComputerHold';
 import { MessageActionsProvider } from '../../ChatAgent/components/messageList/MessageActionsContext';
 import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
 import { useWidgetPromptActions } from '../../ChatAgent/components/chatView/useWidgetPromptActions';
@@ -637,9 +638,11 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   }, [firstSend, sendFirst]);
 
   const { onPublishFile, dialog: publishDialog } = usePublishFile(activeWorkspaceId);
-  const { othersTurn } = useSharedThreadView(
-    publishDialog && isLoading ? activeWorkspaceId : null, messages, isLoading, pendingInterrupt,
-  );
+  const shared = useSharedThreadView(activeWorkspaceId, messages, isLoading, pendingInterrupt);
+  const othersTurn = publishDialog && isLoading ? shared.othersTurn : null;
+  const computerHold = useComputerHold({
+    threadId: realThreadId, workspaceId: activeWorkspaceId, chat, shared: shared.view, othersTurn: !!shared.othersTurn,
+  });
   const threadMessage = useThreadMessageAction({
     workspaceId: othersTurn ? null : activeWorkspaceId,
     chat,
@@ -815,6 +818,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                         isLoadingHistory={isLoadingHistory}
                         feedbackByTurn={feedbackByTurn}
                         dispatcherContext={dispatcherContext}
+                        holding={computerHold.holding}
+                        awaitsComputer={computerHold.awaitsComputer}
                       />
                     </DispatchStatusProvider>
                   </MessageActionsProvider>
@@ -823,6 +828,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                   </ThreadMessageContext>
                 </SubagentTelemetryContext>
               </ChartSurfaceContext>
+              {computerHold.notice && <div className="pt-3">{computerHold.notice}</div>}
               {messageError && (
                 <div style={{ margin: '8px 0' }}>
                   <ErrorBanner error={messageError} reportThreadId={realThreadId} />

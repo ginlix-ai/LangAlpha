@@ -219,6 +219,8 @@ class Sandbox:
         self._ready_event: asyncio.Event | None = None
         self._init_task: asyncio.Task[None] | None = None
         self._init_error: Exception | None = None
+        #: Stands for a machine known to be away (``open_unreachable``).
+        self.stands_in = False
         # Every failed open evicts its session through cleanup, so cleanup keeps
         # a sandbox no reconnect has completed on: an errored one may hold the
         # only copy of files its backup lacks. A later call that reaches the
@@ -355,6 +357,16 @@ class Sandbox:
     def _user_servers(self) -> list:
         """The user's own (``source="user"``, untrusted) servers from the effective set."""
         return [s for s in self.config.mcp.servers if is_untrusted_server(s)]
+
+    def open_unreachable(self, error: Exception) -> None:
+        """Stand for a machine known to be away without dialing it: every call
+        raises ``error`` at once, as after a lazy start that failed with it.
+        For a turn that runs without its computer, on a sandbox of its own
+        that no cache may hold."""
+        self._ready_event = asyncio.Event()
+        self._ready_event.set()
+        self._init_error = error
+        self.stands_in = True
 
     async def wait_ready(self) -> None:
         """``_wait_ready`` for a caller outside the sandbox package: one handed

@@ -8,13 +8,18 @@ that reads it confirms it; a row no turn takes becomes due (``due_at``, see
 writes an ``outcome`` and closes the row, so a row without one is live.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Any, Dict, List, Optional, Tuple
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
-from src.server.contracts.status import Stopper, gives_back
+from src.server.contracts.status import (
+    WAITED_STEER_KEY,
+    Stopper,
+    gives_back,
+    waiting_run_sql,
+)
 from src.server.database import pool, thread_fork
 from src.server.database.shared_workspaces import former_member_sql
 from src.server.database.runs._outbox_sql import (
@@ -29,6 +34,7 @@ from src.server.database.runs._outbox_sql import (
     _THREAD_REPORT_TYPES_SQL,
     _closed_steer_set,
     _end_thread_steers,
+    _mark_waited,
     _repark_thread_steers,
     _steer_sql,
 )
@@ -323,6 +329,38 @@ async def admit_steer(
                 )
 
 
+async def admit_waiting_steer(
+    *, thread_id: str, run_id: str, payload: Dict[str, Any], idempotency_key: str
+) -> Dict[str, Any]:
+    """Accept a steer into ``run_id``, the thread's latest run, while it waits
+    for its computer: the turn that resumes it reads the steer after what it
+    was sent. Same answers as :func:`admit_steer` less ``owned_elsewhere``."""
+    ordering_key = steer_ordering_key(thread_id)
+    async with pool.get_db_connection() as conn:
+        async with conn.transaction():
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await _lock_steer_parent(cur, thread_id)
+                return await _admit(
+                    cur,
+                    owner_sql=f"""
+                        SELECT r.conversation_response_id AS run_id
+                        FROM conversation_responses r
+                        WHERE r.conversation_response_id = %(run_id)s::uuid
+                          AND r.conversation_thread_id = %(thread_id)s::uuid
+                          AND {waiting_run_sql("r")}
+                    """,
+                    params={
+                        "thread_id": thread_id,
+                        "run_id": run_id,
+                        "payload": SafeJson(payload),
+                        "ordering_key": ordering_key,
+                        "idempotency_key": idempotency_key,
+                    },
+                    position_key=ordering_key,
+                    target="thread",
+                )
+
+
 async def admit_task_steer(
     *,
     thread_id: str,
@@ -466,6 +504,18 @@ async def lift_fork_steers(
     okey = steer_ordering_key(thread_id)
     params = {"thread_id": thread_id, "from_turn": from_turn, "okey": okey}
     async with conn.cursor(row_factory=dict_row) as cur:
+        # Held against a message joining a run that waits for its computer
+        # (``admit_waiting_steer``): one accepted between this read and the
+        # truncation would be deleted unseen.
+        await cur.execute(
+            """
+            SELECT 1 FROM conversation_responses
+            WHERE conversation_thread_id = %(thread_id)s::uuid
+              AND turn_index >= %(from_turn)s
+            ORDER BY run_seq FOR UPDATE
+            """,
+            params,
+        )
         input_sent_at = None
         if edit:
             await cur.execute(
@@ -1125,6 +1175,8 @@ async def settle_run_steers(
     run_id: str,
     final_status: str,
     stopper: Optional[Stopper],
+    resumes: bool = False,
+    keeps_users: bool = False,
 ) -> None:
     """Settle the thread's live steers in the finalize transaction of its run.
 
@@ -1139,17 +1191,21 @@ async def settle_run_steers(
     the work the agent stopped. A user stop returns the
     user's and drops the rest, as the cancel stamp did. An interrupt keeps
     them for the resume, but a chat-app steer goes back to the gateway: only
-    the run it was sent into takes it, and the resume is another run. Task
-    steers are their task's to settle."""
+    the run it was sent into takes it, and the resume is another run. A run
+    that waits for its computer (``resumes``) keeps them the same way, and one
+    whose wait ended with no turn (``keeps_users``) the user's, for the user's
+    next move. Task steers are their task's to settle."""
     params = {"okey": steer_ordering_key(thread_id), "run_id": run_id}
 
     def own(where: str) -> str:
         return f"{_SETTLED_BY_RUN_SQL} AND ({where})"
 
     async with conn.cursor(row_factory=dict_row) as cur:
-        if final_status == "interrupted":
+        if final_status == "interrupted" or (resumes and stopper is None):
             await _end_thread_steers(cur, params, own(_IS_PLATFORM_SQL), "returned")
             await _repark_thread_steers(cur, params, own("true"), due=False)
+            if resumes:
+                await _mark_waited(cur, params, own("true"))
         elif final_status == "error" or (stopper is not None and not gives_back(stopper)):
             await _end_thread_steers(cur, params, own(_IS_PLATFORM_SQL), "returned")
             await _end_thread_steers(cur, params, own(f"NOT {_IS_USER_SQL}"), "dropped")
@@ -1170,7 +1226,11 @@ async def settle_run_steers(
             await _repark_thread_steers(cur, params, own(_KEPT_BY_STOP_SQL), due=False)
         else:
             await _end_thread_steers(cur, params, own(_IS_PLATFORM_SQL), "returned")
-            await _repark_thread_steers(cur, params, own("true"), due=True)
+            due = "true"
+            if keeps_users:
+                await _repark_thread_steers(cur, params, own(_IS_USER_SQL), due=False)
+                due = f"NOT {_IS_USER_SQL}"
+            await _repark_thread_steers(cur, params, own(due), due=True)
 
 
 async def stop_hand_off_steers(thread_id: str, run_id: str) -> List[str]:
@@ -1532,6 +1592,48 @@ async def list_pending_steers(
         {**_returned_entry(r), "user_id": (r.get("payload") or {}).get("user_id")}
         for r in rows
     ]
+
+
+async def longest_waited(
+    thread_id: str, *, rewound_turn: Optional[int] = None, own_job_id: Optional[str] = None
+) -> timedelta:
+    """How long the oldest message that waited for the thread's computer has
+    waited by now, of those its next turn reads: beside its own input, or as
+    it (``own_job_id``). Zero for none. Replacing ``rewound_turn`` brings back
+    what that turn read ahead of its input (:func:`lift_fork_steers`), as old
+    as it then was."""
+    async with pool.get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            f"""
+            SELECT MAX(EXTRACT(EPOCH FROM COALESCE(o.completed_at, NOW()))
+                       - (o.payload->>'timestamp')::float8)
+            FROM hook_outbox o
+            WHERE o.ordering_key = %(okey)s AND o.hook_type = 'steer'
+              AND {_steer_sql(_TARGET_SQL)} = 'thread'
+              AND o.payload ? '{WAITED_STEER_KEY}'
+              AND (o.hook_outbox_id = %(own)s::uuid
+                   OR (NOT (o.payload ? 'own_turn' OR o.payload ? 'dispatched_run_id')
+                       AND ({_steer_sql(_LIVE_STEER_SQL)}
+                            OR (o.payload->>'outcome' = 'delivered' AND EXISTS (
+                                SELECT 1 FROM conversation_responses r
+                                WHERE r.conversation_thread_id = %(thread_id)s::uuid
+                                  AND r.turn_index = %(rewound)s
+                                  AND r.conversation_response_id::text
+                                      = o.payload->>'steered_run_id')
+                                AND o.created_at < (
+                                    SELECT min({_INPUT_SENT_AT_SQL.format(okey="%(okey)s", r="r")})
+                                    FROM conversation_responses r
+                                    WHERE r.conversation_thread_id = %(thread_id)s::uuid
+                                      AND r.turn_index = %(rewound)s)))))
+            """,
+            {
+                "okey": steer_ordering_key(thread_id),
+                "thread_id": thread_id,
+                "rewound": rewound_turn,
+                "own": own_job_id,
+            },
+        )
+        return timedelta(seconds=max(float((await cur.fetchone())[0] or 0), 0))
 
 
 async def list_taken_hand_offs(thread_id: str, run_ids: List[str]) -> List[str]:

@@ -15,16 +15,20 @@ import asyncio
 import contextlib
 import logging
 import os
+import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Optional, Protocol
 
 from src.server.contracts.status import (
     asked_for,
+    is_computer_lost_stop,
     is_restart_interrupted,
     restart_resume_expired,
+    waited_for_computer,
 )
+from src.server.database.runs.hook_jobs import AWAITED_COMPUTER_SINCE
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +57,7 @@ async def holds_notifications(thread_id: str, latest: Mapping[str, Any] | None) 
         return False
     if latest.get("status") == "in_progress":
         return True
-    if is_restart_interrupted(latest) and not restart_resume_expired(
-        latest["cancel_requested_at"]
-    ):
+    if is_restart_interrupted(latest) and not restart_resume_expired(latest):
         return True
     return await waits_on_user(thread_id, latest)
 
@@ -187,6 +189,25 @@ def message_turn(owed: Owed, request_key: str) -> tuple[str, dict]:
     if owed.report_source:
         body["report_source"] = owed.report_source
     return "messages", body
+
+
+async def as_old_as(payload: Mapping[str, Any], *run_ids: Optional[str]) -> dict[str, float]:
+    """The field of a report's turn that says how long an order it leads to
+    waited for a computer (``contracts.status.WAITED_META``): as long as what
+    the runs that set the work going were asked, and then as long as the
+    report's own job (``payload``) was parked for one. A run its computer
+    dropped under still waits, so its own count covers the job's."""
+    from src.server.database.runs import lifecycle as tl_db
+
+    ran = {str(run_id) for run_id in run_ids if run_id}
+    since = payload.get(AWAITED_COMPUTER_SINCE)
+    parked = timedelta(seconds=max(time.time() - since, 0)) if since else timedelta(0)
+    longest = parked
+    for run_id in ran:
+        run = await tl_db.get_run(run_id)
+        waited = waited_for_computer(run)
+        longest = max(longest, waited if is_computer_lost_stop(run) else waited + parked)
+    return {"waited_s": longest.total_seconds()} if longest else {}
 
 
 @dataclass
@@ -370,6 +391,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
             log_prefix=log,
             subject=subject,
             wait_for_thread=p.parks and card_run is None,
+            wait_for_computer=not getattr(verdict, "without_computer", False),
         ):
             return None
 
@@ -387,6 +409,9 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
                     f"{parking_db.CARD_IDLE.total_seconds() / 60:.0f} min"
                 )
                 body = {**body, "set_aside_card_of": card_run}
+            if route == "messages":
+                sent_by = payload.get("sent_by_run_id") or job.get("run_id")
+                body = {**body, **await as_old_as(payload, *getattr(verdict, "told_by", (sent_by,)))}
             outcome, rb_run_id = await post_notification_turn(
                 thread_id=thread_id,
                 body=body,
@@ -402,6 +427,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
                 on_unanswered=taken.on_unanswered,
                 room_fails_fast=not getattr(verdict, "closes_when_full", False),
                 room_refuses=getattr(verdict, "closes_when_full", False),
+                refusal_fails_fast=getattr(verdict, "ends_on_refusal", False),
                 route=route,
                 on_refusal=(
                     verdict.refused if getattr(verdict, "closes_on_refusal", False) else None

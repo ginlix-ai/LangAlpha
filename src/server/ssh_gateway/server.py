@@ -255,12 +255,23 @@ class Gateway:
             return False
         fwd.ready = True
         self._last_dialed.pop(tunnel_id, None)
+        # Only now that dials reach the machine, so a turn it starts finds it.
+        self._spawn(self._release_waiting(tunnel_id))
         # Dials go to this login now, and its row is its own word, none yet.
         self.controls.sync(tunnel_id)
         logger.info(
             "Tunnel %s up (%d connected)", tunnel_id, len(self._forwards[tunnel_id])
         )
         return True
+
+    @staticmethod
+    async def _release_waiting(tunnel_id: str) -> None:
+        """Start the turns that wait for this machine."""
+        try:
+            if released := await tunnels_db.release_waiting_turns(tunnel_id):
+                logger.info("Tunnel %s is back: %d turn(s) due", tunnel_id, released)
+        except Exception as e:  # noqa: BLE001 - the drainer's sweep finds them
+            logger.warning("Could not release the turns of tunnel %s: %s", tunnel_id, e)
 
     def forward_closed(self, fwd: Forward) -> None:
         """Forget a forward; when it was its tunnel's last, mark the tunnel down.

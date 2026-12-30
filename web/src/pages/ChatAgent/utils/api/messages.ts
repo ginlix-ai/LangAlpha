@@ -283,6 +283,15 @@ export async function cancelWorkflow(
   return data;
 }
 
+/** Runs the turn that waits for its computer now, on what it can do without
+ *  it. Refused with a 409 once the wait is over. */
+export async function answerWithoutComputer(threadId: string, runId: string): Promise<void> {
+  await api.post(`/api/v1/threads/${threadId}/answer-without-computer`, undefined, {
+    // Bounded, as the cancel call is: the row offers no way out while it asks.
+    timeout: 15_000, params: { run_id: runId },
+  });
+}
+
 /** A settled run's times, epoch ms on the server's clock, as a replay gives
  *  them: the run's own start and end, and when the message it answers was
  *  saved, earlier than the start for a reply regenerated or retried. */
@@ -399,6 +408,9 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   // backend's read failed.
   token_totals?: ThreadTokenTotals | null;
   next_summary?: NextSummary | null;
+  // The latest run ended for want of its computer and runs again by itself
+  // once that is back (`readComputerWait`); null when it does not wait.
+  waiting_for_computer?: unknown;
   // The user's steers an errored turn left queued, oldest first: the next
   // turn on the thread reads them. Absent on older backends.
   pending_steers?: HeldSteer[];

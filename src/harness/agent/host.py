@@ -10,7 +10,7 @@ does without one.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, fields
 from datetime import datetime
@@ -20,6 +20,25 @@ from harness.agent.provenance.trace import RelayBatch
 
 if TYPE_CHECKING:
     from harness.config.core import MCPServerConfig
+
+
+class ComputerWatch(Protocol):
+    """The server's side of a turn whose computer stops answering."""
+
+    def pauses(self, failure: BaseException) -> bool:
+        """Whether the turn may stop for its computer and be resumed."""
+        ...
+
+    async def back(
+        self, failure: BaseException, reach: Callable[[], Awaitable[Any]]
+    ) -> bool:
+        """Wait a while for the machine, trying ``reach``; whether it answers
+        again."""
+        ...
+
+    async def pause(self, failure: BaseException) -> bool:
+        """Stop the whole turn from a subagent of it; False when it is over."""
+        ...
 
 
 @runtime_checkable

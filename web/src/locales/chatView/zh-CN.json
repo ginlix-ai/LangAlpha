@@ -1,4 +1,29 @@
 {
+  "computerWait": {
+    "reconnectingMac": "正在重新连接你的 Mac",
+    "reconnectingNamed": "正在重新连接 {{name}}",
+    "reconnecting": "正在重新连接计算机",
+    "offlineMac": "你的 Mac 已离线",
+    "offlineNamed": "{{name}} 已离线",
+    "offline": "计算机已离线",
+    "offlineService": "连不上你的计算机",
+    "parked": "恢复后自动发送",
+    "parkedService": "连接恢复后自动发送",
+    "parkedOther": "恢复后自动发送",
+    "parkedOtherService": "连接恢复后自动发送",
+    "paused": "已暂停，恢复后继续",
+    "pausedService": "已暂停，连接恢复后继续",
+    "waitedMac": "等你的 Mac 上线用了 {{duration}}",
+    "waitedNamed": "等 {{name}} 上线用了 {{duration}}",
+    "waited": "等计算机上线用了 {{duration}}",
+    "notSent": "未发送，计算机一直离线",
+    "answerNow": "不用计算机回答",
+    "answering": "正在开始，不使用计算机…",
+    "answerFailed": "没能开始，可能已经在运行了。",
+    "useCloud": "改用云端",
+    "cancel": "取消",
+    "stop": "停止"
+  },
   "chat": {
     "statusBar": {
       "computer": "电脑：{{name}}",
@@ -306,7 +331,7 @@
     "agentNotFound": "未找到 Agent",
     "transcriptLoadFailed": "无法加载该 Agent 的工作过程。",
     "stoppedChip": "已停止",
-    "computerLostChip": "已停止：计算机已离线",
+    "computerLostChip": "计算机已离线",
     "cutOffChip": "已达到模型的输出长度上限，回复不完整",
     "declinedChip": "模型拒绝了这个请求",
     "workingFor": "工作中 {{duration}}",

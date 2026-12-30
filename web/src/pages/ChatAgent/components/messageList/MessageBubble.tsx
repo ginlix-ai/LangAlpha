@@ -37,6 +37,7 @@ import { useLinkActions } from '../../contexts/LinkActionsContext';
 import { SendNowAction } from './SendNowAction';
 import { cn } from '@/lib/utils';
 import { HomeTurnBadge } from './HomeTurnBadge';
+import { ComputerWaitedBadge } from './ComputerWaitedBadge';
 import type { HomeFallback } from '@/types/sse';
 import { RunModelLabel } from './RunModelLabel';
 import { MessageTime } from './MessageTime';
@@ -45,6 +46,7 @@ import { EditMessageField } from './EditMessageField';
 import { sentMessageForCopy, sentMessageWords } from './sentMessage';
 import { TurnFileCards } from './TurnFileCards';
 import { QuietEndLine } from './QuietEndLine';
+import type { Waited } from '../../session/computerWait';
 import { shownStop } from '../../session/stream/stopBubble';
 import type { QuietEnd } from '../../session/wakeupEvents';
 import type { ArtifactCommentsShown } from '@/types/api';
@@ -163,6 +165,8 @@ interface MessageBubbleProps {
    *  of its first call): the message that opened it has not reached the model
    *  and draws as pending, and the reply draws no indicator under it. */
   held?: boolean;
+  /** Its turn waits for a computer that is away (MessageList's `awaitsComputer`). */
+  awaitsComputer?: boolean;
   /** Set on a turn a fork borrowed: the thread that holds it, where it is
    *  changed and rated, and where its task cards open. */
   borrowedFrom?: string | null;
@@ -174,7 +178,7 @@ interface MessageBubbleProps {
  * MessageActionsContext (one identity-stable object per host), so a streamed
  * chunk never re-renders settled bubbles through a handler identity.
  */
-export const MessageBubble = memo(function MessageBubble({ message, contentProjection: projection, turnSaid, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, turnModel, mobile, quietEnd, feedback, isLoading, fold = 'unfolded', botTurn = null, isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
+export const MessageBubble = memo(function MessageBubble({ message, contentProjection: projection, turnSaid, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, turnModel, mobile, quietEnd, feedback, isLoading, fold = 'unfolded', botTurn = null, isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, awaitsComputer = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
   const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onRetryOnPickedModel, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
   const { t } = useTranslation();
   const { streamingMode, toolCallLayout } = useTranscriptDisplay();
@@ -298,8 +302,13 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // column, the same thing `isOrphanAssistantMessage` keeps off screen. The
   // bubble stays in state either way: turn indices are counted positionally
   // over it.
-  const stop = shownStop(message, isTurnTail, turnLive);
-  const foldedAway = isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount, bot });
+  const ended = shownStop(message, isTurnTail, turnLive);
+  // Its turn runs again by itself: the thread's status line says what it waits for.
+  const waits = awaitsComputer && ended === 'computer_lost';
+  const stop = waits ? undefined : ended;
+  // A turn that waits, or is held before its work, has no reply to draw yet.
+  const noReplyYet = (waits || (held && isAssistant && !bot)) && isEmptyProjection(projection);
+  const foldedAway = noReplyYet || isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount, bot });
   // The footer row reads the message only through these, so a streaming
   // bubble can reuse its row across chunks: the message is a new object on
   // every chunk, and a row that read it would rebuild its buttons, icons and
@@ -329,6 +338,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // answer however often it is sent, so it has none.
   const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite;
   const planStop = !!failure && !!planStopOf(failure);
+  // The message waited for its computer and was never sent: the tail offers to
+  // send it again, in place of the row for a reply there is none of.
+  const neverSent = ownActions && stop === 'not_sent' && !hasBody && isLatestReply && shared.canRewrite;
   // What a card offers itself, beside the footer's Retry: a plan's stop,
   // retry now or on a model picked first; a computer that did not answer,
   // retry once it is back.
@@ -608,9 +620,11 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       onOpenFile={onOpenFile}
     />
   );
+  // Waiting for a computer may take hours, so the message rests faint and still.
+  const resting = isPendingDelivery && awaitsComputer && !isLoading;
   // The message's own words: a pending send's shimmer, else its segments or
   // its text.
-  const words = isPendingDelivery ? (
+  const words = isPendingDelivery && !resting ? (
     <TextShimmer
       as="span"
       className="text-sm [--base-color:var(--color-text-secondary)] [--base-gradient-color:var(--color-text-primary)]"
@@ -676,7 +690,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             >
               {words}
             </CommentSendBody>
-          ) : words}
+          ) : resting ? <div className="opacity-60">{words}</div> : words}
         </CapturedImagesContext.Provider>
       </OverflowCollapse>
 
@@ -794,6 +808,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
               {bubbleContent}
             </UserBubble>
             {homeFallback && <HomeTurnBadge fallback={homeFallback} />}
+            {isUser && !!message.waited && !isSubagentView && <ComputerWaitedBadge waited={message.waited as Waited} />}
             {sendNowId && onSendNow && <SendNowAction key={sendNowId} id={sendNowId} onSendNow={onSendNow} />}
           </>
         ) : (
@@ -841,7 +856,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             failure={failure}
             stopped={stop}
             offered={offered}
-            onRetry={onRetry}
+            // It sends the thread's last message, so an older turn has none.
+            onRetry={isLatestReply ? onRetry : undefined}
             onRegenerate={onRegenerate ? () => onRegenerate(messageId) : undefined}
             sources={sourceCount}
             onOpenSources={onOpenSources ? () => onOpenSources(messageId) : undefined}
@@ -851,10 +867,11 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         ) : !bot && (
           <ThreadTurnTail
             stopped={stop}
+            onSendAgain={neverSent ? onRetry : undefined}
             sources={isSubagentView ? 0 : sourceCount}
             turnLive={!!turnLive}
             belowFiles={showTurnFiles}
-            actions={actionsRow(offered)}
+            actions={neverSent ? null : actionsRow(offered)}
             onOpenSources={() => onOpenSources?.(messageId)}
           />
         ))}

@@ -11,8 +11,11 @@ a claimed row back), which every fenced write here then misses.
 
 import asyncio
 import logging
+import time
 import uuid
+from datetime import timedelta
 
+from src.server.contracts.status import WAITED_STEER_KEY
 from src.server.services.report_back._owner import turn_owner
 
 logger = logging.getLogger(__name__)
@@ -71,6 +74,20 @@ async def _agent_steer_body(
         # ran on; the thread's own may have changed since.
         **({"llm_model": model} if (model := payload.get("llm_model")) else {}),
     }
+
+
+def _late(payload: dict, context: list | None) -> dict:
+    """What the agent is told of a message that waited long for a computer.
+    Its turn reads for itself how long (``steers.longest_waited``)."""
+    from src.server.services.computer_wait import TOLD_AFTER, late_notice
+
+    if not payload.get(WAITED_STEER_KEY):
+        return {}
+    waited = timedelta(seconds=time.time() - payload["timestamp"])
+    if waited < TOLD_AFTER:
+        return {}
+    notice = {"type": "directive", "content": late_notice(waited, "message"), "this_try": True}
+    return {"additional_context": [*(context or ()), notice]}
 
 
 async def execute_steer(job: dict) -> None:
@@ -170,6 +187,7 @@ async def execute_steer(job: dict) -> None:
         if body is None:
             await finish("dropped")
             return
+    body |= _late(payload, body.get("additional_context"))
     if payload.get("checked_computer_id"):
         # Its send was checked to run there; the START holds it to that.
         body["checked_computer_id"] = payload["checked_computer_id"]

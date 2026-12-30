@@ -352,7 +352,7 @@ class TestWarmSessionOnAMachineThatIsAway:
     @pytest.mark.asyncio
     async def test_a_tunnel_that_is_down_fails_the_acquire_as_a_dial_would(self):
         from harness.core.sandbox.providers.ssh_errors import SSHConnectError
-        from harness.core.sandbox.unreachable import unreachable_computer_id
+        from harness.core.sandbox.providers.ssh_errors import unreachable_computer_id
         from src.server.services.runs.stream_errors import unreachable_kind
 
         binding = self._mac()

@@ -15,14 +15,11 @@ from typing import Literal, Mapping, Optional
 from harness.agent.middleware.image_capture import CAPTURE_TIMEOUT_SECONDS
 from harness.core.sandbox.unreachable import unanswered_code
 from src.config.settings import get_checkpoint_flush_timeout
-from src.llms.claude_code import computer_lost
 from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.server.contracts.run_times import run_times
 from src.server.contracts.status import (
-    COMPUTER_LOST_REASON,
     GATEWAY_OUTAGE_META,
     RESTART_INTERRUPTED_META,
-    RESTART_REASON_META,
     bills_subagents,
     classify_interrupts,
     drew_nothing,
@@ -40,6 +37,7 @@ from src.server.database.runs.lifecycle import (
     RunOutcome,
     get_run_settled,
 )
+from src.server.services.computer_wait import lost_computer_metadata
 from src.server.services.prompt_suggestion.context import context_for
 from src.server.services.answer_model import AnswerModel, ReplyModel, reply_model_fields
 from src.server.services.thread_status import UNREAD
@@ -187,8 +185,8 @@ async def assemble_finalize_artifacts(
         persist_metadata["cancelled_by_user"] = cancelled_by_user
         if restart:
             persist_metadata[RESTART_INTERRUPTED_META] = True
-            if computer_lost(exc) is not None:
-                persist_metadata[RESTART_REASON_META] = COMPUTER_LOST_REASON
+            if exc is not None:
+                persist_metadata.update(lost_computer_metadata(exc))
     if exc is not None:
         config = getattr(handler, "agent_config", None)
         persist_metadata.update(model_call_failure(exc, config))

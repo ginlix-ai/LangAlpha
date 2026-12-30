@@ -6,7 +6,8 @@ import re
 from typing import Any, Dict, Optional, Tuple
 
 from harness.config.agent import CredentialPayer, Payer
-from harness.core.sandbox.unreachable import unreachable_code, unreachable_computer_id
+from harness.core.sandbox.providers.ssh_errors import unreachable_computer_id
+from harness.core.sandbox.unreachable import unreachable_code
 from src.llms.claude_code import ClaudeTurnFailed
 from src.llms.provider_errors import ProviderRefusal, Reason, read_refusal
 from src.server.database import computer as computer_db

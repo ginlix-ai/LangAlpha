@@ -23,6 +23,7 @@ from src.server.services.computer_manager._livefs import LivefsMixin
 from src.server.services.computer_manager._machines import MachineLifecycleMixin
 from src.server.services.computer_manager._mcp import McpSecretsMixin
 from src.server.services.computer_manager._move import WorkspaceMoveMixin
+from src.server.services.computer_manager._offline import OfflineSessionMixin
 from src.server.services.computer_manager._providers import ProviderMixin
 from src.server.services.computer_manager._provisioning import ProvisioningMixin
 from src.server.services.computer_manager._repair import ComputerRepairMixin
@@ -45,6 +46,7 @@ class ComputerManager(
     MachineBackupMixin,
     McpSecretsMixin,
     SessionLifecycleMixin,
+    OfflineSessionMixin,
     MachineLifecycleMixin,
     RetirementMixin,
     ComputerSpecMixin,

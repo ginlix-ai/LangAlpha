@@ -41,6 +41,7 @@ import type { SubagentHistoryStore } from './subagents/historyStore';
 import type { ThreadMuxSlot } from './stream/threadStreamMux';
 import type { SubagentTokenUsage } from '../utils/tokenUsage';
 import type { NextSummary } from '../utils/api/messages';
+import type { ComputerWait } from './computerWait';
 import type { RecentlySentTracker } from '../hooks/utils/recentlySentTracker';
 import type { RequestKeyTracker } from '../hooks/utils/requestKey';
 import type { PreviewData } from '../hooks/utils/types';
@@ -169,6 +170,8 @@ export interface StreamRuntime {
   setThreadId: React.Dispatch<React.SetStateAction<string>>;
   /** Sets the fields of the turn's status it names and keeps the rest. */
   setTurnStatus: (patch: Partial<TurnStatus>) => void;
+  /** The thread's wait for its computer, which outlives the stream that parked it. */
+  setComputerWait: (wait: ComputerWait | null) => void;
   /** Clears the turn's status, every field at once. */
   clearTurnStatus: () => void;
   // stable containers, ref-current reads — owned by this lane (per-turn cursors)
@@ -221,6 +224,8 @@ export interface RecoveryRuntime {
   setMessageError: React.Dispatch<React.SetStateAction<string | StructuredError | null>>;
   /** Sets the fields of the turn's status it names and keeps the rest. */
   setTurnStatus: (patch: Partial<TurnStatus>) => void;
+  /** The thread's wait for its computer, which outlives the stream that parked it. */
+  setComputerWait: (wait: ComputerWait | null) => void;
   /** Clears the turn's status, every field at once. */
   clearTurnStatus: () => void;
   setIsCompacting: (value: string | false) => void;

@@ -15,6 +15,7 @@ import src.packs as packs
 from src.config.cli import cli_program
 from harness.agent.middleware.direct_mcp import METADATA_KEY
 from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
+from src.server.contracts.status import COMPUTER_WAIT_META
 from src.server.contracts.turn_kinds import is_notification_type
 from src.tools.agent_messages.tool import TOOL_NAME as MESSAGE_TOOL_NAME
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
@@ -51,7 +52,7 @@ _ORDER_ANSWER_KEYS = frozenset({"structured_content"})
 # must not read which of the owner's orders were approved. A report-back's
 # source names the dispatched thread and its workspace.
 _PRIVATE_QUERY_METADATA_KEYS = frozenset(
-    {"workspace_id", "order_decisions", "report_source"}
+    {"workspace_id", "order_decisions", "report_source", COMPUTER_WAIT_META}
 )
 # A wakeup on an order names the order and, once it settles, the fill. A
 # share keeps each notice's label and kind, which name what fired, and drops

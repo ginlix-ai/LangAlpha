@@ -23,9 +23,8 @@ def stop_close_item(
     assistant event, has no message to name, so its close carries no ``id``:
     clients apply a close to the turn's bubble by ``turn_index``. A stop
     the account's suspension asked for closes the same way and says so
-    (``stopped_by``), as its live ``run_end`` did, and so does a Claude Code
-    turn stopped because its computer stopped answering
-    (``run_end_stopper``); other system cancels are not stops and get no
+    (``stopped_by``), as its live ``run_end`` did, and so does a turn stopped because
+    its computer stopped answering (``run_end_stopper``); other system cancels are not stops and get no
     close.
     """
     stopper = run_end_stopper(response)

@@ -28,6 +28,7 @@ import { LiveMessageList } from '../MessageList';
 import { SharedThreadContext } from '../messageList/SharedThreadContext';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
 import { useStreamFollow } from '../chatView/transcriptFollow';
+import { useComputerHold } from '../chatView/useComputerHold';
 import { OlderHistoryRow } from '../chatView/OlderHistoryRow';
 import { useHistoryBackfill } from '../chatView/useHistoryBackfill';
 import { HistoryFloor } from '../chatView/HistoryFloor';
@@ -147,7 +148,8 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
       flushProfile();
     };
   }, [isLoading, flushProfile]);
-  const { view } = useSharedThreadView(side.workspaceId, chat.messages, isLoading, pendingInterrupt);
+  const { view, othersTurn } = useSharedThreadView(side.workspaceId, chat.messages, isLoading, pendingInterrupt);
+  const computerHold = useComputerHold({ threadId, workspaceId: side.workspaceId, chat, shared: view, othersTurn: !!othersTurn });
   const awaitingAdmission = useSyncExternalStore(side.subscribe, () => side.awaitingAdmission);
   const upload = useSyncExternalStore(side.subscribe, () => side.upload);
   const files = useSyncExternalStore(side.subscribe, () => side.openingFiles);
@@ -348,7 +350,8 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
                       <SubagentTelemetryContext value={subagentTelemetry}>
                         <WorkflowRunContext value={resolveWorkflowRun}>
                           <ThreadCommandsContext value={threadId}>
-                            <LiveMessageList store={chat.liveMessages} isLoading={isLoading} isLoadingHistory={isLoadingHistory} openWork={openWork} />
+                            <LiveMessageList store={chat.liveMessages} isLoading={isLoading} isLoadingHistory={isLoadingHistory} openWork={openWork}
+                              holding={computerHold.holding} awaitsComputer={computerHold.awaitsComputer} />
                           </ThreadCommandsContext>
                         </WorkflowRunContext>
                       </SubagentTelemetryContext>
@@ -357,6 +360,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
                 </DispatchStatusProvider>
               </MessageActionsProvider>
             ) : !chat.historyLoadFailed && <p className="text-sm text-(--color-text-secondary)">{side.initialMessage || t('sideChat:empty')}</p>}
+            {computerHold.notice && <div className="pt-3">{computerHold.notice}</div>}
             {messageError && <ErrorBanner error={messageError} reportThreadId={threadId} />}
             {chat.historyLoadFailed && !isLoadingHistory && !isLoading && (
               <button type="button" className="tap-target text-sm underline" onClick={chat.retryHistory}>

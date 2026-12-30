@@ -45,6 +45,7 @@ function setup(extra: Array<Record<string, unknown>> = []) {
     setMessages,
     queueMessages: setMessages,
     flushMessages: vi.fn(),
+    setComputerWait: vi.fn(),
     currentMessageRef: { current: 'a1' as string | null },
     currentRunIdRef: { current: null as string | null },
     latestRunIdRef: { current: null },

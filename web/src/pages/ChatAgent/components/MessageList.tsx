@@ -146,9 +146,12 @@ interface MessageListProps {
    *  message id (`threadPlans`): the host leaves out the one its tray shows. */
   plans?: ReadonlyMap<string, ShownPlan>;
   /** The thread holds its newest turn before the model can take it up: a
-   *  compaction running, or a send waiting behind one, with nothing done yet
-   *  (see `heldTurn`). */
+   *  compaction running, a send waiting behind one, or a computer that is
+   *  away, with nothing done yet (see `heldTurn`). */
   holding?: boolean;
+  /** The newest turn stopped for a computer that is away, and goes on by
+   *  itself once it is back: the thread's status line says so. */
+  awaitsComputer?: boolean;
   /** What holds it, drawn above its message: a compaction's line, where the
    *  divider its end leaves goes. */
   holdLine?: React.ReactNode;
@@ -178,9 +181,11 @@ interface HeldTranscript {
   messages: MessageRecord[];
   plans?: ReadonlyMap<string, ShownPlan>;
   forkDivider?: ForkDividerEvent | null;
+  holding?: boolean;
+  awaitsComputer: boolean;
 }
 
-function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null }: MessageListProps): React.ReactElement | null {
+function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding: latestHolding, awaitsComputer: latestAwaits = false, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null }: MessageListProps): React.ReactElement | null {
   const { t } = useTranslation();
   // A history load writes the transcript an event at a time as its response
   // arrives. Drawn as it went, a finished turn showed its work open above no
@@ -191,13 +196,16 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // nothing before it, and what the load has written so far is the half it
   // must not show, so it holds nothing, which draws the skeleton. The plans
   // and a fork's divider are held with it, since they are read off the
-  // replay that is rewriting the messages.
-  const [held, setHeld] = React.useState<HeldTranscript | null>(() => (isLoadingHistory ? { messages: [] } : null));
-  if (isLoadingHistory && held === null) setHeld({ messages: latest, plans: latestPlans, forkDivider: latestForkDivider });
+  // replay that is rewriting the messages, and so is what the newest turn
+  // waits for, which the load settles first.
+  const [held, setHeld] = React.useState<HeldTranscript | null>(() => (isLoadingHistory ? { messages: [], awaitsComputer: false } : null));
+  if (isLoadingHistory && held === null) setHeld({ messages: latest, plans: latestPlans, forkDivider: latestForkDivider, holding: latestHolding, awaitsComputer: latestAwaits });
   if (!isLoadingHistory && held !== null) setHeld(null);
   const messages = isLoadingHistory ? held?.messages ?? latest : latest;
   const plans = isLoadingHistory && held ? held.plans : latestPlans;
   const forkDivider = isLoadingHistory && held ? held.forkDivider ?? null : latestForkDivider;
+  const holding = isLoadingHistory && held ? held.holding : latestHolding;
+  const awaitsComputer = isLoadingHistory && held ? held.awaitsComputer : latestAwaits;
   const { onOpenFile } = useMessageActions();
   // The deck keeps the workspace's own notes file out on every surface; its
   // folders, when the host knows them, let it read a path that names the
@@ -296,9 +304,10 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // A turn that opened hidden has no message a regenerate could run again.
   const hiddenTurns = React.useMemo(() => hiddenOpenerTurns(turned), [turned]);
   // Retry re-runs the thread's latest attempt and replaces everything from
-  // its reply on, so only a reply nothing was sent after offers it.
+  // its reply on, so only a reply nothing was sent after offers it. Messages
+  // no turn has read yet wait for that very attempt, which takes them in.
   const latestReplyId = React.useMemo(() => {
-    const last = visible.findLast(({ message }) => message.role !== 'notification')?.message;
+    const last = visible.findLast(({ message }) => message.role !== 'notification' && !message.steering)?.message;
     return last?.role === 'assistant' ? last.id : undefined;
   }, [visible]);
   // Each hand-off on screen with the report that answers it, so its slip can
@@ -339,12 +348,12 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   );
 
 
-  // The running turn while the thread holds it ahead of any work: a
-  // compaction before its first call, or a send waiting behind one. Its
-  // message has not reached the model yet, so it draws as a steer not yet
-  // taken up does, and the turn draws no row or dots: the hold's own line,
-  // above the message, is all that is happening.
-  const heldTurn = holding && live.has(newestTurn) ? newestTurn : null;
+  // The newest turn while the thread holds it ahead of any work: a compaction
+  // before its first call, a send waiting behind one, or its computer away,
+  // which it may wait for with nothing running. Its message has not reached
+  // the model yet, so it draws as a steer not yet taken up does, and the turn
+  // draws no row or dots: the hold's own line is all that is happening.
+  const heldTurn = holding ? newestTurn : null;
   // The turns this list drew held, whose row arrives once the hold ends
   // rather than with the send, and fades in as it would have then.
   const [wasHeld, setWasHeld] = React.useState<ReadonlySet<number>>(() => new Set());
@@ -427,11 +436,12 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       // A running turn has its row from the first frame, whatever it has done
       // so far: a row that waited for something foldable arrived above prose
       // already typing and pushed it down a line. A settled turn with nothing
-      // to fold has no row, unless it ran here and the row is already there.
+      // to fold has no row, unless it ran here and the row is already there,
+      // which a turn that only waited for its computer never had.
       // A bot's chat draws no row and reads every turn's time from here, so
       // its turns all keep theirs: a reload then draws the foot the run did.
       const foldable = contents.some((content) => content.hasProcess) || contents.reduce((sum, content) => sum + content.textCount, 0) >= 2;
-      if (!foldable && !isLive && !bot && !ranHere.has(turnIndex)) continue;
+      if (!foldable && !isLive && !bot && (message.stopped === 'not_sent' || message.stopped === 'computer_lost' || !ranHere.has(turnIndex))) continue;
       const hasFiles = !!onOpenFile && (!readOnly || allowFiles) && (filesByTurn.get(turnIndex)?.length ?? 0) > 0;
       const quietEnd = isLive ? null : quietEnds.get(turnIndex) ?? null;
       folds.set(turnIndex, {
@@ -732,6 +742,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
           dispatcherContext,
           continuesSender: continuing.has(i),
           held: inHeldTurn,
+          awaitsComputer: awaitsComputer && turnIndex !== null && turnIndex === newestTurn,
           borrowedFrom,
         };
         // Every bubble gets the wrapper from its first paint: a turn's row comes

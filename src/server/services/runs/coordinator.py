@@ -473,6 +473,7 @@ class RunCoordinator:
         *,
         status: str = "error",
         metadata: Optional[Dict[str, Any]] = None,
+        sent_beside: Optional[Dict[str, Any]] = None,
     ) -> Optional[FinalizeResult]:
         """Guarantee-finalize for paths that die between START and execution.
 
@@ -489,6 +490,7 @@ class RunCoordinator:
             status=status,
             metadata=metadata or {},
             errors=[error_message],
+            sent_beside=sent_beside,
             execution_time=(datetime.now(timezone.utc) - handle.started_at).total_seconds(),
         )
 

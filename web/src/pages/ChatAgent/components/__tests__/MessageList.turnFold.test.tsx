@@ -11,7 +11,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import '@testing-library/jest-dom';
-import { act } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import MessageList from '../MessageList';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
@@ -466,6 +466,49 @@ describe('turn fold — a turn the thread holds before any work', () => {
     );
     expect(foldState(container)).toBe('live');
     expect(container.querySelector('[data-testid="streaming-indicator"]')).not.toBeNull();
+  });
+
+  it('says nothing stopped while the newest turn waits for its computer', () => {
+    const lost = (id: string, second: number, extra: Msg = {}): Msg => ({
+      ...reply([]), id, isStreaming: false, stopped: 'computer_lost', timestamp: at(second), completedAt: at(second + 1).getTime(), ...extra,
+    });
+    // An earlier turn its computer ended for good, then one that waits, with a
+    // message that joined it.
+    const messages = [
+      { ...ask, id: 'u0', content: 'first' }, lost('a0', 10),
+      ask, lost('a1', 31),
+      { ...ask, id: 'u2', content: 'and this', steering: true },
+    ];
+    const list = (waits: boolean) => (
+      <MessageActionsProvider actions={{}}>
+        <MessageList messages={messages as MessageRecord[]} isLoading={false} holding={waits} awaitsComputer={waits} />
+      </MessageActionsProvider>
+    );
+    const { container, rerender, getAllByText } = renderWithProviders(list(true));
+    expect(getAllByText('chatView:chat.computerLostChip')).toHaveLength(1);
+    // Faint and still: a wait may last hours.
+    expect(container.querySelector('[data-message-id="u1"] .shimmer-sweep')).toBeNull();
+    expect(sentWords(container)).toContain('what now');
+
+    rerender(list(false));
+    expect(getAllByText('chatView:chat.computerLostChip')).toHaveLength(2);
+  });
+
+  it('offers a message that was never sent again, whatever was queued behind it', () => {
+    const onRetry = vi.fn();
+    const unsent = { ...reply([]), isStreaming: false, stopped: 'not_sent', timestamp: at(31), completedAt: at(99).getTime() };
+    const { container, getByRole } = renderWithProviders(
+      <MessageActionsProvider actions={{ onRetry }}>
+        <MessageList
+          messages={[ask, unsent, { ...ask, id: 'u2', content: 'and this', steering: true }] as MessageRecord[]}
+          isLoading={false} ranHere={new Set([0])}
+        />
+      </MessageActionsProvider>,
+    );
+    // It did no work, so nothing says how long it worked.
+    expect(container.textContent).not.toMatch(/worked/i);
+    fireEvent.click(getByRole('button', { name: 'chatView:chat.computerUnreachable.sendAgain' }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 
   it('draws the hold\'s line above the message it holds', () => {

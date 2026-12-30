@@ -551,7 +551,7 @@ def not_connected_error(
             "whenever it is on and online, so check that it is awake and has "
             "internet."
         )
-    return SSHConnectError("not_connected", sentence, computer_id=computer_id)
+    return SSHConnectError("not_connected", sentence, computer_id=computer_id, away=away)
 
 
 def _tunnel_error(target: SSHTarget, exc: asyncssh.ChannelOpenError) -> SSHConnectError:

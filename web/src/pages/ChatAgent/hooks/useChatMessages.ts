@@ -65,6 +65,8 @@ import { commentSendOf, openerMatchText, readArtifactCommentsShown } from '../co
 import { afterCompaction, withServerTotals, withoutServerTotals } from '../session/tokenUsage';
 import { readSender } from '../session/turnSender';
 import type { QueuedSend, QueuedTurn } from '../session/queuedTurns';
+import { learnComputerWait, putComputerWait, useComputerWait } from '@/lib/threadLifecycle/computerWait';
+import { readComputerWait, waitingRunJoined, type ComputerWait } from '../session/computerWait';
 import { BUSY_REFUSAL_KEYS, admissionRefusalWords, createForkRefusalRecovery, forkRefusalMessage, isOthersTurnRefusal, isRecoverableRetryRefusal, isStaleForkRefusal, type BusyCode, type ForkCut } from './utils/forkRefusal';
 import { createEditDraftStore, sameDraftMessage, type EditDraft } from './utils/editDrafts';
 import { settleStoppedBubble } from '../session/stream/stopBubble';
@@ -839,6 +841,7 @@ export function useChatMessages(
     pause,
     setThreadId,
     setTurnStatus,
+    setComputerWait: (wait) => putComputerWait(queryClient, threadIdRef.current, wait),
     clearTurnStatus,
     // ref containers (stable identity, ref-current reads)
     threadIdRef,
@@ -1117,6 +1120,13 @@ export function useChatMessages(
     else setReloadTrigger((n) => n + 1);
   };
 
+  // The turn that waited for its computer runs now, or never will: either way
+  // only the thread's record has what became of it.
+  const waitEnded = !!useComputerWait(threadId)?.ended;
+  useEffect(() => {
+    if (waitEnded && !isLoading) setReloadTrigger((n) => n + 1);
+  }, [waitEnded, isLoading]);
+
   const [forkRefusal] = useState(() => createForkRefusalRecovery({
     setMessages,
     setMessageError,
@@ -1347,6 +1357,16 @@ export function useChatMessages(
       heldRetriesRef.current.delete(id);
       tries.add(held.bubbleId);
     }
+    const text = showAsSteer(send, runId, tries);
+    settleDuplicateSteer(err, send.userId, text, send.requestKey);
+    pendingMuxResyncRef.current = true;
+    return true;
+  };
+
+  /** Shows a send that went into the run `runId` as the steer it was: its
+   *  message queued, its reply and the turn it counted gone, and with them the
+   *  bubbles of its earlier `tries`. Its words. */
+  const showAsSteer = (send: { userId: string; assistantId: string; turnIndex: number; watermarkBefore: number | null; requestKey: string }, runId: string, tries: ReadonlySet<string> = new Set()): string => {
     let text = '';
     setMessages((prev) => prev.flatMap<ChatMessage>((m, i) => {
       if (m.id === send.assistantId || tries.has(m.id as string)) return [];
@@ -1360,9 +1380,7 @@ export function useChatMessages(
       return [steer];
     }));
     if (lastRenderedTurnIndexRef.current === send.turnIndex) lastRenderedTurnIndexRef.current = send.watermarkBefore;
-    settleDuplicateSteer(err, send.userId, text, send.requestKey);
-    pendingMuxResyncRef.current = true;
-    return true;
+    return text;
   };
 
   // Load history when workspace or threadId changes, then check for reconnection
@@ -1473,6 +1491,7 @@ export function useChatMessages(
       const counted = status.token_totals;
       setTokenUsage((prev) => (counted ? withServerTotals(prev, counted) : withoutServerTotals(prev)));
       setNextSummary(status.next_summary ?? null);
+      if (status.status !== 'error') putComputerWait(queryClient, threadId, readComputerWait(status.waiting_for_computer));
       takePromptSuggestion(threadId, status.prompt_suggestion, snapshotAtMs);
 
       // Capture share status from workflow status response
@@ -1952,7 +1971,7 @@ export function useChatMessages(
     // server has it: the turn then ends stopped for everyone watching it, and
     // on reload.
     const sendable = !!tid && tid !== '__default__';
-    const inSetup = turnStatus.workspaceStarting !== false || turnStatus.turnHeld !== null;
+    const inSetup = turnStatus.workspaceStarting !== false || turnStatus.turnHeld !== null || turnStatus.computerAway;
     const reader = mainStreamAbortRef.current;
     mainStreamAbortRef.current = null;
     const firstCancel = sendable && inSetup ? cancelWorkflow(tid, stoppedRunId) : null;
@@ -2050,6 +2069,40 @@ export function useChatMessages(
     // composer's handoff. Add also checks missing receipts on the server.
     void undoReturnedShares(threadId, keys).catch((error) => {
       console.warn('[stopWorkflow] could not roll back side chat receipts', error);
+    });
+  };
+
+  /** Stops waiting for the thread's computer: the message goes unsent, or the
+   *  paused work stays as far as it got, and the messages that joined the wait
+   *  go back to the composer. */
+  const cancellingWaitRef = useRef<string | null>(null);
+  const cancelComputerWait = async (wait: ComputerWait) => {
+    const tid = threadIdRef.current;
+    // A second press would hear the same messages come back, and add them again.
+    if (!tid || cancellingWaitRef.current === wait.runId) return;
+    cancellingWaitRef.current = wait.runId;
+    let outcome: CancelOutcome;
+    try {
+      // Once more after a lost answer, as any stop is.
+      outcome = await cancelWorkflow(tid, wait.runId).catch(() => cancelWorkflow(tid, wait.runId));
+    } catch {
+      toast({ description: t('chatView:chat.stopFailed'), variant: 'destructive' });
+      return;
+    } finally {
+      cancellingWaitRef.current = null;
+    }
+    giveBackStoppedSteers(outcome.returned_steers ?? [], []);
+    if (!outcome.cancelled) {
+      // It ran, or its wait ended, while the click was on its way.
+      setReloadTrigger((n) => n + 1);
+      return;
+    }
+    putComputerWait(queryClient, tid, null);
+    // The view may have moved to another thread while the cancel was on its way.
+    if (threadIdRef.current !== tid) return;
+    setMessages((prev) => {
+      const at = prev.findLastIndex((m) => m.role === 'assistant');
+      return (prev[at] as AssistantMessage | undefined)?.stopped === 'computer_lost' ? prev.map((m, i) => (i === at ? { ...m, stopped: true } : m)) : prev;
     });
   };
 
@@ -2935,7 +2988,9 @@ export function useChatMessages(
     const requestKey = keyNow ?? takeKey(effectiveThreadId);
     const sentRequest = sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext });
     sentRequest.sideIds = sideIds;
-    if (nextTurn) sentRequest.queued = { message, additionalContext, attachmentMeta, modelOptions: kept };
+    // One a steer cannot carry waits its turn too, behind a turn that waits
+    // for its computer, whichever way it was sent.
+    if (nextTurn || needsOwnTurn(additionalContext)) sentRequest.queued = { message, additionalContext, attachmentMeta, modelOptions: kept };
     if (sideIds?.length) sentRequest.shareDraft = draft;
     sentRequest.sideDraftKey = sideKey;
     sentRequest.onAccepted = accepted;
@@ -2959,6 +3014,7 @@ export function useChatMessages(
 
       // Create the event processor using the shared factory
       const processStreamFrame = createStreamEventProcessor(runtime, streamRouterDeps, assistantMessageId, refs, getTaskIdFromEvent, wasInterruptedRef);
+      let joined: string | null = null;
       const processEvent = (event: SSEEvent) => {
         admission.observe(event);
         // Headers come ahead of the checks that can still refuse: the first
@@ -2971,7 +3027,10 @@ export function useChatMessages(
           if (overlapsHistory && userMessage && event.run_id) dropReplayedSend(runtime, event.run_id, userMessage.id);
           spendNextSummary();
         }
+        void learnComputerWait(queryClient, threadIdRef.current, waitingRunJoined(event));
         if (movedToTray(event, requestKey, sentRequest, [userMessage?.id, assistantMessageId])) return;
+        joined ??= waitingRunJoined(event);
+        if (joined !== null) return;
         processStreamFrame(event);
       };
 
@@ -3016,6 +3075,11 @@ export function useChatMessages(
       const resumed = result?.aborted && backgroundReconnectRef.current && !wasStoppedRef.current;
       if (resumed) backgroundReconnectRef.current = false;
       else if (result?.aborted || wasStoppedRef.current) return;
+
+      if (joined !== null && userMessage) {
+        showAsSteer({ userId: userMessage.id, assistantId: assistantMessageId, turnIndex, watermarkBefore, requestKey }, joined);
+        return;
+      }
 
       // A drop with no run on screen goes again rather than look for one to
       // resume. See DROPPED_BEFORE_RUN.
@@ -3769,6 +3833,7 @@ export function useChatMessages(
       // Once the stream is open, a refusal arrives as a frame.
       let refusalFrame: SSEEvent | null = null;
       let runFrameSeen = false;
+      let joined: string | null = null;
       const processEvent = (event: SSEEvent) => {
         if (forkRefusalMessage(event) !== null) refusalFrame = event;
         // A setup failure after START names the committed run even when
@@ -3788,7 +3853,10 @@ export function useChatMessages(
           }
         }
         if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
+        void learnComputerWait(queryClient, threadIdRef.current, waitingRunJoined(event));
         if (movedToTray(event, requestKey, request, [sendUserId, assistantMessageId])) return;
+        joined ??= waitingRunJoined(event);
+        if (joined !== null) return;
         processStreamFrame(event);
       };
 
@@ -3858,6 +3926,11 @@ export function useChatMessages(
         if (plainSend && sendUserId !== null && request.sideDraftKey) {
           returnUnsent(undefined, { userId: sendUserId, assistantId: assistantMessageId }, ended.refused, undefined, false, request.sideDraftKey);
         }
+        return;
+      }
+
+      if (joined !== null && sendUserId !== null) {
+        showAsSteer({ userId: sendUserId, assistantId: assistantMessageId, turnIndex, watermarkBefore, requestKey }, joined);
         return;
       }
 
@@ -4200,7 +4273,11 @@ export function useChatMessages(
   const handleRetry = useCallback(async (modelOptions: ModelOptions = {}, keepFullContext = false) => {
     if (isStreamingRef.current) return;
     const transcript = liveMessages.get();
-    const lastErrorIndex = transcript.findLastIndex((m) => m.role === 'assistant' && (m as AssistantMessage).error);
+    const lastReplyIndex = transcript.findLastIndex((m) => m.role === 'assistant');
+    // A message its computer never came back for ended as a stop, not an error.
+    const lastErrorIndex = (transcript[lastReplyIndex] as AssistantMessage | undefined)?.stopped === 'not_sent'
+      ? lastReplyIndex
+      : transcript.findLastIndex((m) => m.role === 'assistant' && (m as AssistantMessage).error);
     const truncateIndex = lastErrorIndex !== -1 ? lastErrorIndex : transcript.length;
     const bubbleId = transcript[lastErrorIndex]?.id;
     const held = (bubbleId && heldRetriesRef.current.get(bubbleId)) || null;
@@ -4321,6 +4398,7 @@ export function useChatMessages(
     editDrafts,
     handleSendMessage,
     stopWorkflow,
+    cancelComputerWait,
     stopCompaction,
     queuedTurns,
     sendQueuedNow,

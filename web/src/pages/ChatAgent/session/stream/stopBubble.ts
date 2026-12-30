@@ -9,10 +9,11 @@ import type { StreamRefs } from '../streamRefs';
 import type { SSEEvent } from '../types';
 
 /** How the turn a frame closes was stopped: the account's suspension and a
- *  computer that stopped answering are told apart from its user. */
+ *  computer that stopped answering are told apart from its user, and so is a
+ *  message that computer never came back for. */
 export function readStop(event: SSEEvent): TurnStop {
   const by = event.stopped_by;
-  return by === 'suspension' || by === 'computer_lost' ? by : true;
+  return by === 'suspension' || by === 'computer_lost' || by === 'not_sent' ? by : true;
 }
 
 export function isEarlyEnd(value: unknown): value is EarlyEnd {

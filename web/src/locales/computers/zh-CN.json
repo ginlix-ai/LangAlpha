@@ -494,7 +494,7 @@
   },
   "homePlacement": {
     "onCloud": "{{mac}} 暂时无法连接，Chief of Staff Agent 目前在 {{cloud}} 上工作。它写的文件会在 {{mac}} 恢复后复制到那里的 Home。",
-    "waiting": "{{mac}} 暂时无法连接，Chief of Staff Agent 正在等它恢复，现在发送的消息不会运行。",
+    "waiting": "{{mac}} 暂时无法连接，Chief of Staff Agent 正在等它恢复，现在发送的消息会在它恢复后运行。",
     "handedBack_one": "在 {{cloud}} 上写的 {{count}} 个文件已复制到 {{mac}} 的 Home/{{folder}}。",
     "handedBack_other": "在 {{cloud}} 上写的 {{count}} 个文件已复制到 {{mac}} 的 Home/{{folder}}。",
     "leftOnCloud": "以下文件太大，没有复制，仍留在 {{cloud}} 上：{{files}}。",

@@ -13,6 +13,7 @@ import { rereadRules } from '@/lib/ruleRefusal';
 import { readStop, settleFailedBubble, settleStoppedBubble } from './stopBubble';
 import { readStreamFailure } from './streamFailure';
 import { readHomeFallback, stampHomeFallback } from './turnPlacement';
+import { readComputerWait } from '../computerWait';
 import { continuationChain } from './continuedBubbles';
 import { readRetryNotice } from './autoRetry';
 import { noteLiveRun } from '../latestRun';
@@ -350,8 +351,11 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // first and settles the bubble itself.
     if (eventType === 'run_end' && !isSubagent) {
       deps.refreshClaudeCodePlan();
+      // A run that ended before its `metadata` is named here first.
+      if (!metadataSeen && typeof event.run_id === 'string') noteLiveRun(rt, event.run_id);
       const settledId = assistantMessageId;
       queueMessagesForHandlers((prev) => stampReplyTurn(prev, settledId, event));
+      rt.setComputerWait(readComputerWait(event.waiting_for_computer));
       const times = readRunTimes(event);
       if (times) rt.setMessages((prev) => stampRunTimes(prev, { runId: event.run_id, bubbleId: settledId }, times));
       const counted = event.token_totals;
@@ -384,12 +388,21 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // An optional `sandbox_state: "archived"` refinement event follows the
     // generic `starting` on the slow cold-restore path — branch copy on it.
     if (eventType === 'workspace_status') {
-      if (event.status === 'starting') {
-        const state = event.sandbox_state === 'archived' ? 'archived' : 'starting';
-        rt.setTurnStatus({ workspaceStarting: state });
-      } else {
-        rt.setTurnStatus({ workspaceStarting: false });
-      }
+      // The run has started, and may end (stopped, or left to wait for its
+      // computer) without the `metadata` that comes once the computer is there.
+      if (typeof event.run_id === 'string') noteLiveRun(rt, event.run_id);
+      const state = event.sandbox_state === 'archived' ? 'archived' : 'starting';
+      rt.setTurnStatus({
+        workspaceStarting: event.status === 'starting' && state,
+        computerAway: event.status === 'waiting',
+      });
+      return;
+    }
+
+    // The computer dropped under the running turn, which waits a while for it
+    // (`waiting`) before it goes on or pauses (`over`).
+    if (eventType === 'computer_wait') {
+      rt.setTurnStatus({ computerAway: event.signal === 'waiting' });
       return;
     }
 
