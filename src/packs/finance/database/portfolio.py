@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from market_protocol import AssetClass, to_canonical
+from market_protocol.cents_levels import CENTS, level_in_dollars, quoted_in_cents
 from market_protocol.symbology import MINOR_UNIT_PLACES
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
@@ -54,7 +55,7 @@ _LISTED_TYPES = frozenset({"stock", "etf", "fund", "adr", "reit"})
 # Search labels London listings in pence, but every quote the app serves for
 # them is in pounds. Pence is GBX in any case, or GBp, where case is all that
 # tells it from GBP: upper-cased, a pence cost used to pass for a pounds one.
-_MAJOR_OF_MINOR = {"GBX": "GBP"}
+_MAJOR_OF_MINOR = {"GBX": "GBP", CENTS: "USD"}
 
 # A weighted average rarely terminates. Twelve significant digits keep a
 # sub-cent cost (0.00001234) exact to a part in 10^12 and keep the 28-digit
@@ -86,6 +87,29 @@ def canonical_holding_cost(
     return currency.strip().upper() or None, average_cost
 
 
+def holding_in_dollars(row: Dict[str, Any]) -> Dict[str, Any]:
+    """A stored holding as every caller reads it, its cost in dollars where it
+    was in US cents. A ``stated_cost`` equal to the cost says it is in dollars
+    already. Any other cost was last written by a build that did not say: a
+    commodity quoted in cents is read in the unit that puts it nearer the cost
+    it replaced, or by its size with none on record, and anything else held in
+    cents by its currency."""
+    out = dict(row)
+    stated = out.pop("stated_cost", None)
+    currency, cost = out.get("currency"), out.get("average_cost")
+    if currency not in ("USD", CENTS):
+        return out
+    if cost is not None and cost != stated:
+        if quoted_in_cents(out.get("symbol")) and stated:
+            out["average_cost"] = cost if cost < stated * 10 else cost.scaleb(-2)
+        elif quoted_in_cents(out.get("symbol")):
+            out["average_cost"] = level_in_dollars(out["symbol"], cost)
+        else:
+            _, out["average_cost"] = canonical_holding_cost(currency, cost)
+    out["currency"] = "USD"
+    return out
+
+
 def default_holding_currency(symbol: str, instrument_type: str) -> Optional[str]:
     """The currency a holding is written in when the writer names none.
 
@@ -115,22 +139,23 @@ def unknown_currency_message(symbol: str) -> str:
     )
 
 
-async def get_user_portfolio(user_id: str) -> List[Dict[str, Any]]:
+async def get_user_portfolio(user_id: str, conn: Any = None) -> List[Dict[str, Any]]:
     """
     Get all portfolio holdings for a user.
 
     Args:
         user_id: User ID
+        conn: A connection whose transaction the read joins
 
     Returns:
         List of portfolio holding dicts
     """
-    async with get_db_connection() as conn:
+    async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
                 SELECT
                     user_portfolio_id, user_id, symbol, instrument_type, exchange,
-                    name, quantity, average_cost, currency, account_name,
+                    name, quantity, average_cost, stated_cost, currency, account_name,
                     notes, metadata, first_purchased_at, created_at, updated_at
                 FROM user_portfolios
                 WHERE user_id = %s
@@ -138,7 +163,7 @@ async def get_user_portfolio(user_id: str) -> List[Dict[str, Any]]:
             """, (user_id,))
 
             results = await cur.fetchall()
-            return [dict(row) for row in results]
+            return [holding_in_dollars(row) for row in results]
 
 
 async def get_portfolio_holding(
@@ -160,14 +185,14 @@ async def get_portfolio_holding(
             await cur.execute("""
                 SELECT
                     user_portfolio_id, user_id, symbol, instrument_type, exchange,
-                    name, quantity, average_cost, currency, account_name,
+                    name, quantity, average_cost, stated_cost, currency, account_name,
                     notes, metadata, first_purchased_at, created_at, updated_at
                 FROM user_portfolios
                 WHERE user_portfolio_id = %s AND user_id = %s
             """, (user_portfolio_id, user_id))
 
             result = await cur.fetchone()
-            return dict(result) if result else None
+            return holding_in_dollars(result) if result else None
 
 
 async def update_portfolio_holding(
@@ -209,9 +234,11 @@ async def update_portfolio_holding(
     if currency is not None and average_cost is None and _minor_unit(currency):
         if not await get_portfolio_holding(user_portfolio_id, user_id):
             return None
+        major = _MAJOR_OF_MINOR[_minor_unit(currency)]
+        minor = "US cents" if major == "USD" else "pence"
         raise HoldingCurrencyMismatch(
-            f"{currency.strip()} is a cost in pence, which is stored in GBP. Give the "
-            f"average cost in the same write, or set the currency to GBP."
+            f"{currency.strip()} is a cost in {minor}, which is stored in {major}. Give the "
+            f"average cost in the same write, or set the currency to {major}."
         )
     currency, average_cost = canonical_holding_cost(currency, average_cost)
 
@@ -224,26 +251,39 @@ async def update_portfolio_holding(
     builder.add_field("notes", notes)
     builder.add_field("metadata", metadata, is_json=True)
     builder.add_field("first_purchased_at", first_purchased_at)
+    builder.add_field("stated_cost", average_cost)
 
     if not builder.has_updates():
         return await get_portfolio_holding(user_portfolio_id, user_id)
 
     returning_columns = [
         "user_portfolio_id", "user_id", "symbol", "instrument_type", "exchange",
-        "name", "quantity", "average_cost", "currency", "account_name",
+        "name", "quantity", "average_cost", "stated_cost", "currency", "account_name",
         "notes", "metadata", "first_purchased_at", "created_at", "updated_at",
     ]
-
-    query, params = builder.build(
-        table="user_portfolios",
-        where_clause="user_portfolio_id = %s AND user_id = %s",
-        where_params=[user_portfolio_id, user_id],
-        returning_columns=returning_columns,
-    )
 
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await lock_user_profile(cur, user_id)
+            if currency is not None and average_cost is None:
+                # How an unmarked cost reads turns on the currency, so a new one
+                # takes the cost with it as it reads now.
+                await cur.execute("""
+                    SELECT symbol, currency, average_cost, stated_cost FROM user_portfolios
+                    WHERE user_portfolio_id = %s AND user_id = %s
+                """, (user_portfolio_id, user_id))
+                held = await cur.fetchone()
+                cost = holding_in_dollars(held)["average_cost"] if held else None
+                if cost is not None and (quoted_in_cents(held["symbol"]) or cost != held["average_cost"]):
+                    builder.add_field("average_cost", cost)
+                    builder.add_field("stated_cost", cost)
+
+            query, params = builder.build(
+                table="user_portfolios",
+                where_clause="user_portfolio_id = %s AND user_id = %s",
+                where_params=[user_portfolio_id, user_id],
+                returning_columns=returning_columns,
+            )
             await cur.execute(query, params)
 
             result = await cur.fetchone()
@@ -252,7 +292,7 @@ async def update_portfolio_holding(
                     f"[portfolio_db] update_portfolio_holding "
                     f"user_portfolio_id={user_portfolio_id}"
                 )
-            return dict(result) if result else None
+            return holding_in_dollars(result) if result else None
 
 
 async def upsert_portfolio_holding(
@@ -304,7 +344,7 @@ async def upsert_portfolio_holding(
     _returning = """
         RETURNING
             user_portfolio_id, user_id, symbol, instrument_type, exchange,
-            name, quantity, average_cost, currency, account_name,
+            name, quantity, average_cost, stated_cost, currency, account_name,
             notes, metadata, first_purchased_at, created_at, updated_at
     """
     symbol = normalize_symbol(symbol, instrument_type)
@@ -319,7 +359,7 @@ async def upsert_portfolio_holding(
                 await cur.execute("""
                     SELECT
                         user_portfolio_id, user_id, symbol, instrument_type, exchange,
-                        name, quantity, average_cost, currency, account_name,
+                        name, quantity, average_cost, stated_cost, currency, account_name,
                         notes, metadata, first_purchased_at, created_at, updated_at
                     FROM user_portfolios
                     WHERE user_id = %s AND symbol = %s AND instrument_type = %s
@@ -330,6 +370,7 @@ async def upsert_portfolio_holding(
                 existing = await cur.fetchone()
 
                 if existing:
+                    existing = holding_in_dollars(existing)
                     held_in = existing["currency"]
                     if currency and held_in and currency != held_in:
                         where = f" ({account_name})" if account_name else ""
@@ -389,12 +430,12 @@ async def upsert_portfolio_holding(
                     await cur.execute(f"""
                         UPDATE user_portfolios
                         SET quantity = %s, average_cost = %s, name = %s, notes = %s,
-                            first_purchased_at = %s, updated_at = NOW()
+                            first_purchased_at = %s, stated_cost = %s, updated_at = NOW()
                         WHERE user_portfolio_id = %s AND user_id = %s
                         {_returning}
                     """, (
                         total_qty, merged_avg_cost, merged_name, merged_notes,
-                        merged_date, existing["user_portfolio_id"], user_id,
+                        merged_date, merged_avg_cost, existing["user_portfolio_id"], user_id,
                     ))
 
                     result = await cur.fetchone()
@@ -402,7 +443,7 @@ async def upsert_portfolio_holding(
                         f"[portfolio_db] upsert_portfolio_holding merged "
                         f"user_id={user_id} symbol={symbol}"
                     )
-                    return dict(result), merge_details
+                    return holding_in_dollars(result), merge_details
 
                 else:
                     user_portfolio_id = str(uuid4())
@@ -413,9 +454,9 @@ async def upsert_portfolio_holding(
                         INSERT INTO user_portfolios (
                             user_portfolio_id, user_id, symbol, instrument_type, exchange,
                             name, quantity, average_cost, currency, account_name,
-                            notes, metadata, first_purchased_at, created_at, updated_at
+                            notes, metadata, first_purchased_at, stated_cost, created_at, updated_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
                         {_returning}
                     """, (
                         user_portfolio_id, user_id, symbol, instrument_type, exchange,
@@ -423,6 +464,7 @@ async def upsert_portfolio_holding(
                         notes,
                         Json(metadata or {}),
                         first_purchased_at,
+                        average_cost,
                     ))
 
                     result = await cur.fetchone()
@@ -430,7 +472,7 @@ async def upsert_portfolio_holding(
                         f"[portfolio_db] upsert_portfolio_holding created "
                         f"user_id={user_id} symbol={symbol}"
                     )
-                    return dict(result), None
+                    return holding_in_dollars(result), None
 
 
 async def delete_portfolio_holding(user_portfolio_id: str, user_id: str) -> bool:

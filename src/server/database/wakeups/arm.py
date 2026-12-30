@@ -40,6 +40,7 @@ class WakeupSpec:
     attempt_id: Optional[str] = None
     vendor_order_id: Optional[str] = None
     baseline_filled_qty: Optional[float] = None
+    price_unit: Optional[str] = None
 
 
 # A thread's short ids are drawn from 65536 at first; past this many draws
@@ -157,12 +158,12 @@ async def _insert(cur, thread_id: str, user_id: str, spec: WakeupSpec) -> Dict[s
             INSERT INTO wakeups (
                 short_id, conversation_thread_id, user_id, label, kind,
                 timezone, cron, until_at, schedule, stop_reason, next_fire_at,
-                symbol, market, price_kind, price_value, pct_from, armed_price,
+                symbol, market, price_kind, price_value, price_unit, pct_from, armed_price,
                 warn_at, expires_at, attempt_id, vendor_order_id,
                 baseline_filled_qty
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::timestamptz[], %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT ON CONSTRAINT wakeups_short_id_unique DO NOTHING
             RETURNING {WAKEUP_COLUMNS}
             """,
@@ -170,7 +171,7 @@ async def _insert(cur, thread_id: str, user_id: str, spec: WakeupSpec) -> Dict[s
                 short_id, thread_id, user_id, spec.label, spec.kind,
                 spec.timezone, spec.cron, spec.until_at, list(spec.schedule),
                 spec.stop_reason, spec.schedule[0] if timed and spec.schedule else None,
-                spec.symbol, spec.market, spec.price_kind, spec.price_value,
+                spec.symbol, spec.market, spec.price_kind, spec.price_value, spec.price_unit,
                 spec.pct_from, spec.armed_price, spec.warn_at, spec.expires_at,
                 spec.attempt_id, spec.vendor_order_id, spec.baseline_filled_qty,
             ),

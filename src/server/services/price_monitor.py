@@ -42,6 +42,7 @@ from src.server.models.automation import (
 )
 from src.data_client.instrument_clock import clock_for, clock_for_ref
 from src.data_client.normalize import is_future
+from src.packs.finance.automation_levels import shown
 from src.packs.finance.quote_session import pre_open_base
 from src.server.services.cache._ohlcv_envelope import CLOSE_SETTLE_GRACE
 from src.server.services.market_data_feed import MarketDataFeed
@@ -833,7 +834,7 @@ class PriceMonitorService:
         """Evaluate conditions for an automation and trigger if all are met."""
         config = automation.get("_parsed_config")
         if config is None:
-            trigger_config = automation.get("trigger_config", {})
+            trigger_config = shown(automation.get("trigger_config", {}))
             try:
                 config = PriceTriggerConfig(**trigger_config)
             except Exception:
@@ -1250,7 +1251,7 @@ class PriceMonitorService:
             new_symbol_map: Dict[Listing, List[Dict[str, Any]]] = {}
 
             for auto in automations:
-                trigger_config = auto.get("trigger_config", {})
+                trigger_config = shown(auto.get("trigger_config", {}))
                 try:
                     config = PriceTriggerConfig(**trigger_config)
                 except Exception:
@@ -1398,9 +1399,9 @@ class PriceMonitorService:
         """Fetch current prices via REST and evaluate conditions.
 
         A US symbol is polled while its WS feed is down. A non-US symbol has no
-        WS feed, so it is polled while its venue's regular session runs and
-        never outside it; with none in session and the feeds up, a pass makes
-        no upstream call.
+        WS feed, so it is polled while its venue's regular session runs, a
+        commodity a grace longer, and never outside that; with none in session
+        and the feeds up, a pass makes no upstream call.
         """
         now = _now_utc()
         day_starts: Dict[Listing, int] = {}

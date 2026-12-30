@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 
 #: The version of what a pack may rely on (``src/packs/CONTRACT.txt``), raised
 #: by a change that removes or alters a line of that catalog.
-CONTRACT_VERSION = 6
+CONTRACT_VERSION = 7
 
 
 class PackError(RuntimeError):
@@ -267,6 +267,12 @@ class ServerPart:
     ``""`` for nothing to say, or None to leave the type to the server. Only
     the part that declares a type is asked about it.
 
+    ``automation_saved`` returns the trigger config to store for one a user or
+    the agent wrote, and ``automation_shown`` the one to show for one stored,
+    so a part can keep beside a value what tells how to read it. Both are
+    called with the type and the config, which may be malformed, and answer
+    for a pack on disk that does not run too, since its automations still list.
+
     ``thread_cache_keys`` names the cache keys the pack keeps for one
     thread, which the server deletes with its own once the thread's delete
     has committed, so a thread id made again never finds them.
@@ -374,6 +380,8 @@ class ServerPart:
     private_artifact_keys: tuple[str, ...] = ()
     settings_changed: Callable[[frozenset[str]], Awaitable[None]] | None = None
     automation_text: Callable[[str, Any], str | None] | None = None
+    automation_saved: Callable[[str, Any], Any] | None = None
+    automation_shown: Callable[[str, Any], Any] | None = None
     thread_cache_keys: Callable[[str], tuple[str, ...]] | None = None
     command_outbox: Callable[[], Mapping[str, CommandOutboxTaker]] | None = None
     comment_anchors: Callable[[], Mapping[str, AnchorRenderer]] | None = None
@@ -738,6 +746,31 @@ def automation_text(trigger_type: str, trigger_config: Any) -> str | None:
         word = pack.server.automation_text
         return None if word is None else word(trigger_type, trigger_config)
     return None
+
+
+def _trigger_part(trigger_type: str | None) -> ServerPart | None:
+    """The server's own part, or that of the pack on disk, running or not,
+    which declares the trigger type."""
+    for pack in (*_builtin(), *available_packs().values()):
+        if pack.server is not None and trigger_type in pack.server.automation_triggers:
+            return pack.server
+    return None
+
+
+def automation_saved(trigger_type: str, trigger_config: Any) -> Any:
+    """The trigger config to store for one just written."""
+    part = _trigger_part(trigger_type)
+    if part is None or part.automation_saved is None:
+        return trigger_config
+    return part.automation_saved(trigger_type, trigger_config)
+
+
+def automation_shown(trigger_type: str | None, trigger_config: Any) -> Any:
+    """A stored trigger config as its part shows it."""
+    part = _trigger_part(trigger_type)
+    if part is None or part.automation_shown is None:
+        return trigger_config
+    return part.automation_shown(trigger_type, trigger_config)
 
 
 def thread_cache_keys(thread_id: str) -> tuple[str, ...]:

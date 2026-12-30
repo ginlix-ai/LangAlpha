@@ -17,6 +17,7 @@ import logging
 from datetime import datetime
 from typing import Any, Collection, Dict, List, Literal, Optional, Sequence, Tuple
 
+from market_protocol.cents_levels import level_in_dollars
 from psycopg.rows import dict_row
 
 from src.server.pack_api.db import SafeJson, get_db_connection
@@ -81,6 +82,8 @@ def _normalize(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     for key in ("value", "armed_price", "fired_price"):
         if out.get(key) is not None:
             out[key] = float(out[key])
+            if key != "value" or out.get("kind") in ("above", "below"):
+                out[key] = level_in_dollars(out.get("symbol"), out[key])
     return out
 
 

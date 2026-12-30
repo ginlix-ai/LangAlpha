@@ -4,13 +4,14 @@ import type { StockSearchHit } from '@/lib/marketUtils';
 /**
  * The currency a holding's cost is entered in: the one the app quotes the
  * listing in. Search names a pence-quoted London line in pence (GBp), which the
- * app quotes in pounds, so a cost typed against the app's price is pounds; a
+ * app quotes in pounds, so a cost typed against the app's price is pounds, and
+ * corn's US cents (USX) are dollars the same way; a
  * London line traded in dollars keeps its USD. Absent, the server takes the
  * listing's.
  */
 export function holdingCurrency(hit: StockSearchHit): string | undefined {
   const code = hit.currency?.trim();
-  if (code === 'GBp' || code?.toUpperCase() === 'GBX') return currencyForSymbol(hit.symbol) ?? undefined;
+  if (code === 'GBp' || code?.toUpperCase() === 'GBX' || code?.toUpperCase() === 'USX') return currencyForSymbol(hit.symbol) ?? undefined;
   return code || undefined;
 }
 

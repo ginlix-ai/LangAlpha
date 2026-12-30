@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any, Mapping, Optional, Tuple
 
 from market_protocol import MarketPhase
+from market_protocol.cents_levels import quoted_in_cents
 
 from src.data_client.instrument_clock import clock_for_ref
 from src.server.database.wakeups.arm import WakeupSpec
@@ -186,6 +187,7 @@ def price_spec(
         market=plan.listing.market.value,
         price_kind=plan.kind,
         price_value=plan.value,
+        price_unit="USD" if quoted_in_cents(plan.listing.key) else None,
         pct_from=pct_from,
         armed_price=last,
         warn_at=warn_at,

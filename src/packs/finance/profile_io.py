@@ -301,17 +301,17 @@ async def write_portfolio_diff(cur: Any, diff: PortfolioDiff, user_id: str) -> N
             """
             INSERT INTO user_portfolios (
                 user_portfolio_id, user_id, symbol, instrument_type, exchange,
-                name, quantity, average_cost, currency, account_name,
+                name, quantity, average_cost, stated_cost, currency, account_name,
                 notes, metadata, first_purchased_at, created_at, updated_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
             """,
             [
                 (
                     row.get("id") or str(uuid4()),
                     user_id, row["symbol"], row["instrument_type"],
                     row.get("exchange"), row.get("name"), row["quantity"],
-                    row.get("average_cost"), row["currency"],
+                    row.get("average_cost"), row.get("average_cost"), row["currency"],
                     row.get("account_name"), row.get("notes"),
                     Json({}), row.get("first_purchased_at"),
                 )
@@ -324,7 +324,7 @@ async def write_portfolio_diff(cur: Any, diff: PortfolioDiff, user_id: str) -> N
             """
             UPDATE user_portfolios SET
                 symbol = %s, instrument_type = %s, exchange = %s, name = %s,
-                quantity = %s, average_cost = %s, currency = %s,
+                quantity = %s, average_cost = %s, stated_cost = %s, currency = %s,
                 account_name = %s, notes = %s, first_purchased_at = %s,
                 updated_at = NOW()
             WHERE user_portfolio_id = %s AND user_id = %s
@@ -333,7 +333,7 @@ async def write_portfolio_diff(cur: Any, diff: PortfolioDiff, user_id: str) -> N
                 (
                     row["symbol"], row["instrument_type"], row.get("exchange"),
                     row.get("name"), row["quantity"], row.get("average_cost"),
-                    row["currency"], row.get("account_name"),
+                    row.get("average_cost"), row["currency"], row.get("account_name"),
                     row.get("notes"), row.get("first_purchased_at"),
                     row["id"], user_id,
                 )
