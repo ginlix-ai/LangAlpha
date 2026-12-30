@@ -1,3 +1,5 @@
+import * as z from 'zod/mini';
+import { readSavedJson } from '@/lib/savedJson';
 import { DEFAULT_PANEL_WIDTH, PREVIEW_MAX_RATIO } from './detailWidth';
 import { packTabView } from './tabViews';
 import { isBaseTabKind, type TabKindName } from './types';
@@ -55,7 +57,9 @@ export function panelWidthKind(kind: PanelTabKind | null): PanelWidthKind {
   }
 }
 
-export type KeptWidths = Partial<Record<KeptKind, number>>;
+const keptWidth = z.catch(z.optional(z.number().check(z.positive(), z.overwrite(Math.round))), undefined);
+const keptWidthsSchema = z.object({ status: keptWidth, document: keptWidth, surface: keptWidth } satisfies Record<KeptKind, unknown>);
+export type KeptWidths = z.infer<typeof keptWidthsSchema>;
 
 // A layout preference of this browser's, naming no workspace or thread, so
 // it is not scoped to the signed-in user (see `userStorage`).
@@ -63,18 +67,7 @@ const STORAGE_KEY = 'filePanel.widths';
 
 /** The widths dragged before, each one a positive number or left out. */
 export function readKeptWidths(): KeptWidths {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    if (!raw || typeof raw !== 'object') return {};
-    const kept: KeptWidths = {};
-    for (const kind of Object.keys(DEFAULT_WIDTH) as KeptKind[]) {
-      const value = (raw as Record<string, unknown>)[kind];
-      if (typeof value === 'number' && Number.isFinite(value) && value > 0) kept[kind] = Math.round(value);
-    }
-    return kept;
-  } catch {
-    return {};
-  }
+  return readSavedJson(() => localStorage.getItem(STORAGE_KEY), keptWidthsSchema) ?? {};
 }
 
 /** The kept widths with a dragged one set for its kind. A tool result's
