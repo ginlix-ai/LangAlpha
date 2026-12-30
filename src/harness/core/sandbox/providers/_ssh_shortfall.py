@@ -2,7 +2,8 @@
 
 The install script says what it knows in ``WHY_MARK`` lines, one per package
 that could not go along, and a full disk is recognized in whatever a tool
-printed of it.
+printed of it. A download that failed is read from the phase that stopped the
+install, since an earlier one may have gone on without what it wanted.
 """
 
 from __future__ import annotations
@@ -11,10 +12,14 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from ._ssh_phases import PHASE_MARK, last_phase
+from ._ssh_python import BLOCKED_MARK, LOCKED_MARK
 from .ssh_errors import SSHConnectError
 
 WHY_MARK = "__why "
-ShortfallKind = Literal["packages", "space", "other"]
+# Before the server the script's own download failed at.
+UNFETCHED_MARK = "__unfetched "
+ShortfallKind = Literal["packages", "space", "locked", "blocked", "network", "other"]
 
 # Reads what uv printed and says it in one line. Run by the new venv's Python.
 REASON = r"""import re, sys
@@ -44,6 +49,30 @@ _NO_SPACE = re.compile(
 )
 
 
+# What uv says of a server it could not get a file from.
+_NO_DOWNLOAD = re.compile(r"failed to (?:download|fetch)|error sending request", re.IGNORECASE)
+_SERVER = re.compile(rf"^{UNFETCHED_MARK}(\S+)|https?://([^\s/:`'\")]+)", re.IGNORECASE | re.MULTILINE)
+_WANTED = {"python": "Python", "packages": "Python packages"}
+
+
+def _unreached(output: str) -> str:
+    """The sentence for a download the last phase could not make, or nothing."""
+    said = output.rpartition(PHASE_MARK)[2]
+    phase = last_phase(output)
+    failed = UNFETCHED_MARK in said or (_NO_DOWNLOAD.search(said) and "404 Not Found" not in said)
+    if not phase or not failed or not (server := _SERVER.search(said)):
+        return ""
+    wanted = _WANTED.get(phase, "a setup file")
+    return (
+        f"Couldn't download {wanted} from {server[1] or server[2]}. "
+        "Try another network, or turn off any VPN or firewall."
+    )
+
+
+_LOCKED = "Python couldn't be installed. Give your account write access to ~/.langalpha/python."
+_BLOCKED = "Security software may be blocking Python. Allow the ~/.langalpha folder in its settings."
+
+
 def redacted(text: str) -> str:
     """*text* with every URL cut to its host, since a private index or a signed
     download carries its credentials in the rest."""
@@ -71,7 +100,11 @@ class Shortfall:
             if line.startswith(WHY_MARK)
         ]
         if not whys:
-            return cls("other")
+            if unreached := _unreached(output):
+                return cls("network", unreached)
+            if LOCKED_MARK in output:
+                return cls("locked", _LOCKED)
+            return cls("blocked", _BLOCKED) if BLOCKED_MARK in output else cls("other")
         return cls(
             "packages",
             "; ".join(
@@ -95,13 +128,15 @@ class Shortfall:
         """What a start with no working runtime to stay on fails with."""
         if self.kind == "space":
             return self.reason or "There is not enough free space on the disk to set up Python."
+        if self.kind != "packages":
+            return self.reason or "Setting up Python on this computer didn't finish."
         names = ", ".join(self.packages)
         return f"These packages could not move to the new Python environment: {names}. {self.reason}".strip()
 
 
 class InstallShort(SSHConnectError):
-    """An install that did not finish, with a reason its owner can act on."""
+    """An install that did not finish, in a sentence its owner can act on."""
 
     def __init__(self, shortfall: Shortfall) -> None:
         self.shortfall = shortfall
-        super().__init__("runtime_unavailable", shortfall.for_owner)
+        super().__init__("install_failed", shortfall.for_owner)

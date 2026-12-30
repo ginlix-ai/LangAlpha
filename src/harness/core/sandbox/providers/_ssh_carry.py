@@ -17,12 +17,12 @@ def key(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 have = {key(p["name"]) for p in json.loads((d / "is.json").read_text())}
 baseline = set()
-if len(sys.argv) > 2 and Path(sys.argv[2]).is_file():
+if Path(sys.argv[2]).is_file():
     try:
         baseline = {key(p["name"]) for p in json.loads(Path(sys.argv[2]).read_text())}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        sys.exit(65)
-elif len(sys.argv) > 3:
+        pass  # Unknown, so all of it counts as the owner's.
+else:
     baseline = {key(name) for name in json.loads(sys.argv[3])}
 urls = {}
 for line in (d / "was").read_text().splitlines():
@@ -75,11 +75,14 @@ def carry_script(plan: RuntimeBundle | None, stamp: str) -> str:
 # versions where they go with TO's packages, else at any, never moving or
 # replacing one TO holds. Editable and direct-reference installs go too, from
 # where they point.
-# One by one when they do not go in together. A split release must keep
-# the former runtime available for retry if any user packages are missing.
+# One by one when they do not go in together. Any that cannot go fails it, and
+# the computer keeps the runtime that has them. With $only it installs nothing,
+# and fails where there is something to.
 preserve_unreadable() {{
-  echo "Not installed again from the former runtime: $1 could not be read." >&2
-  if {"true" if plan else "false"} && [ "$1" != "$L" ] && [ -d "$1" ] && la_ours "$1"; then
+  echo "Not all of the former runtime could go along: $1" >&2
+  # The computer can stay on one that works, unless a repair was asked for.
+  if [ "$1" != "$L" ] && reusable "$1"; then return 1; fi
+  if [ "$1" != "$L" ] && [ -d "$1" ] && la_ours "$1"; then
     # After publication even an older collector can remove the source.
     # Keep a snapshot outside every collector's ID namespace first. A
     # sibling still using the original must keep its path and its own files.
@@ -93,9 +96,17 @@ preserve_unreadable() {{
 }}
 carry() {{
   [ -n "$1" ] || return 0
-  [ -x "$1/venv/bin/python" ] || {{
-    [ "$1" = "$L" ] || preserve_unreadable "$1" || return 1
-    return 0
+  _site=; for _x in "$1"/venv/lib/python3*/site-packages; do if [ -d "$_x" ]; then _site=$_x; fi; done
+  [ -n "$_site" ] || [ -x "$1/venv/bin/python" ] || {{
+    if [ "$1" = "$L" ] || [ ! -d "$1" ]; then return 0; fi
+    [ -z "${{only:-}}" ] && preserve_unreadable "$1"
+    return
+  }}
+  _old="$1/venv/bin/python"
+  # A venv whose own Python does not run is read by TO's.
+  _held() {{
+    "$_u" pip "$@" -q --python "$_old" 2>/dev/null ||
+      {{ [ -n "$_site" ] && "$_u" pip "$@" -q --python "$_py" --target "$_site"; }}
   }}
   _u="$2/bin/uv"; _py="$2/venv/bin/python"; _k=; _y=
   # Under TO, where the next start clears what a killed one left. Every
@@ -120,15 +131,9 @@ $_y" in *"
     _y=$("$_u" pip install --python "$_py" -c "$_c/pins" --color never "$@" 2>&1 </dev/null) || return 1
     printf '%s\n' "$_y"
   }}
-  if "$_u" pip freeze -q --python "$1/venv/bin/python" > "$_c/was" &&
-    "$_u" pip list -q --python "$1/venv/bin/python" --format json > "$_c/was.json"; then
-    "$_py" -I -c {shlex.quote(_CARRIED)} "$_c" "$1/.baseline.json" {shlex.quote(json.dumps(plan.legacy_baseline if plan else []))} "$1/venv" > "$_c/more" || {{
-      _status=$?
-      rm -rf "$_c"
-      [ "$_status" = 65 ] || return 1
-      preserve_unreadable "$1" || return 1
-      return 0
-    }}
+  if _held freeze > "$_c/was" && _held list --format json > "$_c/was.json"; then
+    "$_py" -I -c {shlex.quote(_CARRIED)} "$_c" "$1/.baseline.json" {shlex.quote(json.dumps(plan.legacy_baseline if plan else []))} "$1/venv" > "$_c/more" || {{ rm -rf "$_c"; return 1; }}
+    if [ -s "$_c/more" ] && [ -n "${{only:-}}" ]; then rm -rf "$_c"; return 1; fi
     if [ -s "$_c/more" ] && ! uvo _in -r "$_c/more"; then
       # One by one, from the cache first; the index only within a minute in
       # all, since uv retries each failed fetch and an unreachable index
@@ -163,12 +168,16 @@ $_y" in *"
       done < "$_c/more"
     fi
   else
-    preserve_unreadable "$1" || return 1
+    rm -rf "$_c"
+    [ -z "${{only:-}}" ] && preserve_unreadable "$1"
+    return
   fi
   rm -rf "$_c"
   if [ -n "$_k" ]; then
     echo "Not installed again from the former runtime:$_k" >&2
-    {"return 1" if plan else ":"}
+    # One whose Python still runs is one to stay on.
+    if python_runs "$_old"; then return 1; fi
+    preserve_unreadable "$1"
   fi
 }}
 {prior_source_script(stamp)}carry_packages() {{
@@ -183,6 +192,11 @@ $_y" in *"
 # The source order and definition of a completed installation are the same
 # at join selection and cutover. Only package installs use the older source first.
 BROWSER_CARRY = r"""
+# Never into a folder that took the name meanwhile, as a Mac's mv would.
+into_place() {
+  if mv --help >/dev/null 2>&1; then mv -Tn "$1" "$2"
+  else perl -e 'exit !rename $ARGV[0], $ARGV[1]' "$1" "$2"; fi
+}
 copy_browsers() {
   # Playwright can finish another build while a large copy is in flight.
   # Catch up once, then leave the source selected if it is still changing.
@@ -197,6 +211,7 @@ copy_browsers() {
 
 browser_target_live() {
   local record owner
+  la_known "$L" || return 0
   for record in "$L"/computers/*/runtime; do
     [ -e "$record" ] || continue
     owner=; read -r owner < "$record" || [ -n "$owner" ] || return 0
@@ -248,17 +263,20 @@ browsers() {
         if [ "$live" = 0 ] && [ "$source" = "$o" ] && la_ours "$source" &&
            ! la_held "$L" "${source##*/}" "${D##*/}"; then link=1; fi
       fi
+      # Else a Mac's disk clones them, and any other copies.
       if [ "$link" = 0 ] || ! cp -al "$src" "$stage/browser" 2>/dev/null; then
-        rm -rf "$stage/browser" && cp -a "$src" "$stage/browser" || return 1
+        rm -rf "$stage/browser"
+        cp -Rpc "$src" "$stage/browser" 2>/dev/null ||
+          { rm -rf "$stage/browser" && cp -a "$src" "$stage/browser"; } || return 1
       fi
       # A sibling can download into a missing path while cp runs. Never
       # move its files aside. Versions of mv -n disagree on exit status.
       if [ "$replace" = 1 ] && [ ! -L "$dst" ] &&
          [ -f "$dst/.langalpha-launcher" ] && [ ! -f "$dst/INSTALLATION_COMPLETE" ]; then
-        mv -T "$dst" "$stage/launcher" || return 1
+        mv "$dst" "$stage/launcher" || return 1
       fi
       if [ ! -e "$dst" ]; then
-        mv -Tn "$stage/browser" "$dst" || [ -e "$dst" ] || return 1
+        into_place "$stage/browser" "$dst" || [ -e "$dst" ] || return 1
       fi
       [ ! -L "$dst" ] && [ -f "$dst/INSTALLATION_COMPLETE" ] || return 1
       rm -rf "$stage" || return 1

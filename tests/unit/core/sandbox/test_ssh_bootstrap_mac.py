@@ -1,6 +1,6 @@
-"""The SSH runtime's scripts, run against shims: the Mac's exclusions, which
+"""The SSH runtime's scripts on a Mac, run against shims: its exclusions, which
 reach a machine whose install is already current as well as one being
-installed, and the stamp a failed browser download must not write."""
+installed, and the packages it takes."""
 
 from __future__ import annotations
 
@@ -21,7 +21,8 @@ def test_a_current_install_on_a_mac_is_still_kept_out_of_backups(tmp_path):
     home = tmp_path / "home"
     runtime = home / bootstrap.RUNTIMES / "r1"
     (runtime / "venv/bin").mkdir(parents=True)
-    (runtime / "venv/bin/python").symlink_to("/bin/sh")
+    (runtime / "venv/bin/python").write_text("#!/bin/sh\necho yes\n")
+    (runtime / "venv/bin/python").chmod(0o755)
     (runtime / bootstrap.STAMP_FILE).write_text(recipe_hash())
     (home / bootstrap.COMPUTERS / "c1").mkdir(parents=True)
     (home / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD).write_text("r1\n")
@@ -57,55 +58,6 @@ def test_a_current_install_on_a_mac_is_still_kept_out_of_backups(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_a_failed_chromium_download_leaves_no_stamp(tmp_path):
-    """Else the stamp check reports current and the download is never tried again."""
-    groups = bootstrap.selected_groups(["chromium"])
-    home = tmp_path / "home"
-    # The computer's own runtime, which the install upgrades in place.
-    p = bootstrap.RuntimePaths.of(str(home / bootstrap.STATE_DIR), str(home / bootstrap.RUNTIMES / "r1"))
-    (home / bootstrap.COMPUTERS / "c1").mkdir(parents=True)
-    (home / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD).write_text("r1\n")
-    stamp = Path(p.root) / bootstrap.STAMP_FILE
-    shim, bin_dir, venv_bin = tmp_path / "shim", Path(p.bin), Path(p.venv_bin)
-    for d in (shim, bin_dir, venv_bin):
-        d.mkdir(parents=True)
-    scripts = {
-        shim / "uname": '#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac\n',
-        bin_dir / "uv": f'#!/bin/sh\n[ "$1" = --version ] && echo "uv {bootstrap.UV_VERSION}"\nexit 0\n',
-        bin_dir / "uvx": f'#!/bin/sh\n[ "$1" = --version ] && echo "uvx {bootstrap.UV_VERSION}"\nexit 0\n',
-        bin_dir / "rg": f"#!/bin/sh\necho ripgrep {bootstrap.RIPGREP_VERSION}\n",
-        # The version check passes; the download passes only once allowed.
-        venv_bin / "python": f'#!/bin/sh\n[ "$1" = -m ] && [ ! -e {tmp_path}/online ] && exit 1\nexit 0\n',
-    }
-    for path, text in scripts.items():
-        path.write_text(text)
-        path.chmod(0o755)
-    layers = Path(p.root) / ".bootstrap.layers"
-    layers.write_text(f"packages={bootstrap.layer_hashes(groups)['packages']}\n")
-
-    def install() -> None:
-        subprocess.run(
-            ["bash", "-c", bootstrap.bootstrap_script(lock_wait_s=5, computer="c1", groups=groups)],
-            env={"PATH": f"{shim}:/usr/bin:/bin", "HOME": str(home)},
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-
-    # A browsers layer recorded from another recipe goes to the cleanup, so
-    # neither a stamp nor its record may survive the failed download.
-    stamp.write_text("0" * 16)
-    layers.write_text(layers.read_text() + f"browsers={bootstrap.layer_hashes(None)['browsers']}\n")
-    install()
-    assert not stamp.exists()
-    assert "browsers=" not in layers.read_text()
-    (tmp_path / "online").touch()
-    install()
-    assert stamp.read_text().strip() == recipe_hash(groups)
-    assert f"browsers={bootstrap.layer_hashes(groups)['browsers']}" in layers.read_text()
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 @pytest.mark.parametrize(("system", "builds"), [("Darwin", False), ("Linux", True)])
 def test_a_mac_takes_only_packages_with_a_wheel(tmp_path, system, builds):
     """The newest cryptography has none for an Intel Mac, and building it there
@@ -114,17 +66,19 @@ def test_a_mac_takes_only_packages_with_a_wheel(tmp_path, system, builds):
     p = bootstrap.RuntimePaths.of(str(home / bootstrap.STATE_DIR), str(home / bootstrap.RUNTIMES / "r1"))
     (home / bootstrap.COMPUTERS / "c1").mkdir(parents=True)
     (home / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD).write_text("r1\n")
-    shim, bin_dir, venv_bin = tmp_path / "shim", Path(p.bin), Path(p.venv_bin)
-    for d in (shim, bin_dir, venv_bin):
+    shim, bin_dir = tmp_path / "shim", Path(p.bin)
+    for d in (shim, bin_dir):
         d.mkdir(parents=True)
     scripts = {
         shim / "uname": f'#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo {system} ;; esac\n',
         shim / "tmutil": "#!/bin/sh\nexit 0\n",
         bin_dir / "uv": f'#!/bin/sh\n[ "$1" = --version ] && echo "uv {bootstrap.UV_VERSION}"\n'
-        f'[ "$1 $2" = "pip install" ] && echo "$@" >> {tmp_path}/installs\nexit 0\n',
+        f'[ "$1 $2" = "pip install" ] && echo "$@" >> {tmp_path}/installs\n'
+        'case "$1" in python) d="$UV_PYTHON_INSTALL_DIR/cpython-3.12-test/bin/python3" ;;\n'
+        '  venv) for d; do :; done; d="$d/bin/python" ;; *) exit 0 ;; esac\n'
+        'mkdir -p "${d%/*}"; printf "#!/bin/sh\necho yes\n" > "$d"; chmod +x "$d"\n',
         bin_dir / "uvx": f'#!/bin/sh\necho "uvx {bootstrap.UV_VERSION}"\n',
         bin_dir / "rg": f"#!/bin/sh\necho ripgrep {bootstrap.RIPGREP_VERSION}\n",
-        venv_bin / "python": "#!/bin/sh\nexit 0\n",
     }
     for path, text in scripts.items():
         path.write_text(text)

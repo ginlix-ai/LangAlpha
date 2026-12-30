@@ -37,10 +37,14 @@ import structlog
 
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
+from harness.core.sandbox.providers import _ssh_hold as hold
 from harness.core.sandbox.providers._exec_sessions import ExecSessionRuntime
 from harness.core.sandbox.providers._framed_stream import FRAME_WAIT_S, FramedStream
 from harness.core.sandbox.providers._script_run import ScriptResult
+from harness.core.sandbox.providers._ssh_packages import start_probe
+from harness.core.sandbox.providers._ssh_phases import failure_tail, last_phase, phase_seconds
 from harness.core.sandbox.providers._ssh_root import refuse_root, root_dir_script
+from harness.core.sandbox.providers._ssh_shortfall import InstallShort, Shortfall, redacted
 from harness.core.sandbox.providers._ssh_shell import (
     BOOT_KEY_SH,
     FramedResult,
@@ -110,6 +114,8 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
     # What logs and errors call a computer of this kind, and its provider kind.
     noun: ClassVar[str]
     provider: ClassVar[str]
+    # Whose computer it is, where the server tells them of an update on hold.
+    told_owner: str | None = None
 
     def __init__(
         self, *, sandbox_id: str, working_dir: str, bootstrap_timeout: int
@@ -230,6 +236,10 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         result = await self._script(link, script, timeout=timeout, root=root)
         return self._checked_stdout(result)
 
+    async def _run_transfer(self, link: L, script: str, *, timeout: float) -> str:
+        """``_run`` for a script that may take long, off any channel others wait for."""
+        return await self._run(link, script, timeout=timeout)
+
     def _checked_stdout(self, result: ScriptResult) -> str:
         if result.exit_code != 0:
             detail = (result.stderr or result.stdout).decode(errors="replace").strip()
@@ -256,7 +266,7 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         await self._ensure_root(link)
         await self._prepare(link)
         await self._ensure_layout(link)
-        await self._bootstrap(link, timeout=self._bootstrap_timeout, creating=True)
+        await self._bootstrap(link, timeout=self._bootstrap_timeout)
         await self._write_env(link, dict(env))
         await self._mark_running(link)
 
@@ -361,26 +371,33 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         self._set_state(RuntimeState.RUNNING)
 
     async def _install_runtime(self, link: L, timeout: int) -> FramedResult | None:
+        """None when the runtime it has is the one to start on, now or for the
+        day an update that failed is on hold (``_ssh_hold``)."""
         groups = self._install_groups()
-        check = bootstrap.stamp_check_script(self._id, groups)
-        if (await self._run(link, check)).strip() == "current":
+        want = bootstrap.recipe_hash(groups)
+        check = bootstrap.stamp_check_script(self._id, groups, held=hold.held_check(self._id, want))
+        state, _, request = (await self._run(link, check)).strip().partition(" ")
+        if state == "held" and not await hold.switching(self):
             return None
-        return await self._framed(
-            link, bootstrap.bootstrap_script(
-                lock_wait_s=max(timeout // 2, timeout - 30), computer=self._id, groups=groups
-            ), timeout=timeout, computer=False,
+        if state == "current":
+            await hold.tell_owner(self, None)
+            return None
+        script = bootstrap.bootstrap_script(
+            lock_wait_s=max(timeout // 2, timeout - 30), computer=self._id, groups=groups
+        )
+        return await hold.install_or_keep(
+            self, link, self._framed(link, script, timeout=timeout, computer=False),
+            want=want, probe=start_probe(None), repair=request,
         )
 
-    async def _bootstrap(
-        self, link: L, *, timeout: int, creating: bool = False
-    ) -> None:
+    async def _bootstrap(self, link: L, *, timeout: int) -> None:
         started = time.monotonic()
         result = await self._install_runtime(link, timeout)
         if result is None:
             return
         elapsed = time.monotonic() - started
         output = result.stdout.decode(errors="replace")
-        phases = bootstrap.phase_seconds(output)
+        phases = phase_seconds(output)
         if result.timed_out or result.exit_code != 0:
             logger.warning(
                 f"Installing the {self.noun} runtime failed",
@@ -388,18 +405,21 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
                 exit_code=result.exit_code,
                 timed_out=result.timed_out,
                 phases=phases,
-                failed_in=bootstrap.last_phase(output),
+                failed_in=last_phase(output),
+                detail=failure_tail(redacted(output))[-500:],
             )
         if result.timed_out:
-            # The install keeps the layers it finished: a start resumes them,
-            # and a failed create's retry takes up the runtime it left.
-            again = "Adding" if creating else "Starting"
-            raise RuntimeError(
-                f"Installing the Python runtime on {self._host} took longer "
-                f"than {timeout // 60} minutes. {again} the computer again picks it up."
-            )
+            # What it downloaded is kept, so the next try is quicker.
+            raise InstallShort(Shortfall(
+                "other",
+                f"Setting up Python took longer than {timeout // 60} minutes. "
+                "What it downloaded is kept, so trying again is faster.",
+            ))
+        if result.exit_code not in (0, None, 75):
+            raise InstallShort(Shortfall.read(output))
         if result.exit_code != 0:
-            tail = bootstrap.failure_tail(output)
+            # Another install still running, or a lost channel.
+            tail = failure_tail(output)
             raise RuntimeError(
                 f"Installing the Python runtime on {self._host} failed "
                 f"(exit {result.exit_code}): {tail or result.framing_error}"
