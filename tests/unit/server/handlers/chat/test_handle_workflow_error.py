@@ -833,6 +833,42 @@ async def test_a_machine_that_did_not_answer_names_its_computer(coordinator):
 
 
 @pytest.mark.asyncio
+async def test_a_machine_python_could_not_be_set_up_on_names_itself(coordinator):
+    """It answered, so no card asks to wake it: the frame and the row a reload
+    reads carry the kind, the machine and the sentence saying why, and nothing
+    is retried by itself."""
+    reason = "Couldn't download Python from github.com. Try another network."
+    computer = {"computer_id": "c-mac", "name": "Work Mac"}
+    try:
+        raise SSHConnectError("install_failed", reason)
+    except SSHConnectError as e:
+        try:
+            raise SandboxTransientError(str(e)) from e
+        except SandboxTransientError as wrapped:
+            failed = wrapped
+    with patch(
+        "src.server.database.computer.get_computer_for_workspace",
+        new=AsyncMock(return_value=computer),
+    ):
+        frames = await _fail(
+            failed, scope=_scope(_run_handle()), request=_make_request(**_SEND)
+        )
+
+    ((name, data),) = frames
+    assert name == "error"
+    assert data["error"] == reason
+    said = {
+        "error_kind": "computer_not_ready",
+        "error_code": "install_failed",
+        "computer_id": "c-mac",
+        "computer_name": "Work Mac",
+    }
+    assert said.items() <= data.items()
+    _, outcome = coordinator.finalize_run.await_args.args
+    assert said.items() <= outcome.metadata.items()
+
+
+@pytest.mark.asyncio
 async def test_a_machine_that_answered_and_refused_carries_no_unreachable_kind(coordinator):
     frames = await _fail(
         SSHConnectError("auth_failed", "Work Mac refused the key."),

@@ -18,6 +18,7 @@ from src.config.settings import get_checkpoint_flush_timeout
 from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.server.contracts.run_times import run_times
 from src.server.contracts.status import (
+    COMPUTER_KINDS,
     GATEWAY_OUTAGE_META,
     RESTART_INTERRUPTED_META,
     bills_subagents,
@@ -42,11 +43,10 @@ from src.server.services.prompt_suggestion.context import context_for
 from src.server.services.answer_model import AnswerModel, ReplyModel, reply_model_fields
 from src.server.services.thread_status import UNREAD
 from src.server.services.runs.stream_errors import (
-    COMPUTER_UNREACHABLE,
+    computer_failure,
     failure_kind_metadata,
     model_call_failure,
     plan_stop_metadata,
-    unreachable_failure,
     upstream_failure,
 )
 from src.server.utils.persistence_utils import (
@@ -193,11 +193,11 @@ async def assemble_finalize_artifacts(
         if status == "error":
             kind = failure_kind_metadata(exc)
             persist_metadata.update(kind)
-            if kind.get("error_kind") == COMPUTER_UNREACHABLE:
-                # Which machine did not answer, as the live frame named it,
+            if kind.get("error_kind") in COMPUTER_KINDS:
+                # Which machine it was, as the live frame named it,
                 # so a reload of a run that went mid-turn names it too.
                 persist_metadata.update(
-                    await unreachable_failure(exc, workspace_id=workspace_id)
+                    await computer_failure(exc, workspace_id=workspace_id)
                 )
             if unanswered_code(exc) == "gateway_unreachable":
                 persist_metadata[GATEWAY_OUTAGE_META] = True

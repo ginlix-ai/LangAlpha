@@ -16,7 +16,8 @@ class StartFailure(BaseModel):
             "folder_marked (another computer's mark is on the root), an SSH "
             "connect code (root_dir, not_connected, paired_elsewhere, auth_failed, "
             "host_key_mismatch, unreachable, refused, timeout, gateway_unreachable, "
-            "unsupported, private_address, host_key_invalid), use_refused (its "
+            "unsupported, private_address, host_key_invalid, install_failed: Python "
+            "could not be installed on it), use_refused (its "
             "owner may not use it now: a suspended account, or own machines the "
             "policy forbids), or start_failed for anything else"
         )

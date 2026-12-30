@@ -7,7 +7,12 @@ from datetime import datetime
 from typing import Any
 
 from src.server.contracts.run_times import run_completed_at
-from src.server.contracts.status import TERMINAL_STATUSES, drew_nothing, unreachable_facts
+from src.server.contracts.status import (
+    COMPUTER_KINDS,
+    TERMINAL_STATUSES,
+    computer_facts,
+    drew_nothing,
+)
 from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.provenance import provenance_row_to_event
 from src.server.services.answer_model import reply_model_fields
@@ -288,7 +293,7 @@ def _error_item(
     failed as any other. The client words an empty one.
 
     The row's ``error_kind`` rides along, as the live frame carried it, with
-    the connect code of a machine that did not answer. A fault of this
+    what it says of the user's machine when that is what failed. A fault of this
     service's own (``internal``) replays with no text: the stored error is a
     diagnostic, naming the run and its stream, and the client words that
     failure by its kind.
@@ -311,9 +316,9 @@ def _error_item(
     for key in ("error_type", "error_class"):
         if metadata.get(key):
             data[key] = metadata[key]
-    if kind == "computer_unreachable":
+    if kind in COMPUTER_KINDS:
         data["error_kind"] = kind
-        data.update(unreachable_facts(metadata))
+        data.update(computer_facts(metadata))
     if kind in ("upstream", "internal"):
         data["error_kind"] = kind
         status = metadata.get("error_status_code")
@@ -373,7 +378,7 @@ def _stamp_row_kind(frame: dict[str, Any], row: dict[str, Any]) -> None:
     for key in ("error_kind", "status_code"):
         if key in row:
             frame[key] = row[key]
-    frame.update(unreachable_facts(row))
+    frame.update(computer_facts(row))
     if frame.get("error_kind") == "internal":
         frame["error"] = ""
     elif isinstance(frame.get("error"), str):

@@ -2201,6 +2201,30 @@ async def test_an_own_machine_is_not_started_or_stopped_by_asking(
     mock_computer_manager.stop_computer.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("code", "tried"), [
+    ("install_failed", True), ("runtime_unavailable", True), ("start_failed", True),
+    ("not_connected", False), ("auth_failed", False), ("use_refused", False),
+])
+async def test_an_own_machine_whose_start_failed_there_may_be_tried_again(
+    client, sample_computer_dict, mock_computer_manager, code, tried
+):
+    own = sample_computer_dict(
+        computer_id=COMPUTER_ID, kind="ssh", status="stopped",
+        start_failure={"code": code, "message": "No."},
+    )
+    schedule = AsyncMock(return_value="starting")
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=own)),
+        patch("src.server.app.computers._computer_manager", return_value=mock_computer_manager),
+        patch("src.server.app.computers._schedule_claimed_start", schedule),
+    ):
+        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/start?lazy=true")
+
+    assert resp.status_code == (202 if tried else 409)
+    assert schedule.await_count == int(tried)
+
+
 # ---------------------------------------------------------------------------
 # Remove: an empty computer other than the primary, sandbox and all
 # ---------------------------------------------------------------------------
@@ -4370,7 +4394,7 @@ async def test_restart_linux_runtime(client, computer, busy, action):
     manager = ComputerRepairMixin()
     manager._machine_decision_lock = lock
     runtime = AsyncMock()
-    manager._linux_runtime = AsyncMock(return_value=runtime)
+    manager._ssh_runtime = AsyncMock(return_value=runtime)
     manager._machine_has_active_tasks = AsyncMock(return_value=False)
     manager.stop_computer = AsyncMock(side_effect=ComputerHasWork("busy") if busy else None)
     manager.retire_computer_session_if_present = AsyncMock()
@@ -4416,7 +4440,7 @@ async def test_upgrade_preserves_start_failure_when_rollback_fails(computer):
     from src.server.services.computer_manager import _repair
 
     manager = _repair.ComputerRepairMixin()
-    manager._linux_runtime = AsyncMock()
+    manager._ssh_runtime = AsyncMock()
     manager._machine_has_active_tasks = AsyncMock(return_value=False)
     manager._machine_decision_lock = lambda _: nullcontext(True)
     manager._repair_row = AsyncMock(return_value={"provider_config": {"runtime_profile": "minimal"}})
@@ -4489,7 +4513,7 @@ async def test_marker_failure_restarts_running_machine_and_preserves_error():
     manager._repair_row = AsyncMock(return_value={"status": "stopped"})
     runtime = AsyncMock()
     runtime.request_repair.side_effect = RuntimeError("marker failed")
-    manager._linux_runtime = AsyncMock(return_value=runtime)
+    manager._ssh_runtime = AsyncMock(return_value=runtime)
     start = AsyncMock(side_effect=RuntimeError("restart failed"))
     with pytest.raises(RuntimeError, match="marker failed"):
         await manager.repair_ssh_runtime({"computer_id": COMPUTER_ID, "status": "running"}, start=start)
@@ -4529,7 +4553,7 @@ async def test_only_a_windows_pc_is_asked_how_it_starts(client, computer, distro
     manager.config = MagicMock()
     runtime = AsyncMock()
     runtime.check_installation.return_value = health
-    manager._linux_runtime = AsyncMock(return_value=runtime)
+    manager._ssh_runtime = AsyncMock(return_value=runtime)
     with (
         patch("src.server.services.ssh_computer_info.profiles_available", return_value=True),
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),

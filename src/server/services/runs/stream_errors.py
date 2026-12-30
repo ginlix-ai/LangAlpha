@@ -6,10 +6,11 @@ import re
 from typing import Any, Dict, Optional, Tuple
 
 from harness.config.agent import CredentialPayer, Payer
-from harness.core.sandbox.providers.ssh_errors import unreachable_computer_id
+from harness.core.sandbox.providers.ssh_errors import SETUP_CODES, connect_failure, unreachable_computer_id
 from harness.core.sandbox.unreachable import unreachable_code
 from src.llms.claude_code import ClaudeTurnFailed
 from src.llms.provider_errors import ProviderRefusal, Reason, read_refusal
+from src.server.contracts.status import COMPUTER_NOT_READY, COMPUTER_UNREACHABLE
 from src.server.database import computer as computer_db
 from src.server.services.llm.claude_code import claude_code_refusal
 from src.server.services.llm.payers import plan_display_name, source_payer
@@ -76,11 +77,6 @@ logger = logging.getLogger(__name__)
 
 _STATUS_CODE_RE = re.compile(r"\b([45]\d{2})\b")
 
-#: The kind of a run that failed because the user's own machine did not
-#: answer. A client words it from the connect code (``error_code``) in the
-#: user's terms, so it is neither party's fault the two kinds above name.
-COMPUTER_UNREACHABLE = "computer_unreachable"
-
 
 def unreachable_kind(exc: BaseException) -> Dict[str, Any]:
     """``error_kind`` and ``error_code`` for a failure whose cause is a
@@ -91,20 +87,32 @@ def unreachable_kind(exc: BaseException) -> Dict[str, Any]:
     return {"error_kind": COMPUTER_UNREACHABLE, "error_code": code} if code else {}
 
 
-async def unreachable_failure(
+def computer_kind(exc: BaseException) -> Dict[str, Any]:
+    """:func:`unreachable_kind`, else the pair of a machine that answered but
+    could not be set up to run the turn (``SETUP_CODES``), else ``{}``.
+    Any other refusal reads by its own sentence."""
+    if unreachable := unreachable_kind(exc):
+        return unreachable
+    failure = connect_failure(exc)
+    if failure is None or failure.code not in SETUP_CODES:
+        return {}
+    return {"error_kind": COMPUTER_NOT_READY, "error_code": failure.code}
+
+
+async def computer_failure(
     exc: BaseException, *, workspace_id: Optional[str] = None
 ) -> Dict[str, Any]:
-    """:func:`unreachable_kind` with the ``computer_id`` and
-    ``computer_name`` of the machine that did not answer, for its frame and
+    """:func:`computer_kind` with the ``computer_id`` and
+    ``computer_name`` of the machine that failed the turn, for its frame and
     the run row a reload words it from; ``{}`` for any other failure.
 
     The computer a raise recorded (``unreachable_computer_id``), else the
     workspace's: a turn's own computer is the one its workspace runs on.
-    Named so the card says which machine to wake, which for a Chief of Staff
+    Named so the card says which machine to see to, which for a Chief of Staff
     is not always the computer its page shows. Best effort: a failed read
     names nothing, and the card falls back to the workspace's computer.
     """
-    facts = unreachable_kind(exc)
+    facts = computer_kind(exc)
     if not facts:
         return {}
     computer_id = unreachable_computer_id(exc)
@@ -318,7 +326,7 @@ def failure_kind_metadata(exc: BaseException) -> Dict[str, Any]:
         return {}
     if (ended := account_suspended_frame(exc)) is not None:
         return {"error_type": ended["error_type"]}
-    return unreachable_kind(exc) or {"error_kind": failure_kind(exc)["kind"]}
+    return computer_kind(exc) or {"error_kind": failure_kind(exc)["kind"]}
 
 
 def account_suspended_frame(exc: BaseException) -> Optional[Dict[str, Any]]:
@@ -445,7 +453,7 @@ def error_event_data(
     """The ``error`` frame's data.
 
     With ``exc`` the frame carries ``error_kind`` (``upstream`` or
-    ``internal``, or ``computer_unreachable`` with only its ``error_code``),
+    ``internal``, or one of ``COMPUTER_KINDS`` with only its ``error_code``),
     ``status_code`` when available, and ``hints`` for the
     frontend to render user-actionable guidance; the legacy ``error`` and
     ``message`` fields stay so older clients keep working.
@@ -475,8 +483,8 @@ def error_event_data(
         "error": sanitize_error_text(error_message),
         "message": "An error occurred during processing",
     }
-    if exc is not None and (unreachable := unreachable_kind(exc)):
-        return {**data, **unreachable}
+    if exc is not None and (computer := computer_kind(exc)):
+        return {**data, **computer}
     if exc is not None:
         info = failure_kind(exc)
         trace = find_resilience_trace(exc)

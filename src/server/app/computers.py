@@ -144,6 +144,7 @@ from src.server.services.ssh_runtime_settings import RuntimeSettingsConflict, sa
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.system_dependencies import system_dependencies
 from src.server.services.windows_start import is_windows
+from src.server.services.own_machine_status import may_try_again
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
@@ -816,6 +817,13 @@ async def _owned_machine(computer_id: str, principal: ComputerWritePrincipal) ->
     return computer
 
 
+async def _owned_ssh(computer_id: str, principal: ComputerWritePrincipal) -> dict:
+    computer = await _owned_machine(computer_id, principal)
+    if computer["kind"] != SSH_KIND:
+        raise HTTPException(status_code=409, detail="An SSH computer is required.")
+    return computer
+
+
 async def _owned_runtime(computer_id: str, principal: ComputerWritePrincipal) -> dict:
     computer = await _owned_machine(computer_id, principal)
     info = ssh_info(computer)
@@ -865,7 +873,7 @@ async def preview_ssh_runtime(computer_id: str, principal: ComputerWritePrincipa
 @router.post("/{computer_id}/ssh/runtime/check")
 async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> ComputerSSHInstallation:
     """Check the installation without starting the computer or changing files."""
-    computer = await _owned_runtime(computer_id, principal)
+    computer = await _owned_ssh(computer_id, principal)
     async with _computer_action_errors("check runtime", computer_id):
         with _repair_refusals():
             return await _computer_manager().check_ssh_runtime(computer)
@@ -887,7 +895,8 @@ async def turn_on_automatic_start(computer_id: str, principal: ComputerWritePrin
 
 @router.post("/{computer_id}/ssh/runtime/repair", response_model=ComputerActionResponse, status_code=202)
 async def repair_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal):
-    computer = await _owned_runtime(computer_id, principal)
+    """Install Python and its packages anew, whatever the check says, then start."""
+    computer = await _owned_ssh(computer_id, principal)
     async with _computer_action_errors("repair runtime", computer_id):
         start = _RepairStart(computer_id)
         with _repair_refusals(), computer_cause("repair"):
@@ -1247,7 +1256,8 @@ async def start_computer(
     async with _computer_action_errors("start", computer_id):
         manager = _computer_manager()
         computer = await _reached_computer(computer_id, x_user_id)
-        _refuse_own_machine(computer, "started")
+        if not may_try_again(computer):
+            _refuse_own_machine(computer, "started")
         if computer["status"] == "stopping":
             await manager.reconcile_stopping_computer(computer_id)
             computer = await _reached_computer(computer_id, x_user_id)

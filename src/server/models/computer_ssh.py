@@ -456,7 +456,8 @@ class ComputerSSHRuntimeNote(BaseModel):
     kind: str = Field(
         description=(
             "packages (some the user added could not move along), space (too "
-            "little free on the disk), or other, as one not known here reads"
+            "little free on the disk), network, locked, blocked (each worded "
+            "in reason), or other, as one not known here reads"
         )
     )
     packages: List[str] = Field(default_factory=list, description="With packages: which")

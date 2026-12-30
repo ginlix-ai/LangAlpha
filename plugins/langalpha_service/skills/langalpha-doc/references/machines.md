@@ -66,11 +66,30 @@ A message the user sends in the app while its machine is away waits up to a day 
 
 ## A Python update on hold
 
-`runtime_note` under `ssh` (Linux) says an update of the computer's Python environment did not install, so it runs on the one it had, with everything the user added. Nothing is broken. It is tried again at the first start a day later, at a new release, or at once when the user repairs the installation from the computer's details, which restarts every workspace on it.
+`runtime_note` under `ssh` says an update of the computer's Python environment did not install, so it runs on the one it had, with everything the user added. That one still starts, though what a held repair was meant to mend is still there. It is tried again at the first start a day later, at a new release, or at once when the user repairs the installation from the computer's details, which restarts every workspace on it.
 
 - `kind` `packages`: the `packages` the user added do not go with the new versions; `reason` names the conflict. Upgrade them to a version that does, or remove them if the user no longer needs them, then repair.
 - `space`: the disk needs the room `reason` names. Old archives in `~/.langalpha/downloads` can go; they download again if needed.
 - `other`: `reason` holds what is known. A repair shows whether it lasts.
+
+## Python would not install
+
+`start_failure` with `code` `install_failed`: the machine was reached, but the Python its agent runs on could not be set up. `message` says why:
+
+- Couldn't download from a named server: `curl -I https://<server>` on the machine shows whether its network blocks it. For pypi.org, a mirror's `https://` address in `~/.langalpha/python-index` is used in its place.
+- Python couldn't be installed and needs write access: `ls -ld ~/.langalpha ~/.langalpha/python` on the machine shows who owns the folders. They must belong to the user's account.
+- Security software may be blocking Python: a new copy was downloaded and did not run. The user allows `~/.langalpha` in that software.
+- Setting up Python didn't finish: no cause is known. Have the user start it once more; if it fails the same way, move the workspaces.
+
+With the cause gone, the user starts it again from the failed message or from the computer's page. Sending work to the computer also tries. A tunneled machine is tried again by itself, at least once an hour while it is connected.
+
+A message sent to this machine does not wait: it fails with the same reason, as does one that waited for the machine to come back.
+
+To go on without that machine, the user moves its workspaces from the computer's page, which offers it when they have another computer, or restores the workspace on a cloud computer from the failed message. Files can't be copied off a computer that can't start, so a workspace is restored from its last backup, which needs file backup on.
+
+## Code fails on a computer that starts
+
+A start notices only a Python that will not run. When a standard library or preinstalled package fails to import with an error that is not from your code, have the user run the installation check in the computer's details, which reads the standard library that is there and compares the preinstalled packages with their recorded files, so a standard library file that is gone can pass it. The repair offered there downloads Python and the preinstalled packages again and carries over the packages the user added, except that where the old Python no longer runs, one that cannot be installed again is left out; the old environment is then kept in `~/.langalpha/runtime`, in a folder with `.unreadable.` in its name. It restarts every workspace on the computer.
 
 ## After a restart
 

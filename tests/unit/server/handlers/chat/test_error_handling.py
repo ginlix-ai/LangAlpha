@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import psycopg
 import pytest
 
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxHostUnavailableError,
@@ -190,6 +191,15 @@ class TestClassifyError:
         result = self._classify(TypeError("connection timeout"))
         assert result["is_non_recoverable"] is True
         assert result["is_recoverable"] is False
+
+    @pytest.mark.parametrize(
+        ("code", "retried"),
+        [("install_failed", False), ("auth_failed", False), ("gateway_unreachable", True)],
+    )
+    def test_a_machine_that_answered_and_refused_is_not_retried(self, code, retried):
+        """Its owner has to act, though the sentence reads like a passing fault."""
+        refusal = SSHConnectError(code, "Couldn't download Python. Try another network.")
+        assert self._classify(refusal)["is_recoverable"] is retried
 
 
 # ---------------------------------------------------------------------------

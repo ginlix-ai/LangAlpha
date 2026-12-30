@@ -55,26 +55,26 @@ def _same_machine_row(decided: Dict[str, Any], fresh: Dict[str, Any]) -> bool:
 
 
 class ComputerRepairMixin:
-    async def _linux_runtime(self, computer: dict):
+    async def _ssh_runtime(self, computer: dict):
         binding = self._binding_from_computer("", computer)
         if binding.kind != "ssh" or not binding.provider_ref:
             raise ComputerRepairRefused("not_stopped", "Start this SSH computer first.")
         return await self._provider_for(binding).get(binding.provider_ref)
 
     async def ssh_system_dependencies(self, computer: dict) -> bytes | None:
-        runtime = await self._linux_runtime(computer)
+        runtime = await self._ssh_runtime(computer)
         return await runtime.system_dependencies()
 
     async def ssh_runtime_details(self, computer: dict) -> dict:
-        runtime = await self._linux_runtime(computer)
+        runtime = await self._ssh_runtime(computer)
         return await runtime.runtime_details()
 
     async def preview_ssh_runtime(self, computer: dict, options: tuple) -> dict:
-        runtime = await self._linux_runtime(computer)
+        runtime = await self._ssh_runtime(computer)
         return await runtime.preview_install(options)
 
     async def check_ssh_runtime(self, computer: dict) -> ComputerSSHInstallation:
-        runtime = await self._linux_runtime(computer)
+        runtime = await self._ssh_runtime(computer)
         check = runtime.check_installation(self.config.to_core_config().config_file_dir)
         if not is_windows(computer):
             return ComputerSSHInstallation(**await check, automatic_start=None)
@@ -82,7 +82,7 @@ class ComputerRepairMixin:
         return ComputerSSHInstallation(**health, automatic_start=starts)
 
     async def turn_on_automatic_start(self, computer: dict) -> bool | None:
-        return await starts_with_windows(await self._linux_runtime(computer), turn_on=True)
+        return await starts_with_windows(await self._ssh_runtime(computer), turn_on=True)
 
     async def repair_ssh_runtime(self, decided: dict, *, start: RepairStart) -> None:
         """Restart in place with a fresh runtime and the same profile and consent."""
@@ -94,7 +94,7 @@ class ComputerRepairMixin:
                 raise ComputerRepairRefused("busy", _BUSY)
             fresh = await self._repair_row(computer_id, decided)
             try:
-                runtime = await self._linux_runtime(fresh)
+                runtime = await self._ssh_runtime(fresh)
                 await runtime.request_repair()
                 await self._forget_machine_handles(computer_id, "repairing Python environment")
             except BaseException:
@@ -107,7 +107,7 @@ class ComputerRepairMixin:
             await start()
 
     async def prepare_ssh_upgrade(self, row: dict, options: tuple, *, operation: str) -> None:
-        runtime = await self._linux_runtime(row)
+        runtime = await self._ssh_runtime(row)
         await runtime.prepare_upgrade(options, operation=operation)
 
     async def upgrade_ssh_runtime(self, decided: dict, *, start: RepairStart, options: tuple = ()) -> None:

@@ -1,8 +1,9 @@
 """A machine of the user's own: its computer's status is its connection's.
 
 Running while the server can reach it, stopped while it is away. Its owner
-never starts or stops it (the routes refuse with ``own_machine``); work on a
-stopped one starts it, as work on a stopped cloud computer does. This module
+never starts or stops it (the routes refuse with ``own_machine``), but may have
+a start that failed there tried again (``may_try_again``); work on a stopped
+one starts it, as work on a stopped cloud computer does. This module
 holds the rule for which failures take such a machine down or hold it down,
 and the writes every judge of its connection makes through it: the tunnel
 reconciler (``ssh_tunnel_status``), a failed dial to a running one (the
@@ -41,6 +42,7 @@ from src.server.database.computer import (
 from src.server.models.computer import ComputerStatus
 from src.server.models.computer_cause import StopCause
 from src.server.services.computer_start_failure import (
+    INSTALL_FAILED,
     REPAIR_CODES,
     START_FAILED,
     describe_start_failure,
@@ -59,12 +61,13 @@ RETURNS_WITH_CONNECTION: frozenset[str] = frozenset(UNANSWERED_CODES)
 
 # The failed starts a tunneled machine is started again for while its tunnel
 # is live, each once its backoff has passed (``ssh_tunnels.tunnel_starts``):
-# those its connection explains, and a start that failed for a reason no
-# check named, which a connection lost midway gives. Any other (a refusal its
+# those its connection explains, a start that failed for a reason no
+# check named, which a connection lost midway gives, and a Python install
+# whose cause may pass. Any other (a refusal its
 # owner repairs, a use the policy refused) would only fail again, and holds
 # it stopped however it connects, until work starts it and tries again; a
 # start that succeeds clears the failure, and with it the hold.
-RETRIED_WHILE_CONNECTED: frozenset[str] = RETURNS_WITH_CONNECTION | {START_FAILED}
+RETRIED_WHILE_CONNECTED: frozenset[str] = RETURNS_WITH_CONNECTION | {START_FAILED, INSTALL_FAILED}
 
 # A dial to a machine that did not answer, as the row recorded it.
 _UNANSWERED = frozenset({"unreachable", "timeout"})
@@ -75,6 +78,15 @@ def stopped_away(computer: Mapping[str, Any]) -> bool:
     machine went away, as its kept failure says, rather than for a repair."""
     code = (computer.get("start_failure") or {}).get("code")
     return code in RETURNS_WITH_CONNECTION
+
+
+def may_try_again(computer: Mapping[str, Any]) -> bool:
+    """Whether its last start reached the machine and failed there, on
+    something its owner may have put right since: not one its connection
+    explains, which its connection ends, nor one only a repair or the policy
+    lets through."""
+    code = (computer.get("start_failure") or {}).get("code")
+    return bool(code) and code not in RETURNS_WITH_CONNECTION | REPAIR_CODES | {USE_REFUSED}
 
 
 def away_failure(

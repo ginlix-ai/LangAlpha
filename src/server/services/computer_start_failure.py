@@ -5,8 +5,8 @@ a frame on a stream they may not be reading. Every start path records it in
 the write that hands its claim back, and the server, not the client, decides
 what fixes it: an SSH machine whose folder is taken needs a reinstall, one
 that lost its pairing a reconnect, and anything else (a machine that was only
-asleep included) a retry. Importable without the provider stack, because the router reads it on
-every computer list.
+asleep included) a retry. Importable without the provider stack, because the
+router reads it on every computer list.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 SSH_KIND = "ssh"
 START_FAILED = "start_failed"
+# The machine was reached, and Python could not be installed on it.
+INSTALL_FAILED = "install_failed"
 
 # A folder the computer cannot have is fixed by taking it back or choosing
 # another; a machine that no longer knows the deployment, by pairing it again.
