@@ -150,8 +150,9 @@ _MAX_PAGES = 5
 _COMPUTER_CONCURRENCY = 8
 _STOP_GRACE = 30.0
 
-#: A computer due to idle-stop within this is kept up now: two of the idle
-#: sweep's cycles, so the stamp always lands before the sweep looks.
+#: A computer due to idle-stop within this is kept up now. Longer than an
+#: unattended computer's whole stay, so a command an automation left running
+#: is stamped on the next pass, before the sweep can look.
 KEEP_AWAKE_LEAD = timedelta(minutes=10)
 #: A computer is not stamped within this of its last activity, read off its
 #: own row by any worker, so a stamp is retried, not repeated each pass.

@@ -90,7 +90,7 @@ def not_running_for_upload(workspace: dict[str, Any]) -> HTTPException:
 
 
 async def acquire_sandbox(
-    workspace_id: str, user_id: str, cause: StartCause = "files"
+    workspace_id: str, user_id: str, cause: StartCause = "files", *, reading: bool = False
 ) -> tuple[Any, dict[str, Any]]:
     """A ready sandbox and the workspace row as the acquisition left it, or the
     failure's answer: 503, or 422 when an owner's SSH machine refused.
@@ -100,10 +100,14 @@ async def acquire_sandbox(
     the row this returns, never from the one it read to check ownership. A
     settle on another worker can still move it before the sandbox is read, so
     a file route takes ``acquire_sandbox_to_change`` rather than this.
+
+    ``reading``: nothing there changes. The app lists a workspace's files as it
+    opens, and again when its tab is returned to, so a read keeps the computer
+    up as a warm start does, not as a person's work there.
     """
     manager = WorkspaceManager.get_instance()
     try:
-        with computer_cause(cause):
+        with computer_cause(cause, use="warm" if reading else None):
             session = await manager.get_session_for_workspace(workspace_id, user_id=user_id)
     except Exception as e:
         # The app-level handler's answer, status and wording: the file panel
@@ -142,7 +146,7 @@ async def sandbox_if_running(workspace_id: str, user_id: str) -> Any | None:
 
 @asynccontextmanager
 async def acquire_sandbox_to_change(
-    workspace_id: str, user_id: str, cause: StartCause = "files"
+    workspace_id: str, user_id: str, cause: StartCause = "files", *, reading: bool = False
 ) -> AsyncIterator[tuple[Any, dict[str, Any]]]:
     """``acquire_sandbox`` for a route that touches files by path: the folder
     stays put until the block ends, and the row is read under that hold.
@@ -151,7 +155,7 @@ async def acquire_sandbox_to_change(
     the sandbox read is gone, or is a sibling's that landed on the old name,
     whose files would answer as this workspace's.
     """
-    sandbox, _ = await acquire_sandbox(workspace_id, user_id, cause)
+    sandbox, _ = await acquire_sandbox(workspace_id, user_id, cause, reading=reading)
     async with held_workspace_row(workspace_id) as workspace:
         yield sandbox, workspace
 

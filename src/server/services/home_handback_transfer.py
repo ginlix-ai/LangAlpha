@@ -23,7 +23,8 @@ import tarfile
 import tempfile
 import unicodedata
 import uuid
-from contextlib import aclosing
+from collections.abc import AsyncIterator
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -55,6 +56,9 @@ _NOT_CARRIED_DIR_NAMES = EXCLUDE_DIR_NAMES | {".git"}
 _LISTING_CAP = 32 * 1024 * 1024
 # A tar block, and the record GNU tar pads an archive to.
 _BLOCK, _RECORD = 512, 20 * 512
+# How often a hand-back counts as use of each computer it works on: well inside
+# the shortest unattended stay (``IdleStopConfig``).
+_KEEP_UP_EVERY_S = 30
 # The longest target a symlink may name (PATH_MAX).
 _LINK_MAX = 4096
 # The notes file every folder is seeded with is no work of a turn's.
@@ -416,7 +420,7 @@ async def _folder_of(manager: Any, workspace_id: str, user_id: str) -> Tuple[Any
     from src.server.services.computer_usage.causes import computer_cause
     from src.server.services.workspace_files import layout_for
 
-    with computer_cause("files", client=None, detail="home_handback"):
+    with computer_cause("files", client=None, detail="home_handback", use="unattended"):
         session = await manager.get_session_for_workspace(workspace_id, user_id=user_id)
     row = await get_workspace(workspace_id)
     if row is None:
@@ -424,6 +428,30 @@ async def _folder_of(manager: Any, workspace_id: str, user_id: str) -> Tuple[Any
     return session.sandbox.runtime, layout_for(row, manager=manager).workspace.rstrip(
         "/"
     )
+
+
+@asynccontextmanager
+async def _kept_up(manager: Any, workspace_id: str, runtime: Any) -> AsyncIterator[None]:
+    """Count the block as use of the workspace's computer for as long as it
+    runs. No turn or command row shows it to the idle sweep, and packing and
+    fetching hundreds of megabytes can outlast one unattended stay."""
+
+    async def beat() -> None:
+        while True:
+            await asyncio.sleep(_KEEP_UP_EVERY_S)
+            try:
+                await manager.keep_sandbox_alive(
+                    workspace_id, runtime.id, runtime=runtime, use="unattended"
+                )
+            except Exception as e:  # noqa: BLE001 - the next beat tries again
+                logger.debug("A hand-back did not count as activity: %s", e)
+
+    beating = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        beating.cancel()
+        await asyncio.gather(beating, return_exceptions=True)
 
 
 async def _is_seeded(runtime: Any, folder: str, size: int) -> bool:
@@ -499,18 +527,19 @@ async def move_into_home(
         stage = f"{home_dir}/{_STAGE}{token}"
         await _run(home_runtime, stage_script(home_dir, stage))
         try:
-            moved = await _copy(
-                manager,
-                user_id,
-                handed_back,
-                home_runtime,
-                home_dir,
-                stage,
-                base,
-                day,
-                token=token,
-                stand_in_id=get_home_stand_in_id(user_id),
-            )
+            async with _kept_up(manager, home_id, home_runtime):
+                moved = await _copy(
+                    manager,
+                    user_id,
+                    handed_back,
+                    home_runtime,
+                    home_dir,
+                    stage,
+                    base,
+                    day,
+                    token=token,
+                    stand_in_id=get_home_stand_in_id(user_id),
+                )
         except Exception:
             await Moved(stage=(home_runtime, stage)).clean_up()
             raise
@@ -537,31 +566,32 @@ async def _copy(
     listing_path = f"/tmp/handback-{token}.files"
     with tempfile.TemporaryDirectory(prefix="handback-") as tmp:
         listing_file = Path(tmp) / "listing"
-        await _run(
-            cloud_runtime,
-            # Files, and links but those to an absolute path, which hold
-            # nothing of the folder; a link's size is its target's length.
-            f"cd {shlex.quote(cloud_dir)} && find . \\( -type f -o \\( -type l ! -lname '/*' \\) \\) "
-            f"-printf '%s\\t%T@\\t%P\\0' > {listing_path}",
-        )
-        try:
-            await _download(cloud_runtime, listing_path, listing_file, _LISTING_CAP)
-        finally:
-            await cloud_runtime.exec(f"rm -f {listing_path}", timeout=30)
-        listed, unreadable = parse_listing(listing_file.read_bytes())
-        pick = pick_files(listed, handed_back)
-        seeded = pick.chosen.get(_SEEDED)
-        if seeded and await _is_seeded(cloud_runtime, cloud_dir, seeded[0]):
-            del pick.chosen[_SEEDED]
-        if not pick.chosen:
-            return Moved(
-                too_large=pick.too_large,
-                unreadable=unreadable,
-                kept=pick.unchanged,
-            )
-
         raw, clean = Path(tmp) / "raw.tar", Path(tmp) / "clean.tgz"
-        await _pack_on_cloud(cloud_runtime, cloud_dir, pick.chosen, token, raw)
+        async with _kept_up(manager, stand_in_id, cloud_runtime):
+            await _run(
+                cloud_runtime,
+                # Files, and links but those to an absolute path, which hold
+                # nothing of the folder; a link's size is its target's length.
+                f"cd {shlex.quote(cloud_dir)} && find . \\( -type f -o \\( -type l ! -lname '/*' \\) \\) "
+                f"-printf '%s\\t%T@\\t%P\\0' > {listing_path}",
+            )
+            try:
+                await _download(cloud_runtime, listing_path, listing_file, _LISTING_CAP)
+            finally:
+                await cloud_runtime.exec(f"rm -f {listing_path}", timeout=30)
+            listed, unreadable = parse_listing(listing_file.read_bytes())
+            pick = pick_files(listed, handed_back)
+            seeded = pick.chosen.get(_SEEDED)
+            if seeded and await _is_seeded(cloud_runtime, cloud_dir, seeded[0]):
+                del pick.chosen[_SEEDED]
+            if not pick.chosen:
+                return Moved(
+                    too_large=pick.too_large,
+                    unreadable=unreadable,
+                    kept=pick.unchanged,
+                )
+
+            await _pack_on_cloud(cloud_runtime, cloud_dir, pick.chosen, token, raw)
         moved = await asyncio.to_thread(rebuild_archive, raw, clean, pick.chosen)
         moved.kept = pick.unchanged
         moved.too_large = sorted([*pick.too_large, *moved.too_large])

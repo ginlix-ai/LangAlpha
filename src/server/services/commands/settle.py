@@ -46,6 +46,12 @@ AFTER_TURN = timedelta(hours=1)
 AFTER_TURN_LIMIT = "after_turn_limit"
 
 
+#: How long past its hour a command still running holds its computer up: time
+#: for the watcher to stop it. One it cannot stop, since every read of its job
+#: fails, goes with the computer instead, or the computer would never stop.
+STOP_OVERDUE = timedelta(minutes=10)
+
+
 class Verdict(enum.Enum):
     #: Still running, and covered (or on a computer the hour does not bind).
     WATCH = "watch"
@@ -110,6 +116,18 @@ def hour_ends_at(row: Mapping[str, Any], cov: Coverage) -> Optional[datetime]:
 def is_covered(row: Mapping[str, Any], cov: Coverage, at: datetime) -> bool:
     end = hour_ends_at(row, cov)
     return end is None or at < end
+
+
+async def command_holds(computer_id: str) -> bool:
+    """Whether a command running on the computer holds off its idle stop."""
+    rows = await cr_db.running_on(computer_id)
+    if not rows:
+        return False
+    found = await cr_db.thread_coverage({str(r["conversation_thread_id"]) for r in rows})
+    at = datetime.now(UTC) - STOP_OVERDUE
+    return any(
+        is_covered(r, Coverage.of(found.get(str(r["conversation_thread_id"]))), at) for r in rows
+    )
 
 
 def decide(

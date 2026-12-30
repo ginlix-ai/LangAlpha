@@ -9,7 +9,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from src.server.database.pool import get_db_connection
-from src.server.database.sql_fences import FENCE_BINDABLE
+from src.server.database.sql_fences import FENCE_BINDABLE, readiness_col
 from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
 
 
@@ -236,7 +236,8 @@ async def claim_due(
                 )
                 SELECT c.computer_id, c.user_id, c.provider_ref, c.kind,
                        c.provider_config, c.root_dir, c.is_always_on,
-                       COALESCE(c.last_activity_at, c.updated_at) AS last_activity
+                       c.last_activity_at, c.attended_at, c.warmed_at, c.updated_at,
+                       {readiness_col("c")}
                 FROM claimed JOIN computers c USING (computer_id)
                 """,
                 {

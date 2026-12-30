@@ -189,7 +189,10 @@ class DaytonaConfig(CredentialedSandboxConfig):
     TIER_CEILING: ClassVar[ResourceTier | None] = DAYTONA_TIER_CEILING
 
     base_url: str = "https://app.daytona.io/api"
-    auto_stop_interval: int = 1800  # Daytona stops it; the idle sweep runs 10 min ahead
+    # Daytona stops the sandbox itself after this. A backstop: the server stops
+    # it first (``IdleStopConfig``), and no stay is longer than this less ten
+    # minutes.
+    auto_stop_interval: int = 4200
     auto_archive_interval: int = 604800  # 7 days, keep stopped (fast restart) before cold storage
     auto_delete_interval: int = 7776000  # 90 days, total dormant lifetime
     # How long a computer's starts may be refused by a recovering host before
@@ -244,9 +247,10 @@ class E2BConfig(CredentialedSandboxConfig):
     domain: str = ""
     api_url: str = ""
     sandbox_url: str = ""
-    # Seconds without activity before a sandbox pauses. E2B keeps a paused
-    # sandbox (memory included) indefinitely and bills nothing for it.
-    auto_stop_interval: int = Field(default=1500, ge=60)
+    # Seconds without activity before E2B pauses a sandbox itself, a backstop as
+    # Daytona's is, up to ``max_timeout``. E2B keeps a paused sandbox (memory
+    # included) indefinitely and bills nothing for it.
+    auto_stop_interval: int = Field(default=4200, ge=60)
     # The plan's longest continuous run (3600 on Hobby, 86400 on Pro). It caps
     # every timeout we ask for.
     max_timeout: int = Field(default=3600, ge=300, le=86400)
@@ -287,9 +291,9 @@ class DaytonaV2Config(CredentialedSandboxConfig):
     # Where the image is built, which must be one place rather than a wide
     # region. Computers anywhere can start from it.
     image_region: str = "us-east-ash-1"
-    # Seconds without activity before a computer pauses; the idle sweep runs
-    # 10 min ahead.
-    auto_stop_interval: int = Field(default=1800, ge=60)
+    # Seconds without activity before Daytona pauses a computer itself, a
+    # backstop as the first platform's is.
+    auto_stop_interval: int = Field(default=4200, ge=60)
     # Hours a stopped computer keeps its memory before only its disk is kept.
     # Within them it comes back with its processes running; Daytona bills the
     # memory it holds. 0 never keeps it.
@@ -1116,9 +1120,8 @@ class DockerConfig(ResourceTieredConfig):
     # above it at create.
     image: str = "langalpha-sandbox:latest"
     working_dir: str = "/home/workspace"  # fallback; filesystem.working_directory is authoritative
-    # Docker never stops a container on idle, so the server's idle reaper
-    # stops a docker computer by this interval. Daytona's default, which is
-    # what a docker computer was reaped by before it had one of its own.
+    # Docker never stops a container on idle, only the server does. The longest
+    # it leaves one up, whatever its owner's stay (``IdleStopConfig``).
     auto_stop_interval: int = 3600
     # Floor for every tier: a single-host deployment sized its containers here
     # before tiers existed, and a named tier may only raise that, never lower it.
@@ -1357,6 +1360,48 @@ class PlatformSecretDefinition(BaseModel):
         return v
 
 
+class IdleStays(BaseModel):
+    """Seconds a computer stays up once nothing runs on it, by what used it last."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # An automation's or a wakeup's turn, which leaves nobody waiting.
+    unattended: int = Field(ge=60)
+    # A start ahead of a message (a click in the app, a workspace opened) that
+    # none followed. The web app asks again every 4 minutes while someone works
+    # in it, so a shorter one stops a computer under them.
+    warm: int = Field(ge=60)
+    # A person's use: a message, a file edit, a terminal.
+    inactive: int = Field(ge=60)
+
+    @model_validator(mode="after")
+    def _longer_for_a_likelier_return(self) -> Self:
+        # Every use moves the stamp ``unattended`` counts from, so a shorter
+        # stay for another use would never be the one that counts.
+        if not self.unattended <= self.warm <= self.inactive:
+            raise ValueError("an idle_stop profile needs unattended <= warm <= inactive")
+        return self
+
+    def capped(self, longest: int) -> "IdleStays":
+        return IdleStays(**{use: min(s, longest) for use, s in self.model_dump().items()})
+
+
+class IdleStopConfig(BaseModel):
+    """The profiles a computer's owner picks from (``Readiness``). A provider's
+    ``auto_stop_interval`` caps every stay, and a machine the user brings is
+    never stopped."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    saver: IdleStays = IdleStays(unattended=120, warm=300, inactive=300)
+    balanced: IdleStays = IdleStays(unattended=300, warm=300, inactive=1200)
+    ready: IdleStays = IdleStays(unattended=300, warm=600, inactive=3600)
+
+    def profile(self, readiness: str | None) -> IdleStays:
+        """The one named, balanced when none is."""
+        return {"saver": self.saver, "ready": self.ready}.get(readiness or "", self.balanced)
+
+
 class SandboxConfig(BaseModel):
     """Provider-agnostic sandbox configuration wrapper."""
 
@@ -1378,6 +1423,7 @@ class SandboxConfig(BaseModel):
     docker: DockerConfig = Field(default_factory=DockerConfig)
     ssh: SSHConfig = Field(default_factory=SSHConfig)
     local: LocalConfig = Field(default_factory=LocalConfig)
+    idle_stop: IdleStopConfig = Field(default_factory=IdleStopConfig)
     platform_secrets: tuple[PlatformSecretDefinition, ...] = ()
     # Held progress reads a second each server worker may spend across the
     # computers it follows; past it every such follower's tick stretches to

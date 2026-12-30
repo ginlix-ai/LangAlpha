@@ -727,6 +727,10 @@ async def get_sandbox_preview_url(
 
 class PreviewHealthRequest(BaseModel):
     port: int = Field(..., ge=3000, le=9999)
+    in_use: bool = Field(
+        True,
+        description="Whether someone is working in the app, which keeps its computer up",
+    )
 
 
 class PreviewHealthResponse(BaseModel):
@@ -777,12 +781,13 @@ async def check_preview_health(
         )
 
     # On the runtime itself: the sandbox's own call path reconnects, which
-    # would start a computer that stopped on its idle timer. A live preview
-    # is activity on both clocks, the same path proxied traffic takes.
+    # would start a computer that stopped on its idle timer. Work in a live
+    # preview is activity on both clocks, the same path proxied traffic takes;
+    # one the browser opens at the provider shows no other sign of it.
     runtime = sandbox.runtime
     try:
         if reachable:
-            if not await manager.keep_sandbox_alive(
+            if body.in_use and not await manager.keep_sandbox_alive(
                 workspace_id, sandbox.sandbox_id, runtime=runtime
             ):
                 raise stopped

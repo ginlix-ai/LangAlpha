@@ -233,7 +233,7 @@ async def list_workspace_files(
         raise HTTPException(status_code=404, detail="Not found")
 
     async def live() -> dict[str, Any]:
-        async with acquire_sandbox_to_change(workspace_id, x_user_id) as (sandbox, held):
+        async with acquire_sandbox_to_change(workspace_id, x_user_id, reading=True) as (sandbox, held):
             # Fast path: return empty list if sandbox is still initializing and wait_for_sandbox=False
             # This allows CLI autocomplete to populate later without blocking startup
             if not wait_for_sandbox and not sandbox.is_ready():
@@ -409,7 +409,7 @@ async def resolve_workspace_file(
         return {**resolve_file_ref(refs, visible_paths(paths, refs), writes), **source}
 
     async def live() -> dict[str, Any]:
-        async with acquire_sandbox_to_change(workspace_id, x_user_id) as (sandbox, held):
+        async with acquire_sandbox_to_change(workspace_id, x_user_id, reading=True) as (sandbox, held):
             if not sandbox.is_ready():
                 return {
                     "status": "unavailable",
@@ -523,7 +523,7 @@ async def _read_live(
     limit: int,
     unlimited: bool,
 ) -> dict[str, Any]:
-    async with acquire_sandbox_to_change(workspace_id, user_id) as (sandbox, workspace):
+    async with acquire_sandbox_to_change(workspace_id, user_id, reading=True) as (sandbox, workspace):
         paths = paths.at(workspace)
         read = await _read_contained_target(
             sandbox, path, paths.work_dir, paths.previous_dirs
@@ -756,7 +756,8 @@ class _FileChangedWhileSending(Exception):
 async def _kept_alive(
     body: AsyncIterator[bytes], workspace_id: str, sandbox: Any
 ) -> AsyncIterator[bytes]:
-    """Yield ``body``, counting it as use of the computer about once a minute.
+    """Yield ``body``, counting it as use of the computer about once a minute,
+    of the kind any read is (``acquire_sandbox``'s ``reading``).
 
     A download is no turn and, once open, makes no provider call, so neither
     the idle sweep nor E2B's deadline would see it, and a long one could be
@@ -769,7 +770,7 @@ async def _kept_alive(
             due = now + _STREAM_KEEP_ALIVE_S
             try:
                 await WorkspaceManager.get_instance().keep_sandbox_alive(
-                    workspace_id, sandbox.sandbox_id, runtime=sandbox.runtime
+                    workspace_id, sandbox.sandbox_id, runtime=sandbox.runtime, use="warm"
                 )
             except Exception as e:
                 logger.debug("Download did not count as activity: %s", e)
@@ -984,7 +985,7 @@ async def _download_live(
         # with the response; a settle moving the folder between two chunks
         # would end the download.
         sandbox, workspace = await folder.enter_async_context(
-            acquire_sandbox_to_change(workspace_id, user_id)
+            acquire_sandbox_to_change(workspace_id, user_id, reading=True)
         )
         paths = paths.at(workspace)
         work_dir = paths.work_dir
@@ -1147,7 +1148,7 @@ async def workspace_file_download_url(
 
     async def live() -> dict[str, str | None]:
         # Held through the export too, which reads the file by path.
-        async with acquire_sandbox_to_change(workspace_id, x_user_id) as (sandbox, held):
+        async with acquire_sandbox_to_change(workspace_id, x_user_id, reading=True) as (sandbox, held):
             live_paths = paths.at(held)
             try:
                 canonical = await contained_target(
@@ -1398,7 +1399,7 @@ async def get_backup_status(
     # Sandbox is running: compare sandbox files against DB. Not ready, folder
     # moving or a failed scan all return DB-only info.
     try:
-        async with acquire_sandbox_to_change(workspace_id, x_user_id) as (sandbox, workspace):
+        async with acquire_sandbox_to_change(workspace_id, x_user_id, reading=True) as (sandbox, workspace):
             sandbox_meta = await FilePersistenceService.list_sandbox_files(
                 sandbox, layout=owner_layout(workspace)
             )

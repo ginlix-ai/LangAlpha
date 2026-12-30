@@ -426,6 +426,22 @@ class ComputerProviderOption(BaseModel):
     )
 
 
+class IdleStayMinutes(BaseModel):
+    """How long a hosted computer stays up once nothing runs on it."""
+
+    unattended: int = Field(description="After an automation's or wakeup's turn")
+    warm: int = Field(description="After a start ahead of a message that never came")
+    inactive: int = Field(description="After its owner's own use")
+
+
+class IdleStopProfiles(BaseModel):
+    """The minutes behind each `other_preference.computer_readiness`."""
+
+    saver: IdleStayMinutes
+    balanced: IdleStayMinutes = Field(description="The default")
+    ready: IdleStayMinutes
+
+
 class ComputerProvidersResponse(BaseModel):
     """The sandbox providers a new computer may be created on."""
 
@@ -442,6 +458,13 @@ class ComputerProvidersResponse(BaseModel):
     windows: bool = Field(
         False,
         description="Whether a pairing here gives a command that adds a Windows PC",
+    )
+    idle_stop: Optional[IdleStopProfiles] = Field(
+        None,
+        description=(
+            "How long a computer on the default hosted provider stays up unused; "
+            "null where this server makes no computer it would stop"
+        ),
     )
 
 

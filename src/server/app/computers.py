@@ -63,6 +63,7 @@ from src.server.database.workspace import (
     get_live_workspace_folders_for_computer,
 )
 from src.server.database.workspace_move import MoveRefused
+from src.server.services.idle_policy import stays_offered
 from src.server.services.platform_client import platform_gating_active
 from src.server.dependencies.usage_limits import (
     assert_provider_allowed,
@@ -88,6 +89,8 @@ from src.server.models.computer import (
     ComputerReinstallRequest,
     ComputerTierSpec,
     ComputerRemoveRequest,
+    IdleStayMinutes,
+    IdleStopProfiles,
     ComputerRemoveResponse,
     ComputerRenameRequest,
     ComputerRuntimeChoice,
@@ -667,6 +670,7 @@ async def list_computer_providers(x_user_id: ReadUserId):
     allowed = await get_provider_allowances(
         x_user_id, kinds, default_kind=sandbox.provider
     )
+    stays = stays_offered(sandbox)
     return ComputerProvidersResponse(
         providers=[
             ComputerProviderOption(
@@ -680,6 +684,12 @@ async def list_computer_providers(x_user_id: ReadUserId):
         ],
         tunnels=tunnels_enabled(),
         windows=windows_helper.available(),
+        idle_stop=stays and IdleStopProfiles(
+            **{
+                name: IdleStayMinutes(**{use: s // 60 for use, s in profile})
+                for name, profile in stays.items()
+            }
+        ),
     )
 
 

@@ -20,6 +20,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.contracts.computer_use import ComputerUse
 from src.server.database.computer_names import (
     COMPUTER_NAME_INDEX,
     ComputerNameTaken,
@@ -32,6 +33,8 @@ from src.server.database.sql_fences import (
     COMPUTER_COLS as _COMPUTER_COLS,
 )
 from src.server.database.sql_fences import (
+    activity_stamp,
+    readiness_col,
     computer_cols,
     FENCE_BINDABLE,
     advisory_key,
@@ -266,8 +269,8 @@ async def get_computer_for_workspace(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {computer_cols("c")}, w.dir_name, w.files_epoch, w.previous_root_dirs,
-                w.previous_dir_names, w.name AS workspace_name
+            SELECT {computer_cols("c")}, {readiness_col("c")}, w.dir_name, w.files_epoch,
+                w.previous_root_dirs, w.previous_dir_names, w.name AS workspace_name
             FROM computers c
             JOIN workspaces w ON w.computer_id = c.computer_id
             WHERE w.workspace_id = %s AND c.{FENCE_NOT_DELETED}
@@ -309,7 +312,7 @@ async def get_computer(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {_COMPUTER_COLS}
+            SELECT {_COMPUTER_COLS}, {readiness_col()}
             FROM computers
             WHERE computer_id = %s {status_filter}
             """,
@@ -453,7 +456,7 @@ async def get_computers_by_status(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {_COMPUTER_COLS}
+            SELECT {_COMPUTER_COLS}, {readiness_col()}
             FROM computers
             WHERE status = %s
             ORDER BY last_activity_at ASC NULLS FIRST, computer_id
@@ -1726,20 +1729,22 @@ async def stamp_computer_platform_secret_version(
 async def update_computer_activity(
     computer_id: str,
     *,
+    use: ComputerUse = "person",
     conn=None,
 ) -> bool:
-    """SQL cooldowns hold across workers; only update_workspace_activity knows which project to stamp."""
+    """SQL cooldowns hold across workers; only update_workspace_activity knows which project to stamp.
+    ``use``: who it leaves behind it (``services/idle_policy.py``)."""
+    stamp, due = activity_stamp()
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
             UPDATE computers
-            SET last_activity_at = NOW(), updated_at = NOW()
-            WHERE computer_id = %s
+            SET {stamp}, updated_at = NOW()
+            WHERE computer_id = %(computer_id)s
               AND {FENCE_NOT_DELETED}
-              AND (last_activity_at IS NULL
-                   OR last_activity_at < NOW() - INTERVAL '60 seconds')
+              AND {due}
             """,
-            (computer_id,),
+            {"computer_id": computer_id, "use": use},
         )
         return cur.rowcount > 0
 
@@ -1747,26 +1752,52 @@ async def update_computer_activity(
 async def stamp_running_computer(
     computer_id: str,
     *,
+    use: ComputerUse = "person",
+    cooldown: bool = False,
     conn=None,
 ) -> bool:
     """Stamp a machine's activity, answering whether it still reads running.
 
     The stamp and the guard are one write, so of a reconnect and a stop claimed
     on another worker exactly one wins: a stop first refuses the stamp, and a
-    stamp first moves updated_at under a stop judged on an earlier read. No
-    cooldown, whose skip would read as a stop; a cold attach is rare."""
+    stamp first moves updated_at under a stop judged on an earlier read.
+    ``cooldown``: skip the write, still answering True, while the machine's
+    stamps are fresh, for a caller too frequent to write each time. A write that
+    was due and missed waited on another worker's, which only a second read can
+    see: a stop, or a use that left the stamps fresh."""
+    stamp, due = activity_stamp()
+    write_if = due if cooldown else "TRUE"
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            UPDATE computers
-            SET last_activity_at = NOW(), updated_at = NOW()
-            WHERE computer_id = %s
-              AND {FENCE_NOT_DELETED}
-              AND status = 'running'
+            WITH stamped AS (
+                UPDATE computers
+                SET {stamp}, updated_at = NOW()
+                WHERE computer_id = %(computer_id)s
+                  AND {FENCE_NOT_DELETED}
+                  AND status = 'running'
+                  AND {write_if}
+                RETURNING 1
+            )
+            SELECT EXISTS (SELECT 1 FROM stamped) OR EXISTS (
+                SELECT 1 FROM computers
+                WHERE computer_id = %(computer_id)s
+                  AND {FENCE_NOT_DELETED}
+                  AND status = 'running'
+                  AND NOT ({write_if})
+            ) AS running
             """,
+            {"computer_id": computer_id, "use": use},
+        )
+        row = await cur.fetchone()
+        if (row and row["running"]) or not cooldown:
+            return bool(row and row["running"])
+        await cur.execute(
+            f"SELECT 1 FROM computers WHERE computer_id = %s"
+            f" AND {FENCE_NOT_DELETED} AND status = 'running'",
             (computer_id,),
         )
-        return cur.rowcount > 0
+        return await cur.fetchone() is not None
 
 
 async def fence_running_computer(
@@ -2116,7 +2147,7 @@ async def list_computers_behind_toolset(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {_COMPUTER_COLS}
+            SELECT {_COMPUTER_COLS}, {readiness_col()}
             FROM computers
             WHERE status = 'running'
               AND provider_ref IS NOT NULL

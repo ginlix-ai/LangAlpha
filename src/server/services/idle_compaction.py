@@ -16,7 +16,7 @@ and a firing whose deadline passed unclaimed is dropped without a call. The firi
 it builds the thread's agent.
 
 A firing uses a computer only while it runs, unless it is one the idle sweep
-stops (``starts_computer``): that stops well before any firing, so the firing
+stops (``starts_computer``): that has mostly stopped by any firing, so the firing
 starts it and the sweep stops it again after. A Claude Code thread whose CLI runs off
 the workspace's computer (``cli_off_computer``) uses none of it: its firing
 needs only the computer the CLI runs on.

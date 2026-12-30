@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Optional
 
+from src.server.contracts.computer_use import ComputerUse
+
 #: What can ask for a start. A turn records its origin (``turn_kinds``), and
 #: a Chief of Staff hand-off is ``delegated``. ``unknown`` is a start nothing
 #: named, which is how a caller still missing a cause shows up in the data.
@@ -70,3 +72,6 @@ class Cause:
     #: When it was asked for, so a start that waited behind a lock or another
     #: worker's claim is timed from the ask.
     at: datetime
+    #: What the use counts as (``idle_policy.use_now``) where the name alone
+    #: would misplace it.
+    use: Optional[ComputerUse] = None

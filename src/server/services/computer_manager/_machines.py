@@ -77,6 +77,7 @@ from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_usage.events import note_start_failure, note_start_path
+from src.server.services.idle_policy import use_now
 from src.server.contracts.computer_errors import (
     MachineLockTimeout,
     NeedsComputer,
@@ -1162,7 +1163,7 @@ class MachineLifecycleMixin:
                 # data before any acquire writes a token. A built sandbox takes
                 # one only now, as the save is fenced on the row naming it.
                 await self._keep_computer_tokens(computer_id, user_id, session.sandbox)
-            await update_computer_activity(computer_id)
+            await update_computer_activity(computer_id, use=use_now())
             logger.info(
                 f"Computer {computer_id} is running on sandbox {sandbox_id} "
                 f"({'reconnected' if reconnected else 'built'})"

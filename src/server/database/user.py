@@ -905,11 +905,14 @@ _KEPT_MODEL_KEYS: frozenset[str] = frozenset(MOVED_MODEL_KEYS) | {
     "search_depth",
 }
 
+#: Other settings a reset of the profile leaves alone, being no part of it.
+_KEPT_KEYS: frozenset[str] = _KEPT_MODEL_KEYS | {"computer_readiness"}
+
 
 async def delete_user_preferences(user_id: str) -> bool:
     """Reset the investing profile and agent settings. Keep model settings,
-    all feature switches (including opt-outs and server grants), and the
-    account setup stamp. Return whether a row existed.
+    how long computers stay up, all feature switches (including opt-outs and
+    server grants), and the account setup stamp. Return whether a row existed.
     """
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -926,7 +929,7 @@ async def delete_user_preferences(user_id: str) -> bool:
             model = (row or {}).get("model_preference")
             model = model if isinstance(model, dict) else {}
             overrides = other.get("feature_overrides")
-            saved: dict[str, Any] = {k: v for k, v in other.items() if k in _KEPT_MODEL_KEYS}
+            saved: dict[str, Any] = {k: v for k, v in other.items() if k in _KEPT_KEYS}
             if isinstance(overrides, dict) and overrides:
                 saved["feature_overrides"] = overrides
             if other.get(ACCOUNT_SETUP_KEY) is not None:

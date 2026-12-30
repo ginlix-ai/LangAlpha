@@ -20,6 +20,7 @@ from harness.core.sandbox.runtime import (
     SandboxTransientError,
 )
 
+from src.server.contracts.computer_use import ComputerUse
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,
     clear_computer_host_unavailable,
@@ -262,6 +263,7 @@ class ProviderMixin:
         sandbox_id: str,
         *,
         runtime: Optional[SandboxRuntime] = None,
+        use: ComputerUse = "person",
     ) -> bool:
         """``keep_computer_alive`` for the computer a workspace is on. The row
         is read, never adopted onto a computer, since this runs for traffic
@@ -269,7 +271,7 @@ class ProviderMixin:
         from src.server.database.computer import get_computer_for_workspace
 
         computer = await get_computer_for_workspace(workspace_id)
-        return await self.keep_computer_alive(computer, sandbox_id, runtime=runtime)
+        return await self.keep_computer_alive(computer, sandbox_id, runtime=runtime, use=use)
 
     async def keep_computer_alive(
         self,
@@ -277,10 +279,11 @@ class ProviderMixin:
         sandbox_id: str,
         *,
         runtime: Optional[SandboxRuntime] = None,
+        use: ComputerUse = "person",
     ) -> bool:
         """Count use neither the provider nor a turn shows (preview traffic, an
-        open preview's health poll, a background command) as activity. False
-        when the computer is not running this sandbox, which then stays as it
+        open preview's health poll, a background command) as activity, of the
+        kind ``use`` says (``services/idle_policy.py``). False when the computer is not running this sandbox, which then stays as it
         is.
 
         Both clocks are pushed out: the provider's deadline, and the stamp the
@@ -308,7 +311,7 @@ class ProviderMixin:
         except SandboxTransientError:
             # Paused since the row was read: it stays paused.
             return False
-        await update_computer_activity(str(computer["computer_id"]))
+        await update_computer_activity(str(computer["computer_id"]), use=use)
         return True
 
     def measures_disk(self, computer: Dict[str, Any]) -> bool:

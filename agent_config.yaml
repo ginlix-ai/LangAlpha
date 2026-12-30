@@ -40,10 +40,22 @@ sandbox:
   # progress_followers_max: 64 # computers one server worker follows live progress on at once
   # Each provider section below takes progress_stream (default true: stream live progress where the provider can) and progress_tick_s (default 1, at least 1: seconds between held reads where it is not streamed)
 
+  # Seconds a hosted computer stays up once nothing runs on it, in the profiles
+  # people pick from in Settings > Computers. A stopped one starts again in
+  # seconds. Computers kept always on, and machines users bring, are never stopped.
+  # - unattended: after an automation's or wakeup's turn
+  # - warm: after a start ahead of a message that never came. The web app asks
+  #   again every 4 minutes while someone works in it, so keep this above that.
+  # - inactive: after a person's own use
+  idle_stop:
+    saver: { unattended: 120, warm: 300, inactive: 300 }
+    balanced: { unattended: 300, warm: 300, inactive: 1200 } # the default
+    ready: { unattended: 300, warm: 600, inactive: 3600 }
+
   # Daytona cloud sandbox configuration
   daytona:
     base_url: "https://app.daytona.io/api"
-    auto_stop_interval: 1800 # seconds idle before Daytona stops the sandbox; the server stops it 10 minutes earlier (20 min), so a return pays a ~2 s start
+    auto_stop_interval: 4200 # seconds idle before Daytona stops the sandbox itself, a backstop: the server stops it first (idle_stop above), and no stay is longer than this less 10 minutes
     auto_archive_interval: 604800 # 7 days in seconds — keep workspaces "stopped" (fast restart) longer before moving to cold storage
     auto_delete_interval: 7776000 # 90 days in seconds — total lifetime before a dormant sandbox is garbage-collected
     host_unavailable_rebuild_after_minutes: 60 # rebuild a computer from its backup once its sandbox's host has refused starts, or left it mid-start or mid-stop, this long (the old sandbox is kept); 0 always waits
@@ -58,7 +70,7 @@ sandbox:
   # E2B cloud sandbox configuration. Needs E2B_API_KEY; archive is not
   # supported on this provider.
   e2b:
-    auto_stop_interval: 1500 # seconds idle before E2B pauses the sandbox; the server pauses it 10 minutes earlier (15 min). A pause keeps memory and processes, and resumes in about a second
+    auto_stop_interval: 4200 # seconds idle before E2B pauses the sandbox itself, a backstop as Daytona's is, up to max_timeout. A pause keeps memory and processes, and resumes in about a second
     max_timeout: 3600 # longest continuous run your plan allows (Hobby 3600, Pro 86400); caps every timeout
     template_name: "langalpha" # prefix of the per-tier templates: <template_name>-<tier>-<hash>
     template_auto_create: true # build a tier's template on first use if missing (takes minutes); false requires `make e2b-templates`
@@ -80,7 +92,7 @@ sandbox:
   daytona_v2:
     region: "us" # where computers run; a wide region lets Daytona place each one where it has room
     image_region: "us-east-ash-1" # where the image is built; one place, not a wide region
-    auto_stop_interval: 1800 # seconds idle before Daytona pauses the sandbox; the server pauses it 10 minutes earlier (20 min)
+    auto_stop_interval: 4200 # seconds idle before Daytona pauses the sandbox itself, a backstop as the first platform's is
     keep_memory_hours: 24 # how long a stopped computer keeps its memory, so it comes back with its processes running. Daytona bills the memory it holds; past this only the disk is kept and a start boots from it. 0 never keeps it
     max_timeout: 86400 # the longest one run may last before Daytona pauses the sandbox; use renews it
     reserved_cores: 0.125 # cores held for a computer at all times; it can use up to its tier's size, and Daytona bills what it uses above these
@@ -339,8 +351,8 @@ compaction:
   # read the history at the cached rate and the next turn does not wait.
   # threshold_tokens: the least context the one keeping the tail runs at;
   # unset takes cold_compact_tokens. start_computer: start a cloud computer
-  # the idle sweep stopped to run the summary, which the sweep stops again an
-  # idle timeout later unless it is used; false summarizes only on computers
+  # the idle sweep stopped to run the summary, which the sweep stops again
+  # after its warm stay (sandbox.idle_stop) unless it is used; false summarizes only on computers
   # the sweep never stops (always-on, or a machine the user brings). A Claude
   # Code thread whose CLI runs off its workspace's computer (on the user's
   # own, or in the server) uses none of it, so it is summarized either way.
