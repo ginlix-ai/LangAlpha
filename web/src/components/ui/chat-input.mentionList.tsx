@@ -5,7 +5,7 @@ import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { relativeTime } from '@/lib/format';
-import { motion, useIsPresent } from '@/lib/framer';
+import { motion } from '@/lib/framer';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { cn } from '@/lib/utils';
 import { BotAvatar } from '@/pages/ChatAgent/components/bots/BotAvatar';
@@ -34,7 +34,6 @@ export function MentionList({ listId, listRef, groups, pending, query, listsFile
   onHover: (key: string) => void;
 }) {
   const { t } = useTranslation();
-  const present = useIsPresent();
   const labels = {
     here: inBotChat ? t('chatView:chat.mention.botThreads', { name: inBotChat }) : t('chatView:chat.mention.workspaceThreads'),
     recent: t('chatView:chat.mention.recentThreads'),
@@ -53,7 +52,6 @@ export function MentionList({ listId, listRef, groups, pending, query, listsFile
       data-slot="menu"
       className={cn('mention-autocomplete mention-autocomplete-threads', below && 'mention-autocomplete-below')}
       ref={listRef}
-      inert={!present}
       {...(below ? MENU_PRESENCE_BELOW : MENU_PRESENCE)}
     >
       {groups.map(({ id, rows: listed }) => (

@@ -6,22 +6,23 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DURATION } from '@/lib/motion';
 import { CommentPopover, type CommentPopoverProps } from '../CommentPopover';
 
-type Fade = { from: number; to: number; duration?: number; set: (v: number) => void; finish: () => void };
-const framer = vi.hoisted(() => ({ fades: [] as Fade[] }));
-vi.mock('@/lib/framer', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  animate: (from: number, to: number, opts: { duration?: number; onUpdate: (v: number) => void }) => {
-    let finish = () => {};
-    const done = new Promise<void>((resolve) => { finish = resolve; });
-    framer.fades.push({ from, to, duration: opts.duration, set: opts.onUpdate, finish });
-    return { stop: () => {}, then: (go: () => void) => done.then(go) };
-  },
-}));
+/** jsdom plays no animations: each one asked for, for a test to finish. */
+type Fade = { el: Element; frames: Keyframe[]; duration: unknown; cancelled: boolean; onfinish: (() => void) | null };
+const fades: Fade[] = [];
+beforeEach(() => {
+  fades.length = 0;
+  Element.prototype.animate = function (this: Element, frames, timing) {
+    const fade: Fade = { el: this, frames: frames as Keyframe[], duration: (timing as KeyframeAnimationOptions).duration, cancelled: false, onfinish: null };
+    fades.push(fade);
+    return Object.assign(fade, { cancel: () => { fade.cancelled = true; } }) as unknown as Animation;
+  };
+});
+afterEach(() => { delete (Element.prototype as Partial<Element>).animate; });
 
 function boundary(): HTMLElement {
   const el = document.createElement('div');
@@ -71,28 +72,36 @@ describe('a box leaving', () => {
     expect(anchorStyle(container)).toEqual(open);
   });
 
-  it('fades where it stands on the clock its pin and marks leave on, never shrinking toward a corner', async () => {
+  it('fades where it stands on the clock its pin and marks leave on, never shrinking toward a corner', () => {
     const edge = boundary();
-    framer.fades.length = 0;
     const onGone = vi.fn();
     const { rerender } = render(box({ boundary: edge, onGone }));
-    expect(framer.fades).toHaveLength(0);
+    expect(fades).toHaveLength(0);
     const el = document.querySelector<HTMLElement>('.page-comment-box')!;
     rerender(box({ boundary: edge, onGone, open: false, point: null, clear: null }));
     // Held mounted while it fades, and let go once the fade has played.
     expect(el.isConnected).toBe(true);
-    expect(framer.fades).toHaveLength(1);
-    expect(framer.fades[0]).toMatchObject({ from: 1, to: 0, duration: DURATION.exit });
-    framer.fades[0].set(0.4);
-    expect(el.style.opacity).toBe('0.4');
+    expect(fades).toHaveLength(1);
+    expect(fades[0]).toMatchObject({ frames: [{ opacity: '1' }, { opacity: 0 }], duration: DURATION.exit * 1000 });
+    expect(fades[0].el).toBe(el);
     expect(onGone).not.toHaveBeenCalled();
-    framer.fades[0].finish();
-    await waitFor(() => expect(onGone).toHaveBeenCalledTimes(1));
+    fades[0].onfinish?.();
+    expect(onGone).toHaveBeenCalledTimes(1);
 
     // No exit of the stylesheet's own: no pop out, and no transition easing each frame again.
     const css = readFileSync(resolve(__dirname, '../CommentLayer.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const closed = /\.page-comment-box\.pop-in\[data-state='closed'\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(closed).toMatch(/animation:\s*none/);
     expect(closed).toMatch(/transition:\s*none/);
+  });
+
+  it('is whole again when it is reopened mid-fade', () => {
+    const edge = boundary();
+    const { rerender } = render(box({ boundary: edge }));
+    const el = document.querySelector<HTMLElement>('.page-comment-box')!;
+    rerender(box({ boundary: edge, open: false, point: null, clear: null }));
+    rerender(box({ boundary: edge }));
+    expect(fades[0].cancelled).toBe(true);
+    expect(el.style.opacity).toBe('');
   });
 });

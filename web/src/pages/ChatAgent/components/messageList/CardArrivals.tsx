@@ -3,7 +3,7 @@ import { animate } from '@/lib/framer';
 import { followHeight } from '@/lib/followHeight';
 import { cssEase, DURATION, EASE_OUT, STAGGER, TWEEN } from '@/lib/motion';
 import { isPageUnseen } from '@/lib/pageVisibility';
-import { RISE_IN_PX, RISE_OUT_PX } from './LiveRow';
+import { RISE_IN_PX, RISE_OUT_PX } from './rowContent';
 import { CardCallsContext } from './cardCalls';
 import { pickSource, splitGrowth } from './cardArrivalPlan';
 import { isFreshArrival, playEntrance } from './transcriptMotion';
@@ -46,6 +46,9 @@ interface Drawn extends Place {
   node: HTMLElement;
   /** What the reader saw there, drawn in a card's box while it fades. */
   look: HTMLElement;
+  /** Draws `look` as it was seen, on a block, whose rows end their moves as
+   *  React lets them go. */
+  restore?: () => void;
 }
 
 interface Landing {
@@ -96,11 +99,32 @@ const placeIn = (origin: DOMRect, el: HTMLElement): Place => {
   return { top: rect.top - origin.top, height: rect.height };
 };
 
+/** How a row is drawn now, and what draws it so again. A row still coming in
+ *  moves by animations, which neither a copy of it nor a row that has left
+ *  plays. */
+function readLook(row: HTMLElement): (on: HTMLElement) => void {
+  const drawn = [row, row.firstElementChild].map((el) => {
+    if (!(el instanceof HTMLElement)) return null;
+    const { opacity, transform } = getComputedStyle(el);
+    return { opacity, transform };
+  });
+  return (on) => [on, on.firstElementChild].forEach((el, i) => {
+    if (el instanceof HTMLElement) Object.assign(el.style, drawn[i]);
+  });
+}
+
+/** A block, which is its own look: it is only ever shown once React has let it go. */
+function drawnBlock(origin: DOMRect, block: HTMLElement): Drawn {
+  const rows = [...block.querySelectorAll<HTMLElement>('[data-call-row], [data-step-row]')].map((row) => ({ row, draw: readLook(row) }));
+  return { ...placeIn(origin, block), node: block, look: block, restore: () => rows.forEach(({ row, draw }) => draw(row)) };
+}
+
 /** The row with its block's boxes around it, emptied of everything else, so
  *  the block's own rules (`.live-zone [data-status-line] .titem`) still draw
  *  it once it stands on its own. */
 function copyRow(row: HTMLElement, block: HTMLElement | null): HTMLElement {
   let look = row.cloneNode(true) as HTMLElement;
+  readLook(row)(look);
   for (let el = row.parentElement; block && el && el !== block.parentElement; el = el.parentElement) {
     const shell = el.cloneNode(false) as HTMLElement;
     shell.append(look);
@@ -192,7 +216,7 @@ export class CardArrivals extends React.Component<CardArrivalsProps> {
         return [{
           key,
           box: placeIn(origin, box),
-          blocks: [...blocks].map((block) => ({ ...placeIn(origin, block), node: block, look: block })),
+          blocks: [...blocks].map((block) => drawnBlock(origin, block)),
         }];
       }),
       landings: landing.map(({ key, call }) => ({
@@ -201,8 +225,7 @@ export class CardArrivals extends React.Component<CardArrivalsProps> {
           const block = row.closest<HTMLElement>('[data-activity-block]');
           return {
             row: { ...placeIn(origin, row), node: row, look: copyRow(row, block) },
-            // The block itself: it is only ever shown once React has let it go.
-            block: block && { ...placeIn(origin, block), node: block, look: block },
+            block: block && drawnBlock(origin, block),
           };
         }),
       })),
@@ -230,6 +253,7 @@ export class CardArrivals extends React.Component<CardArrivalsProps> {
       const reach = Math.max(0, Math.max(...gone.map((block) => block.top + block.height)) - (before.top + before.height));
       if (reach < 1) continue;
       given += reach;
+      gone[0].restore?.();
       joins.push({ box, content, from: place.height + reach, ghost: { look: gone[0].look, top: gone[0].top - place.top } });
     }
     const drawnLooks = new Set<HTMLElement>();
@@ -248,6 +272,7 @@ export class CardArrivals extends React.Component<CardArrivalsProps> {
       if (!content && !source) continue;
       const drawsLook = !!source && !drawnLooks.has(source.look);
       if (source) drawnLooks.add(source.look);
+      if (drawsLook) source.restore?.();
       const listChild = listChildOf(box, list);
       plans.push({
         box,

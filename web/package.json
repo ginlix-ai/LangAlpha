@@ -39,7 +39,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
-    "framer-motion": "^13.5.1",
+    "framer-motion": "^15.0.3",
     "html2canvas": "^1.4.1",
     "i18next": "^26.7.2",
     "jszip": "^3.10.2",

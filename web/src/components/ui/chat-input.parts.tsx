@@ -10,7 +10,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLocale } from '@/hooks/useLocale';
 import { useObjectUrl } from '@/hooks/useObjectUrl';
 import { formatBytes } from '@/lib/format';
-import { motion, useIsPresent } from '@/lib/framer';
+import { motion } from '@/lib/framer';
 import { cn } from '@/lib/utils';
 import ImageLightbox from '@/pages/ChatAgent/components/ImageLightbox';
 import { isImageFile } from '@/pages/ChatAgent/utils/fileUpload';
@@ -467,9 +467,10 @@ export function IconToggle({
  * motion element an AnimatePresence around it opens and closes; the menu is
  * absolutely placed, so the motion stays on the element itself, where a
  * wrapper would take a gap in the composer's column and, while it moved, be
- * the box the menu is placed against. A closing menu is inert: its rows still
- * hold the draft as it was, and a second press on one would splice into the
- * draft the first press already changed. */
+ * the box the menu is placed against. AnimatePresence makes a closing menu
+ * inert, which this needs: its rows still hold the draft as it was, and a
+ * second press on one would splice into the draft the first press already
+ * changed. */
 
 export function SlashCommandList({
   listId,
@@ -491,7 +492,6 @@ export function SlashCommandList({
   onHover: (idx: number) => void;
 }) {
   const { t } = useTranslation();
-  const present = useIsPresent();
   return (
     <motion.div
       id={listId}
@@ -500,7 +500,6 @@ export function SlashCommandList({
       data-slot="menu"
       className={cn('mention-autocomplete', below && 'mention-autocomplete-below')}
       ref={listRef}
-      inert={!present}
       {...(below ? MENU_PRESENCE_BELOW : MENU_PRESENCE)}
     >
       {commands.length === 0 ? (
