@@ -12,7 +12,7 @@ import { formatOrderTime } from '../utils/format';
 function Reconnect() {
   const { t } = useTranslation();
   return (
-    <Link to={CONNECTIONS_HREF} {...buttonSlot('outline')} className={buttonClass({ variant: 'outline', size: 'sm', className: 'tap-target' })}>
+    <Link to={CONNECTIONS_HREF} {...buttonSlot()} className={buttonClass({ size: 'sm', className: 'tap-target' })}>
       {t('orders:stale.reconnect')}
     </Link>
   );
@@ -23,7 +23,7 @@ export function DisconnectedNotice({ vendor }: { vendor: string }) {
   const { t } = useTranslation();
   const vendorLabel = useDirectToolVendorLabel(vendor);
   return (
-    <NoticePanel icon={Unplug} tone="warning" role="status" className="orders-notice sm:items-center" actions={<Reconnect />}>
+    <NoticePanel icon={Unplug} tone="warning" role="status" className="orders-notice" actions={<Reconnect />}>
       {t('orders:stale.disconnectedList', { vendor: vendorLabel })}
     </NoticePanel>
   );

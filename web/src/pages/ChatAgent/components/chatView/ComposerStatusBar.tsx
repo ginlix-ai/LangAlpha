@@ -170,7 +170,7 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
             {shown?.failure ? (
               <StartFailureNote failure={shown.failure} computer={computer} stale={shown.stale} className="mt-2" />
             ) : trouble ? (
-              <MacTroubleNotice trouble={trouble} computer={computer} className="mt-2 px-3" />
+              <MacTroubleNotice trouble={trouble} computer={computer} className="mt-2" />
             ) : statusIsConnection(computer) ? (
               <ConnectionNotes
                 computer={computer}

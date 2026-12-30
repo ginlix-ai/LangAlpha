@@ -80,7 +80,7 @@ function ConnectionLine({ connection, state, className, fix, brief, onKeepAwake 
   if (fix) {
     return (
       <div className={className} data-testid="computer-connection" data-state={state} data-reason={connection.away?.reason}>
-        <NoticePanel role="status" icon={Unplug} title={asTitle(shown.lead)} actions={fix} className="computer-notice">
+        <NoticePanel role="status" icon={Unplug} tone="warning" title={asTitle(shown.lead)} actions={fix} className="computer-notice">
           <Line words={{ ...shown, lead: '' }} onAction={onKeepAwake} />
         </NoticePanel>
       </div>

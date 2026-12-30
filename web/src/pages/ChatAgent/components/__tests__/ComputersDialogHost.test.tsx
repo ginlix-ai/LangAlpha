@@ -329,6 +329,42 @@ describe('ComputersDialogHost, preparation outcomes', () => {
     expect(mockToast).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the owner of a machine to its page, which offers no Start', async () => {
+    const own = { ...preparing(), kind: 'ssh' };
+    mockGetComputers.mockResolvedValue(list(own));
+    const { queryClient } = await mount();
+    act(() => { queryClient.setQueryData(queryKeys.computers.lists(), list({ ...own, status: 'error' })); });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledOnce());
+    const { container } = render(<>{mockToast.mock.calls[0][0].description}</>);
+    expect(container).toHaveTextContent('Try again from its page.');
+  });
+
+  it("announces the first failure on the user's own machine and leaves a failed retry to the page it was retried on", async () => {
+    const own = { ...preparing(), kind: 'ssh' };
+    const start_failure = { code: 'install_failed', detail: 'No space left.', at: '2026-01-01T00:00:00Z' };
+    mockGetComputers.mockResolvedValue(list(own));
+    const { queryClient } = await mount();
+    // Each read reaches the host before the next, as polls do.
+    const read = (over: object) => act(async () => {
+      queryClient.setQueryData(queryKeys.computers.lists(), list({ ...own, ...over }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // The reason reaches the row before the status that ends the start.
+    await read({ start_failure });
+    await read({ status: 'stopped', start_failure });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledOnce());
+
+    // A retry clears the reason from the row while it runs.
+    await read({ status: 'starting', start_failure: null });
+    await read({ status: 'stopped', start_failure });
+    expect(mockToast).toHaveBeenCalledOnce();
+
+    await read({ status: 'starting', start_failure: null });
+    await read({ status: 'running', start_failure: null });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+    expect(mockToast.mock.calls[1][0].title).toBe('Alpha Research is ready');
+  });
+
   it("names a failed preparation's reason and that Start tries again, then re-reads the row", async () => {
     mockGetComputers.mockResolvedValue(list(preparing()));
     const { queryClient } = await mount();

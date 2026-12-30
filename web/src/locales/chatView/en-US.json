@@ -354,6 +354,11 @@
     "errorUpstreamHeadline": "The model provider returned an error",
     "errorUpstreamHeadlineStatus": "The model provider returned an error ({{status}})",
     "errorInternalHeadline": "Something went wrong on our end",
+    "computerNotReady": {
+      "titleMac": "Your Mac couldn't start",
+      "titleNamed": "{{name}} couldn't start",
+      "title": "This workspace's computer couldn't start"
+    },
     "computerUnreachable": {
       "titleMac": "Couldn't reach your Mac",
       "titleNamed": "Couldn't reach {{name}}",

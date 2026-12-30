@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { apiErrorObject } from '@/api/errors';
 import { Button } from '@/components/ui/button';
+import { NoticePanel } from '@/components/ui/notice-panel';
 import { useCheckComputerRuntime, useRepairComputerRuntime, useTurnOnAutomaticStart } from '../hooks/useComputerRuntime';
 import { useBrowserInstallation } from '../hooks/useBrowserInstallation';
 import { BrowserInstallRow, EnableBrowser } from './BrowserInstallRow';
@@ -61,15 +62,13 @@ export function RuntimeHealth({ id, overview, onReview, browserEnabled, browserP
     const label = !result ? t('computers:computer.page.installation')
       : healthy ? t('computers:computer.page.healthy') : result.python ? t('computers:computer.page.problems', { count: problems }) : t('computers:computer.page.pythonRepair');
     return (
-      <div className="computer-check">
-        <Icon size={18} style={{ color: healthy ? 'var(--color-success)' : result || check.isError ? 'var(--color-warning)' : undefined }} />
-        <div aria-live="polite">
-          <strong>{label}</strong>
-          <p>{check.isError ? t('computers:computer.ssh.checkFailed') : result
-            ? checkedAt
-            : t('computers:computer.page.checkHint')}</p>
-        </div>
-        {result || check.isError ? (
+      <NoticePanel
+        className="computer-notice"
+        role="status"
+        icon={Icon}
+        tone={problems || check.isError ? 'warning' : 'quiet'}
+        title={label}
+        actions={result || check.isError ? (
           <Button size="sm" variant="outline" data-open="check" onClick={() => { setConfirm(false); onReview?.(); }}>
             {t(healthy ? 'computers:computer.page.results' : 'computers:computer.page.review')}
           </Button>
@@ -78,7 +77,9 @@ export function RuntimeHealth({ id, overview, onReview, browserEnabled, browserP
             {t(check.isPending ? 'computers:computer.ssh.checkingRuntime' : 'computers:computer.ssh.checkRuntime')}
           </Button>
         )}
-      </div>
+      >
+        {check.isError ? t('computers:computer.ssh.checkFailed') : result ? checkedAt : t('computers:computer.page.checkHint')}
+      </NoticePanel>
     );
   }
   return (

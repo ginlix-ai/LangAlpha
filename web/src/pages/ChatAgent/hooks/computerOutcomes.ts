@@ -15,7 +15,7 @@ import { createValueStore } from '@/lib/valueStore';
 import type { Computer } from '@/types/api';
 
 import { activeSpecChange } from '../components/specChangeUi';
-import { isComputerPreparing } from '../utils/computerStatus';
+import { isComputerPreparing, statusIsConnection } from '../utils/computerStatus';
 
 export interface OutcomeWatch {
   /** Machines seen being prepared whose outcome has not been announced yet. */
@@ -29,6 +29,13 @@ export interface OutcomeWatch {
   /** Spec changes seen in progress, by computer, with the change's start so a
    *  stale row that predates it is not read as its outcome. */
   specChanges: ReadonlyMap<string, string>;
+  /**
+   * Machines the user brings that last settled on a failed start. The failure
+   * stays shown wherever one is used from, with its Try again, so a retry
+   * that fails is answered there. Read off settled rows only: a first
+   * failure's reason can reach the row before its status does.
+   */
+  failed: ReadonlySet<string>;
 }
 
 export interface PreparationOutcome {
@@ -47,7 +54,7 @@ export interface ComputerOutcomes {
   idle: string[];
 }
 
-const EMPTY_WATCH: OutcomeWatch = { preparing: new Set(), ready: new Set(), specChanges: new Map() };
+const EMPTY_WATCH: OutcomeWatch = { preparing: new Set(), ready: new Set(), specChanges: new Map(), failed: new Set() };
 
 /** What the announcing host has seen under way, kept across its remounts. */
 export const computerOutcomeWatch = createValueStore<OutcomeWatch>(EMPTY_WATCH);
@@ -59,12 +66,13 @@ registerAuthReset(() => computerOutcomeWatch.set(EMPTY_WATCH));
  * once, because it leaves the watch as it is returned. A preparation that
  * ends running is ready, stopped or error is a failure, and one that settles
  * anywhere else (deleted) or leaves the list is dropped quietly, as is a spec
- * change on a machine that left the list.
+ * change on a machine that left the list, and a repeated failure (`failed`).
  */
 export function reduceComputerOutcomes(prev: OutcomeWatch, computers: readonly Computer[]): ComputerOutcomes {
   const preparing = new Set<string>();
   const ready = new Set(prev.ready);
   const specChanges = new Map<string, string>();
+  const failed = new Set<string>();
   const preparations: PreparationOutcome[] = [];
   const settled: Computer[] = [];
   const idle: string[] = [];
@@ -76,6 +84,7 @@ export function reduceComputerOutcomes(prev: OutcomeWatch, computers: readonly C
 
     if (isComputerPreparing(computer)) {
       if (!ready.has(id)) preparing.add(id);
+      if (prev.failed.has(id)) failed.add(id);
     } else {
       idle.push(id);
       if (prev.preparing.has(id)) {
@@ -85,9 +94,10 @@ export function reduceComputerOutcomes(prev: OutcomeWatch, computers: readonly C
         } else if (computer.status === 'stopped' || computer.status === 'error') {
           // A failed preparation leaves the row stopped; the error frame says it
           // first, and a stream that missed that frame reconciles to stopped.
-          preparations.push({ computer, ready: false });
+          if (!prev.failed.has(id)) preparations.push({ computer, ready: false });
         }
       }
+      if (computer.start_failure && statusIsConnection(computer)) failed.add(id);
     }
 
     const running = activeSpecChange(computer);
@@ -104,5 +114,5 @@ export function reduceComputerOutcomes(prev: OutcomeWatch, computers: readonly C
     if (!listed.has(id)) idle.push(id);
   }
 
-  return { watch: { preparing, ready, specChanges }, preparations, specChanges: settled, idle };
+  return { watch: { preparing, ready, specChanges, failed }, preparations, specChanges: settled, idle };
 }

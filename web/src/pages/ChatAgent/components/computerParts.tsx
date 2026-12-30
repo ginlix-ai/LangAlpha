@@ -251,7 +251,9 @@ export function ComputerNotes({ computer, thisMac, variant, fix, prepareHintId, 
   if (trouble) {
     notes.push(variant === 'card'
       ? <MacTroubleLine key="thisMac" trouble={trouble} className="computer-card-note" />
-      : <MacTroubleNotice key="thisMac" trouble={trouble} computer={computer} onSeeWhy={onSeeWhy} className="computer-notice" />);
+      : <MacTroubleNotice key="thisMac" trouble={trouble} computer={computer} onSeeWhy={onSeeWhy} className="computer-notice"
+        // Its notice stands in for the connection's line, which would hold it.
+        fix={!shown?.failure && connectionLineShows(computer) ? fix : undefined} />);
   }
   const settingUpPython = computer.status === 'starting' && !!computer.ssh?.runtime_profile;
   if (settingUpPython) {
@@ -291,7 +293,7 @@ export function ComputerNotes({ computer, thisMac, variant, fix, prepareHintId, 
       )}
       {/* Held stopped by a failure from before it paired elsewhere, it has neither a failure to show nor a line. */}
       {fix && !shown?.failure && !connectionLineShows(computer) && (
-        <NoticePanel icon={Unplug} actions={fix} className="computer-notice">{t('computer.connection.pairedElsewhere')}</NoticePanel>
+        <NoticePanel icon={Unplug} tone="warning" actions={fix} className="computer-notice">{t('computer.connection.pairedElsewhere')}</NoticePanel>
       )}
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}

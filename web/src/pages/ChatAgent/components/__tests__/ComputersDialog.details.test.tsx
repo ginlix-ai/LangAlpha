@@ -234,7 +234,7 @@ describe('ComputersDialog: details', () => {
   it('keeps a healthy check across the report and treats the browser as optional', async () => {
     const user = userEvent.setup();
     mockGetComputers.mockResolvedValue(withSecond({
-      kind: 'ssh', status: 'running',
+      kind: 'ssh', status: 'running', provider_ref: 'second',
       ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal', reuse_dependencies: true },
     }));
     vi.mocked(checkComputerRuntime).mockResolvedValue({

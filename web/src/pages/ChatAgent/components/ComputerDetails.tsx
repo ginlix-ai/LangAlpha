@@ -133,10 +133,11 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const upgrading = useUpgradingRuntime(computer.computer_id);
   const workspace = workspaceId && computer.status === 'running' && !upgrading
     ? { id: computer.computer_id, workspaceId } : null;
-  // Its checks run on the machine, so one that is away offers none.
+  // Its checks run on the machine, so one that is away offers none, nor one
+  // whose first setup never finished, with nothing there to check.
   const away = ownMachineOffline(computer) || !!thisMac?.trouble;
   const remedy = remedyShown(computer, thisMac?.trouble ?? null);
-  const canCheck = !upgrading && !away && !!computer.ssh && ['running', 'error', 'stopped'].includes(computer.status);
+  const canCheck = !upgrading && !away && !!computer.ssh && !!computer.provider_ref && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
   const summary = [
@@ -223,7 +224,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
                 <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
                 {/* The way on for a machine no try will ever set up. */}
                 {remedy === 'retry' && !!computer.workspace_count && total > 1 && (
-                  <Button size="sm" variant="ghost" data-open="move" onClick={() => setPage('move')}>
+                  <Button size="sm" variant="outline" data-open="move" onClick={() => setPage('move')}>
                     {t('computers:computer.page.move')}
                   </Button>
                 )}

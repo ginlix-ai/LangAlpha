@@ -234,7 +234,8 @@
       "readyTitle": "{{name}} 已准备就绪",
       "readyDesc": "现在可以在上面创建工作区了。",
       "failedTitle": "无法准备 {{name}}",
-      "retryHint": "再次启动即可重试。"
+      "retryHint": "再次启动即可重试。",
+      "retryHintOwn": "请在它的页面上重试。"
     },
     "spec": {
       "title": "更改 {{name}} 的规格",

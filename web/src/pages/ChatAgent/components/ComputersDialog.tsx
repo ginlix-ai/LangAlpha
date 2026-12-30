@@ -155,9 +155,9 @@ function ComputersPanel({
     action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect';
     id: string;
   } | null>(opened.view === 'details' && opened.reconnect ? { action: 'reconnect', id: opened.computerId } : null);
+  const [movingWorkspace, setMovingWorkspace] = useState<MoveWorkspaceTarget | null>(null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
-  const [movingWorkspace, setMovingWorkspace] = useState<MoveWorkspaceTarget | null>(null);
   const [claudeCodeDialog, setClaudeCodeDialog] = useState<ClaudeCodeDialog | null>(null);
   // The source the Add dialog opens on when a reconnect sends the user there.
   const [createPick, setCreatePick] = useState<string | null>(null);

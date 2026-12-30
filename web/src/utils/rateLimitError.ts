@@ -75,6 +75,11 @@ export function errorLinkKey(link: ErrorLinkSpec): string {
   return link.kind === undefined ? `${link.url}|${link.label}` : link.kind;
 }
 
+/** Whether the turn's own machine failed it, whose card says what to do. */
+export function isComputerFailure(err: Pick<StructuredError, 'kind'>): boolean {
+  return err.kind === 'computer_unreachable' || err.kind === 'computer_not_ready';
+}
+
 export interface StructuredError {
   message: string;
   /** Rendered in order after the message; the first is the primary action. */
@@ -82,12 +87,13 @@ export interface StructuredError {
   /** ``upstream`` = LLM provider's fault (their 5xx/401/429). ``internal`` =
    *  our pipeline. Undefined for rate-limit errors built on the client.
    *  ``notice`` = nothing failed, so it reads as information, not an error.
-   *  ``computer_unreachable`` = the turn's own machine did not answer. */
+   *  ``computer_unreachable`` = the turn's own machine did not answer, and
+   *  ``computer_not_ready`` = it did, but could not be set up to run it. */
   kind?: ErrorKind | 'notice';
-  /** On ``computer_unreachable``: the connect code, which words its card, and
-   *  the computer that did not answer with its name, when the server knows
+  /** On ``computer_unreachable`` and ``computer_not_ready``: the connect
+   *  code, and the computer it was with its name, when the server knows
    *  which: a Chief of Staff reaches computers other than its page's. */
-  unreachable?: { code?: string; computerId?: string; computerName?: string };
+  computer?: { code?: string; id?: string; name?: string };
   /** The account's standing kept the turn from running or ended it: drawn as
    *  a neutral row, with nothing to retry. */
   ruleStop?: RuleStop;

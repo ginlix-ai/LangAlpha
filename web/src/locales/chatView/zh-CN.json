@@ -341,6 +341,11 @@
     "errorUpstreamHeadline": "模型提供商返回错误",
     "errorUpstreamHeadlineStatus": "模型提供商返回错误 ({{status}})",
     "errorInternalHeadline": "服务内部出错",
+    "computerNotReady": {
+      "titleMac": "你的 Mac 无法启动",
+      "titleNamed": "{{name}} 无法启动",
+      "title": "这个工作区的电脑无法启动"
+    },
     "computerUnreachable": {
       "titleMac": "连不上你的 Mac",
       "titleNamed": "连不上 {{name}}",

@@ -128,6 +128,22 @@ describe('a failed start on the card', () => {
     expect(within(await boxCard()).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
+  it('offers a check only once there is an installation to check', async () => {
+    const user = userEvent.setup();
+    const start_failure: ComputerStartFailure = { code: 'install_failed', message: 'No.', owner: null, remedy: 'retry', at: MARKED.at };
+    listWith(box({ start_failure, provider_ref: null }));
+    const { unmount } = open();
+    await openDetails(user, 'build box');
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check installation' })).not.toBeInTheDocument();
+    unmount();
+
+    listWith(box({ start_failure }));
+    open();
+    await openDetails(user, 'build box');
+    expect(await screen.findByRole('button', { name: 'Check installation' })).toBeInTheDocument();
+  });
+
   it('gives its workspaces a way to another computer', async () => {
     const user = userEvent.setup();
     listWith(box({ start_failure: { code: 'install_failed', message: 'No.', owner: null, remedy: 'retry', at: MARKED.at } }));

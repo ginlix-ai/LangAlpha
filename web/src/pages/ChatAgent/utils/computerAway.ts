@@ -86,6 +86,11 @@ function variant(code: string | undefined, machine: AwayMachine): 'Service' | 'M
   return machine.name ? 'Named' : '';
 }
 
+/** What a turn's card is titled when its machine answered but could not be set up to run it. */
+export function notReadyTitle(t: Translate, machine: AwayMachine): string {
+  return t(`chatView:chat.computerNotReady.title${variant(undefined, machine)}`, { name: machine.name });
+}
+
 /** A line about a turn that waits for `computer`, or waited (`chatView:computerWait`):
  *  the machine as its owner calls it, `name` when no list read holds it. */
 export function waitText(

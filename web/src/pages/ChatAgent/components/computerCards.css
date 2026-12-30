@@ -303,27 +303,11 @@
 .computer-summary > button { margin-left: auto; }
 /* The panels over the details' rows (a failure and its fix, the installation
    check), edged as the rows' own cards are. */
-.computer-notice, .computer-check {
+.computer-notice {
   margin-top: 16px;
-  border: 1px solid var(--color-shell-edge, var(--color-border-muted));
-}
-/* The radius `NoticePanel` reads from where it stands. */
-.computer-notice { --stack-row-radius: var(--cs-radius-box, var(--radius)); }
-.computer-check {
-  border-radius: var(--cs-radius-box, var(--radius));
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--color-bg-tool-card);
-}
-.computer-check > svg { align-self: start; margin-top: 1px; }
-.computer-check strong { font-weight: 500; }
-.computer-check p {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-  margin-top: 2px;
+  border-color: var(--color-shell-edge, var(--color-border-default));
+  /* The radius `NoticePanel` reads from where it stands. */
+  --stack-row-radius: var(--cs-radius-box, var(--radius));
 }
 .computer-check-report dl > div { padding-block: 12px; }
 .computer-check-report dl > div + div { border-top: 1px solid var(--color-border-muted); }
@@ -349,8 +333,6 @@
   .computer-summary-count { display: none; }
   .computer-details-head { margin-bottom: 14px; }
   .computer-links { margin-top: 24px; }
-  .computer-check { grid-template-columns: auto 1fr; }
-  .computer-check button { grid-column: 2; justify-self: start; }
   .computer-detail-value { max-width: 43%; }
 }
 .computer-details-rarer {

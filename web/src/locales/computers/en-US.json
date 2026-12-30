@@ -235,7 +235,8 @@
       "readyTitle": "{{name}} is ready",
       "readyDesc": "You can create workspaces on it now.",
       "failedTitle": "Couldn't prepare {{name}}",
-      "retryHint": "Start it to try again."
+      "retryHint": "Start it to try again.",
+      "retryHintOwn": "Try again from its page."
     },
     "spec": {
       "title": "Change spec for {{name}}",
