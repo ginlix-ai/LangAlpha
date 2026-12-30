@@ -8,6 +8,7 @@ the computer-addressed surface the router codes against.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import uuid
 from contextlib import ExitStack, asynccontextmanager, contextmanager
@@ -30,6 +31,7 @@ from src.server.contracts.computer_errors import (
     UnknownResourceTier,
     WorkspaceNotOnComputer,
 )
+from src.server.contracts.computer_errors import MachineLockTimeout
 from src.server.services.computer_manager import (
     ComputerBinding,
     ComputerManager,
@@ -1129,7 +1131,7 @@ class TestResolveBinding(_Base):
         kwargs = minted.await_args.kwargs
         assert kwargs["provider_ref"] == "sbx-legacy"
         assert kwargs["origin_workspace_id"] == "ws-a"
-        assert kwargs["is_always_on"] is True
+        assert kwargs["is_always_on"] is False  # its kind does not offer it
         assert kwargs["platform_secret_version"] == 3
         assert kwargs["is_primary"] is True
         assert adopted["dir_name"] == "research-ab12"
@@ -2988,6 +2990,45 @@ class TestComputerSurface(_Base):
         mock_get.side_effect = [_make_computer(status="starting"), settled]
 
         with pytest.raises(RuntimeError, match=error):
+            await manager.start_computer("comp-1")
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_start_met_by_a_claim_that_is_no_start_is_made_after_it(self, mock_get):
+        """A move or a resize of a stopped computer holds it at 'starting' and
+        hands it back stopped."""
+        manager = _make_manager(start_wait_poll_interval=0)
+        manager._start_machine = AsyncMock(side_effect=[None, None, MagicMock()])
+        running = _make_computer(status="running", provider_ref="sandbox-abc")
+        stopped = _make_computer(status="stopped")
+        mock_get.side_effect = [
+            {**_make_computer(status="starting"), "config": {"returns_stopped": True}},
+            stopped,
+            # Handed back between the lost claim and the read.
+            stopped,
+            stopped,
+            running,
+        ]
+
+        assert await manager.start_computer("comp-1") is running
+        assert manager._start_machine.await_count == 3
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_start_outlasts_a_resize_that_holds_the_machine_here(self, mock_get):
+        """The resize keeps this worker's lock too, and may take longer than a
+        start is waited on, or die and be handed back by the reaper."""
+        manager = _make_manager(start_wait_poll_interval=0.01, start_wait_timeout=0.02)
+        busy = MachineLockTimeout("comp-1")
+        manager._start_machine = AsyncMock(side_effect=[busy, MagicMock()])
+        held = {**_make_computer(status="starting"), "config": {"returns_stopped": True}}
+        running = _make_computer(status="running", provider_ref="sandbox-abc")
+        mock_get.side_effect = [*[held] * 8, _make_computer(status="stopped"), running]
+        assert await manager.start_computer("comp-1") is running
+
+        manager._start_machine = AsyncMock(side_effect=busy)
+        mock_get.side_effect = [_make_computer(status="running")]
+        with pytest.raises(MachineLockTimeout):
             await manager.start_computer("comp-1")
 
     @pytest.mark.asyncio
@@ -5300,7 +5341,7 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
     _manager = TestStartAnswersToEntitlement._manager
     _session = TestStartAnswersToEntitlement._session
 
-    async def _build(self, manager, *, order):
+    async def _build(self, manager, *, order, bind=contextlib.nullcontext()):
         session = self._session()
         manager.resolve_binding = _resolving("proj-dir")
         manager._ensure_workspace_dirs = AsyncMock()
@@ -5329,6 +5370,7 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
                 "src.server.services.platform_secret_rollout.certify_platform_secrets",
                 AsyncMock(return_value=1),
             ),
+            bind,
         ):
             mock_sm.get_cached_session.return_value = None
             mock_sm.get_session.return_value = session
@@ -5375,6 +5417,31 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
         manager._clear_session.assert_not_awaited()
         manager._retire_session.assert_not_awaited()
         manager._destroy_sandbox.assert_awaited_once()  # only the lapsed tier's
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cut,named,kept", [
+        ("after", None, True),
+        ("inside", True, True),
+        ("inside", False, False),
+    ])
+    async def test_a_start_cut_once_its_sandbox_is_bound_leaves_the_sandbox(
+        self, cut, named, kept
+    ):
+        """The row names it, so another worker may already be on it."""
+        manager = self._manager(tier="standard")
+        manager._maybe_restore_files = AsyncMock()
+        manager._row_names_sandbox = AsyncMock(return_value=named)
+        bind = patch(
+            f"{_MACHINES}.try_bind_computer_provider_ref",
+            AsyncMock(side_effect=asyncio.CancelledError),
+        )
+        if cut == "after":
+            manager._keep_computer_tokens = AsyncMock(side_effect=asyncio.CancelledError)
+            bind = contextlib.nullcontext()
+        with pytest.raises(asyncio.CancelledError):
+            await self._build(manager, order=[], bind=bind)
+        assert manager._retire_session.await_count == kept
+        assert manager._clear_session.await_count == (not kept)
 
 
 class TestReviewProviderAndCapacityRegressions(_Base):
@@ -5618,6 +5685,15 @@ def _no_computer_to_promote():
         patch(f"{_MACHINES}.primary_candidate", AsyncMock(return_value=None)),
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _nothing_up_for_deletion():
+    """No sandbox a workspace here names is one a moved computer left."""
+    with patch(
+        f"{_MACHINES}.abandoned_sandboxes.is_recorded", AsyncMock(return_value=False)
+    ) as recorded:
+        yield recorded
 
 
 @pytest.fixture(autouse=True)
@@ -6119,7 +6195,25 @@ async def test_legacy_adoption_preserves_provider_and_root_stamp():
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("no_other_names")
-@pytest.mark.parametrize("kind, always_on", [("daytona", True), ("e2b", False)])
+async def test_a_workspace_never_takes_on_a_sandbox_up_for_deletion(_nothing_up_for_deletion):
+    _nothing_up_for_deletion.return_value = True
+    source = {
+        "user_id": "user-1", "status": "stopped", "sandbox_id": "left-behind",
+        "config": {"sandbox_provider": "daytona"},
+    }
+    with (
+        patch(f"{_MACHINES}.get_computer_by_provider_ref", AsyncMock(return_value=None)),
+        patch(f"{_MACHINES}.create_computer", AsyncMock(return_value=_make_computer(origin_workspace_id="source"))) as create,
+        patch(f"{_MACHINES}.bind_workspace_to_computer", AsyncMock(return_value={"dir_name": "source-folder"})),
+        patch(f"{_MACHINES}.get_workspace_dir_names_for_computer", AsyncMock(return_value=())),
+    ):
+        await _make_manager()._adopt_workspace_onto_computer("source", workspace=source)
+    assert create.await_args.kwargs["provider_ref"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_other_names")
+@pytest.mark.parametrize("kind, always_on", [("docker", True), ("daytona", False), ("e2b", False)])
 async def test_legacy_adoption_carries_always_on_only_to_a_kind_that_holds_it(
     kind, always_on
 ):

@@ -409,19 +409,33 @@ _STABLE_STATES = {
 _STABILIZE_TIMEOUT_S = 300
 
 
-def _probe_env_command(env_vars: Sequence[str]) -> str:
+def placeholder_marker(env_var: str) -> str:
+    """The placeholder registered for *env_var* where each sandbox holds one of
+    its own (``SandboxRuntime.platform_secret_pattern``): the probe reports this
+    for a value of the right shape, so one rollout certifies every sandbox."""
+    return f"placeholder:{env_var}"
+
+
+def _probe_env_command(env_vars: Sequence[str], pattern: str | None = None) -> str:
     for env_var in env_vars:
         if not _ENV_VAR_RE.fullmatch(env_var):
             raise PlatformSecretConfigurationError(
                 f"Invalid platform-secret env var name: {env_var!r}"
             )
     names = ",".join(f'"{env_var}"' for env_var in env_vars)
+    marker = placeholder_marker("")
+    own = (
+        f'    val = "{marker}" + v if re.fullmatch(r"{pattern}", val) else val\n'
+        if pattern
+        else ""
+    )
     # Hash in-sandbox: one exec covers the whole set and plaintext never
     # crosses the exec boundary.
     return (
-        "python3 -I -c 'import hashlib,os\n"
+        "python3 -I -c 'import hashlib,os,re\n"
         f"for v in [{names}]:\n"
         '    val = os.environ.get(v, "")\n'
+        f"{own}"
         '    print(hashlib.sha256(val.encode()).hexdigest() if val else "")\''
     )
 
@@ -472,7 +486,7 @@ async def force_stop_runtime(runtime: SandboxRuntime, *, timeout: int = 120) -> 
     """Force-stop a sandbox so no process retains plaintext env values."""
 
     state = await _stabilize_state(runtime)
-    if state in {RuntimeState.STOPPED, RuntimeState.ARCHIVED}:
+    if state in {RuntimeState.STOPPED, RuntimeState.ARCHIVED} and await runtime.release_memory():
         return
     try:
         await runtime.stop(timeout=timeout, force=True)
@@ -480,14 +494,19 @@ async def force_stop_runtime(runtime: SandboxRuntime, *, timeout: int = 120) -> 
         # Stop timeouts are also ambiguous; the state poll below is authoritative.
         pass
     await _wait_for_state(runtime, {RuntimeState.STOPPED}, timeout=timeout)
+    if not await runtime.release_memory():
+        raise RuntimeError("Sandbox did not let go of its memory")
 
 
 async def probe_runtime_platform_secrets(
     runtime: SandboxRuntime, *, env_vars: Sequence[str]
 ) -> dict[str, str]:
-    """Return sha256 per env var of its in-sandbox value ('' if unset)."""
+    """Return sha256 per env var of its in-sandbox value ('' if unset), or of
+    its ``placeholder_marker`` where the value is the sandbox's own placeholder."""
 
-    result = await runtime.exec(_probe_env_command(env_vars), timeout=60)
+    result = await runtime.exec(
+        _probe_env_command(env_vars, runtime.platform_secret_pattern), timeout=60
+    )
     if result.exit_code != 0:
         raise PlatformSecretVerificationError(
             f"Platform-secret env probe failed (exit_code={result.exit_code})"

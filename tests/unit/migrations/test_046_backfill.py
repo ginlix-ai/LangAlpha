@@ -15,9 +15,12 @@ from __future__ import annotations
 import importlib.util
 import re
 from pathlib import Path
+from typing import get_args
 from unittest.mock import MagicMock
 
 import pytest
+
+from harness.config.core import SandboxConfig
 
 _VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
 
@@ -327,3 +330,14 @@ def test_the_downgrade_removes_every_column_it_added(migration):
     # on the rows they already had.
     assert "workspaces DROP COLUMN IF EXISTS sandbox_id" not in sql
     assert "workspaces DROP COLUMN IF EXISTS resource_tier" not in sql
+
+
+@pytest.mark.parametrize("kind", [
+    k for k in get_args(SandboxConfig.model_fields["provider"].annotation) if k != "memory"
+])
+def test_a_new_database_migrates_whatever_provider_is_configured(monkeypatch, migration, kind):
+    """This migration runs on every new install, so a provider added since must
+    not stop it. ``memory`` is the test suite's own and holds no rows."""
+    monkeypatch.setenv("SANDBOX_PROVIDER", kind)
+    monkeypatch.setenv("DAYTONA_API_KEY", "")
+    assert migration[0]._backfill_kind() in ("daytona", "docker")

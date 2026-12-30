@@ -1,4 +1,4 @@
-.PHONY: help config _ensure-env up down clean dev dev-web install check check-backend check-web check-all test test-sandbox e2b-templates daytona-snapshots test-web test-bridge test-kit bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
+.PHONY: help config _ensure-env up down clean dev dev-web install check check-backend check-web check-all test test-sandbox e2b-templates daytona-snapshots daytona-v2-image test-web test-bridge test-kit bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -69,7 +69,7 @@ check-all: ## Run every backend and web unit test the same way
 test: ## Run backend unit tests, on four processes as CI does
 	uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short
 
-test-sandbox: _sandbox-prepare ## Run sandbox integration tests (PROVIDER=memory|docker|daytona|e2b)
+test-sandbox: _sandbox-prepare ## Run sandbox integration tests (PROVIDER=memory|docker|daytona|daytona_v2|e2b)
 	SANDBOX_TEST_PROVIDER=$(PROVIDER) uv run pytest tests/integration/sandbox/ -v --tb=short
 
 e2b-templates: ## Build the E2B sandbox templates for every resource tier
@@ -77,6 +77,9 @@ e2b-templates: ## Build the E2B sandbox templates for every resource tier
 
 daytona-snapshots: ## Build the Daytona sandbox snapshots for every resource tier
 	uv run python scripts/daytona_snapshots.py
+
+daytona-v2-image: ## Build the image for sandboxes on Daytona's second platform
+	uv run python scripts/daytona_v2_image.py
 
 test-web: ## Run frontend unit tests
 	cd web && pnpm vitest run

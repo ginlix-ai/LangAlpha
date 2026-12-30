@@ -65,7 +65,7 @@ async def test_leaving_running_closes_the_run_for_the_reason_the_status_implies(
     await transitions.note_computer_status({"computer_id": COMPUTER_ID}, status)
 
     runs_db.close_computer_run.assert_awaited_once_with(
-        cursor, COMPUTER_ID, reason=reason, pausing_kinds=("e2b",)
+        cursor, COMPUTER_ID, reason=reason, pausing_kinds=("daytona_v2", "e2b")
     )
     runs_db.open_computer_run.assert_not_called()
 
@@ -75,7 +75,7 @@ async def test_a_start_claim_closes_only_a_run_whose_own_close_was_lost(cursor, 
     await transitions.note_computer_status({"computer_id": COMPUTER_ID}, "starting")
 
     runs_db.close_computer_run.assert_awaited_once_with(
-        cursor, COMPUTER_ID, reason="reconciled", pausing_kinds=("e2b",)
+        cursor, COMPUTER_ID, reason="reconciled", pausing_kinds=("daytona_v2", "e2b")
     )
     runs_db.open_computer_run.assert_not_called()
 

@@ -424,7 +424,7 @@ llm:
 # Sandbox
 # -------
 sandbox:
-  # daytona, e2b or docker; unset it detects from the keys, SANDBOX_PROVIDER overrides it
+  # daytona, daytona_v2, e2b or docker; unset it detects from the keys, SANDBOX_PROVIDER overrides it
   # provider: "daytona"
   daytona:
     base_url: "https://app.daytona.io/api"

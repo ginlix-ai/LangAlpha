@@ -1,4 +1,5 @@
-"""Background sweep deleting sandboxes a create gave up on.
+"""Background sweep deleting sandboxes no computer names: the ones a create gave
+up on, and the ones a computer left when it moved to another provider.
 
 A Daytona create answers only once its sandbox runs, so a create the server
 stopped waiting for still comes up with no computer naming it, and Daytona

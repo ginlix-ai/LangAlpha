@@ -59,11 +59,11 @@ class ComputerStatus(StrEnum):
 CLAIMABLE_FOR_START = (ComputerStatus.STOPPED, ComputerStatus.CREATING)
 
 
-ComputerKind = Literal["daytona", "docker", "e2b", "local", "ssh"]
+ComputerKind = Literal["daytona", "daytona_v2", "docker", "e2b", "local", "ssh"]
 
 # Spec presets a request may name. Shown as Small, Medium, Large and Extra
 # Large; the ids predate those names and are persisted on computer rows. Each
-# provider offers its own subset (xlarge is E2B's alone).
+# provider offers its own subset (xlarge is not on daytona).
 ResourceTierId = Literal["standard", "performance", "max", "xlarge"]
 
 
@@ -688,7 +688,7 @@ class ComputerResponse(BaseModel):
 
     computer_id: str = Field(description="Unique computer identifier")
     user_id: str = Field(description="Owner user ID")
-    kind: str = Field(description="Execution backend: daytona, docker, e2b, ssh")
+    kind: str = Field(description="Execution backend: daytona, daytona_v2, docker, e2b, ssh")
     name: str = Field(description="User-facing computer name")
     status: str = Field(
         description=(

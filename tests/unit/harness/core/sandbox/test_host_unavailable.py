@@ -16,8 +16,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from daytona._utils.errors import intercept_errors
-from daytona.common.errors import DaytonaServiceUnavailableError
+from daytona.v0._utils.errors import intercept_errors
+from daytona.v0.common.errors import DaytonaServiceUnavailableError
 from daytona_api_client_async.exceptions import ServiceException
 
 from harness.config.core import (

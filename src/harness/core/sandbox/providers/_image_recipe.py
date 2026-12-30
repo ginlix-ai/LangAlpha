@@ -1,10 +1,10 @@
 """The sandbox image, stated once for every provider that builds it from steps.
 
-Daytona bakes it into a snapshot and E2B into a template. Both builders take the
-same ordered list of shell commands, environment settings, file copies and a
-working directory, so the recipe lives here and each provider only translates
-the steps into its own builder. ``Dockerfile.sandbox`` mirrors the same steps by
-hand.
+Daytona bakes it into a snapshot or an image and E2B into a template. Each
+builder takes the same ordered list of shell commands, environment settings,
+file copies and a working directory, so the recipe lives here and each provider
+only translates the steps into its own builder. ``Dockerfile.sandbox`` mirrors
+the same steps by hand.
 """
 
 from __future__ import annotations

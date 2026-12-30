@@ -23,12 +23,17 @@ sandbox:
   # - e2b: Cloud-hosted sandboxes via E2B API. Stop pauses the sandbox (memory and disk
   #   kept) and start resumes it in about a second. Each resource tier has its own
   #   template, built from the same image recipe as the Daytona snapshot.
+  # - daytona_v2: Daytona's second platform, whose sandboxes are microVMs. Stop pauses the
+  #   sandbox and start resumes it in under a second; one image serves every tier. Its
+  #   sandboxes and images are separate from daytona's, so a deployment can serve both.
   # - docker: Local Docker containers using Dockerfile.sandbox. Useful for development.
-  # Left unset it auto-detects from the keys: DAYTONA_API_KEY, else E2B_API_KEY, else docker.
+  # Left unset it auto-detects from the keys: DAYTONA_API_KEY, else E2B_API_KEY,
+  # else DAYTONA_V2_API_KEY, else docker.
   # SANDBOX_PROVIDER overrides whatever is set here.
   # provider: "daytona"
   # Other providers a user may pick when creating a computer; `provider` stays
-  # the default. Each needs its credentials, and a computer keeps its provider.
+  # the default. Each needs its credentials, and a computer keeps its provider: after
+  # the default changes, the old provider's computers go on working while its key stays set.
   # "ssh" is offered only this way: it lets users add their own Linux or macOS machine.
   # offered_providers: ["e2b", "ssh"]
   # progress_exec_budget: 20 # held reads a second each server worker may spend on running jobs' live progress where it is not streamed; past it every reader's tick stretches to fit
@@ -69,6 +74,20 @@ sandbox:
     # A computer keeps the value it was created with, so turning this back on
     # still needs the proxy until the computers created while it was off are gone.
     public_traffic: true
+
+  # Daytona's second platform. Needs DAYTONA_V2_API_KEY, which may be the same key as
+  # DAYTONA_API_KEY where it was given access to both. Archive is not supported.
+  daytona_v2:
+    region: "us" # where computers run; a wide region lets Daytona place each one where it has room
+    image_region: "us-east-ash-1" # where the image is built; one place, not a wide region
+    auto_stop_interval: 1800 # seconds idle before Daytona pauses the sandbox; the server pauses it 10 minutes earlier (20 min)
+    keep_memory_hours: 24 # how long a stopped computer keeps its memory, so it comes back with its processes running. Daytona bills the memory it holds; past this only the disk is kept and a start boots from it. 0 never keeps it
+    max_timeout: 86400 # the longest one run may last before Daytona pauses the sandbox; use renews it
+    reserved_cores: 0.125 # cores held for a computer at all times; it can use up to its tier's size, and Daytona bills what it uses above these
+    reserved_memory_mib: 512 # memory held the same way
+    create_timeout_seconds: 180 # how long a new sandbox may take to come up; one given up on is found by name and deleted
+    image_name: "langalpha" # prefix of the image: <image_name>-<hash>
+    image_auto_create: true # build the image on first use if missing (takes minutes); false requires `make daytona-v2-image`
 
   # A machine the user brings, reached over SSH (offer it with
   # offered_providers). Each user gets one client key, which they authorize on
@@ -113,7 +132,7 @@ sandbox:
     helper_prepare_browsing: false # allow Linux helper 0.5+ to prepare the Browsing group before restart
     max_computers_per_user: 20 # SSH computers one user may have; 0 for no limit
 
-  # Platform-secret catalog: Daytona and E2B providers (ignored under
+  # Platform-secret catalog: Daytona (both platforms) and E2B (ignored under
   # docker/memory). Each entry delivers a backend-owned API key into sandboxes
   # as a managed Secret: the sandbox env var holds an opaque placeholder, and
   # the provider puts the real value into outbound HTTPS request *headers* for

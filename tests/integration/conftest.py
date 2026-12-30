@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from daytona import (
+from daytona.v0 import (
     DaytonaA11yUnavailableError,
     DaytonaBadGatewayError,
     DaytonaConnectionError,
@@ -349,6 +349,7 @@ _ALL_TABLES = [
     "drive_contents",
     "drive_entries",
     "drive_spaces",
+    "abandoned_sandboxes",
     "platform_secret_rollouts",
     "automation_executions",
     "automations",

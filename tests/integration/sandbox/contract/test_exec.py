@@ -36,6 +36,16 @@ class TestRuntimeExec:
         lines = result.stdout.strip().split("\n")
         assert len(lines) == 3
 
+    async def test_a_long_output_keeps_every_character(self, shared_runtime, timed):
+        """Six megabytes of three-byte characters, whole wherever a provider
+        carries an output over in parts."""
+        async with timed("exec", "long_output"):
+            result = await shared_runtime.exec(
+                "python3 -c \"print(chr(20013) * 2000000, end='')\""
+            )
+        assert result.stdout == chr(20013) * 2_000_000
+        assert not result.stdout_truncated
+
     async def test_mkdir_and_ls(self, shared_runtime, timed):
         async with timed("exec", "mkdir_and_ls"):
             await shared_runtime.exec("mkdir -p testdir_exec/sub")

@@ -488,7 +488,7 @@ class TestACutIsLogged:
 
     @pytest.mark.asyncio
     async def test_a_daytona_answer_past_its_bound(self, monkeypatch):
-        from daytona import DaytonaError
+        from daytona.v0 import DaytonaError
         from structlog.testing import capture_logs
 
         from harness.core.sandbox.providers import _daytona_exec

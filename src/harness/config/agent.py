@@ -23,6 +23,7 @@ from harness.config.plugins import bundled_skill_dirs
 from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
+    DaytonaV2Config,
     E2BConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -725,6 +726,9 @@ class AgentConfig(BaseModel):
             python_version: Python version in sandbox (default: "3.12")
             auto_stop_interval: Seconds before auto-stop (default: 3600)
 
+        Optional - Daytona's second platform (used when no other key is set):
+            DAYTONA_V2_API_KEY: Your Daytona API key
+
         Optional - E2B (used when no Daytona key is set):
             E2B_API_KEY: Your E2B API key (https://e2b.dev/dashboard?tab=keys)
             E2B_DOMAIN / E2B_API_URL / E2B_SANDBOX_URL: self-hosted E2B only
@@ -819,6 +823,10 @@ class AgentConfig(BaseModel):
             # Non-Daytona providers don't need Daytona config; use defaults
             daytona_config = DaytonaConfig()
 
+        daytona_v2_config = DaytonaV2Config.from_section(None)
+        if resolved_provider == "daytona_v2":
+            daytona_v2_config.require_api_key()
+
         e2b_config = E2BConfig.from_section(None)
         if resolved_provider == "e2b":
             e2b_config.require_api_key()
@@ -875,6 +883,7 @@ class AgentConfig(BaseModel):
         sandbox_config = SandboxConfig(
             provider=resolved_provider,
             daytona=daytona_config,
+            daytona_v2=daytona_v2_config,
             e2b=e2b_config,
         )
 

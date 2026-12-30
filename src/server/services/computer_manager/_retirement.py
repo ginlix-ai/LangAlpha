@@ -29,6 +29,7 @@ from src.server.database.workspace import get_live_workspace_ids_for_computer
 from src.server.database.workspace_move import primary_candidate
 from src.server.models.computer import ComputerStatus
 from src.server.contracts.computer_errors import ComputerRemovalRefused, Retirement
+from src.server.services.computer_manager._kind_move import give_up_moved_original
 from src.server.services.spec_change import spec_change_from_row
 
 logger = logging.getLogger(__name__)
@@ -302,6 +303,7 @@ class RetirementMixin:
                 return
             binding = self._binding_from_computer(workspace_id, claimed)
             await self._teardown_machine(binding)
+            await give_up_moved_original(claimed)
             if owners_remove and provider_class(claimed["kind"]).recreatable:
                 # Only once its sandbox is gone, which is all a cloud computer
                 # owes: what one of the user's own owes its machine comes after
