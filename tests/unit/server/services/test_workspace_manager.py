@@ -7787,6 +7787,7 @@ class TestSetComputerAlwaysOn:
         manager._apply_autostop_for_always_on = AsyncMock(side_effect=apply)
         computer = _make_computer(
             computer_id=_STUB_COMPUTER_ID,
+            kind="docker",
             status="running",
             provider_ref="sandbox-abc",
         )
@@ -7817,10 +7818,11 @@ class TestSetComputerAlwaysOn:
         ]
 
     @pytest.mark.asyncio
-    async def test_a_provider_that_caps_runtime_refuses_always_on(self):
+    @pytest.mark.parametrize("kind", ["daytona", "daytona_v2", "e2b"])
+    async def test_a_cloud_provider_refuses_always_on(self, kind):
         manager = WorkspaceManager.get_instance(config=_make_config())
         persist = AsyncMock()
-        computer = _make_computer(computer_id=_STUB_COMPUTER_ID, kind="e2b")
+        computer = _make_computer(computer_id=_STUB_COMPUTER_ID, kind=kind)
         with (
             patch(f"{_ENTITLEMENTS}.get_computer", AsyncMock(return_value=computer)),
             patch(f"{_ENTITLEMENTS}.db_set_computer_always_on", persist),
@@ -7852,7 +7854,9 @@ class TestSetComputerAlwaysOn:
             yield True
             events.append("machine-exit")
 
-        computer = _make_computer(computer_id=_STUB_COMPUTER_ID, status="stopped")
+        computer = _make_computer(
+            computer_id=_STUB_COMPUTER_ID, kind="docker", status="stopped"
+        )
         manager._observed_lock = observed
         manager._machine_decision_lock = decision
         with (

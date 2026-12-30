@@ -1129,7 +1129,7 @@ class TestResolveBinding(_Base):
         kwargs = minted.await_args.kwargs
         assert kwargs["provider_ref"] == "sbx-legacy"
         assert kwargs["origin_workspace_id"] == "ws-a"
-        assert kwargs["is_always_on"] is True
+        assert kwargs["is_always_on"] is False  # its kind does not offer it
         assert kwargs["platform_secret_version"] == 3
         assert kwargs["is_primary"] is True
         assert adopted["dir_name"] == "research-ab12"
@@ -6119,7 +6119,7 @@ async def test_legacy_adoption_preserves_provider_and_root_stamp():
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("no_other_names")
-@pytest.mark.parametrize("kind, always_on", [("daytona", True), ("e2b", False)])
+@pytest.mark.parametrize("kind, always_on", [("docker", True), ("daytona", False), ("e2b", False)])
 async def test_legacy_adoption_carries_always_on_only_to_a_kind_that_holds_it(
     kind, always_on
 ):

@@ -155,6 +155,8 @@ class DaytonaProvider(SandboxProvider):
     scrubs_platform_secrets = True
     reports_metrics = True
     reports_allocation = True
+    # No cloud provider offers it: one that has it keeps it until it is turned off.
+    holds_always_on = False
     _finalizer: weakref.finalize | None = None
 
     def __init__(
