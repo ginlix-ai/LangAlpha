@@ -1,18 +1,19 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { useTranslation } from 'react-i18next';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { ONBOARDING_USE_URL, PLATFORM_URL } from '@/config/supportLinks';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { useUser } from '@/hooks/useUser';
 import type { OnboardingProgressPatch, OnboardingRunsOn } from '@/api/onboarding';
-import { canAddThisMac, openConsolePage } from '@/lib/desktop';
+import { canAddThisMac, openConsolePage, type RemoteControlStatus } from '@/lib/desktop';
+import { useHereT } from '@/lib/hereT';
 import { useThisMacAvailability } from '@/pages/ChatAgent/hooks/useRemoteControl';
 import { setupFinished } from '../answers/setupSteps';
 import { SetupFooter } from '../SetupFooter';
 import { useAnswerFlow } from '../answers/flow';
 import { StepError, StepKicker, StepLoadFailed, StepLoading } from '../answers/parts';
 import { markAskedOnThisMac } from '@/pages/ThisMac/computerChoiceGate';
+import { forgetSetup } from '@/pages/ThisMac/setupUnderWay';
 import { afterThisMac, safeThen, type ThisMacOutcome } from './macRoute';
 import { ThisMacPairingBody } from './ThisMacPairing';
 import { pairingLead, pairingTitleKey, useThisMacPairing } from './useThisMacPairing';
@@ -20,7 +21,7 @@ import { pairingLead, pairingTitleKey, useThisMacPairing } from './useThisMacPai
 const T = 'setup:thisMac';
 
 /**
- * /setup/this-mac, in the Mac app: "Use this Mac with {{brand}}?", asked
+ * /setup/this-mac, in the desktop app on a Mac or PC: "Use this Mac with {{brand}}?", asked
  * once after sign-in and from the computer step. Where pairing cannot apply
  * (a browser, a shell without Remote control, a server that cannot reach a
  * Mac, a Mac that already is a computer, setup finished) the answer is
@@ -110,7 +111,7 @@ function ThisMacPage() {
   return (
     <ThisMacPrompt
       runsOn={progress?.runs_on}
-      account={availability.status?.account ?? ''}
+      status={availability.status}
       busy={leaving}
       saveFailed={saveFailed || flow.finishFailed}
       onAnswer={(outcome) => void go(outcome, outcome === 'paired'
@@ -121,16 +122,16 @@ function ThisMacPage() {
   );
 }
 
-function ThisMacPrompt({ runsOn, account, busy, saveFailed, onAnswer, onPaired }: {
+function ThisMacPrompt({ runsOn, status, busy, saveFailed, onAnswer, onPaired }: {
   runsOn: OnboardingRunsOn | null | undefined;
-  account: string;
+  status: RemoteControlStatus | null | undefined;
   busy: boolean;
   saveFailed: boolean;
   onAnswer: (outcome: 'paired' | 'declined') => void;
   /** Recorded as soon as this Mac is a computer, so closing the app then still keeps it. */
   onPaired: () => void;
 }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const headingId = useId();
   // Not now stops this attempt making this Mac a computer, even while the
   // answer is saved or refused; pairing again lets it go on.
@@ -138,7 +139,7 @@ function ThisMacPrompt({ runsOn, account, busy, saveFailed, onAnswer, onPaired }
   const pairing = useThisMacPairing({ runsOn, onPaired, held: declined });
   const { stage } = pairing;
   const lead = pairingLead(stage, runsOn, pairing.home);
-  const notNow = { label: t(`${T}.notNow`), onClick: () => { setDeclined(true); onAnswer('declined'); } };
+  const notNow = { label: t(`${T}.notNow`), onClick: () => { setDeclined(true); forgetSetup(); onAnswer('declined'); } };
   const pair = () => { setDeclined(false); pairing.pair(); };
   const retry = () => { setDeclined(false); pairing.retry(); };
 
@@ -146,15 +147,17 @@ function ThisMacPrompt({ runsOn, account, busy, saveFailed, onAnswer, onPaired }
     <div>
       <StepKicker>{t(`${T}.kicker`)}</StepKicker>
       <WizardStepHeader titleId={headingId} title={t(pairingTitleKey(stage))} helper={lead ? t(lead.key, { name: lead.name }) : undefined} />
-      <ThisMacPairingBody pairing={pairing} account={account} />
+      <ThisMacPairingBody pairing={pairing} status={status} />
       {saveFailed && <StepError>{t('setup:answers.saveFailed')}</StepError>}
       <SetupFooter
-        back={stage === 'ask' || stage === 'confirm' || stage === 'failed' ? notNow : null}
+        back={stage === 'ask' || stage === 'confirm' || stage === 'failed' || stage === 'restart' ? notNow : null}
         primary={
           stage === 'ask' || stage === 'confirm'
             ? { label: t('setup:answers.computer.pairThisMac'), onClick: pair, disabled: stage === 'confirm', busy: stage === 'confirm' }
             : stage === 'failed'
               ? { label: t('computer.remoteControl.tryAgain'), onClick: retry }
+              : stage === 'restart'
+                ? { label: t('computers:computer.remoteControl.restart.now'), onClick: retry, disabled: !pairing.setup.action }
               : { label: t('setup:continue'), onClick: () => onAnswer('paired'), disabled: stage !== 'paired' || busy, busy }
         }
       />

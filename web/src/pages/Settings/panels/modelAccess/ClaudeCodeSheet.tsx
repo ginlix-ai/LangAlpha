@@ -25,7 +25,8 @@ import { credentialKey, planWindows } from '@/lib/claudeCodePlan';
 import { Group, QuietNote, ROW_BUTTON, StatusLabel, type RowStatus } from '@/components/modelAccess/parts';
 import type { TokenAction, TokenRow } from '@/components/modelAccess/tokenLine';
 import { SAVED_TOKEN, computerTokenTarget, type SheetAction, type TokenTarget } from '@/components/modelAccess/tokenTarget';
-import { canRemoteControl } from '@/lib/desktop';
+import { canAddThisMac } from '@/lib/desktop';
+import { useHereT } from '@/lib/hereT';
 import { cn } from '@/lib/utils';
 import { useAllModels } from '@/hooks/useAllModels';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
@@ -268,7 +269,7 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
    *  so the user is not sent back to it. */
   onLeave?: () => void;
 }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const offTitleId = useId();
   const toggle = useSetFeatureOverride();
   const { custody, isLoading: custodyLoading } = useClaudeCodeCustody();
@@ -430,7 +431,7 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
   // user chose to run it on their own computers and has none.
   const offerComputers = setup?.state === 'no_computer' || setup?.state === 'unsupported'
     || (on && custody?.mode === 'local' && setup?.computers.length === 0);
-  const remoteControl = canRemoteControl();
+  const remoteControl = canAddThisMac();
   // Named wherever its turns would run inside a cloud computer: where the
   // user chose that, or where the server offers no choice. Before they
   // choose it, the choice itself warns of them.

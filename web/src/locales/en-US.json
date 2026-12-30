@@ -638,17 +638,11 @@
       "cardTitle": "This Mac",
       "cardDesc": "Works even with {{brand}} closed",
       "alreadyAdded": "Already added",
-      "title": "Remote control of this Mac",
-      "intro": "{{brand}} Agent will work on this Mac as {{account}}, with everything that account can do.",
-      "meansLabel": "What it means",
-      "meansAccess": "It can run any command and read or change any file {{account}} can, in any folder. Its work stays in the folder you pick, but nothing on this Mac holds it there.",
-      "meansBackground": "It keeps working after you close {{brand}}. Remote control runs in the background and starts again when you log in, until you turn it off.",
-      "meansCredentials": "It can read what command line tools keep for {{account}}, such as Git and cloud sign-ins, and reach your home or office network.",
       "turnOn": "Turn on remote control",
       "tryAgain": "Try again",
       "failed": "Couldn't turn on remote control. Try again.",
-      "insecure": "Remote control needs this server's address to start with https, so this Mac can trust the pairing it is sent.",
       "thisMacBadge": "This Mac",
+      "thisMacBadge_pc": "This PC",
       "provider": "Remote control",
       "asAccount": "as {{account}}",
       "cardTitlePc": "This PC",
@@ -1066,7 +1060,8 @@
         },
         "remoteControl": {
           "title": "Turn on remote control",
-          "desc": "Let the agent work on this Mac, even with {{brand}} closed."
+          "desc": "Let the agent work on this Mac, even with {{brand}} closed.",
+          "desc_pc": "Let the agent work on this PC, even with {{brand}} closed."
         },
         "integrations": {
           "title": "Connect a chat app",
@@ -1191,9 +1186,13 @@
         "turnOn": "Turn on Claude Code",
         "mac": {
           "name": "Your Mac, with Remote control",
+          "name_pc": "This PC, with Remote control",
           "noteBrowser": "Get the {{brand}} app for Mac, then turn on Remote control in it.",
+          "noteBrowser_pc": "Get the latest {{brand}} app for Windows, then turn on Remote control in it.",
           "noteDesktop": "Lets the {{brand}} Agent work on this Mac, where Claude Code then runs.",
+          "noteDesktop_pc": "Lets the {{brand}} Agent work on this PC, where Claude Code then runs.",
           "getApp": "Get the Mac app",
+          "getApp_pc": "Get the Windows app",
           "turnOn": "Turn on Remote control"
         },
         "ssh": {
@@ -1215,6 +1214,7 @@
           "body": "You can sign in to Claude here once it's back online.",
           "bodyMany": "You can sign in to Claude here once one is back online.",
           "helper": "Open {{brand}} on this Mac and check that Remote control is on.",
+          "helper_pc": "Check that it's on and online, and that Remote control is on there.",
           "ssh": "Check that it's on and accepts SSH from {{brand}}."
         },
         "ready": {

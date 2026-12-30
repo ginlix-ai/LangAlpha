@@ -1,5 +1,5 @@
 /**
- * Remote control of this Mac, as the computer surfaces read it: whether the
+ * Remote control of this Mac or PC, as the computer surfaces read it: whether the
  * desktop app can offer it here, which computer row is this Mac, and turning
  * it off once no computer uses it.
  *
@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import {
+  appOnPc,
   canRemoteControl,
   disableRemoteControl,
   getRemoteControl,
@@ -94,13 +95,14 @@ export function useThisMac(options: RemoteControlReader) {
 /**
  * Whether this Mac is offered as a computer: the helper can run here, and
  * this server takes SSH computers and runs the tunnel gateway the helper
- * connects out to, since it is never dialed.
+ * connects out to, since it is never dialed. A PC's setup is the server's
+ * own, so that has to be there too.
  */
 export function remoteControlOffered(
   status: RemoteControlStatus | null | undefined,
   providers: ComputerProvidersResponse | undefined,
 ): boolean {
-  return !!status?.supported && serverTakesRemoteControl(providers);
+  return !!status?.supported && (appOnPc() ? serverTakesWindows : serverTakesRemoteControl)(providers);
 }
 
 /** The server's half: it takes SSH computers, and runs the tunnel gateway a helper connects out to. */

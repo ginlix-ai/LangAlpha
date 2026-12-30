@@ -1,9 +1,9 @@
 import { useId, useState } from 'react';
 import { Navigate } from 'react-router';
-import { useTranslation } from 'react-i18next';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { canAddThisMac, desktop, isDesktopShell } from '@/lib/desktop';
+import { useHereT } from '@/lib/hereT';
 import { useThisMacAvailability } from '@/pages/ChatAgent/hooks/useRemoteControl';
 import { setupFinished } from '../answers/setupSteps';
 import { SetupFooter } from '../SetupFooter';
@@ -15,7 +15,7 @@ import { ProgressList } from '../answers/ProgressSteps';
 const T = 'setup:continueMac';
 
 /**
- * /setup/continue, in the Mac app, for setup a browser started: "Continue
+ * /setup/continue, in the desktop app, for setup a browser started: "Continue
  * setup on this Mac?" with what is left. Continue here makes setup the
  * app's (`setup_on` app, and the browser tab says it moved); I'll finish
  * in the browser hands it back there and leaves the app at its home. A Mac
@@ -23,7 +23,7 @@ const T = 'setup:continueMac';
  * which comes back here.
  */
 export default function ContinueStep({ inPlace = false }: { inPlace?: boolean }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const headingId = useId();
   const setup = useSetupFacts();
   const { update, isUpdating } = useOnboardingProgress();
@@ -54,7 +54,8 @@ export default function ContinueStep({ inPlace = false }: { inPlace?: boolean })
   if (!inPlace && (progress?.setup_on === 'app' || choice === 'app')) {
     return <Navigate to={setup.nextPath ?? '/setup'} replace />;
   }
-  const mac = desktop?.platform === 'darwin';
+  // A Mac by the app alone, however old; a PC once its app can pair it.
+  const mac = desktop?.platform === 'darwin' || canAddThisMac();
   const paired = mac && (progress?.this_mac === 'paired' || availability.added === true);
   const items = leftItems(setup.rail, setup.next, setup.answers, { paired, hasWelcome: setup.hasWelcome });
   const choose = async (setupOn: 'app' | 'browser') => {

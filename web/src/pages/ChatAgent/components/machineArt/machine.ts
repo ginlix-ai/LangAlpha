@@ -135,13 +135,13 @@ export function localPreview(t: Translate, kind: string, mac: boolean): PreviewM
 
 /**
  * A machine the user brings, drawn once it has been reached and its model
- * read. This Mac is a Mac from the start; any other is the ghost until then.
+ * read. The one the app runs on is known from the start; any other is the ghost until then.
  */
-export function ownPreview(t: Translate, ready: SshReady | null, thisMac: boolean): PreviewMachine {
+export function ownPreview(t: Translate, ready: SshReady | null, thisMachine: MachineArtKind | null): PreviewMachine {
   const ownMachine = t('computer.card.ownMachine', 'Own machine');
   if (ready) {
     return { art: ownMachineArt(ready.probe), name: ownMachineModel(ready.probe) ?? ownMachine, detail: ready.probe.hostname, brand: '' };
   }
-  if (thisMac) return { art: 'macbook', name: t('computer.remoteControl.thisMacBadge', 'This Mac'), detail: '', brand: '' };
+  if (thisMachine) return { art: thisMachine, name: t('computer.remoteControl.thisMacBadge', 'This Mac'), detail: '', brand: '' };
   return { art: null, name: ownMachine, detail: t('computer.card.previewPending', "Drawn once it's reached"), brand: '' };
 }

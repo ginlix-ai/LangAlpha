@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, Check } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
-import { ROW_CARD } from '@/components/modelAccess/parts';
+import { ROW_CARD } from '@/components/modelAccess/rowCard';
 import { cn } from '@/lib/utils';
 
 /** Where a step stands, in the words a sign-in's own steps use, with

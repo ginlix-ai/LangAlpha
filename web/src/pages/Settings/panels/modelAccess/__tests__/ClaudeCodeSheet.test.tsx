@@ -58,7 +58,7 @@ vi.mock('@/components/modelAccess/ClaudeCodeToken', () => ({
     <>{actions.map((a) => <button key={a} type="button" onClick={() => onOpen(a === 'replace' ? 'replace' : 'add')}>{a}</button>)}</>
   ),
 }));
-vi.mock('@/lib/desktop', () => ({ canRemoteControl: () => h.remote }));
+vi.mock('@/lib/desktop', () => ({ canAddThisMac: () => h.remote, appOnPc: () => false }));
 vi.mock('@/pages/ChatAgent/hooks/computerPanelStore', () => ({
   openComputersPanel: (p: unknown) => h.opened.push(p),
   useComputersPanel: () => ({ panel: null, specComputerId: null }),

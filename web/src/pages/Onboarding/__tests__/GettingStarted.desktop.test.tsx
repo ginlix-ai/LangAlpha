@@ -6,7 +6,7 @@ import type { GettingStartedTaskState } from '../OnboardingProvider';
 
 const h = vi.hoisted(() => ({ assign: vi.fn(), completeTask: vi.fn<() => Promise<void>>() }));
 
-vi.mock('@/lib/desktop', () => ({ isDesktopShell: () => true }));
+vi.mock('@/lib/desktop', () => ({ isDesktopShell: () => true, appOnPc: () => false }));
 
 vi.mock('../OnboardingProvider', () => {
   const tasks: GettingStartedTaskState[] = GETTING_STARTED_TASKS.map((def) => ({

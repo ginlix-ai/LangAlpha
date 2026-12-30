@@ -7,8 +7,9 @@
  * later, the thread page and the sidebar all name a machine the same way.
  */
 import { Cloud, Laptop, Terminal, type LucideIcon } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
+import type { useTranslation } from 'react-i18next';
 
+import { useHereT } from '@/lib/hereT';
 import type { Computer } from '@/types/api';
 
 import { underRemoteControl } from '../utils/underRemoteControl';
@@ -20,7 +21,7 @@ import { tierLabel } from './tierUi';
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 /**
- * - `thisMac`: the Mac this desktop app runs on, under remote control, or the
+ * - `thisMac`: the Mac or PC this desktop app runs on, under remote control, or the
  *   machine the server runs on (`local`) when that is a Mac.
  * - `mac`: a Mac under remote control, seen from anywhere else. The server says
  *   so (`ssh.helper`), the same on every device; only "this" needs the shell.
@@ -87,7 +88,7 @@ function badgeWords(identity: ComputerIdentity, name?: string | null): string[] 
 
 interface ComputerBadgeProps {
   computer: BadgeComputer;
-  /** From `useThisMac(...).of(computer)`, which only the desktop app on that Mac can answer. */
+  /** From `useThisMac(...).of(computer)`, which only the desktop app on that machine can answer. */
   isThisMac?: boolean;
   /**
    * The name it is shown beside, when it is. Words the name already says are
@@ -105,7 +106,7 @@ interface ComputerBadgeProps {
 
 /** The provider glyph and name, then the size where there is one. */
 export function ComputerBadge({ computer, isThisMac = false, name, variant = 'pill', className }: ComputerBadgeProps) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const identity = computerIdentity(t, computer, isThisMac);
   const words = badgeWords(identity, name);
   if (words.length === 0) return null;

@@ -1,6 +1,5 @@
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useTranslation } from 'react-i18next';
 import { Cloud, ExternalLink, Laptop, Server } from 'lucide-react';
 import { WizardSection, WizardStepHeader } from '@/components/ui/wizard';
 import { ExternalRedirect } from '@/components/ExternalRedirect';
@@ -11,6 +10,7 @@ import { useProviderGate } from '@/pages/ChatAgent/hooks/useProviderGate';
 import { isProviderLocked } from '@/pages/ChatAgent/components/providerUi';
 import { useUser } from '@/hooks/useUser';
 import { CLAUDE_CODE } from '@/lib/claudeCode';
+import { useHereT } from '@/lib/hereT';
 import { llmProviderArt } from '@/lib/providerArt';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import { cn } from '@/lib/utils';
@@ -89,7 +89,7 @@ export default function UseStep() {
 }
 
 function UseForm() {
-  const { t } = useTranslation();
+  const t = useHereT();
   const navigate = useNavigate();
   const headingId = useId();
   const modelsId = useId();

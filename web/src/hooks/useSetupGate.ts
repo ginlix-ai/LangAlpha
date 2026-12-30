@@ -3,6 +3,7 @@ import { claudeCodeTokenAdded } from '@/lib/claudeCode';
 import { userSessionStorage } from '@/lib/userStorage';
 import { useClaudeCodeSetup } from './useClaudeCode';
 import { useUser } from './useUser';
+import { setupUnderWay } from '@/pages/ThisMac/setupUnderWay';
 import { allows, RULE } from '@/lib/accountRules';
 import type { AccountPolicy } from '@/types/api';
 
@@ -34,6 +35,12 @@ registerAuthReset(() => {
 /** Whether this account pressed "Exit setup" this browser session. */
 export function setupSkipped(): boolean {
   if (userSessionStorage.getItem(SKIP_KEY)) return true;
+  // Left before a restart of Windows that this PC's setup waited for: it opens
+  // the app again to carry on, and is still the same visit to the user.
+  if (setupUnderWay()?.leftSetup) {
+    skipSetup();
+    return true;
+  }
   if (!userSessionStorage.getItem(FORMER_SKIP_KEY)) return false;
   // A full store refuses the move, and the former key is then the only copy.
   if (userSessionStorage.setItem(SKIP_KEY, '1')) userSessionStorage.removeItem(FORMER_SKIP_KEY);

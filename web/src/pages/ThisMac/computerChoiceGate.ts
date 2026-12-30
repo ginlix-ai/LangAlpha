@@ -1,9 +1,9 @@
 /**
  * Whether the desktop app's first run has a question to ask: where the
- * user's agents work, this Mac or the cloud.
+ * user's agents work, this Mac or PC or the cloud.
  *
- * Asked once per account and Mac, in the desktop app on a Mac that can pair
- * itself, so a second Mac is asked too. Which Macs have been through it is
+ * Asked once per account and machine, in the desktop app on a Mac or PC that
+ * can pair itself, so a second Mac is asked too. Which Macs have been through it is
  * kept on each Mac, and that is all the gate reads: a server read would hold
  * every launch on a round trip. Everything before the answer is held, since
  * warming Home builds a cloud computer for a user who has none and the

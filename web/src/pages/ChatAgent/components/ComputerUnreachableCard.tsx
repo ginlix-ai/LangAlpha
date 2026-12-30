@@ -100,7 +100,8 @@ function LiveCard({ computerId, listed, code, machine, onRetry }: {
   const locale = useLocale();
   const now = useNow();
   const computer = useAwayComputer(computerId);
-  const thisMac = useThisMac({ enabled: machine.remoteControl });
+  // Only a machine the app's helper answers for can be this one.
+  const thisMac = useThisMac({ enabled: !!listed?.ssh?.helper });
   const openComputers = useOpenComputers();
   const here = listed ? thisMac.of(listed) : null;
   // Held here, above what the card shows: another read of the shell can see

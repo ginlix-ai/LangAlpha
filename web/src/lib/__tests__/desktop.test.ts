@@ -16,6 +16,7 @@ const {
   beginMcpOAuth,
   bindMcpOAuth,
   cancelMcpOAuth,
+  canAddThisMac,
   canBeginMcpOAuth,
   canRemoteControl,
   disableRemoteControl,
@@ -30,6 +31,26 @@ afterEach(() => {
   delete bridge.getRemoteControl;
   delete bridge.enableRemoteControl;
   delete bridge.disableRemoteControl;
+});
+
+// A Windows shell from before it could set a PC up has the same channels and
+// answers `supported: false`, too late for a page to hold on: the one it lacks tells.
+describe('canAddThisMac', () => {
+  const remote = { getRemoteControl: vi.fn(), enableRemoteControl: vi.fn(), disableRemoteControl: vi.fn() };
+  afterEach(() => {
+    bridge.platform = 'darwin';
+    delete bridge.onRemoteControlProgress;
+  });
+
+  it.each([
+    ['a Mac', 'darwin', false, true],
+    ['a PC its shell sets up', 'win32', true, true],
+    ['a PC with an older shell', 'win32', false, false],
+    ['a Linux desktop', 'linux', true, false],
+  ])('on %s', (_label, platform, reports, expected) => {
+    Object.assign(bridge, remote, { platform }, reports ? { onRemoteControlProgress: vi.fn() } : {});
+    expect(canAddThisMac()).toBe(expected);
+  });
 });
 
 describe('canBeginMcpOAuth', () => {

@@ -5,6 +5,7 @@ import { Loader } from '@/components/ui/loader';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
+import { ROW_CARD } from './rowCard';
 
 export type AccessStatus = 'connected' | 'needs_reauth' | 'working' | 'unknown';
 
@@ -169,10 +170,6 @@ export function QuietNote({ children, className }: { children: React.ReactNode; 
     </p>
   );
 }
-
-/** A card of rows: an open box in the open card styles, its rows parted by
- *  a card's divider. */
-export const ROW_CARD = 'shell-box divide-y divide-[color:var(--color-shell-divider,hsl(var(--border)))] [&>*]:[border-style:var(--cs-rule-style,solid)]';
 
 /** A labelled card of rows, as Model access groups its connections; a
  *  group with no rows says `empty` in their place, or nothing without it. */

@@ -402,7 +402,7 @@ export interface DesktopBridge {
    * the id of the person's own environment to work in, from the status; a PC
    * gets one of its own without it.
    */
-  enableRemoteControl?(scriptUrl: string, options?: { linux?: string }): Promise<RemoteControlResult | null>;
+  enableRemoteControl?(scriptUrl: string, options?: { linux?: string; pc?: boolean }): Promise<RemoteControlResult | null>;
   /** Steps of an enable under way. Windows only; absent elsewhere and on an older shell. */
   onRemoteControlProgress?(callback: (progress: RemoteControlProgress) => void): () => void;
   /** Restart the PC once the user confirms it in the shell's own dialog. Windows only. */
@@ -605,13 +605,23 @@ export async function openExternal(url: string): Promise<boolean> {
   return true;
 }
 
+/** Whether this page runs in the desktop app on a Windows PC. */
+export function appOnPc(): boolean {
+  return desktop?.platform === 'win32';
+}
+
 /**
- * Whether this page runs in the desktop app on a Mac that can pair itself,
- * so adding a computer here means this Mac. Read where the first run decides
- * to ask, and where a way out offers to set this Mac up.
+ * Whether this page runs in the desktop app on a Mac or PC that can pair
+ * itself, so adding a computer here means this one. Read where the first run
+ * decides to ask, and where a way out offers to set this machine up.
+ *
+ * Every Windows shell has the remote control methods, and one too old to run
+ * it only says so when asked. The progress of a setup came with the shells
+ * that can, so its method answers here, before anything is asked or drawn.
  */
 export function canAddThisMac(): boolean {
-  return desktop?.platform === 'darwin' && canRemoteControl();
+  if (!canRemoteControl()) return false;
+  return desktop?.platform === 'darwin' || (appOnPc() && has('onRemoteControlProgress'));
 }
 
 /**
@@ -721,8 +731,24 @@ export function getRemoteControl(): Promise<RemoteControlStatus | null> {
 }
 
 /** A shell that cannot be asked, or gave no answer, fails as `unavailable`. */
-export async function enableRemoteControl(scriptUrl: string): Promise<RemoteControlResult> {
-  return (await ask('enableRemoteControl', scriptUrl)) ?? { ok: false, error: 'unavailable', status: null };
+export async function enableRemoteControl(scriptUrl: string, options?: { linux?: string }): Promise<RemoteControlResult> {
+  const args: Args<'enableRemoteControl'> = appOnPc() ? [scriptUrl, { ...options, pc: true }] : [scriptUrl];
+  return (await ask('enableRemoteControl', ...args)) ?? { ok: false, error: 'unavailable', status: null };
+}
+
+/** Hear the steps of an enable under way, on a PC. */
+export function onRemoteControlProgress(callback: (progress: RemoteControlProgress) => void): () => void {
+  return listen('onRemoteControlProgress', callback);
+}
+
+/** Whether this shell can restart the PC. */
+export function canRestartComputer(): boolean {
+  return has('restartComputer');
+}
+
+/** Restart the PC, which the shell confirms first. False when the user said no, or it could not be asked. */
+export async function restartComputer(): Promise<boolean> {
+  return (await ask('restartComputer')) ?? false;
 }
 
 /** The status it leaves, or null when the shell could not be asked. */
