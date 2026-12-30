@@ -385,6 +385,17 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     expect(result.current.messages).toHaveLength(0);
   });
 
+  it('shows a message whose resend joins a turn that waits for its computer as one more for it', async () => {
+    onSend = (n) => n === 1
+      ? sse('run-1', [STARTING, retryFrame(1, 'resend')], { drop: true })
+      : sse('run-2', ['event: steering_accepted\ndata: {"position": 1, "waiting_run_id": "run-0"}\n\n'], { drop: false });
+
+    const { result } = await mountAndSend();
+    await advance(1000);
+
+    expect(result.current.messages).toMatchObject([{ role: 'user', content: QUESTION, steering: true, steeredRunId: 'run-0' }]);
+  });
+
   it('sends the context the send carried with /retry', async () => {
     onSend = () => sse('run-1', [STARTING, retryFrame(1)], { drop: true });
     onRetry = () => sse('run-2', [metadataFrame('run-2'), ANSWER], { drop: false });

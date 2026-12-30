@@ -204,6 +204,22 @@ describe('what a bot\'s chat draws of a turn the server started', () => {
     const { container } = renderWithProviders(list([...opened, ...turn]));
     expect(container.querySelector('[data-bot-failure="stopped"]')).not.toBeNull();
   });
+
+  // The retry sends the thread's last message, whichever line it sits on.
+  it('offers to send again only the last of two messages never sent', () => {
+    const unsent = (turn: number) => [
+      person(`u${turn}`, turn), settledReply(`a${turn}`, turn, '', [], { stopped: 'not_sent', postedNothing: false }),
+    ];
+    const { container } = renderWithProviders(
+      <MessageActionsProvider actions={{ onRetry: vi.fn(), onRegenerate: vi.fn() }}>
+        <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true, name: 'Kit' } }}>
+          <MessageList messages={[...unsent(0), ...unsent(1)]} />
+        </TranscriptDisplayContext>
+      </MessageActionsProvider>,
+    );
+    const lines = [...container.querySelectorAll('[data-bot-failure="stopped"]')];
+    expect(lines.map((line) => !!line.querySelector('.bot-turn-link'))).toEqual([false, true]);
+  });
 });
 
 describe('a settled turn draws by what the server said of it, not by the bot\'s setting now', () => {
