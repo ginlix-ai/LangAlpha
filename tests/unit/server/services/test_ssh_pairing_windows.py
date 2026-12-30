@@ -168,7 +168,9 @@ def test_environment_is_named_as_wsl_takes_it(product, name):
 async def test_expired_code_says_so_in_powershell(release, monkeypatch):
     monkeypatch.setattr(routes.state, "load", AsyncMock(return_value=None))
     script = (await routes.windows_script("abc")).body.decode()
-    assert script.startswith("Write-Host '") and script.count("\n") == 1
+    # One line for the desktop app to read, the other for a person.
+    assert script.count("\n") == 1
+    assert "{ Write-Host '@result failed " in script and "else { Write-Host '" in script
 
 
 @pytest.mark.asyncio

@@ -47,7 +47,11 @@ def quote(value: str) -> str:
 
 
 def message(text: str) -> str:
-    return f"Write-Host {quote(text)} -ForegroundColor Red\n"
+    """Said in red, and to the desktop app as why its run ended."""
+    return (
+        f"if ($env:LANGALPHA_APP) {{ Write-Host {quote('@result failed ' + text)} }}"
+        f" else {{ Write-Host {quote(text)} -ForegroundColor Red }}\n"
+    )
 
 
 def environment_name(product: str) -> str:
