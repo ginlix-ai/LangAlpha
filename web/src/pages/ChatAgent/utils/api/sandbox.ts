@@ -280,8 +280,9 @@ export function appendPathSuffix(baseUrl: string, path?: string): string {
   }
 }
 
-export async function checkPreviewHealth(workspaceId: string, port: number) {
-  const { data } = await api.post(`/api/v1/workspaces/${workspaceId}/sandbox/preview-health`, { port });
+/** `inUse`: someone is working in the app, which keeps its computer up. */
+export async function checkPreviewHealth(workspaceId: string, port: number, inUse: boolean) {
+  const { data } = await api.post(`/api/v1/workspaces/${workspaceId}/sandbox/preview-health`, { port, in_use: inUse });
   return data as { reachable: boolean; checked_at: number };
 }
 
