@@ -26,6 +26,7 @@ vi.mock('@/config/hostMode', () => ({ isPlatformMode: true, HOST_MODE: 'platform
 vi.mock('@/lib/desktop', () => ({
   isDesktopShell: () => h.shell,
   canRemoteControl: () => h.remote,
+  appOnPc: () => h.shell && h.platform === 'win32',
   canAddThisMac: () => h.shell && h.remote && h.platform === 'darwin',
   get desktop() { return h.shell ? { platform: h.platform } : undefined; },
   openConsolePage: vi.fn(),

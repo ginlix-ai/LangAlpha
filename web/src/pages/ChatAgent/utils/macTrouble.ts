@@ -1,10 +1,10 @@
 /**
- * What keeps the Mac this app runs on from being used through Remote control,
- * read from the shell rather than the server: the server only sees a tunnel
- * that went away, while the shell knows whether the helper is running, paused
- * or held back by macOS, and can put most of those right from here.
+ * What keeps the Mac or PC this app runs on from being used through Remote
+ * control, read from the shell rather than the server: the server only sees a
+ * tunnel that went away, while the shell knows whether the helper is running,
+ * paused or held back by macOS, and can put most of those right from here.
  */
-import type { RemoteControlStatus } from '@/lib/desktop';
+import { appOnPc, type RemoteControlStatus } from '@/lib/desktop';
 import type { ComputerSshHealth } from '@/types/api';
 
 import type { ComputerStatusUi } from './computerStatus';
@@ -34,7 +34,8 @@ export function macTrouble(
 ): MacTrouble | null {
   if (!status?.supported || !status.paired) return null;
   if (status.service === 'off') return 'paused';
-  if (status.service === 'needs_approval') return 'held';
+  // Nothing of Windows holds it back this way, so on a PC it is only not running.
+  if (status.service === 'needs_approval') return appOnPc() ? 'stopped' : 'held';
   if (status.recovery === 'restarting') return 'reconnecting';
   if (status.helper === null) return status.recovery === 'failed' ? 'keepsStopping' : 'stopped';
   if (status.helper !== 'connecting') return null;

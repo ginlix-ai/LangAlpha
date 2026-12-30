@@ -136,9 +136,9 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
     },
   ];
   const points = [
-    { key: 'computer.remoteControl.meansAccess', icon: Terminal },
-    { key: 'computer.remoteControl.meansBackground', icon: Power },
-    { key: 'computer.remoteControl.meansCredentials', icon: KeyRound },
+    { key: 'computers:computer.remoteControl.meansAccess', icon: Terminal },
+    { key: 'computers:computer.remoteControl.meansBackground', icon: Power },
+    { key: 'computers:computer.remoteControl.meansCredentials', icon: KeyRound },
   ];
   return (
     <div
@@ -221,7 +221,7 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
           <div key="mac" className="intro-rv flex flex-col gap-[5px] text-[5.5px] leading-[1.4]" style={rv(0)}>
             <span className="flex items-center gap-[4px]">
               <span className="text-[6.5px] font-medium leading-none" style={{ color: 'var(--color-text-primary)' }}>
-                {t('computer.remoteControl.title')}
+                {t('computers:computer.remoteControl.title')}
               </span>
               <span
                 className="rounded-full px-[3px] py-[1.5px] text-[5px] font-medium leading-none"
@@ -231,10 +231,10 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
               </span>
             </span>
             <span style={{ color: 'var(--color-text-secondary)' }}>
-              {t('computer.remoteControl.intro', { account: MAC_ACCOUNT })}
+              {t('computers:computer.remoteControl.intro', { account: MAC_ACCOUNT })}
             </span>
             <span className="text-[6px] font-medium leading-none" style={{ color: 'var(--color-text-primary)' }}>
-              {t('computer.remoteControl.meansLabel')}
+              {t('computers:computer.remoteControl.meansLabel')}
             </span>
             {points.map(({ key, icon: Glyph }) => (
               <span key={key} className="flex items-start gap-[4px]" style={{ color: 'var(--color-text-secondary)' }}>

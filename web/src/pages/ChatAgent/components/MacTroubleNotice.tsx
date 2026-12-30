@@ -1,14 +1,15 @@
 /**
- * What keeps this Mac from being used through Remote control, and the button
- * that puts it right, in the panel every notice reads as. In Settings it
- * restores the connection; under a failed reply it also sends the message
- * again once the Mac is back.
+ * What keeps this Mac or PC from being used through Remote control, and the
+ * button that puts it right, in the panel every notice reads as. In Settings
+ * it restores the connection; under a failed reply it also sends the message
+ * again once the machine is back.
  */
-import { useTranslation } from 'react-i18next';
+import type { useTranslation } from 'react-i18next';
 import { Ban, CirclePause, ShieldAlert, Unplug, WifiOff, type LucideIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { NoticePanel, type NoticePanelProps, type NoticeTone } from '@/components/ui/notice-panel';
+import { hereT, useHereT } from '@/lib/hereT';
 import type { Computer } from '@/types/api';
 
 import { useRestoreMac, type SendOnceConnected } from '../hooks/useRestoreMac';
@@ -78,7 +79,7 @@ interface Sending {
  * The notice as its panel's props, for a card that goes on from it to say the
  * Mac is back in the same panel, so a screen reader hears the change.
  */
-export function macTroublePanel(t: Translate, { trouble, computer, possible, restore, restoring, sending, onSeeWhy }: {
+export function macTroublePanel(translate: Translate, { trouble, computer, possible, restore, restoring, sending, onSeeWhy }: {
   trouble: MacTrouble;
   computer: Computer;
   /** Whether this shell can fix it; else the words say where the reader does. */
@@ -89,6 +90,7 @@ export function macTroublePanel(t: Translate, { trouble, computer, possible, res
   /** Takes the reader to the Mac's checks. */
   onSeeWhy?: () => void;
 }): NoticePanelProps {
+  const t = hereT(translate);
   const waiting = !!sending?.resend.waiting;
   // A message waits on through a stop, which the app's own restarts are seeing to.
   const reconnecting = (restoring && RESTARTS.has(trouble)) || (waiting && trouble === 'stopped');
@@ -135,7 +137,7 @@ export function MacTroubleNotice({ trouble, computer, onSeeWhy, className }: {
   onSeeWhy?: () => void;
   className?: string;
 }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const { possible, restore, restoring } = useRestoreMac();
   return (
     <NoticePanel
@@ -147,13 +149,13 @@ export function MacTroubleNotice({ trouble, computer, onSeeWhy, className }: {
 
 /** What is wrong alone, for a card with one line to say it in. */
 export function MacTroubleLine({ trouble, className }: { trouble: MacTrouble; className?: string }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   return <p className={className}>{t(`computers:thisMac.${trouble}.title`)}</p>;
 }
 
 /** The fix alone, for a row that already says what is wrong; nothing where this shell can't. `onPress` as it is pressed, since it goes. */
 export function RestoreMacButton({ trouble, onPress }: { trouble: MacTrouble; onPress?: () => void }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const { possible, restore, restoring } = useRestoreMac();
   const { fix } = NOTICE[trouble];
   if (!possible || !fix) return null;

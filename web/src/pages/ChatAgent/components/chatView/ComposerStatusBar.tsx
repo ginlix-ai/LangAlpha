@@ -14,7 +14,7 @@ import { isBotUsage } from '../../utils/threadUsage';
 import type { TokenUsage } from '../../session/tokenUsage';
 import { connectionLineShows, ownConnection, statusIsConnection } from '../../utils/computerStatus';
 import { openComputersPanel } from '../../hooks/computerPanelStore';
-import { useThisMac } from '../../hooks/useRemoteControl';
+import { useThisMac, type ThisMac } from '../../hooks/useRemoteControl';
 import { useMachinePower } from '../../hooks/useComputerActions';
 import { useThreadUsage } from '../../hooks/useThreadUsage';
 import { computerIdentity } from '../ComputerBadge';
@@ -183,7 +183,7 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
             )}
           </>
         )}
-        {computer && <ComputerActions computer={computer} starting={!!starting} power={power} />}
+        {computer && <ComputerActions computer={computer} thisMac={thisMac.of(computer)} starting={!!starting} power={power} />}
       </PopoverContent>
     </Popover>
   );
@@ -192,8 +192,9 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
 /** Details, and Start or Stop once no start is under way (never for a
  *  machine the user brings, see `PowerButton`). The fix for a failed start
  *  opens the details, where its dialog lives. */
-function ComputerActions({ computer, starting, power: { powerBusy, power, error } }: {
+function ComputerActions({ computer, thisMac, starting, power: { powerBusy, power, error } }: {
   computer: Computer;
+  thisMac: ThisMac | null;
   starting: boolean;
   power: ReturnType<typeof useMachinePower>;
 }) {
@@ -216,7 +217,7 @@ function ComputerActions({ computer, starting, power: { powerBusy, power, error 
       </button>
       {!starting && (
         <>
-          <StartFailureAction computer={computer} actions={actions} />
+          <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
           <PowerButton computer={computer} actions={actions} />
         </>
       )}

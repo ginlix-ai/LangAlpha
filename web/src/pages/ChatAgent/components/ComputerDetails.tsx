@@ -12,6 +12,7 @@ import { Loader } from '@/components/ui/loader';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
 import { useIsPresent } from '@/lib/framer';
+import { useHereT } from '@/lib/hereT';
 import { DURATION } from '@/lib/motion';
 import type { Computer } from '@/types/api';
 
@@ -27,7 +28,7 @@ import { useUpgradingRuntime } from '../hooks/useComputerRuntime';
 import { SystemDependencies } from './SystemDependencies';
 import { RuntimeOptions } from './RuntimeOptions';
 import { RuntimeHealth } from './RuntimeHealth';
-import { startFailureView } from './startFailure';
+import { remedyShown } from './startFailure';
 import { RuntimeUpdateNote } from './RuntimeUpdateNote';
 import { PackageManager, WorkspaceStats } from './WorkspaceControls';
 import { RuntimeSetting } from './RuntimeChoice';
@@ -92,7 +93,7 @@ function reveal(root: HTMLElement | null, setting: 'keepAwake'): boolean {
 }
 
 function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceId, thisMac, showProvider, actions, focus }: ComputerDetailsProps) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const locale = useLocale();
   const prepareHintId = useId();
   const removeHintId = useId();
@@ -133,7 +134,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
     ? { id: computer.computer_id, workspaceId } : null;
   // Its checks run on the machine, so one that is away offers none.
   const away = ownMachineOffline(computer) || !!thisMac?.trouble;
-  const remedy = startFailureView(computer)?.remedy;
+  const remedy = remedyShown(computer, thisMac?.trouble ?? null);
   const canCheck = !upgrading && !away && profile && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
@@ -204,7 +205,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
               <div className="flex flex-wrap items-center gap-2">
                 <h2>{computer.name}</h2>
                 <RolePills computer={computer} />
-                {thisMac && <span className="text-xs">{t('computer.remoteControl.thisMacBadge')}</span>}
+                {thisMac && <span className="text-xs">{t('computer.remoteControl.thisMacBadge', 'This Mac')}</span>}
               </div>
               <div className="computer-summary-facts">
                 <ComputerStatusIndicator computer={computer} glyphSize={10} />
@@ -224,7 +225,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
                 }}
                 onSeeWhy={() => setPage('connection')} />
             </div>
-            <StartFailureAction computer={computer} actions={actions} />
+            <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
           </div>
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}

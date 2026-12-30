@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { nativeBrowserHost } from '@/lib/desktop';
+import { appOnPc, nativeBrowserHost } from '@/lib/desktop';
 import { isPageUnseen, onPageUnseenChange } from '@/lib/pageVisibility';
 import type { Computer } from '@/types/api';
 import { useThisMac } from '../../hooks/useRemoteControl';
@@ -56,7 +56,8 @@ export function useBrowserView(
   const pageHidden = useSyncExternalStore(onPageUnseenChange, isPageUnseen);
   const watching = tabInFront && !pageHidden && !!workspaceId;
   const thisMac = useThisMac({ enabled: computer?.kind === 'ssh', poll: false });
-  const local = !!computer && thisMac.of(computer) !== null;
+  // A PC's browser runs in its Linux environment, so the server shows it.
+  const local = !!computer && !appOnPc() && thisMac.of(computer) !== null;
 
   useEffect(() => {
     if (!watching || !view) return;

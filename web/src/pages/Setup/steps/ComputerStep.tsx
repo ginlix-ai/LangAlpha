@@ -1,9 +1,10 @@
 import { useId, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { useTranslation } from 'react-i18next';
+import { Navigate, useNavigate } from 'react-router';
 import { AlertTriangle, Laptop, SquareTerminal } from 'lucide-react';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { canAddThisMac, canRemoteControl, desktop, isDesktopShell } from '@/lib/desktop';
+import { useHereT } from '@/lib/hereT';
+import { setupUnderWay } from '@/pages/ThisMac/setupUnderWay';
 import { serverTakesRemoteControl, useThisMacAvailability } from '@/pages/ChatAgent/hooks/useRemoteControl';
 import { useComputerProviders } from '@/pages/ChatAgent/hooks/useComputers';
 import { useComputerActions } from '@/pages/ChatAgent/hooks/useComputerActions';
@@ -49,7 +50,7 @@ function macRowKind(inApp: boolean, thisMac: { offered: boolean; added: boolean 
  * each listed one can be made primary, moving Home there.
  */
 export default function ComputerStep() {
-  const { t } = useTranslation();
+  const t = useHereT();
   const navigate = useNavigate();
   const headingId = useId();
   const flow = useAnswerFlow('computer');
@@ -63,12 +64,15 @@ export default function ComputerStep() {
   const offerHome = flow.answers?.runsOn === 'own_computer' && !!flow.facts?.homeOnCloud;
   const { makePrimary } = useComputerActions();
   const { data: placement } = useHomePlacement({ enabled: offerHome });
+  // Pairing this PC from here waited for a restart: its page carries on.
+  const [carriesOn] = useState(() => setupUnderWay() !== null);
   const [homeTargetId, setHomeTargetId] = useState<string | null>(null);
   const homeTarget = flow.ownComputers.find((c) => c.computer_id === homeTargetId);
   // Its ways in stay out until the computers already connected are read.
   if (flow.isLoading) return <StepLoading />;
   // Whether this Mac can pair is unknown until the server answers.
   if (availability.settled && availability.serverFailed) return <StepLoadFailed onRetry={availability.retryServer} />;
+  if (carriesOn && kind === 'pair') return <Navigate to="/setup/this-mac" replace />;
 
   return (
     <div>

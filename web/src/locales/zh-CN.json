@@ -634,17 +634,11 @@
       "cardTitle": "这台 Mac",
       "cardDesc": "关闭 {{brand}} 后仍可工作",
       "alreadyAdded": "已添加",
-      "title": "远程控制这台 Mac",
-      "intro": "{{brand}} Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
-      "meansLabel": "这意味着",
-      "meansAccess": "它可以运行任何命令，在任何文件夹中读取或修改 {{account}} 有权访问的任何文件。它的工作会放在你选择的文件夹里，但这台 Mac 上没有任何机制把它限制在那里。",
-      "meansBackground": "关闭 {{brand}} 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
-      "meansCredentials": "它可以读取命令行工具为 {{account}} 保存的内容，例如 Git 和云服务的登录信息，也能访问你的家庭或办公网络。",
       "turnOn": "开启远程控制",
       "tryAgain": "重试",
       "failed": "无法开启远程控制，请重试。",
-      "insecure": "远程控制要求服务器地址以 https 开头，这台 Mac 才能信任收到的配对信息。",
       "thisMacBadge": "这台 Mac",
+      "thisMacBadge_pc": "这台电脑",
       "provider": "远程控制",
       "asAccount": "以 {{account}} 身份",
       "cardTitlePc": "这台电脑",
@@ -1059,7 +1053,8 @@
         },
         "remoteControl": {
           "title": "开启远程控制",
-          "desc": "让 Agent 在这台 Mac 上工作，关闭 {{brand}} 后仍可继续。"
+          "desc": "让 Agent 在这台 Mac 上工作，关闭 {{brand}} 后仍可继续。",
+          "desc_pc": "让 Agent 在这台电脑上工作，关闭 {{brand}} 后仍可继续。"
         },
         "integrations": {
           "title": "连接聊天应用",
@@ -1184,9 +1179,13 @@
         "turnOn": "开启 Claude Code",
         "mac": {
           "name": "通过远程控制连接你的 Mac",
+          "name_pc": "通过远程控制连接这台电脑",
           "noteBrowser": "下载 {{brand}} Mac 版，然后在应用中开启远程控制。",
+          "noteBrowser_pc": "下载最新的 {{brand}} Windows 版，然后在应用中开启远程控制。",
           "noteDesktop": "让 {{brand}} 的 Agent 在这台 Mac 上工作，Claude Code 随后就在这里运行。",
+          "noteDesktop_pc": "让 {{brand}} 的 Agent 在这台电脑上工作，Claude Code 随后就在这里运行。",
           "getApp": "下载 Mac 版",
+          "getApp_pc": "下载 Windows 版",
           "turnOn": "开启远程控制"
         },
         "ssh": {
@@ -1208,6 +1207,7 @@
           "body": "等它重新上线，就可以在这里登录 Claude。",
           "bodyMany": "等其中一台重新上线，就可以在这里登录 Claude。",
           "helper": "在这台 Mac 上打开 {{brand}}，确认远程控制已开启。",
+          "helper_pc": "请确认它已开机并联网，且已开启远程控制。",
           "ssh": "确认它已开机，并允许 {{brand}} 通过 SSH 连接。"
         },
         "ready": {

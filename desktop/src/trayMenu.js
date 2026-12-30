@@ -3,6 +3,7 @@
 const { INDEXES, itemKey } = require('./desktopSettings')
 const { t } = require('./language')
 const { offers } = require('./packItems')
+const { remoteControlItems } = require('./remoteControlMenu')
 
 /**
  * The icon's menu: a right-click where the icon reports clicks, its only menu
@@ -16,9 +17,10 @@ const { offers } = require('./packItems')
  * carries `showGlance`, `showMain`, `command(name)` and `quit`. `packs` is what
  * the app's page offers (menu.js), null until it says: the lines beside the
  * icon and a pack's panel sections show only while their pack is offered, and
- * the settings keep them either way.
+ * the settings keep them either way. `remote` is what remote control is doing,
+ * for `actions.pauseRemote` and `resumeRemote`.
  */
-function trayMenuTemplate(settings, { traits, appName, actions, packs = null }) {
+function trayMenuTemplate(settings, { traits, appName, actions, packs = null, remote = null }) {
   const { menubar: bar, panel } = settings
   const offered = (item) => offers(item, packs)
   const header = (label) => (traits.menuHeaders ? { type: 'header', label } : { label, enabled: false })
@@ -78,6 +80,7 @@ function trayMenuTemplate(settings, { traits, appName, actions, packs = null }) 
       })),
     },
     { type: 'separator' },
+    ...remoteControlItems(remote, { onPause: actions.pauseRemote, onResume: actions.resumeRemote }),
     { label: t('tray.customize'), click: () => actions.command('open-settings') },
     { label: t('tray.quit'), click: () => actions.quit() },
   ]

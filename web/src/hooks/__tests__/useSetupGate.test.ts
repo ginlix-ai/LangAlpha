@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { renderHookWithProviders } from '../../test/utils';
+import { forgetSetup, rememberSetup } from '../../pages/ThisMac/setupUnderWay';
 import { runAuthResets } from '../../lib/authResets';
 import { useSetupGate, skipSetup, setupSkipped } from '../useSetupGate';
 
@@ -29,6 +30,18 @@ describe('useSetupGate', () => {
     expect(setupSkipped()).toBe(true);
     runAuthResets();
     expect(setupSkipped()).toBe(false);
+  });
+
+  it('stands after the restart a PC setup waited for, whose setup it does not send back to the start', () => {
+    rememberSetup({ linux: null, adding: true, leftSetup: true });
+    expect(setupSkipped()).toBe(true);
+    // The setup is forgotten as it carries on, and the visit is still the same.
+    forgetSetup();
+    expect(setupSkipped()).toBe(true);
+    runAuthResets();
+    rememberSetup({ linux: null, adding: true, leftSetup: false });
+    expect(setupSkipped()).toBe(false);
+    forgetSetup();
   });
 
   it('returns needsSetup=false when user has_api_key=true', () => {

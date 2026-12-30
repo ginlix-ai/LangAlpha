@@ -561,6 +561,7 @@ const glance = createGlance({
     // keep clear of, so it reserves no strip.
     recordFacts: (win) => recordWindowFacts(win, { chromeHidden: false, role: 'menubar' }),
     packs: packs.offered,
+    remote: remoteControl,
   },
 })
 
@@ -816,7 +817,7 @@ function installMenu() {
     onOpenInBrowser: openCurrentInBrowser,
     remoteControl: remoteControl.menuState(),
     onPauseRemoteControl: remoteControl.pause,
-    onResumeRemoteControl: remoteControl.resume,
+    onResumeRemoteControl: () => remoteControl.resume(),
     onCommand: (command) => commands.deliver({ command }),
     onGlance: () => glance.show(),
     menubarEnabled: settings.get().menubar.enabled,

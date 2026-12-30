@@ -1,7 +1,7 @@
 # Checks what keeps this PC connected and puts it right, in a window, for whoever
 # opens it: from the Start menu, the app's link or the notice. Any web page can
 # open the link, so nothing in it is read, and a switch here only does less.
-param([switch]$Check, [switch]$Start, [switch]$Quiet)
+param([switch]$Check, [switch]$Start, [switch]$Quiet, [switch]$Pause)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 # include windows_common.ps1
@@ -9,13 +9,14 @@ $env:WSL_UTF8 = '1'
 $env:WSLENV = 'LANGALPHA_RUN/u'
 # Asked through the environment there is no console to set.
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-$chinese = (Get-UICulture).Name -like 'zh*'
+$again = if ($app) { Say 'try again' '重试' } else { Say 'open this again' '再次打开本程序' }
+$busy = Say "$product is being set up, fixed or removed in another window. Finish there first." "$product 正在另一个窗口中安装、修复或移除。请先在那里完成。"
 
-function Say($english, $inChinese) { if ($chinese) { $inChinese } else { $english } }
-
-# What the setup connected here and Windows still has, once for each login.
+# What the setup connected here and Windows still has, once for each login. Ours
+# only while it is connected: once disconnected it stays, but nothing holds it.
 function Get-Kept {
-  $own = Get-Own
+  $held = @(Get-Content -LiteralPath "$folder\tasks" -ErrorAction SilentlyContinue)
+  $own = Get-Own | Where-Object { $held -contains $_.Id }
   $own
   Get-Content -LiteralPath "$folder\connected" -ErrorAction SilentlyContinue | ForEach-Object {
     $id, $login = $_ -split ' ', 2
@@ -71,6 +72,30 @@ if ($Quiet) {
   exit 3
 }
 
+# Until the next fix or setup. A distribution of the person's own runs on, with
+# the helper in it off, as it would start with it again: so one that is stopped
+# is started for it.
+if ($Pause) {
+  $lock = $null
+  try {
+    try { $lock = [IO.File]::Open("$folder\lock", 'OpenOrCreate', 'ReadWrite', 'None') } catch { throw $busy }
+    $own = Get-Own
+    foreach ($linux in @(Get-Kept)) {
+      Get-Keeper $linux.Id | ForEach-Object { Stop-Keeper $_ }
+      if ($own -and $linux.Id -eq $own.Id) {
+        if (-not (Test-Wsl "--terminate $($linux.Name)" 30)) { throw (Say "$($linux.Name) did not stop. Restart the PC, then $again." "$($linux.Name) 没有停止。请重启电脑，然后$again。") }
+      } else {
+        Invoke-Linux $linux.Name $linux.Login "systemctl --user disable --quiet --now langalpha-helper-$deployment || systemctl --user disable --quiet --now langalpha-helper@$deployment" 2>$null | Out-Null
+        if ($LASTEXITCODE) { throw (Say "The helper in $($linux.Name) did not stop." "$($linux.Name) 中的助手没有停止。") }
+      }
+    }
+    Set-Content -LiteralPath "$folder\paused" ''
+    Write-Result ok
+  } catch { Write-Result failed $_.Exception.Message }
+  finally { if ($lock) { $lock.Dispose() } }
+  return
+}
+
 function Start-Step($name) { Write-Host "  $name... " -NoNewline }
 function Stop-Step($said) { Write-Host $said -ForegroundColor Green }
 # Ends the step with what the person can do. -Renew: that takes a new command.
@@ -120,9 +145,9 @@ function Repair-Linux($linux) {
   $name = $linux.Name
   Start-Step (Say "Linux environment ($name)" "Linux 环境（$name）")
   if (-not (Test-Starts $linux)) {
-    if (-not $own -or $linux.Id -ne $own.Id) { Stop-Here (Say "$name did not start. Start it yourself to see why, then open this again." "$name 没有启动。请自行启动它查看原因，然后再次打开本程序。") }
+    if (-not $own -or $linux.Id -ne $own.Id) { Stop-Here (Say "$name did not start. Start it yourself to see why, then $again." "$name 没有启动。请自行启动它查看原因，然后$again。") }
     if (-not (Test-Restarts $linux)) {
-      Stop-Here -Renew (Say 'It did not start. Restart the PC, then open this again. If it still does not start, the app can set up a new one. This one stays, with everything in it.' '它没有启动。请重启电脑，然后再次打开本程序。如果仍然无法启动，应用可以重新设置一个。原来的环境会保留，其中的内容都还在。')
+      Stop-Here -Renew (Say "It did not start. Restart the PC, then $again. If it still does not start, the app can set up a new one. This one stays, with everything in it." "它没有启动。请重启电脑，然后$again。如果仍然无法启动，应用可以重新设置一个。原来的环境会保留，其中的内容都还在。")
     }
   }
   Stop-Step (Say 'running' '正在运行')
@@ -130,7 +155,7 @@ function Repair-Linux($linux) {
   Start-Step (Say 'Automatic start' '自动启动')
   $on = Test-Automatic $linux
   if (-not $(if ($on) { Start-Keeper $linux } else { Register-Keeper $linux })) {
-    Stop-Here (Say "Windows did not start the task that keeps $name running. Restart the PC, then open this again." "Windows 没有启动让 $name 保持运行的任务。请重启电脑，然后再次打开本程序。")
+    Stop-Here (Say "Windows did not start the task that keeps $name running. Restart the PC, then $again." "Windows 没有启动让 $name 保持运行的任务。请重启电脑，然后$again。")
   }
   Stop-Step $(if ($on) { Say 'on' '已开启' } else { Say 'was off, turned back on' '之前已关闭，现已重新开启' })
 
@@ -141,27 +166,33 @@ function Repair-Linux($linux) {
     'fixed' { Stop-Step (Say 'was down, connected again' '之前已断开，现已重新连接') }
     'renew' { Stop-Here -Renew (Say "$name needs a new command from the app." "$name 需要从应用中获取一条新命令。") }
     default {
-      if ($failed -contains 'clock') { Stop-Here (Say 'The clock is wrong. In Windows Settings, Time & language, turn on Set time automatically, then open this again.' '时钟不准。请在 Windows 设置的“时间和语言”中打开“自动设置时间”，然后再次打开本程序。') }
+      if ($failed -contains 'clock') { Stop-Here (Say "The clock is wrong. In Windows Settings, Time & language, turn on Set time automatically, then $again." ('时钟不准。请在 Windows 设置的“时间和语言”中打开“自动设置时间”，然后' + "$again。")) }
       if ($failed -contains 'gateway_host_key') { Stop-Here (Say 'Something on this network interferes with the connection. Try another network.' '当前网络干扰了连接。请换一个网络再试。') }
       if ($failed -match '_(gateway|api)$') { Stop-Here (Say "This PC cannot reach $product. Check that it is online, and that no VPN or firewall blocks it." "这台电脑无法连接 $product。请确认它已联网，并且没有被 VPN 或防火墙拦截。") }
-      if ($failed -contains 'services') { Stop-Here (Say "The services in $name did not start. Restart the PC, then open this again." "$name 中的服务没有启动。请重启电脑，然后再次打开本程序。") }
+      if ($failed -contains 'services') { Stop-Here (Say "The services in $name did not start. Restart the PC, then $again." "$name 中的服务没有启动。请重启电脑，然后$again。") }
       Stop-Here -Renew (Say 'It did not connect. Reconnect it from the app.' '没有连接成功。请在应用中重新连接。')
     }
   }
+}
+
+# A pause is the person's to end, and any web page can open the link to this.
+if ((Test-Path -LiteralPath "$folder\paused") -and -not $env:LANGALPHA_RESUME) {
+  if ($app) { Write-Result paused; return }
+  $null = Read-Host (Say "$product is paused on this PC. Press Enter to connect it again, or close this window" "$product 在这台电脑上已暂停。按 Enter 重新连接，或关闭此窗口")
 }
 
 $lock = $null
 $problems = @()
 try {
   try { $lock = [IO.File]::Open("$folder\lock", 'OpenOrCreate', 'ReadWrite', 'None') }
-  catch { Stop-Here (Say "$product is being set up, fixed or removed in another window. Finish there first." "$product 正在另一个窗口中安装、修复或移除。请先在那里完成。") }
+  catch { Stop-Here $busy }
   Write-Host ''
   Write-Host (Say "Checking what $product needs on this PC. This can take a few minutes." "正在检查 $product 在这台电脑上需要的组件，可能需要几分钟。")
   Write-Host ''
 
   Start-Step (Say 'Windows and WSL' 'Windows 和 WSL')
   if (-not (Test-Wsl '--version' 20)) {
-    Stop-Here -Renew (Say 'WSL, the part of Windows that runs Linux, is missing or not ready. Restart the PC and open this again. If that does not help, set it up again from the app.' 'WSL（Windows 中运行 Linux 的组件）缺失或尚未就绪。请重启电脑，然后再次打开本程序。如果仍然不行，请在应用中重新设置。')
+    Stop-Here -Renew (Say "WSL, the part of Windows that runs Linux, is missing or not ready. Restart the PC and $again. If that does not help, set it up again from the app." "WSL（Windows 中运行 Linux 的组件）缺失或尚未就绪。请重启电脑，然后$again。如果仍然不行，请在应用中重新设置。")
   }
   Stop-Step (Say 'ready' '就绪')
 
@@ -189,6 +220,7 @@ try {
 Write-Host ''
 if ($problems) { Write-Host ($problems -join "`n") -ForegroundColor Red }
 else { Write-Host (Say "This PC is connected to $product." "这台电脑已连接到 $product。") }
+Write-Result $(if ($renew) { 'renew' } elseif ($problems) { 'failed' } else { 'ok' }) ($problems -join ' ')
 if ([Console]::IsInputRedirected) { return }
 if ($renew) {
   $null = Read-Host (Say "Press Enter to open $product, or close this window" "按 Enter 打开 $product，或关闭此窗口")

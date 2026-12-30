@@ -85,6 +85,46 @@
     "resumeDetail": "这台 Mac 的远程控制已暂停。恢复后，即使 LangAlpha 已关闭，Agent 也能以 {{who}} 的身份运行命令和更改文件。你可以随时从 LangAlpha 菜单中暂停。",
     "resume": "恢复"
   },
+  "remotePc": {
+    "confirmMessage": "允许 LangAlpha Agent 以 {{who}} 的身份使用这台电脑？",
+    "confirmDetail": "{{place}}即使 LangAlpha 已关闭，Agent 也能以 {{who}} 的身份运行命令、读取和更改你的文件。你可以随时从通知区域的 LangAlpha 图标中暂停。",
+    "placeNew": "LangAlpha 会在这台电脑上使用自己的 Linux 环境，并将其连接到 {{host}}。",
+    "placeOwn": "LangAlpha 会将你的 Linux 环境 {{name}} 连接到 {{host}}。",
+    "confirmReplacing": "这台电脑已连接到 LangAlpha，可能属于另一个账户。继续后将改为连接到这里，原来的连接会停止工作，直到重新连接。",
+    "wsl_missing": {
+      "message": "安装 WSL（Windows 中运行 Linux 的组件）？",
+      "detail": "LangAlpha 需要它，而这台电脑上还没有。Windows 会请求你的许可。之后需要重启一次，LangAlpha 会自动打开并完成设置。",
+      "yes": "安装"
+    },
+    "held": {
+      "message": "在 {{name}} 中重新连接？",
+      "detail": "这台计算机原来在你自己的 Linux 环境 {{name}} 中，文件也在那里。Agent 会与你已有的内容一起工作，并且可以更改它们。",
+      "yes": "连接"
+    },
+    "taken": {
+      "message": "{{name}} 已连接到 LangAlpha。改为连接到这里？",
+      "detail": "它可能属于另一个账户。那边使用它的电脑会离线。",
+      "yes": "连接到这里"
+    },
+    "broken": {
+      "message": "{{name}} 无法启动。设置一个新的 Linux 环境？",
+      "detail": "如果出现问题后还没有重启过这台电脑，请先重启。{{name}} 会保留在这台电脑上，其中的内容都还在。",
+      "yes": "设置新环境"
+    },
+    "restart": {
+      "title": "重启这台电脑？",
+      "message": "现在重启这台电脑？",
+      "detail": "请先保存其他应用中的工作。登录后 LangAlpha 会自动打开。",
+      "yes": "重启"
+    },
+    "resumeMessage": "允许 LangAlpha Agent 再次以 {{who}} 的身份使用这台电脑？",
+    "resumeDetail": "这台电脑的远程控制已暂停。恢复后，即使 LangAlpha 已关闭，Agent 也能以 {{who}} 的身份运行命令、读取和更改你的文件。你可以随时从通知区域的 LangAlpha 图标中暂停。",
+    "notOff": "无法关闭远程控制",
+    "notPaused": "无法暂停远程控制",
+    "notConnected": "这台电脑未连接",
+    "gone": "这个 Linux 环境已不在这台电脑上。",
+    "noReason": "请重启这台电脑，然后重试。"
+  },
   "tray": {
     "portfolio": "持仓",
     "none": "无",
@@ -161,7 +201,8 @@
     "pdfSave": "无法保存文件（{{error}}）。",
     "unknownError": "未知错误",
     "shortcutUnsupported": "此桌面环境不允许应用注册全局快捷键。",
-    "shortcutTaken": "无法注册 {{shortcut}}，可能已被其他应用占用。"
+    "shortcutTaken": "无法注册 {{shortcut}}，可能已被其他应用占用。",
+    "ok": "好"
   },
   "address": {
     "invalid": "这不是有效的网址。",

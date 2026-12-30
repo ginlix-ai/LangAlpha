@@ -9,6 +9,16 @@ $folder = Join-Path $env:LOCALAPPDATA "langalpha-computers\$deployment"
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
 $classes = 'HKCU:\Software\Classes'
 
+# The desktop app runs these unseen, with its language in this. Nothing then
+# waits for an answer: a question ends the run with its name, the app asks it,
+# and runs this again with the answer. It reads the lines that start with @.
+$app = $env:LANGALPHA_APP
+$chinese = "$(if ($app) { $app } else { (Get-UICulture).Name })" -like 'zh*'
+
+function Say($english, $inChinese) { if ($chinese) { $inChinese } else { $english } }
+function Write-Step($name) { if ($app) { Write-Host "@step $name" } }
+function Write-Result($name, $said) { if ($app) { Write-Host ("@result $name $said" -replace '\s+', ' ').Trim() } }
+
 function Get-Linux {
   Get-ChildItem "$registry\Lxss" -ErrorAction SilentlyContinue | Get-ItemProperty |
     Where-Object { $_.DistributionName -and $_.State -eq 1 } |
@@ -41,6 +51,16 @@ function Invoke-Linux($name, $login, $script) {
   $env:LANGALPHA_RUN = $script.Replace("`r", '')
   $as = @(if ($login) { '-u', $login })
   & wsl.exe -d $name @as --cd '~' --exec sh -c 'printenv LANGALPHA_RUN >/dev/null || exit 8; printenv LANGALPHA_RUN | sh'
+}
+
+# Takes the helper out of one, with its connection. Says whether none is left.
+function Remove-Helper($name, $login) {
+  Invoke-Linux $name $login @"
+cd "`$HOME/.langalpha/helpers/$deployment" 2>/dev/null || exit 0
+if [ -e package-id ]; then /usr/bin/langalpha-helper disconnect $deployment
+elif [ -e uninstall.sh ]; then sh uninstall.sh; fi
+"@ | Out-Host
+  $LASTEXITCODE -eq 0
 }
 
 # Whether a wsl.exe command succeeds in time: a WSL that is stuck waits without end.
@@ -136,6 +156,7 @@ function Register-Keeper($linux) {
   $null = $service.Connect()
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $null = $service.GetFolder('\').GetTask($task.TaskName).SetSecurityDescriptor("D:(A;;FA;;;$sid)(A;;FA;;;BA)(A;;FA;;;SY)", 0)
+  Remove-Item -LiteralPath "$folder\paused" -ErrorAction SilentlyContinue
   Start-Keeper $linux
 }
 

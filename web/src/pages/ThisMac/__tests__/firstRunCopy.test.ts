@@ -15,7 +15,9 @@ const read = [...new Set([...source.matchAll(/\b(?:tRun|t)\('([a-zA-Z]+)'/g)].ma
 
 describe.each(Object.entries({ 'en-US': enUS, 'zh-CN': zhCN }))('the %s first-run copy', (_, catalog) => {
   it('holds exactly the keys the page reads', () => {
-    expect(Object.keys(catalog).sort()).toEqual(read);
+    // `<key>_pc` is the key as a PC reads it (lib/hereT.ts).
+    const own = Object.keys(catalog).filter((key) => !key.endsWith('_pc'));
+    expect(own.sort()).toEqual(read);
   });
 
   it('has no empty copy', () => {

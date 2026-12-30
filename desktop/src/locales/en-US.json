@@ -51,6 +51,46 @@
     "resumeDetail": "Remote control is paused on this Mac. The agent will be able to run commands and change files as {{who}}, even while LangAlpha is closed. Pause it any time from the LangAlpha menu.",
     "resume": "Resume"
   },
+  "remotePc": {
+    "confirmMessage": "Let LangAlpha Agent use this PC as {{who}}?",
+    "confirmDetail": "{{place}} The agent can run commands, and read and change your files as {{who}}, even while LangAlpha is closed. Pause it any time from the LangAlpha icon in the notification area.",
+    "placeNew": "LangAlpha uses a Linux environment of its own on this PC and connects it to {{host}}.",
+    "placeOwn": "LangAlpha connects {{name}}, your Linux environment, to {{host}}.",
+    "confirmReplacing": "This PC is already connected to LangAlpha, perhaps for another account. Continuing connects it here instead, and any computer using it there stops working until it is reconnected.",
+    "wsl_missing": {
+      "message": "Install WSL, the part of Windows that runs Linux?",
+      "detail": "LangAlpha needs it, and this PC does not have it yet. Windows will ask for your permission. This PC then needs one restart, after which LangAlpha opens by itself to finish.",
+      "yes": "Install"
+    },
+    "held": {
+      "message": "Connect it in {{name}} again?",
+      "detail": "This computer was in {{name}}, your own Linux environment, and its files are there. The agent works beside what you have in it, and can change it.",
+      "yes": "Connect"
+    },
+    "taken": {
+      "message": "{{name}} is already connected to LangAlpha. Connect it here instead?",
+      "detail": "It may be connected for another account. The computer using it there goes offline.",
+      "yes": "Connect Here"
+    },
+    "broken": {
+      "message": "{{name}} does not start. Set up a new Linux environment?",
+      "detail": "If you have not restarted this PC since it stopped working, do that first. {{name}} stays on this PC with everything in it.",
+      "yes": "Set Up New"
+    },
+    "restart": {
+      "title": "Restart this PC?",
+      "message": "Restart this PC now?",
+      "detail": "Save your work in other apps first. LangAlpha opens by itself after you sign in.",
+      "yes": "Restart"
+    },
+    "resumeMessage": "Let LangAlpha Agent use this PC as {{who}} again?",
+    "resumeDetail": "Remote control is paused on this PC. The agent will be able to run commands, and read and change your files as {{who}}, even while LangAlpha is closed. Pause it any time from the LangAlpha icon in the notification area.",
+    "notOff": "Remote control could not be turned off",
+    "notPaused": "Remote control could not be paused",
+    "notConnected": "This PC is not connected",
+    "gone": "That Linux environment is no longer on this PC.",
+    "noReason": "Restart this PC and try again."
+  },
   "tray": {
     "portfolio": "Portfolio",
     "none": "None",
@@ -127,7 +167,8 @@
     "pdfSave": "Could not save the file ({{error}}).",
     "unknownError": "unknown error",
     "shortcutUnsupported": "This desktop does not let apps register a global shortcut.",
-    "shortcutTaken": "{{shortcut}} could not be registered. Another app may be using it."
+    "shortcutTaken": "{{shortcut}} could not be registered. Another app may be using it.",
+    "ok": "OK"
   },
   "address": {
     "invalid": "That is not a valid URL.",

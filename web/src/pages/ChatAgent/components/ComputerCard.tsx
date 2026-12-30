@@ -84,7 +84,7 @@ function ComputerCard({ computer, place, thisMac, showProvider, actions, onOpenD
         )}
 
         <div className="computer-card-actions">
-          <StartFailureAction computer={computer} actions={actions} />
+          <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
           <PowerButton computer={computer} actions={actions} />
           <Button variant="ghost" size="sm" className="ml-auto gap-0.5" onClick={onOpenDetails} data-computer-details>
             {t('computers:computer.card.details', 'Details')}

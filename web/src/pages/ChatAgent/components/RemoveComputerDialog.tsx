@@ -32,6 +32,7 @@ import { ModalShell } from '@/components/ui/ModalShell';
 import { Select } from '@/components/ui/select';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
+import { useHereT } from '@/lib/hereT';
 import type { Computer, ComputerRemoval } from '@/types/api';
 import type { HomeLeftOnStandIn, RemovalMove } from '../utils/api';
 
@@ -75,7 +76,7 @@ interface RemoveComputerDialogProps {
   filesKeptIn: string | null;
   /** Our key sits in the machine's authorized_keys, so the user may choose to take it out. */
   holdsOurKey: boolean;
-  /** The computer is this Mac, whose remote control goes off with it. */
+  /** The computer is this Mac or PC, whose remote control goes off with it. */
   turnsOffRemoteControl?: boolean;
   /**
    * The user's other computers, when this one is the primary and Home has to
@@ -127,7 +128,7 @@ function RemoveComputerDialog({
   onlyComputer = false,
   running = [],
 }: RemoveComputerDialogProps) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const locale = useLocale();
   const titleId = useId();
   const listLabelId = useId();

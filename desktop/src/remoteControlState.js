@@ -39,8 +39,18 @@ const HELPER_STATES = new Set(['unpaired', 'connecting', 'connected', 'refused']
 
 const SCRIPT_PATH = /^\/api\/v1\/computers\/ssh\/pairings\/[0-9a-fA-F]{16,128}\/script$/
 
-/** Why this shell cannot run the helper, or null. `packaged` is whether the bundle carries its plist. */
-function unsupportedReason({ platform, systemVersion, packaged }) {
+/**
+ * Why this shell cannot run the helper, or null. `packaged` is whether the bundle
+ * carries its plist, or on Windows whether this is an installed app.
+ */
+function unsupportedReason({ platform, systemVersion, packaged, arch }) {
+  if (platform === 'win32') {
+    // There is no Linux environment for a PC with an ARM processor yet.
+    if (arch === 'arm64') return 'platform'
+    // `wsl --install` arrived in Windows 10 2004.
+    if (!(Number(String(systemVersion).split('.')[2]) >= 19041)) return 'os_version'
+    return packaged ? null : 'not_packaged'
+  }
   if (platform !== 'darwin') return 'platform'
   // SMAppService arrived in 13. The app itself runs on 12.
   if (!(Number.parseInt(systemVersion, 10) >= 13)) return 'os_version'

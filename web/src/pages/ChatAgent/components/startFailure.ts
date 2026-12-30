@@ -10,6 +10,7 @@ import type { Computer, ComputerReconnectTarget, ComputerStartFailure, StartFail
 import { apiErrorDetailMessage, apiErrorObject, apiErrorReason, apiErrorStatus } from '@/api/errors';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { connectionExplains, ownConnection, ownMachineOffline, statusIsConnection } from '../utils/computerStatus';
+import type { MacTrouble } from '../utils/macTrouble';
 import { underRemoteControl } from '../utils/underRemoteControl';
 import { isWindows } from './machineArt/machine';
 import { activeSpecChange } from './specChangeUi';
@@ -103,6 +104,17 @@ export function fixableOnPc(computer: Computer): boolean {
 }
 
 /**
+ * The fix a surface offers for a failed start or a lost machine. On the PC
+ * this app runs on, the shell's own notice (`here`, what it says is wrong)
+ * carries the fix, as it does on a Mac, until a restart did not hold: then
+ * setting it up again is what is left.
+ */
+export function remedyShown(computer: Computer, here: MacTrouble | null): StartFailureRepair | null {
+  if (here && here !== 'keepsStopping' && fixableOnPc(computer)) return null;
+  return startFailureView(computer)?.remedy ?? null;
+}
+
+/**
  * Whether *b* is the login *a* named, key and all: a refusal answers for the
  * target it was sent with, and a new one on the same host (another user or
  * port) is asked afresh rather than moved to on the old one's answer.
@@ -127,16 +139,21 @@ export function suggestedNewFolder(root: string): string {
  * How this client can reconnect the computer: by the SSH command, by pairing
  * a Linux machine's helper again with that command's URL (the command itself
  * sets up the pairing script's own tunnel, which needs an SSH server), by
- * remote control of the Mac it runs on, or not here (`elsewhere`: a helper's
- * Mac from where the helper cannot be paired; `otherMac`: this Mac is already
- * another computer, whose helper pairing it here would take away).
+ * remote control of the Mac or PC the app runs on, or not here (`elsewhere`:
+ * a helper's Mac from where the helper cannot be paired; `otherMac`: this Mac
+ * is already another computer, whose helper pairing it here would take away).
+ * A PC has its command wherever the app cannot pair it.
  */
 export type ReconnectWay = 'ssh' | 'helper' | 'thisMac' | 'elsewhere' | 'otherMac';
 
-export function reconnectWay(computer: Pick<Computer, 'ssh'>, thisMacIs: string | null, remoteControl: boolean): ReconnectWay {
+/** The machine whose remote control this app can pair, or null in a browser and in an app that cannot. */
+export type PairsHere = 'mac' | 'pc' | null;
+
+export function reconnectWay(computer: Pick<Computer, 'ssh'>, thisMacIs: string | null, pairs: PairsHere): ReconnectWay {
+  if (pairs === 'pc' && !thisMacIs && isWindows(computer.ssh)) return 'thisMac';
   if (computer.ssh?.helper && computer.ssh.os === 'Linux') return 'helper';
   if (!underRemoteControl(computer.ssh)) return 'ssh';
-  if (!remoteControl) return 'elsewhere';
+  if (pairs !== 'mac') return 'elsewhere';
   return thisMacIs ? 'otherMac' : 'thisMac';
 }
 

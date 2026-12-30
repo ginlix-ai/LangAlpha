@@ -7,19 +7,20 @@
  * from a blank form. The provider and the tier are locked by plan the same
  * way, and either lock brings up the same way out as the spec dialog. At the
  * plan's computer cap only a machine the user brings is left open, and the
- * Computers dialog opens this form only when one is. In the desktop app on a
- * Mac, this Mac itself leads the choices, added by remote control as an SSH
+ * Computers dialog opens this form only when one is. In the desktop app the
+ * Mac or PC it runs on leads the choices, added by remote control as an SSH
  * computer.
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { Trans } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { isPlatformMode } from '@/config/hostMode';
 import { clientOs } from '@/lib/clientOs';
-import { isDesktopShell } from '@/lib/desktop';
+import { appOnPc, isDesktopShell } from '@/lib/desktop';
+import { useHereT } from '@/lib/hereT';
 import { DesktopDownloadLink } from '@/pages/Plugins/components/DesktopDownloadLink';
 import type { ComputerCreate, ComputerProviderOption, ResourceTier, WorkspaceQuota } from '@/types/api';
 
@@ -64,11 +65,12 @@ import {
 } from './tierUi';
 
 /**
- * Where the new computer comes from: this Mac, this Windows PC, another
+ * Where the new computer comes from: the Mac or PC the app runs on, this
+ * Windows PC by its command (in a browser, or an app too old to add it), another
  * machine of the user's over SSH, or a provider that runs it, null while every
  * one on offer is locked.
  */
-type Source = 'thisMac' | 'thisPc' | 'ssh' | { hosted: string | null };
+type Source = 'thisMac' | 'pcByCommand' | 'ssh' | { hosted: string | null };
 
 /**
  * The source from the user's pick. Derived rather than seeded: the lists and
@@ -80,11 +82,11 @@ function sourceOf(
   picked: string | null,
   providers: readonly ComputerProviderOption[],
   thisMac: ThisMacCard | null,
-  thisPc: boolean,
+  pcByCommand: boolean,
   gate: ProviderGate,
 ): Source {
   if (picked === THIS_MAC_OPTION && thisMac === 'offered' && gate.ownMachinesRule === null) return 'thisMac';
-  if (picked === THIS_PC_OPTION && thisPc && gate.ownMachinesRule === null) return 'thisPc';
+  if (picked === THIS_PC_OPTION && pcByCommand && gate.ownMachinesRule === null) return 'pcByCommand';
   const option = providers.find((p) => p.kind === picked);
   const kind = option && !isProviderLocked(option, gate) ? option.kind : defaultProviderKind(providers, gate);
   return kind === 'ssh' ? 'ssh' : { hosted: kind };
@@ -125,7 +127,7 @@ function CreateComputerDialog({
   takeOver = null,
   initialPick = null,
 }: CreateComputerDialogProps) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const titleId = useId();
   const formId = useId();
   const nameId = useId();
@@ -174,9 +176,10 @@ function CreateComputerDialog({
   } else if (serverTakesRemoteControl(providerData)) {
     if (clientOs() === 'mac' && !isDesktopShell()) thisMacCard = 'needsApp';
   }
-  const thisPcCard = clientOs() === 'windows' && serverTakesWindows(providerData);
+  // The desktop app on a PC adds it itself; a browser there, or an app too old to, gives the command.
+  const pcCommandCard = !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
 
-  const source = sourceOf(picked, providers, thisMacCard, thisPcCard, gate);
+  const source = sourceOf(picked, providers, thisMacCard, pcCommandCard, gate);
   const hosted = typeof source === 'object' ? source.hosted : null;
   // A provider whose computer is a whole machine (the server's own), sized by
   // itself: no tiers to offer, and drawn as that machine.
@@ -186,15 +189,15 @@ function CreateComputerDialog({
   const tier: ResourceTier =
     offer.tiers.includes(pickedTier) && !isTierBlocked(tierCapacity(quota, pickedTier)) ? pickedTier : 'standard';
   // This PC is paired as any machine over SSH is, by a command of its own.
-  const pairs = source === 'ssh' || source === 'thisPc';
+  const pairs = source === 'ssh' || source === 'pcByCommand';
   // Each has a pairing and a way in of its own, so nothing of one shows for the other.
   const overSsh = useSshSetup(source === 'ssh');
-  const pc = useSshSetup(source === 'thisPc', { thisPc: true });
-  const ssh = source === 'thisPc' ? pc : overSsh;
+  const pc = useSshSetup(source === 'pcByCommand', { thisPc: true });
+  const ssh = source === 'pcByCommand' ? pc : overSsh;
   // Not connected yet: its picture and name wait for the machine, and the
   // steps to reach it are all there is to do.
   const reaching = pairs && !ssh.ready;
-  const addThisMac = useAddThisMac(source === 'thisMac');
+  const addThisMac = useAddThisMac(source === 'thisMac', { adding: true });
   const mac = addThisMac.setup;
   // A machine the user brings is sized by them, so its tier is never a pick,
   // and left unnamed it goes by its hostname once it has answered.
@@ -299,7 +302,7 @@ function CreateComputerDialog({
   const options: RadioCardOption<string>[] = [
     ...providerCards.filter((o) => providerManagesSpec(o.value)),
     ...(thisMacCard ? [thisMacOption(t, thisMacCard, gate)] : []),
-    ...(thisPcCard ? [thisPcOption(t, gate)] : []),
+    ...(pcCommandCard ? [thisPcOption(t, gate)] : []),
     ...providerCards.filter((o) => !providerManagesSpec(o.value)),
   ];
 
@@ -330,7 +333,7 @@ function CreateComputerDialog({
           <MachinePreview
             machine={
               own
-                ? ownPreview(t, own.ready, source === 'thisMac')
+                ? ownPreview(t, own.ready, source === 'thisMac' ? (appOnPc() ? 'linux' : 'macbook') : null)
                 : hostedMachine
                   ? localPreview(t, hosted, clientOs() === 'mac')
                   : hostedPreview(t, hosted ?? providers[0]?.kind ?? null, offer, tier)
@@ -385,7 +388,7 @@ function CreateComputerDialog({
         {options.length > 1 && !(pairs && ssh.ready) && (
           <RadioCardGroup
             options={options}
-            value={source === 'thisMac' ? THIS_MAC_OPTION : source === 'thisPc' ? THIS_PC_OPTION : source === 'ssh' ? 'ssh' : hosted}
+            value={source === 'thisMac' ? THIS_MAC_OPTION : source === 'pcByCommand' ? THIS_PC_OPTION : source === 'ssh' ? 'ssh' : hosted}
             onChange={setPicked}
             label={t('computer.provider.label', 'Provider')}
             // Side by side keeps the form short; a third option joins the row,
@@ -409,6 +412,7 @@ function CreateComputerDialog({
         {thisMacCard === 'added' && source !== 'ssh' && (
           <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-another">
             <Trans
+              t={t}
               i18nKey="computers:computer.remoteControl.anotherMacHint"
               defaults="To add another Mac, <download>get the desktop app</download> on it and open this form there."
               components={{ download: <DesktopDownloadLink /> }}
@@ -417,9 +421,14 @@ function CreateComputerDialog({
         )}
 
         {source === 'thisMac' ? (
-          <RemoteControlSetup state={mac} account={thisMac.status?.account ?? ''} busy={busy} />
+          <RemoteControlSetup
+            state={mac}
+            account={thisMac.status?.account ?? ''}
+            linux={thisMac.status?.supported ? thisMac.status.linux : undefined}
+            busy={busy}
+          />
         ) : pairs ? (
-          <SshSetup key={source} state={ssh} busy={busy} only={source === 'thisPc' ? 'windows' : undefined} />
+          <SshSetup key={source} state={ssh} busy={busy} only={source === 'pcByCommand' ? 'windows' : undefined} />
         ) : hostedMachine ? null : (
           // Before the list answers whether the size may be left to the plan,
           // a click on the size shown is a pick too, though the radio already

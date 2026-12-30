@@ -4,15 +4,14 @@
  * user's only computer when they try to remove it.
  *
  * `needsComputer`: the user has none, so the way out is adding one. In the
- * desktop app on a Mac that can pair itself, that is this Mac first.
+ * desktop app on a Mac or PC that can pair itself, that is this machine first.
  * `onlyComputer`: adding another, so this one can go. `needsBackup`: the
  * user's computer has backup off, so the way out is that computer's details,
  * where backup is turned on.
  */
-import { useTranslation } from 'react-i18next';
-
 import { Button } from '@/components/ui/button';
 import { canAddThisMac } from '@/lib/desktop';
+import { useHereT } from '@/lib/hereT';
 import { cn } from '@/lib/utils';
 
 import type { ComputersPanelView } from '../hooks/computerPanelStore';
@@ -42,7 +41,7 @@ interface ComputerRefusalProps {
 }
 
 export function ComputerRefusal({ refusal, message, onOpen, alert = false, disabled = false, className = '' }: ComputerRefusalProps) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const openComputers = useOpenComputers();
   const open = onOpen ?? openComputers;
 
