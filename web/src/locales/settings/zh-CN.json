@@ -603,7 +603,20 @@
     "finderRevokePending": "已在这台 Mac 上关闭访达同步。服务器暂时无法确认访问权限已撤销。",
     "finderError": "访达同步失败，请检查网络连接后重试。",
     "list": "你的计算机",
-    "loadFailed": "无法加载你的计算机。"
+    "loadFailed": "无法加载你的计算机。",
+    "readiness": {
+      "title": "计算机何时关闭",
+      "desc": "没有任务运行后，云端计算机会继续开启多久。预热是指在你发消息之前先行启动，例如打开工作区时。你自己的机器不会被关闭。",
+      "saver": "节省",
+      "saverDetail": "开启时长最少，消息更常需要等待启动。",
+      "balanced": "均衡",
+      "balancedDetail": "发消息时，它大多已经开启。",
+      "ready": "随时就绪",
+      "readyDetail": "适合一天中时常回来使用，开启时长最多。",
+      "inactive": "你使用后",
+      "warm": "预热后",
+      "unattended": "自动化后"
+    }
   },
   "portal": {
     "unavailable": "账户页面无法在此处打开。",

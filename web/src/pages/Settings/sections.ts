@@ -266,6 +266,7 @@ const BASE_SETTINGS = {
       'computers:computer.rename',
     ],
   },
+  computerReadiness: { section: 'computers', anchor: 'computer-readiness', labelKey: 'settings:computers.readiness.title', descKey: 'settings:computers.readiness.desc', alsoKeys: ['settings:computers.readiness.saver', 'settings:computers.readiness.ready'] },
   newComputer: { section: 'computers', anchor: 'new-computer', labelKey: 'computer.newComputer' },
   modelAccess: { section: 'model', anchor: 'model-access', labelKey: 'modelAccess.title', descKey: 'models:modelAccess.description' },
   defaultModels: { section: 'model', anchor: 'default-models', labelKey: 'settings:defaultModels', descKey: 'settings:defaultModelsDesc' },
