@@ -974,6 +974,9 @@ class MachineLifecycleMixin:
 
         session = await self._start_handle(binding, core_config)
         outage_since = None
+        sandbox_id: str | None = None
+        bind_sent = False
+        published = None
         try:
             if tier_lapsed:
                 # The sandbox was sized for a tier the plan no longer grants;
@@ -1074,7 +1077,6 @@ class MachineLifecycleMixin:
             # A toggle can land while the provider is starting. Apply the
             # persisted value, then publish only if that value is still current;
             # a racing toggle makes the CAS miss and this loop reapplies it.
-            published = None
             for _ in range(3):
                 fresh = await get_computer(computer_id)
                 if fresh is None:
@@ -1101,6 +1103,7 @@ class MachineLifecycleMixin:
                         expected_always_on=current_always_on,
                     )
                 else:
+                    bind_sent = True
                     published = await try_bind_computer_provider_ref(
                         computer_id,
                         provider_ref=sandbox_id,
@@ -1170,8 +1173,15 @@ class MachineLifecycleMixin:
                     )
             return session
         except (Exception, asyncio.CancelledError):
-            if reconnected:
-                # The existing sandbox still belongs to the row; destroying it would lose its disk.
+            if (
+                reconnected
+                or published is not None
+                # Cut inside the bind, whose write commits before what it then
+                # awaits: whether it landed is the row's to say.
+                or (bind_sent and await self._row_names_sandbox(computer_id, sandbox_id))
+            ):
+                # The sandbox belongs to the row, and another worker may be on
+                # it already; destroying it would lose its disk.
                 await self._retire_session(
                     computer_id, session, reason="machine start failed"
                 )

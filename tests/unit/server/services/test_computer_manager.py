@@ -8,6 +8,7 @@ the computer-addressed surface the router codes against.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import uuid
 from contextlib import ExitStack, asynccontextmanager, contextmanager
@@ -5300,7 +5301,7 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
     _manager = TestStartAnswersToEntitlement._manager
     _session = TestStartAnswersToEntitlement._session
 
-    async def _build(self, manager, *, order):
+    async def _build(self, manager, *, order, bind=contextlib.nullcontext()):
         session = self._session()
         manager.resolve_binding = _resolving("proj-dir")
         manager._ensure_workspace_dirs = AsyncMock()
@@ -5329,6 +5330,7 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
                 "src.server.services.platform_secret_rollout.certify_platform_secrets",
                 AsyncMock(return_value=1),
             ),
+            bind,
         ):
             mock_sm.get_cached_session.return_value = None
             mock_sm.get_session.return_value = session
@@ -5375,6 +5377,31 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
         manager._clear_session.assert_not_awaited()
         manager._retire_session.assert_not_awaited()
         manager._destroy_sandbox.assert_awaited_once()  # only the lapsed tier's
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cut,named,kept", [
+        ("after", None, True),
+        ("inside", True, True),
+        ("inside", False, False),
+    ])
+    async def test_a_start_cut_once_its_sandbox_is_bound_leaves_the_sandbox(
+        self, cut, named, kept
+    ):
+        """The row names it, so another worker may already be on it."""
+        manager = self._manager(tier="standard")
+        manager._maybe_restore_files = AsyncMock()
+        manager._row_names_sandbox = AsyncMock(return_value=named)
+        bind = patch(
+            f"{_MACHINES}.try_bind_computer_provider_ref",
+            AsyncMock(side_effect=asyncio.CancelledError),
+        )
+        if cut == "after":
+            manager._keep_computer_tokens = AsyncMock(side_effect=asyncio.CancelledError)
+            bind = contextlib.nullcontext()
+        with pytest.raises(asyncio.CancelledError):
+            await self._build(manager, order=[], bind=bind)
+        assert manager._retire_session.await_count == kept
+        assert manager._clear_session.await_count == (not kept)
 
 
 class TestReviewProviderAndCapacityRegressions(_Base):
