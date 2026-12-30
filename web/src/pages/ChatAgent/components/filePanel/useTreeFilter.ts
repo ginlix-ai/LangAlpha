@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import * as z from 'zod/mini';
+import { readSavedJson } from '@/lib/savedJson';
 import { userLocalStorage } from '@/lib/userStorage';
 import type { TreeNode } from './types';
 import { getAvailableTypes, getFileType, sortFiles } from './fileMeta';
@@ -14,11 +16,9 @@ interface TreeFilterArgs {
   rootRef: RefObject<HTMLElement | null>;
 }
 
+const expandedDirsSchema = z.array(z.string());
 function readExpandedDirs(key: string): Set<string> {
-  try {
-    const saved = userLocalStorage.getItem(key);
-    return saved ? new Set(JSON.parse(saved) as string[]) : new Set();
-  } catch { return new Set(); }
+  return new Set(readSavedJson(() => userLocalStorage.getItem(key), expandedDirsSchema));
 }
 
 /**

@@ -26,7 +26,7 @@ const epochMap = z.pipe(
 
 const epochOrNull = z.catch(z.nullable(z.int().check(z.nonnegative())), null);
 
-const OnboardingPrefsSchema = z.object({
+export const OnboardingPrefsSchema = z.object({
   version: z.catch(z.literal(ONBOARDING_PREFS_VERSION), ONBOARDING_PREFS_VERSION),
   pageIntrosSeen: epochMap,
   gettingStartedDoneAt: epochMap,

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useEffectEvent, useCallback, useMem
 import { NavigationType, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import * as z from 'zod/mini';
 import { Info, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
@@ -110,7 +111,7 @@ function MarketViewInner() {
   // spelling, so a `600519.SS` link, its header, pref and chart keys all read
   // `600519.SH` from the first render.
   const [selectedStock, setSelectedStock] = useState<string>(
-    () => displaySpelling(openingRoute.symbol || loadPref('symbol', 'GOOGL')) || 'GOOGL',
+    () => displaySpelling(openingRoute.symbol || loadPref('symbol', z.string(), 'GOOGL')) || 'GOOGL',
   );
   const [selectedStockDisplay, setSelectedStockDisplay] = useState<SymbolDisplayOverride | null>(null);
   usePageTabTitle(selectedStock);
@@ -138,7 +139,7 @@ function MarketViewInner() {
     // back to the default instead of leaving the chart on an unknown key.
     const routed = openingRoute.timeframe;
     if (routed && INTERVALS.some(({ key }) => key === routed)) return routed;
-    const stored = loadPref('interval', '1day');
+    const stored = loadPref('interval', z.string(), '1day');
     return INTERVALS.some(({ key }) => key === stored) ? stored : '1day';
   });
   const layouts = useMarketLayouts(selectedStock);
@@ -171,7 +172,7 @@ function MarketViewInner() {
   // workspace.
   const [scope, setScope] = useState<ComposerScope>(() => {
     if (openingRoute.scope) return openingRoute.scope;
-    return loadPref<string>('mode', 'fast') === 'ptc' ? 'workspace' : 'all';
+    return loadPref('mode', z.enum(['fast', 'ptc']), 'fast') === 'ptc' ? 'workspace' : 'all';
   });
   // Workspaces for the selector. The shared query, not a local
   // fetch — a rename elsewhere invalidates this key, and a copy in local state
@@ -230,7 +231,7 @@ function MarketViewInner() {
     setQuickQueryPicks(pickQuickQueryIndices());
   }, []);
 
-  const [chatHidden, setChatHidden] = useState(() => !openingRoute.returnTo && loadPref<boolean>('chatHidden', false) === true);
+  const [chatHidden, setChatHidden] = useState(() => !openingRoute.returnTo && loadPref('chatHidden', z.boolean(), false));
   const showChat = useCallback(() => setChatHidden(false), []);
   const toggleChat = useCallback(() => {
     setChatHidden(!chatHidden);

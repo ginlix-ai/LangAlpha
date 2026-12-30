@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react';
+import * as z from 'zod/mini';
+import { readSavedJson } from '@/lib/savedJson';
 
 /**
  * Navigation panel display preferences, persisted to localStorage.
@@ -53,48 +55,29 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   foldedSections: [],
 };
 
-function sanitize(raw: unknown): NavDisplayPrefs {
-  const prefs = { ...NAV_PREFS_DEFAULTS };
-  if (raw && typeof raw === 'object') {
-    const { workspaceLimit, threadPageSize, orderBy, botThreadsIn, groupBotThreads, botThreadsOrder, botThreadsOpen, foldedSections } = raw as Record<string, unknown>;
-    if (workspaceLimit === 'all' || (typeof workspaceLimit === 'number' && Number.isInteger(workspaceLimit) && workspaceLimit > 0)) {
-      prefs.workspaceLimit = workspaceLimit;
-    }
-    if (typeof threadPageSize === 'number' && Number.isInteger(threadPageSize) && threadPageSize > 0) {
-      prefs.threadPageSize = threadPageSize;
-    }
-    if (orderBy === 'activity' || orderBy === 'name' || orderBy === 'custom') {
-      prefs.orderBy = orderBy;
-    }
-    if (botThreadsIn === 'bot' || botThreadsIn === 'workspace' || botThreadsIn === 'both') {
-      prefs.botThreadsIn = botThreadsIn;
-    } else if (groupBotThreads === false) {
-      // The switch this choice replaced: off listed them in their workspace only.
-      prefs.botThreadsIn = 'workspace';
-    }
-    if (botThreadsOrder === 'created' || botThreadsOrder === 'activity') {
-      prefs.botThreadsOrder = botThreadsOrder;
-    }
-    if (typeof botThreadsOpen === 'boolean') {
-      prefs.botThreadsOpen = botThreadsOpen;
-    }
-    if (Array.isArray(foldedSections)) {
-      prefs.foldedSections = NAV_SECTIONS.filter((section) => foldedSections.includes(section));
-    }
-  }
-  return prefs;
-}
+const count = z.int().check(z.positive());
+// Read field by field: a value that is none of its choices costs only itself.
+const savedSchema = z.pipe(
+  z.object({
+    workspaceLimit: z.catch(z.union([z.literal('all'), count]), NAV_PREFS_DEFAULTS.workspaceLimit),
+    threadPageSize: z.catch(count, NAV_PREFS_DEFAULTS.threadPageSize),
+    orderBy: z.catch(z.enum(['activity', 'name', 'custom']), NAV_PREFS_DEFAULTS.orderBy),
+    botThreadsIn: z.catch(z.optional(z.enum(['bot', 'workspace', 'both'])), undefined),
+    // The switch `botThreadsIn` replaced: off listed them in their workspace only.
+    groupBotThreads: z.catch(z.optional(z.boolean()), undefined),
+    botThreadsOrder: z.catch(z.enum(['activity', 'created']), NAV_PREFS_DEFAULTS.botThreadsOrder),
+    botThreadsOpen: z.catch(z.boolean(), NAV_PREFS_DEFAULTS.botThreadsOpen),
+    foldedSections: z.catch(z.array(z.string()), []),
+  }),
+  z.transform(({ groupBotThreads, ...saved }): NavDisplayPrefs => ({
+    ...saved,
+    botThreadsIn: saved.botThreadsIn ?? (groupBotThreads === false ? 'workspace' : NAV_PREFS_DEFAULTS.botThreadsIn),
+    foldedSections: NAV_SECTIONS.filter((section) => saved.foldedSections.includes(section)),
+  })),
+);
 
-function load(): NavDisplayPrefs {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? sanitize(JSON.parse(raw)) : { ...NAV_PREFS_DEFAULTS };
-  } catch {
-    return { ...NAV_PREFS_DEFAULTS };
-  }
-}
-
-let _prefs: NavDisplayPrefs = load();
+let _prefs: NavDisplayPrefs =
+  readSavedJson(() => localStorage.getItem(STORAGE_KEY), savedSchema) ?? { ...NAV_PREFS_DEFAULTS };
 const _listeners = new Set<() => void>();
 
 export function getNavPrefs(): NavDisplayPrefs {
@@ -102,7 +85,7 @@ export function getNavPrefs(): NavDisplayPrefs {
 }
 
 export function setNavPrefs(update: Partial<NavDisplayPrefs>): void {
-  _prefs = sanitize({ ..._prefs, ...update });
+  _prefs = { ..._prefs, ...update };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(_prefs));
   } catch {

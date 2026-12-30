@@ -1,4 +1,7 @@
+import * as z from 'zod/mini';
+import { readSavedJson } from '@/lib/savedJson';
 import { safeLocalStorage } from '@/lib/utils';
+import { OnboardingPrefsSchema } from './onboardingPrefsSchema';
 import { ONBOARDING_PREFS_VERSION, type OnboardingPrefs } from './types';
 
 /**
@@ -21,39 +24,18 @@ function mirrorKey(userId: string): string {
   return `${MIRROR_KEY_PREFIX}:${userId}`;
 }
 
-export interface OnboardingMirror {
-  pageIntrosSeen: Record<string, number>;
-  // Only pageIntrosSeen is read today; the two below are mirrored for a future
-  // anti-flash gate on What's-New. Don't treat them as load-bearing.
-  lastSeenReleaseVersion: string | null;
-  firstRunAt: number | null;
-}
-
-function coerceEpochMap(value: unknown): Record<string, number> {
-  if (!value || typeof value !== 'object') return {};
-  const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof v === 'number') out[k] = v;
-  }
-  return out;
-}
+// Only pageIntrosSeen is read today; the two others are mirrored for a future
+// anti-flash gate on What's-New. Don't treat them as load-bearing.
+const mirrorSchema = z.pick(OnboardingPrefsSchema, {
+  pageIntrosSeen: true,
+  lastSeenReleaseVersion: true,
+  firstRunAt: true,
+});
+export type OnboardingMirror = z.infer<typeof mirrorSchema>;
 
 export function readMirror(userId: string | null | undefined): OnboardingMirror | null {
   if (!userId) return null;
-  const raw = safeLocalStorage.getItem(mirrorKey(userId));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<OnboardingMirror> | null;
-    if (!parsed || typeof parsed !== 'object') return null;
-    return {
-      pageIntrosSeen: coerceEpochMap(parsed.pageIntrosSeen),
-      lastSeenReleaseVersion:
-        typeof parsed.lastSeenReleaseVersion === 'string' ? parsed.lastSeenReleaseVersion : null,
-      firstRunAt: typeof parsed.firstRunAt === 'number' ? parsed.firstRunAt : null,
-    };
-  } catch {
-    return null;
-  }
+  return readSavedJson(() => safeLocalStorage.getItem(mirrorKey(userId)), mirrorSchema) ?? null;
 }
 
 export function writeMirror(userId: string | null | undefined, prefs: OnboardingPrefs): void {

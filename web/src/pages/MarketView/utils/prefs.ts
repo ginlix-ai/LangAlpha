@@ -1,23 +1,42 @@
+import { PriceScaleMode } from 'lightweight-charts';
 import * as z from 'zod/mini';
 
+import { readSavedJson } from '@/lib/savedJson';
 import { userLocalStorage } from '@/lib/userStorage';
+import { candleTypes, volumeTypes } from '@/packs/finance/marketLayouts/model.mjs';
+import { MA_CONFIGS } from './chartConstants';
 
 // --- localStorage persistence helpers (shared across MarketView components) ---
 const STORAGE_PREFIX = 'market-chart:';
 
-export function loadPref<T>(key: string, fallback: T): T {
-  const raw = userLocalStorage.getItem(STORAGE_PREFIX + key);
-  try {
-    return raw !== null ? (JSON.parse(raw) as T) : fallback;
-  } catch { return fallback; }
+/** The saved value, or `fallback` when there is none or it is not what `schema` says. */
+export function loadPref<S extends z.core.$ZodType>(key: string, schema: S, fallback: z.output<S>): z.output<S> {
+  const saved = readSavedJson(() => userLocalStorage.getItem(STORAGE_PREFIX + key), schema);
+  return saved === undefined ? fallback : saved;
 }
 
 export function savePref(key: string, value: unknown): void {
   userLocalStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
 }
 
+// The chart's own settings, for it to read and the snapshot page's writer to be held to.
+const isDistinct = (values: readonly unknown[]) => new Set(values).size === values.length;
+/** Only averages the chart has a line for: another would be fetched for and never drawn. */
+export const maPeriodsPref = z.array(z.literal(MA_CONFIGS.map(({ period }) => period))).check(z.refine(isDistinct));
+export const priceScaleModePref = z.enum(PriceScaleMode);
+export const priceStylePref = z.object({
+  candle: z.catch(z.enum(candleTypes), 'standard'),
+  volumeOverlays: z.catch(z.array(z.enum(volumeTypes)).check(z.refine(isDistinct)), ['session']),
+});
+export const overlayVisibilityPref = z.object({
+  earnings: z.catch(z.boolean(), false),
+  grades: z.catch(z.boolean(), false),
+  priceTargets: z.catch(z.boolean(), false),
+});
+
+const rsiPeriod = z.int().check(z.minimum(2), z.maximum(200));
 const rsiPref = z.object({
-  period: z.catch(z.int().check(z.minimum(2), z.maximum(200)), 14),
+  period: z.catch(rsiPeriod, 14),
   shown: z.catch(z.boolean(), false),
 });
 export type RsiPref = z.infer<typeof rsiPref>;
@@ -29,8 +48,8 @@ export type RsiPref = z.infer<typeof rsiPref>;
  * that chart keeps its RSI.
  */
 export function loadRsiPref(): RsiPref {
-  const saved = rsiPref.safeParse(loadPref('rsi', null));
-  if (saved.success) return saved.data;
-  const old = rsiPref.safeParse({ period: loadPref('rsiPeriod', 14), shown: loadPref('showRsi', true) });
-  return old.success && old.data.period !== 14 ? old.data : { period: 14, shown: false };
+  const saved = loadPref('rsi', z.nullable(rsiPref), null);
+  if (saved) return saved;
+  const period = loadPref('rsiPeriod', rsiPeriod, 14);
+  return { period, shown: period !== 14 && loadPref('showRsi', z.boolean(), true) };
 }

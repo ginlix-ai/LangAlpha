@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import * as z from 'zod/mini';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import type { Workspace } from '@/types/api';
 import { apiErrorStatus } from '../../ChatAgent/utils/api';
@@ -50,7 +51,7 @@ export function useRestoredWorkspace({
 }: RestoredWorkspaceOptions) {
   const queryClient = useQueryClient();
   const [id, setId] = useState<string | null>(
-    () => linkedId || loadPref<string | null>('selectedWorkspaceId', null),
+    () => linkedId || loadPref('selectedWorkspaceId', z.nullable(z.string()), null),
   );
   // The id this mount restored from storage, null when the link named one. It
   // is the only id the reconcile below judges.

@@ -12,11 +12,13 @@
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import * as z from 'zod/mini';
 import { AlertTriangle, HardDrive, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
+import { readSavedJson } from '@/lib/savedJson';
 import { cn } from '@/lib/utils';
 import { createValueStore } from '@/lib/valueStore';
 import type { Computer, ComputerDiskLevel } from '@/types/api';
@@ -32,21 +34,17 @@ import { needsBiggerPlan, normalizeTier, offeredTiers, quotaForSpecChange } from
 
 // --- Dismissal, per computer for the browser session --------------------------
 
-type Dismissals = Record<string, ComputerDiskLevel>;
+const dismissalsSchema = z.record(
+  z.string(),
+  z.enum(['healthy', 'notice', 'warning', 'critical'] satisfies ComputerDiskLevel[]),
+);
+type Dismissals = z.infer<typeof dismissalsSchema>;
 
 const DISMISS_KEY = 'la:disk-warning-dismissed';
 
-function readDismissed(): Dismissals {
-  try {
-    const raw = sessionStorage.getItem(DISMISS_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    return parsed && typeof parsed === 'object' ? (parsed as Dismissals) : {};
-  } catch {
-    return {};
-  }
-}
-
-const dismissedStore = createValueStore<Dismissals>(readDismissed());
+const dismissedStore = createValueStore<Dismissals>(
+  readSavedJson(() => sessionStorage.getItem(DISMISS_KEY), dismissalsSchema) ?? {},
+);
 
 function writeDismissed(next: Dismissals) {
   dismissedStore.set(next);

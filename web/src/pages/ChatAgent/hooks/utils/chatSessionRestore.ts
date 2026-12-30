@@ -1,3 +1,5 @@
+import * as z from 'zod/mini';
+import { readSavedJson } from '@/lib/savedJson';
 import { userSessionStorage } from '@/lib/userStorage';
 
 /**
@@ -14,11 +16,12 @@ export function asksToResume(state: unknown): boolean {
 const KEY = 'chat_session_restore';
 const TTL_MS = 5 * 60 * 1000; // 5 minutes
 
-export interface ChatSessionData {
-  workspaceId: string;
-  threadId?: string;
-  ts: number;
-}
+const sessionSchema = z.object({
+  workspaceId: z.string(),
+  threadId: z.optional(z.string()),
+  ts: z.number(),
+});
+export type ChatSessionData = z.infer<typeof sessionSchema>;
 
 export interface SaveChatSessionParams {
   workspaceId: string;
@@ -35,9 +38,8 @@ export function saveChatSession({ workspaceId, threadId }: SaveChatSessionParams
 }
 
 export function getChatSession(): ChatSessionData | null {
-  const raw = userSessionStorage.getItem(KEY);
-  if (!raw) return null;
-  const session: ChatSessionData = JSON.parse(raw);
+  const session = readSavedJson(() => userSessionStorage.getItem(KEY), sessionSchema);
+  if (!session) return null;
   if (Date.now() - session.ts > TTL_MS) {
     userSessionStorage.removeItem(KEY);
     return null;
