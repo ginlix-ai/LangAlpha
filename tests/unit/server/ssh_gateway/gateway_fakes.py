@@ -35,6 +35,7 @@ class _TunnelsDb:
         self.supersede_fails = False
         self.dropped: list[str] = []
         self.slow: list[str] = []
+        self.released: list[str] = []
 
     async def try_gateway_lock(self, conn: object) -> bool:
         return not self.locked_elsewhere
@@ -58,6 +59,10 @@ class _TunnelsDb:
     async def mark_connected(self, tunnel_id: str) -> bool:
         self.writes.append(("up", tunnel_id))
         return True
+
+    async def release_waiting_turns(self, tunnel_id: str) -> int:
+        self.released.append(tunnel_id)
+        return 0
 
     async def mark_disconnected(self, tunnel_id: str, *, dropped: bool = False) -> None:
         if self.disconnect_gate is not None:
@@ -126,6 +131,9 @@ async def _settled(gateway: Gateway) -> None:
     """Let the liveness writes the gateway started land."""
     while gateway._writes:
         await asyncio.gather(*gateway._writes)
+        # A write already done leaves the set at the loop's next turn, which
+        # gathering only such writes never gives it.
+        await asyncio.sleep(0)
 
 
 def _serve(gateway: Gateway, stop: asyncio.Event) -> asyncio.Task[bool]:

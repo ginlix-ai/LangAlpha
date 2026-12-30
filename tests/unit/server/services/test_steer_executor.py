@@ -8,11 +8,13 @@ the row. After an error, a user steer waits for the user's next move.
 
 from __future__ import annotations
 
+import time
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.contracts.status import WAITED_STEER_KEY
 from src.server.services.report_back import steer_executor
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
@@ -151,6 +153,28 @@ async def test_a_user_steer_that_becomes_its_own_turn_keeps_its_cards():
     request = ChatRequest(**mocks["post"].await_args.kwargs["body"])
     (card,) = parse_widget_contexts(request.additional_context)
     assert card.text == CARD["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("minutes", "waits", "late"), [(45, True, True), (2, True, False), (45, False, False)]
+)
+async def test_a_message_that_waited_behind_one_for_a_computer_says_how_old_it_is(
+    minutes, waits, late
+):
+    """Queued behind a long turn that ran, it is as fresh as any queued one."""
+    note = {"type": "directive", "content": "margins.csv"}
+    mocks = await _execute(_payload(
+        timestamp=time.time() - minutes * 60, own_turn={"additional_context": [note]},
+        # The outbox's own count of claims given back, on any queued message.
+        **({WAITED_STEER_KEY: True} if waits else {"waited": 3}),
+    ))
+
+    body = mocks["post"].await_args.kwargs["body"]
+    own, *told = body["additional_context"]
+    assert own == note and len(told) == int(late)
+    if late:
+        assert "message waited 45 min" in told[0]["content"] and told[0]["this_try"]
 
 
 @pytest.mark.asyncio

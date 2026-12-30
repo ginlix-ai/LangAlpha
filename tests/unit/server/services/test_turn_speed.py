@@ -7,6 +7,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.contracts.status import (
+    COMPUTER_LOST_REASON,
+    RESTART_INTERRUPTED_META,
+    RESTART_REASON_META,
+)
 from src.server.contracts.turn_kinds import RUN_ORIGIN_META, RUN_SPEED_META
 from src.server.services.report_back.handoff import carry
 
@@ -79,6 +84,26 @@ async def test_input_the_server_sends_again_is_the_run_the_restart_stopped(query
     assert kept == ("flex", "chat")
     late, _ = await _speed(query_type, CHAT, _stopped(HOURS), wrote=True, resent=True)
     assert late == (None, "wakeup" if query_type == "wakeup" else "chat")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_waited_hours_for_its_computer_keeps_its_speed():
+    """Its resume may come for a day, not the hour of a restart's."""
+    waited = {
+        "status": "cancelled",
+        "cancel_requested_at": datetime.now(timezone.utc) - HOURS,
+        "metadata": {
+            RUN_SPEED_META: "flex",
+            RESTART_INTERRUPTED_META: True,
+            RESTART_REASON_META: COMPUTER_LOST_REASON,
+        },
+    }
+    with (
+        patch(LATEST, new=AsyncMock(return_value=waited)),
+        patch(WROTE, new=AsyncMock(return_value=True)),
+    ):
+        turn = SimpleNamespace(query_type="system", report_source=None, speed=None)
+        assert await carry.turn_speed(turn, CHAT, "t1") == ("flex", "chat")
 
 
 @pytest.mark.asyncio

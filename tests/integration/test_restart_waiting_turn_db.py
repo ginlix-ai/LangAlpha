@@ -72,7 +72,7 @@ async def _waiting_turn(thread_id: str, *, retry_of: str | None = None) -> str:
     return run_id
 
 
-async def _fail_open(thread_id: str, run_id: str, metadata: dict | None):
+async def _fail_open(thread_id: str, run_id: str, metadata: dict | None, **settled):
     """The waiting path's settle, through the real coordinator."""
     from src.server.services.runs.admission import RunScope
     from src.server.services.runs.coordinator import RunCoordinator, RunHandle
@@ -101,7 +101,7 @@ async def _fail_open(thread_id: str, run_id: str, metadata: dict | None):
         return_value=coordinator,
     ):
         result = await scope.fail_open(
-            "cancelled while acquiring its computer", metadata=metadata
+            "cancelled while acquiring its computer", metadata=metadata, **settled
         )
     assert result is not None and result.applied
     return result.run

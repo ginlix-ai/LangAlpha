@@ -10,6 +10,7 @@ and stamps it on its own row so the turn after it does the same.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -146,6 +147,7 @@ async def _stamped(
         patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
         patch(f"{AGENT_RUN}.begin_run", new=AsyncMock(side_effect=_Admitted())) as begin,
         patch(_LATEST, new=AsyncMock(return_value=latest)),
+        patch(f"{AGENT_RUN}.waited_already", new=AsyncMock(return_value=timedelta(0))),
     ):
         workspaces.get_instance.return_value.has_ready_session.return_value = True
         gen = astream_agent_workflow(

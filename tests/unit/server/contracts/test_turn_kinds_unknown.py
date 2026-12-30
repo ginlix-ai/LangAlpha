@@ -74,9 +74,12 @@ async def test_a_turn_of_an_unknown_type_is_not_run_again():
     from src.server.services.runs.pending_input import PendingInput, input_rerun_request
 
     failed = {"conversation_response_id": "run-1", "turn_index": 2, "metadata": {}}
-    with patch(
-        "src.server.database.conversation.queries.get_query_at_turn",
-        new=AsyncMock(return_value=_query(UNKNOWN)),
+    with (
+        patch(
+            "src.server.database.conversation.queries.get_query_at_turn",
+            new=AsyncMock(return_value=_query(UNKNOWN)),
+        ),
+        patch("src.server.database.runs.resume_input.read", new=AsyncMock(return_value=None)),
     ):
         with pytest.raises(HTTPException) as e:
             await input_rerun_request(

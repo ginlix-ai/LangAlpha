@@ -69,6 +69,7 @@ def _server(name: str, connection_id: str | None):
 def _session(binding: EgressBinding | None = None):
     sandbox = SimpleNamespace(
         sandbox_id="sb-1",
+        stands_in=False,
         # Confirmed-publication contract: True = the sandbox got the file.
         upload_egress_relay_credentials=AsyncMock(return_value=True),
     )
@@ -502,6 +503,23 @@ class TestBind:
 # ---------------------------------------------------------------------------
 # Superseded resolve (the DB layer's version CAS refused the replacement)
 # ---------------------------------------------------------------------------
+
+
+    @pytest.mark.asyncio
+    async def test_a_machine_that_is_away_still_binds_what_the_server_runs(
+        self, secret, relay_base
+    ):
+        """No file can reach it, and a turn that answers without it still calls
+        its connectors from the server on the grants."""
+        session = _session()
+        session.sandbox.stands_in = True
+        with _db(_synced({"conn-1": "grant-1"}), _table({"linear": "grant-1"})):
+            ok = await sync_egress_relay(
+                WS, COMPUTER, USER, session, _resolved(_server("linear", "conn-1"))
+            )
+        assert ok is RelayBind.APPLIED
+        assert session.egress_binding.grants == {"linear": "grant-1"}
+        session.sandbox.upload_egress_relay_credentials.assert_not_awaited()
 
 
 class TestStaleResolver:

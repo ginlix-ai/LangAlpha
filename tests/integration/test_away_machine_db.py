@@ -1,3 +1,4 @@
+# ruff: noqa: F811 - a test names the shared fixtures it imports
 """Work waiting on a user's own machine that never comes back, against real Postgres.
 
 A command whose machine is away records since when (``away_since``), and any
@@ -16,16 +17,15 @@ import asyncio
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 
 import pytest
-import pytest_asyncio
 
 from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
+    COMPUTER_WAIT_META,
+    COMPUTER_WAIT_TTL,
     RESTART_INTERRUPTED_META,
     RESTART_REASON_META,
-    RESTART_RESUME_TTL,
 )
 from src.server.database import automation_executions as ex
 from src.server.database import ssh_tunnels as tunnels_db
@@ -33,107 +33,29 @@ from src.server.database.runs import command_runs as cr
 from src.server.database.runs import outbox as ob
 from src.server.database.runs import notification_parking as parking_db
 from src.server.database.runs import steers as steers_db
-from src.server.database.runs import restart_resume as rr_db
 from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
+from tests.integration.away_fixtures import (  # noqa: F401
+    machine,
+    set_gateway as _gateway,
+    settled_gateway,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 
-async def _gateway(pool, *, started: timedelta, seen: timedelta | None) -> None:
-    """The gateway's own row: started and last seen that long ago."""
-    now = datetime.now(timezone.utc)
-    async with pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO ssh_gateway_state (singleton, started_at, seen_at)"
-            " VALUES (TRUE, %(started)s, %(seen)s) ON CONFLICT (singleton)"
-            " DO UPDATE SET started_at = %(started)s, seen_at = %(seen)s",
-            {"started": now - started, "seen": None if seen is None else now - seen},
-        )
-
-
-@pytest_asyncio.fixture(loop_scope="session")
-async def settled_gateway(test_db_pool):
-    """A gateway that has run long enough to judge its tunnels."""
-    await _gateway(test_db_pool, started=timedelta(hours=1), seen=timedelta(seconds=10))
-    try:
-        yield
-    finally:
-        async with test_db_pool.connection() as conn:
-            await conn.execute("DELETE FROM ssh_gateway_state")
-
-
-@pytest_asyncio.fixture(loop_scope="session")
-async def machine(patched_get_db_connection, test_db_pool, settled_gateway):
-    """A thread whose workspace runs on a machine that connects out through a
-    tunnel; ``seen`` sets how long ago the gateway last saw it."""
-    from src.server.database.computer import create_computer
-    from src.server.database.conversation import create_thread
-    from src.server.database.user import create_user
-    from src.server.database.workspace import create_workspace
-
-    user_id = f"away-test-{uuid.uuid4().hex[:12]}"
-    await create_user(user_id=user_id, email=f"{user_id}@example.com", name="Test")
-    workspace = await create_workspace(user_id=user_id, name="Away", status="running")
-    workspace_id = str(workspace["workspace_id"])
-    thread_id = str(uuid.uuid4())
-    await create_thread(
-        conversation_thread_id=thread_id, workspace_id=workspace_id, current_status="completed"
-    )
-    async with test_db_pool.connection() as conn:
-        cur = await conn.execute(
-            "INSERT INTO ssh_tunnels (user_id, public_key, fingerprint, paired_at,"
-            " connected_at, disconnected_at, seen_at)"
-            " VALUES (%s, 'ssh-ed25519 AAAA', %s, NOW(), NOW(), NOW(), NOW())"
-            " RETURNING tunnel_id::text AS tunnel_id",
-            (user_id, uuid.uuid4().hex),
-        )
-        tunnel_id = (await cur.fetchone())["tunnel_id"]
-    computer = await create_computer(
-        user_id,
-        kind="ssh",
-        name="mini",
-        status="running",
-        provider_ref="mini-1",
-        provider_config={"tunnel": tunnel_id},
-    )
-
-    async def seen(ago: timedelta) -> None:
-        async with test_db_pool.connection() as conn:
-            await conn.execute(
-                "UPDATE ssh_tunnels SET seen_at = %s, created_at = %s WHERE tunnel_id = %s",
-                (datetime.now(timezone.utc) - ago, datetime.now(timezone.utc) - ago, tunnel_id),
-            )
-
-    try:
-        yield SimpleNamespace(
-            thread_id=thread_id, user_id=user_id, workspace_id=workspace_id,
-            computer_id=str(computer["computer_id"]), seen=seen,
-        )
-    finally:
-        async with test_db_pool.connection() as conn:
-            await conn.execute(
-                "DELETE FROM conversation_threads WHERE workspace_id = %s", (workspace_id,)
-            )
-            await conn.execute("DELETE FROM automations WHERE user_id = %s", (user_id,))
-            await conn.execute("DELETE FROM computers WHERE user_id = %s", (user_id,))
-            await conn.execute("DELETE FROM ssh_tunnels WHERE user_id = %s", (user_id,))
-            await conn.execute("DELETE FROM workspaces WHERE workspace_id = %s", (workspace_id,))
-            await conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
-
-
 async def _parked(
     pool, machine, hook_type: str, *, payload: dict | None = None,
-    ordering_key: str | None = None, thread_id: str | None = None,
+    ordering_key: str | None = None, thread_id: str | None = None, run_id: str | None = None,
 ) -> str:
     """A job parked for the machine's computer, as ``park_for_computer`` leaves it."""
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "INSERT INTO hook_outbox (conversation_thread_id, hook_type, payload,"
+            "INSERT INTO hook_outbox (conversation_thread_id, run_id, hook_type, payload,"
             " ordering_key, idempotency_key, status, next_retry_at)"
-            " VALUES (%s, %s, %s::jsonb, %s, %s, 'pending', 'infinity')"
+            " VALUES (%s, %s, %s, %s::jsonb, %s, %s, 'pending', 'infinity')"
             " RETURNING hook_outbox_id::text AS id",
             (
-                thread_id or machine.thread_id, hook_type,
+                thread_id or machine.thread_id, run_id, hook_type,
                 json.dumps(
                     {**(payload or {}), ob.AWAITS_COMPUTER: machine.computer_id, "waited": 3}
                 ),
@@ -1315,37 +1237,28 @@ async def _run(pool, thread_id: str, turn_index: int, metadata: dict) -> str:
     return run_id
 
 
-async def _dispatched(pool, thread_id: str, hook_type: str, payload: dict) -> None:
-    """A job that posted its turn and is done, as the report-back executor leaves it."""
-    async with pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO hook_outbox (conversation_thread_id, hook_type, payload,"
-            " ordering_key, idempotency_key, status, completed_at)"
-            " VALUES (%s, %s, %s::jsonb, %s, %s, 'done', NOW())",
-            (thread_id, hook_type, json.dumps(payload), f"{hook_type}:{thread_id}", uuid.uuid4().hex),
-        )
-
-
 async def test_a_restarts_resume_past_its_ttl_is_released_with_the_machine_away(
     machine, test_db_pool
 ):
     """Its executor declines it then, so its stop settles and says why now,
     not once the machine is back or a week on. One within its TTL waits."""
     await machine.seen(timedelta(hours=2))
-    stale = await _parked(
-        test_db_pool, machine, RESTART_RESUME_HOOK,
-        payload={"run_id": str(uuid.uuid4())}, ordering_key=f"stale:{machine.thread_id}",
-    )
-    fresh = await _parked(
-        test_db_pool, machine, RESTART_RESUME_HOOK,
-        payload={"run_id": str(uuid.uuid4())}, ordering_key=f"fresh:{machine.thread_id}",
-    )
-    async with test_db_pool.connection() as conn:
-        await conn.execute(
-            "UPDATE hook_outbox SET created_at = NOW() - make_interval(secs => %s)"
-            " WHERE hook_outbox_id = %s",
-            (RESTART_RESUME_TTL.total_seconds() + 60, stale),
+    jobs = []
+    for turn, ago in enumerate((COMPUTER_WAIT_TTL + timedelta(minutes=1), timedelta(hours=2))):
+        run_id = await _run(
+            test_db_pool, machine.thread_id, turn,
+            {
+                RESTART_INTERRUPTED_META: True,
+                RESTART_REASON_META: COMPUTER_LOST_REASON,
+                COMPUTER_WAIT_META: {"since": (datetime.now(timezone.utc) - ago).isoformat()},
+            },
         )
+        jobs.append(await _parked(
+            test_db_pool, machine, RESTART_RESUME_HOOK,
+            payload={"run_id": run_id}, run_id=run_id,
+            ordering_key=f"{turn}:{machine.thread_id}",
+        ))
+    stale, fresh = jobs
 
     released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
 
@@ -1363,26 +1276,3 @@ async def test_a_machine_gone_a_week_leaves_a_restarts_resume_to_its_executor(
 
     assert job not in {str(r["hook_outbox_id"]) for r in await parking_db.close_for_lost_computers()}
     assert (await _job(test_db_pool, job))["status"] == "pending"
-
-
-async def test_a_run_resumes_a_lost_computer_only_when_that_resume_posted_it(
-    machine, test_db_pool
-):
-    """The resume cap tells a lost computer's resume from any other turn that
-    loses the computer after it: a report-back's, or the resume of a deploy."""
-    lost = {RESTART_INTERRUPTED_META: True, RESTART_REASON_META: COMPUTER_LOST_REASON}
-    first = await _run(test_db_pool, machine.thread_id, 0, {RESTART_REASON_META: COMPUTER_LOST_REASON})
-    resumed = await _run(test_db_pool, machine.thread_id, 1, lost)
-    reported = await _run(test_db_pool, machine.thread_id, 2, lost)
-    deployed = await _run(test_db_pool, machine.thread_id, 3, {})
-    after_deploy = await _run(test_db_pool, machine.thread_id, 4, lost)
-    await _dispatched(test_db_pool, machine.thread_id, RESTART_RESUME_HOOK, {"run_id": first, "dispatched_run_id": resumed})
-    await _dispatched(test_db_pool, machine.thread_id, "task_report_back", {"run_id": first, "dispatched_run_id": reported})
-    await _dispatched(test_db_pool, machine.thread_id, RESTART_RESUME_HOOK, {"run_id": deployed, "dispatched_run_id": after_deploy})
-
-    async def resumes(run_id: str) -> bool:
-        return (await rr_db.read_resume_state(machine.thread_id, run_id))["resumes_lost_computer"]
-
-    assert await resumes(resumed) is True
-    assert await resumes(reported) is False
-    assert await resumes(after_deploy) is False

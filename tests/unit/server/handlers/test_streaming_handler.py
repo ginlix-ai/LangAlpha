@@ -1777,7 +1777,7 @@ class TestLostComputerStop:
                     frames.append(frame)
         assert not [f for f in frames if "event: error" in f]
         producer_records = [r for r in caplog.records if r.name == "src.server.services.runs.sse_producer"]
-        assert any("lost its Claude Code computer" in r.getMessage() for r in producer_records)
+        assert any("lost its computer" in r.getMessage() for r in producer_records)
         assert not any(r.exc_info for r in producer_records)
 
 

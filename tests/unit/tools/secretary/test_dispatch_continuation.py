@@ -192,6 +192,13 @@ async def test_naming_the_model_the_thread_holds_still_sends_it():
 
 
 @pytest.mark.asyncio
+async def test_a_thread_waiting_for_its_computer_is_not_called_busy():
+    detail = {"code": "computer_away", "message": "Its computer is offline."}
+    _, refused = await _bodies_and_result({}, _FakeResp(status=409, body={"detail": detail}))
+    assert "Its computer is offline." in refused["error"]
+
+
+@pytest.mark.asyncio
 async def test_a_busy_thread_refuses_a_named_model_with_its_own_reason():
     from src.tools.secretary.dispatch import _THREAD_BUSY, _THREAD_BUSY_MODEL
 

@@ -752,7 +752,8 @@ async def test_a_report_back_overtaken_by_a_newer_run_leaves_it_the_pair():
     assert keys.origin_key(analyst) in cache.kv
     publish.assert_not_called()
     h.merge_payload.assert_not_called()
-    h.get_run.assert_not_called()
+    # Read once for how old its work is, and not to follow a run it started.
+    h.get_run.assert_awaited_once_with(str(uuid.UUID(int=1)))
 
 
 @pytest.mark.asyncio
