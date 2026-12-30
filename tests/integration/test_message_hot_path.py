@@ -548,6 +548,76 @@ class TestUpdateWorkspaceActivityConditional:
         second = await update_workspace_activity(ws_id)
         assert second is False  # Skipped — within 60-second window
 
+    async def test_a_persons_use_is_recorded_right_after_an_automations(
+        self, seed_workspace, patched_get_db_connection, test_db_pool
+    ):
+        """Each stamp has its own cooldown, and only a person's use moves
+        ``attended_at`` and a warm start's ``warmed_at``, on the workspace's
+        path and the computer's."""
+        from src.server.database.computer import (
+            create_computer,
+            get_computer,
+            stamp_running_computer,
+            update_computer_activity,
+        )
+        from src.server.database.workspace import update_workspace_activity
+
+        ws_id = str(seed_workspace["workspace_id"])
+        computer = await create_computer(
+            seed_workspace["user_id"], kind="docker", name="Test", status="running"
+        )
+        computer_id = str(computer["computer_id"])
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workspaces SET computer_id = %s WHERE workspace_id = %s",
+                (computer_id, ws_id),
+            )
+
+        async def stamps():
+            row = await get_computer(computer_id)
+            return row["last_activity_at"], row["attended_at"], row["warmed_at"]
+
+        await update_workspace_activity(ws_id, use="unattended")
+        used, person, warmed = await stamps()
+        assert used is not None and person is None and warmed is None
+
+        await update_workspace_activity(ws_id, use="warm")
+        used, person, warmed = await stamps()
+        assert person is None and warmed is not None and warmed == used
+
+        await update_workspace_activity(ws_id)
+        used, person, still_warmed = await stamps()
+        assert person is not None and person == used and still_warmed == warmed
+
+        assert await update_computer_activity(computer_id) is False
+        assert await update_computer_activity(computer_id, use="unattended") is False
+        assert await stamp_running_computer(computer_id, use="unattended") is True
+        later, still, _ = await stamps()
+        # The two writers read different clocks, so only that it moved is certain.
+        assert later != used and still == person
+
+        async def set_status(status):
+            async with test_db_pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE computers SET status = %s, last_activity_at = NOW() - %s * INTERVAL '1 second'"
+                    " WHERE computer_id = %s",
+                    (status, age, computer_id),
+                )
+
+        # Fresh or due, a frequent caller hears whether it still runs, and
+        # writes only when due and running.
+        for status, age, runs, writes in [
+            ("running", 10, True, False), ("running", 90, True, True),
+            ("stopping", 10, False, False), ("stopping", 90, False, False),
+            ("starting", 90, False, False),
+        ]:
+            await set_status(status)
+            before = await get_computer(computer_id)
+            stamped = await stamp_running_computer(computer_id, use="unattended", cooldown=True)
+            after = await get_computer(computer_id)
+            assert stamped is runs, (status, age)
+            assert (after["updated_at"] != before["updated_at"]) is writes, (status, age)
+
     async def test_nonexistent_workspace_returns_false(
         self, patched_get_db_connection, seed_user
     ):

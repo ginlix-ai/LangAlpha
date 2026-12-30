@@ -211,7 +211,7 @@ def files(monkeypatch):
     )
 
     @asynccontextmanager
-    async def acquire(workspace_id, _caller):
+    async def acquire(workspace_id, _caller, **_kwargs):
         yield sandbox, await get_workspace(workspace_id)
 
     monkeypatch.setattr(crud, "acquire_sandbox_to_change", acquire)

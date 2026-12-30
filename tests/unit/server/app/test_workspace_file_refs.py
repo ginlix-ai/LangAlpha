@@ -319,7 +319,7 @@ def _held(sandbox, workspace):
     """Stands in for the folder-holding acquisition the live search runs under."""
 
     @asynccontextmanager
-    async def acquire(*_args):
+    async def acquire(*_args, **_kwargs):
         yield sandbox, workspace
 
     return acquire

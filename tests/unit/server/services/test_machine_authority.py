@@ -1180,6 +1180,36 @@ class TestStopOwnershipFence(_Base):
         session.stop.assert_not_awaited()
         manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "running")
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("idle", "stopped"), [(True, False), (False, True)])
+    async def test_a_running_command_aborts_only_the_sweeps_stop(self, idle, stopped):
+        """The sweep may claim the stop between a turn's end and its stamp, on
+        a computer a command it handed off still runs on. The owner's own stop
+        ends the command, as it says it does."""
+        manager = self._manager()
+        session = MagicMock()
+        session.sandbox.sandbox_id = "sandbox-abc"
+        session.stop = AsyncMock()
+        manager._machine(COMPUTER_ID).session = session
+        manager._backup_machine_files_to_db = AsyncMock(return_value=1)
+        manager._machine_has_active_tasks = AsyncMock(return_value=False)
+        manager._retain_machine_stop_claim = AsyncMock(return_value=True)
+        manager._settle_machine_stop = AsyncMock()
+        manager._stop_result = AsyncMock(return_value={})
+
+        with patch(
+            "src.server.services.computer_manager._lifecycle.command_holds",
+            AsyncMock(return_value=True),
+        ):
+            await manager._finish_claimed_stop(
+                _binding("ws-1"), workspace_id=None, durable_sandbox_id="sandbox-abc", idle=idle
+            )
+
+        assert session.stop.await_count == int(stopped)
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "stopped" if stopped else "running"
+        )
+
 
 def _ssh_binding(workspace_id="ws-1"):
     return ComputerBinding(

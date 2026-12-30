@@ -196,7 +196,7 @@ class TestCleanupIdleWorkspacesGuard:
         from harness.config import AgentConfig
 
         config = MagicMock(spec=AgentConfig)
-        config.to_core_config.return_value.sandbox = SandboxConfig()
+        config.sandbox = config.to_core_config.return_value.sandbox = SandboxConfig()
         from src.server.services.workspace_manager import WorkspaceManager
 
         mgr = WorkspaceManager(config=config)
@@ -226,7 +226,7 @@ class TestCleanupIdleWorkspacesGuard:
         from harness.config import AgentConfig
 
         config = MagicMock(spec=AgentConfig)
-        config.to_core_config.return_value.sandbox = SandboxConfig()
+        config.sandbox = config.to_core_config.return_value.sandbox = SandboxConfig()
         from src.server.services.workspace_manager import WorkspaceManager
 
         mgr = WorkspaceManager(config=config)

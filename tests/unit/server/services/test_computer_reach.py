@@ -26,6 +26,8 @@ from src.server.services.computer_reach import (
     pick_computer,
     turn_computers,
 )
+from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.idle_policy import use_now
 
 HOME_ID = "11111111-1111-1111-1111-111111111111"
 MAC_ID = "22222222-2222-2222-2222-222222222222"
@@ -1209,3 +1211,28 @@ async def test_the_holder_a_shared_computer_is_woken_as_is_minted_no_data_token(
     load.assert_not_awaited()
     mint.assert_not_awaited()
     write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("origin", "use"), [("automation", "unattended"), ("turn", "person")])
+async def test_a_computer_reached_is_used_as_the_turn_reaching_it_is(origin, use):
+    """An automation's reach leaves nobody waiting there either. The calls run
+    long after the build, outside its cause."""
+    uses = []
+    session = SimpleNamespace(
+        sandbox=SimpleNamespace(
+            assets=AssetGate(), runtime=None, sandbox_id="sb", files_as_command_user=False
+        )
+    )
+    manager = _manager(session)
+
+    async def reach_computer(*_args, **_kwargs):
+        uses.append(use_now())
+        return session
+
+    manager.reach_computer = reach_computer
+    with computer_cause(origin, client=None):
+        turn = TurnComputers(USER, HOME_ID, OWN)
+    await _reach(manager, "Studio Mac", turn=turn)
+    assert uses == [use]
+    assert manager.keep_computer_alive.await_args.kwargs["use"] == use

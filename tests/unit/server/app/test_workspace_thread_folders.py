@@ -77,7 +77,7 @@ def desk(monkeypatch):
         monkeypatch.setattr(workspace_files, "workspace_access", access)
 
         @asynccontextmanager
-        async def _acquire(*_):
+        async def _acquire(*_, **_kw):
             yield sandbox, workspace
 
         monkeypatch.setattr(crud, "acquire_sandbox_to_change", _acquire)

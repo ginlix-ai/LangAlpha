@@ -470,7 +470,7 @@ def _acquired(sandbox, workspace):
     """Stands in for the folder-holding acquisition a change route opens."""
 
     @asynccontextmanager
-    async def acquire(*_args):
+    async def acquire(*_args, **_kwargs):
         yield sandbox, workspace
 
     return acquire

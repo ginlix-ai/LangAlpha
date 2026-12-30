@@ -25,6 +25,7 @@ from src.server.handlers.idle_compaction import (
 )
 from harness.config.agent import CompactionConfig, IdleCompactConfig
 from src.server.services.agent_profiles import EVERY_PART
+from src.server.services.idle_policy import use_now
 from src.server.utils.checkpoint_helpers import INTERRUPT_CHANNEL
 
 ROW = {
@@ -377,11 +378,14 @@ def manager(monkeypatch) -> SimpleNamespace:
 
 @pytest.mark.asyncio
 async def test_a_stopped_computer_the_sweep_stops_is_started_and_left_to_the_sweep(manager, caplog):
-    """Acquired as a turn, which is its use: the sweep keeps it past the
-    summary and stops it after by its own rules."""
+    """Acquired as a turn acquires it, but nobody is there: it counts as a warm
+    start, whose stay outlasts the summary, not as a person's."""
+    uses = []
+    manager.get_session_for_workspace.side_effect = lambda *_, **__: uses.append(use_now())
     caplog.set_level("INFO")
     await handler._hold_computer(ROW, ON_STOPPED, CompactionConfig())
 
+    assert uses == ["warm"]
     manager.get_session_for_workspace.assert_awaited_once_with("ws-1", user_id="u-1")
     assert "idle=start reason=computer_stopped kind=I1 thread_id=t-1 agent=main computer_id=c-1" in caplog.text
 

@@ -156,7 +156,7 @@ def _row() -> dict:
         "root_dir": "/home/workspace",
         "generation": 0,
         "is_always_on": True,
-        "last_activity": None,
+        "last_activity_at": None,
     }
 
 
@@ -911,7 +911,11 @@ class TestSweepSparesIdleComputers:
 
     @classmethod
     def _manager(cls):
-        manager = SimpleNamespace(_idle_timeout_for=lambda row: cls.IDLE_LIMIT_S)
+        def window(row):
+            stop_at = row["last_activity_at"] + timedelta(seconds=cls.IDLE_LIMIT_S)
+            return SimpleNamespace(stop_at=stop_at)
+
+        manager = SimpleNamespace(_idle_window=window)
         return patch(
             "src.server.services.computer_manager.ComputerManager.get_instance",
             return_value=manager,
@@ -920,7 +924,7 @@ class TestSweepSparesIdleComputers:
     @classmethod
     def _idle_row(cls, idle_s: float) -> dict:
         used = datetime.now(UTC) - timedelta(seconds=idle_s)
-        return {**_row(), "is_always_on": False, "last_activity": used}
+        return {**_row(), "is_always_on": False, "last_activity_at": used}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

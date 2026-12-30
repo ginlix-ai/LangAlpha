@@ -78,7 +78,7 @@ def _computer(*, direct=True, scan_cap=None, free=None, store_id=STORE_ID):
     )
 
     @asynccontextmanager
-    async def acquire(*_args):
+    async def acquire(*_args, **_kwargs):
         m.acquired()
         yield sandbox, {"workspace_id": WS, "dir_name": "Research"}
 

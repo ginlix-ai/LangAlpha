@@ -868,7 +868,8 @@ async def test_the_activity_stamp_moves_both_rows_on_their_own_cooldowns(
     await update_workspace_activity("ws-1")
 
     sql = _one_write_through_statement(mock_cursor)
-    assert sql.count("INTERVAL '60 seconds'") == 2
+    # The machine's three stamps each have their own, and the workspace's.
+    assert sql.count("INTERVAL '60 seconds'") == 4
     assert "c.last_activity_at IS NULL" in sql
 
 

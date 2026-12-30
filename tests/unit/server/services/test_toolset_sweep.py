@@ -162,15 +162,7 @@ async def test_a_computer_the_reaper_is_about_to_stop_is_not_touched(sweeper):
     assert not w.cache.acquired
     assert not w.taken
     (checked,) = w.keeps.await_args.args
-    assert checked["last_activity"] == _row()["last_activity_at"]
-
-
-@pytest.mark.asyncio
-async def test_a_computer_never_active_is_read_from_its_last_update(sweeper):
-    row = {**_row(), "last_activity_at": None}
-    with _World([row]) as w:
-        await sweeper.sweep_once()
-    assert w.keeps.await_args.args[0]["last_activity"] == row["updated_at"]
+    assert checked == _row()
 
 
 @pytest.mark.asyncio
