@@ -4,16 +4,19 @@ from contextlib import aclosing
 from typing import Annotated, Optional
 
 
-from fastapi import Header, Path, Query
+from fastapi import Header, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 
+from src.server.database.conversation import get_replay_thread_data
+from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.dependencies.principal import ReadUserId, RunUserId
 from src.server.services.shared_workspaces.access import ThreadWatch, thread_access, turn_access
 from src.server.models.chat import SubagentMessageRequest
+from src.server.utils.api import database_unavailable
 
 
 
-from ._deps import SSE_HEADERS, router
+from ._deps import SSE_HEADERS, logger, router
 from src.server.services.shared_workspaces.turns import refuse_others_task
 
 
@@ -80,6 +83,47 @@ async def get_subagent_task_history(
 
     items = await project_task_transcript(thread_id, task_id)
     return {"task_id": task_id, "items": items}
+
+
+# Each turn costs a page read, so a reader with more asks again. The web app
+# sends this many at most (``FRAME_TURNS_PER_READ``).
+MAX_FRAME_TURNS = 20
+
+
+@router.get("/{thread_id}/tasks/{task_id}/frames")
+async def get_subagent_task_frames(
+    thread_id: str,
+    task_id: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,12}$")],
+    x_user_id: ReadUserId,
+    turn: Annotated[
+        list[int],
+        Query(
+            description="Turns to read, each a ``task_frames_omitted`` frame's.",
+            max_length=MAX_FRAME_TURNS,
+        ),
+    ],
+):
+    """The transcript frames a replay asked with ``defer_tasks`` left out of
+    each turn, as that replay would have sent them."""
+    from src.server.services.history.replay.deferred import read_task_frames
+
+    try:
+        rows = await get_replay_thread_data(thread_id)
+        if rows is None:
+            raise HTTPException(status_code=404, detail="Thread not found")
+        if rows.owner_id != x_user_id:
+            await thread_access(thread_id, x_user_id)
+        # One turn at a time: each reads a page, and projects it when stale.
+        turns = [
+            {
+                "turn_index": index,
+                "items": await read_task_frames(rows, x_user_id, task_id, index),
+            }
+            for index in sorted(set(turn))
+        ]
+    except DATABASE_UNAVAILABLE as e:
+        raise database_unavailable(f"reading task {task_id} of {thread_id}", logger, e)
+    return {"task_id": task_id, "turns": turns}
 
 
 @router.get("/{thread_id}/tasks/{task_id}")

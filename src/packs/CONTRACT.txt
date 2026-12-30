@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 5
+version: 7
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -25,6 +25,8 @@ src.packs.ServerPart: dataclass frozen
 src.packs.ServerPart.argument_sources: field Callable[[], Mapping[str, ArgumentSource]] | None = None
 src.packs.ServerPart.audience_sources: field Callable[[], Mapping[str, AudienceSource]] | None = None
 src.packs.ServerPart.auth_providers: field tuple[str, ...] = ()
+src.packs.ServerPart.automation_saved: field Callable[[str, Any], Any] | None = None
+src.packs.ServerPart.automation_shown: field Callable[[str, Any], Any] | None = None
 src.packs.ServerPart.automation_text: field Callable[[str, Any], str | None] | None = None
 src.packs.ServerPart.automation_triggers: field tuple[str, ...] = ()
 src.packs.ServerPart.boot_checks: field tuple[Callable[[], None], ...] = ()
@@ -61,6 +63,8 @@ src.packs.TurnIds.user_id: required field #1 str | None
 src.packs.TurnIds.workspace_id: required field #2 str
 src.packs.absent_agent_parts: def () -> tuple[AgentPart, ...]
 src.packs.agent_parts: def () -> tuple[AgentPart, ...]
+src.packs.automation_saved: def (trigger_type: str, trigger_config: Any) -> Any
+src.packs.automation_shown: def (trigger_type: str | None, trigger_config: Any) -> Any
 src.packs.automation_text: def (trigger_type: str, trigger_config: Any) -> str | None
 src.packs.automation_triggers: def () -> tuple[str, ...]
 src.packs.declared: def (field: str) -> Declared
@@ -77,6 +81,14 @@ src.packs.turn_inputs: def (ids: TurnIds) -> dict[str, Any]
 src.packs.wakeup_kinds: def () -> tuple[str, ...]
 
 [harness.agent.parts: what a part is built from]
+harness.agent.bot_memory.BotMemory: dataclass frozen
+harness.agent.bot_memory.BotMemory.bot_id: required field #1 str
+harness.agent.bot_memory.BotMemory.folder: property str
+harness.agent.bot_memory.BotMemory.in_home: field #2 bool = False
+harness.agent.bot_memory.BotMemory.namespace: property tuple[str, ...]
+harness.agent.bot_memory.BotMemory.prompt_vars: method def (self) -> dict[str, bool]
+harness.agent.bot_memory.BotMemory.refusals: method def (self, given: Mapping[str, str] | None) -> dict[str, str]
+harness.agent.bot_memory.BotMemory.shared: field #3 bool = False
 harness.agent.parts.AFTER_PLAN: constant str = 'after_plan'
 harness.agent.parts.AgentPart: dataclass frozen
 harness.agent.parts.AgentPart.bundles: field Callable[[], Sequence[str]] | None = None
@@ -108,9 +120,11 @@ harness.agent.parts.AgentPart.withheld_skills: field Callable[[SkillBuild], Iter
 harness.agent.parts.BEFORE_PLAN: constant str = 'before_plan'
 harness.agent.parts.CallContext: dataclass frozen
 harness.agent.parts.CallContext.agent: field #5 str | None = None
+harness.agent.parts.CallContext.bot_id: field #9 str | None = None
 harness.agent.parts.CallContext.can_run_la: property bool
 harness.agent.parts.CallContext.computer_id: field #8 str | None = None
 harness.agent.parts.CallContext.for_call: method def (self, config: Mapping[str, Any] | None) -> CallContext
+harness.agent.parts.CallContext.memory_refusals: field #10 Mapping[str, str] | None = None
 harness.agent.parts.CallContext.no_bash: field #6 tuple[str, ...] = ()
 harness.agent.parts.CallContext.platform: field #7 str | None = None
 harness.agent.parts.CallContext.run_id: field #4 str | None = None
@@ -199,6 +213,7 @@ harness.agent.parts.ToolSet.free_of_computer: field #3 tuple[str, ...] = ()
 harness.agent.parts.ToolSet.main_only: field #4 bool = False
 harness.agent.parts.ToolSet.name: required field #1 str
 harness.agent.parts.ToolSet.place: field #6 str = ''
+harness.agent.parts.ToolSet.saves_nothing: field #7 tuple[str, ...] = ()
 harness.agent.parts.ToolSet.skill: field #5 str | None = None
 harness.agent.parts.ToolSet.tools: required field #2 tuple[Any, ...]
 harness.agent.parts.TurnCalendar: protocol
@@ -218,6 +233,7 @@ harness.agent.parts.WheelRelease.url: required field #1 str
 harness.agent.roles.AgentRole: alias Literal['analyst', 'chief_of_staff']
 harness.agent.subagents.ceiling.ToolCeiling: dataclass frozen
 harness.agent.subagents.ceiling.ToolCeiling.of: classmethod def (cls, words_off: Iterable[str] | None, switches_off: Iterable[str] | None) -> ToolCeiling | None
+harness.agent.subagents.ceiling.ToolCeiling.saves_nothing: field #3 bool = False
 harness.agent.subagents.ceiling.ToolCeiling.switches_off: field #2 frozenset[str] = frozenset()
 harness.agent.subagents.ceiling.ToolCeiling.words_off: field #1 frozenset[str] = frozenset()
 harness.agent.subagents.definition.SubagentDefinition: dataclass
@@ -589,6 +605,7 @@ src.server.pack_api.wakeup_kinds.WakeupKind.notice: field Callable[[Mapping[str,
 src.server.pack_api.wakeup_kinds.WakeupKind.out: field Callable[[Mapping[str, Any], Any], Mapping[str, Any]] | None = None
 src.server.pack_api.wakeup_kinds.WakeupKind.prefetch: field Callable[..., Awaitable[Any]] | None = None
 src.server.pack_api.wakeup_kinds.WakeupKind.read_column: field Callable[[str], str] | None = None
+src.server.pack_api.wakeup_kinds.WakeupKind.read_row: field Callable[[dict[str, Any]], dict[str, Any]] | None = None
 src.server.pack_api.wakeup_kinds.WakeupKind.readings: field Callable[..., Awaitable[Mapping[str, Any]]] | None = None
 src.server.pack_api.wakeup_kinds.WakeupKind.resolve: field Callable[[Sequence[SetEntry], SetCall], Awaitable[None]] | None = None
 src.server.pack_api.wakeup_kinds.WakeupKind.sweep: field Callable[[], Awaitable[Mapping[str, int]]] | None = None
@@ -625,7 +642,7 @@ src.server.pack_api.wakeup_listing.WakeupOut.timezone: field str | None = None
 src.server.pack_api.wakeup_listing.WakeupOut.until: field datetime | None = None
 src.server.pack_api.wakeup_listing.WakeupOut.wakeup_id: required field str
 src.server.pack_api.wakeup_rows: module
-src.server.pack_api.wakeup_rows.WAKEUP_COLUMNS: constant str = 'wakeup_id, short_id, conversation_thread_id, user_id, label, kind, timezone, cron, until_at, schedule, stop_reason, next_fire_at, fires_done, last_fired_seq, delivered_seq, last_fired_at, delivered_at, delivered_run_id, symbol, market, price_kind, price_value, pct_from, armed_price, fired_price, warn_at, warned_at, lapse_delivered_at, lapse_delivered_run_id, expires_at, attempt_id, vendor_order_id, baseline_filled_qty, order_outcome, status, cancelled_by, cancelled_at, created_at, updated_at'
+src.server.pack_api.wakeup_rows.WAKEUP_COLUMNS: constant str = 'wakeup_id, short_id, conversation_thread_id, user_id, label, kind, timezone, cron, until_at, schedule, stop_reason, next_fire_at, fires_done, last_fired_seq, delivered_seq, last_fired_at, delivered_at, delivered_run_id, symbol, market, price_kind, price_value, pct_from, armed_price, fired_price, warn_at, warned_at, lapse_delivered_at, lapse_delivered_run_id, expires_at, attempt_id, vendor_order_id, baseline_filled_qty, order_outcome, status, cancelled_by, cancelled_at, created_at, updated_at, price_unit'
 src.server.pack_api.wakeup_rows.as_datetime: def (value: Any) -> datetime | None
 src.server.pack_api.wakeup_rows.as_float: def (value: Any) -> float | None
 src.server.pack_api.wakeup_rows.cols: def (alias: str = '') -> str
@@ -646,6 +663,7 @@ src.server.pack_api.wakeup_setting.WakeupSpec.label: field #2 str | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.market: field #9 str | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.pct_from: field #12 str | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.price_kind: field #10 str | None = None
+src.server.pack_api.wakeup_setting.WakeupSpec.price_unit: field #19 str | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.price_value: field #11 float | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.schedule: field #6 tuple[datetime, ...] = ()
 src.server.pack_api.wakeup_setting.WakeupSpec.stop_reason: field #7 str | None = None
@@ -674,6 +692,12 @@ harness.SandboxBackend
 harness.Session
 harness.SessionManager
 harness.__version__
+harness.agent.bot_memory: module
+harness.agent.bot_memory.BotMemory
+harness.agent.bot_memory.bot_memory_namespace
+harness.agent.bot_memory.file_refusal
+harness.agent.bot_memory.folder_name
+harness.agent.bot_memory.refusals_in
 harness.agent.graph: module
 harness.agent.graph.SessionProvider
 harness.agent.graph.build_agent_graph
@@ -681,6 +705,8 @@ harness.agent.graph.fetch_user_data_counts
 harness.agent.host: module
 harness.agent.host.ArtifactRecords
 harness.agent.host.CommandLedger
+harness.agent.host.CommandOutputs
+harness.agent.host.ComputerWatch
 harness.agent.host.CredentialPending
 harness.agent.host.Host
 harness.agent.host.JobAddress
@@ -712,6 +738,7 @@ harness.agent.parts.TurnCalendar
 harness.agent.parts.WebTools
 harness.agent.parts.WheelRelease
 harness.agent.parts.absent
+harness.agent.parts.bot_memory
 harness.agent.parts.ceiling
 harness.agent.parts.install
 harness.agent.parts.installed
@@ -756,6 +783,7 @@ harness.config.ConfigContext
 harness.config.ConfigRefused
 harness.config.CoreConfig
 harness.config.DaytonaConfig
+harness.config.DaytonaV2Config
 harness.config.DockerConfig
 harness.config.E2BConfig
 harness.config.FilesystemConfig
@@ -777,6 +805,7 @@ harness.config.agent.CredentialSource
 harness.config.agent.IdleCompactConfig
 harness.config.agent.LLMConfig
 harness.config.agent.LLMDefinition
+harness.config.agent.PromptSuggestionConfig
 harness.config.agent.RunModel
 harness.config.agent.RunOn
 harness.config.agent.SkillsConfig
@@ -794,6 +823,7 @@ harness.config.core.ConfigRefused
 harness.config.core.CoreConfig
 harness.config.core.CredentialedSandboxConfig
 harness.config.core.DaytonaConfig
+harness.config.core.DaytonaV2Config
 harness.config.core.DockerConfig
 harness.config.core.E2BConfig
 harness.config.core.FilesystemConfig
@@ -1032,6 +1062,7 @@ harness.core.sandbox.providers.ssh_errors.TunnelAway
 harness.core.sandbox.providers.ssh_errors.TunnelAwayReason
 harness.core.sandbox.providers.ssh_errors.connect_failure
 harness.core.sandbox.providers.ssh_errors.not_connected_reason
+harness.core.sandbox.providers.ssh_errors.unreachable_computer_id
 harness.core.sandbox.runtime: module
 harness.core.sandbox.runtime.ExecResult
 harness.core.sandbox.runtime.HostUnavailablePolicy
@@ -1083,6 +1114,8 @@ src.packs.ServerPart
 src.packs.TurnIds
 src.packs.absent_agent_parts
 src.packs.agent_parts
+src.packs.automation_saved
+src.packs.automation_shown
 src.packs.automation_text
 src.packs.automation_triggers
 src.packs.declared
@@ -1111,6 +1144,8 @@ reserved.comment_anchor_kind.text
 reserved.dotless_name: a user feed event type or refusal code with no dot is the base's; a pack's is <pack>.<name>
 reserved.outbox_hook_type.agent_message
 reserved.outbox_hook_type.automation_stopped
+reserved.outbox_hook_type.bot_call
+reserved.outbox_hook_type.bot_call_fallback
 reserved.outbox_hook_type.bot_mention
 reserved.outbox_hook_type.command_notice
 reserved.outbox_hook_type.command_report_back
@@ -1205,6 +1240,7 @@ web.slot.filePanel.appActions: optional field
 web.slot.filePanel.bodies: required field
 web.slot.filePanel.launchers: optional field
 web.slot.filePanel.pageActions: optional field
+web.slot.filePanel.sources: optional field
 web.slot.filePanel.tabs: required field
 web.slot.introMarks: IntroMarksPart from slots/introMarks.ts
 web.slot.introMarks.Ticker: optional field
@@ -1228,6 +1264,7 @@ web.slot.paletteKinds: PaletteKindsPart from slots/paletteKinds.ts
 web.slot.paletteKinds.kinds: required field
 web.slot.plugins: PluginsPart from slots/plugins.ts
 web.slot.plugins.blocks: optional field
+web.slot.plugins.brokerageTabs: optional field
 web.slot.plugins.serverSwitches: optional field
 web.slot.plugins.toolBadges: optional field
 web.slot.refusals: RefusalsPart from slots/refusals.ts
@@ -1264,6 +1301,8 @@ web.wire.PackAutomationTriggers: interface
 web.wire.PackCommandReport: interface
 web.wire.PackCommandReportProvenance: interface
 web.wire.PackRequestContext: interface
+web.wire.PackTabAsks: interface
+web.wire.PackTabFeeds: interface
 web.wire.PackThreadReadings: interface
 web.wire.PackWakeupFields: interface
 web.wire.PackWakeupKinds: interface

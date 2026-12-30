@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from src.server.services.history.committed import _main_end
 from src.server.services.history.projector import (
     HistoryEvent,
     history_events_to_sse,
@@ -1223,3 +1224,43 @@ def test_a_close_out_reply_replays_its_plan_calls_alone():
     assert [i["data"].get("content_type") for i in items if i["data"].get("id") == "ai-close"] == [None]
     assert [i["event"] for i in items if i["data"].get("id") == "ai-close"] == ["tool_calls"]
     assert any(i["event"] == "artifact" and i["data"]["artifact_type"] == "plan_update" for i in items)
+
+
+def test_a_reply_that_stopped_short_replays_how_it_ended():
+    cut = AIMessage("Half", id="ai-1", response_metadata={"normalized_finish_reason": "length"})
+    declined = AIMessage("", id="ai-2", response_metadata={"normalized_finish_reason": "refusal"})
+
+    ended = [(i["data"].get("content"), i["data"]["finish_reason"]) for i in _sse([cut, declined])]
+
+    # The declined one said nothing, and still has to say why.
+    assert ended == [("Half", "length"), (None, "refusal")]
+
+
+def test_the_calls_of_a_cut_off_reply_replay_as_cut_off():
+    call = {"name": "Write", "args": {"content": "Rev"}, "id": "c1", "type": "tool_call"}
+    cut = AIMessage("", id="ai-1", tool_calls=[call], response_metadata={"normalized_finish_reason": "length"})
+
+    [item] = _sse([cut])
+
+    assert item["event"] == "tool_calls"
+    assert item["data"]["early_end"] == "length"
+
+
+def test_a_reply_that_finished_with_nothing_to_say_takes_back_the_cut_off_before_it():
+    call = {"name": "Write", "args": {"content": "Rev"}, "id": "c1", "type": "tool_call"}
+    cut = AIMessage("", id="ai-1", tool_calls=[call], response_metadata={"normalized_finish_reason": "length"})
+    refused = ToolMessage("not run", tool_call_id="c1", id="t1", status="error")
+    items = _sse([cut, refused, AIMessage("", id="ai-2", response_metadata={"normalized_finish_reason": "stop"})])
+
+    assert items[-1]["data"]["finish_reason"] == "stop"
+    assert _main_end(items) is None
+
+
+def test_a_hidden_close_out_never_says_the_answer_was_cut_off():
+    call = {"name": "UpdatePlan", "args": {"done": [1]}, "id": "c1", "type": "tool_call"}
+    close_out = AIMessage(
+        "", id="ai-1", tool_calls=[call], additional_kwargs={"plan_close_out": True},
+        response_metadata={"normalized_finish_reason": "length"},
+    )
+
+    assert [i["data"].get("early_end") for i in _sse([close_out]) if i["event"] == "tool_calls"] == [None]

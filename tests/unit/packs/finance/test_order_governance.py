@@ -79,7 +79,7 @@ class _FakeLedger:
         self.attempts: dict[tuple[str, str], str] = {}
         self.status: dict[str, str] = {}
         self.decided: list[tuple[str, str, str | None]] = []
-        self.refused: list[tuple[str, str]] = []
+        self.refused: list[tuple[str, str | None]] = []
         self.consumed: list[str] = []
         self.completed: list[tuple[str, ToolMessage]] = []
         self.declined: list[tuple[str, ...]] = []
@@ -136,8 +136,8 @@ class _FakeLedger:
         self.status[attempt_id] = "failed" if result.status == "error" else "submitted"
         return Settled(self._receipt(attempt_id), self.note)
 
-    async def refuse(self, attempt_id, reason) -> dict[str, Any] | None:
-        self.refused.append((attempt_id, reason))
+    async def refuse(self, attempt_id, reason, *, code=None) -> dict[str, Any] | None:
+        self.refused.append((attempt_id, code))
         self.status[attempt_id] = "refused"
         return self._receipt(attempt_id)
 
@@ -278,7 +278,7 @@ async def test_a_missing_decision_is_a_refusal(monkeypatch):
     out = await mw.aafter_model(_state(), None)
 
     assert ledger.decided == []
-    assert [a for a, _ in ledger.refused] == ["att-1"]
+    assert ledger.refused == [("att-1", "not_approved")]
     assert [c["id"] for c in out["messages"][0].tool_calls] == ["call-1"]
     blocked = out["messages"][1]
     assert "was not approved" in blocked.content
@@ -293,7 +293,7 @@ async def test_an_empty_answer_is_a_refusal(monkeypatch):
 
     out = await mw.aafter_model(_state(), None)
 
-    assert [a for a, _ in ledger.refused] == ["att-1"]
+    assert ledger.refused == [("att-1", "not_approved")]
     assert [c["id"] for c in out["messages"][0].tool_calls] == ["call-1"]
 
 
@@ -577,3 +577,19 @@ async def test_executed_order_provenance_uses_the_receipt(monkeypatch):
     monkeypatch.setattr(ledger, "_receipt", lambda _: {RECEIPT_KEY: {**intent, "account_ref": "a"}})
     result = await mw.awrap_tool_call(_Request(), _Handler())
     assert result.artifact["direct_mcp"]["order"] == intent
+
+
+@pytest.mark.asyncio
+async def test_an_argument_the_order_tool_declares_as_text_is_proposed_as_text(monkeypatch):
+    """The tool's parser leaves it text, so the ledger has to hash it as text."""
+    ledger = _FakeLedger()
+    tool = _tool()
+    tool.args_schema = {"type": "object", "properties": {"legs": {"type": "string"}}}
+    mw = OrderGovernanceMiddleware(ledger, [tool])
+    _answer(monkeypatch, {})
+    state = _state()
+    state["messages"][0].tool_calls[0]["args"] = {"legs": '[{"side": "buy"}]'}
+
+    await mw.aafter_model(state, None)
+
+    assert ledger.proposed_args[0]["legs"] == '[{"side": "buy"}]'

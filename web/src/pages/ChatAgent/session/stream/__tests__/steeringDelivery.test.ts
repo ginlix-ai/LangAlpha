@@ -69,6 +69,12 @@ describe('deliveredEntryRow', () => {
     expect(row).not.toHaveProperty('turnIndex');
   });
 
+  it('draws the cards sent with it, alone when it had no words', () => {
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'w1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    expect(deliveredEntryRow(steer('', { widget_contexts: [card] }), id, 2)).toMatchObject({ content: '', widgetSnapshots: [card] });
+    expect(deliveredEntryRow(steer('', { widget_contexts: [] }), id, 2)).toBeNull();
+  });
+
   it('draws the user\'s words labelled with the chat app they came from', () => {
     expect(deliveredEntryRow(steer('from the phone', { platform: 'telegram', timestamp: 1_700_000_000 }), id, 2)).toEqual({
       id: 'row-user',

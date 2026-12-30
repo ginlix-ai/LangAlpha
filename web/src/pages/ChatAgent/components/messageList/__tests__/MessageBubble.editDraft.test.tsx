@@ -4,13 +4,19 @@
  * the session hands back opens the same way, and a running turn keeps the
  * edit in its box rather than send it.
  */
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { act, render, screen, fireEvent } from '@testing-library/react';
+import { act, render as renderUi, screen, fireEvent } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ProjectedBubble } from './projected';
 import { MessageActionsProvider, type MessageActions } from '../MessageActionsContext';
 import { createEditDraftStore } from '../../../hooks/utils/editDrafts';
 import type { MessageRecord } from '../types';
+
+const client = new QueryClient();
+const render = (ui: ReactElement) => renderUi(ui, {
+  wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+});
 
 vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({

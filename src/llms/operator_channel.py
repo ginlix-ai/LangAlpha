@@ -163,6 +163,14 @@ _ANTHROPIC_COMPATIBLE_HOSTS = frozenset(
 #: reads the same entry as a user message, so the split is per model, not per host.
 _ZAI_MIDTURN_SYSTEM_MODELS = frozenset({"glm-5.3"})
 
+#: Fireworks serves many vendors' models on one host, each through its own
+#: template, so the split is per model there too: these read the entry as system
+#: at its own position. GLM reads it as part of the user's message, and Muse
+#: Spark ignores it.
+_FIREWORKS_MIDTURN_SYSTEM_MODELS = re.compile(
+    r"accounts/fireworks/(?:models|routers)/(?:deepseek-v4p1-flash|kimi-k3|minimax-m4)(?:-|p\d|$)"
+)
+
 _DATE_SUFFIX = re.compile(r"-\d{8}$")
 
 
@@ -362,11 +370,17 @@ def _any_model(_model_id: Any) -> bool:
     return True
 
 
+def _fireworks_reads_midturn_system(model_id: Any) -> bool:
+    return isinstance(model_id, str) and bool(_FIREWORKS_MIDTURN_SYSTEM_MODELS.match(model_id))
+
+
 #: Host -> the rule a model id must pass for the mid-turn system role there.
 #: A table rather than a chain of ifs because the split is per host: Anthropic
-#: serves the role on part of its own fleet, the compatible hosts on all of it.
+#: serves the role on part of its own fleet, a gateway on some of the models it
+#: hosts, the compatible hosts on all of theirs.
 _ANTHROPIC_SYSTEM_HOSTS: dict[str, Callable[[Any], bool]] = {
     OFFICIAL_ANTHROPIC_HOST: _accepts_midturn_system,
+    "api.fireworks.ai": _fireworks_reads_midturn_system,
     **{host: _any_model for host in _ANTHROPIC_COMPATIBLE_HOSTS},
 }
 
@@ -387,10 +401,13 @@ INLINE_TOOLS_BETA = "inline-tools-2026-09-15"
 def carries_tool_changes(model: Any) -> bool:
     """Whether *model* takes ``tool_addition`` / ``tool_removal`` on the system channel.
 
-    The official host only, on the models whose profile says they serve
-    mid-conversation tool changes: a compatible host that places a system entry
-    is no evidence it reads the blocks inside one, and an entry it misreads
-    turns tools on or off without the model knowing.
+    The official host only: a compatible host that places a system entry is no
+    evidence it reads the blocks inside one, and an entry it misreads turns
+    tools on or off without the model knowing. There every model that serves
+    the system role takes the changes too, so the channel answers for both. The
+    client's own profile is not asked: it ships with langchain-anthropic, which
+    does not know a model on the day it launches, and a thread told no sends a
+    reworded ``tools`` array, which costs it every earlier thinking block.
     """
     try:
         from langchain_anthropic import ChatAnthropic
@@ -400,7 +417,6 @@ def carries_tool_changes(model: Any) -> bool:
         isinstance(model, ChatAnthropic)
         and resolve_operator_channel(model) == "system"
         and _resolved_host(getattr(model, "anthropic_api_url", None)) == OFFICIAL_ANTHROPIC_HOST
-        and bool((getattr(model, "profile", None) or {}).get("mid_conversation_tools"))
     )
 
 

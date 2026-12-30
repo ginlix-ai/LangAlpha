@@ -1,0 +1,10 @@
+{# A bot's open work, which every one of its conversations reads. Rendered like
+   baseline_memory: byte-deterministic. Whether this chat may save it is the
+   static section's to say, since the block is frozen for the thread. #}
+<open_work path="{{ path }}">
+{% if content %}
+{{ content }}
+{% else %}
+No open_work.md exists yet.
+{% endif %}
+</open_work>

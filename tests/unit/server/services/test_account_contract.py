@@ -228,6 +228,43 @@ READABLE = {
         "team": ["id", "name", "role"],
         "team_roles": ["admin", "member"],
     },
+    # Whether others may call the account's bots.
+    7: {
+        "blocks": ["connectors", "features", "groups", "org", "policy", "teams"],
+        "org": ["id", "name", "role", "suspended"],
+        "org_required": ["id", "name"],
+        "org_roles": ["admin", "member", "owner"],
+        "group": ["id", "level"],
+        "group_levels": ["manage", "read", "write"],
+        "policy": {
+            "bots": "object",
+            "bots.others_may_call": "bool Strict(strict=True)",
+            "models": "object",
+            "models.allowed": "list[Annotated[str, Strict(strict=True)]] | None",
+            "org_library": "object",
+            "org_library.publish": "bool Strict(strict=True)",
+            "own_machines": "bool Strict(strict=True)",
+            "own_model_access": "object",
+            "own_model_access.api_keys": "bool Strict(strict=True)",
+            "own_model_access.subscriptions": "bool Strict(strict=True)",
+            "public_links": "bool Strict(strict=True)",
+            "shared_workspaces": "object",
+            "shared_workspaces.create": "bool Strict(strict=True)",
+            "trading": "bool Strict(strict=True)",
+            "user_connectors": "bool Strict(strict=True)",
+        },
+        "connector_fields": [
+            "auth", "description", "id", "instruction", "name", "revision", "url",
+        ],
+        "connector_required": ["auth", "id", "name", "revision", "url"],
+        "connector_auths": ["member", "shared"],
+        "features": [
+            "org_connectors", "org_library", "shared_workspaces",
+            "shared_workspaces_member_context", "teams",
+        ],
+        "team": ["id", "name", "role"],
+        "team_roles": ["admin", "member"],
+    },
 }
 
 
@@ -454,18 +491,18 @@ async def test_an_open_door_declares_the_contract_and_keys_by_it():
         answer = await membership.read_membership("u")
     assert answer["org"] == ORG["org"]
     [request] = auth.requests
-    assert request["headers"] == {**BASE_HEADERS, "X-Account-Contract": "6"}
+    assert request["headers"] == {**BASE_HEADERS, "X-Account-Contract": "7"}
     assert cache.calls == [
         ("mget", [
-            "platform_membership:v6:u",
-            "platform_membership:last_known:v6:u",
+            "platform_membership:v7:u",
+            "platform_membership:last_known:v7:u",
             "platform_membership:unreachable:u",
             "platform_membership:epoch:u",
             "platform_membership:suspended:u",
         ]),
         ("set_many_fenced", [
-            ("platform_membership:v6:u", 300),
-            ("platform_membership:last_known:v6:u", 30 * 24 * 3600),
+            ("platform_membership:v7:u", 300),
+            ("platform_membership:last_known:v7:u", 30 * 24 * 3600),
         ], ("platform_membership:epoch:u", 0, EPOCH_TTL),
             ("platform_membership:suspended:u",)),
     ]
@@ -490,7 +527,7 @@ async def test_an_open_door_pauses_on_the_shared_key_fenced():
         # Fetched with the door shut: no blocks, which would read as no org.
         "platform_membership:{kind}u",
         # Fetched for another version, with a rule this build may not know.
-        "platform_membership:{kind}v7:u",
+        "platform_membership:{kind}v8:u",
     ],
 )
 async def test_an_entry_fetched_under_another_contract_is_never_read(key):
@@ -568,7 +605,7 @@ async def test_a_notice_drops_this_builds_entry():
         ("bump", "platform_membership:epoch:u", EPOCH_TTL),
         # A door-shut worker sharing the cache reads no epoch, so its entry
         # goes in the same command.
-        ("delete", "platform_membership:v6:u", "platform_membership:u"),
+        ("delete", "platform_membership:v7:u", "platform_membership:u"),
         ("delete", "platform_membership:unreachable:u"),
     ]
 
@@ -591,7 +628,7 @@ async def test_an_open_door_refresh_drops_a_shut_door_workers_entry_too():
     cache, auth = _Cache(), _Auth(httpx.ConnectError("down"))
     with _deployment(cache, auth, door=True):
         await membership.read_membership("u", refresh=True)
-    assert ("delete", "platform_membership:v6:u", "platform_membership:u") in cache.calls
+    assert ("delete", "platform_membership:v7:u", "platform_membership:u") in cache.calls
 
 
 # --- the plan standing in across a switch -------------------------------------
@@ -614,6 +651,7 @@ async def test_turning_teams_on_keeps_the_plan_through_an_outage(paused):
         }
         assert await account.account_for("u") is None
     assert ("mget", [
+        "platform_membership:last_known:v6:u",
         "platform_membership:last_known:v5:u",
         "platform_membership:last_known:v4:u",
         "platform_membership:last_known:v3:u",
@@ -652,7 +690,7 @@ async def test_no_earlier_record_is_read_unless_needed():
     answered = _Cache(earlier)
     with _deployment(answered, _Auth({"valid": True, "access_tier": 2, **ORG}), door=True):
         await membership.read_membership("u")
-    kept = _Cache({**earlier, "platform_membership:last_known:v6:u": {**PLAN, **ORG}})
+    kept = _Cache({**earlier, "platform_membership:last_known:v7:u": {**PLAN, **ORG}})
     with _deployment(kept, _Auth(httpx.ConnectError("down")), door=True):
         assert (await membership.read_membership("u"))["org"] == ORG["org"]
     for cache in (answered, kept):

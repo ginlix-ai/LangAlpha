@@ -203,9 +203,8 @@ describe('ErrorBanner', () => {
   it('shows an internal failure the server sent no words for as its headline alone', () => {
     // A run that failed where no error frame could be written for it.
     const { container } = renderInRouter(<ErrorBanner error={{ message: '', kind: 'internal' }} />);
-    const column = container.querySelector('.flex-col');
-    expect(column?.children).toHaveLength(1);
-    expect(column?.textContent).not.toBe('');
+    const headline = screen.getByText("Something went wrong on our end");
+    expect(container.textContent).toBe(headline.textContent);
   });
 
   // Ported from ChatViewErrorBanner.test.tsx (local-copy drift test, deleted):
@@ -279,9 +278,16 @@ describe('ErrorBanner', () => {
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
   });
 
-  it('keeps the error style for a failure', () => {
+  it('marks a failure by its glyph, on the panel every notice shares', () => {
     const { container } = renderInRouter(<ErrorBanner error="Failed to send message" />);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(container.innerHTML).toContain('--color-loss');
+    expect(container.innerHTML).toContain('--color-icon-danger');
+    expect(container.innerHTML).not.toContain('--color-loss');
+  });
+
+  it("marks one the reader can put right in amber", () => {
+    const { container } = renderInRouter(<ErrorBanner error={{ message: '', kind: 'upstream', payer: 'own_key', hints: ['api_key'] }} />);
+    expect(container.innerHTML).toContain('--color-warning');
+    expect(container.innerHTML).not.toContain('--color-icon-danger');
   });
 });

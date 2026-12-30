@@ -2,9 +2,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Plus, Trash2, Zap } from 'lucide-react';
 import { useLocale } from '@/hooks/useLocale';
-import { fixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { ALERT_LEVEL, BRIEF_EXCERPT, NVDA, on, useBook } from './automationBook';
+import { ALERT_LEVEL, BRIEF_EXCERPT, NVDA, on, usd, useBook } from './automationBook';
 import { VIEW } from './camera';
 import { ease, PAST, useSceneTime } from './clock';
 
@@ -61,7 +60,7 @@ export function Segmented({ options, value }: { options: string[]; value: number
           className="whitespace-nowrap px-[5px] py-[3px] text-[6.5px] font-medium leading-none"
           style={
             i === value
-              ? { background: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }
+              ? { background: 'var(--color-graphite-soft)', color: 'var(--color-graphite)' }
               : { color: 'var(--color-text-secondary)' }
           }
         >
@@ -283,9 +282,9 @@ export function PriceMeter({
       >
         <span>
           <span style={{ color: 'var(--color-text-secondary)' }}>{symbol}</span>{' '}
-          {fixed2(current, locale)}
+          {usd(current, locale)}
         </span>
-        <span>{t('automation:firesAt', { value: fixed2(threshold, locale) })}</span>
+        <span>{t('automation:firesAt', { value: usd(threshold, locale) })}</span>
       </div>
     </div>
   );

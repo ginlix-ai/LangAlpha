@@ -20,14 +20,16 @@ from datetime import datetime, timezone as dt_timezone
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote
 
-from harness.core.paths import computer_roots
+from harness.core.paths import WSREF_PREFIX, computer_roots
 from src.llms.model_identity import model_label
+from src.llms.reply_end import EarlyEnd
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.conversation.responses import get_recent_responses_for_thread
 from src.server.database.conversation.threads_read import get_thread_by_id
 from src.server.database.runs import lifecycle as tl_db
 from src.server.services.forks.model import ForkLineage
 from src.server.services.history.committed import (
+    CommittedTexts,
     posted_messages,
     read_committed_texts,
     reply_text,
@@ -56,6 +58,10 @@ _TURN_SEPARATOR = "\n\n---\n\n"
 
 # How a run's label words its stored status. A run that stopped on a question
 # or an approval card is waiting on the user, not finished.
+_REPLY_END: dict[EarlyEnd, str] = {
+    "length": "reply cut off at the model's output limit",
+    "refusal": "the model declined to finish its reply",
+}
 _RUN_STATUS = {
     "in_progress": "still running",
     "completed": "completed",
@@ -83,10 +89,6 @@ _FILE_EXTS = (
     r"mp3|wav|mp4|mov|webm|"
     r"zip|tar|tgz|gz|bz2|xz|7z|rar"
 )
-
-# Workspace-qualified path prefix: __wsref__/{workspace_id}/relative/path
-# Uses a path-based encoding instead of ws:// protocol to survive HTML sanitizers.
-_WSREF_PREFIX = "__wsref__"
 
 # A markdown link or image and its destination, bare or in angle brackets.
 # A bare destination carries one level of balanced parens, as CommonMark says and
@@ -292,7 +294,7 @@ def _qualify_file_paths(
             path = path[2:]
         if (
             not path
-            or path.startswith(("/", "#", f"{_WSREF_PREFIX}/"))
+            or path.startswith(("/", "#", f"{WSREF_PREFIX}/"))
             or _SCHEME_RE.match(path)
             # A destination that climbs out of the working directory names no
             # workspace file, and `file_refs.clean_path` refuses one, so
@@ -305,7 +307,7 @@ def _qualify_file_paths(
             or not _FILE_NAME_RE.search(path)
         ):
             return m.group(0)
-        qualified = f"{_WSREF_PREFIX}/{workspace_id}/{path}{tail}"
+        qualified = f"{WSREF_PREFIX}/{workspace_id}/{path}{tail}"
         if bracketed or any(c.isspace() for c in qualified):
             qualified = f"<{qualified}>"
         return f"{prefix}{qualified}{suffix}"
@@ -555,6 +557,8 @@ def _run_block(
         parts = ["Run"]
     status = str(run.get("status") or "")
     parts.append(_RUN_STATUS.get(status, status or "status unknown"))
+    if end := run.get("reply_end"):
+        parts.append(_REPLY_END[end])
     metadata = run.get("metadata")
     # The model the run was admitted on: a fallback may have written its text.
     if isinstance(metadata, dict) and (model := metadata.get("llm_model")):
@@ -625,7 +629,8 @@ async def _with_main_text(
     thread_id: str, runs: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Copies of ``runs`` each carrying ``main_text``, the reply the turn
-    committed (``CommittedTexts.replies``). A run with no committed text to
+    committed (``CommittedTexts.replies``), and ``reply_end`` where that reply
+    stopped short. A run with no committed text to
     read has none."""
     if not runs:
         return []
@@ -635,9 +640,13 @@ async def _with_main_text(
         for run in runs
         if not drew_nothing(run)
     }
-    texts = (await read_committed_texts(thread_id, told)).replies if told else {}
+    read = await read_committed_texts(thread_id, told) if told else CommittedTexts({}, frozenset())
     return [
-        {**run, "main_text": texts.get(str(run["conversation_response_id"]), "")}
+        {
+            **run,
+            "main_text": read.replies.get(rid := str(run["conversation_response_id"]), ""),
+            "reply_end": read.ends.get(rid),
+        }
         for run in runs
     ]
 

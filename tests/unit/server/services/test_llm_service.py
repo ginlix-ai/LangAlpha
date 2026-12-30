@@ -15,6 +15,7 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -168,7 +169,7 @@ class TestUserIdProvided:
             is_byok=False,
             slot="background",
             reasoning_effort="medium",
-            fast_mode=None,
+            speed=None,
             user_facing=False,
         )
         # llm_client was present on the resolved config — no create_llm fallback
@@ -487,3 +488,94 @@ class TestPlatformKeyFallbackSignal:
             await service.complete(user_id=None, user_prompt="system task")
 
         mock_logger.info.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("return_token_usage", [False, True])
+async def test_a_reasoning_models_blocks_come_back_as_the_answers_text(return_token_usage):
+    blocks = [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "The answer."}]
+    answered = (blocks, {"input_tokens": 3}) if return_token_usage else blocks
+    with (
+        patch("src.server.services.llm.service.create_llm", return_value=MagicMock()),
+        patch("src.server.services.llm.service.make_api_call", new_callable=AsyncMock, return_value=answered),
+    ):
+        result = await LLMService(agent_config=_make_agent_config()).complete(
+            user_id=None, user_prompt="hi", return_token_usage=return_token_usage
+        )
+    assert result == (("The answer.", {"input_tokens": 3}) if return_token_usage else "The answer.")
+
+
+class TestFlex:
+    """A call at the speed picked for background work, and what it falls to."""
+
+    @staticmethod
+    async def _complete(client, outcomes, **kwargs):
+        service = LLMService(agent_config=_make_agent_config())
+        resolved = SimpleNamespace(
+            llm_client=client, credential_source=CredentialSource.BYOK, llm=SimpleNamespace(name="m"),
+        )
+        with (
+            patch(
+                "src.server.services.llm.service.resolve_llm_config",
+                new_callable=AsyncMock, return_value=resolved,
+            ) as resolve,
+            patch(
+                "src.server.services.llm.service.make_api_call",
+                new_callable=AsyncMock, side_effect=outcomes,
+            ) as call,
+        ):
+            try:
+                answer = await service.complete(user_id="u-1", user_prompt="hi", **kwargs)
+            except Exception as exc:
+                answer = exc
+        return answer, resolve, [c.args[0] for c in call.await_args_list]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("waited_on", "speed"), [(True, "standard"), (False, None)])
+    async def test_an_answer_somebody_waits_for_is_never_flex(self, waited_on, speed):
+        _, resolve, _ = await self._complete(MagicMock(), ["ok"], waited_on=waited_on)
+        assert resolve.await_args.kwargs["speed"] == speed
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [None, 404, 429, 503])
+    async def test_a_flex_call_that_fails_is_asked_again_at_standard_speed(self, status):
+        from src.llms.client_copy import client_speed
+        from src.llms.llm import create_llm
+
+        flex = create_llm("gpt-6.1-terra", api_key="k", speed="flex")
+        failure = RuntimeError("no room")
+        if status is not None:
+            failure.status_code = status
+        answer, _, asked = await self._complete(flex, [failure, "ok"])
+        assert answer == "ok"
+        assert [client_speed(c) for c in asked] == ["flex", "standard"]
+
+    @pytest.mark.asyncio
+    async def test_a_flex_call_still_queued_at_its_limit_is_asked_again_at_standard_speed(self):
+        from src.llms.client_copy import client_speed
+        from src.llms.llm import create_llm
+
+        async def answer_unless_flex(client, **_):
+            if client_speed(client) == "flex":
+                await asyncio.sleep(60)
+            return "ok"
+
+        flex = create_llm("gpt-6.1-terra", api_key="k", speed="flex")
+        answer, _, asked = await self._complete(flex, answer_unless_flex, timeout=0.05)
+        assert answer == "ok"
+        assert [client_speed(c) for c in asked] == ["flex", "standard"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("failure", "status"), [
+        (ValueError("not JSON"), None), (RuntimeError("bad key"), 401), (RuntimeError("bad request"), 400),
+        (RuntimeError("Error code: 429 - {'error': {'code': 'insufficient_quota'}}"), 429),
+        (RuntimeError("context_length_exceeded"), None),
+    ])
+    async def test_a_failure_speed_has_no_part_in_is_not_asked_again(self, failure, status):
+        from src.llms.llm import create_llm
+
+        if status is not None:
+            failure.status_code = status
+        flex = create_llm("gpt-6.1-terra", api_key="k", speed="flex")
+        answer, _, asked = await self._complete(flex, [failure])
+        assert answer is failure and asked == [flex]

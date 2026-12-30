@@ -13,7 +13,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
+from itertools import islice
 from typing import Any, NamedTuple
 
 from src.server.database import thread_transcripts as stored_db
@@ -21,11 +23,15 @@ from src.server.database.drive.publications import TITLE_MAX
 from src.server.database.drive.records import DriveError
 from src.server.services.drive import content_bytes
 from src.server.services.drive import thread_markdown as page
+from src.server.services.drive.thread_words import match_queries
 from src.server.services.forks.model import ForkLineage
 from src.server.services.forks.segments import last_file_shown
 from src.server.services.forks.start import ThreadStart
 
 logger = logging.getLogger(__name__)
+
+#: One turn's events.
+Segment = list[dict[str, Any]]
 
 #: How long a publish waits for a thread's transcript to catch up with its
 #: last finished turn (the turn end renders it in the background).
@@ -124,18 +130,20 @@ async def _page(
     workspace_id = str(thread["workspace_id"]) if thread.get("workspace_id") else None
     behind = await _transcript_state(thread_id, workspace_id)
     start = ThreadStart.of(ForkLineage.of(thread.get("metadata")))
-    # Read on both sides of its files: a turn that ended or began between
-    # would drop a finished turn or show half of one.
+    # Read on both sides of its files and their queries: a turn that ended or
+    # began between would drop a finished turn or show half of one.
     moment = await _moment(thread_id)
-    segments, earlier_missing, sources = await _segments(
+    turns, earlier_missing = await _turns(
         thread_id, start, user_id, max_bytes=max_bytes * _TRANSCRIPT_PER_PAGE, cap=max_bytes, held=held
     )
+    await _match_queries(turns, start)
     if await _moment(thread_id) != moment:
         raise DriveError("changed", "The conversation changed while it was read; publish it again.")
     running, live = moment
-    if running and live and segments:
+    if running and live and turns[thread_id]:
         # Saved live mid-turn (a compaction): its last turn is the running one.
-        segments.pop()
+        turns[thread_id].pop()
+    segments = [events for theirs in turns.values() for events in theirs]
     if not any(segments):
         raise DriveError("not_ready", NO_FINISHED_TURN)
     workspace = await get_workspace(workspace_id) if workspace_id else None
@@ -144,7 +152,6 @@ async def _page(
         title=thread.get("title"),
         workspace=(workspace or {}).get("name"),
         person=_person(owner),
-        notices=await _notices([*sources, thread_id]),
         created_at=thread.get("created_at"),
         updated_at=thread.get("updated_at"),
         partial="running" if running else "behind" if behind else None,
@@ -153,22 +160,21 @@ async def _page(
     title, markdown = await _off_loop(page.render_thread, segments, facts)
     if len(markdown.encode()) > max_bytes:
         raise _too_long(max_bytes)
-    return ThreadPage(title, markdown, [*sources, thread_id])
+    return ThreadPage(title, markdown, list(turns))
 
 
-async def _notices(thread_ids: list[str]) -> dict[str, str]:
-    """The turns the server posted (report-backs, wakeups, alerts) in the
-    threads whose turns the page shows, by their text: a fork's own and the
-    ones it borrows, whose turns would otherwise read as the person's."""
-    from src.server.contracts.turn_kinds import is_notification_type
+async def _match_queries(turns: Mapping[str, list[Segment]], start: ThreadStart) -> None:
+    """Match each thread's stored queries to the messages that opened its
+    turns: they hold what a person wrote, and which turns the server posted.
+    Of a thread a fork shows turns from, only those turns' queries."""
     from src.server.database.conversation.queries import get_queries_for_thread
 
-    found: dict[str, str] = {}
-    for rows, _ in await asyncio.gather(*map(get_queries_for_thread, thread_ids)):
-        for q in rows:
-            if is_notification_type(q.get("type")) and q.get("content"):
-                found[str(q["content"]).strip()] = str(q["type"])
-    return found
+    found = await asyncio.gather(*map(get_queries_for_thread, turns))
+    shown = {s.thread_id: range(s.first_turn, s.through_turn + 1) for s in start.ancestors}
+    for (source, theirs), (queries, _) in zip(turns.items(), found, strict=True):
+        if (span := shown.get(source)) is not None:
+            queries = [q for q in queries if q["turn_index"] in span]
+        await _off_loop(match_queries, theirs, queries)
 
 
 def _person(owner: dict[str, Any] | None) -> str:
@@ -218,7 +224,7 @@ async def _transcript_state(thread_id: str, workspace_id: str | None) -> bool:
     return await state()
 
 
-async def _segments(
+async def _turns(
     thread_id: str,
     start: ThreadStart,
     reader: str,
@@ -226,15 +232,15 @@ async def _segments(
     max_bytes: int,
     cap: int,
     held: AsyncExitStack,
-) -> tuple[list[list[dict[str, Any]]], bool, list[str]]:
-    """The thread's turns, oldest first, each its events: a fork's turns
-    before its own from the transcripts holding them, each source only while
-    ``reader`` still reads it, and only through the turns it still shows as
-    the fork saw them (``segments.segment_states``, read again after the
-    listing: a change between refuses the page ``changed``).
-    Whether some of those were left out, and the sources read. ``too_large``
-    (naming the page's ``cap``) when the files pass ``max_bytes``. Their
-    weight is taken into ``held`` before any is read."""
+) -> tuple[dict[str, list[Segment]], bool]:
+    """The turns to show, oldest first, by the thread each is read from, the
+    thread itself last; and whether some were left out. A fork's turns
+    before its own come from the transcripts holding them, each source only
+    while ``reader`` still reads it, and only through the turns it still
+    shows as the fork saw them (``segments.segment_states``, read again after
+    the listing: a change between refuses the page ``changed``).
+    ``too_large`` (naming the page's ``cap``) when the files pass
+    ``max_bytes``. Their weight is taken into ``held`` before any is read."""
     from src.server.services.forks.segments import segment_states
 
     borrowed = start.borrowed
@@ -277,8 +283,8 @@ async def _segments(
         raise DriveError(
             "unavailable", "The conversation changed while it was read; publish it again."
         ) from None
-    segments = await _off_loop(lambda: [page.parse_segment(data) for data in read])
-    return segments, missing, [source for source, _ in picked[:-1]]
+    segments = iter(await _off_loop(lambda: [page.parse_segment(data) for data in read]))
+    return {source: list(islice(segments, len(found))) for source, found in picked}, missing
 
 
 def _turn_number(f: stored_db.ListedFile) -> int:

@@ -59,13 +59,14 @@ async def _lists(who: str, s: dict[str, str]) -> dict[str, set[str]]:
         workspace_threads_for_member,
     )
     from src.server.database.search.read import search_threads
+    from src.server.database.search.scope import Scope
 
     ids = lambda rows: {str(r["conversation_thread_id"]) for r in rows}  # noqa: E731
     page, total = await workspace_threads_for_member(s["ws"], who)
     assert total == len(page)
     recents, _ = await threads_with_shared(who, [s["ws"]])
     snapshot, _ = await shared_lifecycle_rows(who, [s["ws"]])
-    found = await search_threads(who, ["Orchid"], limit=20, shared=[s["ws"]])
+    found = await search_threads(Scope(who, shared=[s["ws"]]), ["Orchid"], limit=20)
     return {
         "workspace": ids(page),
         "recents": ids(recents),
@@ -530,7 +531,7 @@ def knowledge_writes(monkeypatch):
         return LIMITS
 
     monkeypatch.setattr(drive, "limits", limits)
-    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: False)
+    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: False)
     monkeypatch.setattr(thread_visibility, "publish_user_event", AsyncMock())
     monkeypatch.setattr(knowledge, "manager_say", AsyncMock(return_value=knowledge.ManagerSay()))
 

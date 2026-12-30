@@ -242,21 +242,21 @@ class SubagentToolResultCaptureMiddleware(AgentMiddleware):
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
     ) -> ToolMessage | Command:
         result = await handler(request)
+        if isinstance(result, ToolMessage):
+            await self.capture(result)
+        elif isinstance(result, Command):
+            messages = (result.update or {}).get("messages", [])
+            await self.capture(*(m for m in messages if isinstance(m, ToolMessage)))
+        return result
 
+    async def capture(self, *messages: ToolMessage) -> None:
+        """Capture results into the per-task event stream. A runtime that
+        answers a call without running it (the Claude Code CLI, refusing one)
+        hands its answer here, since no tool node returns it."""
         tool_call_id = current_background_tool_call_id.get()
         if tool_call_id and self.registry:
             try:
                 agent_id = _agent_id(self.registry, tool_call_id)
-                if isinstance(result, ToolMessage):
-                    messages = [result]
-                elif isinstance(result, Command):
-                    messages = [
-                        msg
-                        for msg in (result.update or {}).get("messages", [])
-                        if isinstance(msg, ToolMessage)
-                    ]
-                else:
-                    messages = []
                 for msg in messages:
                     await self.registry.append_captured_event(
                         tool_call_id,
@@ -274,5 +274,3 @@ class SubagentToolResultCaptureMiddleware(AgentMiddleware):
                     tool_call_id=tool_call_id,
                     error=str(e),
                 )
-
-        return result

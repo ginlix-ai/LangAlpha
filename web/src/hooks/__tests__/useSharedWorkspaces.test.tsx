@@ -11,13 +11,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const state = vi.hoisted(() => ({
   flag: true,
-  account: { organization: { id: 'org-1', name: 'Northfield' } as { id: string; name: string } | null, suspended: false },
+  flags: { data: [] as unknown[] | undefined, isError: false },
+  user: { user: {} as object | null, isError: false },
+  account: { organization: { id: 'org-1', name: 'Northfield' } as { id: string; name: string } | null, suspended: false, unknown: false },
   list: vi.fn(),
   save: vi.fn(),
   get: vi.fn(),
 }));
 
-vi.mock('../useFeatures', () => ({ useFeatureEnabled: () => state.flag }));
+vi.mock('../useFeatures', () => ({ useFeatureEnabled: () => !!state.flags.data && state.flag, useFeatures: () => state.flags }));
+vi.mock('../useUser', () => ({ useUser: () => state.user }));
 vi.mock('../useAccount', () => ({ useAccount: () => state.account }));
 vi.mock('@/api/sharedWorkspaces', () => ({
   listSharedWorkspaces: state.list,
@@ -31,7 +34,7 @@ vi.mock('@/api/sharedWorkspaces', () => ({
 }));
 
 import { queryKeys } from '@/lib/queryKeys';
-import { useChangeMembers, useSharedEntry, useSharedWorkspacesEnabled, useWorkspaceMembers } from '../useSharedWorkspaces';
+import { useChangeMembers, useSharedEntry, useSharedWorkspacesEnabled, useSharedWorkspaceIds, useWorkspaceMembers } from '../useSharedWorkspaces';
 
 const entry = {
   workspace: { workspace_id: 'ws-shared', name: 'Q4 earnings review' },
@@ -45,7 +48,9 @@ function wrapper({ children }: { children: React.ReactNode }) {
 
 beforeEach(() => {
   state.flag = true;
-  state.account = { organization: { id: 'org-1', name: 'Northfield' }, suspended: false };
+  state.flags = { data: [], isError: false };
+  state.user = { user: {}, isError: false };
+  state.account = { organization: { id: 'org-1', name: 'Northfield' }, suspended: false, unknown: false };
   state.list.mockReset();
   state.save.mockReset();
   state.list.mockResolvedValue({ workspaces: [entry], can_create: true });
@@ -60,10 +65,53 @@ describe('useSharedWorkspacesEnabled', () => {
     state.flag = false;
     expect(renderHook(() => useSharedWorkspacesEnabled()).result.current).toBe(false);
     state.flag = true;
-    state.account = { organization: null, suspended: false };
+    state.account = { organization: null, suspended: false, unknown: false };
     expect(renderHook(() => useSharedWorkspacesEnabled()).result.current).toBe(false);
-    state.account = { organization: { id: 'org-1', name: 'Northfield' }, suspended: true };
+    state.account = { organization: { id: 'org-1', name: 'Northfield' }, suspended: true, unknown: false };
     expect(renderHook(() => useSharedWorkspacesEnabled()).result.current).toBe(false);
+  });
+});
+
+describe('useSharedWorkspaceIds', () => {
+  const read = () => renderHook(() => useSharedWorkspaceIds(), { wrapper }).result;
+
+  it('waits for the flags, the account and the list', async () => {
+    state.flags = { data: undefined, isError: false };
+    expect(read().current).toEqual({ ids: undefined, pending: true });
+    state.flags = { data: [], isError: false };
+    state.user = { user: null, isError: false };
+    expect(read().current.ids).toBeUndefined();
+    state.user = { user: {}, isError: false };
+    const result = read();
+    expect(result.current.ids).toBeUndefined();
+    await waitFor(() => expect(result.current).toEqual({ ids: new Set(['ws-shared']), pending: false }));
+  });
+
+  it('is known at once with the feature off or outside an organization', () => {
+    state.account = { organization: null, suspended: false, unknown: false };
+    expect(read().current.ids).toEqual(new Set());
+    state.flag = false;
+    state.user = { user: null, isError: false };
+    expect(read().current.ids).toEqual(new Set());
+  });
+
+  it('says when a read has given up', async () => {
+    state.list.mockRejectedValue(new Error('down'));
+    const result = read();
+    await waitFor(() => expect(result.current).toEqual({ ids: undefined, pending: false }));
+    state.flags = { data: undefined, isError: true };
+    expect(read().current).toEqual({ ids: undefined, pending: false });
+  });
+
+  it('does not go by an earlier list once reading it again failed', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useSharedWorkspaceIds(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.ids).toBeDefined());
+    state.list.mockRejectedValue(new Error('down'));
+    await client.refetchQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
+    await waitFor(() => expect(result.current).toEqual({ ids: undefined, pending: false }));
   });
 });
 

@@ -310,6 +310,18 @@ class TestCallSitesStream:
         assert m._discover_http("srv") == [{"name": "probe_tool", "inputSchema": {}}]
         assert client.streamed == ["tools/list"]
 
+    def test_a_page_waits_only_as_long_as_the_list_has_left(self, configured, monkeypatch):
+        _negotiated(monkeypatch)
+        client = _install(monkeypatch)
+        monkeypatch.setattr(
+            m, "_list_all_tools",
+            lambda _name, _proto, exchange: exchange(
+                {"id": 1, "method": "tools/list"}, m.time.monotonic() + 5
+            ),
+        )
+        m._discover_http("srv")
+        assert 1 <= client.timeout <= 5
+
     def test_a_tool_call_streams_its_reply(self, configured, monkeypatch):
         _negotiated(monkeypatch)
         client = _install(monkeypatch)

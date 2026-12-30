@@ -83,6 +83,7 @@ logger = logging.getLogger(__name__)
 _MEMORY_PREFIXES = (
     f"{MEMORY_USER_DIR}/",
     f"{WorkspaceLayout.MEMORY_DIR}/",
+    f"{SandboxLayout.BOTS_DIR}/",
 )
 
 # Agent-infrastructure path roots whose reads are scaffolding the agent operates
@@ -107,7 +108,7 @@ _INFRA_PREFIXES = (
 )
 
 # Agent-scaffolding FILES (not dirs) at the workspace root: injected context, not
-# external data. agent.md is the per-workspace notebook auto-injected into every
+# external data. agent.md is the workspace's description, auto-injected into every
 # turn, so the agent reading it back is not a tracked data access.
 _INFRA_FILES = ("agent.md",)
 
@@ -169,11 +170,11 @@ def _classify_file_source_type(path: str, root: str | None = None) -> str:
 
 
 def _is_agent_infra_path(path: str, root: str | None = None) -> bool:
-    """True for agent scaffolding (skills/tools/mcp/system/notebook) — not data.
+    """True for agent scaffolding (skills/tools/mcp/system/agent.md) — not data.
 
     Dir prefixes match at a path-segment boundary so ``tools/x`` and the bare dir
     ``tools`` hit but a sibling like ``tools_analysis/x`` does not; the
-    ``_INFRA_FILES`` notebook files (e.g. agent.md) match exactly.
+    ``_INFRA_FILES`` (agent.md) match exactly.
     """
     normalized = _normalize_sandbox_path(path, root).rstrip("/")
     if normalized in _INFRA_FILES:

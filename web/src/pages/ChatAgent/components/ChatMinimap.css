@@ -1,11 +1,9 @@
+@reference '../../../styles/tokens.css';
+
 /* Hide native scrollbar on the chat scroll container so it doesn't
    intercept mouse events over the minimap on macOS (overlay scrollbar). */
 .chat-scroll-hide-scrollbar > div {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-.chat-scroll-hide-scrollbar > div::-webkit-scrollbar {
-  display: none;
+  @apply scrollbar-none;
 }
 
 /* The column itself is inert: only the tick rail takes the pointer, and the
@@ -37,11 +35,8 @@
   max-height: 100%;
   padding: 8px 0;
   overflow-y: auto;
-  scrollbar-width: none;
+  @apply scrollbar-none;
   pointer-events: auto;
-}
-.chat-minimap-rail::-webkit-scrollbar {
-  display: none;
 }
 
 .chat-minimap-tick {

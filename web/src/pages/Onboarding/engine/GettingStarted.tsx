@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { isDesktopShell } from '@/lib/desktop';
+import { useHereT } from '@/lib/hereT';
 import { cn, safeLocalStorage } from '@/lib/utils';
 import { STAMP_WAIT_MS } from '../consoleHandOff';
 import { useOnboarding, type GettingStartedTaskState } from '../OnboardingProvider';
@@ -109,7 +109,7 @@ export function GettingStartedSection({
   /** Overrides the remembered fold, for the dev preview. */
   defaultOpen?: boolean;
 }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const [open, setOpen] = useState(() => defaultOpen ?? readOpen());
   const listId = useId();
   const next = tasks.findIndex((task) => !task.done);

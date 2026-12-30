@@ -53,4 +53,6 @@ jobs:
         with:
           version: "latest"
       - run: uv sync --group dev --extra test
-      - run: uv run pytest tests/integration/ -v --tb=short -m yahoo
+      # Yahoo times out or throttles a runner now and then. A change it made
+      # fails every rerun too.
+      - run: uv run pytest tests/integration/ -v --tb=short -m yahoo --reruns 2 --reruns-delay 30

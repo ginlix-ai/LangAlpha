@@ -842,3 +842,35 @@ async def update_at_commit(
     return await threads_write.advance_thread_checkpoint_id(
         thread_id, from_checkpoint_id=built_on, to_checkpoint_id=new_id
     )
+
+
+async def runs_saved_at(
+    thread_id: str, pins: list[tuple[str, str, str]]
+) -> set[str]:
+    """The task runs whose pinned checkpoint names them, among ``(checkpoint_ns,
+    checkpoint_id, task_run_id)`` pins. Read through the checkpointer, whose
+    database need not be the app's. Empty for one outside Postgres, whose
+    checkpoints do not outlive the process.
+    """
+    checkpointer = get_checkpointer()
+    if not pins or not isinstance(checkpointer, AsyncPostgresSaver):
+        return set()
+    conn_or_pool = checkpointer.conn
+    if isinstance(conn_or_pool, AsyncConnectionPool):
+        conn_ctx = conn_or_pool.connection()
+    else:
+        conn_ctx = nullcontext(conn_or_pool)
+    namespaces, checkpoint_ids, run_ids = map(list, zip(*pins))
+    async with conn_ctx as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT p.task_run_id
+            FROM unnest(%s::text[], %s::text[], %s::text[])
+                AS p(checkpoint_ns, checkpoint_id, task_run_id)
+            JOIN checkpoints c USING (checkpoint_ns, checkpoint_id)
+            WHERE c.thread_id = %s
+              AND c.metadata ->> 'task_run_id' = p.task_run_id
+            """,
+            (namespaces, checkpoint_ids, run_ids, thread_id),
+        )
+        return {row["task_run_id"] for row in await cur.fetchall()}

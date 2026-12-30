@@ -469,7 +469,8 @@ class TestParts:
 
         parts = await ask_between_turns(agent, state, Parts(), thread_id="t-1")
 
-        assert list(parts) == ["system", "tools", "skills", "environment"]
+        assert list(parts) == ["system", "tools", "mcp", "skills", "memory", "environment"]
+        assert parts["mcp"] == parts["memory"] == 0
         assert parts["tools"] > 300
         # Nothing was sent to the model for it.
         assert len(list(model.messages)) == 1

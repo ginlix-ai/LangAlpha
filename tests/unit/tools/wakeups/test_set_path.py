@@ -412,3 +412,13 @@ async def test_a_watch_the_entries_before_it_fill_the_room_for_reads_nothing(db,
     )
     assert f"this conversation already has {MAX_PENDING} pending wakeups" in text
     read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args", [{"triggers": [{"label": "x", "at": "2026-10-20T23:00"}]}, {"cancel": "all"}])
+async def test_a_teammates_call_sets_and_cancels_no_wakeup(db, args):
+    """It would wake the bot in its owner's conversation, as the owner."""
+    config = {**configurable(), "teammate_call": "ben"}
+    text, artifact, error = await tool_mod._execute(args, {"messages": []}, config)
+    assert error and text.startswith("Not done: this turn comes from a teammate's call")
+    assert (artifact["set"], artifact["cancelled"]) == ([], [])

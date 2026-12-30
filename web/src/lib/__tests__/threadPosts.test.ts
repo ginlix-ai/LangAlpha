@@ -2,21 +2,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { applyPostFileEvent, applyThreadPostEvent, dropUnseenComments, foldComment, mergePosts, postsAwaitingBot, postsKey, putSpotPost, withNewestPage, type PostsWindow } from '../threadPosts';
+import { callKey } from '@/lib/threadPostCalls';
 import { storageUser } from '@/lib/userStorage';
 import type { ThreadPost, ThreadPostComments } from '@/types/bots';
 
 const ADA = { bot_id: 'b-ada', name: 'Ada', handle: 'ada' };
 
-function memberPost(id: string, at: string, toBot: typeof ADA | null = ADA): ThreadPost {
+function memberPost(id: string, at: string, toBots: (typeof ADA)[] = [ADA]): ThreadPost {
   return {
-    post_id: id, thread_id: 't1', text: 'redo the comps', to_bot: toBot, created_at: at,
+    post_id: id, thread_id: 't1', text: 'redo the comps', to_bots: toBots, created_at: at,
     author: { kind: 'member', user_id: 'u-alan', name: 'Alan' },
   };
 }
 
 function botPost(id: string, at: string, botId: string | undefined = 'b-ada'): ThreadPost {
   return {
-    post_id: id, thread_id: 't1', text: 'done', to_bot: null, created_at: at,
+    post_id: id, thread_id: 't1', text: 'done', to_bots: [], created_at: at,
     author: { kind: 'bot', user_id: 'u-alan', name: 'Ada', bot_id: botId, bot_name: 'Ada', bot_handle: 'ada', owner_name: 'Alan' },
   };
 }
@@ -51,9 +52,16 @@ describe('postsAwaitingBot', () => {
       botPost('r1', '2026-12-15T10:01:00Z'),
       memberPost('m2', '2026-12-15T10:02:00Z'),
       botPost('x', '2026-12-15T10:03:00Z', 'b-other'),
-      memberPost('plain', '2026-12-15T10:04:00Z', null),
+      memberPost('plain', '2026-12-15T10:04:00Z', []),
     ];
-    expect([...postsAwaitingBot(posts)]).toEqual(['m2']);
+    expect([...postsAwaitingBot(posts)]).toEqual([callKey('m2', 'b-ada')]);
+  });
+
+  it('waits on each bot a post called apart, until that bot posts', () => {
+    const rex = { bot_id: 'b-rex', name: 'Rex', handle: 'rex' };
+    const posts = [memberPost('m1', '2026-12-15T10:00:00Z', [ADA, rex]), botPost('r1', '2026-12-15T10:01:00Z')];
+    expect([...postsAwaitingBot(posts)]).toEqual([callKey('m1', 'b-rex')]);
+    expect([...postsAwaitingBot(posts.slice(0, 1))]).toEqual([callKey('m1', 'b-ada'), callKey('m1', 'b-rex')]);
   });
 });
 
@@ -67,14 +75,14 @@ describe('postsAwaitingBot for a message about a place in a file', () => {
   const line = (people: ThreadPostComments['people']): ThreadPostComments => ({ count: people.length, last_at: '2026-12-15T10:02:00Z', last_post_id: 'c1', last_seq: 2, people });
 
   it('waits until the called bot is among its comments\' people', () => {
-    expect([...postsAwaitingBot([about('s1')])]).toEqual(['s1']);
-    expect([...postsAwaitingBot([about('s1', line([{ kind: 'member', user_id: 'u-bo', name: 'Bo' }]))])]).toEqual(['s1']);
+    expect([...postsAwaitingBot([about('s1')])]).toEqual([callKey('s1', 'b-ada')]);
+    expect([...postsAwaitingBot([about('s1', line([{ kind: 'member', user_id: 'u-bo', name: 'Bo' }]))])]).toEqual([callKey('s1', 'b-ada')]);
     expect([...postsAwaitingBot([about('s1', line([botPost('x', '2026-12-15T10:02:00Z').author]))])]).toEqual([]);
   });
 
   it('is not cleared by the bot\'s post in the chat, nor does it clear another call', () => {
     const posts = [about('s1'), memberPost('m1', '2026-12-15T10:01:00Z'), botPost('r1', '2026-12-15T10:02:00Z')];
-    expect([...postsAwaitingBot(posts)]).toEqual(['s1']);
+    expect([...postsAwaitingBot(posts)]).toEqual([callKey('s1', 'b-ada')]);
   });
 });
 
@@ -129,6 +137,16 @@ describe('withNewestPage', () => {
 });
 
 describe('applyThreadPostEvent', () => {
+  it("takes a post from an older server, whose one called bot is `to_bot` alone, as one with `to_bots`", () => {
+    const qc = new QueryClient();
+    qc.setQueryData<PostsWindow>(queryKeys.threadPosts.thread('t1'), { posts: [], hasMore: false });
+    const { to_bots: _, ...older } = memberPost('m1', '2026-12-15T10:00:00Z');
+    applyThreadPostEvent(qc, { type: 'thread_post', thread_id: 't1', workspace_id: 'w1', post: { ...older, to_bot: ADA } });
+    applyThreadPostEvent(qc, { type: 'thread_post', thread_id: 't1', workspace_id: 'w1', post: { ...older, post_id: 'm2', to_bot: null } });
+    const window = qc.getQueryData<PostsWindow>(queryKeys.threadPosts.thread('t1'));
+    expect(window?.posts.map((p) => p.to_bots)).toEqual([[ADA], []]);
+  });
+
   it('adds the post to a window that was read, and leaves an unread one unread', () => {
     const qc = new QueryClient();
     qc.setQueryData<PostsWindow>(queryKeys.threadPosts.thread('t1'), { posts: [memberPost('m1', '2026-12-15T10:00:00Z')], hasMore: true });
@@ -155,7 +173,7 @@ describe('applyThreadPostEvent', () => {
 });
 
 function comment(id: string, seq: number, parentId = 'm1', by: ThreadPost['author'] = { kind: 'member', user_id: 'u-bo', name: 'Bo' }): ThreadPost {
-  return { post_id: id, thread_id: 't1', seq, parent_id: parentId, text: 'agreed', to_bot: null, created_at: `2026-12-15T10:${String(seq).padStart(2, '0')}:00Z`, author: by };
+  return { post_id: id, thread_id: 't1', seq, parent_id: parentId, text: 'agreed', to_bots: [], created_at: `2026-12-15T10:${String(seq).padStart(2, '0')}:00Z`, author: by };
 }
 
 describe('withNewestPage and comments', () => {

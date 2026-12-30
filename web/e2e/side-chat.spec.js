@@ -136,9 +136,13 @@ test('the side chat field rings only for keyboard navigation and never lights it
   const pane = page.locator('[data-side-chat]');
   await expect(pane.getByText('Only in this side chat.', { exact: true })).toBeVisible();
   await expect.poll(() => sideFieldRing(page)).toBe('quiet');
-  await pane.getByRole('textbox').click();
+  const field = pane.getByRole('textbox');
+  const box = '[data-side-chat] :has(> textarea)';
+  await field.blur();
+  const resting = await edgeOn(page, box);
+  await field.click();
   expect(await sideFieldRing(page)).toBe('quiet');
-  await expect.poll(() => edgeOn(page, '[data-side-chat] :has(> textarea)')).toMatchObject({ accent: false, halo: false });
+  expect(await edgeOn(page, box)).toEqual(resting);
 
   await page.getByRole('button', { name: 'Close What changed?' }).click();
   await expect(pane).toHaveCount(0);
@@ -146,6 +150,7 @@ test('the side chat field rings only for keyboard navigation and never lights it
   await reopenByKeyboard(page, 'What changed?');
   await expect(pane.getByText('Replayed side answer.', { exact: true })).toBeVisible();
   await expect.poll(() => sideFieldRing(page)).toBe('ringed');
+  expect(await edgeOn(page, box)).toEqual(resting);
 });
 
 test('Forward waits for the original side question to be accepted', async ({ page }) => {
@@ -1020,6 +1025,9 @@ test('mobile Add to chat reveals the parent draft with quoted shared-workspace m
   await expect(page.locator('.composer-quote-chip')).toHaveText(/What changed.*Turn 1/);
   await expect(page.getByText(/Anyone who can read the main chat/).first()).toBeVisible();
   await expect(page.getByText(/Add to chat again for the rest/).first()).toBeVisible();
+  // Adding context focuses the message box a moment later, and focus moving
+  // there closes a menu opened before it.
+  await expect(page.getByRole('textbox', { name: 'Message to the agent' })).toBeFocused();
   await page.getByRole('button', { name: 'Side chats', exact: true }).click();
   await page.getByRole('button', { name: 'What changed?', exact: true }).click();
   await expect(pane.getByRole('textbox')).toHaveValue('Save this side draft');

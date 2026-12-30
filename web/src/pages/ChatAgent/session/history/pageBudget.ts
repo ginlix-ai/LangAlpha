@@ -24,11 +24,13 @@ export const HISTORY_RELOAD_MARGIN_TURNS = 5;
 
 /**
  * How much one replay page may carry. A turn of a heavy thread runs to megabytes
- * (a subagent's internals ride the turn that ran it), so a page counted only in
+ * (a subagent's internals count toward the turn that ran it), so a page counted only in
  * turns could download tens of them before first paint: the server takes the
  * newest turns until their lines pass `maxBytes`, whole turns only, never fewer
- * than `minTurns` and never more than `limit`. A server that predates the
- * budget ignores it and sends `limit` turns.
+ * than `minTurns` and never more than `limit`. Those lines are counted before
+ * settled subagents' transcripts are left out (`session/subagents/deferredRuns.ts`)
+ * and before gzip, so far less than `maxBytes` is downloaded. A server that
+ * predates the budget ignores it and sends `limit` turns.
  */
 export interface PageBudget {
   limit: number;
@@ -75,6 +77,22 @@ export function currentScreenBudget(): ScreenBudget {
 export function pageBudget(screen: ScreenBudget, reach = 0): PageBudget {
   const minTurns = Math.max(screen.minTurns, reach);
   return { limit: Math.max(HISTORY_PAGE_TURNS, minTurns), minTurns, maxBytes: screen.maxBytes };
+}
+
+/** The newest page a thread opens on: the turns that fill the screen, or the
+ *  reach of a return to it, and no more, whatever their bytes. Rendering a turn
+ *  costs far more than fetching it, so the rest of a page's turns go in behind
+ *  first paint (historyWindow.backfill). Exact, since a return's saved offset
+ *  is measured from the turn its transcript started at. */
+export function openingPageBudget(screen: ScreenBudget, reach = 0): PageBudget {
+  const minTurns = reach || screen.minTurns;
+  return { limit: minTurns, minTurns, maxBytes: screen.maxBytes };
+}
+
+/** One page the backfill puts up: a screen's floor of turns, so each commit
+ *  holds the main thread no longer than the opening one did. */
+export function fillPageBudget(screen: ScreenBudget): PageBudget {
+  return { ...screen, limit: screen.minTurns };
 }
 
 /**

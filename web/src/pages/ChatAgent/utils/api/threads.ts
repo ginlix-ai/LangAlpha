@@ -4,9 +4,9 @@
 import { api, type RequestConfig } from '@/api/client';
 import { authSessionCheck } from '@/lib/authResets';
 import { apiErrorStatus } from '@/api/errors';
-import type { Thread, ThreadHandleHit, ThreadsResponse } from '@/types/api';
+import type { Speed, Thread, ThreadHandleHit, ThreadsResponse } from '@/types/api';
 import type { WakeupCancelResponse, WakeupsResponse } from '@/types/wakeups';
-import type { CommandStopResponse, CommandsResponse } from '@/types/commands';
+import type { CommandOutput, CommandOutputSource, CommandStopResponse, CommandsResponse } from '@/types/commands';
 import type { Automation } from '@/types/automation';
 
 export interface ThreadCreatedInfo {
@@ -18,7 +18,7 @@ export interface ThreadCreatedInfo {
   msg_type: string;
   /** The tuning overrides the create stored, echoed back; null follows Settings. */
   reasoning_effort?: string | null;
-  fast_mode?: boolean | null;
+  speed?: Speed | null;
 }
 
 /**
@@ -41,19 +41,21 @@ export async function createThreadWithTitle(opts: {
   /** Lets title generation resolve relative dates ("today") on the user's
    *  wall clock; the server reads UTC without it. */
   timezone?: string;
+  /** The model the first message goes to, null for the account's default. */
+  llmModel?: string | null;
   /** Left out, the thread stores no value and follows the owner's default. */
   subagentsAllowed?: boolean;
   /** In a shared workspace, start the thread shared with everyone there;
    *  left out, it is the starter's alone. */
   sharedWithWorkspace?: boolean;
-  /** The thread's own effort and fast mode, picked before it existed. Left
+  /** The thread's own effort and speed, picked before it existed. Left
    *  out, the thread follows Settings. */
   reasoningEffort?: string;
-  fastMode?: boolean;
+  speed?: Speed;
   timeoutMs?: number;
 }): Promise<ThreadCreatedInfo> {
   const {
-    workspaceId, firstQuery, title, platform, timezone, subagentsAllowed, reasoningEffort, fastMode, sharedWithWorkspace,
+    workspaceId, firstQuery, title, platform, timezone, llmModel, subagentsAllowed, reasoningEffort, speed, sharedWithWorkspace,
     timeoutMs = 8000,
   } = opts;
 
@@ -62,9 +64,10 @@ export async function createThreadWithTitle(opts: {
   if (workspaceId) body.workspace_id = workspaceId;
   if (platform) body.platform = platform;
   if (timezone) body.timezone = timezone;
+  if (llmModel !== undefined) body.llm_model = llmModel;
   if (subagentsAllowed !== undefined) body.subagents_allowed = subagentsAllowed;
   if (reasoningEffort !== undefined) body.reasoning_effort = reasoningEffort;
-  if (fastMode !== undefined) body.fast_mode = fastMode;
+  if (speed !== undefined) body.speed = speed;
   if (sharedWithWorkspace) body.shared_with_workspace = true;
 
   const { data } = await api.post<ThreadCreatedInfo>('/api/v1/threads', body, { timeout: timeoutMs });
@@ -263,16 +266,29 @@ export async function fetchCommands(threadId: string): Promise<CommandsResponse>
   return data;
 }
 
+/** What a running call's command, or a background command, has printed so far.
+ *  `ended` asks for a call that is over and never answered, whose command's log is all there is of it. */
+export async function fetchCommandOutput(
+  threadId: string, source: CommandOutputSource, { ended = false, signal }: { ended?: boolean; signal?: AbortSignal } = {},
+): Promise<CommandOutput> {
+  const thread = `/api/v1/threads/${threadId}`;
+  const { data } = 'commandId' in source
+    ? await api.get<CommandOutput>(`${thread}/commands/${encodeURIComponent(source.commandId)}/output`, { signal })
+    : await api.get<CommandOutput>(`${thread}/call-output`, { params: { tool_call_id: source.toolCallId, agent: source.agent, ...(ended && { ended }) }, signal });
+  return data;
+}
+
 /** Why a thread's context could not be broken down: its computer is not
  *  running, the agent keeps no count, or the thread's model could not be
  *  resolved. The panel words only the first; the rest show the window alone. */
 export type ThreadContextUnavailable = 'computer_stopped' | 'no_compaction' | 'refused';
 
-/** The parts the thread's next model call sends ahead of its messages. */
+/** Parts of the current Claude Code session's prefix or the next call's prefix. */
 export type ThreadContextPart = 'system' | 'tools' | 'mcp' | 'skills' | 'memory' | 'environment';
 
-/** Tokens per part; a part may be absent. `parts` is null when they cannot
- *  be counted, and `reason` says why. */
+/** Empty parts are explicit zeros. Missing counts are unknown, including
+ *  on older servers that returned only part of the prefix.
+ *  When the breakdown is unavailable, `parts` is null and `reason` says why. */
 export interface ThreadContextResponse {
   thread_id: string;
   parts: Partial<Record<ThreadContextPart, number>> | null;
@@ -362,14 +378,14 @@ export interface ThreadUpdates {
   /** The thread's own reasoning effort, stored as sent. `null` returns it to
    *  following Settings. */
   reasoning_effort?: string | null;
-  /** The thread's own fast mode, stored as sent. `null` returns it to
+  /** The thread's own speed, stored as sent. `null` returns it to
    *  following Settings. */
-  fast_mode?: boolean | null;
+  speed?: Speed | null;
 }
 
 /**
  * Update user-editable thread fields (title, pin, archive, model, subagents,
- * effort, fast mode) via PATCH.
+ * effort, speed) via PATCH.
  * Only the keys present in `updates` are applied server-side.
  */
 export async function updateThread(threadId: string, updates: ThreadUpdates, config?: RequestConfig): Promise<Thread> {
@@ -476,11 +492,21 @@ export interface ThreadUsageModel {
   charged_credits: number;
 }
 
+/** What a web call did, whichever provider answered it. */
+export type WebCallKind = 'search' | 'pages' | 'images' | 'research' | 'other';
+
 export interface ThreadUsageVendor {
   vendor: string;
   label: string;
   charged_credits: number;
-  calls: { tool: string; count: number }[];
+  /** `site` where the vendor lists its calls by channel (`reddit.search`). */
+  calls: { tool: string; site: string | null; count: number }[];
+}
+
+export interface ThreadUsageComputer {
+  /** Null for a run recorded with no size. */
+  resource_tier: string | null;
+  seconds: number;
 }
 
 export interface ThreadUsageSubagent {
@@ -489,12 +515,14 @@ export interface ThreadUsageSubagent {
   subagent_type: string | null;
   tokens: number;
   charged_credits: number;
+  /** At list price, whoever paid. */
+  list_value_usd: number;
   billing_types: UsageBillingType[];
 }
 
-/** What the thread has used over its finished runs, subagents included. A
- *  run in flight is counted once it settles. */
-export interface ThreadUsage {
+/** What some finished runs used, subagents included. A run in flight is
+ *  counted once it settles. */
+export interface UsageTotals {
   /** `input` is fresh input: the cached reads and cache writes are apart. */
   tokens: { input: number; cached: number; cache_write: number; output: number; total: number };
   charged_credits: number;
@@ -502,14 +530,54 @@ export interface ThreadUsage {
   model_credits: number;
   credits_per_usd: number;
   models: ThreadUsageModel[];
-  tools: { charged_credits: number; services: { name: string; count: number }[] };
+  tools: { charged_credits: number; services: { name: string; kind: WebCallKind; count: number }[] };
   /** Paid data calls the agent's code made on a vendor account the deployment holds. */
   data_calls: ThreadUsageVendor[];
+  /** How long the thread's metered computers were up while it worked, by size.
+   *  Absent from a server older than this page. */
+  computers?: ThreadUsageComputer[];
+}
+
+export interface ThreadUsage extends UsageTotals {
   subagents: ThreadUsageSubagent[];
+}
+
+/** A part of a bot's usage, already in its totals. */
+export interface UsageShare {
+  tokens: number;
+  charged_credits: number;
+  /** What the user's own keys and plans served, at list price. */
+  own_value_usd: number;
+  /** Who paid for the user's own model calls in it. */
+  billing_types: UsageBillingType[];
+}
+
+export interface BotUsageThread extends UsageShare {
+  thread_id: string;
+  title: string | null;
+}
+
+/** All a bot has used: its own conversation and every thread it handed work to. */
+export interface BotUsage extends UsageTotals {
+  bot_id: string;
+  name: string;
+  conversation: UsageShare;
+  /** The share and the count cover every thread. `threads` names the first
+   *  hundred of those not in `deleted`, most tokens first. */
+  handed_off: UsageShare & {
+    thread_count: number;
+    threads: BotUsageThread[];
+    deleted: UsageShare & { thread_count: number };
+  };
 }
 
 export async function getThreadUsage(threadId: string): Promise<ThreadUsage> {
   const { data } = await api.get<ThreadUsage>(`/api/v1/threads/${threadId}/usage`);
+  return data;
+}
+
+export async function getBotUsage(botId: string): Promise<BotUsage> {
+  const { data } = await api.get<BotUsage>(`/api/v1/bots/${encodeURIComponent(botId)}/usage`);
   return data;
 }
 

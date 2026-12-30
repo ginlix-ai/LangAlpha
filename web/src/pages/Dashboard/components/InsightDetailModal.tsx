@@ -236,6 +236,7 @@ function InsightBody({
 
 function InsightDetailModal({ marketInsightId, onClose }: InsightDetailModalProps) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const { toast } = useToast();
   const [detail, setDetail] = useState<InsightDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -269,7 +270,7 @@ function InsightDetailModal({ marketInsightId, onClose }: InsightDetailModalProp
     }
     let cancelled = false;
     setLoading(true);
-    getInsightDetail(marketInsightId)
+    getInsightDetail(marketInsightId, locale)
       .then((data) => {
         if (!cancelled) setDetail(data as InsightDetail);
       })
@@ -281,7 +282,7 @@ function InsightDetailModal({ marketInsightId, onClose }: InsightDetailModalProp
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [marketInsightId]);
+  }, [marketInsightId, locale]);
 
   useEffect(() => {
     if (!marketInsightId) return;

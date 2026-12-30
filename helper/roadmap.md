@@ -15,7 +15,7 @@ verified Linux runtime bundles.
 
 | Owner | Responsibility |
 | --- | --- |
-| Package manager, desktop app, standalone installer or image builder | Install, update and roll back the helper executable. Exactly one of these owns each installation. |
+| Package manager, desktop app, the paired server (for the standalone installer) or image builder | Install, update and roll back the helper executable. Exactly one of these owns each installation. |
 | VM or sandbox provider | Create, start, pause, resume and destroy the machine. Provide a recovery path even when the helper cannot start. |
 | Backend | Authorize the user, choose versions and workspace access, persist requested changes and report progress in Computer Settings. |
 | Helper | Inspect local state, stage verified files, apply approved changes, check the result and report the revision actually running. |

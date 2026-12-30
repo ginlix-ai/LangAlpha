@@ -4,8 +4,13 @@ import json
 import shlex
 
 from src.config.ssh_release import RuntimeBundle
+from ._ssh_shortfall import REASON, WHY_MARK
 
+# Prints what goes along, a package before the ones it needs, so its own
+# pins choose their versions. The other way round, a newer nvidia-nccl-cu13
+# goes in first, torch then asks for an older one, and torch is refused.
 _CARRIED = r"""import json, re, sys
+from importlib.metadata import distributions
 from pathlib import Path
 d = Path(sys.argv[1])
 def key(name):
@@ -24,12 +29,36 @@ for line in (d / "was").read_text().splitlines():
     name, at, _ = line.partition(" @ ")
     if at:
         urls[key(name)] = line
+more = {}
 for p in json.loads((d / "was.json").read_text()):
     k = key(p["name"])
     if k in have or k in baseline:
         continue
     where = p.get("editable_project_location")
-    print("-e " + Path(where).as_uri() if where else urls.get(k) or p["name"] + "==" + p["version"])
+    more[k] = "-e " + Path(where).as_uri() if where else urls.get(k) or p["name"] + "==" + p["version"]
+needs = {}
+try:
+    for p in distributions(path=[str(x) for x in Path(sys.argv[4]).glob("lib/python3*/site-packages")]):
+        needs[key(p.name)] = [
+            key(re.match(r"[\w.-]+", r)[0]) for r in p.requires or () if "extra ==" not in r
+        ]
+except Exception:
+    needs = {}  # Damaged metadata costs the order, not the carry.
+seen, done = set(), []
+def visit(k):
+    if k in more and k not in seen:
+        seen.add(k)
+        for n in needs.get(k, ()):
+            visit(n)
+        done.append(k)
+for k in reversed(more):
+    visit(k)
+# What came from a file or a URL goes before all that need it, or they bring
+# the index's build of it, which is never replaced.
+def direct(k):
+    return more[k].startswith("-e ") or " @ " in more[k]
+for k in [k for k in done if direct(k)] + [k for k in reversed(done) if not direct(k)]:
+    print(more[k])
 """
 
 
@@ -68,7 +97,7 @@ carry() {{
     [ "$1" = "$L" ] || preserve_unreadable "$1" || return 1
     return 0
   }}
-  _u="$2/bin/uv"; _py="$2/venv/bin/python"; _k=; _off=
+  _u="$2/bin/uv"; _py="$2/venv/bin/python"; _k=; _y=
   # Under TO, where the next start clears what a killed one left. Every
   # distribution TO holds is pinned at its version, an editable or a URL one
   # too, which uv refuses as a requirement in a constraints file. Failing
@@ -82,16 +111,18 @@ carry() {{
   # Only ever adds: an install whose dry run would take out anything TO
   # holds, another build of the same version too, is refused. Read without
   # color, which a login's FORCE_COLOR would otherwise put around the mark.
+  # What uv said of a refused one is kept in _y, for its owner.
   _in() {{
-    _o=$("$_u" pip install --python "$_py" -c "$_c/pins" --dry-run --color never "$@" 2>&1 </dev/null) || return 1
+    _y=$("$_u" pip install --python "$_py" -c "$_c/pins" --dry-run --color never "$@" 2>&1 </dev/null) || return 1
     case "
-$_o" in *"
+$_y" in *"
  - "*) return 1 ;; esac
-    "$_u" pip install --python "$_py" -c "$_c/pins" "$@" </dev/null
+    _y=$("$_u" pip install --python "$_py" -c "$_c/pins" --color never "$@" 2>&1 </dev/null) || return 1
+    printf '%s\n' "$_y"
   }}
   if "$_u" pip freeze -q --python "$1/venv/bin/python" > "$_c/was" &&
     "$_u" pip list -q --python "$1/venv/bin/python" --format json > "$_c/was.json"; then
-    "$_py" -I -c {shlex.quote(_CARRIED)} "$_c" "$1/.baseline.json" {shlex.quote(json.dumps(plan.legacy_baseline if plan else []))} > "$_c/more" || {{
+    "$_py" -I -c {shlex.quote(_CARRIED)} "$_c" "$1/.baseline.json" {shlex.quote(json.dumps(plan.legacy_baseline if plan else []))} "$1/venv" > "$_c/more" || {{
       _status=$?
       rm -rf "$_c"
       [ "$_status" = 65 ] || return 1
@@ -99,25 +130,36 @@ $_o" in *"
       return 0
     }}
     if [ -s "$_c/more" ] && ! uvo _in -r "$_c/more"; then
-      _one() {{ if [ -n "$_off" ]; then UV_OFFLINE=1 _in "$@"; else _in "$@"; fi; }}
+      # One by one, from the cache first; the index only within a minute in
+      # all, since uv retries each failed fetch and an unreachable index
+      # would otherwise hold the start for that long per package. Each form of
+      # a package asks both before a looser one, or the cache would choose.
+      _t=$(($(date +%s) + 60))
+      _one() {{
+        UV_OFFLINE=1 _in "$@" 2>/dev/null && return
+        if [ "$(date +%s)" -ge "$_t" ]; then _late=1; return 1; fi
+        _in "$@"
+      }}
+      # The versions the others had, so what one brings along keeps the
+      # owner's version wherever that goes with it.
+      grep -v -e '^-e ' -e ' @ ' "$_c/more" > "$_c/also" || :
       # A direct reference goes whole: its URL may hold == too.
       _each() {{
         case "$1" in
-          "-e "*) _one -e "${{1#-e }}" ;;
-          *" @ "*) _one "$1" ;;
-          *==*) _one "$1" || _one "${{1%%==*}}" ;;
+          "-e "*) _one -c "$_c/also" -e "${{1#-e }}" || _one -e "${{1#-e }}" ;;
+          *" @ "*) _one -c "$_c/also" "$1" || _one "$1" ;;
+          # The version it had says more of a conflict than any other does.
+          *==*) _one -c "$_c/also" "$1" || _one "$1" || {{ _was=$_y; _one "${{1%%==*}}" || {{ _y=$_was; return 1; }}; }} ;;
           *) _one "$1" ;;
         esac
       }}
-      # One by one, from the cache first; the index only within a minute in
-      # all, since uv retries each failed fetch and an unreachable index
-      # would otherwise hold the start for that long per package.
-      _t=$(($(date +%s) + 60))
       while IFS= read -r _p; do
-        _off=1; _each "$_p" 2>/dev/null && continue
-        _off=
-        if [ "$(date +%s)" -lt "$_t" ] && _each "$_p"; then continue; fi
-        case "$_p" in "-e "*) _k="$_k $_p" ;; *) _p=${{_p%% @ *}}; _k="$_k ${{_p%%==*}}" ;; esac
+        _late=
+        if _each "$_p"; then continue; fi
+        [ -z "$_late" ] || _y="the package index took too long to answer"
+        case "$_p" in "-e "*) ;; *) _p=${{_p%% @ *}}; _p=${{_p%%==*}} ;; esac
+        _k="$_k $_p"
+        printf '{WHY_MARK}%s\t%s\n' "$_p" "$(printf '%s' "$_y" | "$_py" -I -c {shlex.quote(REASON)})"
       done < "$_c/more"
     fi
   else

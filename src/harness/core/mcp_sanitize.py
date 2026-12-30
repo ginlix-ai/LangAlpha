@@ -198,6 +198,18 @@ def read_only_hint(tool: object) -> bool:
     )
 
 
+def app_only(meta: object) -> bool:
+    """Whether a tool's ``_meta`` keeps it for the server's own MCP App.
+
+    Such a tool is a page's plumbing (saving its state, say), and the MCP Apps
+    spec has a host leave it out of what the agent is given. A tool that says
+    nothing is for both.
+    """
+    ui = meta.get("ui") if isinstance(meta, dict) else None
+    visibility = ui.get("visibility") if isinstance(ui, dict) else None
+    return isinstance(visibility, list) and "model" not in visibility
+
+
 def is_untrusted_server(server) -> bool:
     """True for every server that is not a built-in.
 

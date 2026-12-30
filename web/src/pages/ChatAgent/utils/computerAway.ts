@@ -16,6 +16,7 @@ import type { Computer, Workspace, WorkspaceBackupFailing } from '@/types/api';
 
 import { machineArtOf } from '../components/machineArt/machine';
 import type { ReadFrom } from './api/readFrom';
+import { ownConnection, type OwnMachineWay, type ShownAway } from './computerStatus';
 import { underRemoteControl } from './underRemoteControl';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -24,6 +25,8 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 const UNREACHABLE_HEADER = 'x-computer-unreachable';
 /** The service's own tunnel gateway. */
 export const SERVICE_CODE = 'gateway_unreachable';
+/** The machine's own tunnel was down: the one failure its connecting again is news after. */
+export const NOT_CONNECTED_CODE = 'not_connected';
 
 /** How often a view showing a machine that went away asks again, so it returns to live by itself. */
 export const AWAY_REFETCH_MS = 15_000;
@@ -83,6 +86,16 @@ function variant(code: string | undefined, machine: AwayMachine): 'Service' | 'M
   return machine.name ? 'Named' : '';
 }
 
+/** A line about a turn that waits for `computer`, or waited (`chatView:computerWait`):
+ *  the machine as its owner calls it, `name` when no list read holds it. */
+export function waitText(
+  t: Translate, key: string, code: string | undefined,
+  computer: Computer | null | undefined, name?: string | null, values?: Record<string, string>,
+): string {
+  const machine = computer ? awayMachineOf(computer) : { ...UNKNOWN_MACHINE, name: name ?? null };
+  return t(`chatView:computerWait.${key}${variant(code, machine)}`, { name: machine.name, ...values });
+}
+
 /** The connect code of a 503 refused because the computer did not answer; null for any other failure. */
 export function unreachableCode(err: unknown): string | null {
   const response = (err as { response?: { status?: number; headers?: Record<string, unknown> } } | null)?.response;
@@ -135,6 +148,26 @@ export function failingBackup(
   if (!failing?.since) return null;
   const { reason } = failing;
   return { since: failing.since, reason: reason === 'result_too_large' || reason === 'unreachable' ? reason : 'failed' };
+}
+
+/**
+ * How a machine that failed a turn stands since, where the server knows more
+ * than the failure did: paired with another account, connected again, or
+ * away since a time it can name, with why where its helper said more than
+ * that it went quiet. Null for one dialed directly, whose status
+ * is only its last dial's.
+ */
+export function unreachableNow(
+  computer: Computer | null | undefined,
+): { kind: 'elsewhere' } | { kind: 'back' } | { kind: 'away'; since: number; away: ShownAway | null; way: OwnMachineWay } | null {
+  const connection = computer?.ssh?.tunnel ? ownConnection(computer) : null;
+  if (!connection) return null;
+  if (connection.elsewhere) return { kind: 'elsewhere' };
+  if (connection.phase === 'up') return { kind: 'back' };
+  const since = connection.since ? Date.parse(connection.since) : Number.NaN;
+  return Number.isNaN(since) ? null : {
+    kind: 'away', since, away: connection.away?.reason === 'silent' ? null : connection.away, way: connection.way,
+  };
 }
 
 /**

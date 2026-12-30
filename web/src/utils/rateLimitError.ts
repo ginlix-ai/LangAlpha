@@ -8,6 +8,8 @@
  */
 
 import type { PlanRefusal } from '@/api/model';
+import type { Translate } from '@/api/refusals/words';
+import { PLATFORM_URL } from '@/config/supportLinks';
 import type { PlanLimit, UpstreamErrorHint, UpstreamPayer } from '@/lib/upstreamFailure';
 import type { RuleStop } from '@/lib/turnRefusal';
 import type { ErrorKind } from '@/types/sse';
@@ -132,24 +134,8 @@ const NOT_ABOUT_THE_ACCOUNT = new Set([OUR_OWN_LIMIT, 'service_unavailable']);
  *  can lift. Shown in the server's words, with no link. */
 export const SEAT_ALLOWANCE_USED = 'seat_allowance_used';
 
-export function buildRateLimitError(
-  info: RateLimitErrorInfo,
-  platformUrl?: string | null,
-): Omit<StructuredError, 'links'> & { links?: PageLinkSpec[] } {
-  // The message is the quota service's, verbatim. It knows the plan, the
-  // counts, the user's language and their local day. Rebuilding it here from
-  // `type` put billing wording in an open-source client, hard-coded one
-  // deployment's answer for every self-hoster, printed "resets at midnight UTC"
-  // to everyone outside UTC, and still covered only 5 of the 9 types the
-  // service issues — the other 4 came out as "Rate limit exceeded".
-  if (info.type === SEAT_ALLOWANCE_USED && typeof info.message === 'string' && info.message) {
-    return { message: info.message, ruleStop: { kind: 'limit' } };
-  }
-  const message =
-    info.type === OUR_OWN_LIMIT
-      ? 'Too many concurrent requests. Please wait a moment.'
-      : (info.message as string) || 'Rate limit exceeded. Please try again later.';
-
+/** Where a quota denial of `type` is resolved, or undefined where no account page can. */
+export function denialLinks(type?: string): PageLinkSpec[] | undefined {
   // A quota denial is answered on the same two pages whichever cap was hit, so
   // offer both rather than mapping type to page: which one needs a top-up and
   // which needs an upgrade is the quota service's rule to change, not ours.
@@ -163,23 +149,41 @@ export function buildRateLimitError(
   // the quota gate rejected before anything was persisted. Navigating in place
   // discards both, so the user returns from topping up to a thread that looks
   // like nothing happened.
-  const links: PageLinkSpec[] | undefined =
-    platformUrl && !NOT_ABOUT_THE_ACCOUNT.has(info.type as string)
-      ? [
-          {
-            url: `${platformUrl}/plans`,
-            label: 'Manage plan',
-            labelKey: 'chat.errorLinkManagePlan',
-            external: true,
-          },
-          {
-            url: `${platformUrl}/usage`,
-            label: 'View usage',
-            labelKey: 'chat.errorLinkViewUsage',
-            external: true,
-          },
-        ]
-      : undefined;
+  return PLATFORM_URL && !NOT_ABOUT_THE_ACCOUNT.has(type as string)
+    ? [
+        {
+          url: `${PLATFORM_URL}/plans`,
+          label: 'Manage plan',
+          labelKey: 'chat.errorLinkManagePlan',
+          external: true,
+        },
+        {
+          url: `${PLATFORM_URL}/usage`,
+          label: 'View usage',
+          labelKey: 'chat.errorLinkViewUsage',
+          external: true,
+        },
+      ]
+    : undefined;
+}
 
-  return { message, links };
+export function buildRateLimitError(
+  info: RateLimitErrorInfo,
+  t: Translate,
+): Omit<StructuredError, 'links'> & { links?: PageLinkSpec[] } {
+  // The message is the quota service's, verbatim. It knows the plan, the
+  // counts, the user's language and their local day. Rebuilding it here from
+  // `type` put billing wording in an open-source client, hard-coded one
+  // deployment's answer for every self-hoster, printed "resets at midnight UTC"
+  // to everyone outside UTC, and still covered only 5 of the 9 types the
+  // service issues — the other 4 came out as "Rate limit exceeded".
+  if (info.type === SEAT_ALLOWANCE_USED && typeof info.message === 'string' && info.message) {
+    return { message: info.message, ruleStop: { kind: 'limit' } };
+  }
+  const message =
+    info.type === OUR_OWN_LIMIT
+      ? t('chat.tooManyRequests')
+      : (info.message as string) || t('chat.rateLimited');
+
+  return { message, links: denialLinks(info.type) };
 }

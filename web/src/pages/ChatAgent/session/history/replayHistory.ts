@@ -11,12 +11,13 @@
 
 import i18n from '@/i18n';
 import { isOnline } from '@/lib/network';
+import { threadOpening, threadReplayed } from '@/lib/threadOpenTiming';
 import type { AssistantMessage } from '@/types/chat';
 import type { ForkDividerEvent } from '@/types/api';
 import { replayThreadHistory } from '../../utils/api';
 import { setStoredThreadId } from '../../hooks/utils/threadStorage';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
-import type { HtmlWidgetData, MessageRecord } from '../../hooks/utils/types';
+import type { HtmlWidgetData } from '../../hooks/utils/types';
 import {
   buildModelFallbackSegment, appendNotificationSegmentOnce, mapToolCallIdToAgentId,
 } from '../../hooks/utils/messageFinalizers';
@@ -49,15 +50,34 @@ import type { PageBudget } from './pageBudget';
 import { applyHistoryToolResult, markSteeredResumeCards, settleResumedInterrupts } from './resumeSettlement';
 import { readStreamFailure } from '../stream/streamFailure';
 import { readStop } from '../stream/stopBubble';
+import { replayedRunTimes, stampReplayedTimes, type ReplayedTimes } from '../stream/runTimes';
 import { readTurnRefusal } from '@/lib/turnRefusal';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 
 /** A bubble the replay opened for a turn that nothing has written to. */
-function isEmptyStub(m: MessageRecord): boolean {
+function isEmptyStub(m: AssistantMessage): boolean {
   const filled = (v: unknown) => !!v && Object.keys(v as object).length > 0;
-  return m.role === 'assistant' && !!m.isHistory && !m.content
+  return !!m.isHistory && !m.content
     && !filled(m.contentSegments) && !filled(m.toolCallProcesses) && !filled(m.reasoningProcesses)
     && m.completedAt === undefined;
+}
+
+/**
+ * History can name a send before its stream does. Once admission confirms
+ * the run, keep the live pair just as if its metadata had arrived first.
+ * The replay cursor counts only rows before the next insertion.
+ */
+export function dropReplayedSend(rt: HistoryRuntime, runId: string, userId: string) {
+  rt.setMessages((prev) => {
+    if (!prev.some((m) => m.id === userId && !m.isHistory)) return prev;
+    const cursor = rt.newMessagesStartIndexRef.current;
+    const kept = prev.filter((m, i) => {
+      if (!m.isHistory || m.role === 'notification' || m.replayRunId !== runId) return true;
+      if (i < cursor) rt.newMessagesStartIndexRef.current--;
+      return false;
+    });
+    return kept.length === prev.length ? prev : kept;
+  });
 }
 
 export interface ReplayHistoryDeps {
@@ -146,6 +166,7 @@ export async function loadConversationHistory(
     rt.lastEventIdRef.current = null;
 
     const threadIdToUse = rt.threadId;
+    const opening = olderPage ? null : threadOpening(threadIdToUse);
 
     // Track pairs being processed - use Map to handle multiple pairs
     const assistantMessagesByPair = new Map<number, string>(); // Map<turn_index, assistantMessageId>
@@ -179,13 +200,13 @@ export async function loadConversationHistory(
     // the replay gives an empty bubble for its attach to take over.
     let runningTurn: number | null = null;
 
-    // When each replayed turn's run settled, keyed by turn. Applied after the
-    // dispatch loop rather than on arrival: the settle time belongs to the
+    // When each replayed turn's run began and settled, keyed by turn. Applied
+    // after the dispatch loop rather than on arrival: the times belong to the
     // turn's LAST assistant bubble, and a steered turn keeps re-pointing its
     // pair at a newer one, so only the finished map knows which bubble is the
     // tail. A live turn's stub carries no stamp — its bubble is settled by the
     // stream instead.
-    const runSettledAtByPair = new Map<number, number>();
+    const runTimesByPair = new Map<number, ReplayedTimes>();
 
     // Track pending HITL interrupts from history to resolve status on next user_message
     const pendingHistoryInterrupts: HistoryInterruptInfo[] = [];
@@ -206,6 +227,7 @@ export async function loadConversationHistory(
     // not render can be left to the page that holds the call.
     const seenToolCallIds = new Set<string>();
     const carryEvents: SSEEvent[] = [];
+    let complete = false;
     // The reply of the turn the replay is in, which a frame with no turn of
     // its own (an artifact, a notice) belongs to.
     const activeReplyId = (): string | null => (currentActivePairIndex !== null
@@ -251,9 +273,11 @@ export async function loadConversationHistory(
       // The newest page ends naming the thread's newest run, read before the
       // transcript it follows; a server that names none leaves forks unchecked.
       if (eventType === 'replay_done') {
+        complete = true;
         if ('latest_run_id' in event && rt.latestRunEpochRef.current === liveRunEpoch) {
           rt.latestRunIdRef.current = typeof event.latest_run_id === 'string' ? event.latest_run_id : null;
         }
+        threadReplayed(opening, _rawEvent.rebuild);
         return;
       }
 
@@ -302,7 +326,7 @@ export async function loadConversationHistory(
         // Thread-level switch suggestion — history replays chronologically,
         // so the last turn's fallbacks win (user_message boundaries and
         // replayed error events clear it along the way).
-        deps.applyFallbackSuggestion(event);
+        if (!event.to_speed) deps.applyFallbackSuggestion(event);
         const msgId = activeReplyId();
         if (msgId) {
           const order = eventOrder(event, nextCount);
@@ -357,7 +381,7 @@ export async function loadConversationHistory(
           const failure = readStreamFailure(event, text, readTurnRefusal(event), rt.workspaceId, rt.t);
           handleHistoryError({
             assistantMessageId: msgId,
-            failure: failure ?? { message: text || 'An error occurred while processing your request.' },
+            failure: failure ?? { message: text || rt.t('chatView:chat.turnError') },
             unloaded: event.type === 'replay_unavailable',
             setMessages: setMessagesForHandlers,
           });
@@ -447,12 +471,8 @@ export async function loadConversationHistory(
         } else {
           runningTurn = event.turn_index!;
         }
-        if (typeof event.run_completed_at === 'string') {
-          const settledAt = Date.parse(event.run_completed_at);
-          if (Number.isFinite(settledAt)) {
-            runSettledAtByPair.set(event.turn_index!, settledAt);
-          }
-        }
+        const times = replayedRunTimes(event);
+        if (times) runTimesByPair.set(event.turn_index!, times);
         // New-turn boundary: the switch suggestion only reflects the most
         // recent turn, so any earlier turn's fallback suggestion is stale.
         rt.setFallbackSuggestion(null);
@@ -474,6 +494,7 @@ export async function loadConversationHistory(
         const refs = {
           recentlySentTracker: rt.recentlySentTrackerRef.current,
           currentMessageRef: rt.currentMessageRef,
+          currentRunId: rt.currentRunIdRef?.current,
           newMessagesStartIndexRef: rt.newMessagesStartIndexRef,
         };
 
@@ -733,6 +754,7 @@ export async function loadConversationHistory(
         handleHistoryToolCalls({
           assistantMessageId: currentAssistantMessageId,
           toolCalls: (event.tool_calls || []) as unknown as Record<string, unknown>[],
+          earlyEnd: event.early_end,
           pairState,
           setMessages: setMessagesForHandlers,
           eventId: event._eventId as number | undefined,
@@ -825,9 +847,10 @@ export async function loadConversationHistory(
         page: deps.page, beforeTurn: deps.beforeTurn, signal: deps.signal,
       });
       stripHistory();
-      // An older page that did not arrive whole is no page.
-      if (olderPage && result?.aborted) return false;
-      if (olderPage && result?.disconnected) throw new Error('History page interrupted');
+      // An older page that did not arrive whole is no page: the next one is
+      // asked for before it, and would leave the turns it missed out for good.
+      if (olderPage && (result?.aborted || deps.signal?.aborted)) return false;
+      if (olderPage && (result?.disconnected || !complete)) throw new Error('History page interrupted');
 
       // If there's still a pending interrupt after replay (no subsequent user_message
       // resolved it), store it in a ref. loadAndMaybeReconnect will decide whether to
@@ -870,32 +893,27 @@ export async function loadConversationHistory(
     if (!olderPage && stubId && liveId && stubId !== liveId) {
       const turn = runningTurn;
       rt.setMessages((prev) => {
-        const live = prev.find((m) => m.id === liveId);
+        const liveAt = prev.findIndex((m) => m.id === liveId);
+        const live = prev[liveAt];
         const at = prev.findIndex((m) => m.id === stubId);
-        if (!live || live.role !== 'assistant' || live.isHistory || at === -1 || !isEmptyStub(prev[at])) return prev;
+        const stub = prev[at];
+        if (live?.role !== 'assistant' || live.isHistory || stub?.role !== 'assistant' || !isEmptyStub(stub)) return prev;
         if (live.turnIndex !== undefined && live.turnIndex !== turn) return prev;
         if (at < rt.newMessagesStartIndexRef.current) rt.newMessagesStartIndexRef.current -= 1;
-        return prev.filter((_, i) => i !== at);
+        const kept = prev.slice();
+        // Before stream metadata arrives, a hidden opener has no other row
+        // to land on. Only take the replay's turn for the same attached run.
+        if (live.turnIndex === undefined && live.replayRunId && live.replayRunId === stub.replayRunId) {
+          kept[liveAt] = { ...live, turnIndex: stub.turnIndex };
+        }
+        kept.splice(at, 1);
+        return kept;
       });
     }
 
-    // Post-process: stamp each settled turn's end on the bubble that closes it.
-    // Paired with the initiating user bubble's timestamp (the query's
-    // created_at) this is the turn's duration. A bubble still streaming is the
-    // live turn the replay ran alongside — the stream owns its stamp.
-    if (runSettledAtByPair.size > 0) {
-      const settledAtByMessageId = new Map<string, number>();
-      for (const [pairIndex, settledAt] of runSettledAtByPair) {
-        const tailId = assistantMessagesByPair.get(pairIndex);
-        if (tailId) settledAtByMessageId.set(tailId, settledAt);
-      }
-      if (settledAtByMessageId.size > 0) {
-        rt.setMessages(prev => prev.map(msg => {
-          if (msg.role !== 'assistant' || msg.isStreaming) return msg;
-          const settledAt = settledAtByMessageId.get(msg.id as string);
-          return settledAt === undefined ? msg : { ...msg, completedAt: settledAt };
-        }));
-      }
+    // Post-process: stamp each settled turn's times on the bubble that closes it.
+    if (runTimesByPair.size > 0) {
+      rt.setMessages(prev => stampReplayedTimes(prev, assistantMessagesByPair, runTimesByPair));
     }
 
     // Post-process: update inline cards for steering_accepted actions to show "Updated"

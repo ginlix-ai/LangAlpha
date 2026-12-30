@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import Any
 
+from ..news_merge import merge_news
 from .client import LangAlphaDataClient
 
 logger = logging.getLogger(__name__)
@@ -92,10 +93,12 @@ class LangAlphaDataNewsSource:
                 "next_cursor": body.get("next_cursor"),
             }
 
-        # Multi-ticker: parallel requests, merge & sort by published_at in the
-        # requested direction (desc by default). Asking each ticker for `limit`
-        # rows makes the merged top `limit` exact either way.
+        # Multi-ticker: parallel requests, merged in the requested direction (desc
+        # by default). Asking each ticker for `limit` rows gives the merge every
+        # row it could keep.
         gate = asyncio.Semaphore(_FANOUT_CONCURRENCY)
+
+        failures: list[Exception] = []
 
         async def _fetch(ticker: str) -> list[dict[str, Any]]:
             try:
@@ -110,7 +113,8 @@ class LangAlphaDataNewsSource:
                         user_id=user_id,
                     )
                 return [_normalize_article(r) for r in body.get("results", [])]
-            except Exception:
+            except Exception as exc:
+                failures.append(exc)
                 logger.warning(
                     "news.langalpha_data.ticker_fetch_failed | ticker=%s",
                     ticker,
@@ -119,19 +123,12 @@ class LangAlphaDataNewsSource:
                 return []
 
         batches = await asyncio.gather(*[_fetch(t) for t in tickers])
-        merged: list[dict[str, Any]] = []
-        seen_ids: set[str] = set()
-        for batch in batches:
-            for article in batch:
-                if article["id"] not in seen_ids:
-                    seen_ids.add(article["id"])
-                    merged.append(article)
-
-        merged.sort(
-            key=lambda a: a.get("published_at", ""),
-            reverse=(order or "").lower() != "asc",
+        if failures and not any(batches):
+            raise failures[0]  # an outage, so the chain asks its next source
+        merged = merge_news(
+            batches, tickers=tickers, limit=limit,
+            newest_first=(order or "").lower() != "asc",
         )
-        merged = merged[:limit]
 
         return {
             "results": merged,

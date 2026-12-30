@@ -358,7 +358,7 @@ class _File(_Kind):
 
 class _Wheel(_Kind):
     """A wheel unpacked in its version's folder, which the ``.pth`` file
-    beside it puts first on ``sys.path``.
+    beside it puts on ``sys.path``.
 
     The file names that version's folder, not ``current``: a process keeps the
     folder it started with, so a module it imports after an update comes from
@@ -367,7 +367,8 @@ class _Wheel(_Kind):
     ``_drop_older`` sees a process whose ``sys.path`` names it, though it may
     not have imported from it yet; nothing else outside a process shows its
     path. First, so the release the table pins wins over a copy an image
-    installed."""
+    installed; last for one that ``yields``, so a version the agent installs
+    with pip is the one its code gets."""
 
     def ready(self, expose: list[str]) -> None:
         for path in expose:
@@ -387,8 +388,9 @@ class _Wheel(_Kind):
         # site runs a .pth line that starts with "import" and must not fail it.
         # Python opens the mark close-on-exec, so a program the process runs
         # does not hold it, and a fork does, with the same path.
+        put = f"sys.path.append({site!r})" if self.unit.get("yields") else f"sys.path.insert(0, {site!r})"
         return (
-            f"import fcntl, os, sys; sys.path.insert(0, {site!r}); "
+            f"import fcntl, os, sys; {put}; "
             f"os.path.isfile({mark!r}) and fcntl.flock(os.open({mark!r}, os.O_RDONLY), fcntl.LOCK_SH)\n"
         ).encode("utf-8")
 

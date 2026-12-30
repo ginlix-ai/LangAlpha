@@ -19,7 +19,7 @@ import { ThreadTurnTail } from './ThreadTurnTail';
 import { useTouchReveal } from './useTouchReveal';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
-import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState, TurnStop } from '@/types/chat';
+import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AttachmentCard, InlineWidgetDeck } from './attachments';
 import { PackUserDecks } from './packUserDecks';
@@ -31,9 +31,13 @@ import { useStableHandler } from '@/hooks/useStableHandler';
 import { useEditDraft, useEditDraftStore } from '../../hooks/utils/editDrafts';
 import { isSteeringUserMessage, sendNowTarget } from './messagePredicates';
 import { UserBubble } from './UserBubble';
+import { OwnBotChip } from '../bots/OwnBot';
+import { DraftTokenContext, type DraftTokenRenderer } from '../markdown/draftTokenContext';
+import { useLinkActions } from '../../contexts/LinkActionsContext';
 import { SendNowAction } from './SendNowAction';
 import { cn } from '@/lib/utils';
 import { HomeTurnBadge } from './HomeTurnBadge';
+import { ComputerWaitedBadge } from './ComputerWaitedBadge';
 import type { HomeFallback } from '@/types/sse';
 import { RunModelLabel } from './RunModelLabel';
 import { MessageTime } from './MessageTime';
@@ -42,6 +46,8 @@ import { EditMessageField } from './EditMessageField';
 import { sentMessageForCopy, sentMessageWords } from './sentMessage';
 import { TurnFileCards } from './TurnFileCards';
 import { QuietEndLine } from './QuietEndLine';
+import type { Waited } from '../../session/computerWait';
+import { shownStop } from '../../session/stream/stopBubble';
 import type { QuietEnd } from '../../session/wakeupEvents';
 import type { ArtifactCommentsShown } from '@/types/api';
 import { Loader } from '@/components/ui/loader';
@@ -60,6 +66,9 @@ import { EMPTY_OBJ } from './types';
 import { CapturedImagesContext } from '../../contexts/CapturedImagesContext';
 import type { ContentSegmentRecord, FeedbackResult, FoldState, MessageRecord, ToolCallProcessRecord } from './types';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
+
+/** A bot of the reader's in a message they sent. */
+const ownBotToken: DraftTokenRenderer = (token) => (token.startsWith('@') ? <OwnBotChip token={token} /> : null);
 
 // --- MessageBubble ---
 
@@ -156,6 +165,8 @@ interface MessageBubbleProps {
    *  of its first call): the message that opened it has not reached the model
    *  and draws as pending, and the reply draws no indicator under it. */
   held?: boolean;
+  /** Its turn waits for a computer that is away (MessageList's `awaitsComputer`). */
+  awaitsComputer?: boolean;
   /** Set on a turn a fork borrowed: the thread that holds it, where it is
    *  changed and rated, and where its task cards open. */
   borrowedFrom?: string | null;
@@ -167,7 +178,7 @@ interface MessageBubbleProps {
  * MessageActionsContext (one identity-stable object per host), so a streamed
  * chunk never re-renders settled bubbles through a handler identity.
  */
-export const MessageBubble = memo(function MessageBubble({ message, contentProjection: projection, turnSaid, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, turnModel, mobile, quietEnd, feedback, isLoading, fold = 'unfolded', botTurn = null, isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
+export const MessageBubble = memo(function MessageBubble({ message, contentProjection: projection, turnSaid, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, turnModel, mobile, quietEnd, feedback, isLoading, fold = 'unfolded', botTurn = null, isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, awaitsComputer = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
   const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onRetryOnPickedModel, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
   const { t } = useTranslation();
   const { streamingMode, toolCallLayout } = useTranscriptDisplay();
@@ -186,6 +197,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // Another member's message in a shared workspace's thread, drawn at the
   // start under their name, as a group chat draws everyone but the reader.
   const theirs = isUser && !!shared.sender && !shared.sender.mine;
+  // A share's reader has none of the sharer's bots.
+  const { threads: linksThreads } = useLinkActions();
   // Only the reader's own words keep the end; the agent's and another
   // member's keep the start.
   const atEnd = isUser && !theirs;
@@ -289,7 +302,13 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // column, the same thing `isOrphanAssistantMessage` keeps off screen. The
   // bubble stays in state either way: turn indices are counted positionally
   // over it.
-  const foldedAway = isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount, bot });
+  const ended = shownStop(message, isTurnTail, turnLive);
+  // Its turn runs again by itself: the thread's status line says what it waits for.
+  const waits = awaitsComputer && ended === 'computer_lost';
+  const stop = waits ? undefined : ended;
+  // A turn that waits, or is held before its work, has no reply to draw yet.
+  const noReplyYet = (waits || (held && isAssistant && !bot)) && isEmptyProjection(projection);
+  const foldedAway = noReplyYet || isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount, bot });
   // The footer row reads the message only through these, so a streaming
   // bubble can reuse its row across chunks: the message is a new object on
   // every chunk, and a row that read it would rebuild its buttons, icons and
@@ -319,8 +338,13 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // answer however often it is sent, so it has none.
   const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite;
   const planStop = !!failure && !!planStopOf(failure);
-  // What a plan's stop offers, on its card: retry now, or on a model picked first.
-  const planActions = canRetry && planStop && onRetry
+  // The message waited for its computer and was never sent: the tail offers to
+  // send it again, in place of the row for a reply there is none of.
+  const neverSent = ownActions && stop === 'not_sent' && !hasBody && isLatestReply && shared.canRewrite;
+  // What a card offers itself, beside the footer's Retry: a plan's stop,
+  // retry now or on a model picked first; a computer that did not answer,
+  // retry once it is back.
+  const cardActions = canRetry && (planStop || failure?.kind === 'computer_unreachable') && onRetry
     ? { retry: onRetry, otherModel: onRetryOnPickedModel }
     : undefined;
   // The footer buttons this bubble draws. The row shows, takes the focus and
@@ -596,9 +620,11 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       onOpenFile={onOpenFile}
     />
   );
+  // Waiting for a computer may take hours, so the message rests faint and still.
+  const resting = isPendingDelivery && awaitsComputer && !isLoading;
   // The message's own words: a pending send's shimmer, else its segments or
   // its text.
-  const words = isPendingDelivery ? (
+  const words = isPendingDelivery && !resting ? (
     <TextShimmer
       as="span"
       className="text-sm [--base-color:var(--color-text-secondary)] [--base-gradient-color:var(--color-text-primary)]"
@@ -612,7 +638,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         before any of them draws too, or the turn's first call would show
         nothing until it landed; a widget being written draws as a block. */}
     {isUser && typeof message.content === 'string' ? (
-      <SentMessageBody content={message.content} isStreaming={message.isStreaming as boolean} onOpenFile={onOpenFile} />
+      <DraftTokenContext value={theirs || !linksThreads ? null : ownBotToken}>
+        <SentMessageBody content={message.content} isStreaming={message.isStreaming as boolean} onOpenFile={onOpenFile} />
+      </DraftTokenContext>
     ) : ((message.contentSegments as ContentSegmentRecord[] | undefined)?.length ?? 0) > 0 || projection.preparingToolCall !== null
       || projection.blocks.length > 0 ? (
       <CitationMetadataProvider toolCallProcesses={(message.toolCallProcesses as Record<string, Record<string, unknown>>) || EMPTY_OBJ}>
@@ -662,7 +690,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             >
               {words}
             </CommentSendBody>
-          ) : words}
+          ) : resting ? <div className="opacity-60">{words}</div> : words}
         </CapturedImagesContext.Provider>
       </OverflowCollapse>
 
@@ -670,7 +698,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           its reply. A turn that produced nothing has the card for its reply. */}
       {failure && (!bot || failureKeepsCard(failure) || !!botTurn?.workOpen) && (
         <div className={hasBody ? 'mt-3' : undefined}>
-          <TurnErrorCard err={failure} planActions={planActions} />
+          <TurnErrorCard err={failure} actions={cardActions} />
           {reportThreadId && isReportable(failure) && (
             <div className="mt-1.5 flex">
               <ReportFailure error={failure} threadId={reportThreadId} unloaded={unloaded} />
@@ -772,10 +800,15 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         {/* ===== NORMAL MODE ===== */}
         {isUser ? (
           <>
-            <UserBubble provenance={provenance} sender={shared.sender} continues={continuesSender} steered={!!message.steeringDelivered} readOnly={readOnly}>
+            <UserBubble
+              provenance={provenance} sender={shared.sender} continues={continuesSender} steered={!!message.steeringDelivered} readOnly={readOnly}
+              // Cards or files alone show as themselves, with no empty bubble over them.
+              bare={!(message.content as string)?.trim() && !artifactComments && !failure}
+            >
               {bubbleContent}
             </UserBubble>
             {homeFallback && <HomeTurnBadge fallback={homeFallback} />}
+            {isUser && !!message.waited && !isSubagentView && <ComputerWaitedBadge waited={message.waited as Waited} />}
             {sendNowId && onSendNow && <SendNowAction key={sendNowId} id={sendNowId} onSendNow={onSendNow} />}
           </>
         ) : (
@@ -821,9 +854,10 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             completedAt={completedAt}
             busy={typing}
             failure={failure}
-            stopped={message.stopped as TurnStop | undefined}
+            stopped={stop}
             offered={offered}
-            onRetry={onRetry}
+            // It sends the thread's last message, so an older turn has none.
+            onRetry={isLatestReply ? onRetry : undefined}
             onRegenerate={onRegenerate ? () => onRegenerate(messageId) : undefined}
             sources={sourceCount}
             onOpenSources={onOpenSources ? () => onOpenSources(messageId) : undefined}
@@ -832,11 +866,12 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           />
         ) : !bot && (
           <ThreadTurnTail
-            stopped={message.stopped as TurnStop | undefined}
+            stopped={stop}
+            onSendAgain={neverSent ? onRetry : undefined}
             sources={isSubagentView ? 0 : sourceCount}
             turnLive={!!turnLive}
             belowFiles={showTurnFiles}
-            actions={actionsRow(offered)}
+            actions={neverSent ? null : actionsRow(offered)}
             onOpenSources={() => onOpenSources?.(messageId)}
           />
         ))}

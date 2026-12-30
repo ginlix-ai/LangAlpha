@@ -207,6 +207,8 @@ def test_the_error_log_hides_what_the_access_log_hides():
         "https://app.example/api/v1/wsfiles/g/GRANT.s3cret/a.md",
         "/api/v1/public/shared/GRANT.s3cret/files/serve/a",
         "/api/v1/share-links/GRANT.s3cret",
+        "/api/v1/shared-with-me/GRANT.s3cret",
+        "/api/v1/drive-pages/GRANT.s3cret/Q3/data.csv",
     ],
 )
 def test_a_grant_in_the_path_is_redacted(uri):
@@ -290,6 +292,17 @@ def test_a_percent_escape_in_a_value_or_the_path_redacts_nothing_else():
         "/%73/GRANT.s3cret",
         "https://app.example/s/GRANT.s3cret",
         "https://app.example/a/GRANT.s3cret#top",
+        # A link opened in the app: on its own page, in the Drive, beside a chat.
+        "/shared/GRANT.s3cret?path=/x#top",
+        "/drive?shared=1&link=GRANT.s3cret&pane=1",
+        "/chat/t/T1?turn=4&drive=shared%3D1%26link%3DGRANT.s3cret",
+        # The app reads the two in any order, and any spelling a query may have.
+        "/drive?link=GRANT.s3cret&shared=1",
+        "/chat/t/T1?drive=link%3DGRANT.s3cret%26shared%3D1",
+        "/chat/t/T1?drive=shared%3D1%26pane%3D1%26link%3DGRANT.s3cret",
+        "/chat/t/T1?drive=shared%3D1%26link%3DGRANT.s3cret%26link%3Dx",
+        "/chat/t/T1?drive=shared%3D1%26l%2569nk%3DGRANT.s3cret",
+        "https://app.example/shared/GRANT.s3cret",
     ],
 )
 def test_a_share_page_code_is_redacted(uri):
@@ -298,6 +311,9 @@ def test_a_share_page_code_is_redacted(uri):
     assert "REDACTED" in logged
 
 
-def test_a_segment_named_s_or_a_further_in_is_logged_as_it_was():
-    for uri in ("/api/v1/wsfiles/list/a/b.md", "/assets/s/x.js", "/api/v1/workspaces/w/s/x"):
+def test_a_segment_named_as_a_share_page_further_in_is_logged_as_it_was():
+    for uri in (
+        "/api/v1/wsfiles/list/a/b.md", "/assets/s/x.js", "/api/v1/workspaces/w/s/x", "/assets/shared/x.js",
+        "/drive?shared=1", "/drive?file=a.md",
+    ):
         assert _redact(uri) == uri

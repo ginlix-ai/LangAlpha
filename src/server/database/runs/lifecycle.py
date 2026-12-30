@@ -24,6 +24,7 @@ from src.server.database.conversation._sql import current_handle_join
 from src.server.database import pool
 from src.server.database import bot_chat_messages
 from src.server.database import thread_transcripts as tt_db
+from src.server.database.runs import resume_input
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.services import pending_work
@@ -48,6 +49,7 @@ from src.server.contracts.status import (
     TERMINAL_STATUSES,
     Stopper,
     gives_back,
+    is_computer_lost_stop,
     is_restart_interrupted,
     stopper_of,
     stops_mark,
@@ -231,6 +233,9 @@ class RunOutcome:
     # Sandbox path -> URL of the images the run's saved text still names,
     # captured as it ended.
     images: Dict[str, str] = field(default_factory=dict)
+    # What the turn's message carried beside its text, kept for the resume of
+    # one stopped before it ran (``resume_input``).
+    sent_beside: Optional[Dict[str, Any]] = None
 
 
 @asynccontextmanager
@@ -960,6 +965,8 @@ async def finalize_run(
                     await enqueue_hooks(
                         conn, run_id=run_id, thread_id=thread_id, jobs=jobs
                     )
+                if outcome.sent_beside and is_restart_interrupted(run_row):
+                    await resume_input.keep(conn, run_id, outcome.sent_beside)
 
                 # Deferred report-backs (a task's, an analyst's) and market
                 # target alerts wait for exactly this event: a dead-turn
@@ -1006,6 +1013,8 @@ async def finalize_run(
                     run_id=run_id,
                     final_status=final_status,
                     stopper=stopper_of(run_row),
+                    resumes=is_restart_interrupted(run_row)
+                    and is_computer_lost_stop(run_row),
                 )
 
                 if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
@@ -1163,14 +1172,46 @@ async def get_run(run_id: str) -> Optional[Dict[str, Any]]:
             return dict(row) if row else None
 
 
-async def get_run_settled(run_id: str) -> Optional[Dict[str, Any]]:
-    """A run's status, metadata and replay facts: what its ``run_end`` reads
-    off the row the finalize wrote, in one read."""
+# What ``run_times`` reads: the run's own times, and when the message it
+# answers was saved, which a retry shares with the attempt before it.
+_RUN_TIME_COLUMNS = """
+    cr.created_at, cr.usage_settled_at, cr.execution_time,
+    (
+        SELECT q.created_at FROM conversation_queries q
+        WHERE q.conversation_thread_id = cr.conversation_thread_id
+          AND q.turn_index = cr.turn_index
+    ) AS sent_at
+"""
+
+
+async def get_run_times(thread_id: str, run_id: str) -> Optional[Dict[str, Any]]:
+    """A run's status and times (``run_times``), if it is ``thread_id``'s."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT status, metadata, replay_facts FROM conversation_responses "
-                "WHERE conversation_response_id = %s",
+                f"""
+                SELECT cr.status, {_RUN_TIME_COLUMNS}
+                FROM conversation_responses cr
+                WHERE cr.conversation_response_id = %s
+                  AND cr.conversation_thread_id = %s
+                """,
+                (run_id, thread_id),
+            )
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+
+async def get_run_settled(run_id: str) -> Optional[Dict[str, Any]]:
+    """A run's status, metadata, replay facts and times (``run_times``): what
+    its ``run_end`` reads off the row the finalize wrote, in one read."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT cr.status, cr.metadata, cr.replay_facts, {_RUN_TIME_COLUMNS}
+                FROM conversation_responses cr
+                WHERE cr.conversation_response_id = %s
+                """,
                 (run_id,),
             )
             row = await cur.fetchone()
@@ -1242,9 +1283,9 @@ async def get_run_ending(run_id: str) -> Optional[Dict[str, Any]]:
             return dict(row) if row else None
 
 
-async def get_active_run(thread_id: str) -> Optional[Dict[str, Any]]:
+async def get_active_run(thread_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
     """The thread's live run, if any — one row by the slot index."""
-    async with pool.get_db_connection() as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
@@ -1398,6 +1439,7 @@ async def get_latest_attempt(
     thread_id: str,
     *,
     before_turn: Optional[int] = None,
+    before_run: Optional[int] = None,
     wait_for_finalize: bool = False,
     without_key: Optional[str | tuple[str, ...]] = None,
 ) -> Optional[Dict[str, Any]]:
@@ -1410,6 +1452,7 @@ async def get_latest_attempt(
     ``before_turn`` narrows the search to attempts of earlier turns: a fork
     from turn N discards N and everything after it, so its predecessor is the
     latest attempt that will survive, not the latest attempt there is.
+    ``before_run`` narrows it to attempts started before that ``run_seq``.
 
     ``wait_for_finalize`` reads the row ``FOR SHARE``, which waits out a
     finalize in flight: its terminal CAS holds the row until it commits, so
@@ -1423,6 +1466,9 @@ async def get_latest_attempt(
     if before_turn is not None:
         clauses.append("turn_index < %s")
         params.append(before_turn)
+    if before_run is not None:
+        clauses.append("run_seq < %s")
+        params.append(before_run)
     for key in (without_key,) if isinstance(without_key, str) else without_key or ():
         clauses.append("NOT (COALESCE(metadata, '{}'::jsonb) ? %s)")
         params.append(key)

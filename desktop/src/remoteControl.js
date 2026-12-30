@@ -5,14 +5,18 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
-const { app, dialog, shell, ipcMain } = require('electron')
+const { app, shell, ipcMain } = require('electron')
 
 const config = require('./config')
+const { t } = require('./language')
 const { forDisplay } = require('./redact')
 const { appSenderWindow } = require('./sender')
 const {
-  unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuView,
+  unsupportedReason, serviceOf, parseState, pidOf, toStatus, unsupportedStatus, menuState,
 } = require('./remoteControlState')
+const { createRecovery, helperIn, HELPER_BINARY } = require('./remoteControlRecovery')
+const { account, pairingUrl, askNatively, createConsent } = require('./remoteControlConsent')
+const { createWindowsRemoteControl } = require('./remoteControlWindows')
 
 // ---------------------------------------------------------------------------
 // Remote control of this Mac (Preview).
@@ -25,8 +29,9 @@ const {
 // The app and the helper never talk to each other directly. They share one
 // folder, D: the app writes `pairing` to ask for a pairing and reads `state` to
 // see what the helper is doing, and everything else in there is the helper's.
-// launchd owns the process, so all the app ever does to it is turn the login
-// item on and off, and nothing here depends on the app staying open.
+// launchd owns the process, so all the app does to it is turn the login item on
+// and off and, while the app is open, restart one that is gone or out of date
+// (remoteControlRecovery.js). Nothing here depends on the app staying open.
 //
 // The one rule the shell keeps on the helper's behalf: the login item is
 // registered only while this Mac is paired or waiting for approval. A pairing
@@ -54,6 +59,12 @@ const TIMING = {
   pair: 90_000,
   /** For the helper to exit after the login item is taken away, before D goes. */
   exit: 5_000,
+  /** For a restarted helper to write its state. */
+  restart: 10_000,
+  /** Between tries at registering an item a restart took away. */
+  register: 1_000,
+  /** How long a running process is taken for the helper it was found to be. */
+  identity: 60_000,
 }
 
 // The helper changes state on its own (a tunnel comes up, a pairing is refused),
@@ -172,15 +183,21 @@ function isRunning(pid) {
   }
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-function account() {
+/**
+ * Whether process `pid` is a helper. A crash leaves its pid behind in D/state,
+ * and macOS gives a pid out again. Yes where it cannot be told, as a state is
+ * taken at its word.
+ */
+function isHelper(pid) {
   try {
-    return os.userInfo().username
+    const name = execFileSync('/bin/ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 })
+    return path.basename(name.trim()) === HELPER_BINARY
   } catch {
-    return ''
+    return true
   }
 }
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function openLoginItems() {
   // A URL main picked itself, so it does not go through `openExternally`, whose
@@ -195,37 +212,34 @@ function openLoginItems() {
  *
  * Native and in main because it is the one step a page cannot take for the
  * user: the bridge is reachable from any script the app window runs, and the
- * URL it passes names the server that will be able to log in here. Cancel is the
- * default, so a stray Return turns nothing on.
+ * URL it passes names the server that will be able to log in here.
  *
  * `replacing` is a Mac already paired. Its pairing may belong to another
  * LangAlpha account signed in on this same macOS account, whose computer stops
  * working once this one goes ahead, so that is said here too, with how it
  * comes back.
  */
-async function confirm(win, host, who, { replacing = false } = {}) {
-  let detail = `This Mac will connect to ${host}. The agent can run commands and change files as ${who}, `
-    + 'even while LangAlpha is closed. Turn it off any time from the LangAlpha menu.'
-  if (replacing) {
-    detail += '\n\nThis Mac is already connected to LangAlpha, perhaps for another account. '
-      + 'Continuing connects it here instead, and any computer using it there stops working '
-      + 'until it is reconnected.'
-  }
-  // No `type`: macOS then shows the app's icon. 'warning' swaps in the
-  // system caution triangle, and the page has already shown the warning.
-  const options = {
-    title: 'Turn on remote control?',
-    message: `Let LangAlpha's agent use this Mac as ${who}?`,
-    detail,
-    buttons: ['Turn On', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  }
-  const { response } = win && !win.isDestroyed()
-    ? await dialog.showMessageBox(win, options)
-    : await dialog.showMessageBox(options)
-  return response === 0
+function confirm(win, host, who, { replacing = false } = {}) {
+  const detail = [
+    t('remote.confirmDetail', { host, who }),
+    ...(replacing ? [t('remote.confirmReplacing')] : []),
+  ].join('\n\n')
+  return askNatively(win, {
+    title: t('remote.confirmTitle'), message: t('remote.confirmMessage', { who }), detail, yes: t('remote.turnOn'),
+  })
+}
+
+/**
+ * The confirmation before a page's ask turns a paused Mac back on. The person
+ * paused it from the native menu, which script in a page must not undo alone.
+ */
+function confirmResume(win, who) {
+  return askNatively(win, {
+    title: t('remote.resumeTitle'),
+    message: t('remote.resumeMessage', { who }),
+    detail: t('remote.resumeDetail', { who }),
+    yes: t('remote.resume'),
+  })
 }
 
 /** Remote control where the helper cannot run: the same answers every time, and nothing touched. */
@@ -234,21 +248,25 @@ function unsupported(dir, reason) {
   return {
     dir,
     status,
+    look: status,
     enable: async () => ({ ok: false, error: 'unsupported', status: status() }),
     disable: async () => status(),
+    restart: async () => status(),
     pause: status,
     resume: status,
-    menuView: () => null,
+    menuState: () => null,
     watch() {},
     unwatch() {},
   }
 }
 
 /**
- * The remote-control half of the shell for one helper folder.
+ * The remote-control half of the shell for one helper folder. Of a PC it is
+ * another module's, behind the same calls (remoteControlWindows.js).
  *
  * The options are the parts of this machine a test has to stand in for: the
- * folder, the OS, the bundle, this Mac's hardware UUID, and how long to wait.
+ * folder, the OS, the bundle, this Mac's hardware UUID, how long to wait, what
+ * tells a helper's process, the commands a restart runs and the clock it goes by.
  * Everything else goes through Electron. `onMenuChange` is called when what the
  * app menu shows for remote control has changed, and only then.
  */
@@ -260,20 +278,25 @@ function createRemoteControl({
   timing = TIMING,
   onMenuChange = () => {},
   machine,
+  isHelper: tellsHelper = isHelper,
+  run,
+  now,
+  arch = app.runningUnderARM64Translation ? 'arm64' : process.arch,
 } = {}) {
-  const reason = unsupportedReason({ platform, systemVersion, packaged: !!agentPlist && fs.existsSync(agentPlist) })
+  const packaged = platform === 'win32' ? app.isPackaged : !!agentPlist && fs.existsSync(agentPlist)
+  const reason = unsupportedReason({ platform, systemVersion, packaged, arch })
   if (reason) return unsupported(dir, reason)
+  if (platform === 'win32') return createWindowsRemoteControl({ onMenuChange })
   if (machine === undefined) machine = thisMachine()
 
   // Replaced by every enable the user agreed to and every disable, so a wait
   // still running stands down once a newer call has replaced its file or D has
   // gone, and leaves what it finds to that call.
   let current = new AbortController()
-  // One confirmation at a time. A page can call enable in a loop, and each call
-  // is a native dialog.
-  let confirming = false
+  const consent = createConsent()
   // Enables under way: the pairing each writes is its own to settle.
   let enabling = 0
+  let disabling = 0
   let reconciling = false
   // What the menu was last built from, so a change that leaves it as it was
   // rebuilds nothing.
@@ -304,12 +327,31 @@ function createRemoteControl({
   // D's state, none while D is another Mac's.
   const stateOf = () => (madeHere(dir, machine) ? readState(dir) : null)
 
-  const status = () => ({ ...toStatus(service(), stateOf(), isRunning), account: account() })
+  // The running process last asked about, whether it is a helper, and when: a
+  // helper that crashed can leave its pid to another process between two looks.
+  let known = null
+  /** Whether the helper of process `pid` still runs. */
+  function isServing(pid) {
+    if (!isRunning(pid)) {
+      known = null
+      return false
+    }
+    const at = performance.now()
+    if (pid !== known?.pid || at - known.at > timing.identity) known = { pid, at, helper: tellsHelper(pid) }
+    return known.helper
+  }
+
+  // Answers the item as `recovery` has it, so one a restart took away for a
+  // moment does not read as paused: Finder retires the Mac's folder for that.
+  const status = () => ({
+    ...toStatus(recovery.service(), stateOf(), isServing, recovery.state()),
+    account: account(),
+  })
 
   const failure = (error, message) => ({ ok: false, error, ...(message ? { message } : {}), status: status() })
 
-  function view() {
-    shown = menuView(status())
+  function shownState() {
+    shown = menuState(status())
     return shown
   }
 
@@ -322,8 +364,8 @@ function createRemoteControl({
   function notify() {
     const currentStatus = status()
     for (const listener of observers) listener(currentStatus)
-    const next = menuView(currentStatus)
-    if (next?.line === shown?.line && next?.paused === shown?.paused) return
+    const next = menuState(currentStatus)
+    if (next === shown) return
     shown = next
     onMenuChange()
   }
@@ -346,23 +388,46 @@ function createRemoteControl({
     }
   }
 
+  /** The state of the helper that runs now, or null. */
+  function liveState() {
+    const state = stateOf()
+    return toStatus('on', state, isServing).helper === null ? null : state
+  }
+
+  const recovery = createRecovery({
+    label: config.helperLabel,
+    dir,
+    helper: helperIn(agentPlist),
+    timing,
+    service,
+    setLoginItem,
+    stateOf,
+    liveState,
+    isServing,
+    waitFor,
+    busy: () => consent.open || enabling > 0 || reconciling,
+    onChange: notify,
+    run,
+    now,
+  })
+
   /**
    * Turn the helper off and delete D, the pairing, keys and tunnel with it.
    * D goes only once the item has: a helper that would not stop keeps its
    * folder whole, so what is left is the pairing it had rather than half of one.
    */
   async function teardown(signal) {
+    recovery.cancel()
     const pid = pidOf(stateOf())
-    if (service() !== 'off') {
-      if (!setLoginItem(false) || service() !== 'off') {
-        console.error('[remote] the login item did not unregister')
-        return { unregistered: false, removed: false }
-      }
-      // launchd stops the helper when the item goes. Deleting D under a helper
-      // still on its way out would race it writing `state` back, and `stopped`
-      // is the last thing it writes, so either that or its exit ends the wait.
-      if (pid) await waitFor(() => !isRunning(pid) || stateOf()?.state === 'stopped', timing.exit, signal)
+    if (service() !== 'off' && (!setLoginItem(false) || service() !== 'off')) {
+      console.error('[remote] the login item did not unregister')
+      return { unregistered: false, removed: false }
     }
+    // launchd stops the helper when the item goes, a moment ago perhaps, for a
+    // restart or a pause. Deleting D under a helper still on its way out would
+    // race it writing `state` back, and `stopped` is the last thing it writes,
+    // so either that or its exit ends the wait.
+    if (pid) await waitFor(() => !isServing(pid) || stateOf()?.state === 'stopped', timing.exit, signal)
     if (signal.aborted) return { unregistered: true, removed: false }
     try {
       removeDir(dir)
@@ -414,20 +479,9 @@ function createRemoteControl({
   }
 
   async function pair(scriptUrl, win) {
-    const url = scriptUrlFrom(scriptUrl)
-    if (!url) {
-      console.warn(`[remote] refusing to pair with '${forDisplay(String(scriptUrl)).slice(0, 120)}'`)
-      return failure('bad_url')
-    }
-    // A hosted build pairs only with its own deployment, so script running in
-    // the app, an injected one included, cannot hand this Mac to another
-    // server with one click on a dialog. A self-hosted build takes any host:
-    // its server may be reached through a tunnel or a Docker host name.
-    if (config.isSaas && new URL(url).origin !== config.pairingOrigin) {
-      console.warn(`[remote] refusing to pair with ${new URL(url).host}, which is not this build's server`)
-      return failure('bad_url')
-    }
-    if (confirming) return failure('cancelled')
+    const url = pairingUrl(scriptUrl)
+    if (!url) return failure('bad_url')
+    if (consent.open) return failure('cancelled')
     // Asked of the folder before the dialog, so the user is told what a yes
     // undoes. A pairing file alone is not a paired Mac: that is a pairing still
     // waiting for approval, which a new one simply replaces.
@@ -438,21 +492,17 @@ function createRemoteControl({
     // the old tunnel was superseded, so the folder stays and a pairing that
     // fails changes nothing. Any other helper (one from before, or none
     // running to say) has the folder taken down first.
-    const inPlace = replacing && held.supersedes === '1' && toStatus(service(), held, isRunning).helper !== null
-    confirming = true
-    let agreed
-    try {
-      agreed = await confirm(win, new URL(url).host, account(), { replacing })
-    } catch (err) {
-      console.warn(`[remote] the confirmation did not open: ${err.message}`)
-      agreed = false
-    } finally {
-      confirming = false
-    }
+    const inPlace = replacing && held.supersedes === '1' && toStatus(recovery.service(), held, isServing).helper !== null
+    const agreed = await consent.ask(() => confirm(win, new URL(url).host, account(), { replacing }))
     if (!agreed) return failure('cancelled')
 
     const signal = supersede()
-    return inPlace ? pairInPlace(url, signal) : pairAfterTeardown(url, signal, replacing)
+    if (inPlace) {
+      // Its helper is the one to pair, so an item a restart has away comes back.
+      recovery.standDown()
+      return pairInPlace(url, signal)
+    }
+    return pairAfterTeardown(url, signal, replacing)
   }
 
   /**
@@ -479,8 +529,9 @@ function createRemoteControl({
   async function pairAfterTeardown(url, signal, replacing) {
     // Only now, after the yes. Turning the old pairing off any earlier would
     // break the other account's computer even when this user cancels.
+    const was = recovery.service()
+    recovery.cancel()
     if (replacing) {
-      const was = service()
       const { unregistered, removed } = await teardown(signal)
       if (signal.aborted) return failure('not_started')
       // An old pairing that could not be taken down whole is left running as it
@@ -536,7 +587,7 @@ function createRemoteControl({
    * this asks only what the folder still holds.
    */
   async function reconcile() {
-    if (confirming || enabling || reconciling || service() !== 'on') return
+    if (consent.open || enabling || reconciling || service() !== 'on') return
     const state = stateOf()
     if (state?.tunnel_id || state?.pairing === 'running') return
     if (['paired', 'pairing', 'pairing.taken'].some((name) => fs.existsSync(path.join(dir, name)))) return
@@ -551,9 +602,11 @@ function createRemoteControl({
   }
 
   async function disable() {
+    disabling += 1
     try {
       await teardown(supersede())
     } finally {
+      disabling -= 1
       notify()
     }
     return status()
@@ -561,35 +614,62 @@ function createRemoteControl({
 
   /** The menu's switch: the login item goes, D and the pairing in it stay. */
   function pause() {
+    recovery.cancel()
     if (service() !== 'off') setLoginItem(false)
     notify()
     return status()
   }
 
   function resume() {
+    recovery.standDown()
     if (service() === 'off') setLoginItem(true)
     if (service() === 'needs_approval') openLoginItems()
     notify()
     return status()
   }
 
-  /** Poll for what the helper changed on its own, and undo one left on unpaired, this launch's included. */
+  /**
+   * Get remote control running again for a page, whatever stopped it: the
+   * status it leaves. Nothing for a Mac not paired, nor while it is paired or
+   * turned off, which settle the item themselves.
+   */
+  async function restart({ win } = {}) {
+    if (enabling || disabling || !status().paired) return status()
+    if (recovery.service() === 'off') {
+      // Ended by a disable or a pairing agreed to in another window, whose own
+      // work on the item and D may still be under way when the answer comes.
+      const { signal } = current
+      const agreed = await consent.ask(() => confirmResume(win, account()))
+      return agreed && !signal.aborted ? resume() : status()
+    }
+    if (service() !== 'needs_approval') await recovery.restart()
+    if (service() === 'needs_approval') openLoginItems()
+    return status()
+  }
+
+  /**
+   * Poll for what the helper changed on its own, undo one left on unpaired, this
+   * launch's included, and bring back one that is gone or out of date.
+   */
   function watch(ms = MENU_POLL_MS) {
     if (timer) return
     const tick = () => {
       void reconcile()
+      recovery.look(status())
       notify()
     }
     timer = setInterval(tick, ms)
     tick()
   }
 
+  /** For the quit: a promise it waits on where a restart has the item away, which is put back first. */
   function unwatch() {
     clearInterval(timer)
     timer = null
+    return recovery.close()
   }
 
-  return { dir, status, enable, disable, pause, resume, menuView: view, watch, unwatch, onStatus }
+  return { dir, status, look: status, enable, disable, restart, pause, resume, menuState: shownState, watch, unwatch, onStatus }
 }
 
 /**
@@ -608,14 +688,35 @@ function appWindowOf(event) {
 }
 
 function registerIpc(remote) {
-  ipcMain.handle('shell:remote-control-status', (event) => (appWindowOf(event) ? remote.status() : null))
+  // A server's own page can be older than this shell, and takes a PC for a Mac.
+  const isStranger = (options) => !!remote.pc && options?.pc !== true
 
-  ipcMain.handle('shell:remote-control-enable', (event, scriptUrl) => {
+  ipcMain.handle('shell:remote-control-status', (event, options) => {
+    if (!appWindowOf(event)) return null
+    return isStranger(options) ? unsupportedStatus('platform') : remote.look()
+  })
+
+  ipcMain.handle('shell:remote-control-enable', (event, scriptUrl, options) => {
     const win = appWindowOf(event)
-    return win ? remote.enable(scriptUrl, { win }) : null
+    const onProgress = (progress) => {
+      if (!win.isDestroyed()) win.webContents.send('shell:remote-control-progress', progress)
+    }
+    if (!win) return null
+    if (isStranger(options)) return { ok: false, error: 'unsupported', status: unsupportedStatus('platform') }
+    return remote.enable(scriptUrl, { win, linux: options?.linux, onProgress })
   })
 
   ipcMain.handle('shell:remote-control-disable', (event) => (appWindowOf(event) ? remote.disable() : null))
+
+  ipcMain.handle('shell:remote-control-restart', (event) => {
+    const win = appWindowOf(event)
+    return win ? remote.restart({ win }) : null
+  })
+
+  ipcMain.handle('shell:restart-computer', (event) => {
+    const win = appWindowOf(event)
+    return win && remote.restartComputer ? remote.restartComputer({ win }) : false
+  })
 }
 
 module.exports = { createRemoteControl, registerIpc, writePairing, helperDir, SERVICE_NAME, LOGIN_ITEMS_URL }

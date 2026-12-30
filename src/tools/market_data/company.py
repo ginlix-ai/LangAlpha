@@ -28,6 +28,7 @@ from .fiscal_periods import fiscal_period_lookup, period_name
 from .display import (
     _symbol_currency,
     resolve_listing,
+    with_price_currency,
 )
 from .company_quote import kv_table, plus, price_note, quote_lines, quote_precision
 from .index_overview import fetch_index_overview, index_overview_text
@@ -245,6 +246,8 @@ async def _gather_company(
         return _safe_result(got.get(name), [])
 
     income, cash_flow = listed("income"), listed("cash_flow")
+    if ref and ref.display_unit == "GBX":
+        ref = with_price_currency(ref, profile.get("currency"))
     cur = _symbol_currency(ref)
     stmt_cur = _reported_currency(income, _reported_currency(cash_flow, cur.currency))
     fiscal = fiscal_period_lookup(income)

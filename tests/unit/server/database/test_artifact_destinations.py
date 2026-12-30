@@ -6,12 +6,14 @@ the default. A chart's comments go only to its own workspace's threads."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
 
 from src.server.database import artifacts
 from src.server.database.artifacts import (
+    DestinationBot,
     Destinations,
     DestinationThread,
     delivery,
@@ -113,6 +115,43 @@ def test_unusable_threads_fall_through(preference):
     assert _picked(bound_archived)[1] == preference
 
 
+def _with_bot(found: Destinations) -> Destinations:
+    """Handed off by Wren; Scout is another of the caller's bots."""
+    return replace(
+        found,
+        bots=tuple(
+            DestinationBot(
+                bot_id=name, name=name, handle=name, settings=None, thread=_thread(name), made=made
+            )
+            for name, made in (("scout", None), ("wren", "work"))
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("preference", "expected"),
+    [
+        ("beside", ("wren", "bot")),
+        ("creator", (_CREATOR, "creator")),
+        ("new", (None, "new")),
+    ],
+)
+def test_handed_off_work_goes_to_its_bot_unless_the_owner_set_otherwise(preference, expected):
+    assert _picked(_with_bot(_destinations(preference))) == expected
+
+
+def test_an_assignment_beats_the_bot_and_unbinding_brings_it_back():
+    found = _with_bot(_destinations("beside", bound=_thread("scout")))
+    assert _picked(found) == ("scout", "bound")
+    thread, rule = found.automatic
+    assert (thread.thread_id, rule) == ("wren", "bot")
+
+
+def test_a_bot_that_cannot_take_the_file_leaves_the_chat_beside_it():
+    found = replace(_with_bot(_destinations("beside")), bots=())
+    assert _picked(found) == (_BESIDE, "beside")
+
+
 def test_new_with_an_archived_binding_starts_a_thread():
     found = _destinations("new", bound=_thread(_BOUND, usable=False))
     assert _picked(found) == (None, "new")
@@ -170,7 +209,9 @@ def test_a_chart_comment_goes_only_to_its_own_workspace():
     not Home's stand-in."""
     rule = " ".join(routing.destination_sql("l", "t", "tw").split())
     assert rule == (
-        "(t.archived_at IS NULL AND NOT t.group_chat AND (t.workspace_id = l.workspace_id"
+        "(t.archived_at IS NULL AND NOT t.group_chat"
+        " AND (t.bot_role = 'conversation' AND t.bot_chat_id IS NOT NULL) IS NOT TRUE"
+        " AND (t.workspace_id = l.workspace_id"
         " OR (l.kind IN ('drive', 'file') AND t.workspace_id = %(home_id)s)"
         " OR (l.kind = 'drive' AND NOT COALESCE(tw.config, '{}'::jsonb) ? 'home_stand_in'"
         " AND NOT EXISTS ( SELECT 1 FROM shared_workspaces s"

@@ -54,7 +54,9 @@
     "restore": "Restore",
     "markMemo": "Mark as memo",
     "unmarkMemo": "Remove memo mark",
-    "record": "Record"
+    "record": "Record",
+    "share": "Share by link",
+    "shareShort": "Share"
   },
   "file": {
     "version": "v{{seq}}",
@@ -178,6 +180,7 @@
     },
     "addWhy": "Add why",
     "whyFailed": "Could not record why",
+    "whyGiven": "This version already says why it was made.",
     "older": "Show older",
     "wasMemo": "This file was a memo. Its record is kept; saves since keep only the copy from before the last one.",
     "backToFile": "Back to the file",
@@ -232,6 +235,34 @@
   "views": {
     "label": "Drive views",
     "files": "Files"
+  },
+  "shared": {
+    "title": "Shared with me",
+    "back": "Back to Shared with me",
+    "none": "Nothing yet. Files shared with your teams show up here, and so does any shared link you open.",
+    "new": "Not opened yet",
+    "publicLink": "Public link",
+    "anyone": "Anyone",
+    "viewOnly": "View only",
+    "by": "Shared by {{by}}",
+    "byWith": "Shared by {{by}} with {{named}}",
+    "with": "Shared with {{named}}",
+    "columns": {
+      "by": "Shared by",
+      "with": "Shared with",
+      "changed": "Last change"
+    },
+    "saveCopyAsk": "Save a copy…",
+    "copyLink": "Copy link",
+    "remove": "Remove from this list",
+    "removed": "Removed {{name}} from this list",
+    "undo": "Undo",
+    "removeFailed": "Could not change the list",
+    "gone": "This link no longer opens for you. It may have been stopped, or shared with other people.",
+    "truncated_one": "Showing the latest file.",
+    "truncated_other": "Showing the latest {{count}} files.",
+    "short": "Shared",
+    "elsewhere": "This opens on a page of its own."
   },
   "spaces": {
     "label": "Drive spaces",
@@ -319,7 +350,10 @@
     "personal": "Only you can open it there.",
     "toTrash": "The original goes to the trash of {{from}}, with its earlier versions.",
     "open": "Open",
-    "within": "{{folder}} in {{space}}"
+    "within": "{{folder}} in {{space}}",
+    "linkStops_one": "Its shared link stops working.",
+    "anyLinkStops": "Any shared link to it stops working.",
+    "linkStops_other": "{{count}} shared links to files in it stop working."
   },
   "saveCopy": {
     "title": "Save {{name}} to Drive",
@@ -330,6 +364,20 @@
     "saved": "Saved {{name}} to {{folder}}",
     "open": "Open",
     "failed": "Could not save {{name}} to Drive"
+  },
+  "saveShared": {
+    "title": "Save a copy of {{name}}",
+    "description": "Later changes to the original won't reach your copy.",
+    "descriptionWithFiles": "Images and data it uses are saved with it. Later changes to the original won't reach your copy.",
+    "where": "Where to save it",
+    "workspaces": "Workspaces",
+    "starts": "Its computer is off and will start first.",
+    "submit": "Save a copy",
+    "saving": "Saving a copy of {{name}}",
+    "starting": "Starting the computer",
+    "copying": "Copying its files",
+    "saved": "Saved {{name}} to {{where}}",
+    "failed": "Could not save a copy of {{name}}"
   },
   "upload": {
     "title": "Uploads",
@@ -397,7 +445,18 @@
     "missing": "{{name}} is not in your Drive. It may have been moved or deleted.",
     "busy": "The server is busy and could not save {{name}}. Try again in a moment.",
     "taken": "Something named {{name}} is already there.",
+    "isFolder": "A folder named {{name}} is already there.",
+    "notFolder": "{{name}} cannot go there: that place is a file, not a folder.",
+    "blockedBy": "{{name}} cannot go there: {{blocker}} is a file, not a folder.",
     "badName": "The Drive cannot use the name {{name}}.",
+    "name": {
+      "tooLong": "That name is too long. The limit is about 255 English letters or 85 Chinese characters.",
+      "pathTooLong": "With the names of the folders it is in, that is too long. Use a shorter name, or a folder nearer the top.",
+      "tooDeep": "Folders go at most 32 levels deep. Use one nearer the top.",
+      "dot": "A name cannot be . or ..",
+      "edgeSpace": "A name cannot start or end with a space.",
+      "controlCharacter": "That name has a hidden character in it, such as a tab. Type it again without it."
+    },
     "noRoomFile": "{{name}} needs {{size}}, and only {{left}} of your {{max}} is free. Delete files to make room.",
     "noRoom": "{{name}} does not fit: only {{left}} of your {{max}} is free. Delete files to make room.",
     "changed": "{{name}} changed since you last looked. Look at it again, then try once more.",
@@ -414,5 +473,10 @@
     "onVersion": "On v{{seq}}",
     "onVersionTitle": "Comments made on version {{seq}}, shown read only",
     "seeOnVersion": "See it on v{{seq}}"
+  },
+  "link": {
+    "sharedPublic": "Shared by link with anyone",
+    "sharedOrganization": "Shared by link with the organization",
+    "sharedTeam": "Shared by link with a team"
   }
 }

@@ -83,10 +83,12 @@ def _stub_items(
     response: dict[str, Any] | None,
     open_run: str | None,
 ) -> list[dict[str, Any]]:
+    if open_run:
+        # A turn still going shows what its run streams. The settled row is an
+        # earlier attempt's, whose output, error and end are not this run's.
+        response = None
     response_id = str(response.get("conversation_response_id")) if response else None
-    # A turn still going shows what its run streams; an archive on its row is
-    # an earlier attempt's.
-    archived = [] if open_run else [
+    archived = [
         row for stored in archived_stream(response) or [] if (row := current_row(stored))
     ]
     closing = items.terminal_items(thread_id, response, archived)

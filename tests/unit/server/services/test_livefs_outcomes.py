@@ -50,14 +50,15 @@ def _lua(script: str):
         if line == "end":
             depth -= 1
             continue
-        line = line.replace("redis.call", "call").replace("tonumber", "int")
+        line = line.replace("redis.call", "call").replace("redis.pcall", "pcall")
+        line = line.replace("tonumber", "int").removeprefix("local ")
         if line.startswith("if ") and line.endswith(" then"):
             body.append("    " * depth + line[: -len(" then")] + ":")
             depth += 1
         else:
             body.append("    " * depth + line)
     namespace: dict[str, Any] = {}
-    exec("def script(call, KEYS, ARGV):\n" + "\n".join(body), namespace)
+    exec("def script(call, pcall, KEYS, ARGV):\n" + "\n".join(body), namespace)
     return namespace["script"]
 
 
@@ -76,6 +77,7 @@ class _FakeRedis:
         self.data: dict[str, Any] = {}
         self.ttl: dict[str, int] = {}
         self.now = 0
+        self.refuses: set[str] = set()
         self._expires: dict[str, int] = {}
         attach_pipeline(self)
 
@@ -85,7 +87,15 @@ class _FakeRedis:
             self._delete(key)
 
     def call(self, command: str, *args: Any, **kwargs: Any) -> Any:
+        if command.upper() in self.refuses:
+            raise ConnectionError(f"{command} refused")
         return getattr(self, f"_{command.lower()}")(*args, **kwargs)
+
+    def pcall(self, command: str, *args: Any) -> Any:
+        try:
+            return self.call(command, *args)
+        except ConnectionError as error:
+            return error
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -99,7 +109,7 @@ class _FakeRedis:
     async def eval(self, script: str, numkeys: int, *args: Any) -> Any:
         keys = {i + 1: k for i, k in enumerate(args[:numkeys])}
         argv = {i + 1: str(a) for i, a in enumerate(args[numkeys:])}
-        return _lua(script)(self.call, keys, argv)
+        return _lua(script)(self.call, self.pcall, keys, argv)
 
     def _get(self, key: str) -> Any:
         return self.data.get(key)
@@ -126,6 +136,11 @@ class _FakeRedis:
             self.ttl[key] = int(seconds)
             self._expires[key] = self.now + int(seconds)
         return key in self.data
+
+    def _ttl(self, key: str) -> int:
+        if key not in self.data:
+            return -2
+        return self._expires[key] - self.now if key in self._expires else -1
 
     def _delete(self, *keys: str) -> int:
         for key in keys:
@@ -372,7 +387,6 @@ async def test_who_a_command_runs_for_is_read_back_by_its_own_computer_and_call(
     await outcomes.open_call(COMPUTER, CALL_A, context)
 
     assert await outcomes.call_context(COMPUTER, CALL_A) == context
-    assert redis.ttl[f"livefs:{{{COMPUTER}}}:ctx:{CALL_A}"] == 86400
     for computer, call in ((COMPUTER, CALL_B), ("computer-2", CALL_A), (COMPUTER, None)):
         assert await outcomes.call_context(computer, call) is None
 
@@ -415,6 +429,109 @@ async def test_a_background_jobs_save_hours_after_launch_keeps_its_conversation(
     assert await outcomes.collect(COMPUTER, CALL_B, "thread-2") == []
     collected = await outcomes.collect(COMPUTER, "call-cccc0003", "thread-1")
     assert [(o["path"], o.get("late")) for o in collected] == [(f"{MEMORY}/a.md", True)]
+
+
+DAY = 86400
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("every", [16 * 60, DAY, 7 * DAY], ids=["minutes", "daily", "weekly"])
+async def test_a_program_that_keeps_calling_never_loses_its_conversation(redis, every):
+    """What a command left running calls under the command's id for as long as
+    it runs, so its filing lasts by its use and not by the command's age, and
+    its late reports keep reaching the thread that launched it."""
+    await outcomes.open_call(COMPUTER, CALL_A, _runs_in("thread-1"))
+    assert await outcomes.collect(COMPUTER, CALL_A, "thread-1") == []
+
+    while redis.now <= 30 * DAY:
+        redis.advance(every)
+        filed = await outcomes.call_context(COMPUTER, CALL_A)
+        assert filed is not None and filed.thread_id == "thread-1"
+
+    await outcomes.record(COMPUTER, CALL_A, _failed(f"{MEMORY}/a.md"))
+    assert len(await outcomes.collect(COMPUTER, CALL_B, "thread-1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_what_a_cancelled_command_left_running_still_reports(redis):
+    """A cancelled command collects nothing, so no result ever reads its own
+    list; its process's saves reach the thread's next command instead."""
+    await outcomes.open_call(COMPUTER, CALL_A, _runs_in("thread-1"))
+    redis.advance(2 * 3600)
+    await outcomes.record(COMPUTER, CALL_A, _failed(f"{MEMORY}/a.md"))
+
+    collected = await outcomes.collect(COMPUTER, CALL_B, "thread-1")
+    assert [(o["path"], o.get("late")) for o in collected] == [(f"{MEMORY}/a.md", True)]
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_runs_for_hours_keeps_its_reports_for_itself(redis):
+    """A subagent's command may run as long as its run does. Filed again as
+    it goes, its reports wait for it, the early ones too, however many other
+    commands of the thread are collected meanwhile."""
+    runs_in = _runs_in("thread-1")
+    await outcomes.open_call(COMPUTER, CALL_A, runs_in)
+    await outcomes.record(COMPUTER, CALL_A, _failed(f"{MEMORY}/early.md"))
+    for _ in range(15):
+        redis.advance(20 * 60)
+        await outcomes.open_call(COMPUTER, CALL_A, runs_in)
+    await outcomes.record(COMPUTER, CALL_A, _failed(f"{MEMORY}/late.md"))
+
+    assert await outcomes.collect(COMPUTER, CALL_B, "thread-1") == []
+    collected = await outcomes.collect(COMPUTER, CALL_A, "thread-1")
+    assert [(o["path"], o.get("late")) for o in collected] == [
+        (f"{MEMORY}/early.md", None), (f"{MEMORY}/late.md", None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_filing_nothing_uses_expires(redis):
+    await outcomes.open_call(COMPUTER, CALL_A, _runs_in("thread-1"))
+    await outcomes.collect(COMPUTER, CALL_A, "thread-1")
+    redis.advance(8 * DAY)
+
+    assert await outcomes.call_context(COMPUTER, CALL_A) is None
+    assert redis.data == {}
+
+
+@pytest.mark.asyncio
+async def test_a_busy_program_renews_its_filing_at_most_hourly(redis):
+    """Every request a program makes reads its filing; a write for each would
+    buy nothing."""
+    await outcomes.open_call(COMPUTER, CALL_A, _runs_in("thread-1"))
+    renewed = []
+    expire = redis._expire
+    redis._expire = lambda key, seconds: renewed.append(key) or expire(key, seconds)
+    for _ in range(3 * 60):
+        redis.advance(60)
+        await outcomes.call_context(COMPUTER, CALL_A)
+
+    assert 1 <= renewed.count(f"livefs:{{{COMPUTER}}}:ctx:{CALL_A}") <= 3
+
+
+@pytest.mark.asyncio
+async def test_reading_an_id_no_command_filed_files_nothing(redis):
+    """The id comes from the sandbox, and so may another computer's."""
+    await outcomes.open_call(COMPUTER, CALL_A, _runs_in("thread-1"))
+    redis.advance(DAY)
+    left = dict(redis._expires)
+
+    assert await outcomes.call_context(COMPUTER, CALL_B) is None
+    assert await outcomes.call_context("computer-2", CALL_A) is None
+
+    assert redis._expires == left
+    assert list(redis.data) == [f"livefs:{{{COMPUTER}}}:ctx:{CALL_A}"]
+
+
+@pytest.mark.asyncio
+async def test_a_filing_that_cannot_be_renewed_is_still_read(redis):
+    await outcomes.open_call(COMPUTER, CALL_A, _runs_in("thread-1"))
+    redis.advance(DAY // 2)
+    redis.refuses.add("EXPIRE")
+
+    filed = await outcomes.call_context(COMPUTER, CALL_A)
+
+    assert filed is not None and filed.thread_id == "thread-1"
 
 
 def test_a_call_id_outside_the_key_safe_shape_is_dropped():

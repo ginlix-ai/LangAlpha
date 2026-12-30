@@ -4,6 +4,8 @@
     "challenge": "A firewall in front of the server stopped this request until the page is reloaded. Reload it and try again."
   },
   "common": {
+    "viewUnavailable": "This view isn't available here.",
+    "viewFailed": "Couldn't load this view. Reload the page to try again.",
     "submit": "Submit",
     "staleBuild": {
       "title": "A new version is available",
@@ -36,6 +38,7 @@
     "done": "Done",
     "failed": "Failed",
     "language": "Language",
+    "languageNotSaved": "Your language was not saved to your account, so it may change back the next time you open the app.",
     "languageCurrent": "Language: {{language}}",
     "optional": "(Optional)",
     "sortable": {
@@ -47,7 +50,9 @@
       "dropped": "{{name}} was dropped over {{over}}.",
       "cancelled": "Moving {{name}} was cancelled."
     },
-    "infoAbout": "About {{name}}"
+    "infoAbout": "About {{name}}",
+    "quotedAsk": "“{{name}}”?",
+    "deleting": "Deleting..."
   },
   "auth": {
     "login": "Sign in",
@@ -125,7 +130,11 @@
       "weakPassword": "Password doesn't meet the requirements yet.",
       "otpExpired": "This link is invalid or has expired.",
       "samePassword": "Your new password must be different from your current one.",
-      "generic": "Something went wrong. Please try again."
+      "generic": "Something went wrong. Please try again.",
+      "loginFailed": "Login failed",
+      "signupFailed": "Sign up failed",
+      "linkNotSent": "Failed to send link",
+      "emailNotSent": "Failed to send email"
     }
   },
   "sidebar": {
@@ -202,10 +211,16 @@
       "settings": "Settings",
       "showMore_one": "Show {{count}} more",
       "showMore_other": "Show {{count}} more",
-      "threadsIn": "Show bots' threads in",
+      "displayOptions": "Bot display options",
+      "threadsIn": "Show threads in",
       "underBot": "Bot",
       "inWorkspace": "Workspace",
       "inBoth": "Both",
+      "threadsOrder": "Order threads by",
+      "orderCreated": "Created",
+      "threadsStart": "Threads start",
+      "startOpen": "Open",
+      "startFolded": "Folded",
       "moreBots_one": "{{count}} more bot",
       "moreBots_other": "{{count}} more bots",
       "showFewer": "Show fewer",
@@ -214,7 +229,11 @@
       "working": "Working…",
       "waiting": "Waiting for you",
       "you": "You: {{text}}",
-      "noMessages": "No messages yet"
+      "noMessages": "No messages yet",
+      "sharedTitle": "{{name}} in {{workspace}}",
+      "livesIn": "in {{workspace}}",
+      "unnamedWorkspace": "a shared workspace",
+      "openFailed": "Couldn't open your chat with {{name}}. Try again."
     }
   },
   "workspace": {
@@ -304,7 +323,12 @@
     "filesUploadNote": "Uploaded after workspace is created · 50 MB max per file",
     "dragFilesHere": "Drag files here or ",
     "clickToBrowse": "click to browse",
-    "cosWorksOn": "Works on"
+    "cosWorksOn": "Works on",
+    "deleteConfirm": {
+      "title": "Delete Workspace",
+      "ask": "Are you sure you want to delete the workspace",
+      "cannotUndo": "This action cannot be undone. All data in this workspace will be permanently deleted."
+    }
   },
   "computer": {
     "nameLabel": "Name",
@@ -320,6 +344,7 @@
     "provider": {
       "label": "Provider",
       "daytonaDesc": "Container-based sandbox",
+      "daytonaV2Desc": "MicroVM, picks up where it left off",
       "e2bDesc": "MicroVM",
       "dockerDesc": "Runs on this machine",
       "sshDesc": "Any Linux server or Mac",
@@ -391,6 +416,8 @@
       "primary": "This is your primary computer. Make another computer primary first, and Home moves there.",
       "hasWorkspaces": "A workspace not listed here is on it now. Check the list and try again.",
       "busy": "This computer is busy. Try again in a moment.",
+      "turnActive": "A chat in Home is still running. Wait for it to finish or stop it, then remove this computer.",
+      "commandRunning": "A command is still running on this computer. Wait for it to end or stop it in its chat, then remove this computer.",
       "onlyComputer": "This is your only computer, so it can't be removed. Add another computer first.",
       "handbackOwed": "Files written on this computer while {{mac}} was away haven't been copied back into Home yet. Try again once {{mac}} is back."
     },
@@ -497,19 +524,21 @@
     },
     "ssh": {
       "filesBackup": "Back up workspace files",
-      "filesBackupHint": "Keeps a copy of each workspace's files on the server, so a lost folder can be restored. Version control and dependency folders are left out.",
+      "filesBackupHint": "A copy on the server, so a lost folder can be restored.",
       "previewLabel": "Preview",
-      "previewNotice": "Connecting your own machine is new, so use it with care. The agent can do anything the account you connect can do, so connect an account made for it rather than your own.",
-      "pairIntro": "Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:",
+      "previewNotice": "The agent will be able to do anything your account there can.",
+      "pairIntro": "Run this on your Linux computer or Mac",
       "existingHelper": "Existing helper",
       "existingSSH": "SSH server",
-      "apt": "Ubuntu / Debian",
-      "standalone": "Standalone · no sudo",
       "showLink": "Show pairing link",
       "hideLink": "Hide pairing link",
       "aptIntro": "Ubuntu 22.04+ or Debian 12+ with systemd. On WSL, keep the distribution running.",
       "installApt": "Install with APT",
-      "aptScope": "Add the signed APT source, limit it to the helper and install or update the helper. Requires curl and sudo.",
+      "aptScope": "Add the signed APT source, limit it to the helper and install or update the helper. If this machine installs updates automatically, the helper is included. Requires curl and sudo.",
+      "restrictedNetwork": "On a restricted network?",
+      "restrictedInstall": "If APT is blocked on Ubuntu 22.04, ask your administrator for the installer and a kit for your processor. Verify the checksum through a separate trusted channel, then run the installer before pairing.",
+      "restrictedInstructions": "Kit installation instructions",
+      "restrictedConnect": "Pairing still needs access to the server and SSH gateway. If the SSH port is blocked, helper 0.6 or later can try a secure WebSocket on port 443 when the administrator enables it.",
       "aptCommand": "APT install command",
       "connectPackage": "With helper 0.3.0 or later installed, run this as your regular user without sudo.",
       "connectCommand": "connection command",
@@ -523,15 +552,14 @@
       "adoptInfo": "Wait for tasks to finish. Install the package, then run this as the connected user. It restarts the connection and keeps this computer and its files. No new pairing is needed.",
       "adoptCommand": "migration command",
       "linuxHelper": "Linux / WSL helper",
-      "linuxSources": "Using a mirror or a local copy?",
-      "linuxSourceHelp": "Before running the command, save the HTTPS mirror URL in ~/.langalpha/mirror or copy the release archives to ~/.langalpha/downloads/ with their original names. Ask your administrator for the files for your processor.",
       "runtime": "Python environment",
       "full": "Full",
       "minimal": "Minimal",
-      "reuse": "Reuse Python and local packages",
+      "reuse": "Use Python and packages already on this computer",
+      "aboutSize": "About {{size}}.",
+      "reuseSaves": "Use Python and packages already on this computer (saves about {{size}})",
       "nextStart": "Changes apply the next time you start this computer.",
       "stopFirst": "You can edit these settings when the computer is disconnected.",
-      "recommendReuse": "We recommend reuse to save about {{size}}.",
       "checkingFiles": "Checking local files…",
       "downloadingFiles": "Downloaded {{done}} of {{total}}",
       "installingFiles": "Installing Python packages…",
@@ -539,18 +567,11 @@
       "reusedPackages_one": "Reused {{count}} package",
       "preparingRuntime": "Setting up Python…",
       "saveFailed": "Could not save the Python environment. Refresh and try again.",
-      "fullTools": "Includes data analysis, document and browser tools.",
-      "minimalTools": "Basic Python tools. Switch to Full in computer details for pandas, document and browser tools.",
-      "estimatedDownload": "Estimated download",
-      "compareDownloads": "Full {{full}} · Minimal {{minimal}}",
-      "alreadyHere": "The files for this option appear to be available locally.",
+      "fullTools": "Data analysis, document and browser tools.",
+      "minimalTools": "Basic Python only. You can switch to Full later.",
+      "alreadyHere": "Already on this computer.",
       "preferMinimal": "Disk space is low. Consider Minimal and leave room for installation.",
-      "pythonFound": "System Python 3.12 detected. ",
-      "localMatches": "{{matches}} package matches. ",
-      "estimatedSavings": "Estimated savings with reuse: {{size}}.",
-      "typicalSizes": "Typical first download is 520 MiB for Full or 75 MiB for Minimal.",
       "reuseHint": "Checks system Python, pip and uv caches, local environments and ~/.langalpha/wheels/. Only verified files are reused. Missing files download automatically.",
-      "linuxIntro": "Run in Linux or WSL as your regular user. This installs a background service using systemd. No SSH server is needed. Keep WSL running to stay connected.",
       "pairIntroLocal": "Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.",
       "pairLoading": "Getting your command...",
       "viewScript": "View script",
@@ -564,7 +585,7 @@
       "limitReached_one": "You can have only {{count}} SSH computer. Remove it to add another.",
       "limitReached_other": "You can have up to {{count}} SSH computers. Remove one to add another.",
       "pairUnavailable": "The one-line command is not available on this server, so set it up by hand.",
-      "manualLink": "Set it up by hand instead",
+      "manualLink": "Set it up by hand",
       "pairingLink": "Use the one-line command instead",
       "addressLabel": "Host or SSH command",
       "addressHint": "Add :2222 for another port.",
@@ -585,7 +606,7 @@
       "diskFree": "{{free}} free",
       "sudoRoot": "Connecting as root.",
       "sudoYes": "sudo available",
-      "sudoNo": "sudo is not available. Some tools may not install.",
+      "sudoNo": "No sudo, so some tools may not install.",
       "claudeCodePolicy": "Your organization's Claude Code policy is installed on this computer, so Claude Code models won't run here.",
       "folder": "Folder",
       "folderHint": "Where workspaces are kept on your machine.",
@@ -606,30 +627,35 @@
         "rateLimited_one": "This account has tried too many SSH connections in the last hour. Try again in {{count}} minute.",
         "rateLimited_other": "This account has tried too many SSH connections in the last hour. Try again in {{count}} minutes.",
         "generic": "Could not connect. Try again."
-      }
+      },
+      "addLinux": "Use the helper instead",
+      "runThere": "Run this on your Linux or WSL computer",
+      "runHere": "Run this on the computer running {{brand}}",
+      "withNode": "With Node.js",
+      "withoutNode": "Without Node.js",
+      "useSshServer": "Use SSH instead"
     },
     "remoteControl": {
       "cardTitle": "This Mac",
       "cardDesc": "Works even with {{brand}} closed",
       "alreadyAdded": "Already added",
-      "title": "Remote control of this Mac",
-      "intro": "{{brand}}'s agent will work on this Mac as {{account}}, with everything that account can do.",
-      "meansLabel": "What it means",
-      "meansAccess": "It can run any command and read or change any file {{account}} can, in any folder. Its work stays in the folder you pick, but nothing on this Mac holds it there.",
-      "meansBackground": "It keeps working after you close {{brand}}. Remote control runs in the background and starts again when you log in, until you turn it off.",
-      "meansCredentials": "It can read what command line tools keep for {{account}}, such as Git and cloud sign-ins, and reach your home or office network.",
       "turnOn": "Turn on remote control",
       "tryAgain": "Try again",
       "failed": "Couldn't turn on remote control. Try again.",
-      "insecure": "Remote control needs this server's address to start with https, so this Mac can trust the pairing it is sent.",
       "thisMacBadge": "This Mac",
+      "thisMacBadge_pc": "This PC",
       "provider": "Remote control",
       "asAccount": "as {{account}}",
-      "paused": "Remote control is paused. Resume it from the {{brand}} menu.",
       "cardTitlePc": "This PC",
-      "windowsSoon": "Windows support is coming soon",
       "needsApp": "Needs the desktop app",
       "needsAppHint": "To add this Mac, <download>get the desktop app</download> and open this form there."
+    },
+    "thisMac": {
+      "stopped": "Connection stopped",
+      "reconnecting": "Reconnecting",
+      "paused": "Paused",
+      "held": "Blocked by macOS",
+      "noRoute": "Can't connect"
     },
     "card": {
       "spec": "Spec",
@@ -670,6 +696,23 @@
       "failed": "Couldn't move Home, so nothing was removed. Try again.",
       "movedNotRemoved": "Home moved to {{home}}, but {{name}} wasn't removed."
     },
+    "removeMove": {
+      "stopped": "{{workspace}} couldn't be moved, so {{name}} wasn't removed.",
+      "alreadyMoved_one": "1 workspace has already moved.",
+      "alreadyMoved_other": "{{count}} workspaces have already moved.",
+      "movedNotRemoved": "Its workspaces moved, but {{name}} wasn't removed.",
+      "reason": {
+        "running": "Work started on the computer again.",
+        "busy": "The computer is busy. Try again in a moment.",
+        "noRoom": "The computer doesn't have enough free disk for the move.",
+        "noBackup": "It has no backup to restore from.",
+        "sourceUnavailable": "The computer couldn't be reached to copy its files.",
+        "targetUnavailable": "The computer it was moving to isn't available right now.",
+        "interrupted": "The move was interrupted. Try again.",
+        "cancelled": "The move was cancelled.",
+        "moveInProgress": "Another workspace is already moving. Try again once it has moved."
+      }
+    },
     "unsavedReason": {
       "too_large": "Too large to back up here. Move or split it.",
       "too_large_sized": "Too large to back up here ({{size}}). Move or split it.",
@@ -702,30 +745,25 @@
       "detail": {
         "asleep": "It reconnects when it wakes.",
         "shut_down": "It reconnects once it's turned on.",
-        "stopped": "Its helper stopped. It reconnects once the helper runs again.",
-        "silent": "It may be off or offline. If it's on, run {{command}} there.",
+        "stopped": "If the computer is on, reconnect it.",
+        "silent": "It may be off or offline. If it's on, reconnect it.",
         "updating": "It reconnects once the update finishes.",
-        "removed": "Its helper was removed, so it can't connect.",
-        "blocked": "It can't reach the connection server, which the network may block. Run {{command}} there.",
-        "failing": "Its helper says {{why}}. Run {{command}} there.",
-        "failingError": "Its last try failed ({{error}}). Run {{command}} there.",
-        "failingNoWhy": "Run {{command}} there to see why."
-      },
-      "folderPlaceholder": "folder",
-      "detailRemoteControl": {
-        "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
-        "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on.",
+        "removed": "Its helper was removed. Reconnect it to put the helper back.",
         "blocked": "It can't reach the connection server, which the network may block. See its checks in the computer's details.",
         "failing": "Its helper says {{why}}. See its checks in the computer's details.",
         "failingError": "Its last try failed ({{error}}). See its checks in the computer's details.",
         "failingNoWhy": "See its checks in the computer's details to find out why."
       },
-      "detailScript": {
-        "silent": "It may be off or offline. If it's on, check that its tunnel's service is running, and see {{log}} there for why it can't connect."
+      "folderPlaceholder": "folder",
+      "detailRemoteControl": {
+        "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
+        "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on."
       },
       "outdatedMac": "This Mac's {{brand}} app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update {{brand}} on this Mac.",
       "outdated": "Its helper is out of date, so it can't say why it disconnects or run diagnostics. Update the helper on that machine.",
       "keepAwakeLink": "Keep it awake",
+      "networkSlowShort": "Slow connection",
+      "networkDropsShort": "Unstable connection",
       "crashed_one": "Its helper stopped unexpectedly {{count}} time in the last day and restarted.",
       "crashed_other": "Its helper stopped unexpectedly {{count}} times in the last day and restarted.",
       "crashedAtLeast": "Its helper stopped unexpectedly {{max}} or more times in the last day and restarted.",
@@ -742,6 +780,7 @@
       "check": {
         "dns_gateway": "Connection server's address",
         "tcp_gateway": "Connection server",
+        "wss_gateway": "Connection over port 443",
         "https_api": "{{brand}}'s server",
         "gateway_host_key": "Connection server's key",
         "clock": "Clock",
@@ -753,6 +792,7 @@
         "timed_out": "Timed out",
         "refused": "Refused",
         "reset": "Connection reset",
+        "stalled": "Stopped responding",
         "dns": "Name doesn't resolve",
         "tls": "Secure connection failed",
         "http": "Answered with HTTP {{status}}",
@@ -764,6 +804,8 @@
       "why": {
         "dns_gateway": "the connection server's address doesn't resolve",
         "tcp_gateway": "the connection server can't be reached",
+        "wss_gateway": "the connection over port 443 failed ({{failure}})",
+        "and": " and ",
         "https_api": "{{brand}}'s server can't be reached",
         "gateway_host_key": "the connection server's key doesn't match the pairing",
         "clock": "its clock is off",
@@ -794,7 +836,7 @@
       "remoteControlUp": "It stays connected while your Mac is awake and online, even with the app closed.",
       "remoteControlDown": "Wake your Mac and check that it's online. It connects by itself, even with the app closed.",
       "tunnelUp": "It stays connected while it's on and online.",
-      "tunnelDown": "It connects by itself whenever it's on and online.",
+      "tunnelDown": "It connects by itself whenever it's on and online. If it's on and stays offline, reconnect it.",
       "directUp": "It is reached over SSH each time it is used.",
       "directDown": "It's tried again the next time it's used. Check that it's on and online."
     }
@@ -828,7 +870,17 @@
     "noArchivedThreads": "No archived threads",
     "failedPinThread": "Failed to pin thread. Please try again.",
     "failedUnpinThread": "Failed to unpin thread. Please try again.",
-    "failedArchiveThread": "Failed to archive thread. Please try again."
+    "failedArchiveThread": "Failed to archive thread. Please try again.",
+    "deleteConfirm": {
+      "title": "Delete Thread",
+      "ask": "Are you sure you want to delete the thread",
+      "cannotUndo": "This action cannot be undone. All data in this thread will be permanently deleted."
+    },
+    "deleteGroupChatConfirm": {
+      "title": "Delete group chat",
+      "ask": "Are you sure you want to delete the group chat",
+      "cannotUndo": "This action cannot be undone. All data in this group chat will be permanently deleted."
+    }
   },
   "share": {
     "copyLink": "Copy link"
@@ -894,7 +946,7 @@
     "cliQueue": {
       "runMore": "Run more at once"
     },
-    "placeholderDefault": "Type / for skills, @ for files",
+    "placeholderDefault": "Type / for skills, @ for threads and bots",
     "modelSelector": {
       "effortNone": "Off",
       "effortMinimal": "Minimal",
@@ -943,7 +995,9 @@
       "unread": "Unread",
       "showMore_one": "{{count}} more group chat",
       "showMore_other": "{{count}} more group chats"
-    }
+    },
+    "tooManyRequests": "Too many concurrent requests. Please wait a moment.",
+    "rateLimited": "Rate limit exceeded. Please try again later."
   },
   "context": {
     "quote": {
@@ -1007,7 +1061,8 @@
         },
         "remoteControl": {
           "title": "Turn on remote control",
-          "desc": "Let the agent work on this Mac, even with {{brand}} closed."
+          "desc": "Let the agent work on this Mac, even with {{brand}} closed.",
+          "desc_pc": "Let the agent work on this PC, even with {{brand}} closed."
         },
         "integrations": {
           "title": "Connect a chat app",
@@ -1056,7 +1111,7 @@
       "defaultModel": "Default model",
       "defaultModelDesc": "Runs every conversation, in one workspace or across all of them.",
       "backgroundModel": "Background model",
-      "backgroundModelDesc": "Runs background work: thread titles and reading web pages.",
+      "backgroundModelDesc": "Runs background work: thread titles, suggested messages and reading web pages.",
       "backgroundPlaceholder": "Select background model...",
       "defaultsToBackground": "Defaults to the background model",
       "backgroundSameAsDefault": "Same as Default model",
@@ -1132,9 +1187,13 @@
         "turnOn": "Turn on Claude Code",
         "mac": {
           "name": "Your Mac, with Remote control",
+          "name_pc": "This PC, with Remote control",
           "noteBrowser": "Get the {{brand}} app for Mac, then turn on Remote control in it.",
+          "noteBrowser_pc": "Get the latest {{brand}} app for Windows, then turn on Remote control in it.",
           "noteDesktop": "Lets the {{brand}} Agent work on this Mac, where Claude Code then runs.",
+          "noteDesktop_pc": "Lets the {{brand}} Agent work on this PC, where Claude Code then runs.",
           "getApp": "Get the Mac app",
+          "getApp_pc": "Get the Windows app",
           "turnOn": "Turn on Remote control"
         },
         "ssh": {
@@ -1156,6 +1215,7 @@
           "body": "You can sign in to Claude here once it's back online.",
           "bodyMany": "You can sign in to Claude here once one is back online.",
           "helper": "Open {{brand}} on this Mac and check that Remote control is on.",
+          "helper_pc": "Check that it's on and online, and that Remote control is on there.",
           "ssh": "Check that it's on and accepts SSH from {{brand}}."
         },
         "ready": {
@@ -1236,39 +1296,18 @@
     "near": "You've used {{percent}}% of your Claude plan's {{window}} limit. It resets at {{time}}.",
     "limitDetail": "{{short}} limit used up, resets {{time}}"
   },
-  "claudeCodeAnnouncement": {
-    "title": "Native Claude Code mode is here",
-    "body": "It runs Claude Code itself, the same as running it yourself, and it's the way we recommend.",
-    "endsOn": "The old sign-in ends on {{date}}. To keep using your Claude plan, switch before then.",
-    "switch": "Switch to Claude Code",
+  "claudeSignInRetired": {
+    "title": "The Claude sign-in has ended",
+    "body": "Where you had picked one of its models, the default model runs now.",
+    "bodyKeepPlan": "Where you had picked one of its models, the default model runs now. To keep using your Claude plan, set up Claude Code.",
+    "setUp": "Set up Claude Code",
+    "pickModel": "Choose a model",
     "learnMore": "Learn more",
     "dismiss": "Dismiss"
   },
   "palette": {
-    "copyFailed": "Couldn't copy to the clipboard",
-    "untitledThread": "Untitled thread",
     "analystIn": "Analyst in {{workspace}}",
-    "askTitle": "Ask “{{query}}”",
-    "kind": {
-      "bot": "Bot"
-    },
-    "do": {
-      "open": "Open",
-      "openInNewTab": "Open in new tab",
-      "copyLink": "Copy link",
-      "ask": "Ask",
-      "openAtTurn": "Open at this turn",
-      "openThread": "Open thread",
-      "copyPath": "Copy path"
-    },
-    "search": "Search",
-    "inThisThread": "{{agent}}, in this thread",
-    "you": "You",
-    "pinned": "Pinned",
-    "unpinned": "Unpinned",
-    "rename": {
-      "placeholder": "New title"
-    }
+    "search": "Search"
   },
   "report": {
     "menuItem": "Report a problem",
@@ -1512,7 +1551,7 @@
       "accept": "Allow access",
       "required": "Choose an organization or team Drive you can access yourself."
     },
-    "placeholder": "Type / for commands, @ for files",
+    "placeholder": "Type / for commands, @ for threads",
     "kicker": "Shared · {{organization}}",
     "sectionLabel": "Shared workspaces in {{organization}}",
     "edit": "Edit workspace",
@@ -1602,7 +1641,9 @@
       "badName": "That name can't be used. Try another.",
       "generic": "That didn't work. Try again.",
       "teamNotYours": "You can only choose a team you're in.",
-      "teamNotFound": "That team no longer exists. Choose another."
+      "teamNotFound": "That team no longer exists. Choose another.",
+      "hasBots": "Move or remove its bots first: {{bots}}",
+      "hasBotsUnnamed": "Move or remove its bots first."
     },
     "shareOut": {
       "label": "Sharing outside this workspace",
@@ -1633,6 +1674,18 @@
       "noMatches": "No matching teams.",
       "alsoIn": "Also in {{team}}",
       "everyoneClears": "Anyone in the organization can open it. Turning this on removes all selected teams."
+    },
+    "botMakers": {
+      "label": "Who can make bots here",
+      "help": "A bot made here runs in this workspace, on its computer and with its memory, for everyone in it.",
+      "members": "Members",
+      "membersBody": "Anyone in this workspace can make a bot here.",
+      "managers": "Managers only",
+      "managersBody": "Only managers make bots here. Bots already made stay."
+    },
+    "botOutsideCalls": {
+      "label": "Calls from other workspaces",
+      "help": "Let this workspace's bots be called from other workspaces' group chats. There they can read this workspace's files and memory to answer, but can't run code or save anything."
     }
   },
   "cliApproval": {

@@ -28,6 +28,12 @@ export const FRAME_PROMPT_GAP_MS = 1500;
 /** Marks a frame whose focus is watched (`WIDGET_FRAME` carries it). */
 export const WIDGET_FRAME_ATTR = 'data-widget-frame';
 /**
+ * Marks a frame shown modal over the whole window. Focus is its to take, and
+ * with no other frame in reach, an activation that is not this page's own can
+ * only have come from it, so neither pointer nor Tab has to vouch for it.
+ */
+export const SOLE_FRAME_ATTR = 'data-sole-frame';
+/**
  * Gecko can move focus into a frame by script with no event here at all, so
  * focus is also read on a timer.
  */
@@ -47,6 +53,11 @@ let lastActive: Element | null = null;
 
 function isWidgetFrame(el: Element | null): el is HTMLIFrameElement {
   return el instanceof HTMLIFrameElement && el.hasAttribute(WIDGET_FRAME_ATTR);
+}
+
+/** The pointer is on the frame, Tab brought focus in, or there is nowhere else to be. */
+function isEntered(frame: HTMLIFrameElement): boolean {
+  return underPointer === frame || keyboardEntered === frame || frame.hasAttribute(SOLE_FRAME_ATTR);
 }
 
 /**
@@ -170,7 +181,7 @@ export function userActedInFrame(frame: HTMLIFrameElement): boolean {
   const now = performance.now();
   if (now - lastParentGesture < ACTIVATION_MS) return false;
   if (now - (tookFocus.get(frame) ?? -Infinity) < ACTIVATION_MS) return false;
-  if (underPointer !== frame && keyboardEntered !== frame) return false;
+  if (!isEntered(frame)) return false;
   if (now - (lastAccepted.get(frame) ?? -Infinity) < FRAME_PROMPT_GAP_MS) return false;
   lastAccepted.set(frame, now);
   return true;
@@ -186,7 +197,7 @@ export function userActedInFrame(frame: HTMLIFrameElement): boolean {
 export function retryAfterRefusal(frame: HTMLIFrameElement): number | null {
   if (!watching) return null;
   if (document.activeElement !== frame || navigator.userActivation?.isActive !== true) return null;
-  if (underPointer !== frame && keyboardEntered !== frame) return null;
+  if (!isEntered(frame)) return null;
   const at = Math.max(lastParentGesture, tookFocus.get(frame) ?? -Infinity) + ACTIVATION_MS;
   return at > performance.now() ? at : null;
 }

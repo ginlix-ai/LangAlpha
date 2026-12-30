@@ -33,6 +33,13 @@ export interface Quote {
   currency: string | null;
   /** Null when the row carries nothing that can be stated. */
   freshness: Freshness | null;
+  /**
+   * ISO time the price was last confirmed, once its refreshes have stopped
+   * landing; `freshness` is then `stale`, which is what a kit from before this
+   * field shows. Null while they land, which says nothing of the price itself:
+   * a provider can answer with an old one, and `freshness` says so.
+   */
+  staleSince: string | null;
 }
 
 /** `time` is seconds on the market's wall clock, read as UTC: format it in UTC to show market time. */

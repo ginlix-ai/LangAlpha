@@ -88,6 +88,9 @@ export function useThreadPrivacy(threadId: string | null | undefined, workspaceI
   }
   const info = thread?.shared;
   if (!info || thread?.thread_id !== threadId) return NONE;
+  // A workspace bot's conversation keeps what it was made as: a person's
+  // private chat or the bot's calls, which the chat's own note words.
+  if (thread.bot_role === 'conversation') return NONE;
   const standing = threadStanding(info, user?.user_id, entry.shared.can_manage);
   const shared = standing.sharedWithWorkspace;
   const privacy: ThreadPrivacy = {

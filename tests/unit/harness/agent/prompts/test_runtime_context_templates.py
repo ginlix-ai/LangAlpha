@@ -79,6 +79,10 @@ ENVELOPE_CASES: dict[str, dict] = {
         "path": ".agents/user/memory/memory.md",
         "content": "- [Style](feedback_style.md) how they want reports written",
     },
+    "envelope/baseline_open_work.md.j2": {
+        "path": ".agents/bots/4994ebdb/open_work.md",
+        "content": "## Working on\n- The Lisbon memo",
+    },
     "envelope/baseline_identity.md.j2": {
         "name": "Alan",
         "timezone": "America/New_York",
@@ -87,7 +91,7 @@ ENVELOPE_CASES: dict[str, dict] = {
     },
     "envelope/baseline_files.md.j2": {},
     "envelope/baseline_model.md.j2": {
-        "content": "Claude Opus 5.5, reasoning effort high",
+        "content": "Claude Opus 5.6, reasoning effort high",
     },
     "envelope/baseline_mcp_servers.md.j2": {
         "content": "### market_data\n- get_quote: the last trade",
@@ -122,6 +126,7 @@ ALL_CASES = {**STATIC_CASES, **ENVELOPE_CASES}
 BASELINE_TEMPLATES = [
     "envelope/baseline_agentmd.md.j2",
     "envelope/baseline_memory.md.j2",
+    "envelope/baseline_open_work.md.j2",
     "envelope/baseline_identity.md.j2",
     "envelope/baseline_files.md.j2",
     "envelope/baseline_model.md.j2",
@@ -141,6 +146,7 @@ BASELINE_TEMPLATES = [
 ALWAYS_LABELLED = [
     "envelope/baseline_agentmd.md.j2",
     "envelope/baseline_memory.md.j2",
+    "envelope/baseline_open_work.md.j2",
     "envelope/baseline_identity.md.j2",
     "envelope/baseline_files.md.j2",
 ]
@@ -290,7 +296,7 @@ class TestBaselineDeterminism:
         main = _render("envelope/baseline_model.md.j2", "detailed")
         assert main.strip() == (
             "<model>\n"
-            "You run on Claude Opus 5.5, reasoning effort high. The user picks the "
+            "You run on Claude Opus 5.6, reasoning effort high. The user picks the "
             "model; `la models list` shows the models they can run and who each "
             "one bills to.\n"
             "</model>"

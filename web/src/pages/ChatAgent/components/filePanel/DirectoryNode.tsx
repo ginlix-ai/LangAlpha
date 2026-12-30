@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { CheckSquare, ChevronDown, ChevronRight, Folder, Square } from 'lucide-react';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ContextMenuData, TreeNode } from './types';
@@ -73,6 +74,7 @@ export function DirectoryNode({
   openPaths, activePath,
   onAddContext, setContextMenu, activeContextPath,
 }: DirectoryNodeProps): React.ReactElement {
+  const { t } = useTranslation();
   const isRoot = node.name === '/';
   const isCollapsed = isRoot ? false : !expandedDirs.has(node.fullPath);
   const allFiles = collectTreeFiles(node);
@@ -187,7 +189,7 @@ export function DirectoryNode({
                   <span className="file-panel-row-status">
                     <span
                       className={`file-panel-backup-dot ${backedUpSet.has(filePath) ? 'backed-up' : 'modified'}`}
-                      title={backedUpSet.has(filePath) ? 'Backed up' : 'Modified since last backup'}
+                      title={backedUpSet.has(filePath) ? t('filePanel:backedUp') : t('filePanel:modifiedSinceBackup')}
                     />
                   </span>
                 )}

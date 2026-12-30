@@ -1,5 +1,5 @@
 """What a chat request sent from a chart adds to its turn: the selections
-made on the chart, and the charts on screen for the turn's snapshots."""
+made on the chart, and the charts on screen."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from src.server.utils.chart_selection_context import (
     parse_chart_selection_contexts,
     serialize_chart_selections_for_metadata,
 )
-from src.server.utils.chart_view_context import chart_views_env
+from src.server.utils.chart_view_context import chart_views_env, on_screen_reminder
 
 
 def read(request: Any) -> ChatTurnContext:
@@ -23,7 +23,8 @@ def read(request: Any) -> ChatTurnContext:
         if selections
         else {}
     )
-    reminder = build_chart_selection_reminder(selections)
+    on_screen = on_screen_reminder(request.chart_views, request.additional_context)
+    reminder = "".join(filter(None, (on_screen, build_chart_selection_reminder(selections)))) or None
     job_env = chart_views_env(request.chart_views)
     # The CLI can offer layouts even when this turn starts outside a chart.
     job_env["LANGALPHA_MARKET_LAYOUTS"] = "1"

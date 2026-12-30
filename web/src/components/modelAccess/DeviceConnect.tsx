@@ -11,7 +11,7 @@ import {
   subscriptionKey,
   type DeviceCode,
   type DevicePollResult,
-  type DeviceProvider,
+  type SubscriptionProvider,
 } from '@/api/oauth';
 import { failureFromError, nextPollStep, type DeviceFailure, type PollOutcome } from './devicePoll';
 import { SubscriptionBefore } from './SubscriptionBefore';
@@ -31,7 +31,7 @@ const TRANSIENT = new Set<DeviceFailure>(['redis_unavailable', 'upstream_unavail
  * provider's page arrives with the code filled in; a provider without it keeps
  * the paste steps whatever the server says.
  */
-const PREFILL: Record<DeviceProvider, boolean> = { 'codex-oauth': false, 'grok-oauth': true };
+const PREFILL: Record<SubscriptionProvider, boolean> = { 'codex-oauth': false, 'grok-oauth': true };
 
 type Phase =
   | { kind: 'before' }
@@ -70,7 +70,7 @@ export function DeviceConnect({
   onConnected,
   onCancel,
 }: {
-  provider: DeviceProvider;
+  provider: SubscriptionProvider;
   onConnected: (result: DevicePollResult) => void;
   /** Leaves the flow; absent where the surrounding page has its own way back. */
   onCancel?: () => void;

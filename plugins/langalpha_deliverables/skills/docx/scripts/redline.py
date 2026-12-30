@@ -31,6 +31,7 @@ from pathlib import Path
 from lxml import etree
 
 from docx_parts import (
+    DEFAULT_AUTHOR,
     Package,
     editable_runs,
     is_element,
@@ -689,7 +690,7 @@ def main(argv: list[str]) -> None:
     except Exception as exc:  # noqa: BLE001 - the message is the diagnosis
         fail(f"cannot open {path}: {exc}")
 
-    author = flags.get("--author", "LangAlpha")
+    author = flags.get("--author", DEFAULT_AUTHOR)
     date = flags.get("--date", now_stamp())
     out = flags.get("--out")
 

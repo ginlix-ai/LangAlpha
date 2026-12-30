@@ -322,7 +322,7 @@ async def thread_progress(thread_id: str) -> List[JobProgressOut]:
         registry.ProgressUnavailable: the registry or a snapshot could not be
             read, which a page must not take for no jobs.
     """
-    addresses = await registry.thread_jobs(thread_id)
+    addresses = [f.address for f in await registry.thread_jobs(thread_id)]
     snaps = await snapshot.read_snapshots([a.command_id for a in addresses])
     # A job that ended between the two reads lost its snapshot with its
     # place in the thread, in one script: still in the thread after the

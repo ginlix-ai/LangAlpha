@@ -52,7 +52,7 @@ describe('modelPrefs', () => {
 
   it('reads only keys that have a pre-move copy out of the legacy column', () => {
     const prefs = {
-      other_preference: { profiles: { m1: { fast_mode: true } }, prompt_guidance: 'lean' },
+      other_preference: { profiles: { m1: { speed: 'fast' } }, prompt_guidance: 'lean' },
       model_preference: {},
     };
     // Neither ever lived there. They route to the model column on a write, but
@@ -265,7 +265,7 @@ describe('pruneModelReferences', () => {
   });
 
   it("drops a gone model's profile, so no model inheriting its name inherits its tuning", () => {
-    const prefs = { model_preference: { profiles: { 'gpt-4o': { reasoning_effort: 'high' }, 'claude-5': { fast_mode: true } } } };
+    const prefs = { model_preference: { profiles: { 'gpt-4o': { reasoning_effort: 'high' }, 'claude-5': { speed: 'fast' } } } };
     expect(pruneModelReferences(prefs, isGone)).toEqual({ profiles: { 'gpt-4o': null } });
   });
 

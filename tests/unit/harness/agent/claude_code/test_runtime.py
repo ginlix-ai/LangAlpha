@@ -32,6 +32,7 @@ from harness.agent.claude_code.mid_turn import NOT_RUN, AfterTool, BeforeTool, H
 from harness.agent.claude_code.launcher import LocalLauncher, Prepared
 from harness.agent.claude_code.plan import PlanWatch
 from harness.agent.claude_code.runtime import (
+    _cut_off,
     _END, ClaudeCodeState, ClaudeTurn, ClaudeTurnFailed, _Message, _Run, turn_prompt,
 )
 from harness.agent.claude_code.session import CheckpointSessionStore, SessionDrift
@@ -186,9 +187,11 @@ def test_a_baseline_goes_ahead_of_the_turn_until_claude_holds_its_epoch():
         return ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[], billing={}), LocalLauncher(),
                           identity="u", thread_key="t", baseline=baseline)
 
-    assert turn(lambda _s: ("e1", "BASE"))._baseline_due({}) == ("e1", "BASE")
-    assert turn(lambda _s: ("e1", "BASE"))._baseline_due({"claude_session": {"baseline": "e1"}}) == ("e1", None)
-    assert turn(lambda _s: ("e2", "BASE"))._baseline_due({"claude_session": {"baseline": "e1"}}) == ("e2", "BASE")
+    held = {"claude_session": {"baseline": "e1"}}
+    first = turn(lambda _s: ("e1", {"workspace": "BASE", "skills": "SKILLS"}))
+    assert first._baseline_due({}) == ("e1", "BASE\n\nSKILLS")
+    assert first._baseline_due(held) == ("e1", None)
+    assert turn(lambda _s: ("e2", {"workspace": "BASE"}))._baseline_due(held) == ("e2", "BASE")
 
     def broken(_s):
         raise ValueError("render failed")
@@ -222,7 +225,7 @@ def test_a_session_the_cli_compacted_forgets_the_baseline_it_was_handed():
     from harness.agent.claude_code.session import session_records_reducer
 
     turn = ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[], billing={}), LocalLauncher(),
-                      identity="u", thread_key="t", baseline=lambda _s: ("e1", "BASE"))
+                      identity="u", thread_key="t", baseline=lambda _s: ("e1", {"workspace": "BASE"}))
     held = {"session_id": "s", "entries": [], "pinned": turn.current_pin()}
     turn.opening({"messages": [HumanMessage("hi")], "claude_session": held})
     plain = [{"session_id": "s", "entries": [{"uuid": "a", "type": "assistant"}]}]
@@ -242,7 +245,7 @@ def test_a_session_the_cli_starts_over_holds_only_what_the_run_handed_it():
     old = {"system_prompt": "then", "tools": []}
     held = {"session_id": "s", "entries": [{"uuid": "x"}], "pinned": old, "baseline": "e1"}
     turn = ClaudeTurn(RuntimeSpec(system_prompt="now", model="m", tools=[], billing={}), LocalLauncher(),
-                      identity="u", thread_key="t", baseline=lambda _s: ("e1", "BASE"))
+                      identity="u", thread_key="t", baseline=lambda _s: ("e1", {"workspace": "BASE"}))
     assert turn.opening({"messages": [HumanMessage("hi")], "claude_session": held}) == (old, "hi")
     over = turn.commit([{"session_id": "s2", "entries": [{"uuid": "a"}]}])["claude_session"]
     assert over[0]["pinned"] == old and "baseline" not in over[0]
@@ -272,7 +275,7 @@ def bash(command: str) -> str:
 
 
 def test_options_give_claude_code_none_of_its_own_prompt_settings_or_tools():
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={}, effort="high")
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={}, effort="high")
     options = options_for(spec, pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(), session_id=None, prepared=Prepared("/c", "/w"),
                           before_tool=BeforeTool(ToolResults(), spec.waits), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED))
     assert options.tools == [] and options.setting_sources == [] and options.strict_mcp_config is True
@@ -299,7 +302,7 @@ def _run(client, spec, launcher=None, results=None, store=None) -> _Run:
 
 
 def test_a_turns_launch_hooks_each_call_before_it_runs_and_a_compactions_does_not():
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={})
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={})
     common = dict(pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(),
                   session_id=None, prepared=Prepared("/c", "/w"), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED))
     before = BeforeTool(ToolResults(), spec.waits)
@@ -309,7 +312,7 @@ def test_a_turns_launch_hooks_each_call_before_it_runs_and_a_compactions_does_no
 
 @pytest.mark.parametrize(("threshold", "window"), [(500_000, "533000"), (20_000, "100000"), (990_000, "1000000")])
 def test_the_cli_is_launched_to_compact_at_the_threads_threshold(threshold, window):
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={})
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={})
     options = options_for(spec, pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(), session_id=None, prepared=Prepared("/c", "/w"), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED), compact_at=threshold)
     assert options.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == window
 
@@ -320,7 +323,7 @@ async def test_a_thread_with_compaction_off_launches_a_cli_that_makes_none_on_it
     fails there as an API thread's does."""
     from harness.agent.claude_code import runtime
 
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={})
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={})
     common = dict(pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(),
                   session_id=None, prepared=Prepared("/c", "/w"), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED))
     assert "DISABLE_AUTO_COMPACT" not in options_for(spec, **common, compact_at=120_000).env
@@ -343,7 +346,7 @@ async def test_a_thread_with_compaction_off_launches_a_cli_that_makes_none_on_it
 
 @pytest.mark.parametrize(("model", "haiku"), [
     ("claude-haiku-5-5", True), ("claude-haiku-4-5-20251001", True),
-    ("claude-sonnet-5-5", False), ("claude-opus-5-5", False), ("claude-fable-5-1", False),
+    ("claude-sonnet-5-6", False), ("claude-opus-5-6", False), ("claude-fable-5-1", False),
 ])
 def test_only_a_claude_haiku_is_haiku(model, haiku):
     assert is_haiku(model) is haiku
@@ -351,7 +354,7 @@ def test_only_a_claude_haiku_is_haiku(model, haiku):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("compaction", [False, True])
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
 async def test_only_a_haiku_launch_asks_the_clis_summary_for_the_whole_conversation(model, compaction):
     """Every other model's summary request is the CLI's own."""
     spec = RuntimeSpec(system_prompt="sys", model=model, tools=[bash], billing={})
@@ -981,6 +984,12 @@ async def test_a_cut_off_call_the_cli_recorded_no_result_for_is_answered_as_a_la
 
 
 
+def test_a_call_its_reply_was_cut_off_in_is_answered_with_the_rest_when_the_thread_goes_on():
+    calls = [{"name": n, "args": {}, "id": i} for n, i in (("Read", "t1"), ("Write", "t2"))]
+    cut = AIMessage("", tool_calls=calls, response_metadata={"normalized_finish_reason": "length"})
+    assert [c["id"] for c in _cut_off([HumanMessage("go"), cut, HumanMessage("on")])[1]] == ["t1", "t2"]
+
+
 def test_steers_go_to_the_cli_as_the_user_wrote_them_and_another_senders_under_its_name():
     delivered = {"messages": [
         {"content": "", "wakeup": {"id": "w1"}},
@@ -1240,7 +1249,7 @@ async def test_a_cli_that_exits_after_its_init_fails_a_compaction_as_its_request
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
 async def test_only_a_haiku_compaction_is_handed_its_session_ending_on_one_more_answer(monkeypatch, model):
     """So the part the CLI summarizes ends on the session's last answer; the
     thread's records never hold the one it is handed."""
@@ -1422,7 +1431,7 @@ async def test_a_turn_start_counts_the_prompt_and_baseline_the_turn_sends_toward
     for text, baseline in (("short", None), (long, None), ("short again", long)):
         turn = ClaudeTurn(RuntimeSpec(system_prompt="now", model="m", tools=[], billing={}), LocalLauncher(), identity="u",
                           thread_key="t", compaction=CompactionRules(0, threshold=10_000),
-                          baseline=(lambda _s, block=baseline: ("e1", block)) if baseline else None)
+                          baseline=(lambda _s, block=baseline: ("e1", {"workspace": block})) if baseline else None)
 
         async def compact(_, text=text):
             made.append(text)
@@ -1513,7 +1522,8 @@ async def test_a_turn_start_compaction_runs_on_the_session_without_a_deferral_th
 
     compacted = []
 
-    async def compact(spec, pin, launcher, *, records, **kwargs):
+    async def compact(spec, pin, launcher, *, records, transcript_note, **kwargs):
+        await transcript_note
         compacted.append(records["entries"])
         return []
 

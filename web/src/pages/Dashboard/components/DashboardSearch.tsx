@@ -8,11 +8,11 @@ const FIELD_CLASS =
   'dashboard-search-form owns-its-edge relative flex items-center gap-2 h-10 px-3 rounded-[var(--cs-radius-control,0.75rem)] border';
 
 // The open card styles draw it as their other fields, open and flat, and
-// focus darkens its edge to ink rather than lighting it amber (the focus
+// focus uses the shell ink (the focus
 // edge is the shared rule's, tokens.css).
 const FIELD_STYLE = {
-  '--focus-edge': 'var(--color-shell-ink, var(--color-accent-primary))',
-  '--focus-halo': 'var(--cs-frame-shadow, 0 0 0 1px var(--color-accent-soft))',
+  '--focus-edge': 'var(--color-shell-ink, var(--color-graphite))',
+  '--focus-halo': 'var(--cs-frame-shadow, 0 0 0 1px var(--color-graphite-soft))',
   backgroundColor: 'var(--color-shell-fill, var(--color-bg-input))',
   borderColor: 'var(--color-shell-edge, var(--color-border-muted))',
   boxShadow: 'none',

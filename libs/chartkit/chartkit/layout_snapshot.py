@@ -31,7 +31,7 @@ def snapshot(
     if isinstance(panes, list) and panes and all(isinstance(p, dict) and p.get("timeframe") in TIMEFRAMES for p in panes):
         if all(p["timeframe"] != timeframe for p in panes):
             timeframe = panes[0]["timeframe"]
-    user, others = user_view(symbol, timeframe)
+    user, others = user_view(symbol, timeframe, layout=True)
     if view == "mobile":
         width, height = width or 390, height or 500
     elif view == "desktop":

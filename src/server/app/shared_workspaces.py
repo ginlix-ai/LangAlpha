@@ -33,7 +33,9 @@ from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.database.workspace_names import WorkspaceNameInvalid, WorkspaceNameTaken
 from src.server.dependencies.principal import ReadPrincipal, WorkspaceWritePrincipal
 from src.server.models.shared_workspace import (
+    ConsoleBot,
     ConsoleMember,
+    ConsoleSettings,
     ConsoleSharedWorkspace,
     ConsoleSharedWorkspacePage,
     DriveChange,
@@ -229,16 +231,31 @@ async def update_sharing(
     """Open the workspace to everyone in the organization, or only to the
     listed people and selected teams; choose teams the caller is in, or none;
     choose who may share its work outside it; keep members' own context
-    out of it or let it follow the organization's grant; and let members
-    bring their bots or not (manager). Naming a
+    out of it or let it follow the organization's grant; let members
+    bring their bots or not (manager); and choose who may make its own bots
+    and whether they answer calls from other workspaces' group chats
+    (``bot_makers``, ``bot_outside_calls``: a manager, or an admin of its
+    organization who reaches it, when those are all the body sets). Naming a
     team closes it to everyone, and opening it clears all teams. Whoever
     reached it only through what was taken away has their turns there
     stopped."""
-    if body.member_context is not None or body.member_bots is not None:
-        # Letting members' own context or their bots in is the managers' own
+    if (
+        body.member_context is not None
+        or body.member_bots is not None
+        or body.bot_makers is not None
+        or body.bot_outside_calls is not None
+    ):
+        # Letting members' own context or their bots in, choosing who makes
+        # bots and whether they answer other workspaces, is the managers' own
         # act: a computer's token, which an agent's commands carry, never
         # makes it.
         _no_computer_token(principal)
+    if body.only_bot_settings:
+        shared = await _shared(workspace_id, principal.user_id)
+        await service.set_bot_settings(
+            shared, bot_makers=body.bot_makers, bot_outside_calls=body.bot_outside_calls
+        )
+        return await _saved_members(workspace_id, principal.user_id)
     shared = await _shared(workspace_id, principal.user_id, manage=True)
     await service.update_sharing(shared, body)
     return await _saved_members(workspace_id, principal.user_id)
@@ -313,6 +330,9 @@ def _console_entry(row: dict[str, Any]) -> ConsoleSharedWorkspace:
         last_activity_at=row.get("last_activity_at"),
         computer_status=row.get("computer_status"),
         turn_running=bool(row.get("turn_running")),
+        bot_makers=row.get("bot_makers") or "members",
+        bot_outside_calls=bool(row.get("bot_outside_calls")),
+        bots=[ConsoleBot(**b) for b in row.get("bots") or []],
     )
 
 
@@ -394,6 +414,28 @@ async def make_manager_for_console(
     return await _console_entry_of(workspace_id, org_id)
 
 
+@router.patch(
+    "/api/v1/shared-workspaces/service/{workspace_id}/settings",
+    response_model=ConsoleSharedWorkspace,
+    dependencies=[ServiceCaller],
+)
+async def update_settings_for_console(
+    workspace_id: str,
+    body: ConsoleSettings,
+    org_id: str = Query(..., min_length=1),
+    actor_id: str = Query(..., min_length=1, max_length=255),
+) -> ConsoleSharedWorkspace:
+    """Choose who may make one of the organization's shared workspaces'
+    bots and whether they answer calls from other workspaces' group chats,
+    as the owner or admin ``actor_id`` asked in the console. 404 for
+    another organization's workspace."""
+    await service.set_bot_settings_for_console(
+        workspace_id, org_id, actor_id,
+        bot_makers=body.bot_makers, bot_outside_calls=body.bot_outside_calls,
+    )
+    return await _console_entry_of(workspace_id, org_id)
+
+
 @router.delete(
     "/api/v1/shared-workspaces/service/{workspace_id}",
     status_code=204,
@@ -404,9 +446,9 @@ async def delete_for_console(
     org_id: str = Query(..., min_length=1),
     actor_id: str = Query(..., min_length=1, max_length=255),
 ) -> None:
-    """Delete one of the organization's shared workspaces with its computer,
-    as the owner or admin ``actor_id`` asked in the console. 404 for another
-    organization's workspace."""
+    """Delete one of the organization's shared workspaces with its computer
+    and its bots, as the owner or admin ``actor_id`` asked in the console.
+    404 for another organization's workspace."""
     from src.server.database.workspace import WorkspaceBusyError
 
     try:

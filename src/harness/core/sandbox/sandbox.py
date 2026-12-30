@@ -15,6 +15,7 @@ import structlog
 from src.utils.refusals import refused
 
 from harness.config.core import CoreConfig
+from harness.core.sandbox.abandoned import report_abandoned
 from harness.core.sandbox.asset_gate import AssetGate
 from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
@@ -218,6 +219,8 @@ class Sandbox:
         self._ready_event: asyncio.Event | None = None
         self._init_task: asyncio.Task[None] | None = None
         self._init_error: Exception | None = None
+        #: Stands for a machine known to be away (``open_unreachable``).
+        self.stands_in = False
         # Every failed open evicts its session through cleanup, so cleanup keeps
         # a sandbox no reconnect has completed on: an errored one may hold the
         # only copy of files its backup lacks. A later call that reaches the
@@ -226,6 +229,7 @@ class Sandbox:
         # Set once a rebuild elsewhere is authorized: the host may come back,
         # and with it files the backup lacks, so cleanup never deletes this one.
         self._kept_for_salvage = False
+        self._being_removed = False
         # A reconnect after a transient found the sandbox gone. The handle then
         # reads as failed, so the next acquisition recovers instead of reusing it.
         self._lost: SandboxGoneError | None = None
@@ -353,6 +357,16 @@ class Sandbox:
     def _user_servers(self) -> list:
         """The user's own (``source="user"``, untrusted) servers from the effective set."""
         return [s for s in self.config.mcp.servers if is_untrusted_server(s)]
+
+    def open_unreachable(self, error: Exception) -> None:
+        """Stand for a machine known to be away without dialing it: every call
+        raises ``error`` at once, as after a lazy start that failed with it.
+        For a turn that runs without its computer, on a sandbox of its own
+        that no cache may hold."""
+        self._ready_event = asyncio.Event()
+        self._ready_event.set()
+        self._init_error = error
+        self.stands_in = True
 
     async def wait_ready(self) -> None:
         """``_wait_ready`` for a caller outside the sandbox package: one handed
@@ -658,6 +672,7 @@ class Sandbox:
                 mcp_packages=mcp_packages,
                 tier=tier,
                 auto_stop_minutes=auto_stop_minutes,
+                computer_id=self.computer_id,
                 retry_policy=RetryPolicy.SAFE,
                 allow_reconnect=False,
                 # Bounded by the provider: a create can first build an image or
@@ -1224,16 +1239,29 @@ class Sandbox:
 
 
     def release_for_removal(self) -> None:
-        """Let cleanup delete the sandbox though no reconnect completed on it.
+        """Let cleanup delete a sandbox it otherwise keeps: one no reconnect
+        completed on, or a computer on its owner's machine. One left for
+        salvage stays."""
+        self._being_removed = True
 
-        That keep is for evicting a failed open, whose sandbox may hold files
-        its backup lacks, and a computer is removed only once no workspace is
-        left on it. A sandbox kept for salvage stays kept.
-        """
-        self._reconnect_incomplete = False
+    @property
+    def _kept_by_cleanup(self) -> str | None:
+        """Why cleanup leaves the sandbox where it is, None when it goes."""
+        if self._kept_for_salvage:
+            return "left for salvage"
+        if self._being_removed:
+            return None
+        if self._reconnect_incomplete:
+            # Evicting a failed open: it may hold files its backup lacks.
+            return "no reconnect completed on it"
+        if not self.recreatable:
+            # Every start of the computer works in the one folder, so the one
+            # a failed or superseded start drops may be another start's by now.
+            return "on its owner's machine, and not being removed"
+        return None
 
     async def cleanup(self) -> None:
-        """Clean up and destroy the sandbox."""
+        """Clean up and destroy the sandbox, unless ``_kept_by_cleanup``."""
         await self.cancel_background_tasks()
 
         logger.info("Cleaning up sandbox", sandbox_id=self.sandbox_id)
@@ -1251,14 +1279,10 @@ class Sandbox:
                         logger.debug("Failed to delete session", session_id=sid)
                 self._preview_sessions.clear()
 
-                if self._kept_for_salvage:
+                kept = self._kept_by_cleanup
+                if kept:
                     logger.info(
-                        "Keeping sandbox left for salvage", sandbox_id=self.sandbox_id
-                    )
-                elif self._reconnect_incomplete:
-                    logger.info(
-                        "Keeping sandbox no reconnect completed on",
-                        sandbox_id=self.sandbox_id,
+                        "Keeping sandbox", sandbox_id=self.sandbox_id, reason=kept
                     )
                 else:
                     try:
@@ -1272,6 +1296,13 @@ class Sandbox:
                         logger.info("Sandbox deleted", sandbox_id=self.sandbox_id)
                     except Exception as e:
                         logger.error(f"Error deleting sandbox: {e}")
+                        if self.recreatable and self.sandbox_id:
+                            # Nothing will name it any more, and it bills on.
+                            await report_abandoned(
+                                self.config.sandbox.provider,
+                                self.sandbox_id,
+                                f"its delete failed: {type(e).__name__}",
+                            )
         finally:
             self.runtime = None
             self.sandbox_id = None

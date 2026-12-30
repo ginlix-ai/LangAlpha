@@ -21,6 +21,7 @@ from typing import Any, Callable, NamedTuple, Protocol
 from market_protocol import InstrumentRef, market_of, to_canonical
 from market_protocol.enums import AssetClass
 
+from src.data_client.base import FinancialDataSource
 from src.server.services.cache.liquidity_tables import (
     COVERED_MARKETS,
     LiquidityTable,
@@ -45,7 +46,7 @@ _RANKED_TTL_S = 300
 #: One ranked without quotes is kept briefly: the fill it gave up on keeps
 #: running and warms the quote cache, so a search a moment later ranks.
 _UNRANKED_TTL_S = 20
-_KEY_VERSION = 2
+_KEY_VERSION = 3
 
 #: How directly a row answers the query, closest first. Each row carries its
 #: own as ``match``, so a client can tell a row the query names from one it
@@ -69,10 +70,9 @@ _STALE_AFTER_MS = 10 * 24 * 3600 * 1000
 
 _CJK = re.compile("[\u3400-\u9fff\uf900-\ufaff]")
 _NOT_SYMBOL = re.compile(r"[^A-Z0-9^]")
-
-# Fills the ranking stopped waiting for, held so they run to the end and
-# write their quotes through. Execution context only: nothing reads it.
-_draining: set[asyncio.Task] = set()
+#: A Hong Kong code as the exchange writes it, five digits (``00700``). No
+#: other venue's codes are this long and start with a zero.
+_PADDED_HK = re.compile(r"0[0-9]{4}")
 
 
 class NoSearchSource(Exception):
@@ -114,7 +114,9 @@ def matcher(query: str) -> Callable[[dict[str, Any]], str]:
             return EXACT
         if typed.isascii() and typed.isdigit():
             code, _, venue = symbol.partition(".")
-            if code == typed or (venue == "HK" and code.lstrip("0") == typed.lstrip("0")):
+            # Hong Kong's codes have at most five digits: ``000001`` is not its 1.
+            hk = venue == "HK" and len(typed) <= 5
+            if code == typed or (hk and code.lstrip("0") == typed.lstrip("0")):
                 return EXACT
         if compact_typed and compact_symbol.startswith(compact_typed):
             return SYMBOL_PREFIX
@@ -217,18 +219,10 @@ class QuoteTradedValue:
         # fetch_quotes, not get_quotes: get_quotes swallows a fill that failed
         # for some instruments when others answered, and an order missing
         # them must not be cached as a complete one.
-        fill = asyncio.ensure_future(QuoteCacheService.get_instance().fetch_quotes(refs, user_id=user_id))
-        done, _ = await asyncio.wait({fill}, timeout=timeout)
-        if not done:
-            _draining.add(fill)
-            fill.add_done_callback(_drained)
-            logger.info("symbol_search.liquidity_timeout | symbols=%d", len(refs))
+        answer = await QuoteCacheService.get_instance().quotes_within(refs, user_id, timeout)
+        if answer is None:  # ranking is a nicety; the search still answers
             return Figures({}, False)
-        try:
-            quotes, failure = fill.result()
-        except Exception as exc:  # noqa: BLE001 (ranking is a nicety; the search still answers)
-            logger.warning("symbol_search.liquidity_failed | error=%s", type(exc).__name__)
-            return Figures({}, False)
+        quotes, failure = answer
         if failure is not None:
             logger.info("symbol_search.liquidity_partial | unreached=%d", len(failure.refs))
         now_ms = int(time.time() * 1000)
@@ -239,12 +233,6 @@ class QuoteTradedValue:
                 for symbol in instruments.get(ref.instrument_key, (ref, []))[1]:
                     values[symbol] = value
         return Figures(values, failure is None)
-
-
-def _drained(task: asyncio.Task) -> None:
-    _draining.discard(task)
-    if not task.cancelled() and task.exception() is not None:
-        logger.info("symbol_search.late_fill_failed | error=%s", type(task.exception()).__name__)
 
 
 class TableTradedValue:
@@ -307,6 +295,41 @@ def traded_value() -> TradedValue:
     return TableTradedValue(get_liquidity_tables(), fallback=quotes)
 
 
+async def _candidates(
+    source: FinancialDataSource, query: str, limit: int
+) -> tuple[list[dict[str, Any]], bool]:
+    """What *source* finds for *query*, and whether every directory answered.
+
+    Sources spell a Hong Kong code with four digits, so its five-digit form is
+    asked for in both: typed on, it may still become a mainland code. The four
+    digits answer for that listing alone, not for all they start. What one
+    spelling found is served though the other's search failed.
+    """
+    from src.data_client.financial_data_provider import PartialSearch
+
+    async def ask(spelling: str) -> tuple[list[dict[str, Any]], bool]:
+        try:
+            return await source.search_stocks(query=spelling, limit=limit) or [], True
+        except PartialSearch as partial:
+            return partial.rows, False
+
+    if not _PADDED_HK.fullmatch(query):
+        return await ask(query)
+    match = matcher(query)
+
+    async def listing() -> tuple[list[dict[str, Any]], bool]:
+        rows, complete = await ask(query[1:])
+        return [row for row in rows if match(row) == EXACT], complete
+
+    asked = await asyncio.gather(listing(), ask(query), return_exceptions=True)
+    failures = [answer for answer in asked if isinstance(answer, BaseException)]
+    answers = [answer for answer in asked if not isinstance(answer, BaseException)]
+    rows = {row.get("symbol"): row for found, _ in answers for row in found}
+    if failures and not rows:
+        raise failures[0]
+    return list(rows.values()), not failures and all(complete for _, complete in answers)
+
+
 async def search_symbols(
     query: str, limit: int, user_id: str | None, exchanges: frozenset[str] = frozenset()
 ) -> list[dict[str, Any]]:
@@ -318,7 +341,6 @@ async def search_symbols(
     take the places that decide whose figures are looked up.
     """
     from src.data_client import get_financial_data_provider
-    from src.data_client.financial_data_provider import PartialSearch
     from src.utils.cache.redis_cache import get_cache_client
 
     query = query.strip()
@@ -332,17 +354,13 @@ async def search_symbols(
     provider = await get_financial_data_provider()
     if provider.financial is None:
         raise NoSearchSource()
-    complete = True
-    try:
-        rows = await provider.financial.search_stocks(query=query, limit=candidates)
-    except PartialSearch as partial:
-        # A directory failed: answer with what the others found, uncached,
-        # so the next search asks it again.
-        rows, complete = partial.rows, False
+    # With a directory failed, the answer is what the others found, uncached,
+    # so the next search asks it again.
+    rows, complete = await _candidates(provider.financial, query, candidates)
     match = matcher(query)
     rows = [
         {**row, "match": match(row)}
-        for row in rows or []
+        for row in rows
         if row.get("symbol")
         and (not exchanges or str(row.get("exchangeShortName") or "").upper() in exchanges)
     ]

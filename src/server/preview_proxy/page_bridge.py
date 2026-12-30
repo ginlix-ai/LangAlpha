@@ -8,7 +8,8 @@ the panel or a share reads. The owner's live view of a file adds the
 ``comments-*.js`` parts (``comments``). A live file is bridged only when its URL
 asks (``?inject=``, ``parse_inject``), or, in the owner's view, when a page frames
 it (``nested``: the stand-ins and a reporter of what the frame loads); a PDF
-render or a download reads the bytes as they are.
+render or a download reads the bytes as they are. A page in the Drive is
+served as a live file is.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Literal
 
 from src.server.services.served_paths import is_utf8
+from src.server.utils.frame_scrollbars import EMBED_SCROLLBARS, STYLES_OWN_SCROLLBAR
 
 __all__ = [
     "Bridge",
@@ -30,12 +32,13 @@ __all__ = [
     "bridged",
     "is_html",
     "parse_inject",
+    "variant_asked",
     "with_bridge",
 ]
 
 Inject = Literal["view", "comments"]
 # What a document is served with: what its URL asks for, or ``nested`` for a
-# workspace file a page in the owner's view frames, which asks for nothing.
+# file a page in the owner's view frames, which asks for nothing.
 Variant = Literal["view", "comments", "nested"]
 
 # In the order they run, which is the order their listeners hear an event.
@@ -71,25 +74,6 @@ _META = re.compile(rb"<meta\b", re.IGNORECASE)
 _NAMES_COLOR_SCHEME = re.compile(
     rb"\bname\s*=\s*[\"']?color-scheme\b", re.IGNORECASE
 )
-# The viewer's scrollbar, matching the app's (web/src/styles/tokens.css): the
-# thumb inset from the frame's edge and short of both ends. The fallback colour
-# covers the moment before the first theme push. A document with WebKit
-# scrollbar rules of its own gets none of it: the two would merge rule by rule,
-# and a 6px scrollbar less this 3px inset on each side paints no thumb at all.
-# `scrollbar-width` and `scrollbar-color` cannot merge that way, so a document
-# that sets only those still gets it, and a browser without them shows it.
-_EMBED_SCROLLBARS = (
-    b"<style>"
-    b"::-webkit-scrollbar{width:12px;height:12px}"
-    b"::-webkit-scrollbar-track{background:transparent;margin:4px}"
-    b"::-webkit-scrollbar-thumb{"
-    b"background-color:var(--color-border-elevated,rgba(128,128,128,.45));"
-    b"background-clip:padding-box;border:3px solid transparent;border-radius:6px}"
-    b"::-webkit-scrollbar-thumb:hover{"
-    b"background-color:var(--color-text-tertiary,rgba(128,128,128,.7))}"
-    b"</style>"
-)
-_STYLES_OWN_SCROLLBAR = re.compile(rb"-webkit-scrollbar", re.IGNORECASE)
 
 _HEAD = re.compile(rb"<head\b", re.IGNORECASE)
 _HTML = re.compile(rb"<html\b", re.IGNORECASE)
@@ -133,7 +117,7 @@ def _assemble(variant: Variant) -> Bridge:
     source = _OPEN + "\n".join(_part(name) for name in parts) + hello + _CLOSE
     script = f"<script>{source}</script>".encode("ascii")
     viewer_frame = variant != "nested"
-    dress = _COLOR_SCHEME + _EMBED_SCROLLBARS if viewer_frame else b""
+    dress = _COLOR_SCHEME + EMBED_SCROLLBARS if viewer_frame else b""
     digest = hashlib.sha256(dress + script).hexdigest()[:12]
     return Bridge(script=script, digest=digest, viewer_frame=viewer_frame)
 
@@ -156,6 +140,27 @@ def parse_inject(value: str | None) -> Inject | None:
     if value == "comments":
         return "comments"
     return None
+
+
+# What a browser says it fetches a document inside a page for
+# (``Sec-Fetch-Dest``): a frame, or an <object> or <embed> showing HTML.
+_FRAME_DESTS = ("iframe", "frame", "object", "embed")
+
+
+def variant_asked(inject: str | None, fetch_dest: str | None) -> Variant | None:
+    """The bridge a live file is served with: what ``?inject=`` asks for, or
+    ``nested`` for a file a page frames (``<iframe src="detail.html">``), which
+    asks for none, and served as it is would run without the stand-ins an
+    opaque origin needs, its loads never reaching the page's list.
+
+    So an address with no ``inject`` has two bodies, and its answer varies on
+    ``Sec-Fetch-Dest``: a download, a fetch of the file or the PDF render must
+    never get the framed copy from the browser's cache, nor a frame the bytes
+    as they are."""
+    asked = parse_inject(inject)
+    if asked is None and (fetch_dest or "").lower() in _FRAME_DESTS:
+        return "nested"
+    return asked
 
 
 #: The types a browser parses as HTML, the only documents the bridge is
@@ -226,8 +231,8 @@ def with_bridge(document: bytes, bridge: Bridge) -> bytes:
     """
     tag = bridge.script
     if bridge.viewer_frame:
-        if not _STYLES_OWN_SCROLLBAR.search(document):
-            tag = _EMBED_SCROLLBARS + tag
+        if not STYLES_OWN_SCROLLBAR.search(document):
+            tag = EMBED_SCROLLBARS + tag
         if not _declares_color_scheme(document):
             tag = _COLOR_SCHEME + tag
     content = _outside_comments(_CONTENT, document, len(document))

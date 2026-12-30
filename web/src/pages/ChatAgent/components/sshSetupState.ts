@@ -4,7 +4,7 @@
  * both end on. The view is `sshSetup.tsx`; the dialog owns this hook, so the
  * create body and the name are read from it there.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -36,6 +36,22 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 
 export type SshMode = 'pairing' | 'manual';
 
+/** One command that puts the Linux helper on a machine, where this server hosts it. */
+export interface HelperInstaller {
+  command: string;
+  /** The script it runs, for reading first. */
+  scriptUrl: string;
+  /** The same through the CLI on npm, where this server's is that one. */
+  cliCommand: string | null;
+  /** The one for PowerShell on a Windows PC, where this server can set one up. */
+  windows: {
+    command: string;
+    scriptUrl: string;
+    /** Opens the program that command left on a PC, which puts its connection right. */
+    fixLink: string | null;
+  } | null;
+}
+
 /** A refusal as the server coded it, with what we know about where it happened. */
 export interface SshFailure {
   code: SshErrorCode | null;
@@ -44,6 +60,8 @@ export interface SshFailure {
   username: string | null;
   /** The machine's `uname -s`, when it reported one. */
   os: string | null;
+  /** The machine connects out through the helper, so its SSH and ports are not at fault. */
+  helper?: boolean;
   /** Seconds until the dial budget renews, on `rate_limited`. */
   retryAfter?: number;
 }
@@ -62,6 +80,9 @@ function requestErrorText(err: unknown, t: Translate): string {
  * not know is shown in the server's own words.
  */
 export function failureText(failure: SshFailure, t: Translate): string {
+  if (failure.helper && (failure.code === 'unreachable' || failure.code === 'timeout')) {
+    return t('computers:computer.ssh.helperUnreachable');
+  }
   switch (failure.code) {
     case 'auth_failed':
       if (failure.username === 'root') {
@@ -181,18 +202,26 @@ export function useSshReadyFields(ready: SshReady | null) {
   };
 }
 
+/** How the machine is reached: the helper this pairing puts there, or what
+ *  runs there already (an SSH server, or the helper being reconnected). */
+export type SshMethod = 'helper' | 'ssh';
+
 /**
  * `computerId` makes the pairing one that reconnects that SSH computer: its
  * command is minted for it, and cached apart from a new machine's. `address`
- * starts the form by hand at the address the computer was reached at.
+ * starts the form by hand at the address the computer was reached at. A pairing
+ * is held to the login that first answers it, so `thisPc` has one of its own.
  */
 export function useSshSetup(
   active: boolean,
-  { computerId = null, address: knownAddress = '' }: { computerId?: string | null; address?: string } = {},
+  { computerId = null, address: knownAddress = '', thisPc = false }: { computerId?: string | null; address?: string; thisPc?: boolean } = {},
 ) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<SshMode>('pairing');
+  // Which way the user picked. Kept as long as the pairing, which is held to
+  // the host key of the way it was first run.
+  const [method, setMethod] = useState<SshMethod | null>(null);
   // Where focus lands when the user moves between views: the address field by
   // hand, the pairing section otherwise. Moved only on their click, never on a
   // poll, so a status change never pulls focus away from what they are doing.
@@ -202,7 +231,8 @@ export function useSshSetup(
   };
 
   // --- Pairing ---
-  const mint = useSshPairingMint({ enabled: active && mode === 'pairing', computerId });
+  const pairingOf = computerId ?? (thisPc ? 'this-pc' : 'new');
+  const mint = useSshPairingMint({ of: pairingOf, enabled: active && mode === 'pairing', computerId });
   // A pairing that cannot be had leaves the form by hand, with a note saying why.
   const view: SshMode = mode === 'pairing' && !mint.isError ? 'pairing' : 'manual';
   // A token the user moved on from ("use a different machine") while its
@@ -215,6 +245,18 @@ export function useSshSetup(
   });
   const status = useSshPairingStatus(token, { enabled: active && view === 'pairing', paused: connect.isPending });
   const packageCode = token ? mint.data?.linux_helper_pairing_code ?? null : null;
+  const installer: HelperInstaller | null = token && mint.data?.linux_helper_command ? {
+    command: mint.data.linux_helper_command,
+    scriptUrl: mint.data.script_url.replace(/\/script$/, '/linux-helper'),
+    cliCommand: mint.data.cli_command ?? null,
+    windows: mint.data.windows_command
+      ? {
+          command: mint.data.windows_command,
+          scriptUrl: mint.data.script_url.replace(/\/script$/, '/windows'),
+          fixLink: mint.data.windows_fix_link ?? null,
+        }
+      : null,
+  } : null;
   const reported = token ? status.data : undefined;
   // The server reached the machine, but answered the helper with 422.
   // Keep the package retry available for this computer, including reconnect.
@@ -242,9 +284,12 @@ export function useSshSetup(
   const ready = view === 'pairing' ? pairingReady(pairing) : probed;
   const fields = useSshReadyFields(ready);
 
-  const remint = () => {
-    void mint.refetch({ cancelRefetch: false });
-  };
+  // Reset, not refetched: a dialog closed and reopened meanwhile would show
+  // the pairing this replaces.
+  const remint = useCallback(() => {
+    const query = { queryKey: queryKeys.sshPairings.mint(pairingOf), exact: true };
+    if (!queryClient.isFetching(query)) void queryClient.resetQueries(query);
+  }, [queryClient, pairingOf]);
 
   const focusEntry = () => entryRef.current?.focus();
 
@@ -253,7 +298,7 @@ export function useSshSetup(
     flushSync(() => setMode(next));
     // A pairing that failed to mint is asked for again; the view follows once
     // it is pending, so there is nothing to focus yet.
-    if (retry) void queryClient.resetQueries({ queryKey: queryKeys.sshPairings.mint(computerId), exact: true });
+    if (retry) remint();
     else focusEntry();
   };
 
@@ -347,10 +392,9 @@ export function useSshSetup(
     (status.isError && apiErrorStatus(status.error) === 404) || pairing?.error?.code === 'expired'
   );
   const expiredToken = expired ? token : null;
-  const { refetch: refetchMint } = mint;
   useEffect(() => {
-    if (expiredToken) void refetchMint({ cancelRefetch: false });
-  }, [expiredToken, refetchMint]);
+    if (expiredToken) remint();
+  }, [expiredToken, remint]);
 
   return {
     view,
@@ -361,12 +405,14 @@ export function useSshSetup(
     create: fields.create,
     defaultName: fields.defaultName,
     pairing: {
+      method,
+      setMethod,
       unavailable: mint.isError,
       // Why the one-line command was refused, when the reason is the cap.
       limitMessage: mint.isError ? sshLimitMessage(mint.error, t) : null,
       command: token ? mint.data?.command ?? null : null,
       localOnly: mint.data?.local_only ?? false,
-      linuxCommand: token ? mint.data?.linux_helper_command ?? null : null,
+      installer,
       packageCode,
       scriptUrl: token ? mint.data?.script_url ?? null : null,
       status: pairing,

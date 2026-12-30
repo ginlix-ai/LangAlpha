@@ -47,7 +47,11 @@
       "membersCanViewUnnamed": "你所在组织的成员登录后，可以通过此链接查看对话。",
       "fileMembersHint": "{{organization}}的成员登录后可以打开此文件。",
       "fileMembersHintUnnamed": "你所在组织的成员登录后可以打开此文件。",
-      "publishMembersInstead": "无法向所有人发布：{{whoMid}}不允许无需登录即可打开的链接。选择所在组织的成员即可发布此文件。"
+      "publishMembersInstead": "无法向所有人发布：{{whoMid}}不允许无需登录即可打开的链接。选择所在组织的成员即可发布此文件。",
+      "audienceTeam": "{{team}}的成员",
+      "audienceOtherTeam": "你不在其中的团队",
+      "fileTeamHint": "{{team}}的成员登录后可以打开此文件。",
+      "fileOtherTeamHint": "只有一个你不在其中的团队可以打开此文件。"
     },
     "features": {
       "on": "开启",

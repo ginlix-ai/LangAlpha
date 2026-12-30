@@ -1,7 +1,7 @@
 /**
  * The owner's comments on MarketChart in one place: whether comment mode is
  * on, the Comment tool for the toolbar, and the layer over the chart. Only
- * the Light chart draws them, so the Advanced chart turns the mode off.
+ * our chart draws them, so the TradingView chart turns the mode off.
  */
 import { useEffect, useMemo, type ReactNode, type RefObject } from 'react';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
@@ -24,7 +24,7 @@ export interface ChartCommentsWiring {
   mode: boolean;
   /** The Comment tool, or nothing where comments cannot be kept. */
   tools: ReactNode;
-  /** The comment layer over the chart, or nothing off the Light chart. */
+  /** The comment layer over the chart, or nothing off our chart. */
   layer: (on: ChartOn) => ReactNode;
 }
 

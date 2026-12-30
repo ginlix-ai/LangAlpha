@@ -6,7 +6,7 @@
  * addressed by an opaque id rather than a name.
  */
 
-const PREFIX = 'order:';
+import { ORDER_DETAIL_PREFIX as PREFIX } from '@/packs/finance/ordersHref';
 
 export function parseOrderDetail(params: URLSearchParams): string | null {
   const raw = params.get('detail');

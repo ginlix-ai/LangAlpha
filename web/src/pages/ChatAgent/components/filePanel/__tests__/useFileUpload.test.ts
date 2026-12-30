@@ -12,6 +12,7 @@ import { UploadSendError } from '@/lib/partUpload';
 import { uploadToWorkspace, type WorkspaceUploadOptions } from '../../../utils/workspaceUpload';
 import { NOT_AWAY } from '../useComputerAway';
 import { useFileUpload } from '../useFileUpload';
+import { usePanelWork } from '../usePanelWork';
 
 const upload = uploadToWorkspace as Mock;
 const file = new File(['x'], 'a.bin');
@@ -30,6 +31,9 @@ function heldUpload() {
   };
 }
 
+type Args = Omit<Parameters<typeof useFileUpload>[0], 'work'>;
+const render = (args: Args) => renderHook((props: Args) => useFileUpload({ ...props, work: usePanelWork() }), { initialProps: args });
+
 beforeEach(() => {
   upload.mockReset();
 });
@@ -38,7 +42,7 @@ describe('useFileUpload', () => {
   it('shows the percentage while sending, then the saving state, then refreshes the listing', async () => {
     const held = heldUpload();
     const onRefreshFiles = vi.fn();
-    const { result } = renderHook(() => useFileUpload({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY }));
+    const { result } = render({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY });
 
     let done!: Promise<void>;
     act(() => { done = result.current.handleUpload(file); });
@@ -54,7 +58,7 @@ describe('useFileUpload', () => {
 
   it('shows the parts sent again after saving as sending, cancellable again', () => {
     const held = heldUpload();
-    const { result } = renderHook(() => useFileUpload({ workspaceId: 'ws-1', away: NOT_AWAY }));
+    const { result } = render({ workspaceId: 'ws-1', away: NOT_AWAY });
     act(() => { void result.current.handleUpload(file); });
     act(() => held.options.onProgress?.({ phase: 'saving' }));
     act(() => held.options.onProgress?.({ phase: 'sending', percent: 97 }));
@@ -63,7 +67,7 @@ describe('useFileUpload', () => {
 
   it('takes no second upload while one is running', () => {
     heldUpload();
-    const { result } = renderHook(() => useFileUpload({ workspaceId: 'ws-1', away: NOT_AWAY }));
+    const { result } = render({ workspaceId: 'ws-1', away: NOT_AWAY });
     act(() => { void result.current.handleUpload(file); });
     act(() => { void result.current.handleUpload(file); });
     expect(upload).toHaveBeenCalledTimes(1);
@@ -71,7 +75,7 @@ describe('useFileUpload', () => {
 
   it('cancelling aborts the upload and shows no error', async () => {
     const held = heldUpload();
-    const { result } = renderHook(() => useFileUpload({ workspaceId: 'ws-1', away: NOT_AWAY }));
+    const { result } = render({ workspaceId: 'ws-1', away: NOT_AWAY });
     let done!: Promise<void>;
     act(() => { done = result.current.handleUpload(file); });
 
@@ -95,7 +99,7 @@ describe('useFileUpload', () => {
   ])('shows the reason for %s', async (_label, error, shown) => {
     const held = heldUpload();
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { result } = renderHook(() => useFileUpload({ workspaceId: 'ws-1', away: NOT_AWAY }));
+    const { result } = render({ workspaceId: 'ws-1', away: NOT_AWAY });
     let done!: Promise<void>;
     act(() => { done = result.current.handleUpload(file); });
     await act(async () => { held.settle.reject(error); await done; });

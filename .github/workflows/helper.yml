@@ -7,7 +7,9 @@ name: Helper
 # HELPER_SIGN_IDENTITY names one.
 
 on:
+  # Only main: a branch with a pull request would run everything twice.
   push:
+    branches: [main]
     paths: [helper/**, web/src/lib/__tests__/__fixtures__/inventory.json, .github/workflows/helper.yml]
   pull_request:
     paths: [helper/**, web/src/lib/__tests__/__fixtures__/inventory.json, .github/workflows/helper.yml]
@@ -41,9 +43,9 @@ jobs:
             helper/target
           key: helper-${{ matrix.runner }}-${{ hashFiles('helper/Cargo.lock', 'helper/rust-toolchain.toml') }}
       - if: runner.os == 'Linux'
-        run: shellcheck debian/{cli,postinst,postrm,prerm,*.sh}
+        run: shellcheck debian/{cli,postinst,postrm,prerm,*.sh} windows/{build.sh,stay-open}
       # The version rust-toolchain.toml names, with clippy and rustfmt.
-      - run: rustup toolchain install
+      - run: scripts/install-toolchain.sh
       # The SFTP test needs the system's sftp-server, which every Mac has and
       # a Linux machine has only with OpenSSH's server package.
       - if: runner.os == 'Linux'
@@ -68,7 +70,7 @@ jobs:
       # No cache here: this is the binary the attest job vouches for, so it is
       # built from the checkout alone. A restored target/ would carry compiled
       # objects from whichever run wrote that cache entry.
-      - run: rustup toolchain install
+      - run: scripts/install-toolchain.sh
       - run: scripts/build-macos.sh
       - name: Checksum
         working-directory: helper/target/universal-apple-darwin/release
@@ -124,7 +126,7 @@ jobs:
           sudo apt-get install -y musl-tools apt-utils
           target="$(uname -m)-unknown-linux-musl"
           cd helper
-          rustup toolchain install
+          scripts/install-toolchain.sh
           rustup target add "$target"
           cargo build --locked --release --target "$target"
           cp "target/$target/release/langalpha-helper" ../langalpha-helper
@@ -133,6 +135,7 @@ jobs:
           uv run --locked python scripts/linux_release.py --export "$(uname -m)"
           python3 scripts/linux_release.py --helper langalpha-helper
           helper/scripts/linux-smoke.sh
+          helper/windows/build.sh dist/linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux-helper-${{ matrix.runner }}

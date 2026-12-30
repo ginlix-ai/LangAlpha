@@ -13,6 +13,8 @@ pub enum Failure {
     Dns,
     TimedOut,
     Reset,
+    /// The far end answered, then said nothing more in time.
+    Stalled,
     /// Refused, unreachable, or anything else the network said no with.
     Refused,
     Tls,
@@ -57,6 +59,7 @@ impl Failure {
             Self::Dns,
             Self::TimedOut,
             Self::Reset,
+            Self::Stalled,
             Self::Refused,
             Self::Tls,
             Self::Missing,
@@ -74,6 +77,7 @@ impl fmt::Display for Failure {
             Self::Dns => "dns",
             Self::TimedOut => "timed_out",
             Self::Reset => "reset",
+            Self::Stalled => "stalled",
             Self::Refused => "refused",
             Self::Tls => "tls",
             Self::Http(status) => return write!(f, "http_{status}"),

@@ -31,6 +31,7 @@ from uuid import uuid4
 import asyncssh
 from pydantic import ValidationError
 
+from src.config.settings import ssh_gateway_wss_offer
 from src.server.contracts import tunnel_health
 from src.server.database import helper_inventory
 from src.server.database import ssh_tunnel_health as health_db
@@ -319,16 +320,19 @@ class Controls:
             await asyncio.sleep(pause)
 
     async def _settings(self, session: ControlSession) -> Optional[dict]:
-        """The ``settings`` a machine is sent, from its tunnel's row, and
-        where the deployment's API is; None with nothing to tell, and
-        ``_UNREAD`` when the row could not be read, since settings without
-        the owner's choice would read to the helper as no choice."""
+        """The ``settings`` a machine is sent, from its tunnel's row, where
+        the deployment's API is and the WebSocket route it offers, which a
+        machine paired before the offer learns only here; None with nothing to
+        tell, and ``_UNREAD`` when the row could not be read, since settings
+        without the owner's choice would read to the helper as no choice."""
         keep_awake = await self._read(session, "settings", health_db.tunnel_keep_awake)
         if keep_awake is _UNREAD:
             return _UNREAD
         settings: dict = {"type": "settings"}
         if api := helper_api():
             settings["api"] = api
+        if wss := ssh_gateway_wss_offer():
+            settings.update([wss])
         if keep_awake is not None:
             settings["keep_awake"] = keep_awake
         return settings if len(settings) > 1 else None

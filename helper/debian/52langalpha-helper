@@ -1,0 +1,4 @@
+// Lets this machine's automatic updates (unattended-upgrades) install new
+// versions of the LangAlpha helper. Does nothing where those are off.
+// To update the helper by hand instead, comment out the line below.
+Unattended-Upgrade::Origins-Pattern { "origin=LangAlpha,site=packages.langalpha.ai"; };

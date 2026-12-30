@@ -1,4 +1,4 @@
-"""One-shot chart captures. Only the tab that supplied a turn's view can answer."""
+"""One-shot captures of a chart or layout on screen. Only the tab that supplied a turn's view can answer."""
 
 import asyncio
 import json
@@ -37,10 +37,10 @@ async def inspect(view_id: UUID, user: PersonalAgentUserId):
     key = _capture_key(user, request_id)
     lock = _capture_key(user, "busy")
     if await cache.acquire_lock(lock, str(request_id), ttl_ms=12000) is False:
-        raise HTTPException(429, "A layout capture is already running")
+        raise HTTPException(429, "Another chart capture is running. Try again in a few seconds.")
     try:
         if not await cache.set(key, "waiting", ttl=12):
-            raise HTTPException(503, "Live inspection is unavailable. Use a draft snapshot.")
+            raise HTTPException(503, "Live capture is unavailable.")
         await publish_pack_event(
             user,
             "finance",
@@ -52,14 +52,16 @@ async def inspect(view_id: UUID, user: PersonalAgentUserId):
             await asyncio.sleep(0.2)
             reply = await cache.get(key)
             if reply is None:
-                raise HTTPException(503, "Live inspection is unavailable. Use a draft snapshot.")
+                raise HTTPException(503, "Live capture is unavailable.")
             if isinstance(reply, dict):
                 if "error" in reply:
-                    raise HTTPException(502, f"Layout capture failed ({reply['error']}). Use a draft snapshot.")
+                    if reply["error"] == "oversize":
+                        raise HTTPException(502, "The capture is too large to send.")
+                    raise HTTPException(502, f"The capture failed ({reply['error']}). Try once more.")
                 return reply
         raise HTTPException(
             504,
-            "The originating MarketView did not answer. Ask the user to reopen it and send a message.",
+            "The tab that sent the message did not answer. The user may have closed it or moved to another chart.",
         )
     finally:
         await cache.release_lock(lock, str(request_id))

@@ -66,7 +66,11 @@ def joined(event: dict[str, Any], more: Any) -> dict[str, Any] | None:
     head, tail = delta.get(field), next_delta.get(field)
     if not isinstance(head, str) or not isinstance(tail, str) or len(head) + len(tail) > COALESCE_MAX_CHARS:
         return None
-    return {**event, "delta": {**delta, field: head + tail}}
+    grown = {**delta, field: head + tail}
+    # Each thinking delta may count the tokens since the one before it.
+    if next_delta.get("estimated_tokens"):
+        grown["estimated_tokens"] = (delta.get("estimated_tokens") or 0) + next_delta["estimated_tokens"]
+    return {**event, "delta": grown}
 
 
 class EventSource(Protocol):

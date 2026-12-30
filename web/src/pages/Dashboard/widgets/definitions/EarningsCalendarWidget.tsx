@@ -255,7 +255,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
         widget_type: 'calendar.earnings',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.earningsCalendar.title')} · ${upcoming.length}`,
-        description: `next ${windowDays}d`,
+        description: t('dashboard:widgets.context.nextDays', { days: windowDays }),
         captured_at: new Date().toISOString(),
         text,
         data: { window_days: windowDays, from: todayStr, to: toStr, counts, upcoming },

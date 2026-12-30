@@ -5,9 +5,12 @@ Implementations:
 
 - ``XcalsCalendar`` wraps ``exchange_calendars`` (XNYS, XHKG incl. lunch
   break, ...). Instances are module-cached and session bounds memoized, since
-  a staleness check can run on every request. Past the published horizon it
-  projects weekday sessions (see ``calendar_range``). The US venues add
-  extended hours and the overnight session around the regular one.
+  a staleness check can run on every request. Past the package's last
+  session it reads closures the exchange has since announced, then projects
+  weekday sessions (see ``calendar_range``). The US venues add extended hours
+  and the overnight session around the regular one.
+- A futures product's hours (``futures.FUTURES_HOURS``) are read on another
+  calendar's session days, so they build nothing of their own.
 - ``Always24x7`` for crypto, ``Weekdays24x5`` for FX.
 
 Call ``prebuild_calendars()`` at startup so the ~15 exchange calendars build
@@ -24,6 +27,7 @@ from typing import NamedTuple, Protocol
 from zoneinfo import ZoneInfo
 
 from .enums import MarketPhase
+from .futures import FULL_CLOSE, FUTURES_HOURS, FUTURES_TZ
 from .symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5, _MICS
 
 logger = logging.getLogger(__name__)
@@ -180,6 +184,9 @@ _xcals_lock = threading.Lock()
 
 
 def _xcals(calendar_id: str):
+    futures = FUTURES_HOURS.get(calendar_id)
+    if futures is not None:
+        calendar_id = futures.days
     cal = _xcals_built.get(calendar_id)
     if cal is not None:
         return cal
@@ -235,23 +242,63 @@ def _regular_hours(calendar_id: str):
     )
 
 
-def _projected_weekmask(calendar_id: str) -> str:
-    """The weekdays a projected session falls on, Monday first ("1111100"); none without hours."""
+# Full-day closures an exchange has announced past the last session the
+# installed exchange_calendars lists, keyed by calendar id, with the last day
+# each list covers. They are read only past the package's own last session, so
+# a release that lists the year takes over unaided; a test then asks for the
+# entry to be deleted.
+_ANNOUNCED_CLOSURES: dict[str, tuple[date, frozenset[date]]] = {
+    # The Shanghai, Shenzhen and Beijing exchanges close on the State Council's
+    # public holidays, and never trade on a weekend, make-up working days
+    # included. 2027: Shanghai Stock Exchange notice 上证函〔2026〕4229号,
+    # 2026-12-23, on State Council notice 国办发明电〔2026〕10号, 2026-11-05.
+    "XSHG": (
+        date(2027, 12, 31),
+        frozenset(
+            date(2027, month, day)
+            for month, day in (
+                (1, 1),  # New Year's Day
+                (2, 5), (2, 8), (2, 9), (2, 10), (2, 11), (2, 12),  # Spring Festival
+                (4, 5),  # Qingming
+                (5, 3), (5, 4), (5, 5),  # Labour Day
+                (6, 9),  # Dragon Boat
+                (9, 15),  # Mid-Autumn
+                (10, 1), (10, 4), (10, 5), (10, 6), (10, 7),  # National Day
+            )
+        ),
+    ),
+}
+
+
+@lru_cache(maxsize=32)
+def _projected_rule(calendar_id: str) -> tuple[str, frozenset[date]]:
+    """The weekdays a session past the package's list falls on, Monday first
+    ("1111100"; none without hours), and the announced closures among them."""
     open_t, close_t, *_, weekmask = _regular_hours(calendar_id)
-    return weekmask if open_t is not None and close_t is not None else "0000000"
+    if open_t is None or close_t is None:
+        weekmask = "0000000"
+    announced = _ANNOUNCED_CLOSURES.get(calendar_id)
+    return weekmask, announced[1] if announced else frozenset()
+
+
+def _is_projected_session(calendar_id: str, d: date) -> bool:
+    weekmask, closed = _projected_rule(calendar_id)
+    return weekmask[d.weekday()] == "1" and d not in closed
 
 
 def _projected_bounds(
     calendar_id: str, d: date
 ) -> tuple[int, int, int | None, int | None] | None:
-    """A session past the published horizon: every weekday, the latest regular hours.
+    """A session past the package's last: every weekday no announced closure
+    takes, at the latest regular hours.
 
-    A calendar package lists holidays only as far as the exchange has announced
-    them, and a venue does not stop trading where the list stops. Reading those
-    days as closed would hold a live market shut until the package is upgraded;
-    a projected weekday is wrong only on the holidays nobody has published yet.
+    A calendar package lists holidays only as far as the exchange had announced
+    them at its release, and a venue does not stop trading where the list stops.
+    Reading those days as closed would hold a live market shut until the package
+    is upgraded; past the announced closures too, a projected weekday is wrong
+    only on the holidays nobody has published yet.
     """
-    if _projected_weekmask(calendar_id)[d.weekday()] != "1":
+    if not _is_projected_session(calendar_id, d):
         return None
     open_t, close_t, break_start, break_end, open_offset, close_offset, _ = (
         _regular_hours(calendar_id)
@@ -288,6 +335,33 @@ def _warn_projection(calendar_id: str, last_session: date, d: date) -> None:
     )
 
 
+def _futures_bounds(
+    calendar_id: str, iso_date: str
+) -> tuple[int, int, int | None, int | None] | None:
+    """A futures product's session: its own hours on its calendar's days, cut
+    short where that day closes early."""
+    hours = FUTURES_HOURS[calendar_id]
+    session = _session_bounds(hours.days, iso_date)
+    if session is None:
+        return None
+    day = date.fromisoformat(iso_date)
+    eve = day - timedelta(days=1)
+    holiday = eve.weekday() < 5 and _session_bounds(hours.days, eve.isoformat()) is None
+    hours = hours.on(day, holiday)
+    midnight = datetime.combine(day, time(0, 0))
+
+    def ms(minutes: int) -> int:
+        wall = midnight + timedelta(minutes=minutes)
+        return int(wall.replace(tzinfo=ZoneInfo(FUTURES_TZ)).timestamp() * 1000)
+
+    close = ms(hours.close)
+    if session[1] < ms(FULL_CLOSE[hours.days]):
+        close = min(close, session[1])
+    if hours.break_start is None or hours.break_end is None:
+        return ms(hours.open), close, None, None
+    return ms(hours.open), close, ms(hours.break_start), ms(hours.break_end)
+
+
 @lru_cache(maxsize=16384)
 def _session_bounds(
     calendar_id: str, iso_date: str
@@ -296,12 +370,16 @@ def _session_bounds(
     import pandas as pd
     from exchange_calendars.errors import NotSessionError
 
+    if calendar_id in FUTURES_HOURS:
+        return _futures_bounds(calendar_id, iso_date)
     cal = _xcals(calendar_id)
     d = date.fromisoformat(iso_date)
     if d < cal.first_session.date():
         return None
     if d > cal.last_session.date():
-        _warn_projection(calendar_id, cal.last_session.date(), d)
+        hi = calendar_range(calendar_id)[1]
+        if d > hi:
+            _warn_projection(calendar_id, hi, d)
         return _projected_bounds(calendar_id, d)
     if not cal.is_session(iso_date):
         return None
@@ -384,18 +462,27 @@ def session_bounds(
 def calendar_range(calendar_id: str) -> tuple[date, date]:
     """First and last session the published calendar covers.
 
-    Past the last one every answer here is projected: each weekday is a
-    session at the venue's latest regular hours, with no holidays. A day in
-    this range is a verified session or a verified holiday; a day past it is
-    a best guess, which is what a caller that reports "holidays unverified"
-    checks against. Before the first one there is no session at all. A
-    hand-rolled regime is a rule with no list to run out, so it covers every
-    day a calendar can place.
+    Published means listed by exchange_calendars, or announced since
+    (``_ANNOUNCED_CLOSURES``). Past the last one every answer here is
+    projected: each weekday is a session at the venue's latest regular hours,
+    with no holidays. A day in this range is a verified session or a verified
+    holiday; a day past it is a best guess, which is what a caller that reports
+    "holidays unverified" checks against. Before the first one there is no
+    session at all. A hand-rolled regime is a rule with no list to run out, so
+    it covers every day a calendar can place.
     """
     if calendar_id in _HAND_ROLLED:
         return date.min, _LAST_PLACEABLE_DAY
     cal = _xcals(calendar_id)
-    return cal.first_session.date(), cal.last_session.date()
+    last = cal.last_session.date()
+    announced = _ANNOUNCED_CLOSURES.get(calendar_id)
+    if announced is not None and announced[0] > last:
+        last = max(
+            (d for d in _days(last + timedelta(days=1), announced[0])
+             if _is_projected_session(calendar_id, d)),
+            default=last,
+        )
+    return cal.first_session.date(), last
 
 
 def sessions_between(calendar_id: str, first: date, last: date) -> tuple[date, ...]:
@@ -416,19 +503,23 @@ def sessions_between(calendar_id: str, first: date, last: date) -> tuple[date, .
     first = max(first, lo)
     if last < first:
         return ()
+    cal = _xcals(calendar_id)
+    listed = cal.last_session.date()
     published: tuple[date, ...] = ()
-    if first <= hi:
-        cal = _xcals(calendar_id)
+    if first <= listed:
         published = tuple(
             ts.date()
-            for ts in cal.sessions_in_range(first.isoformat(), min(last, hi).isoformat())
+            for ts in cal.sessions_in_range(first.isoformat(), min(last, listed).isoformat())
         )
-    tail = max(first, hi + timedelta(days=1))
+    tail = max(first, listed + timedelta(days=1))
     if tail > last:
         return published
-    _warn_projection(calendar_id, hi, tail)
-    weekmask = _projected_weekmask(calendar_id)
-    return published + tuple(d for d in _days(tail, last) if weekmask[d.weekday()] == "1")
+    if last > hi:
+        _warn_projection(calendar_id, hi, max(tail, hi + timedelta(days=1)))
+    weekmask, closed = _projected_rule(calendar_id)
+    return published + tuple(
+        d for d in _days(tail, last) if weekmask[d.weekday()] == "1" and d not in closed
+    )
 
 
 class XcalsCalendar:
@@ -436,12 +527,17 @@ class XcalsCalendar:
 
     def __init__(self, calendar_id: str) -> None:
         self.calendar_id = calendar_id
-        self.tz = _zone(_xcals(calendar_id))
+        futures = FUTURES_HOURS.get(calendar_id)
+        # Built either way: a runtime without exchange_calendars fails here,
+        # where every caller falls back.
+        built = _xcals(calendar_id)
+        self.tz = ZoneInfo(FUTURES_TZ) if futures else _zone(built)
         # A session that starts the evening before its date (CME Globex by its
         # open_offset, the US overnight session) is already running on the
         # eve, so the next day's session counts too.
         self._starts_on_eve = (
-            _xcals(calendar_id).open_offset < 0 or calendar_id in _OVERNIGHT_HOURS
+            futures.open < 0 if futures
+            else built.open_offset < 0 or calendar_id in _OVERNIGHT_HOURS
         )
 
     def _bounds(self, d: date) -> tuple[int, int, int | None, int | None] | None:
@@ -780,9 +876,9 @@ def get_calendar(calendar_id: str) -> MarketCalendar:
 
 
 def default_calendar_ids() -> tuple[str, ...]:
-    """Every calendar id reachable from the built-in MIC table."""
+    """Every calendar id reachable from the built-in MIC table and the futures hours."""
     ids = {info.calendar_id for info in _MICS.values()}
-    return tuple(sorted(ids)) + (ALWAYS_24_7, WEEKDAYS_24_5)
+    return tuple(sorted(ids)) + tuple(FUTURES_HOURS) + (ALWAYS_24_7, WEEKDAYS_24_5)
 
 
 def prebuild_calendars(calendar_ids: tuple[str, ...] | None = None) -> int:

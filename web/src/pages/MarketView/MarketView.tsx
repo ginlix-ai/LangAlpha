@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useEffectEvent, useCallback, useMem
 import { NavigationType, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import * as z from 'zod/mini';
 import { Info, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
@@ -14,6 +15,8 @@ import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
 import MarketChart from './components/MarketChart';
 import { ChartToolButton } from './components/ChartToolButton';
 import type { MarketChartHandle } from './components/MarketChart';
+import { ChartReplayViewContext, describeReplay, type ChartReplayView } from '@/packs/finance/replay/chartReplayView';
+import { createValueStore } from '@/lib/valueStore';
 import ChatInput from '../../components/ui/chat-input';
 import type { ComposerScope, ComposerSend } from '../../components/ui/chat-input.types';
 import MarketChatPanel from './components/MarketChatPanel';
@@ -61,29 +64,13 @@ import type { ArtifactCommentRef } from '../ChatAgent/components/artifactComment
 import { layerAskContext } from './utils/layerAsk';
 import { draftKeys } from '@/lib/composerDrafts';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { useStableHandler } from '@/hooks/useStableHandler';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 
 // Stable identity for the pre-data render, so the reconcile effect's
 // `workspaces` dependency doesn't change on every render before the fetch
 // lands. React Query's structural sharing covers the loaded case.
 const EMPTY_WORKSPACES: Workspace[] = [];
-
-interface ChartMetadata {
-  chartMode?: string;
-  dateRange: { from: string; to: string };
-  dataPoints: number;
-  maDescription?: string;
-  rsiPeriod: number | null;
-  rsiValue?: string | null;
-  lastCandle: {
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-    volume?: number;
-  };
-  [key: string]: unknown;
-}
 
 // Literal keys so the catalog key test sees every question.
 const QUICK_QUERY_KEYS = [
@@ -124,12 +111,11 @@ function MarketViewInner() {
   // spelling, so a `600519.SS` link, its header, pref and chart keys all read
   // `600519.SH` from the first render.
   const [selectedStock, setSelectedStock] = useState<string>(
-    () => displaySpelling(openingRoute.symbol || loadPref('symbol', 'GOOGL')) || 'GOOGL',
+    () => displaySpelling(openingRoute.symbol || loadPref('symbol', z.string(), 'GOOGL')) || 'GOOGL',
   );
   const [selectedStockDisplay, setSelectedStockDisplay] = useState<SymbolDisplayOverride | null>(null);
   usePageTabTitle(selectedStock);
   const wsHasData = wsPrices.has(selectedStock);
-  const streamsLive = wsStatus === 'connected' && wsHasData;
 
   const {
     stockInfo,
@@ -139,7 +125,7 @@ function MarketViewInner() {
     overviewLoading,
     overlayData,
     marketStatus,
-  } = useStockData({ selectedStock, streamsLive });
+  } = useStockData(selectedStock);
 
   const [chartMeta, setChartMeta] = useState<Record<string, unknown> | null>(null);
   // Venue market phase reported by the chart's bars responses (calendar-derived
@@ -153,7 +139,7 @@ function MarketViewInner() {
     // back to the default instead of leaving the chart on an unknown key.
     const routed = openingRoute.timeframe;
     if (routed && INTERVALS.some(({ key }) => key === routed)) return routed;
-    const stored = loadPref('interval', '1day');
+    const stored = loadPref('interval', z.string(), '1day');
     return INTERVALS.some(({ key }) => key === stored) ? stored : '1day';
   });
   const layouts = useMarketLayouts(selectedStock);
@@ -164,6 +150,9 @@ function MarketViewInner() {
   const readLayout = useCallback(() => layouts.keyId ? contextRef.current?.() ?? null : undefined, [layouts.keyId]);
   const layoutRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<MarketChartHandle>(null);
+  // What the chart shows in place of the live quote during a bar replay: the
+  // phone's header shows it too, and a capture describes the replayed chart.
+  const [replayView] = useState(() => createValueStore<ChartReplayView | null>(null));
   const { collectViews } = useChartComposer();
   // The chart's comments. On a desktop they go to the chat panel beside it,
   // through its sends; a phone has no chat beside, and each send starts its
@@ -183,7 +172,7 @@ function MarketViewInner() {
   // workspace.
   const [scope, setScope] = useState<ComposerScope>(() => {
     if (openingRoute.scope) return openingRoute.scope;
-    return loadPref<string>('mode', 'fast') === 'ptc' ? 'workspace' : 'all';
+    return loadPref('mode', z.enum(['fast', 'ptc']), 'fast') === 'ptc' ? 'workspace' : 'all';
   });
   // Workspaces for the selector. The shared query, not a local
   // fetch — a rename elsewhere invalidates this key, and a copy in local state
@@ -242,7 +231,7 @@ function MarketViewInner() {
     setQuickQueryPicks(pickQuickQueryIndices());
   }, []);
 
-  const [chatHidden, setChatHidden] = useState(() => !openingRoute.returnTo && loadPref<boolean>('chatHidden', false) === true);
+  const [chatHidden, setChatHidden] = useState(() => !openingRoute.returnTo && loadPref('chatHidden', z.boolean(), false));
   const showChat = useCallback(() => setChatHidden(false), []);
   const toggleChat = useCallback(() => {
     setChatHidden(!chatHidden);
@@ -270,7 +259,7 @@ function MarketViewInner() {
   // The Subagents pick lives here too, so a fold keeps it. The send carries
   // it into the thread it opens.
   const subagents = useThreadSubagents({ threadId: null });
-  // The thread's own effort and fast mode, held here for the same reason.
+  // The thread's own effort and speed, held here for the same reason.
   const tuning = useThreadTuning({ threadId: null });
   // What the FAB's composer says about its next send, as every thread host's does.
   const notices = useComposerNotices({
@@ -520,58 +509,23 @@ function MarketViewInner() {
       <button type="button" className="tap-target underline" onClick={cancelCapture}>{t('common.cancel')}</button>
     </div>
   );
-  const captureChart = useCallback(async (request: number) => {
-    const target = layoutRef.current;
-    if (target && layout) {
-      try {
-        const { captureLayoutContext } = await import('@/packs/finance/marketLayouts/captureLayout');
-        const image = await captureLayoutContext(target, readLayout);
-        if (!image || request !== captureRequest.current || target !== layoutRef.current) return;
-        setChartImage(image.png);
-        setChartImageDesc([selectedStock, layout.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + image.context + '\n' + image.report);
-      } catch {
-        if (request !== captureRequest.current || target !== layoutRef.current) return;
-        toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
-      }
-      return;
-    }
-    const dataUrl = await chartRef.current?.captureChartAsDataUrl();
-    if (request !== captureRequest.current) return;
-    if (!dataUrl || !chartRef.current) {
-      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
-      return;
-    }
+  const layoutWords = useStableHandler(() => {
+    const data = readLayout();
+    return data && [selectedStock, layout?.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + data;
+  });
+  // What the page around the single chart says of it, for the picture's description.
+  const quoteLines = useStableHandler((): string[] => {
+    const companyName = stockInfo?.Name || selectedStockDisplay?.name;
+    const exchange = stockInfo?.Exchange || selectedStockDisplay?.exchange;
+    const lines = companyName ? [`Company: ${companyName}${exchange ? ` (${exchange})` : ''}`] : [];
+    // A bar replay shows the chart as it stood at a past bar: every figure
+    // here is as of that bar, never today's.
+    const replayed = describeReplay(replayView.get(), quote);
+    if (replayed) return [...lines, ...replayed];
 
-    // Build rich description from available metadata
-    const meta = chartRef.current.getChartMetadata?.() as ChartMetadata | null;
-    const intervalLabel = selectedInterval === '1day' ? 'Daily' : selectedInterval;
-    const companyName = stockInfo?.Name || selectedStockDisplay?.name || selectedStock;
-    const exchange = stockInfo?.Exchange || selectedStockDisplay?.exchange || '';
-
-    const parts = [`Chart: ${selectedStock} (${companyName})${exchange ? ` — ${exchange}` : ''}`];
-    if (meta?.chartMode) parts.push(`Chart mode: ${meta.chartMode}`);
-    parts.push(`Interval: ${intervalLabel}`);
-
-    if (meta) {
-      parts.push(`Date range: ${meta.dateRange.from} to ${meta.dateRange.to} (${meta.dataPoints} bars)`);
-
-      if (meta.maDescription) {
-        parts.push(`Moving Averages shown: ${meta.maDescription}`);
-      }
-      if (meta.rsiPeriod != null) parts.push(`RSI(${meta.rsiPeriod}): ${meta.rsiValue ?? 'N/A'}`);
-
-      const c = meta.lastCandle;
-      // Prompt text for the model, not display: pinned so it reads the same
-      // digits whatever the browser's locale.
-      parts.push(`Latest candle — O: ${c.open} H: ${c.high} L: ${c.low} C: ${c.close} Vol: ${c.volume?.toLocaleString('en-US')}`);
-    }
-
-    const overview = overviewData;
-    if (overview?.quote) {
-      if (overview.quote.yearHigh != null) parts.push(`52-week high: ${overview.quote.yearHigh}`);
-      if (overview.quote.yearLow != null) parts.push(`52-week low: ${overview.quote.yearLow}`);
-    }
-
+    const range = overviewData?.quote;
+    if (range?.yearHigh != null) lines.push(`52-week high: ${range.yearHigh}`);
+    if (range?.yearLow != null) lines.push(`52-week low: ${range.yearLow}`);
     if (displayPrice) {
       // The header's own currency: the row's code, or none for an index level.
       const code = quote.currency;
@@ -579,12 +533,34 @@ function MarketViewInner() {
       const change = displayPrice.change != null && displayPrice.changePercent != null
         ? ` (${formatMoney(displayPrice.change, code, 'en-US', { signed: true, upTo })} / ${displayPrice.changePercent.toFixed(2)}%)`
         : '';
-      parts.push(`Real-time price: ${formatMoney(displayPrice.price, code, 'en-US', { upTo })}${change}`);
+      lines.push(`Real-time price: ${formatMoney(displayPrice.price, code, 'en-US', { upTo })}${change}`);
     }
-
-    setChartImage(dataUrl);
-    setChartImageDesc(parts.join('\n'));
-  }, [layout, layoutInterval, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote.currency, quote.places]);
+    return lines;
+  });
+  const captureChart = useCallback(async (request: number) => {
+    const target = layoutRef.current;
+    if (target && layout) {
+      try {
+        const { captureLayout } = await import('@/packs/finance/chartCapture/captureChart');
+        const image = await captureLayout(target, layoutWords);
+        if (request !== captureRequest.current || target !== layoutRef.current) return;
+        setChartImage(image.png);
+        setChartImageDesc(image.report);
+      } catch {
+        if (request !== captureRequest.current || target !== layoutRef.current) return;
+        toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      }
+      return;
+    }
+    const image = await chartRef.current?.snapshot(quoteLines).catch(() => null);
+    if (request !== captureRequest.current) return;
+    if (!image) {
+      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      return;
+    }
+    setChartImage(image.png);
+    setChartImageDesc(image.report);
+  }, [layout, layoutWords, toast, t, quoteLines]);
 
   const handleCaptureChartForContext = useCallback(async () => {
     const request = ++captureRequest.current;
@@ -597,7 +573,7 @@ function MarketViewInner() {
   }, [captureChart]);
 
   const handleSendMessage = useCallback(async ({ message, files, commands, modelOptions }: ComposerSend) => {
-    const { model, reasoningEffort, fastMode } = modelOptions;
+    const { model, reasoningEffort, speed } = modelOptions;
     const send = buildMarketSendContexts(selectedStock || '', visibleInterval, collectViews(), readLayout(), commands);
     const { contexts } = send;
     if (chartImage) {
@@ -637,7 +613,7 @@ function MarketViewInner() {
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
+          ...(speed ? { speed } : {}),
           ...tuning.toSend,
         },
       });
@@ -760,12 +736,24 @@ function MarketViewInner() {
       liveTick={wsPrices.get(selectedStock)?.barData || null}
       wsStatus={wsStatus}
       marketStatus={marketStatus}
+      modeSwitcher
       comments={chartComments}
       toolbarLead={lead}
       toolbarLeadKey={isMobile ? undefined : legend.toolbarLeadKey}
       measureToolbarLead={isMobile ? undefined : legend.measureToolbarLead}
       toolbarTrail={trail}
       toolbarSubrow={stats}
+      replayView={replayView}
+    />
+  );
+  // Over the chart on a phone, beside or over it on a desktop.
+  const overviewPanel = (
+    <CompanyOverviewPanel
+      symbol={selectedStock}
+      onClose={() => setShowOverview(false)}
+      quote={quote}
+      data={overviewData}
+      loading={overviewLoading}
     />
   );
 
@@ -778,18 +766,20 @@ function MarketViewInner() {
       <h1 className="sr-only">{t('marketView:pageHeading', { symbol: selectedStock })}</h1>
       {isMobile ? (
         <div className="market-mobile-layout">
-          <StockHeader
-            symbol={selectedStock}
-            quote={quote}
-            onToggleOverview={toggleOverview}
-            onSwitchSymbol={handleStockSearch}
-            onOpenWatchlist={() => setMobileTab('watchlist')}
-            wsStatus={wsStatus}
-            wsHasData={wsHasData}
-            wsDataLevel={wsDataLevel}
-            barFeeds={layouts.barFeeds}
-            chartFreshness={layouts.keyId ? null : chartFreshness}
-          />
+          <ChartReplayViewContext.Provider value={replayView}>
+            <StockHeader
+              symbol={selectedStock}
+              quote={quote}
+              onToggleOverview={toggleOverview}
+              onSwitchSymbol={handleStockSearch}
+              onOpenWatchlist={() => setMobileTab('watchlist')}
+              wsStatus={wsStatus}
+              wsHasData={wsHasData}
+              wsDataLevel={wsDataLevel}
+              barFeeds={layouts.barFeeds}
+              chartFreshness={layouts.keyId ? null : chartFreshness}
+            />
+          </ChartReplayViewContext.Provider>
 
           {/* Chart fills remaining space */}
           <div className="market-chart-area" style={{ flex: 1, minHeight: 0 }}>
@@ -827,7 +817,7 @@ function MarketViewInner() {
               onToggleSubagents={subagents.setAllowed}
               tuning={tuning.tuning}
               onPickReasoningEffort={tuning.setReasoningEffort}
-              onPickFastMode={tuning.setFastMode}
+              onPickSpeed={tuning.setSpeed}
               workspaces={selectableWorkspaces}
               selectedWorkspaceId={selectedWorkspaceId}
               onWorkspaceChange={pickWorkspace}
@@ -891,13 +881,7 @@ function MarketViewInner() {
             sizing="fixed"
             style={{ paddingBottom: 'calc(var(--bottom-tab-height, 0px) + 16px)' }}
           >
-            <CompanyOverviewPanel
-              symbol={selectedStock}
-              visible={true}
-              onClose={() => setShowOverview(false)}
-              data={overviewData}
-              loading={overviewLoading}
-            />
+            {overviewPanel}
           </MobileBottomSheet>
         </div>
       ) : (
@@ -905,15 +889,7 @@ function MarketViewInner() {
           <div className="market-content-wrapper">
             <div className="market-left-panel">
               <div className="market-chart-area">
-                {showOverview && (
-                  <CompanyOverviewPanel
-                    symbol={selectedStock}
-                    visible={showOverview}
-                    onClose={() => setShowOverview(false)}
-                    data={overviewData}
-                    loading={overviewLoading}
-                  />
-                )}
+                {showOverview && overviewPanel}
                 <ArtifactCommentSendContext value={chatSends?.sender ?? null}>
                   {chartContent}
                 </ArtifactCommentSendContext>

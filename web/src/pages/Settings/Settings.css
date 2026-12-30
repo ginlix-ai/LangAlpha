@@ -1,3 +1,5 @@
+@reference '../../styles/tokens.css';
+
 /* The Settings page shell: a rail of sections beside one scrolling content
    column, drawn as the Plugins page is (styles/pageRail.css). The scroll
    port is the column rather than the root, so the desktop shell's drag strip
@@ -125,7 +127,7 @@
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  /* A section short enough to need no scrollbar must not sit 4px to the
+  /* A section short enough to need no scrollbar must not sit to the
      right of one that does; the gutter is reserved either way. */
   scrollbar-gutter: stable;
 }
@@ -309,10 +311,10 @@ label.settings-row-label { cursor: pointer; }
   background: var(--color-text-tertiary);
 }
 .feature-switch-glyph.is-on {
-  border-color: var(--color-accent-primary);
-  background: var(--color-accent-primary);
+  border-color: var(--color-graphite);
+  background: var(--color-graphite);
 }
-.feature-switch-glyph.is-on::after { left: auto; right: 1.5px; background: var(--color-text-on-accent); }
+.feature-switch-glyph.is-on::after { left: auto; right: 1.5px; background: var(--color-bg-page); }
 .feature-dialog-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -354,7 +356,7 @@ label.settings-row-label { cursor: pointer; }
 }
 
 /* A computer in the Computers section: the whole row opens its details, so
-   it is one button, laid out as a row with the machine's glyph ahead of the
+   it is one button (or `is-split`, one with another beside it), laid out as a row with the machine's glyph ahead of the
    name and a chevron at the end. Its own shape and text classes rather than
    .settings-row's, whose narrow layout reorders them around a control. */
 .settings-machine {
@@ -374,6 +376,21 @@ label.settings-row-label { cursor: pointer; }
   transition: background-color var(--motion-quick) var(--ease-out);
 }
 .settings-machine:hover { background: var(--color-bg-hover); }
+/* A row with a button of its own beside what opens it: the opener's target is
+   stretched over the row, and the other button sits above it. */
+.settings-machine.is-split { position: relative; }
+.settings-machine-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  text-align: left;
+}
+.settings-machine-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.settings-machine-open ~ button { position: relative; z-index: 1; flex-shrink: 0; }
+.settings-machine-open:focus-visible { outline: none; }
+.settings-machine-open:focus-visible::after { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 /* Inside the card's edge: outside it, the ring would cross the rows either side. */
 .settings-machine:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 .settings-machine.is-static { cursor: default; }
@@ -465,10 +482,9 @@ label.settings-row-label { cursor: pointer; }
     gap: 6px;
     padding: 0 12px;
     overflow-x: auto;
-    scrollbar-width: none;
+    @apply scrollbar-none;
     scroll-padding-inline: 12px;
   }
-  .settings-rail-nav::-webkit-scrollbar { display: none; }
   /* Held at the row's start while the pills scroll under it, so the search
      stays one tap away whichever section the row has scrolled to. */
   .settings-search-toggle {
@@ -535,7 +551,7 @@ label.settings-row-label { cursor: pointer; }
 }
 
 .settings-portal-status a {
-  color: var(--color-accent-light);
+  color: var(--color-graphite);
   text-decoration: underline;
   font-weight: 500;
 }

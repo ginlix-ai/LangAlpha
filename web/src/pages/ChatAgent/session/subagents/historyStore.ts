@@ -11,6 +11,7 @@
  * every streamed token. Lanes that run between renders read `get()`.
  */
 import type { SubagentHistoryEntry } from '../types';
+import type { ReadFrames } from './deferredRuns';
 import { putTaskRun, type TaskRun, type TaskRunIndex } from './taskRuns';
 
 export interface SubagentHistorySnapshot {
@@ -32,6 +33,9 @@ export interface ToolCallAgentIndex {
 
 export interface SubagentHistoryStore {
   get(): SubagentHistorySnapshot;
+  /** The omitted transcripts read so far. Written ahead of the entry they
+   *  land on, whose publish is what a view sees. */
+  readonly readFrames: ReadFrames;
   readonly toolCalls: ToolCallAgentIndex;
   readonly runs: {
     /** File what a writer learned of a run (`putTaskRun`): each fact it
@@ -65,6 +69,7 @@ export function readSubagentHistory(
 
 export function createSubagentHistoryStore(
   onChange: (snapshot: SubagentHistorySnapshot) => void = () => {},
+  readFrames: ReadFrames = new Map(),
 ): SubagentHistoryStore {
   let snapshot = EMPTY_SUBAGENT_HISTORY;
   const commit = (next: SubagentHistorySnapshot) => {
@@ -73,6 +78,7 @@ export function createSubagentHistoryStore(
   };
   return {
     get: () => snapshot,
+    readFrames,
     toolCalls: {
       get: (toolCallId) => snapshot.agentIdByToolCallId.get(toolCallId),
       has: (toolCallId) => snapshot.agentIdByToolCallId.has(toolCallId),

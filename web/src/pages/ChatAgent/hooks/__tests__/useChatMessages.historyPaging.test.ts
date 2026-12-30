@@ -192,13 +192,13 @@ describe('useChatMessages – absolute turn index on a paged transcript', () => 
     await act(async () => {
       await result.current.olderHistory.load();
     });
-    expect(result.current.messages[0].id).toBe('history-user-41');
+    expect(result.current.messages[0].id).toBe('history-user-56');
 
     await act(async () => {
-      await result.current.handleRegenerate('history-assistant-50');
+      await result.current.handleRegenerate('history-assistant-65');
     });
-    expect(lastForkOpts().forkFromTurn).toBe(50);
-    expect(lastForkOpts().checkpointId).toBe('regen-cp-50');
+    expect(lastForkOpts().forkFromTurn).toBe(65);
+    expect(lastForkOpts().checkpointId).toBe('regen-cp-65');
   });
 
   it('matches /turns by turn_index, not by position, when the list has gaps', async () => {
@@ -260,10 +260,9 @@ describe('useChatMessages – paging older history', () => {
 
   it('opens on the newest page and puts each older page above it, keeping every bubble', async () => {
     const { result } = await mount();
-    // A page of turns, which the bytes may stop sooner, at least what fills
-    // jsdom's 768px desktop screen.
-    expect(mockReplay.mock.calls[0][2]).toEqual({ page: { limit: HISTORY_PAGE_TURNS, maxBytes: 3_000_000, minTurns: 5 } });
-    expect(result.current.messages[0].id).toBe('history-user-61');
+    // What fills jsdom's 768px desktop screen, and no more.
+    expect(mockReplay.mock.calls[0][2]).toEqual({ page: { limit: 5, maxBytes: 3_000_000, minTurns: 5 } });
+    expect(result.current.messages[0].id).toBe('history-user-76');
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
     const newest = ids(result.current.messages);
 
@@ -271,10 +270,10 @@ describe('useChatMessages – paging older history', () => {
       await result.current.olderHistory.load();
     });
     const request = olderCalls()[0][2] as PageRequest;
-    expect(request).toMatchObject({ beforeTurn: 61, page: { limit: HISTORY_PAGE_TURNS, maxBytes: 3_000_000, minTurns: 5 } });
+    expect(request).toMatchObject({ beforeTurn: 76, page: { limit: HISTORY_PAGE_TURNS, maxBytes: 3_000_000, minTurns: 5 } });
     expect(request.signal).toBeInstanceOf(AbortSignal);
     const afterOne = ids(result.current.messages);
-    expect(afterOne.slice(0, 2)).toEqual(['history-user-41', 'history-assistant-41']);
+    expect(afterOne.slice(0, 2)).toEqual(['history-user-56', 'history-assistant-56']);
     expect(afterOne.slice(-newest.length)).toEqual(newest);
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
 
@@ -283,8 +282,8 @@ describe('useChatMessages – paging older history', () => {
       await result.current.olderHistory.load();
       await result.current.olderHistory.load();
     });
-    // 21..40, then 1..20, then 0 alone: the start of the thread ends paging.
-    expect(olderCalls().map((call) => (call[2] as PageRequest).beforeTurn)).toEqual([61, 41, 21, 1]);
+    // 36..55, then 16..35, then 0..15: the start of the thread ends paging.
+    expect(olderCalls().map((call) => (call[2] as PageRequest).beforeTurn)).toEqual([76, 56, 36, 16]);
     expect(result.current.messages[0].id).toBe('history-user-0');
     expect(result.current.olderHistory.snapshot.status).toBe('end');
     expect(ids(result.current.messages).slice(-afterOne.length)).toEqual(afterOne);
@@ -307,7 +306,7 @@ describe('useChatMessages – paging older history', () => {
     await act(async () => {
       await result.current.olderHistory.load();
     });
-    expect(result.current.messages[0].id).toBe('history-user-41');
+    expect(result.current.messages[0].id).toBe('history-user-56');
 
     // Two turns finished elsewhere; the reactivation check reloads the thread.
     latest = 82;
@@ -317,12 +316,12 @@ describe('useChatMessages – paging older history', () => {
     await waitFor(() => expect(result.current.messages.some((m) => m.id === 'history-user-82')).toBe(true));
     const reload = mockReplay.mock.calls.at(-1)![2] as PageRequest;
     expect(reload.beforeTurn).toBeUndefined();
-    expect(reload.page!.limit).toBeGreaterThanOrEqual(82 - 41 + 1);
-    expect(result.current.messages[0].id).not.toBe('history-user-61');
-    expect(result.current.messages.some((m) => m.id === 'history-user-41')).toBe(true);
+    expect(reload.page!.limit).toBeGreaterThanOrEqual(82 - 56 + 1);
+    expect(result.current.messages[0].id).not.toBe('history-user-76');
+    expect(result.current.messages.some((m) => m.id === 'history-user-56')).toBe(true);
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
 
-    // The next reload reaches back to turn 41 again, not to where the last
+    // The next reload reaches back to turn 56 again, not to where the last
     // one's margin started: the transcript keeps its start.
     const start = result.current.messages[0].id;
     latest = 83;
@@ -331,7 +330,7 @@ describe('useChatMessages – paging older history', () => {
     });
     await waitFor(() => expect(result.current.messages.some((m) => m.id === 'history-user-83')).toBe(true));
     // Delivered whole, whatever its bytes: the floor is the reach.
-    expect(mockReplay.mock.calls.at(-1)![2]).toMatchObject({ page: { limit: 83 - 41 + 1 + 5, minTurns: 83 - 41 + 1 + 5 } });
+    expect(mockReplay.mock.calls.at(-1)![2]).toMatchObject({ page: { limit: 83 - 56 + 1 + 5, minTurns: 83 - 56 + 1 + 5 } });
     expect(result.current.messages[0].id).toBe(start);
   });
 
@@ -365,9 +364,9 @@ describe('useChatMessages – paging older history', () => {
     await act(async () => {
       await page;
     });
-    expect(result.current.messages.some((m) => m.id === 'history-user-41')).toBe(false);
-    // The reload still covers the page that was on screen, 61 onward.
-    expect(result.current.messages.some((m) => m.id === 'history-user-61')).toBe(true);
+    expect(result.current.messages.some((m) => m.id === 'history-user-56')).toBe(false);
+    // The reload still covers the page that was on screen, 76 onward.
+    expect(result.current.messages.some((m) => m.id === 'history-user-76')).toBe(true);
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
   });
 
@@ -398,7 +397,7 @@ describe('useChatMessages – paging older history', () => {
       await page;
     });
     expect(ids(result.current.messages)).toEqual(opened);
-    expect(result.current.messages.some((m) => m.id === 'history-user-41')).toBe(false);
+    expect(result.current.messages.some((m) => m.id === 'history-user-56')).toBe(false);
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
   });
 
@@ -455,7 +454,7 @@ describe('useChatMessages – paging older history', () => {
       await result.current.olderHistory.load();
       await result.current.olderHistory.load();
     });
-    expect(result.current.messages[0].id).toBe('history-user-21');
+    expect(result.current.messages[0].id).toBe('history-user-36');
     expect(result.current.tokenUsage).toEqual(opened);
 
     // Two turns finished elsewhere. The reload replays every loaded turn's
@@ -476,18 +475,18 @@ describe('useChatMessages – paging older history', () => {
     // A /status whose count read failed, or a backend that predates it.
     mockReplay.mockImplementation(threadWithCallsOf(() => latest));
     const { result } = await mount();
-    // Each turn k makes one call of 10k in and k out; the newest page is 61 to 80.
+    // Each turn k makes one call of 10k in and k out; the newest page is 76 to 80.
     const sum = (from: number, to: number) => ((from + to) * (to - from + 1)) / 2;
     expect(result.current.tokenUsage).toMatchObject({
-      totalInput: 10 * sum(61, 80), totalOutput: sum(61, 80), fromServer: false,
+      totalInput: 10 * sum(76, 80), totalOutput: sum(76, 80), fromServer: false,
     });
 
     await act(async () => {
       await result.current.olderHistory.load();
       await result.current.olderHistory.load();
     });
-    expect(result.current.messages[0].id).toBe('history-user-21');
-    expect(result.current.tokenUsage).toMatchObject({ totalInput: 10 * sum(21, 80), totalOutput: sum(21, 80) });
+    expect(result.current.messages[0].id).toBe('history-user-36');
+    expect(result.current.tokenUsage).toMatchObject({ totalInput: 10 * sum(36, 80), totalOutput: sum(36, 80) });
 
     // A reload replays every loaded turn again, with a margin above them, and
     // still counts each call once.
@@ -497,7 +496,7 @@ describe('useChatMessages – paging older history', () => {
     });
     await waitFor(() => expect(result.current.messages.some((m) => m.id === 'history-user-82')).toBe(true));
     const first = Number(result.current.messages[0].id.replace('history-user-', ''));
-    expect(first).toBeLessThanOrEqual(21);
+    expect(first).toBeLessThanOrEqual(36);
     expect(result.current.tokenUsage).toMatchObject({ totalInput: 10 * sum(first, 82), totalOutput: sum(first, 82) });
   });
 
@@ -588,7 +587,7 @@ describe('useChatMessages – paging older history', () => {
     await act(async () => {
       await result.current.olderHistory.load();
     });
-    expect(result.current.messages[0].id).toBe('history-user-41');
+    expect(result.current.messages[0].id).toBe('history-user-56');
     // Left mid-way: useChatScroll keeps a pixel offset for the thread.
     scrollMemory.set('thread:thread-1', 1200);
     try {
@@ -599,10 +598,10 @@ describe('useChatMessages – paging older history', () => {
       threadId = 'thread-1';
       rerender();
       await settleMountEffect();
-      // The offset is measured from turn 41 down, so the page starts there
+      // The offset is measured from turn 56 down, so the page starts there
       // again, with no margin above it.
-      await waitFor(() => expect(result.current.messages[0]?.id).toBe('history-user-41'));
-      expect(mockReplay.mock.calls.at(-1)![2]).toMatchObject({ page: { limit: 80 - 41 + 1, minTurns: 80 - 41 + 1 } });
+      await waitFor(() => expect(result.current.messages[0]?.id).toBe('history-user-56'));
+      expect(mockReplay.mock.calls.at(-1)![2]).toMatchObject({ page: { limit: 80 - 56 + 1, minTurns: 80 - 56 + 1 } });
 
       // Left at the bottom: the newest page is enough.
       scrollMemory.set('thread:thread-1', 'bottom');
@@ -613,7 +612,7 @@ describe('useChatMessages – paging older history', () => {
       threadId = 'thread-1';
       rerender();
       await settleMountEffect();
-      await waitFor(() => expect(result.current.messages[0]?.id).toBe('history-user-61'));
+      await waitFor(() => expect(result.current.messages[0]?.id).toBe('history-user-76'));
     } finally {
       scrollMemory.forget('thread:thread-1');
     }
@@ -639,7 +638,7 @@ describe('useChatMessages – paging older history', () => {
       await Promise.all([first, second]);
     });
     expect(olderCalls()).toHaveLength(1);
-    expect(result.current.messages.filter((m) => m.id === 'history-user-41')).toHaveLength(1);
+    expect(result.current.messages.filter((m) => m.id === 'history-user-56')).toHaveLength(1);
   });
 
   it('keeps a live bubble where it is when an older page lands', async () => {
@@ -658,7 +657,7 @@ describe('useChatMessages – paging older history', () => {
       await result.current.olderHistory.load();
     });
     expect(ids(result.current.messages).slice(-2)).toEqual(tail);
-    expect(result.current.messages[0].id).toBe('history-user-41');
+    expect(result.current.messages[0].id).toBe('history-user-56');
 
     await act(async () => {
       finishStream();
@@ -695,7 +694,7 @@ describe('useChatMessages – paging older history', () => {
     });
     // The page the send found on its way is the one that lands: no second ask.
     expect(olderCalls()).toHaveLength(1);
-    expect(result.current.messages[0].id).toBe('history-user-41');
+    expect(result.current.messages[0].id).toBe('history-user-56');
     expect(ids(result.current.messages).slice(-2)).toEqual(tail);
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
 
@@ -730,7 +729,7 @@ describe('useChatMessages – paging older history', () => {
     });
     let fork!: Promise<void>;
     act(() => {
-      fork = result.current.handleRegenerate('history-assistant-70');
+      fork = result.current.handleRegenerate('history-assistant-78');
     });
     await waitFor(() => expect(result.current.olderHistory.snapshot.status).toBe('held'));
     expect(pageSignal?.aborted).toBe(true);
@@ -743,28 +742,28 @@ describe('useChatMessages – paging older history', () => {
     await act(async () => {
       await fork;
     });
-    expect(lastForkOpts().forkFromTurn).toBe(70);
+    expect(lastForkOpts().forkFromTurn).toBe(78);
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
 
     late.open();
     await act(async () => {
       await page;
     });
-    expect(result.current.messages.some((m) => m.id === 'history-user-41')).toBe(false);
+    expect(result.current.messages.some((m) => m.id === 'history-user-56')).toBe(false);
   });
 
   it('lets paging go on after a fork whose checkpoint read failed', async () => {
     const { result } = await mount();
     mockFetchTurns.mockRejectedValue(new Error('network down'));
     await act(async () => {
-      await result.current.handleRegenerate('history-assistant-70');
+      await result.current.handleRegenerate('history-assistant-78');
     });
     expect(result.current.messageError).toBe('chatView:chat.requestFailed');
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
     await act(async () => {
       await result.current.olderHistory.load();
     });
-    expect(result.current.messages[0].id).toBe('history-user-41');
+    expect(result.current.messages[0].id).toBe('history-user-56');
   });
 
   it('a page that cannot start before the one it extends ends paging', async () => {
@@ -812,6 +811,6 @@ describe('useChatMessages – paging older history', () => {
       await result.current.olderHistory.load();
     });
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
-    expect(result.current.messages[0].id).toBe('history-user-41');
+    expect(result.current.messages[0].id).toBe('history-user-56');
   });
 });

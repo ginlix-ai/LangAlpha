@@ -16,6 +16,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
+from tests.unit.server.thread_rows import thread_row
 
 USER = "test-user-123"
 ID = "22222222-2222-4222-8222-222222222222"
@@ -108,9 +109,9 @@ async def test_a_member_without_bots_reads_the_posts_and_the_seated_bots(client)
 async def test_a_reader_sees_whose_bots_are_at_work_and_which_wait(client):
     row = {
         "post_id": "p-1", "answered_in": None, "created_at": "2026-12-17T09:00:00Z",
-        "to_bot_id": "b-1", "to_bot_name": "Mira", "to_bot_handle": "mira",
-        "to_bot_owner_id": "u-maya", "to_bot_owner_name": "Maya", "waits": False,
-        "to_bot_look": {"kind": "photo", "url": "https://example.com/mira.png"},
+        "bot_id": "b-1", "name": "Mira", "handle": "mira",
+        "owner_id": "u-maya", "owner_name": "Maya", "waits": False,
+        "look": {"kind": "photo", "url": "https://example.com/mira.png"},
     }
     with (
         patch(f"{SEATS}.is_feature_enabled_system", return_value=True),
@@ -119,6 +120,7 @@ async def test_a_reader_sees_whose_bots_are_at_work_and_which_wait(client):
             f"{SERVICE}.calls_db.open_calls",
             new=AsyncMock(return_value=[row, {**row, "post_id": "p-2", "waits": True}]),
         ),
+        patch(f"{SERVICE}.calls_db.refused_calls", new=AsyncMock(return_value=[])),
     ):
         resp = await client.get(f"/api/v1/threads/{ID}/post-calls")
 
@@ -126,7 +128,7 @@ async def test_a_reader_sees_whose_bots_are_at_work_and_which_wait(client):
     first, second = resp.json()["calls"]
     assert first["bot"] == {
         "bot_id": "b-1", "name": "Mira", "handle": "mira",
-        "owner": {"user_id": "u-maya", "name": "Maya"},
+        "owner": {"user_id": "u-maya", "name": "Maya", "kind": "person", "home_workspace": None},
         "avatar": {"kind": "photo", "url": "https://example.com/mira.png"},
     }
     assert [(c["post_id"], c["state"]) for c in (first, second)] == [
@@ -141,8 +143,8 @@ async def test_the_bots_callable_in_a_thread_are_asked_by_its_id(client):
     covers that thread; each says where it sits."""
     found = {
         "bot_id": ID, "bot_name": "Mira", "bot_handle": "mira", "owner_id": "u-maya",
-        "owner_name": "Maya", "mine": False, "added_at": "2026-12-15T09:00:00Z",
-        "place": "chats", "chat_count": 2,
+        "owner_name": "Maya", "mine": False, "callable": True,
+        "added_at": "2026-12-15T09:00:00Z", "place": "chats", "chat_count": 2,
     }
     with (
         patch(f"{SEATS}.is_feature_enabled_system", return_value=True),
@@ -157,6 +159,8 @@ async def test_the_bots_callable_in_a_thread_are_asked_by_its_id(client):
     )
     bots.assert_awaited_once_with(USER, ID, THREAD)
     assert bot["avatar"] is None
+    # Maya lets others call it.
+    assert (bot["mine"], bot["callable"]) == (False, True)
 
 
 @pytest.mark.asyncio
@@ -215,7 +219,7 @@ async def test_a_seat_in_one_chat_is_named_by_its_thread(client):
 
 
 SERVICE = "src.server.services.thread_posts.service"
-CHAT_META = {"workspace_id": ID, "group_chat": True, "user_id": "holder"}
+CHAT_META = thread_row(workspace_id=ID, group_chat=True, user_id="holder")
 
 
 def _member():
@@ -246,7 +250,7 @@ async def test_a_post_for_everyone_needs_only_the_deployments_switch(client):
     row = {
         "post_id": ID, "post_seq": 3, "number": 2, "thread_id": THREAD, "author_kind": "member",
         "user_id": USER, "user_name": "Me", "bot_id": None, "bot_name": None, "bot_handle": None,
-        "to_bot_id": None, "to_bot_name": None, "to_bot_handle": None, "text": "hi",
+        "to_bots": [], "text": "hi",
         "created_at": datetime.now(timezone.utc),
     }
     with (
@@ -260,7 +264,7 @@ async def test_a_post_for_everyone_needs_only_the_deployments_switch(client):
         resp = await client.post(f"/api/v1/threads/{THREAD}/posts", json={"text": "hi"})
 
     assert resp.status_code == 201 and (resp.json()["seq"], resp.json()["number"]) == (3, 2)
-    assert write.await_args.args[0].author.calls is None
+    assert write.await_args.args[0].author.calls == ()
     gate.assert_not_awaited()
 
 
@@ -271,6 +275,7 @@ async def test_calling_a_bot_is_a_404_while_the_feature_is_off_for_the_caller(cl
         patch(f"{SEATS}.user_feature_enabled", new=AsyncMock(return_value=False)) as gate,
         patch(f"{SERVICE}.get_thread_auth_meta", new=AsyncMock(return_value=CHAT_META)),
         patch(f"{SERVICE}.access.shared_access", new=AsyncMock(return_value=_member())),
+        patch(f"{SERVICE}.posts_db.bot_owners", new=AsyncMock(return_value={ID: USER})),
         patch(f"{SERVICE}.posts_db.write_post", new=AsyncMock()) as write,
     ):
         resp = await client.post(
@@ -279,6 +284,26 @@ async def test_calling_a_bot_is_a_404_while_the_feature_is_off_for_the_caller(cl
 
     assert (resp.status_code, resp.json()) == (404, {"detail": "Not Found"})
     gate.assert_awaited_with(USER, "bots_in_shared_workspaces")
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"bot_ids": [f"{n:08d}-3333-4333-8333-333333333333" for n in range(6)]},
+        {"bot_id": ID, "bot_ids": [ID]},
+    ],
+    ids=["six-bots", "both-fields"],
+)
+async def test_more_than_five_bots_or_both_fields_is_a_422(client, body):
+    with (
+        patch(f"{SEATS}.is_feature_enabled_system", return_value=True),
+        patch(f"{SERVICE}.posts_db.write_post", new=AsyncMock()) as write,
+    ):
+        resp = await client.post(f"/api/v1/threads/{THREAD}/posts", json={"text": "hi", **body})
+
+    assert resp.status_code == 422
     write.assert_not_awaited()
 
 
@@ -330,7 +355,7 @@ def _row(**more) -> dict:
     return {
         "post_id": ID, "post_seq": 3, "number": 2, "thread_id": THREAD, "author_kind": "member",
         "user_id": USER, "user_name": "Me", "bot_id": None, "bot_name": None, "bot_handle": None,
-        "to_bot_id": None, "to_bot_name": None, "to_bot_handle": None, "text": "",
+        "to_bots": [], "text": "",
         "created_at": datetime.now(timezone.utc),
         "files": [{"file_id": UPLOAD, "name": "deck.pdf", "mime_type": "application/pdf",
                    "size": 10}],

@@ -36,7 +36,7 @@ def _make_request(messages):
 _THINKING = [{"type": "thinking", "thinking": "I'll write it.", "signature": "sig"}]
 
 
-def _empty_call_ai_msg(model: str = "claude-sonnet-5-5"):
+def _empty_call_ai_msg(model: str = "claude-sonnet-5-6"):
     return AIMessage(
         content=list(_THINKING),
         response_metadata={"stop_reason": "tool_use", "model_name": model},
@@ -44,7 +44,7 @@ def _empty_call_ai_msg(model: str = "claude-sonnet-5-5"):
     )
 
 
-def _good_ai_msg(model: str = "claude-sonnet-5-5"):
+def _good_ai_msg(model: str = "claude-sonnet-5-6"):
     return AIMessage(
         content=list(_THINKING),
         response_metadata={"stop_reason": "tool_use", "model_name": model},

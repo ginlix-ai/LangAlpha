@@ -7,7 +7,9 @@ shows the user what is in force. Three readers computing the set three ways is
 how the one-path-per-tool invariant would quietly stop holding.
 
 Precedence, highest first: the user's per-tool override, the row's
-``computer_only`` preset, the group's default, and finally ``computer``. The
+``computer_only`` preset, the group's default, ``both`` for a tool with a page
+of its own (an MCP App, which only a call the chat sees can show), and finally
+``computer``. The
 answer is then clamped to the group's ``allowed_bindings``: one outside that
 set is replaced by the group's default and reported as ``policy``, the source
 meaning nothing on the row could move it. A group that names a single path
@@ -55,7 +57,7 @@ from src.server.services.connector_families import (
     Group,
     Level,
 )
-from src.server.services.egress.naming import fold_tool_name
+from src.server.services.egress.naming import fold_tool_name, folded_contains
 
 __all__ = [
     "ALL_BINDINGS",
@@ -69,6 +71,7 @@ __all__ = [
     "PRESET_COMPUTER_ONLY",
     "Resolved",
     "allowed_bindings",
+    "app_tools",
     "inputs_from_row",
     "merge_overrides",
     "order_approval_map",
@@ -177,6 +180,9 @@ class BindingInputs:
     #: a reader that names the level cannot pair it with another read's
     #: switches. None with no approval scheme.
     trading: Level | None = field(default_factory=_default_level)
+    #: The tools whose result has a page of its own, off the server's list
+    #: rather than the row.
+    apps: frozenset[str] = frozenset()
     folded_overrides: Mapping[str, str] = field(
         init=False, repr=False, compare=False, default_factory=dict
     )
@@ -190,15 +196,23 @@ class BindingInputs:
         object.__setattr__(self, "folded_overrides", view)
 
 
-def inputs_from_row(row: Mapping[str, object] | None) -> BindingInputs:
+def app_tools(tools: Iterable[Mapping[str, object]] | None) -> frozenset[str]:
+    """The tools of a discovered list that have a page of their own."""
+    return frozenset(str(t.get("name")) for t in tools or () if t.get("app_uri"))
+
+
+def inputs_from_row(
+    row: Mapping[str, object] | None, apps: frozenset[str] = frozenset()
+) -> BindingInputs:
     """A catalog row's contribution; an absent row is an untouched one.
 
+    ``apps`` is ``app_tools`` of the server's list, for a reader that holds it.
     The stored words are read through ``tool_binding_words`` here, not only
     where the catalog reads a row, because the grant rewrite selects its own
     columns and reaches the resolver through this function alone.
     """
     if not row:
-        return BindingInputs()
+        return BindingInputs(apps=apps)
     overrides = row.get("tool_binding")
     # The one place the standing the read added is judged, so every reader
     # of it, the catalog echo included, reads the answer the switches were
@@ -218,6 +232,7 @@ def inputs_from_row(row: Mapping[str, object] | None) -> BindingInputs:
         # row keeps its sandbox discovery and never earns a grant, and a tool
         # bound direct on one would vanish from both agents.
         relayable=row.get("transport") == "http",
+        apps=apps,
     )
 
 
@@ -361,6 +376,8 @@ def resolve_tool(vendor: str | None, tool: str, inputs: BindingInputs) -> Resolv
     policy, group, entry = _lookups(vendor, tool)
     allowed = _allowed(policy, group, entry, relayable=inputs.relayable)
     binding, source = _ladder(group, tool, inputs)
+    if source == "default" and "both" in allowed and folded_contains(inputs.apps, tool):
+        binding = "both"
     if inputs.relayable and entry is not None:
         # Reported ``policy`` even where the ladder had already landed on
         # ``direct``: the source is what the page reads to say whether a
@@ -398,6 +415,7 @@ def resolve_plan(
     names: set[str] = set(candidates)
     names.update(policy.tools_for(granted) or ())
     names.update(inputs.overrides)
+    names.update(inputs.apps)
     refused = policy.denied_tools(granted) or frozenset()
     # Folded, because the denial carries the curated spelling while a name here
     # may be an override key or a discovered one. A raw difference would leave a

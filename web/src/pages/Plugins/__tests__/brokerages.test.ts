@@ -29,7 +29,8 @@ const robinhood: Brokerage = {
   exclusive_connection: false,
   capabilities: [
     { key: 'market_data', tone: 'neutral' },
-    { key: 'account', tone: 'caution' },
+    { key: 'account', tone: 'caution', default_on: true },
+    { key: 'banking', tone: 'caution', default_on: false },
     { key: 'order_preview', tone: 'neutral', rung: true },
     { key: 'trading', tone: 'danger', rung: true },
   ],
@@ -98,15 +99,15 @@ describe('the quirks read off a match', () => {
 
 /**
  * What a connect starts out granting, which is every group the vendor offers
- * except the ones that place real orders.
+ * except real orders and what the backend marks as off until chosen.
  *
- * Pinned on the tone rather than on the key, because that is what the rule
- * actually reads: a group added at the backend arrives here as a tone this
- * build may have no name for, and it has to land on the right side of the line
- * without a release.
+ * Pinned on the tone and the flag rather than on the key, because those are
+ * what the rule reads: a group added at the backend may have a key this build
+ * has no name for, and it has to land on the right side without a release.
+ * `trading` here carries no flag, as an older backend sends it.
  */
 describe('defaultGrant', () => {
-  it('ticks everything a vendor offers short of real orders', () => {
+  it('leaves real orders and a group the backend keeps off unticked', () => {
     expect(defaultGrant(robinhood)).toEqual(['market_data', 'account', 'order_preview']);
   });
 
@@ -161,6 +162,7 @@ describe('the capability group sentences', () => {
     'scanners',
     'alerts',
     'account',
+    'banking',
     'paper_trading',
     'order_preview',
     'staged_orders',

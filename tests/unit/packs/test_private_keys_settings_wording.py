@@ -136,6 +136,7 @@ def test_finance_words_a_price_automation_by_its_feed(deploy):
     deploy("finance")
     assert _next_run(_price("AAPL")) == "; watching AAPL as a US stock"
     assert _next_run(_price("SPX", market="index")) == "; watching SPX as a US index"
+    assert _next_run(_price("ZCUSX")) == "; watching ZCUSX as a commodity future"
     assert _next_run({**_price("AAPL"), "trigger_config": {"symbol": "AAPL"}}) == ""
     assert packs.automation_text("cron", None) is None
 

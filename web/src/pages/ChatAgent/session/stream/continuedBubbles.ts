@@ -35,3 +35,9 @@ export function continuationChain<T extends Bubble>(read: (id: string) => T | un
   }
   return chain;
 }
+
+/** The bubble of `chain` that how the turn ended belongs on: the newest that
+ *  holds content, or the first of the turn when none does. */
+export function endBearer<T extends Bubble>(chain: T[]): T | undefined {
+  return chain.find(holdsContent) ?? chain[chain.length - 1];
+}

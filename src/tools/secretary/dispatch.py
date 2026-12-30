@@ -501,18 +501,6 @@ async def dispatch(
                         # scheduling the run (every raise path precedes its
                         # create_task).
                         rejected = True
-                        if resp.status == 409:
-                            # A running turn takes the hand-off as a steer, so
-                            # a 409 means one it cannot ride: stopping,
-                            # compacting, or reporting to another Home thread.
-                            # Say so, or the model reports a failure and
-                            # retries into the same 409. One naming a model
-                            # rides only a turn running on it.
-                            return error_command(
-                                _THREAD_BUSY_MODEL if model or effort else _THREAD_BUSY,
-                                tool_call_id,
-                                **handed_to,
-                            )
                         # A refusal's own words tell the Chief of Staff what
                         # the user can do about it (add a token, pick another
                         # model), which a bare failure never does; a 5xx is
@@ -524,7 +512,20 @@ async def dispatch(
                             except (aiohttp.ClientError, ValueError, TimeoutError):
                                 refusal = None
                         detail = refusal.get("detail") if isinstance(refusal, dict) else None
-                        message = detail.get("message") if isinstance(detail, dict) else None
+                        detail = detail if isinstance(detail, dict) else {}
+                        if resp.status == 409 and detail.get("code") != "computer_away":
+                            # A running turn takes the hand-off as a steer, so
+                            # a 409 means one it cannot ride: stopping,
+                            # compacting, or reporting to another Home thread.
+                            # Say so, or the model reports a failure and
+                            # retries into the same 409. One naming a model
+                            # rides only a turn running on it.
+                            return error_command(
+                                _THREAD_BUSY_MODEL if model or effort else _THREAD_BUSY,
+                                tool_call_id,
+                                **handed_to,
+                            )
+                        message = detail.get("message")
                         return error_command(
                             _REFUSED.format(message=message) if isinstance(message, str) and message
                             else "dispatch_failed",

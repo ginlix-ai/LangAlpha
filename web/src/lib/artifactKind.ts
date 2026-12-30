@@ -13,6 +13,8 @@ export const ARTIFACT_KINDS = {
   file: { param: 'path' },
   chart: { param: 'chart' },
   drive: { param: 'drive' },
+  // Read by its file's space (`api/drive`), never by this route.
+  drive_link: { param: 'drive_link' },
 } as const satisfies Record<ArtifactKind, { param: string }>;
 
 export type TargetParamName = (typeof ARTIFACT_KINDS)[ArtifactKind]['param'];

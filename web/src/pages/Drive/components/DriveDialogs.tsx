@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { spaceRef } from '@/hooks/useDrive';
+import { useSharedUnder } from '@/hooks/useDriveLinks';
 import { isImeComposing } from '@/lib/ime';
 import type { DriveEntry, DriveSpace } from '@/types/drive';
 import { isWithin, parentOf } from '../drivePaths';
@@ -32,6 +33,19 @@ const NAME_COPY: Record<NameAsk['kind'], { title: string; body: string; placehol
   folder: { title: 'drive:actions.newFolder', body: 'drive:newFolder.description', placeholder: 'drive:newFolder.placeholder', submit: 'drive:newFolder.submit' },
 };
 
+/** The server counts a name in bytes, and no letter takes less than one: past this it is too long whatever it is written in. */
+const MAX_NAME_LETTERS = 255;
+
+/**
+ * What the server is not asked about, by the copy that says why: joined to its
+ * folder, `.` or `..` would name that folder or the one above, and a pasted
+ * page of text is refused there with no reason given.
+ */
+function brokenName(name: string): string | null {
+  if (name === '.' || name === '..') return 'drive:errors.name.dot';
+  return name.normalize('NFC').length > MAX_NAME_LETTERS ? 'drive:errors.name.tooLong' : null;
+}
+
 /**
  * A name, for a new folder or a rename. On a rename the name's stem is
  * selected, so typing replaces it and keeps the extension.
@@ -46,15 +60,20 @@ export function NameDialog({ ask, onClose, onSubmit }: {
   // Keyed by the caller per ask, so the draft starts from the ask it is for.
   const [draft, setDraft] = useState(ask?.kind === 'rename' ? ask.entry.name : '');
   const [busy, setBusy] = useState(false);
-  // The server's refusal of the last name sent, until the name changes.
+  // The refusal of the last name sent, until the name changes.
   const [refused, setRefused] = useState<{ name: string; message: string } | null>(null);
   const trimmed = draft.trim();
   const unchanged = ask?.kind === 'rename' && trimmed === ask.entry.name;
-  const valid = !!trimmed && !trimmed.includes('/') && trimmed !== '.' && trimmed !== '..';
+  const valid = !!trimmed && !trimmed.includes('/');
   const submit = async () => {
     if (!valid || busy) return;
     if (unchanged) {
       onClose();
+      return;
+    }
+    const broken = brokenName(trimmed);
+    if (broken) {
+      setRefused({ name: trimmed, message: t(broken) });
       return;
     }
     setBusy(true);
@@ -164,6 +183,8 @@ function PlaceIn({ here, ask, own, onClose, onSubmit }: PlaceDialogProps & { own
   const current = entry ? parentOf(entry.path) : '';
   const picked = pick?.space === chosen.id ? pick.folder : null;
   const target = picked ?? (inOwn ? current : '');
+  // The moved file is a new one there, so a link to this one stops.
+  const shared = useSharedUnder(ask?.mode === 'move' && !inOwn ? spaceRef(own) : null, entry?.path ?? '');
   const unmoved = ask?.mode === 'move' && inOwn && target === current;
   const copy = PLACE_COPY[ask?.mode ?? 'move'];
   const submit = async () => {
@@ -201,6 +222,7 @@ function PlaceIn({ here, ask, own, onClose, onSubmit }: PlaceDialogProps & { own
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="drive-place-access">
             {accessLine(t, chosen)}
             {ask?.mode === 'move' && ` ${t('drive:place.toTrash', { from: spaceName(t, own) })}`}
+            {ask?.mode === 'move' && shared !== 0 && ` ${shared === null ? t('drive:place.anyLinkStops') : t('drive:place.linkStops', { count: shared })}`}
           </p>
         )}
         <DialogFooter>

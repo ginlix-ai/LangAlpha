@@ -10,10 +10,11 @@ const path = require('node:path')
 
 const scripts = (name) => import(path.join(__dirname, '..', 'scripts', name))
 
-// codesign's own words for the two ways the timestamp service fails, as
+// codesign's own words for the ways the timestamp service fails, as
 // execFile's error carries them after the command line.
 const NO_TIMESTAMP = 'Command failed: codesign --sign X --timestamp App.app\nApp.app: A timestamp was expected but was not found.'
 const NO_SERVICE = 'Command failed: codesign --sign X --timestamp App.app\nApp.app: The timestamp service is not available.'
+const UNTRUSTED = 'Command failed: codesign --sign X --timestamp App.app\nApp.app: The timestamp was not trusted.'
 const SEALED = 'Command failed: codesign --sign X --timestamp App.app\nApp.app: code object is not signed at all\nIn subcomponent: App.app/Contents/MacOS/helper'
 
 async function attempts(failures, finalError) {
@@ -31,9 +32,9 @@ async function attempts(failures, finalError) {
 }
 
 test('a timestamp the service did not give is asked for again until it comes', async () => {
-  const { run, calls, logged } = await attempts([NO_TIMESTAMP, NO_SERVICE])
+  const { run, calls, logged } = await attempts([NO_TIMESTAMP, NO_SERVICE, UNTRUSTED])
   assert.equal(await run, 'signed')
-  assert.equal(calls(), 3)
+  assert.equal(calls(), 4)
   assert.match(logged[0], /^\[sign\] signing App\.app failed \(attempt 1 of 5\)/)
 })
 

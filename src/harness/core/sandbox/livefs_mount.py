@@ -8,9 +8,11 @@ for the state it wants and the daemon does whatever part of it is missing.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import secrets
 import shlex
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -31,6 +33,11 @@ if TYPE_CHECKING:
     from harness.agent.transcript import TranscriptOrigin, TranscriptTarget, Window
     from harness.core.sandbox.drive_mount import DriveHandle
     from harness.core.sandbox.sandbox import Sandbox
+
+# How often a command still running is filed again. The host drops the mark
+# that a call has yet to be collected within the hour, so a cancelled one's
+# goes, and a subagent's command can run for as long as its run.
+_REFILE_S = 20 * 60
 
 # Covers a cold start's wait for its mount, plus the probe and links.
 _EXEC_TIMEOUT_S = lifecycle.START_TIMEOUT_S + 20
@@ -76,6 +83,11 @@ class CallContext:
     #: token, never from what a command filed. None for the file tools in
     #: process, whose computer is the one ``workspace_id`` runs on.
     computer_id: str | None = None
+    #: The bot whose own turn this is, the one agent that saves to that bot's
+    #: folder, and the memory tiers the turn may not save to, each with what
+    #: a save is told.
+    bot_id: str | None = None
+    memory_refusals: Mapping[str, str] | None = None
 
     def for_call(self, config: Mapping[str, Any] | None) -> CallContext:
         """This context as one tool call runs it, with the run, the agent
@@ -184,7 +196,26 @@ class TranscriptReach:
 #: Files who a command runs for under its call id. The host sets one on every
 #: sandbox (``Sandbox.call_filer``): a save through the mount reads it, and
 #: so does a call the ``la`` CLI makes, on a machine whatever mounts it.
+#: Called again for a command still running (``_filed``).
 CallFiler = Callable[[str, CallContext], Awaitable[None]]
+
+
+@contextlib.asynccontextmanager
+async def _filed(filer: CallFiler, call_id: str, context: CallContext) -> AsyncIterator[None]:
+    """The call filed, and filed again every ``_REFILE_S`` until the block
+    ends, a cancel included."""
+    await filer(call_id, context)
+
+    async def again() -> None:
+        while True:
+            await asyncio.sleep(_REFILE_S)
+            await filer(call_id, context)
+
+    refiling = asyncio.create_task(again())
+    try:
+        yield
+    finally:
+        refiling.cancel()
 
 
 async def run_call(
@@ -209,12 +240,11 @@ async def run_call(
     """
     filing = filer is not None and context is not None
     call_id = secrets.token_hex(8) if mount is not None or filing else None
-    if filing:
-        await filer(call_id, context)
-    output, artifact = await run(call_id)
-    # Before the mount's report collects the call's outcomes: a save the
-    # Drive's server refused is filed by then.
-    settled = await drive.push_saves(command, call_id)
+    async with _filed(filer, call_id, context) if filing else contextlib.nullcontext():
+        output, artifact = await run(call_id)
+        # Before the mount's report collects the call's outcomes: a save the
+        # Drive's server refused is filed by then.
+        settled = await drive.push_saves(command, call_id)
     if call_id is not None and paid_calls is not None:
         output = _added(output, await paid_calls(call_id))
     if mount is not None:
@@ -227,7 +257,11 @@ def _added(output: str, more: str) -> str:
     return f"{output}\n\n{more}" if more else output
 
 
-_MEMORY_MARKERS = (f"{MEMORY_USER_DIR}/", f"{WorkspaceLayout.MEMORY_DIR}/")
+_MEMORY_MARKERS = (
+    f"{MEMORY_USER_DIR}/",
+    f"{WorkspaceLayout.MEMORY_DIR}/",
+    f"{SandboxLayout.BOTS_DIR}/",
+)
 _SERVED_DIRS = (
     SandboxLayout.AUTOMATIONS_DIR,
     SandboxLayout.USER_AGENTS_DIR,

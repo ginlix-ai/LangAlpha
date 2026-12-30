@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from unittest.mock import MagicMock
 
 import asyncssh
 import pytest
 
 from harness.core.sandbox.providers.ssh import generate_client_key
-from src.server.ssh_gateway import relay, server
+from src.server.ssh_gateway import relay, server, uplink
 from src.server.services.ssh_tunnels import GatewayAddress
 from src.server.ssh_gateway.server import Gateway
 
@@ -109,6 +110,39 @@ class TestTheMachineSpeaksFirst:
 
 
 @pytest.mark.needs_host("loopback")
+class TestDataHeldForASlowWorker:
+    @pytest.mark.asyncio
+    async def test_handing_it_over_does_not_read_as_a_fast_uplink(self):
+        """asyncssh hands over everything a paused channel held in one call,
+        and tops its window up as it goes: measured packet by packet, that
+        call alone would grant the machine the full window again."""
+        machine = relay._MachineSide(relay.Uplink())
+        chan = asyncssh.SSHTCPChannel(
+            MagicMock(), asyncio.get_running_loop(), None, "strict", uplink._MAX_WINDOW, 32768
+        )
+        chan._session = machine
+        chan._send_state, chan._recv_paused = "open", False
+        granted: list[int] = []
+        chan.send_packet = lambda _kind, size: granted.append(int.from_bytes(size, "big"))  # type: ignore[method-assign, assignment]
+        machine.connection_made(chan)
+        machine._worker = MagicMock()
+        chan._init_recv_window = uplink.MIN_WINDOW  # it went quiet meanwhile
+
+        machine.pause_reading()
+        for _ in range(64):
+            chan._accept_data(bytes(uplink.MIN_WINDOW))
+        assert (granted, len(chan._recv_buf)) == ([], 64)
+        machine.resume_reading()
+        assert not chan._recv_buf
+
+        assert machine._uplink._budget <= 2 * uplink._START_BUDGET
+        assert sum(granted) <= 2 * uplink.MIN_WINDOW
+        # What lands from here on is measured as it lands.
+        chan._accept_data(bytes(uplink.MIN_WINDOW))
+        assert machine._uplink._arrived == uplink.MIN_WINDOW
+        machine._join_due.cancel()
+
+
 class TestARelayEndToEnd:
     """A worker's dial over real connections on loopback: the worker logs in
     as the dialer and opens a channel to the tunnel, the machine answers it
@@ -186,6 +220,45 @@ class TestARelayEndToEnd:
             return worker_side
 
         monkeypatch.setattr(server, "open_relay", open_late)
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_a_machine_is_granted_a_small_window_that_grows_as_its_data_lands(
+        self, keys
+    ):
+        """What the machine may queue is the gateway's to say (``uplink``),
+        through an asyncssh field with no public setter: an upgrade that
+        stops reading it fails here."""
+        granted: list[int] = []
+
+        class _Bulk(asyncssh.SSHTCPSession):
+            def connection_made(self, chan):
+                self.chan = chan
+
+                flush = chan._flush_send_buf
+
+                def flushing():
+                    granted.append(chan._send_window)
+                    flush()
+
+                chan._flush_send_buf = flushing
+
+            def session_started(self):
+                self.chan.write(bytes(8 * 1024 * 1024))
+
+        async with self._relay(keys, lambda _host, _port: _Bulk()) as (
+            _gateway,
+            _machine,
+            worker,
+        ):
+            reader, _writer = await worker.open_connection(TUNNEL, 22)
+            assert granted[0] == uplink.MIN_WINDOW
+
+            async def grown() -> None:
+                while max(granted) <= 8 * uplink.MIN_WINDOW:
+                    assert await reader.read(64 * 1024)
+
+            await asyncio.wait_for(grown(), _HANG_S)
 
     @pytest.mark.enable_socket
     @pytest.mark.asyncio

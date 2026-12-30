@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { chartSecToDateStr, cn, dateStrInTz, localDateStr, utcMsToChartSec, utcMsToETDate, utcMsToETTime } from '../utils';
 
 describe('cn', () => {
@@ -72,6 +72,35 @@ describe('utcMsToChartSec', () => {
     const winter = utcMsToChartSec(Date.UTC(2024, 0, 15, 8, 0), 'Europe/London');
     expect(new Date(summer * 1000).getUTCHours()).toBe(8);
     expect(new Date(winter * 1000).getUTCHours()).toBe(8);
+  });
+
+  it('reads the clock the zone shows, minute by minute, across every kind of offset change', () => {
+    const zones: [string, number][] = [
+      ['America/New_York', Date.UTC(2026, 2, 8, 5)], // 2:00 to 3:00 at 07:00 UTC
+      ['America/New_York', Date.UTC(2026, 10, 1, 4)], // 2:00 back to 1:00 at 06:00 UTC
+      ['Australia/Lord_Howe', Date.UTC(2026, 3, 4, 13)], // half an hour, at 15:00 UTC
+      ['Asia/Kathmandu', Date.UTC(2026, 0, 5, 16)], // +05:45, over midnight
+      ['Asia/Hong_Kong', Date.UTC(2026, 0, 5, 14)], // over midnight
+      ['Europe/Paris', Date.UTC(1911, 2, 10, 22)], // off the quarter hour, by 9 minutes 21 seconds
+    ];
+    for (const [tz, from] of zones) {
+      const clock = new Intl.DateTimeFormat('sv-SE', { timeZone: tz, dateStyle: 'short', timeStyle: 'medium' });
+      for (let ms = from; ms < from + 4 * 3_600_000; ms += 60_000) {
+        const shown = new Date(utcMsToChartSec(ms, tz) * 1000).toISOString().slice(0, 19).replace('T', ' ');
+        expect(shown, `${tz} ${new Date(ms).toISOString()}`).toBe(clock.format(ms));
+      }
+    }
+  });
+
+  it('formats a zone once a quarter hour, not once a bar', () => {
+    const format = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
+    try {
+      const from = Date.UTC(2025, 5, 2, 13, 30);
+      for (let i = 0; i < 390; i++) utcMsToChartSec(from + i * 60_000, 'Europe/Paris');
+      expect(format).toHaveBeenCalledTimes(26);
+    } finally {
+      format.mockRestore();
+    }
   });
 });
 

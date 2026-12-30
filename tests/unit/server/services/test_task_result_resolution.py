@@ -10,6 +10,9 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from harness.agent.middleware.background_subagent.subagent import (
+    return_command_with_state_update,
+)
 from src.server.services import background_registry_store as store
 from src.server.services.background_registry_store import (
     resolve_archived_result_text,
@@ -148,3 +151,19 @@ async def test_new_registries_get_the_archived_resolver_injected():
     registry = await store.BackgroundRegistryStore().get_or_create_registry("t1")
 
     assert registry.archived_result_resolver is resolve_archived_result_text
+
+
+@pytest.mark.asyncio
+async def test_a_result_that_stopped_short_says_so_in_both_places(history):
+    """The parent would take half an answer for the whole of one, and a
+    declined last reply for whatever the subagent said before it."""
+    messages = [
+        AIMessage("Let me look."),
+        AIMessage("", response_metadata={"normalized_finish_reason": "refusal"}),
+    ]
+    history.messages = messages
+
+    durable = await resolve_task_result_text("t1", "k7Xm2p")
+    held = return_command_with_state_update({"messages": messages}, "c1").update["messages"][0].content
+
+    assert durable == held == "[The model declined to finish this reply.]"

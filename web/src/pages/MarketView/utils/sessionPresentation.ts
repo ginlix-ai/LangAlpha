@@ -3,17 +3,18 @@
  * colour and title, and the dashed official-close line's price. `MarketChart`
  * only applies it to the series.
  */
-import type { ExtendedHoursType, MarketSession, PriceMark } from '@/lib/bars/marketSession';
+import type { TFunction } from 'i18next';
+import type { ExtendedHoursType, MarketSession } from '@/lib/bars/marketSession';
 import { sessionFields } from '@/lib/quotes/quoteAdapters';
 import { splitSession } from '@/packs/finance/quotes/sessionSplit';
 import type { SnapshotData } from '@/types/market';
 import { CLOSE_LINE_COLOR, EXT_COLOR_OVERNIGHT, EXT_COLOR_POST, EXT_COLOR_PRE } from './chartConstants';
 
-/** Each extended session's last-value line: its hue while the tape is live, and which tape ended there once it is settled. */
+/** Each extended session's last-value line: its hue while the tape is live, and which tape ended there once it is settled. Titles are i18n keys. */
 const SESSION_LINE: Record<ExtendedHoursType, { color: string; liveTitle: string; settledTitle: string }> = {
-  pre: { color: EXT_COLOR_PRE, liveTitle: 'Pre', settledTitle: 'PM Close' },
-  post: { color: EXT_COLOR_POST, liveTitle: 'After', settledTitle: 'AH Close' },
-  overnight: { color: EXT_COLOR_OVERNIGHT, liveTitle: 'Overnight', settledTitle: 'ON Close' },
+  pre: { color: EXT_COLOR_PRE, liveTitle: 'marketView:priceLine.pre', settledTitle: 'marketView:priceLine.preClose' },
+  post: { color: EXT_COLOR_POST, liveTitle: 'marketView:priceLine.post', settledTitle: 'marketView:priceLine.postClose' },
+  overnight: { color: EXT_COLOR_OVERNIGHT, liveTitle: 'marketView:priceLine.overnight', settledTitle: 'marketView:priceLine.overnightClose' },
 };
 
 /**
@@ -28,15 +29,10 @@ export const PRICE_LINE_RESET = { priceLineColor: '', title: '' } as const;
 export interface SessionPresentation {
   /** Series options for the last-value line. */
   line: { priceLineColor: string; title: string };
-  /** The dashed official-close line's price, or null for none. */
-  closePrice: number | null;
-  /** Equal for two presentations that draw the same, so a repeat apply is skipped. */
+  /** The dashed official-close line, or null for none. */
+  closeLine: { price: number; title: string } | null;
+  /** Equal for two presentations that draw the same, words included, so a repeat apply is skipped. */
   signature: string;
-}
-
-/** A price mark as a stable string. */
-export function priceMarkKey(mark: PriceMark): string {
-  return mark ? `${mark.session ?? 'regular'}:${mark.settled ? 'settled' : 'live'}` : 'none';
 }
 
 /**
@@ -52,15 +48,18 @@ export function sessionPresentation(
   session: Pick<MarketSession, 'priceMark' | 'showRegularCloseLine'>,
   phase: string | null,
   snap: SnapshotData | null | undefined,
+  t: TFunction,
 ): SessionPresentation {
   const mark = session.priceMark;
   const look = mark?.session ? SESSION_LINE[mark.session] : null;
-  const line = mark?.settled ? { priceLineColor: CLOSE_LINE_COLOR, title: look?.settledTitle ?? 'Close' }
-    : look ? { priceLineColor: look.color, title: look.liveTitle }
+  const close = t('marketView:priceLine.close');
+  const line = mark?.settled ? { priceLineColor: CLOSE_LINE_COLOR, title: look ? t(look.settledTitle) : close }
+    : look ? { priceLineColor: look.color, title: t(look.liveTitle) }
       : PRICE_LINE_RESET;
   const overnight = phase === 'overnight' || mark?.session === 'overnight';
   const closePrice = session.showRegularCloseLine && snap
     ? (splitSession(sessionFields(snap), overnight ? 'overnight' : 'post').headline?.price ?? null)
     : null;
-  return { line, closePrice, signature: `${priceMarkKey(mark)}|${closePrice ?? ''}` };
+  const closeLine = closePrice === null ? null : { price: closePrice, title: close };
+  return { line, closeLine, signature: JSON.stringify([line, closeLine]) };
 }

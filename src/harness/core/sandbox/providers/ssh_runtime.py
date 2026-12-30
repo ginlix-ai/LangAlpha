@@ -14,7 +14,7 @@ import json
 import secrets
 import shlex
 import stat
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,7 +29,7 @@ from harness.core.sandbox.providers._machine_folder import (
     MachineFolderRuntime,
     too_large,
 )
-from src.config.ssh_release import RuntimeChoice, runtime_release
+from src.config.ssh_release import Artifact, RuntimeChoice, runtime_release
 from . import _ssh_bootstrap as bootstrap
 from ._ssh_health import diagnostic_script
 from ._ssh_packages import runtime_probe
@@ -49,6 +49,7 @@ from harness.core.sandbox.providers._ssh_connect import (
     public_key_of,
     server_version,
 )
+from harness.core.sandbox.providers._ssh_hold import HELD_SH
 from harness.core.sandbox.providers._ssh_pool import pool
 from harness.core.sandbox.providers._ssh_shell import (
     SUDO_CHECK,
@@ -174,10 +175,6 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
     def _log_fields(self) -> dict[str, Any]:
         return {"target": self._target.label, "sandbox_id": self._id}
 
-    def _hold(self, link: Link, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
-        # Held by the link, so it outlives a cancelled caller.
-        return link.spawn(coro)
-
     async def login_home(self) -> str:
         """The login user's home, which ``~`` names on the machine."""
         return self._home(await self._link())
@@ -283,6 +280,16 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
         result = await self._script(link, script, timeout=timeout, long=True)
         return self._checked_stdout(result)
 
+    async def run_on_machine(self, script: str, *, timeout: float) -> str:
+        """A script's output, for work on the machine itself: it runs whether
+        or not the computer there is started, which ``exec`` refuses."""
+        return await self._run_transfer(await self._link(), script, timeout=timeout)
+
+    async def stage_file(self, artifact: Artifact, *, timeout: int) -> None:
+        """Put a release file in the machine's ``~/.langalpha/downloads``,
+        verified, from the mirror or else from this server's copy."""
+        await RuntimeInstaller(self, await self._link(), timeout).transfer(artifact)
+
     async def prepare_browser(self, requirements: dict[str, str]) -> None:
         link = await self._link()
         facts = link.facts
@@ -310,7 +317,7 @@ case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTI
             async def verified(link: Link) -> bool:
                 if not self._profiles(link):
                     return True
-                script = self._probe(link) + f'if [ ! -f "$D/{bootstrap.REPAIR_REQUEST}" ] && healthy "$R"; then echo ok; fi'
+                script = self._probe(link) + HELD_SH + 'if ! repair_due && healthy "$R"; then echo ok; fi'
                 return (await self._run_transfer(link, script, timeout=30)).strip() == "ok"
 
             if not await self._on_live_link(verified):
@@ -756,7 +763,7 @@ fi
     ) -> None:
         async with self._sftp(link, directory) as sftp:
             for name, data in files.items():
-                await write_atomic(sftp, f"{directory}/{name}", data, mode=0o600)
+                await write_atomic(sftp, f"{directory}/{name}", data, mode=0o600, parents=False)
 
     def transfer_deadline_s(self, size: int | None) -> float:
         # SFTP lets a transfer run as slow as _SFTP_MIN_RATE.

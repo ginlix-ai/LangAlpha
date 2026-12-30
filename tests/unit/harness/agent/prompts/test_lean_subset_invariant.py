@@ -134,3 +134,30 @@ def test_at_least_one_surface_actually_differs():
     ]
     differing = [s for s in rendered if len(set(_render_pair(s))) > 1]
     assert differing, "no surface renders lean differently from detailed"
+
+
+def test_reads_only_teaches_nothing_it_cannot_do():
+    """The prompt of a turn that saves nothing: no section on writing files
+    or memory, delegating or reports, and no word of how to do either, at
+    either level."""
+    for level in ("lean", "detailed"):
+        prompt = init_loader().get_system_prompt(
+            reads_only=True,
+            show_widget_enabled=False,
+            code_enabled=False,
+            bash_enabled=False,
+            memory_enabled=True,
+            user_memory_enabled=False,
+            user_data_enabled=False,
+            channels_enabled=True,
+            langalpha_doc_enabled=True,
+            drive_shared=True,
+            **guidance_template_vars(level),
+        )
+        assert "`.agents/memory/memory.md`" in prompt
+        for taught in (
+            "How to save a memory", "Before you write `agent.md`", "Task()", "mkdir",
+            "Produce deliverables", "HTML report", "attached file", "subagents.",
+            "la skills save", "Change a file there",
+        ):
+            assert taught not in prompt, (level, taught)

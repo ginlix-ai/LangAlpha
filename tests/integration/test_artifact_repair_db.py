@@ -27,6 +27,7 @@ async def test_only_another_links_automatically_updated_files_count(
         user_id=test_user_id,
         artifact_id=other.artifact_id,
         read=artifacts.ReadBasis.of(other),
+        shown=artifacts.Shown.of(other),
         files=_files(other.path, private.path),
         title=None,
         label=None,
@@ -44,8 +45,8 @@ async def test_only_another_links_automatically_updated_files_count(
     assert not await artifacts.shared_on_other_auto_link(other, paths)
     assert not await artifacts.shared_on_other_auto_link(private, ["style.css"])
     frozen = await artifacts.set_left_out(
+        other,
         user_id=test_user_id,
-        artifact_id=other.artifact_id,
         path=private.path,
         left_out=True,
         cap=10,

@@ -1,15 +1,16 @@
 # Perf benchmarks
 
-Three benchmarks that measure how streaming *feels*, none of which run in the
+Benchmarks that measure how a thread opens and how streaming *feels*, none of which run in the
 default e2e suite: they are all gated behind `PERF=1`.
 
 | Spec | Question it answers |
 |---|---|
 | `streaming-smoothness.spec.js` | Does a long reply at token cadence keep the frame rate up under CPU throttling? |
 | `typewriter.spec.js` | Does the reveal read as steady typing, and does it finish with the model? |
+| `thread-open.spec.js` | How long after the replay's last byte is the newest reply on screen, and how long until the older turns are above it? |
 | `return-glitch.spec.js` | When presentation falls behind state and then catches up, does the transcript jump, lose text or fling the view? |
 
-## The two canonical invocations
+## The canonical invocations
 
 ```bash
 # Smoothness, against the shipped bundle, three runs, then the comparison.
@@ -25,18 +26,24 @@ side, and refuses to show a delta when two labels were measured under different
 flags. `--kind typewriter` summarizes the typewriter runs instead, one table per
 arrival pattern.
 
+```bash
+# Opening a 20-turn thread, five runs; each prints its numbers. PERF_CPU=1 for an unthrottled CPU.
+PERF=1 PERF_BUILD=1 pnpm exec playwright test e2e/perf/thread-open.spec.js --repeat-each=5
+```
+
 ## Flags
 
 | Flag | Applies to | Effect |
 |---|---|---|
-| `PERF=1` | all three | Required. Without it every benchmark skips. |
+| `PERF=1` | all | Required. Without it every benchmark skips. |
 | `PERF_BUILD=1` | web server | Serves a production build instead of the dev server, so the numbers are the shipped bundle's. Adds a few minutes for the build; ignored unless `PERF` is set. |
 | `PERF_UNMINIFIED=1` | web server | With `PERF_BUILD`, builds without minifying, so `PERF_PROFILE` names functions by their source names (`ChatView`, not `nc`). For finding what to fix, not for numbers: the unminified bundle parses slower. |
-| `PERF_LABEL=<name>` | smoothness, typewriter | Column the run is filed under. Defaults to the git short sha. |
-| `PERF_HEADED=1` | all three | Runs on the real display. Headless rAF caps near 110 fps with no vsync, and a headless tab never goes hidden, so the hidden-tab scenario only measures a real background tab here. |
-| `PERF_CPU=<n>` | smoothness | CPU throttling rate (default 4). |
+| `PERF_LABEL=<name>` | smoothness, typewriter, thread-open | Column the run is filed under. Defaults to the git short sha. |
+| `PERF_HEADED=1` | all | Runs on the real display. Headless rAF caps near 110 fps with no vsync, and a headless tab never goes hidden, so the hidden-tab scenario only measures a real background tab here. |
+| `PERF_CPU=<n>` | smoothness, thread-open | CPU throttling rate (default 4). |
 | `PERF_CHUNK_MS=<n>` / `PERF_CHUNK_CHARS=<n>` | smoothness | Token cadence: chars per SSE event and the gap between them (defaults 8 and 8). |
-| `PERF_SECTIONS=<n>` | smoothness | Length of the reply, in fixture sections of about 1.3 KB (default 6, about 8 KB). Work that walks what is already on screen grows per chunk with the reply, so a long reply (24 is about 32 KB) is where it shows. |
+| `PERF_TURNS=<n>` | thread-open | Turns in the thread (default 20). |
+| `PERF_SECTIONS=<n>` | smoothness, thread-open | For thread-open, sections per reply (default 3). For smoothness, length of the reply, in fixture sections of about 1.3 KB (default 6, about 8 KB). Work that walks what is already on screen grows per chunk with the reply, so a long reply (24 is about 32 KB) is where it shows. |
 | `PERF_PANEL=code` / `PERF_PANEL=tool` | smoothness | Streams with the file panel open beside the chat, at 1600x900 so the tree docks: `code` on a 300-line Python file, `tool` on one of the turn's calls, whose record is replaced once the reply is done (the run fails if the tab does not show the new output). The panel's own DOM churn is counted apart from the transcript's. |
 | `PERF_RENDERS=1` | smoothness | Counts component renders by name, page-wide and under the panel when `PERF_PANEL` is set. Names are source names in a dev or `PERF_UNMINIFIED` run. Walking every commit costs main-thread time, so read renders and commits from such a run, not frame timings. |
 | `PERF_PROFILE=1` | smoothness | Records a V8 CPU profile and prints self time per module and per function: what to fix next. The raw profile is saved beside the run as `.cpuprofile`, for inclusive time per component or for DevTools. |

@@ -35,7 +35,7 @@ import { ChatAppsPromptCard } from '@/pages/Onboarding/ChatAppsPromptCard';
 import { cardDownloadKey, trackPending } from '../utils/downloadNotice';
 import { summarizeThread, offloadThread, cancelSubagentTask, triggerFileDownload, resolveWorkspaceFile, sendSteerNow, type NextSummary } from '../utils/api';
 import { downloadTarget } from '../utils/fileRefResolver';
-import { automationsSavedFromQuery } from '../utils/threadQueries';
+import { automationsSavedFromQuery, useLiveThread } from '../utils/threadQueries';
 import { toast } from '@/components/ui/use-toast';
 import { mergeWarmingDisplay } from '../utils/warmWorkspace';
 import { useChatMessages } from '../hooks/useChatMessages';
@@ -82,6 +82,7 @@ import WorkflowRunDetail from './WorkflowRunDetail';
 import { WORKFLOW_TASK_TYPE } from '../session/subagents/workflowRunState';
 import { isTaskLive } from '../session/subagents/subagentStatus';
 import { threadPath } from '../utils/chatRoutes';
+import { withFind } from '../utils/findRoute';
 import { ChatBreadcrumb } from './chatView/ChatBreadcrumb';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useChatTrail } from './chatView/useChatTrail';
@@ -90,6 +91,7 @@ import { DispatchStatusProvider } from '../hooks/useAnalystDispatchStatus';
 import JumpToLatestPill from './JumpToLatestPill';
 import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
 import { TurnEndContext } from './messageList/turnEnd';
+import { useComputerHold } from './chatView/useComputerHold';
 import ShareButton from './ShareButton';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
 import { LinkActionsContext, type LinkedPlace } from '../contexts/LinkActionsContext';
@@ -106,6 +108,9 @@ import { useThreadStatusValue } from './chatView/useThreadStatusValue';
 import { ThreadStatusContext } from './chatView/threadStatus';
 import { useHistoryBackfill } from './chatView/useHistoryBackfill';
 import { useFocusTurn } from './chatView/useFocusTurn';
+import { useFoundInPane } from './chatView/useFoundInPane';
+import { useThreadFind } from './chatView/useThreadFind';
+import { FindBar, JumpLoading } from './chatView/FindBar';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
 import { OlderHistorySkeleton } from './chatView/OlderHistorySkeleton';
 import { useThreadCommands } from '../hooks/useCommands';
@@ -119,6 +124,7 @@ import { useComposerGiveBack } from './chatView/useComposerGiveBack';
 import { ThreadMessageContext, useThreadMessageAction } from '../contexts/ThreadMessageContext';
 import { usePublishFile } from './chatView/usePublishFile';
 import { DockTurnStatus } from './chatView/DockTurnStatus';
+import { QueuedTray } from './chatView/QueuedTray';
 import { QueuedCommentDeck } from './artifactComments/QueuedCommentDeck';
 import { useDeckComposer } from './artifactComments/useDeckComposer';
 import { packCommentOpeners } from './artifactComments/commentTargets';
@@ -163,6 +169,7 @@ import { ChatRestoreOffer } from './chatView/ChatRestoreOffer';
 import { useToolCallAnnouncer } from './chatView/useToolCallAnnouncer';
 import { MobileNavDrawer } from './chatView/MobileNavDrawer';
 import { useChatScroll } from './chatView/useChatScroll';
+import { useThreadOpenShown } from './chatView/useThreadOpenShown';
 import { useStreamFollow } from './chatView/transcriptFollow';
 import { OlderHistoryRow } from './chatView/OlderHistoryRow';
 import { isTurnOpen, useTranscriptFollow } from './chatView/useTranscriptFollow';
@@ -173,6 +180,7 @@ import { handChatStrips, releaseChatStrips } from './filePanel/freshStrips';
 import { handOffToggleFocus } from './filePanel/panelToggleFocus';
 import { packTabView } from './filePanel/tabViews';
 import { PanelLoadingStrip } from './filePanel/PanelLoadingStrip';
+import { usePanelContext } from './filePanel/usePanelContext';
 import { usePanelFiles } from './chatView/usePanelFiles';
 import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
 import { createSendContext } from './chatView/sendContext';
@@ -182,17 +190,20 @@ import { useForkThread } from './chatView/useForkThread';
 import { ForkedFromLink } from './chatView/ForkedFromLink';
 import type { SubagentInfo } from './messageList/types';
 import { ThreadPrivacyRow } from './chatView/threadPrivacy';
+import { useSuggestedMessage } from './chatView/useSuggestedMessage';
 import { useThreadPrivacy } from './chatView/useThreadPrivacy';
 import { withCopy } from '@/i18n';
 import { draftKeys } from '@/lib/composerDrafts';
 import { useBotChat } from './bots/useBotChat';
 import { publishComposerHeight } from './chatView/composerHeight';
-import { composerPlaceholder } from './chatView/composerPlaceholder';
+import { composerPlaceholder, queueShortcutLabel } from './chatView/composerPlaceholder';
 import { useBotDescriptionNotice } from './bots/useBotDescriptionNotice';
-import { BotChatTitle, BotHeaderMenu, BotSettingsButton } from './bots/BotChatHeader';
+import { BotChatTitle, BotHeaderMenu, BotSettingsButton, SharedBotChatNote } from './bots/BotChatHeader';
+import { mayShareBotChat } from '@/lib/bots';
 import { ThreadHandle } from './chatView/ThreadHandle';
 import { BotMotionContext, type BotMotionHandle } from './bots/useBotChatMotion';
 import { BotChatEmpty } from './bots/BotChatEmpty';
+import { GroupChatWorkFoot } from './bots/GroupChatWorkFoot';
 import { turnModelsOf } from '@/lib/modelTuning';
 
 // Clears the composer floating over the transcript's bottom edge (its height
@@ -213,6 +224,11 @@ const TRANSCRIPT_SCROLL = 'h-full w-full *:[scrollbar-gutter:stable_both-edges]'
 // is the column's mark, which the scroll code (resolveScrollContent) and the
 // e2e probes find it by.
 const BESIDE_MINIMAP: React.CSSProperties = { maxWidth: 'min(48rem, calc(100% - 3rem))' };
+
+/** Whether a navigation brings a message to send at once: cards or files alone are one with no text. */
+const carriesSend = (state: LocationState | null | undefined): boolean =>
+  !!(state?.initialMessage || state?.hiddenOpener || state?.additionalContext?.length);
+
 function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName: initialWorkspaceName, isActive = true, onThreadResolved, warmingState = false }: ChatViewProps): React.ReactElement | null {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -251,11 +267,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // auto-send below clears the route state.
   const [navModel] = useState(() => (typeof state?.model === 'string' && state.model ? state.model : null));
   // The navigation bringing a new thread's first message, with the landing
-  // composer's Subagents, effort and fast-mode picks. Read per navigation
+  // composer's Subagents, effort and speed picks. Read per navigation
   // rather than frozen: a new chat's view stays cached while unsent, and the
   // next one takes it up.
   const landingNav =
-    isActive && threadId === '__default__' && (state?.initialMessage || state?.hiddenOpener) ? state : null;
+    isActive && threadId === '__default__' && carriesSend(state) ? state : null;
   const subagentsLanding = landingNav
     ? { key: location.key, allowed: typeof landingNav.subagentsAllowed === 'boolean' ? landingNav.subagentsAllowed : null }
     : null;
@@ -263,7 +279,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     ? {
       key: location.key,
       reasoningEffort: typeof landingNav.reasoningEffortOverride === 'string' ? landingNav.reasoningEffortOverride : null,
-      fastMode: typeof landingNav.fastModeOverride === 'boolean' ? landingNav.fastModeOverride : null,
+      speed: landingNav.speedOverride ?? null,
     }
     : null;
   // The thread the welcome flow opens, captured at mount for the same reason.
@@ -328,9 +344,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     loading: filesLoading,
     error: filesError,
     refresh: refreshFiles,
-    refreshOwn: refreshOwnFiles,
+    refreshAfterWrite,
     mentionFiles,
-    panelAccess: filePanelAccess,
+    mentionFilesLoading,
+    panelOrigin,
   } = usePanelFiles({ isHome, workspaceId, workspaceName, includeSystem: showSystemFiles });
   // A path names a sibling by its folder from the workspace it was written
   // in: the chat's for the transcript, the panel's for the files it shows.
@@ -348,7 +365,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // without a manual refresh. classifyAgentPath is the single source of
   // truth — same logic the chat row click routing uses.
   const handleFileArtifact = useCallback((event: { payload?: Record<string, unknown> }, profileWritten = profileWrittenRef) => {
-    refreshOwnFiles();
+    refreshAfterWrite();
     const filePath = fileArtifactPath(event?.payload as FileOperationArtifactPayload | undefined);
     if (!filePath) return;
     const info = classifyAgentPath(filePath, chatRootDir);
@@ -369,7 +386,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     // The Subagents pane is a page away, so this only marks its list stale
     // for the way back.
     if (isSubagentFilePath(filePath, chatRootDir)) invalidateSubagents(queryClient);
-  }, [refreshOwnFiles, queryClient, workspaceId, chatRootDir]);
+  }, [refreshAfterWrite, queryClient, workspaceId, chatRootDir]);
 
   // Stable ref-based callback for opening preview URLs from SSE events.
   // Defined here so it can be passed to useChatMessages; assigned after
@@ -418,6 +435,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     watchCommentSends,
     editDrafts,
     stopWorkflow,
+    cancelComputerWait,
     stopCompaction,
     pendingInterrupt,
     handleAnswerQuestion,
@@ -458,6 +476,17 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // What each turn on screen ran, for the composer's persistent rule.
   const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const subagentTranscripts = useTaskTranscripts(cards, subagentHistoryEntries);
+  // A bot's conversation (bots/useBotChat): its header, its words in bubbles,
+  // the composer's placeholder and its empty state all follow this one value.
+  const botChat = useBotChat(currentThreadId || threadId);
+  // A workspace bot's: the person's own chat with it, a private thread of its
+  // workspace.
+  const sharedBot = botChat?.bot?.shared ?? null;
+  // A workspace bot's work for one group chat, opened to read: calls made in
+  // that chat are its only messages, and the server takes no other. Off the
+  // thread's own record, which says so though the bot is gone.
+  const groupChat = useLiveThread(currentThreadId || threadId)?.bot_chat ?? null;
+  const readOnly = !!groupChat;
   const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt);
   const capabilities = useWorkspaceCapabilities(workspaceId);
   const sharedWorkspace = useSharedEntry(workspaceId) != null;
@@ -490,6 +519,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // to the panel would give every unsent chat in a workspace one shared strip.
   const liveThreadId = currentThreadId || threadId;
   const panelThreadId = liveThreadId && liveThreadId !== '__default__' ? liveThreadId : undefined;
+  const suggestedMessage = useSuggestedMessage(panelThreadId);
   // A standalone opener leaves the visible draft in place. Keep its key
   // through the optimistic message so useComposerDraft can move it to the
   // thread when the ID arrives. A different page's opener owns no draft here.
@@ -527,9 +557,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const compaction = compactionOf(isCompacting, compactionTokens, displayTurnStatus.turnHeld);
   const compactionAbove = heldBeforeWork ? compaction : null;
 
-  // A bot's conversation (bots/useBotChat): its header, its words in bubbles,
-  // the composer's placeholder and its empty state all follow this one value.
-  const botChat = useBotChat(currentThreadId || threadId);
   // A bot that keeps its own description says so once it writes one.
   useBotDescriptionNotice(botChat, !!isLoading);
   const botMotion = useRef<BotMotionHandle>(null);
@@ -546,7 +573,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     awaitingAnswer: !!pendingInterrupt,
     subagentsRunning: !!hasActiveSubagents,
     botName,
-  }, t), [wasStopped, isLoading, pendingInterrupt, hasActiveSubagents, botName, t]);
+    queueKeys: isMobile ? null : queueShortcutLabel(),
+  }, t), [wasStopped, isLoading, pendingInterrupt, hasActiveSubagents, botName, isMobile, t]);
 
   // A market watch is running, so a watch call's row opens the watch's live
   // Status tab (useRightPanel). The tray reads the same snapshot for its chip.
@@ -577,6 +605,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     threadId,
     stayPut: replyScroll === 'stay',
   });
+  useThreadOpenShown({ threadId, isActive, isLoadingHistory, hasTranscript: messages.length > 0 });
   const {
     scrollAreaRef,
     transcriptFloorRef,
@@ -627,7 +656,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const loadOlderPage = useCallback(() => {
     void loadOlderHistory(holdPlace);
   }, [loadOlderHistory, holdPlace]);
-  // What a newest page cut short on its bytes is owed, landed the same way.
+  // The rest of the first page's turns, landed the same way.
   useHistoryBackfill({
     snapshot: olderHistory,
     ready: isActive && entryRestored,
@@ -690,6 +719,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     handleActiveTabKindChange,
     activeTabKind,
     leaveFiles,
+    chatCovered,
+    uncoverChat,
     handleOpenPreview,
     handleBrowserUse,
     browserViewFor,
@@ -748,15 +779,18 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     openChat: isMobile ? undefined : handleOpenChat,
   });
 
-  // A navigation naming a turn (the command palette's "In conversations" hit)
-  // opens the thread there, once its entry has landed; a quote's press goes
-  // to its original the same way.
+  // A navigation naming a turn (a linked thread's) opens the thread there,
+  // once its entry has landed; a quote's press goes to its original the same
+  // way, and the find bar to each message it found.
   const focusNewest = useCallback(() => pinToBottom('auto'), [pinToBottom]);
-  const openQuoted = useFocusTurn({
+  const turnJump = useFocusTurn({
     isActive,
     ready: entryRestored,
     onMain: activeAgentId === 'main',
-    showMain: showMainTranscript,
+    // A task the address has left is on its way out, and pressing its way back
+    // would drop the find the address brings.
+    showMain: initialTaskId ? showMainTranscript : undefined,
+    uncoverChat,
     messages,
     status: olderHistory.status,
     load: loadOlderHistory,
@@ -764,6 +798,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     reveal: revealMessage,
     toNewest: focusNewest,
     scrollRoot: getMainScrollRoot,
+  });
+  const { openQuoted, openWork } = turnJump;
+  const find = useThreadFind({
+    isActive,
+    threadId: panelThreadId ?? null,
+    onMain: !initialTaskId,
+    turnJump,
+    panel: panelWrapperRef,
+    covered: chatCovered,
   });
 
   // Whether the open subagent's turn is still running. A bubble's own
@@ -779,11 +822,20 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // A tab opened onto a transcript still being fetched loads until its first
   // message, which can land long after the opening's hold has lapsed.
   const subagentShown = activeAgentId === 'main' ? null : subagentPane;
-  const { toTop: subagentToTop } = useStreamFollow(subagentShown?.scroller ?? null, subagentShown?.content ?? null, {
+  const { toTop: subagentToTop, reveal: subagentReveal } = useStreamFollow(subagentShown?.scroller ?? null, subagentShown?.content ?? null, {
     live: subagentTurnLive,
     loading: !!activeAgent && (activeAgent.messages?.length ?? 0) === 0,
     view: activeAgentId,
     openAt: () => takeTabPlace(activeAgentId),
+  });
+  // A search's hit in what this task reported back.
+  useFoundInPane({
+    // Once the pane is this task's, not that of the one the reader came from.
+    taskId: isActive && activeAgentId === `task:${initialTaskId}` ? initialTaskId : undefined,
+    root: subagentShown?.scroller ?? null,
+    ready: (activeAgent?.messages?.length ?? 0) > 0 || activeAgent?.type === WORKFLOW_TASK_TYPE,
+    reveal: subagentReveal,
+    uncoverChat,
   });
 
   // Save chat session on unmount for cross-tab restoration (workspace + thread only).
@@ -828,7 +880,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // The file comments queued for this thread's next send, shown above the
   // text box and carried by its send, and the sender the file panel uses.
   const commentSends = useChatCommentSends({
-    threadId: panelThreadId, workspaceId, running: isLoading, watch: watchCommentSends, chatCovered: coverReads.covered,
+    // One opened to read takes no comments, so a file beside it has no chat to send to.
+    threadId: readOnly ? undefined : panelThreadId, workspaceId: readOnly ? null : workspaceId,
+    running: isLoading, watch: watchCommentSends, chatCovered: coverReads.covered,
     sendToChat: (artifactComments) => whenTaken((onTaken) =>
       stableSendMessage('', null, null, composerSendOptions({ ...readComposerOptions(), artifactComments, onTaken }))),
   });
@@ -952,6 +1006,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // workspace (Home's, in the Chief of Staff) as a new chat's composer opens one.
   const widgetPrompts = useWidgetPromptActions({
     chatInputRef,
+    sendHeld: isLoadingHistory || !workspaceId || !!pendingInterrupt || !!othersTurn || !!isCompacting,
     send: (text, parts) => {
       const composer = readComposerOptions();
       const host = pageSendParts(composer?.marketWatch, parts.contexts);
@@ -1104,7 +1159,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       setWasStopped(false);
     }
     if (!isLoading && wasLoading) {
-      refreshOwnFiles();
+      refreshAfterWrite();
       // Whether onboarding is done is the profile's to say, and the app reads
       // it off the user row. A turn that wrote the profile re-reads that row
       // and the preferences. So does any Home turn while onboarding is still
@@ -1123,7 +1178,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         void queryClient.invalidateQueries({ queryKey: automationsSavedFromQuery(currentThreadId).queryKey });
       }
     }
-  }, [isLoading, refreshOwnFiles, queryClient, isHome, currentThreadId]);
+  }, [isLoading, refreshAfterWrite, queryClient, isHome, currentThreadId]);
 
 
 
@@ -1239,14 +1294,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if (!wsId) return;
     return trackPending(downloadKeyFor(path, targetWorkspaceId), async () => {
       try {
-        // This thread's writes break ties between namesakes, and they only name
-        // files in its own workspace, so a card pointing elsewhere resolves
-        // without them.
-        const writes = wsId === workspaceId ? getRecentWritePaths() : [];
         const target = await downloadTarget(
           path,
           (candidates, recentWrites) => resolveWorkspaceFile(wsId, candidates, recentWrites),
-          writes,
+          // This thread's writes there break ties between namesakes.
+          getRecentWritePaths(wsId),
         );
         // The lookup found namesakes and could not pick one, so there is no file
         // to save and a fetch of the reference as written would 404 in silence.
@@ -1320,7 +1372,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       navigate(
         place
           ? { pathname, search: place.search ?? '', hash: place.hash ?? '' }
-          : { pathname, search: location.search },
+          // It leaves the find the reader was on, which would pull them back.
+          : { pathname, search: withFind(location.search, null) },
         { replace: true, state: { ...(location.state as LocationState | null), ...(focusTurn !== undefined ? { focusTurn } : {}) } },
       );
       return;
@@ -1394,7 +1447,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { onPublishFile, dialog: publishDialog } = usePublishFile(workspaceId || null);
 
   const threadMessage = useThreadMessageAction({
-    workspaceId: isActive && activeAgentId === 'main' && !othersTurn ? workspaceId : null,
+    workspaceId: isActive && activeAgentId === 'main' && !othersTurn && !readOnly ? workspaceId : null,
     chat,
     handleSendMessage: (...args) => {
       if (!panelThreadId && composerDraftKey) setStandaloneOpener(true);
@@ -1411,7 +1464,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // Send now on the reader's own waiting message in the main transcript.
   const sendSteerNowHere = async (requestKey: string): Promise<boolean> =>
     !!savedThreadId && sendSteerNow(savedThreadId, requestKey);
-  const { messageActions, subagentMessageActions } = useMessageActionBundles({
+  const { messageActions: ownThreadActions, subagentMessageActions } = useMessageActionBundles({
     reportThreadId: savedThreadId,
     feedbackLoading,
     onOpenThread: leaveToThread,
@@ -1455,13 +1508,22 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     chatInputRef,
   });
 
+  // Read-only, a turn is nobody's to rewrite, run again or fork from here, and
+  // nothing in one sends: the server takes no message. A rating stays.
+  const messageActions = useMemo(() => (readOnly ? {
+    ...ownThreadActions,
+    onEditMessage: undefined, onRegenerate: undefined, onRetry: undefined, onRetryOnPickedModel: undefined, onForkFromTurn: undefined,
+    onThumbDownFollowUp: undefined, widgetPrompts: undefined, onAppContext: undefined,
+  } : ownThreadActions), [ownThreadActions, readOnly]);
+  const instructSubagent = readOnly ? undefined : handleSubagentInstruction;
+
   // Panel resizes and composer edits should not rescan every open tool tab.
   const transcriptSource = useMemo(() => ({
     messages, subagentTranscripts, collectWrites, getAgent,
     replaying: isLoadingHistory || isReconnecting,
-    chatActions: { threadId: savedThreadId, navigation: subagentMessageActions, sendInstruction: handleSubagentInstruction },
+    chatActions: { threadId: savedThreadId, navigation: subagentMessageActions, sendInstruction: instructSubagent, readRuns: hydrateTaskTranscript },
   }), [messages, subagentTranscripts, collectWrites, getAgent, isLoadingHistory, isReconnecting,
-    savedThreadId, subagentMessageActions, handleSubagentInstruction]);
+    savedThreadId, subagentMessageActions, instructSubagent, hydrateTaskTranscript]);
   const transcript = useTranscriptReader(transcriptSource);
 
   // Add context from FilePanel or message selection to ChatInput
@@ -1469,17 +1531,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if (ctx.kind === 'chip' && ctx.source === 'side-chat') {
       if (ctx.parentId !== panelThreadId || activeAgentId !== 'main') return;
       // Reveal the draft when the workspace covers it.
-      if (isMobile) {
-        leaveFiles(() => {
-          setRightPanelType(null);
-          popPanelHistory();
-        });
-      } else if (panelExpanded) {
-        handleTogglePanelExpanded();
-      }
+      uncoverChat();
     }
     chatInputRef.current?.addContext(ctx);
   });
+  const handleAddPanelContext = usePanelContext(handleAddContext, { otherId: filePanelWorkspaceId, folders: chatFolders });
 
   const msgAreaRef = useRef<HTMLDivElement>(null);
   // Collapse avatars when the messages column is too narrow to comfortably
@@ -1538,7 +1594,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     // Handle regular message flow. The welcome flow's opening turn goes this
     // way too, and when it asks the agent where to start it has no message of
     // its own: a hidden opener, sent with an empty one.
-    if ((location.state?.initialMessage || location.state?.hiddenOpener) && !initialMessageSentRef.current) {
+    if (carriesSend(location.state) && !initialMessageSentRef.current) {
       // Merge state.skills (names) into additionalContext as skill entries,
       // so hidden skills preloaded upstream (e.g. chart-annotation from
       // MarketView) stay active in the thread this send starts.
@@ -1569,7 +1625,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         attachmentMeta,
         model,
         reasoningEffort,
-        fastMode,
+        speed,
         widgetSnapshots,
         packContext,
         skills,
@@ -1586,7 +1642,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         void Promise.resolve(handleSendMessage(initialMessage ?? '', mergedContext, attachmentMeta || null, {
           model,
           reasoningEffort,
-          fastMode,
+          speed,
           widgetSnapshots,
           packContext,
           subagentsAllowed: subagentsToSend,
@@ -1615,8 +1671,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if (kickoffShown) markHandoffReady();
   }, [kickoffShown]);
 
-  // Re-seed the composer from navigation state when there's no
-  // initialMessage (the auto-send branch above already consumes them inline).
+  // Re-seed the composer from navigation state that carries no send (the
+  // auto-send branch above already consumes them inline).
   // Used by the ContextOverflowPill click handoff: dashboard → /chat with
   // queued widget cards but no auto-send. And by Plugins → Subagents' "Create
   // with the agent", which hands it a sentence to finish rather than send.
@@ -1631,7 +1687,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     const navState = location.state as LocationState | null;
     const snaps = navState?.widgetSnapshots;
     const draft = navState?.draftMessage;
-    if ((!snaps?.length && !draft) || navState?.initialMessage) return;
+    if ((!snaps?.length && !draft) || carriesSend(navState)) return;
     reseededKeyRef.current = location.key;
     snaps?.forEach((s) => chatInputRef.current?.addWidgetSnapshot(s));
     if (draft && navState?.draftAppend) chatInputRef.current?.giveBack(draft);
@@ -1671,6 +1727,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   }, [isActive, getScrollContainer, currentThreadId, threadId, pinToBottom, handleNavMinimize, isNearBottomRef, restoredForThreadRef]);
 
   const feedThreadId = currentThreadId || threadId;
+  const computerHold = useComputerHold({
+    threadId: feedThreadId, workspaceId, shared: sharedThreadView, othersTurn: !!othersTurn, readOnly,
+    chat: { liveMessages, isLoading, isLoadingHistory, turnStatus, cancelComputerWait, stopWorkflow },
+  });
   useForeignRunCatchUp({
     threadId: feedThreadId,
     isActive,
@@ -1883,25 +1943,27 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               name={botChat.name}
               isMobile={isMobile}
               onScrollToTop={scrollThreadToTop}
+              side={groupChat ? 'work' : 'chat'}
             />
           )}
           <div className={cn('flex items-center', botChat ? 'justify-self-end gap-1 md:gap-2' : 'gap-2')}>
             {/* A phone has no sidebar search row and, mostly, no ⌘K. */}
             {isMobile && <PaletteSearchButton />}
-            {isActive && panelThreadId && activeAgentId === 'main' && (
+            {isActive && panelThreadId && activeAgentId === 'main' && !readOnly && (
               <SideChats key={panelThreadId} parentId={panelThreadId} workspaceId={workspaceId} openChat={handleOpenChat} />
             )}
             {botChat && isMobile ? (
               <BotHeaderMenu
-                botId={botChat.botId}
+                bot={botChat.bot}
                 name={botChat.name}
                 threadId={currentThreadId && currentThreadId !== '__default__' ? currentThreadId : null}
                 workspaceId={workspaceId}
+                side={groupChat ? 'work' : 'chat'}
               />
             ) : (
               <>
-                {botChat && <BotSettingsButton botId={botChat.botId} />}
-                {currentThreadId && currentThreadId !== '__default__' && (
+                {botChat && <BotSettingsButton bot={botChat.bot} />}
+                {currentThreadId && currentThreadId !== '__default__' && !readOnly && mayShareBotChat(botChat) && (
                   <ShareButton threadId={currentThreadId} initialIsShared={threadIsShared} workspaceId={workspaceId} botConversation={!!botChat} />
                 )}
               </>
@@ -1929,6 +1991,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         </div>
 
         {privacy && activeAgentId === 'main' && <ThreadPrivacyRow privacy={privacy} />}
+        {find && activeAgentId === 'main' && <FindBar find={find} agentName={agentName} />}
         {shareDialog}
 
         {/* Content area: Chat Window (+ nav drawer on mobile — desktop nav
@@ -1960,7 +2023,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               <MessageSelectionQuote
                 key={`${threadId}:${activeAgentId}:${isActive}`}
                 surfaceRef={msgAreaRef}
-                active={!!isActive && activeAgentId === 'main'}
+                active={!!isActive && activeAgentId === 'main' && !readOnly}
                 agentName={agentName}
                 onAddContext={handleAddContext}
               />
@@ -2025,11 +2088,14 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               feedbackByTurn={feedbackByTurn}
                               dispatcherContext={dispatcherContext}
                               ranHere={mainRanHere}
-                              holding={heldBeforeWork}
+                              holding={heldBeforeWork || computerHold.holding}
+                              awaitsComputer={computerHold.awaitsComputer}
                               holdLine={compactionAbove && <CompactingLine {...compactionAbove} />}
                               forkDivider={forkDivider}
-                              emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} />}
+                              // Nothing to say hello in: its record may load with no turns.
+                              emptyState={botChat && <BotChatEmpty name={readOnly ? '' : botChat.name} description={botChat.bot?.description} />}
                               onCountedRows={setCountedRows}
+                              openWork={openWork}
                             />
                             </BotMotionContext>
                             </TurnEndContext>
@@ -2045,6 +2111,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           queuedSend={queuedSend}
                           threadId={feedThreadId}
                           active={isActive}
+                          computerWait={computerHold.notice}
                           notices={composerDock.docked ? [] : threadNotices}
                           noticesDocked={composerDock.docked}
                         />
@@ -2086,7 +2153,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               ) : activeAgent ? (
                 <ScrollArea key="subagent" ref={subagentScrollRoot} className={TRANSCRIPT_SCROLL}>
                   <div className={`px-3 pt-3 md:px-6 md:pt-4 ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
-                    <SubagentTranscript agent={activeAgent} threadId={savedThreadId} navigation={subagentMessageActions} live={subagentTurnLive} />
+                    <SubagentTranscript agent={activeAgent} threadId={savedThreadId} navigation={subagentMessageActions} live={subagentTurnLive} readRuns={hydrateTaskTranscript} />
                   </div>
                 </ScrollArea>
               ) : (
@@ -2107,6 +2174,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   pinTargetRef={pinTargetRef}
                 />
               )}
+              <JumpLoading going={!!turnJump.going && !turnJump.going.find} />
               {/* Jump-to-latest pill — coexists with the minimap (centered vs
                   right edge): the pill is the quick way down + new-message
                   count, the minimap is navigation. */}
@@ -2155,7 +2223,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   rounder corner needs it. The same rows elsewhere keep their own. */}
               <DockableComposer home={composerDock.home} host={composerDock.host}>
               <div className="w-full max-w-3xl sibling-space-y-3 relative pointer-events-auto [--composer-h:initial] [--stack-row-radius:var(--cs-composer-stack-radius,16px)] [--stack-row-pad:var(--cs-composer-row-pad)]">
-                {activeAgentId === 'main' ? (
+                {activeAgentId === 'main' && groupChat ? (
+                  <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
+                    <GroupChatWorkFoot chat={groupChat} />
+                  </ComposerGround>
+                ) : activeAgentId === 'main' ? (
                   <>
                     {/* Only rows with a surface of their own sit here: the
                         transcript scrolls beneath this stack, and a bare line
@@ -2180,6 +2252,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       />
                     )}
                     <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
+                      <QueuedTray chat={chat} composer={chatInputRef} statusFolding={trayPhase === 'folding' || trayPhase === 'unfolding'} />
                       <div data-handoff="composer" onInputCapture={botChat ? e => botMotion.current?.onInput(e) : undefined}>
                         <ChatInput
                           ref={chatInputRef}
@@ -2191,7 +2264,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           onStop={handleStopButton}
                           isLoading={isLoading}
                           isCompacting={!!isCompacting}
-                          files={mentionFiles}
+                          {...suggestedMessage}
+                          files={mentionFilesLoading ? null : mentionFiles}
                           tokenUsage={tokenUsage}
                           tokenUsagePending={isLoadingHistory}
                           threadId={panelThreadId}
@@ -2206,7 +2280,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           onToggleSubagents={threadSubagents.setAllowed}
                           tuning={threadTuning.tuning}
                           onPickReasoningEffort={threadTuning.setReasoningEffort}
-                          onPickFastMode={threadTuning.setFastMode}
+                          onPickSpeed={threadTuning.setSpeed}
+                          modelHidden={!!sharedBot}
                           selectedWorkspaceId={workspaceId}
                           inHome={isHome}
                           header={tray.strip}
@@ -2222,8 +2297,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           computer={(standInId ? standInComputer : chatComputer) ?? null}
                           starting={displayTurnStatus.workspaceStarting}
                           threadId={panelThreadId ?? null}
+                          botId={botChat?.bot && !sharedBot ? botChat.botId : null}
                           tokenUsage={tokenUsage}
                           running={isLoading}
+                          active={isActive}
+                          note={sharedBot && botChat ? <SharedBotChatNote workspace={sharedBot.workspace_name} /> : undefined}
                         />
                       )}
                     </ComposerGround>
@@ -2238,7 +2316,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   <SubagentStatusBar
                     agent={activeAgent}
                     model={activeAgent.model}
-                    onSendInstruction={handleSubagentInstruction}
+                    onSendInstruction={instructSubagent}
                   />
                 ) : null}
               </div>
@@ -2258,9 +2336,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         >
           <Suspense fallback={null}>
             <DetailPanel
+              key={detailToolCall?.toolCall?.id}
               toolCallProcess={detailToolCall}
               onOpenFile={handleOpenFileFromChat}
               onOpenSubagentTask={handleOpenSubagentTask}
+              active={isActive}
             />
           </Suspense>
         </MobileBottomSheet>
@@ -2346,7 +2426,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   filesError={filesError}
                   onRefreshFiles={refreshFiles}
                   onFileArtifact={handleFileArtifact}
-                  onAddContext={activeAgentId === 'main' ? handleAddContext : null}
+                  onAddContext={activeAgentId === 'main' && !readOnly ? handleAddPanelContext : null}
                   agentName={agentName}
                   showSystemFiles={showSystemFiles}
                   onToggleSystemFiles={() => {
@@ -2355,7 +2435,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       return !v;
                     });
                   }}
-                  {...filePanelAccess}
+                  {...panelOrigin}
                   browserView={browserViewFor(panelWorkspaceId)}
                 />
                 </WorkspaceProvider>
@@ -2423,7 +2503,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       filesError={filesError}
                       onRefreshFiles={refreshFiles}
                       onFileArtifact={handleFileArtifact}
-                      onAddContext={activeAgentId === 'main' ? handleAddContext : null}
+                      onAddContext={activeAgentId === 'main' && !readOnly ? handleAddPanelContext : null}
                       agentName={agentName}
                       showSystemFiles={showSystemFiles}
                       onToggleSystemFiles={() => {
@@ -2432,7 +2512,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           return !v;
                         });
                       }}
-                      {...filePanelAccess}
+                      {...panelOrigin}
                       browserView={browserViewFor(panelWorkspaceId)}
                     />
                     </WorkspaceProvider>

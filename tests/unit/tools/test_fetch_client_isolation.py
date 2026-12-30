@@ -12,8 +12,12 @@ Two bugs collapse into one fix at ``src/tools/web/fetch.py::_extract_with_llm``:
 These tests pin both behaviors.
 """
 
+import asyncio
+
 import pytest
 
+from src.llms import create_llm
+from src.llms.client_copy import client_speed
 from src.llms.extension.codex import ChatCodexOpenAI
 from src.tools.web import fetch as fetch_module
 from src.tools.web.fetch import _extract_with_llm, fetch_llm_client_override
@@ -98,3 +102,28 @@ async def test_fetch_keeps_streaming_for_codex_override(monkeypatch):
     assert captured["llm"] is not override
     assert isinstance(captured["llm"], ChatCodexOpenAI)
     assert captured["llm"].streaming is True
+
+
+@pytest.mark.parametrize("failure", ["full", "slow"])
+@pytest.mark.asyncio
+async def test_a_flex_extraction_that_gets_no_answer_is_asked_at_standard(monkeypatch, failure):
+    override = create_llm("gpt-6.1-terra", api_key="fake", speed="flex")
+    token = fetch_llm_client_override.set(override)
+    monkeypatch.setattr(fetch_module, "EXTRACTION_TIMEOUT", 0.05)
+    asked = []
+
+    async def fake_api_call(*, llm, system_prompt, user_prompt):
+        asked.append(client_speed(llm))
+        if len(asked) > 1:
+            return "ok"
+        if failure == "slow":
+            await asyncio.sleep(5)
+        raise ConnectionError("no room")
+
+    monkeypatch.setattr(fetch_module, "make_api_call", fake_api_call)
+    try:
+        result = await _extract_with_llm(markdown="content", prompt="extract", model="unused")
+    finally:
+        fetch_llm_client_override.reset(token)
+
+    assert (result, asked) == ("ok", ["flex", "standard"])

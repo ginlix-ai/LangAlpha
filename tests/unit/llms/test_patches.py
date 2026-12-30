@@ -413,7 +413,7 @@ class TestHeaderBetas:
 
         _patch_langchain_anthropic_header_betas()
         return ChatAnthropic(
-            model="claude-opus-5-5", api_key="sk-ant-test", default_headers={"anthropic-beta": self.HEADER}
+            model="claude-opus-5-6", api_key="sk-ant-test", default_headers={"anthropic-beta": self.HEADER}
         )
 
     def test_a_call_time_list_keeps_the_header(self):
@@ -603,7 +603,7 @@ class TestInputTransformations:
     def _model():
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model="claude-opus-5-5", api_key="sk-ant-test-placeholder")
+        return ChatAnthropic(model="claude-opus-5-6", api_key="sk-ant-test-placeholder")
 
     @staticmethod
     def _message(**extra):
@@ -614,7 +614,7 @@ class TestInputTransformations:
             "id": "msg_01",
             "type": "message",
             "role": "assistant",
-            "model": "claude-opus-5-5",
+            "model": "claude-opus-5-6",
             "content": [
                 {"type": "thinking", "thinking": "", "signature": "sig-1"},
                 {"type": "text", "text": "ok"},
@@ -642,7 +642,7 @@ class TestInputTransformations:
             self._start(input_transformations=entries), coerce_content_to_string=False
         )
         assert chunk.response_metadata["input_transformations"] == entries
-        assert chunk.response_metadata["model_name"] == "claude-opus-5-5"
+        assert chunk.response_metadata["model_name"] == "claude-opus-5-6"
 
     def test_a_stream_without_the_list_is_unchanged(self):
         chunk, _ = self._model()._make_message_chunk_from_anthropic_event(

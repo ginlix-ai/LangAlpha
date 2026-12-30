@@ -1,13 +1,14 @@
 """Messages in a shared workspace's group chats, and the bots in a shared
 workspace.
 
-A message belongs to no turn: a member's, which may call a bot of theirs in
-the chat, or the bot's answer. Every route answers 404, as a path that does
+A message belongs to no turn: a member's, which may call bots in the chat,
+or a bot's answer. Every route answers 404, as a path that does
 not exist would, while the deployment has ``bots_in_shared_workspaces``
 off. Reading (the messages, the seated bots) and writing a message for
 everyone need no more than reaching the chat does, so a member with no
-bots of their own takes part (``seats.may_read``); calling a bot needs
-their own ``bots`` too (``seats.may_act``). Where a bot sits is its owner's
+bots of their own takes part (``seats.may_read``); calling one of their
+own bots needs their own ``bots`` too (``seats.may_act``), and calling
+another's needs its owner's leave (``bots.calling``). Where a bot sits is its owner's
 to change (``app/bots.py``); a manager turns members' bots off for the
 whole workspace. Reads take any credential that may read the caller's
 threads; a message is the person's own session's. A message's files open
@@ -23,8 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from src.server.app.drive_http import byte_range, etag_of, http_error
-from src.server.database.drive.records import DriveError
+from src.server.app.drive_http import asked_part
 from src.server.dependencies.principal import ReadUserId
 from src.server.models.bot import BotOwner, WorkspaceBot, WorkspaceBotsOut, stored_look
 from src.server.models.thread_post import (
@@ -72,10 +72,15 @@ def _workspace_bot(seat: dict[str, Any]) -> WorkspaceBot:
         handle=seat["bot_handle"],
         owner=BotOwner(user_id=seat["owner_id"], name=seat.get("owner_name")),
         mine=seat["mine"],
+        callable=seat.get("callable", seat["mine"]),
         added_at=seat["added_at"],
         place=seat["place"],
         chat_count=seat["chat_count"],
         avatar=stored_look({"avatar": seat.get("bot_look")}),
+        kind=seat.get("kind", "person"),
+        home_workspace=seat.get("home_workspace"),
+        unavailable=seat.get("unavailable"),
+        denied_by=seat.get("denied_by"),
     )
 
 
@@ -100,10 +105,13 @@ async def list_workspace_bots(
 
 @router.post("/api/v1/threads/{thread_id}/posts", status_code=201, response_model=ThreadPost)
 async def create_post(thread_id: str, body: ThreadPostIn, user_id: Writer) -> ThreadPost:
-    """A message in a group chat, for everyone, or with ``bot_id`` calling a
-    bot of the caller's there (on the whole workspace, or in this chat;
-    with ``join_bot`` put in this chat by the post itself when it is in
-    neither); with ``parent_id`` a comment on that message, with ``quote``
+    """A message in a group chat, for everyone, or with ``bot_ids`` calling
+    bots there, up to 5, each answering on its own: the caller's, or
+    another's whose owner lets others call it (403 ``not_your_bot``
+    otherwise), each on the whole workspace or in this chat; with
+    ``join_bot`` each of the caller's is put in this chat by the post itself
+    when it is in neither, which another's never is (403
+    ``join_not_your_bot``); with ``parent_id`` a comment on that message, with ``quote``
     quoting a post of the same place. With ``spot`` a message on a place in
     a file of the chat, whose comments are about it; with ``workspace_file``
     a message carrying a copy of a file of the shared workspace, on a place
@@ -196,8 +204,6 @@ async def file_content(
     ETag is the file's id, as a post's file never changes."""
     found = await post_files.file_bytes(user_id, thread_id, post_id, file_id)
     headers = {
-        "ETag": f'"{found.file_id}"',
-        "Accept-Ranges": "bytes",
         "Content-Disposition": post_files.disposition(
             found.name, found.mime_type, download=download
         ),
@@ -205,21 +211,9 @@ async def file_content(
         "Cache-Control": "private, max-age=3600",
         **INERT_FILE_HEADERS,
     }
-    if etag_of(request.headers.get("if-none-match")) == found.file_id:
-        return Response(status_code=304, headers=headers)
-    span = None
-    if_range = request.headers.get("if-range")
-    if if_range is None or etag_of(if_range) == found.file_id:
-        try:
-            span = byte_range(request.headers.get("range"), found.size)
-        except DriveError as e:
-            raise http_error(e, {"Content-Range": f"bytes */{found.size}"}) from None
-    start, end = span if span is not None else (0, found.size)
-    headers["Content-Length"] = str(end - start)
-    status = 200
-    if span is not None:
-        status = 206
-        headers["Content-Range"] = f"bytes {start}-{end - 1}/{found.size}"
+    status, start, end = asked_part(request, headers, tag=found.file_id, size=found.size)
+    if status == 304:
+        return Response(status_code=status, headers=headers)
     return StreamingResponse(
         await post_files.stream(found, start, end),
         status_code=status,
@@ -248,9 +242,8 @@ async def file_page(
     inject: str = Query(..., max_length=16, description="comments or view."),
 ) -> Response:
     """An HTML file on a message of the chat, its text with the page bridge
-    first in its head, for the app's sandboxed frame; served inert, as a
-    Drive page's ``content?inject=``. 409 ``not_a_page`` or ``not_text``,
-    413 ``too_large``."""
+    first in its head, for the app's sandboxed frame; served inert. 409
+    ``not_a_page`` or ``not_text``, 413 ``too_large``."""
     found = await post_files.page(user_id, thread_id, post_id, file_id, inject)
     return Response(
         content=found.content,

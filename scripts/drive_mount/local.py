@@ -140,10 +140,12 @@ class LocalClient:
             self.refuse(exc.code)
         return {"via": "api", "sha256": sha, "size": size}
 
-    def content_into(self, space: str, sha: str, start: int, end: int, sink, buf) -> None:
+    def content_into(self, space: str, sha: str, want, sink, buf) -> None:
         data = self.content(space, sha)
-        for at in range(start, end, len(buf)):
-            sink(memoryview(data[at : min(end, at + len(buf))]))
+        while want.at < want.end:
+            chunk = data[want.at : min(want.end, want.at + len(buf))]
+            sink(want.at, memoryview(chunk))
+            want.at += len(chunk)
 
     # Saves in parts, through the server (``fake_server.Drive``'s uploads).
 

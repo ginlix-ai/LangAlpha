@@ -70,6 +70,11 @@ def test_a_level_the_last_price_already_sits_past_is_refused_as_met(
     assert already_met(_plan(kind, value), last, 195.0, IN_SESSION) == expected
 
 
+def test_a_level_on_a_code_quoted_in_cents_is_taken_and_stored_in_dollars():
+    for symbol, level in (("ZCUSX", 440.0), ("SBUSX", 1.5)):
+        assert plan_price(PriceAsk(None, symbol, "above", level, None)).value == level
+
+
 def test_without_a_last_price_nothing_is_met():
     assert already_met(_plan("above", 1.0), None, None, IN_SESSION) is None
 

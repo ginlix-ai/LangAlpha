@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useLocale } from '@/hooks/useLocale';
+import { integer } from '@/lib/format';
 import type { ViewerCommentsTarget } from './comments/ViewerComments';
 import { SheetComments } from './comments/sheet/SheetComments';
 import type { SheetView } from './comments/sheet/cellSpots';
@@ -73,6 +76,8 @@ interface CsvViewerProps {
 }
 
 export default function CsvViewer({ content, comments = null }: CsvViewerProps) {
+  const { t } = useTranslation();
+  const locale = useLocale();
   const rows = useMemo(() => parseCsv(content || ''), [content]);
   const [grid, setGrid] = useState<HTMLDivElement | null>(null);
 
@@ -128,7 +133,7 @@ export default function CsvViewer({ content, comments = null }: CsvViewerProps) 
               </tbody>
             </table>
           ) : (
-            <div className="excel-viewer-empty">No data</div>
+            <div className="excel-viewer-empty">{t('filePanel:csvEmpty')}</div>
           )}
         </div>
         {comments && <SheetComments grid={grid} view={view} target={comments} />}
@@ -136,7 +141,7 @@ export default function CsvViewer({ content, comments = null }: CsvViewerProps) 
 
       {truncated && (
         <div className="excel-truncated rule-t open-style:control-voice">
-          Showing first {MAX_PREVIEW_ROWS} of {rows.length - 1} rows
+          {t('filePanel:csvTruncated', { shown: integer(MAX_PREVIEW_ROWS, locale), total: integer(rows.length - 1, locale) })}
         </div>
       )}
     </div>

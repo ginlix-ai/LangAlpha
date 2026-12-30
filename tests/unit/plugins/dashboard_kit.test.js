@@ -1,0 +1,116 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// The dashboard kit is plain script an app loads from its own folder, so there
+// is no module to import: it runs here in a jsdom page framed by a stand-in
+// for the app. On web's Vitest (`make test-kit`), as the page bridge's suite is.
+const ROOT = resolve(import.meta.dirname, '../../..');
+const KIT = readFileSync(resolve(ROOT, 'plugins/langalpha_deliverables/skills/dashboard-page/references/kit.js'), 'utf8')
+  // Inlined below, where its header's own example tag would end the script.
+  .replaceAll('</script', '<\\/script');
+const { JSDOM } = createRequire(resolve(ROOT, 'web/package.json'))('jsdom');
+
+const LIVE = { state: 'live', label: 'Realtime', tone: 'live', asOf: null, source: null };
+const STALE = { state: 'stale', label: 'Stale', tone: 'warning', asOf: null, source: null };
+const quote = (symbol, price, staleSince = null) => ({
+  symbol, price, name: symbol, change: 1, changePercent: 1, currency: 'USD', freshness: staleSince ? STALE : LIVE, staleSince,
+});
+/** The same row as an app from before `staleSince` sends it. */
+const older = ({ staleSince: _, ...row }) => ({ ...row, freshness: LIVE });
+const minutesAgo = (n) => new Date(Date.now() - n * 60_000).toISOString();
+const priced = (price) => expect.stringContaining(`$${price}.00`);
+
+const open = [];
+afterEach(() => open.splice(0).forEach((w) => w.close()));
+
+/**
+ * A page of these elements in an app holding these quotes. `shows` waits until
+ * an element is drawn so, since the kit answers and paints on timers of its
+ * own; `tick` sends it quotes.
+ */
+function page(body, quotes, map = (row) => row) {
+  const app = { postMessage: (message) => setTimeout(() => answer(message)) };
+  let stream = null;
+  const { window: w } = new JSDOM(`<!doctype html><html><head><script>${KIT}</script></head><body>${body}</body></html>`, {
+    url: 'https://page.example.com/index.html',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    beforeParse: (win) => Object.defineProperty(win, 'parent', { value: app, configurable: true }),
+  });
+  open.push(w);
+  const send = (data) => {
+    const event = new w.Event('message');
+    Object.defineProperties(event, { source: { value: app }, origin: { value: 'https://app.example.com' }, data: { value: { la: 1, ...data } } });
+    w.dispatchEvent(event);
+  };
+  const answer = (m) => {
+    if (m.type === 'hello') send({ type: 'welcome', scopes: m.scopes, pending: [], locale: 'en-US' });
+    const data = {
+      'quotes.stream': quotes.map(map),
+      'watchlists.list': [{ id: 'wl', name: 'Mine', items: quotes.map((q) => ({ symbol: q.symbol, name: q.name })) }],
+      'portfolio.holdings': quotes.map((q) => ({ symbol: q.symbol, name: q.name, quantity: 1, averageCost: 1, currency: 'USD' })),
+    }[m.method];
+    if (m.type === 'sub') stream = m.id;
+    if (data) send({ type: 'res', id: m.id, ok: true, data });
+  };
+  const drawn = (tag) => {
+    const root = w.document.querySelector(tag).shadowRoot;
+    return {
+      text: root.querySelector('.body').textContent,
+      dim: root.querySelector('.body').classList.contains('dim'),
+      warning: root.querySelector('.stale').textContent,
+      old: [...root.querySelectorAll('.old[data-sym]')].map((row) => row.dataset.sym),
+      oldTotal: root.querySelectorAll('.tot.old').length,
+      dots: root.querySelectorAll('.fdot.tone-warning[role=img]').length,
+    };
+  };
+  return {
+    shows: (tag, want) => vi.waitFor(() => expect(drawn(tag)).toMatchObject(want), { timeout: 4000, interval: 10 }),
+    tick: (...rows) => rows.forEach((row) => send({ type: 'evt', id: stream, data: map(row) })),
+  };
+}
+
+describe('a price that stopped refreshing', () => {
+  it('is dimmed with its age on a quote, and cleared when it is confirmed again at the same price', async () => {
+    const { shows, tick } = page('<la-quote symbol="AAPL"></la-quote>', [quote('AAPL', 200)]);
+    await shows('la-quote', { text: priced(200), dim: false, warning: '' });
+
+    tick(quote('AAPL', 200, minutesAgo(3)));
+    await shows('la-quote', { text: priced(200), dim: true, warning: "Couldn't refresh · as of 3m ago · retrying" });
+
+    tick(quote('AAPL', 200));
+    await shows('la-quote', { text: priced(200), dim: false, warning: '' });
+  });
+
+  it('is marked from the first answer, for a page opened while the feed is down', async () => {
+    const { shows } = page('<la-quote symbol="AAPL"></la-quote>', [quote('AAPL', 200, minutesAgo(8))]);
+    await shows('la-quote', { text: priced(200), dim: true, warning: "Couldn't refresh · as of 8m ago · retrying" });
+  });
+
+  it.each(['la-watchlist', 'la-portfolio'])('is marked alone in %s while the other rows are current', async (tag) => {
+    const { shows, tick } = page(`<${tag}></${tag}>`, [quote('AAPL', 200), quote('MSFT', 500), quote('TSLA', 410)]);
+    await shows(tag, { text: priced(410), old: [] });
+
+    // A total counts the stale price in, so it is no more current than that is.
+    tick(quote('TSLA', 410, minutesAgo(5)));
+    await shows(tag, { dim: false, warning: '', old: ['TSLA'], dots: 1, oldTotal: tag === 'la-portfolio' ? 1 : 0 });
+
+    // With none current the list is marked whole, by its oldest, and no row twice.
+    tick(quote('AAPL', 200, minutesAgo(3)), quote('MSFT', 500, minutesAgo(3)));
+    await shows(tag, { dim: true, warning: "Couldn't refresh · as of 5m ago · retrying", old: [], dots: 0 });
+
+    tick(quote('AAPL', 201));
+    await shows(tag, { dim: false, warning: '', old: ['MSFT', 'TSLA'] });
+  });
+
+  it('is never made up under an app that does not say', async () => {
+    const { shows, tick } = page('<la-quote symbol="AAPL"></la-quote>', [quote('AAPL', 200)], older);
+    await shows('la-quote', { text: priced(200) });
+    // A new price, so what is checked was drawn from this row.
+    tick(quote('AAPL', 201, minutesAgo(5)));
+    await shows('la-quote', { text: priced(201), dim: false, warning: '' });
+  });
+});

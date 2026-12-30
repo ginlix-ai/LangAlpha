@@ -440,7 +440,8 @@ def apply_server_metadata(
                     )
                 )
             continue
-        if not plan.installable:
+        # An SSE entry gets its metadata here, before consent switches it to HTTP.
+        if plan.skip_code is not None:
             continue
         for field, cap in (
             ("description", DESCRIPTION_MAX),

@@ -42,6 +42,7 @@ class ServerHeldFolder:
 SERVER_HELD_FOLDERS: tuple[ServerHeldFolder, ...] = (
     ServerHeldFolder(SandboxLayout.USER_DIR, at_root=True, mount="files"),
     ServerHeldFolder(SandboxLayout.WORKFLOWS_DIR, at_root=True, mount="files"),
+    ServerHeldFolder(SandboxLayout.BOTS_DIR, at_root=True, mount="files"),
     ServerHeldFolder(WorkspaceLayout.MEMORY_DIR, at_root=False, mount="files"),
     ServerHeldFolder(WorkspaceLayout.TRANSCRIPTS_DIR, at_root=False, mount="files"),
     ServerHeldFolder(SandboxLayout.DRIVE_DIR, at_root=True, mount="drive"),

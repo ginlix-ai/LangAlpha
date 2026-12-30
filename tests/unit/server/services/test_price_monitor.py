@@ -887,6 +887,8 @@ class TestNonUsSymbolsPollInSession:
         ("600519.SS", MarketType.STOCK, False),
         ("0700.HK", MarketType.STOCK, False),
         ("VOD.L", MarketType.STOCK, False),
+        # Futures: the US feed carries none, so they are polled in their session.
+        ("ZCUSX", MarketType.STOCK, False),
         ("SPX", MarketType.INDEX, True),
         # A bare foreign index family is the index the alert names, not a US ticker.
         ("HSI", MarketType.INDEX, False),
@@ -1216,6 +1218,47 @@ class TestUsOvernight:
         # Before the first overnight session the day starts at local midnight.
         early = datetime(2026, 12, 1, 2, 0, tzinfo=ET)
         assert _session_day_start_ms("AAPL", MarketType.STOCK, early) == self._ms(2026, 12, 1, 0, 0)
+
+    def test_a_commodity_day_starts_at_its_session_open(self):
+        from src.server.services.price_monitor import _session_day_start_ms
+
+        reopened = self._ms(2026, 12, 7, 20, 0)
+        for hour in (datetime(2026, 12, 7, 20, 1, tzinfo=ET), datetime(2026, 12, 8, 0, 1, tzinfo=ET)):
+            assert _session_day_start_ms("ZCUSX", MarketType.STOCK, hour) == reopened
+        assert _session_day_start_ms("ZCUSX", MarketType.STOCK, datetime(2026, 12, 7, 15, 0, tzinfo=ET)) is None
+
+    def test_a_commodity_is_polled_for_its_late_closing_prints(self):
+        from src.server.services.price_monitor import _session_day_start_ms
+
+        def start(symbol, hour, minute):
+            return _session_day_start_ms(symbol, MarketType.STOCK, datetime(2026, 12, 8, hour, minute, tzinfo=ET))
+
+        assert start("GCUSD", 17, 10) == self._ms(2026, 12, 7, 18, 0)
+        assert start("GCUSD", 17, 20) is None
+        assert start("GCUSD", 18, 1) == self._ms(2026, 12, 8, 18, 0)
+        assert start("0700.HK", 3, 5) is None  # 16:05 in Hong Kong
+
+    @pytest.mark.asyncio
+    async def test_a_late_closing_print_moves_only_the_alerts_set_before_it(self):
+        # Corn closes at 14:20; the 14:19 print arrives at 14:22.
+        svc = PriceMonitorService()
+        before, after = (_make_automation(symbol="ZCUSX", value=4.45) for _ in range(2))
+        before["created_at"] = datetime(2026, 11, 10, 14, 0, tzinfo=ET)
+        after["created_at"] = datetime(2026, 11, 10, 14, 21, tzinfo=ET)
+        svc._symbol_automations = {("ZCUSX", MarketType.STOCK): [before, after]}
+        svc._listings = set(svc._symbol_automations)
+        provider = AsyncMock(get_snapshots=AsyncMock(return_value=[
+            {"symbol": "ZCUSX", "price": 4.49, "last_trade_price": 4.49, "previous_close": 4.40,
+             "last_trade_at": self._ms(2026, 11, 10, 14, 19), "as_of": self._ms(2026, 11, 10, 14, 19)},
+        ]))
+        with (
+            patch("src.data_client.get_market_data_provider", AsyncMock(return_value=provider)),
+            patch("src.server.services.price_monitor._now_utc", return_value=datetime(2026, 11, 10, 14, 22, tzinfo=ET)),
+            patch.object(svc, "_evaluate_and_trigger", new_callable=AsyncMock) as mock_eval,
+        ):
+            await svc._poll_snapshots(poll_stock=False, poll_index=False)
+
+        mock_eval.assert_called_once_with(before, 4.49)
 
     @pytest.mark.asyncio
     async def test_a_poll_after_midnight_evaluates_the_nights_print_not_the_evenings(self):

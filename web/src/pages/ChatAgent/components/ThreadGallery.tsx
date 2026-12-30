@@ -6,7 +6,9 @@ import { useUser } from '@/hooks/useUser';
 import { SharedPeopleButton, SharedWorkspaceKind } from '@/components/sharedWorkspaces/SharedWorkspaceHeader';
 import { GroupChatsSection } from './groupChats/GroupChatsSection';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { ArrowLeft, Folder, FileText, Archive } from 'lucide-react';
+import { HeaderButton } from '@/components/mcp/HeaderButton';
+import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
+import { ArrowLeft, Blocks, Folder, FileText, Archive } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
@@ -17,6 +19,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import type { Speed } from '@/types/api';
 import { useNavigate, useParams, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,13 +33,16 @@ import ChatInput from '../../../components/ui/chat-input';
 import type { ChatInputHandle } from '../../../components/ui/chat-input';
 import type { ComposerSend, ContextPayload, ReadyAttachment } from '../../../components/ui/chat-input.types';
 import { attachmentSendParts } from '../utils/fileUpload';
+import { snapshotRouteParts } from '../utils/widgetPrompt';
 import FilePanel, { SYSTEM_DIR_PREFIXES } from './FilePanel';
 import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useSidePanelWidth } from './filePanel/useSidePanel';
 import { SidePanelColumn } from './filePanel/SidePanelColumn';
 import { isValidUuid } from '../utils/uuid';
+import { usePanelContext } from './filePanel/usePanelContext';
 import { useWorkspacePanel } from './filePanel/useWorkspacePanel';
 import { useFileDeepLink } from './chatView/useFileDeepLink';
+import type { OpenFileHandler } from '../utils/fileLocation';
 import { saveChatSession } from '../hooks/utils/chatSessionRestore';
 import iconComputerLight from '../../../assets/img/icon-computer.svg';
 import iconComputerDark from '../../../assets/img/icon-computer-dark.svg';
@@ -108,6 +114,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const sharedEntry = useSharedEntry(workspaceId);
   const { machineSettings } = useWorkspaceCapabilities(workspaceId);
   const openComputer = workspaceComputerAction(wsData, machineSettings);
+  const hasSettings = !!wsData && machineSettings && !isHome;
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Latched: losing the workspace drops it from the list too, and leaving
   // still has to say why.
   const [wasShared, setWasShared] = useState(false);
@@ -213,10 +221,11 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
 
   // Shared workspace files for the FilePanel.
-  // A link in one of them can open a sibling's files read-only in their
+  // A link in one of them can open another workspace's files in their
   // place; the composer and the Files card keep listing the workspace's own.
   const panel = useWorkspacePanel({ workspaceId, workspaceName, isHome });
-  const { showSystemFiles, askPanel, leaveFiles, handleOpenFile } = panel;
+  const { showSystemFiles, leaveFiles, openInPanel, handleOpenFile } = panel;
+  const handleAddPanelContext = usePanelContext(handleAddContext, { otherId: panel.files.override, folders: panel.folders });
   const {
     setOverride: setPanelOverride,
     shownWorkspaceId,
@@ -266,8 +275,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     setShowFilePanel(true);
   }, [showFilePanel, clampPanelWidth, setFilePanelWidth]);
   // The ?file= link (a file picked in the command palette) opens the panel at it.
-  const openLinkedFile = useCallback((path: string) => {
-    handleOpenFile(path);
+  const openLinkedFile = useCallback((...file: Parameters<OpenFileHandler>) => {
+    handleOpenFile(...file);
     openFilePanel();
   }, [handleOpenFile, openFilePanel]);
   useFileDeepLink(true, workspaceId, openLinkedFile);
@@ -324,24 +333,18 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     attachments: ReadyAttachment[] = [],
     slashCommands: Array<{ type: string; skillName?: string; name?: string }> = [],
     {
-      model, reasoningEffort, fastMode, subagentsAllowed, reasoningEffortOverride, fastModeOverride,
-    }: {
-      model?: string | null;
-      reasoningEffort?: string | null;
-      fastMode?: boolean | null;
-      subagentsAllowed?: boolean;
-      reasoningEffortOverride?: string;
-      fastModeOverride?: boolean;
-    } = {},
+      model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride,
+    }: Partial<ComposerSend['modelOptions']> = {},
   ) => {
-    if ((!message.trim() && (!attachments || attachments.length === 0)) || isSendingMessage || !workspaceId) {
+    if ((!message.trim() && !attachments.length && !widgetSnapshots?.length) || isSendingMessage || !workspaceId) {
       return;
     }
 
     setIsSendingMessage(true);
     try {
       const attached = attachmentSendParts(attachments);
-      const contexts: Array<Record<string, unknown>> = [...attached.contexts];
+      const cards = snapshotRouteParts(widgetSnapshots);
+      const contexts: Array<Record<string, unknown>> = [...attached.contexts, ...cards.contexts];
 
       // Skill contexts from slash commands
       for (const cmd of slashCommands) {
@@ -363,9 +366,10 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
           ...(attached.meta.length > 0 ? { attachmentMeta: attached.meta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
+          ...(speed ? { speed } : {}),
           ...(reasoningEffortOverride !== undefined ? { reasoningEffortOverride } : {}),
-          ...(fastModeOverride !== undefined ? { fastModeOverride } : {}),
+          ...(speedOverride !== undefined ? { speedOverride } : {}),
+          ...cards.options,
           ...privacySendOptions,
         },
       });
@@ -460,7 +464,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
               <ArrowLeft className="h-5 w-5" />
             </button>
           </div>
-          {isMobile && <PaletteSearchButton />}
+          <div className="flex items-center gap-2">
+            {hasSettings && (
+              <HeaderButton icon={Blocks} className="tap-target" onClick={() => setSettingsOpen(true)}>
+                {t('chatView:chat.workspaceSettings')}
+              </HeaderButton>
+            )}
+            {isMobile && <PaletteSearchButton />}
+          </div>
         </div>
 
         {/* Main Content - Centered with max width */}
@@ -485,7 +496,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                   <img src={iconComputer} alt="" className="w-10 h-10" />
                 </button>
               ) : (
-                <img src={iconComputer} alt="Workspace" className="w-10 h-10" />
+                <img src={iconComputer} alt="" className="w-10 h-10" />
               )}
               <h1
                 className="text-xl font-medium mt-3 text-center title-font"
@@ -514,7 +525,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 draftKey={draftKeys.newThread(workspaceId)}
                 onSend={({ message, files, commands, modelOptions }: ComposerSend) => handleSendMessage(message, files, commands, modelOptions)}
                 disabled={isSendingMessage || !workspaceId}
-                files={ownFiles}
+                files={ownFilesLoading ? null : ownFiles}
                 dropdownDirection="down"
                 // The turn this composer sends lands in this workspace, so the
                 // slash menu has to be scoped to it too: without this it lists
@@ -564,9 +575,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                           onClick={(e) => {
                             e.stopPropagation();
                             // The card lists the workspace's own files, so a
-                            // sibling's on show gives way to them.
-                            setPanelOverride(null);
-                            askPanel({ kind: 'file', path: filePath });
+                            // sibling's on show gives way to them, once any
+                            // unsaved edits there are settled.
+                            openInPanel({ kind: 'file', path: filePath });
                             openFilePanel();
                           }}
                         >
@@ -706,7 +717,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
             onClose={() => setShowFilePanel(false)}
             expanded={panelExpanded}
             onToggleExpanded={isMobile ? null : handleTogglePanelExpanded}
-            onAddContext={handleAddContext}
+            onAddContext={handleAddPanelContext}
             agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
             browserView={browserViewFor(shownWorkspaceId ?? workspaceId)}
           />,
@@ -714,6 +725,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
       </SidePanelColumn>
 
       {rows.dialogs}
+      {hasSettings && (
+        <WorkspaceSettingsHost
+          open={settingsOpen}
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

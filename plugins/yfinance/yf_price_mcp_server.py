@@ -22,18 +22,16 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers import _bootstrap  # noqa: F401
 
-from mcp_servers._market import MarketDataServer
-
 import json
 import math
-from datetime import date
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 import pandas as pd
 import yfinance as yf
-from data_client.normalize import series_labels
-from market_protocol import InstrumentRef, PriceTreatment, to_canonical
+from market_protocol import AssetClass, InstrumentRef, PriceTreatment, to_canonical
+from pydantic import Field
 
+from data_client.normalize import series_labels
 from mcp_servers._envelope import make_error, make_response, normalize_interval
 from mcp_servers._inputs import READ_ONLY, Ticker, Tickers
 from mcp_servers._schemas import (
@@ -48,10 +46,18 @@ from mcp_servers._schemas import (
     STR,
     STR_LIST,
     described,
-    envelope_schema,
+    market_envelope_schema,
     output_model,
 )
-from mcp_servers._yf_common import boundary, format_datetime, minor_unit, safe_detail
+from mcp_servers._yf_common import (
+    boundary,
+    format_datetime,
+    minor_unit,
+    parse_day,
+    unique_tickers,
+    yahoo_error,
+)
+from mcp_servers._yf_output import YahooServer
 
 SOURCE = "yfinance"
 
@@ -69,7 +75,13 @@ _YF_INTERVAL = {
 # yfinance-native granularities with no canonical equivalent — passed through
 # and echoed verbatim. (4hour is canonical but yfinance has no such bar.)
 _YF_NATIVE_INTERVALS = frozenset({"2m", "90m", "5d", "3mo"})
-_SUPPORTED_INTERVALS = sorted(_YF_INTERVAL) + sorted(_YF_NATIVE_INTERVALS)
+_SUPPORTED_INTERVALS = ["1day", "1hour", "5min"] + sorted(
+    (set(_YF_INTERVAL) | _YF_NATIVE_INTERVALS) - {"1day", "1hour", "5min"}
+)
+HistoryInterval = Annotated[
+    str, Field(json_schema_extra={"enum": _SUPPORTED_INTERVALS})
+]
+Duration = Annotated[str, Field(examples=["1y", "5d", "1mo", "ytd", "max"])]
 
 # ---------------------------------------------------------------------------
 # Boundary + serialization helpers
@@ -100,7 +112,9 @@ def _index_tz(index: Any) -> Optional[str]:
     return str(tz) if tz is not None else None
 
 
-def _resolve_interval(interval: str) -> tuple[Optional[str], Optional[str], Optional[dict]]:
+def _resolve_interval(
+    interval: str,
+) -> tuple[Optional[str], Optional[str], Optional[dict]]:
     """Map a caller interval to ``(yfinance_spelling, echo_spelling, error)``.
 
     ``echo_spelling`` is the canonical vocab when one exists, else the native
@@ -113,10 +127,14 @@ def _resolve_interval(interval: str) -> tuple[Optional[str], Optional[str], Opti
         return _YF_INTERVAL[canon], canon, None
     if raw in _YF_NATIVE_INTERVALS:
         return raw, raw, None
-    return None, None, make_error(
-        "unsupported_interval",
-        f"Interval '{interval}' is not supported by yfinance.",
-        supported=_SUPPORTED_INTERVALS,
+    return (
+        None,
+        None,
+        make_error(
+            "unsupported_interval",
+            f"Interval '{interval}' is not supported by yfinance.",
+            supported=_SUPPORTED_INTERVALS,
+        ),
     )
 
 
@@ -124,7 +142,7 @@ def _declared_currency(stock: Any) -> Optional[str]:
     """yfinance's own declared quote currency for the last price fetch.
 
     Prefers ``history_metadata`` (populated by the same chart response — no
-    extra network); falls back to ``fast_info.currency`` only when metadata is
+    extra network); falls back to ``info.currency`` only when metadata is
     absent. Returns None when nothing usable is found.
     """
     meta = getattr(stock, "history_metadata", None)
@@ -133,27 +151,25 @@ def _declared_currency(stock: Any) -> Optional[str]:
         if isinstance(cur, str) and cur:
             return cur
     try:
-        fast = getattr(stock, "fast_info", None)
-        cur = fast["currency"] if fast is not None else None
+        cur = stock.info.get("currency")
     except Exception:  # noqa: BLE001 - an unknown symbol raises KeyError here
         cur = None
     return cur if isinstance(cur, str) and cur else None
 
 
-def _price_scale(stock: Any, ref_currency: Optional[str]) -> tuple[Optional[str], float]:
-    """Resolve ``(envelope_currency, price_divisor)`` for a fetched ``stock``.
+def _price_scale(
+    stock: Any, ref_currency: Optional[str]
+) -> tuple[Optional[str], float, bool]:
+    """Return currency, divisor and whether Yahoo confirms the scale.
 
-    When yfinance declares a minor-unit quote currency (e.g. GBp), report the
-    major code (GBP) and a divisor to convert price fields; otherwise keep the
-    boundary ``ref_currency`` and a no-op divisor of 1. A listing on a venue
-    the protocol does not know has no boundary currency, so the one yfinance
-    declares for what it served stands in.
+    A venue gives a currency label but cannot tell us whether Yahoo quoted
+    pounds or pence. Keep the label for compatibility when the scale is unknown.
     """
     declared = _declared_currency(stock)
-    minor = minor_unit(declared)
-    if minor is not None:
-        return minor[0], float(minor[1])
-    return ref_currency or declared, 1.0
+    if minor := minor_unit(declared):
+        return minor[0], float(minor[1]), True
+    currency = ref_currency or declared
+    return currency, 1.0, bool(declared and declared == currency)
 
 
 _OHLC_COLUMNS = ("Open", "High", "Low", "Close")
@@ -200,7 +216,7 @@ def _serialize_history(df: pd.DataFrame, price_divisor: float = 1.0) -> list[dic
     """OHLCV DataFrame → list of record dicts, ascending (oldest first).
 
     Date is exchange-local "%Y-%m-%d" for daily+ bars and
-    "%Y-%m-%d %H:%M:%S" for intraday bars (those carrying a time component).
+    "%Y-%m-%dT%H:%M:%S" for intraday bars (those carrying a time component).
     ``price_divisor`` converts minor-unit quotes to major units (prices and
     dividend amounts only — never volume or split ratios).
 
@@ -243,35 +259,83 @@ def _serialize_history(df: pd.DataFrame, price_divisor: float = 1.0) -> list[dic
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MarketDataServer("YFinancePriceMCP")
+mcp = YahooServer("YFinancePriceMCP")
 
 
-def _read_history(ticker: str, yf_interval: str, interval: str, window: dict) -> tuple[str, dict]:
+def _window(period, start_date, end_date):
+    start, end = start_date, end_date
+    if start is None and end is None:
+        window = {"period": period}
+    else:
+        try:
+            if not start or not end or parse_day(start) >= parse_day(end):
+                raise ValueError
+        except ValueError:
+            return make_error(
+                "invalid_argument",
+                "Supply YYYY-MM-DD dates with start_date before end_date.",
+            )
+        window = {"start": start, "end": end}
+
+    return window
+
+
+def _bounds(window):
+    if "start" in window:
+        return dict(start_date=window["start"], end_date=window["end"])
+    return window
+
+
+def _read_history(
+    ticker: str, yf_interval: str, interval: str, window: dict
+) -> tuple[str, dict]:
     """Both history tools use the same exchange-local bars and price scale."""
     symbol, yf_symbol, currency = boundary(ticker)
     try:
         stock = yf.Ticker(yf_symbol)
         df = stock.history(interval=yf_interval, **window)
-        currency, divisor = _price_scale(stock, currency)
+        currency, divisor, verified = _price_scale(stock, currency)
         bars = _serialize_history(df, divisor)
-        entry = {"count": len(bars), "data": bars, **_series_labels(ticker, bars, interval)}
+        ref = _ref(ticker)
+        asset = ref.asset_class if ref else None
+        price = "currency" if verified else "provider"
+        if asset == AssetClass.INDEX:
+            price = "index"
+        units = dict.fromkeys(("open", "high", "low", "close"), price)
+        units.update(
+            volume="shares"
+            if asset in (AssetClass.EQUITY, AssetClass.FUND)
+            else "provider",
+            dividends="currency_per_share" if verified else "provider",
+            splits="multiple",
+        )
+        entry = {
+            "count": len(bars),
+            "data": bars,
+            "units": units,
+            **_series_labels(ticker, bars, interval),
+        }
         if currency:
             entry["currency"] = currency
         if tz := _index_tz(df.index):
             entry["timezone"] = tz
         return symbol, entry
     except Exception as exc:  # noqa: BLE001
-        return symbol, make_error(
-            "upstream_error", safe_detail("Price history request", exc), symbol=symbol
-        )
+        return symbol, yahoo_error("Price history request", exc, symbol=symbol)
 
 
 _OUT_GET_STOCK_HISTORY = output_model(
     "GetStockHistoryOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol", "interval", "currency", "timezone"),
-        echo={"period": STR, "price_treatment": PRICE_TREATMENT, "in_progress": IN_PROGRESS},
+        echo={
+            "period": STR,
+            "start_date": STR,
+            "end_date": STR,
+            "price_treatment": PRICE_TREATMENT,
+            "in_progress": IN_PROGRESS,
+        },
     ),
 )
 
@@ -279,38 +343,47 @@ _OUT_GET_STOCK_HISTORY = output_model(
 @mcp.tool(annotations=READ_ONLY)
 def get_stock_history(
     symbol: Ticker,
-    period: str = "1y",
-    interval: str = "1day",
+    period: Duration = "1y",
+    interval: HistoryInterval = "1day",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> _OUT_GET_STOCK_HISTORY:
-    """Historical OHLCV price bars for one stock.
+    """OHLCV bars for one stock.
 
     Args:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
         period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.
         interval: 1min|5min|15min|30min|1hour|1day|1week|1month (native
             2m|90m|5d|3mo accepted; 4hour unsupported).
+        start_date: Inclusive YYYY-MM-DD. Both dates override period.
+        end_date: Exclusive YYYY-MM-DD.
 
     Returns:
-        dict: {symbol, interval, period, currency, timezone, count, data,
-        source, price_treatment, in_progress?}. data: list of {date, open, high,
-        low, close, volume, dividends?, splits?} ascending (oldest first); date
-        exchange-local "YYYY-MM-DD[ HH:MM:SS]"; prices in `currency` major
-        units. price_treatment: raw|dividend_adjusted. in_progress: date of the
-        last bar while it forms.
-        On error: {error, detail} — not_found|unsupported_interval|upstream_error.
+        dict: {symbol, interval, period or start_date/end_date, currency?,
+        timezone?, count, data, units, source, price_treatment, in_progress?}.
+        Bars {date, open, high, low, close, volume, dividends?, splits?} oldest
+        first, exchange-local YYYY-MM-DD[THH:MM:SS]. Check units: provider
+        means scale unverified even with currency. price_treatment is raw or
+        dividend_adjusted. in_progress names the forming bar. On error: {error, detail}.
     """
     yf_interval, echo_interval, err = _resolve_interval(interval)
     if err is not None:
         return {**err, "symbol": boundary(symbol)[0]}
-    symbol, entry = _read_history(symbol, yf_interval, echo_interval, {"period": period})
+    window = _window(period, start_date, end_date)
+    if "error" in window:
+        return window
+    symbol, entry = _read_history(symbol, yf_interval, echo_interval, window)
     if "error" in entry:
         return entry
     if not entry["count"]:
         return make_error(
-            "not_found", f"No price history for {symbol} (period={period}, interval={echo_interval}).",
+            "not_found",
+            f"No price history for {symbol} (interval={echo_interval}).",
             symbol=symbol,
         )
-    return make_response(source=SOURCE, symbol=symbol, interval=echo_interval, period=period, **entry)
+    return make_response(
+        source=SOURCE, symbol=symbol, interval=echo_interval, **_bounds(window), **entry
+    )
 
 
 # MCP sends the data twice (structured and escaped text). Leave room for
@@ -331,12 +404,20 @@ def _newest_that_fit(entry: dict, excess: int) -> dict | None:
     return None
 
 
-def _history_batch(tickers: list[str], yf_interval: str, interval: str, window: dict) -> dict:
-    # Keep the first request spelling for each canonical key, including on retries.
-    unique = {}
-    for ticker in tickers:
-        unique.setdefault(boundary(ticker)[0], ticker)
-    tickers = list(unique.values())
+def _batch_units(data: dict, prefix: str = "") -> dict:
+    units = {"count": "count"}
+    for series in data.values():
+        for key, unit in series["units"].items():
+            path = prefix + key
+            if units.setdefault(path, unit) != unit:
+                units[path] = "per_row"
+    return units
+
+
+def _history_batch(
+    tickers: list[str], yf_interval: str, interval: str, window: dict
+) -> dict:
+    tickers = unique_tickers(tickers)
     data, errors, cut = {}, [], {}
     budget = _HISTORY_BYTES
     for i, ticker in enumerate(tickers):
@@ -349,10 +430,14 @@ def _history_batch(tickers: list[str], yf_interval: str, interval: str, window: 
                 "remaining_tickers": tickers[i:],
                 "hint": "Retry remaining_tickers with the same interval and dates or period.",
             }
-            if not data and not failed and (partial := _newest_that_fit(entry, size - budget)):
+            if (
+                not data
+                and not failed
+                and (partial := _newest_that_fit(entry, size - budget))
+            ):
                 data[symbol] = partial
                 cut = {
-                    "remaining_tickers": tickers[i + 1:],
+                    "remaining_tickers": tickers[i + 1 :],
                     "partial_symbol": symbol,
                     "earliest_returned": partial["data"][0]["date"],
                     "hint": (
@@ -373,9 +458,12 @@ def _history_batch(tickers: list[str], yf_interval: str, interval: str, window: 
         interval=interval,
         count=sum(v["count"] for v in data.values()),
         truncated=bool(cut),
-        **window,
+        **_bounds(window),
         **cut,
     )
+    if "start" in window:
+        result.update(window)  # Existing scripts page by start/end.
+    result["units"] = _batch_units(data, prefix="data.")
     if errors:
         result["errors"] = errors
     return result
@@ -383,15 +471,24 @@ def _history_batch(tickers: list[str], yf_interval: str, interval: str, window: 
 
 _OUT_GET_MULTIPLE_STOCKS_HISTORY = output_model(
     "GetMultipleStocksHistoryOut",
-    envelope_schema(
+    market_envelope_schema(
         OBJECTS_BY_KEY,
         frame=("interval",),
         echo={
-            "period": STR, "start": STR, "end": STR, "errors": ERRORS,
+            "period": STR,
+            "start_date": STR,
+            "end_date": STR,
+            "start": STR,
+            "end": STR,
+            "errors": ERRORS,
             "truncated": described(BOOL, "True when the reply size cut the batch."),
             "remaining_tickers": described(STR_LIST, "Input tickers still to fetch."),
-            "partial_symbol": described(STR, "Canonical key of the series with older bars omitted."),
-            "earliest_returned": described(STR, "First exchange-local timestamp kept for partial_symbol."),
+            "partial_symbol": described(
+                STR, "Canonical key of the series with older bars omitted."
+            ),
+            "earliest_returned": described(
+                STR, "First exchange-local timestamp kept for partial_symbol."
+            ),
             "hint": STR,
         },
     ),
@@ -401,8 +498,8 @@ _OUT_GET_MULTIPLE_STOCKS_HISTORY = output_model(
 @mcp.tool(annotations=READ_ONLY)
 def get_multiple_stocks_history(
     symbols: Tickers,
-    period: str = "1y",
-    interval: str = "1day",
+    period: Duration = "1y",
+    interval: HistoryInterval = "1day",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> _OUT_GET_MULTIPLE_STOCKS_HISTORY:
@@ -412,15 +509,16 @@ def get_multiple_stocks_history(
         symbols: Symbols, e.g. ["AAPL", "MSFT", "0700.HK"].
         period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.
         interval: 1min|5min|15min|30min|1hour|1day|1week|1month or 2m|90m|5d|3mo.
-        start_date: Inclusive YYYY-MM-DD. Set both dates to override period.
+        start_date: Inclusive YYYY-MM-DD. Both dates override period.
         end_date: Exclusive YYYY-MM-DD.
 
     Returns:
-        dict: {interval, count (total bars), data, source, period or start/end}.
-        data maps canonical symbol to {count, currency?, timezone?, price_treatment,
+        dict: {interval, count, data, units, source, period or start_date/end_date}.
+        Each symbol maps to {count, units, currency?, timezone?, price_treatment,
         in_progress?, data}. Bars {date, open, high, low, close, volume, dividends?,
-        splits?} oldest first, exchange-local YYYY-MM-DD[ HH:MM:SS], major units.
-        If truncated, retry remaining_tickers. partial_symbol keeps newest bars
+        splits?} oldest first, exchange-local YYYY-MM-DD[THH:MM:SS].
+        Per symbol, provider in units means scale unverified.
+        If truncated, retry remaining_tickers. partial_symbol keeps bars
         from earliest_returned. See hint. errors lists {symbol, error, detail}.
         Invalid interval: {error, detail, supported}.
     """
@@ -428,16 +526,9 @@ def get_multiple_stocks_history(
     if err is not None:
         return err
 
-    start, end = start_date, end_date
-    if start is None and end is None:
-        window = {"period": period}
-    else:
-        try:
-            if not start or not end or date.fromisoformat(start) >= date.fromisoformat(end):
-                raise ValueError
-        except ValueError:
-            return make_error("invalid_argument", "Supply YYYY-MM-DD dates with start_date before end_date.")
-        window = {"start": start, "end": end}
+    window = _window(period, start_date, end_date)
+    if "error" in window:
+        return window
 
     # Even a retry list must fit if the first series fills the budget.
     if len(json.dumps([symbols, window])) > 256 * 1024:
@@ -447,7 +538,7 @@ def get_multiple_stocks_history(
 
 _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
     "GetDividendsAndSplitsOut",
-    envelope_schema(
+    market_envelope_schema(
         OBJECT,
         frame=("symbol", "currency", "timezone"),
         echo={"dividend_count": INT, "split_count": INT},
@@ -463,12 +554,12 @@ def get_dividends_and_splits(symbol: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, currency, timezone, count, data, source,
+        dict: {symbol, currency?, timezone?, count, data, units, source,
         dividend_count, split_count}. data is
         {dividends: [{date, amount}], splits: [{date, ratio}]}, each ascending
         (oldest first); date is exchange-local "YYYY-MM-DD"; amount is per
-        share as paid, in `currency` major units (minor-unit quotes like GBp
-        are converted), not adjusted for later splits; ratio is the split
+        share as paid, before later splits. Check units: currency_per_share
+        uses major units, provider means scale unverified. ratio is the split
         factor (4.0 = 4-for-1); count is dividends + splits. On error:
         {error, detail, symbol} — not_found | upstream_error.
     """
@@ -481,7 +572,7 @@ def get_dividends_and_splits(symbol: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
                 "not_found", f"No dividend data for {symbol}.", symbol=symbol
             )
         splits_series = stock.splits
-        resp_currency, divisor = _price_scale(stock, currency)
+        resp_currency, divisor, verified = _price_scale(stock, currency)
 
         dividends = _dividend_records(dividends_series, splits_series, divisor)
         splits = [
@@ -496,25 +587,31 @@ def get_dividends_and_splits(symbol: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
             symbol=symbol,
             currency=resp_currency,
             timezone=tz,
+            units={
+                "dividends.amount": "currency_per_share" if verified else "provider",
+                "splits.ratio": "multiple",
+            },
             dividend_count=len(dividends),
             split_count=len(splits),
         )
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Dividend/split request", e),
+        return yahoo_error(
+            "Dividend/split request",
+            e,
             symbol=symbol,
         )
 
 
 _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS = output_model(
     "GetMultipleStocksDividendsOut",
-    envelope_schema(OBJECTS_BY_KEY, echo={"errors": ERRORS}),
+    market_envelope_schema(OBJECTS_BY_KEY, echo={"errors": ERRORS}),
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_multiple_stocks_dividends(symbols: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS:
+def get_multiple_stocks_dividends(
+    symbols: Tickers,
+) -> _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS:
     """Dividend history for several stocks in one call. Use to compare payout
     histories across tickers.
 
@@ -522,12 +619,12 @@ def get_multiple_stocks_dividends(symbols: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_
         symbols: Symbols, e.g. ["AAPL", "MSFT", "JNJ"].
 
     Returns:
-        dict: {count, data, source, errors?}. data is keyed by canonical symbol
-        → {count, currency?, dividends}; each dividends is a list of
+        dict: {count, data, units, source, errors?}. data is keyed by canonical symbol
+        → {count, currency?, units, dividends}; each dividends is a list of
         {date, amount} ascending (oldest first), date exchange-local
-        "YYYY-MM-DD", amount per share as paid, in that symbol's major
-        currency units (minor-unit quotes like GBp are converted), not
-        adjusted for later splits; count is the total dividends across
+        "YYYY-MM-DD", amount per share as paid, before later splits. Check
+        each symbol's units: currency_per_share uses major units, provider
+        means scale unverified. count is the total dividends across
         symbols. Failed symbols are omitted from data and listed in errors as
         {error, detail, symbol}.
     """
@@ -535,7 +632,7 @@ def get_multiple_stocks_dividends(symbols: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_
     errors: list[dict] = []
     total = 0
 
-    for t in symbols:
+    for t in unique_tickers(symbols):
         symbol, yf_symbol, currency = boundary(t)
         try:
             stock = yf.Ticker(yf_symbol)
@@ -546,24 +643,31 @@ def get_multiple_stocks_dividends(symbols: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_
                     )
                 )
                 continue
-            resp_currency, divisor = _price_scale(stock, currency)
+            resp_currency, divisor, verified = _price_scale(stock, currency)
             dividends = _dividend_records(stock.dividends, stock.splits, divisor)
-            entry: dict[str, Any] = {"count": len(dividends)}
+            entry = {
+                "count": len(dividends),
+                "dividends": dividends,
+                "units": {
+                    "dividends.amount": "currency_per_share" if verified else "provider"
+                },
+            }
             if resp_currency:
                 entry["currency"] = resp_currency
-            entry["dividends"] = dividends
             per_ticker[symbol] = entry
             total += len(dividends)
         except Exception as e:  # noqa: BLE001
             errors.append(
-                make_error(
-                    "upstream_error",
-                    safe_detail("Dividend request", e),
+                yahoo_error(
+                    "Dividend request",
+                    e,
                     symbol=symbol,
                 )
             )
 
-    result = make_response(per_ticker, source=SOURCE, count=total)
+    result = make_response(
+        per_ticker, source=SOURCE, count=total, units=_batch_units(per_ticker)
+    )
     if errors:
         result["errors"] = errors
     return result

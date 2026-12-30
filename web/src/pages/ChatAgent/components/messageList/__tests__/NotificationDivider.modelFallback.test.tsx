@@ -22,11 +22,11 @@ describe('NotificationDivider, model switch', () => {
       queryClient.setQueryData(queryKeys.models.all, {
         model_metadata: {
           'model-alpha': { display_name: 'Alpha' },
-          'model-beta-oauth': { display_name: 'Beta', provider: 'claude-oauth', access_type: 'oauth' },
+          'model-beta-oauth': { display_name: 'Beta', provider: 'grok-oauth', access_type: 'oauth' },
         },
       });
     });
-    expect(await screen.findByText('Alpha failed — switched to Beta (Claude plan)')).toBeInTheDocument();
+    expect(await screen.findByText('Alpha failed — switched to Beta (Grok plan)')).toBeInTheDocument();
   });
 
   // A model the user added on a sign-in may share its name with another

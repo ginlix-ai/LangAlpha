@@ -80,7 +80,6 @@ const MOVED_KEYS: readonly (keyof ModelPreferences)[] = [
   'custom_providers',
   'compaction_profile',
   'reasoning_effort',
-  'fast_mode',
 ];
 
 export const MOVED_MODEL_KEYS: ReadonlySet<string> = new Set<string>(MOVED_KEYS);
@@ -97,14 +96,18 @@ export const MOVED_MODEL_KEYS: ReadonlySet<string> = new Set<string>(MOVED_KEYS)
 export const MODEL_PREF_KEYS: ReadonlySet<string> = new Set<string>([
   ...MOVED_KEYS,
   // None ever lived in `other_preference`: `profiles`, `default_model_scope`,
-  // `background_follows` and `native_compaction` are new, and `prompt_guidance`
-  // appears there only if 034's downgrade puts it back. They route to the model
+  // `background_follows`, `native_compaction` and the speeds are new, and
+  // `prompt_guidance` appears there only if 034's downgrade puts it back. They route to the model
   // column without having a copy to read underneath.
   'profiles',
   'prompt_guidance',
   'default_model_scope',
   'background_follows',
   'native_compaction',
+  'speed',
+  'wakeup_speed',
+  'automation_speed',
+  'background_speed',
 ]);
 
 /**

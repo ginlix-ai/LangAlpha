@@ -11,15 +11,17 @@ The computer root, `..` from your workspace:
 .agents/skills/           skills shared across workspaces
 .agents/tools/docs/       docs for every data server any workspace has enabled
 .agents/user/             memory, profile and automations shared by all workspaces
+.agents/bots/<id>/        what each bot keeps for itself: memory/, and open_work.md, its open work
 .agents/workflows/        saved workflows
 ```
 
-The root also holds harness folders: `.system/`, `mcp_servers/`, and a reserved runtime folder the tools refuse to touch. Leave them alone. To find a sibling workspace, run `ls ..` in Bash or read the index for its exact folder rather than spelling it from the workspace's name.
+The root also holds harness folders: `.system/`, `mcp_servers/`, and a reserved runtime folder the tools refuse to touch. Leave them alone. To find a sibling workspace, run `ls ..` in Bash or read the index for its exact folder rather than spelling it from the workspace's name; its `agent.md` describes it.
 
 Your workspace folder:
 
 ```
-agent.md, data/, <task>/            yours
+agent.md                            the description of this workspace: goal, ground rules, where things stand
+data/, <task>/                      yours
 .agents/memory/                     this workspace's memory
 .agents/skills/<name>               this workspace's skills, and links to shared ones
 .agents/tools/                      wrappers and docs for the data servers enabled here;
@@ -53,7 +55,7 @@ Use Bash for anything outside the workspaces and `/tmp`. The file tools print ea
 
 ## Memory, profile, workflows and automations live on the server
 
-`.agents/memory/` (this workspace), `.agents/user/memory/` (every workspace), `.agents/user/profile/` (`user.json`, `portfolio.json`, `watchlist.json`, `preference.json`, checked on write), `.agents/user/automations/` (one JSON file per automation, checked on write) and `.agents/workflows/` are held by the server, not on disk, so they survive every restart and rebuild. The file tools always reach them; Bash and code reach them through the computer's file mount.
+`.agents/memory/` (this workspace), `.agents/user/memory/` (every workspace), `.agents/bots/<id>/` (what each bot keeps for itself, which only that bot changes), `.agents/user/profile/` (`user.json`, `portfolio.json`, `watchlist.json`, `preference.json`, checked on write), `.agents/user/automations/` (one JSON file per automation, checked on write) and `.agents/workflows/` are held by the server, not on disk, so they survive every restart and rebuild. The file tools always reach them; Bash and code reach them through the computer's file mount.
 
 - With the mount up they are ordinary files at the same paths. A save the server refuses (invalid JSON, a file changed since you read it) does not fail the command: the tool result lists it under NOT SAVED, so check there before relying on the write. In the profile and automations folders, save in place: `sed -i` and write-then-rename helpers write a temporary file first, which the profile folder refuses, as does the automations folder for a name without `.json`, like sed's. A temporary `.json` file there is saved as an automation of its own, and moving it onto the original is refused: set its `status` to `paused`, then delete it with `la automations delete`, which asks the user.
 - Without the mount, ExecuteCode and Bash refuse a call whose text names a memory or automations path, even in a comment. Read the file first and put what you need into the code.

@@ -192,7 +192,7 @@ async def test_inspection_only_accepts_the_originating_users_browser_once(monkey
         monkeypatch.setattr(inspection, "publish_pack_event", failed_capture)
         response = await client.post(f"{url}/inspect/{view}")
         assert response.status_code == 502
-        assert "oversize" in response.json()["detail"]
+        assert "too large" in response.json()["detail"]
         assert not data
         cache.acquire_lock.return_value = False
         assert (await client.post(f"{url}/inspect/{view}")).status_code == 429

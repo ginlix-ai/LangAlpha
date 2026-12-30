@@ -54,7 +54,7 @@ def plans(tmp_path):
         _choice=before,
         _helper_prepare_browsing=False,
         _run=AsyncMock(),
-        _framed=AsyncMock(),
+        _framed=AsyncMock(return_value=SimpleNamespace(exit_code=0, timed_out=False)),
         _run_transfer=AsyncMock(return_value=f"stale {source} {ACTIVE} -\n"),
     )
     conn = SimpleNamespace(get_extra_info=lambda _: "SSH-2.0-LangAlphaHelper_0.4.0")

@@ -133,6 +133,10 @@ class WakeupKind:
     row. Only a running kind's is read, so a deployment where its pack does
     not run reads none of the pack's tables, and its rows come without it.
 
+    ``read_row`` returns the kind's row as every reader gets it, so a pack can
+    keep beside a value what tells how to read it. It answers whether or not
+    the pack runs, and may be called again with what it returned.
+
     A fire's notice: ``notice`` builds the kind's part of it from the row and
     the notice's name, ``prefetch`` reads what its line needs first (within
     ``timeout``, None when it cannot), and ``wake_line`` words it from the
@@ -162,6 +166,7 @@ class WakeupKind:
     zone: Callable[[Mapping[str, Any], datetime], Zone | None] | None = None
     fired_detail: Callable[[Mapping[str, Any]], str] | None = None
     read_column: Callable[[str], str] | None = None
+    read_row: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
 
 def offered() -> tuple[str, ...]:

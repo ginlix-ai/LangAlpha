@@ -1,12 +1,16 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { Building2, User, Users, type LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { apiErrorStatus } from '@/api/errors';
 import { toast } from '@/components/ui/use-toast';
 import { spaceRef, useDriveSpaces } from '@/hooks/useDrive';
 import { queryKeys } from '@/lib/queryKeys';
 import { isKnowledgeBase, type DriveSpace } from '@/types/drive';
+
+/** Whose a space is, as its glyph. */
+export const SPACE_GLYPHS: Record<DriveSpace['kind'], LucideIcon> = { personal: User, org: Building2, team: Users };
 
 /**
  * The space an address names among those listed: by its id, as the page

@@ -97,6 +97,7 @@ class Attribution(TypedDict, total=False):
     manifest_model: str
     pricing_model_id: str
     pricing_provider: str
+    speed: str
     started_at: str
 
 
@@ -107,7 +108,22 @@ class UsageCarrier(Protocol):
     response_metadata: Optional[Dict[str, Any]]
 
 
-_ATTRIBUTION_KEYS = ("billing_type", "manifest_model", "pricing_model_id", "pricing_provider")
+_ATTRIBUTION_KEYS = (
+    "billing_type", "manifest_model", "pricing_model_id", "pricing_provider", "speed",
+)
+
+
+def _served_speed(message: UsageCarrier, asked: Optional[str]) -> Optional[str]:
+    """The speed a call ran at, None for Standard. OpenAI names the tier that
+    served it, which is a cheaper one where Fast had no room; a provider that
+    names none ran what was ``asked``. Matched inside the text, which streaming
+    may have written more than once."""
+    tier = _as_text((message.response_metadata or {}).get("service_tier"))
+    if not tier:
+        return asked
+    if "flex" in tier:
+        return "flex"
+    return "fast" if "fast" in tier or "priority" in tier else None
 
 
 def billing_attribution(metadata: Optional[Dict[str, Any]], run_id: Any) -> Attribution:
@@ -197,6 +213,7 @@ def build_call_record(
         "served_model": served_model,
         "pricing_model_id": attribution.get("pricing_model_id"),
         "pricing_provider": attribution.get("pricing_provider"),
+        "speed": _served_speed(message, attribution.get("speed")),
         "usage": usage_metadata,
         "billing_type": billing_type,
         "started_at": attribution.get("started_at"),

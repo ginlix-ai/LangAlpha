@@ -14,11 +14,12 @@ import json
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.core.sandbox.runtime import RuntimeState, SandboxAllocation
+from harness.core.sandbox import start_report
+from harness.core.sandbox.runtime import MetricSample, RuntimeState, SandboxAllocation
 from src.observability import event_log
 from src.server.database import computer_runs as runs_db
 from src.server.database.computer import (
@@ -32,9 +33,10 @@ from src.server.database.workspace import (
     create_workspace_on_computer,
     update_workspace_status,
 )
-from src.server.services.computer_usage.sweep import reconcile_runs
+from src.server.services.computer_usage.sweep import fold_run, reconcile_runs
 from src.server.services.computer_usage import transitions
 from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.computer_usage.reconnects import install_reconnect_listener
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -55,6 +57,14 @@ async def _runs(pool, computer_id):
             (computer_id,),
         )
         return await result.fetchall()
+
+
+async def _stopped_at(pool, computer_id):
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            "SELECT stopped_at FROM computers WHERE computer_id = %s", (computer_id,)
+        )
+        return (await result.fetchone())["stopped_at"]
 
 
 async def _raw(pool, sql, *params):
@@ -1079,6 +1089,694 @@ async def test_first_down_is_the_first_answer_that_found_the_stop_and_only_it(
     await _answer("daytona", "sb-1", _alloc("stopped"))
     [run] = await _runs(test_db_pool, computer_id)
     assert run["first_down_at"] is None
+
+
+async def _started_earlier(pool, computer_id, minutes):
+    """The machine and its open run, as if they started *minutes* ago."""
+    await _raw(
+        pool,
+        "UPDATE computer_runs SET started_at = NOW() - make_interval(mins => %s)"
+        " WHERE computer_id = %s AND ended_at IS NULL",
+        minutes, computer_id,
+    )
+
+
+async def _age_runs_minutes(pool, computer_id, minutes):
+    """Move the computer's runs, and what was answered of them, into the past."""
+    await _raw(
+        pool,
+        "UPDATE computer_runs SET "
+        + ", ".join(
+            f"{c} = {c} - make_interval(mins => %s)"
+            for c in ("started_at", "ended_at", "first_ended_at", "seen_down_at",
+                      "allocation_checked_at")
+        )
+        + " WHERE computer_id = %s",
+        *([minutes] * 5), computer_id,
+    )
+
+
+async def _due(kind="daytona"):
+    rows = await runs_db.get_sandboxes_due_allocation(
+        kinds=[kind], size_every_seconds=240, held_every_seconds=3600, limit=50
+    )
+    return {row["provider_sandbox_id"] for row in rows}
+
+
+async def test_an_open_run_is_asked_about_every_cycle_and_stamped_seen_up(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _answer("daytona", "sb-1", _alloc("running"))
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["started_at"] <= run["seen_up_at"]
+    assert run["size_source"] == "provider"
+    assert "sb-1" not in await _due()
+
+    await _raw(
+        test_db_pool,
+        "UPDATE computer_runs SET allocation_checked_at = NOW() - interval '5 minutes'"
+        " WHERE computer_id = %s",
+        computer_id,
+    )
+    assert "sb-1" in await _due()
+
+    # The stop's own backup runs on a sandbox that is still up.
+    await update_computer_status(computer_id, "stopping")
+    await _answer("daytona", "sb-1", _alloc("stopping"))
+    [later] = await _runs(test_db_pool, computer_id)
+    assert later["seen_up_at"] > run["seen_up_at"] and later["ended_at"] is None
+
+
+@pytest.mark.parametrize("answer", ["stopped", "archived", "error", "gone"])
+async def test_a_sandbox_the_provider_stopped_ends_the_run_when_last_seen_up(
+    seed_user, test_db_pool, answer
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _started_earlier(test_db_pool, computer_id, 60)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    [up] = await _runs(test_db_pool, computer_id)
+    await asyncio.sleep(0.05)
+
+    if answer == "gone":
+        await _gone("daytona", "sb-1", archive_after_s=None)
+    else:
+        await _answer("daytona", "sb-1", _alloc(answer))
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == up["seen_up_at"]
+    assert run["end_reason"] == "provider_stopped"
+    assert run["first_ended_at"] is None
+
+    # The computer still reads running; nothing runs until the sandbox does.
+    await reconcile_runs()
+    assert len(await _runs(test_db_pool, computer_id)) == 1
+
+
+async def test_a_provider_stopped_run_keeps_the_time_its_samples_prove(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _started_earlier(test_db_pool, computer_id, 60)
+    await _raw(
+        test_db_pool,
+        "UPDATE computer_runs SET metrics_through = NOW() - interval '20 minutes'"
+        " WHERE computer_id = %s",
+        computer_id,
+    )
+
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == run["metrics_through"]
+
+
+@pytest.mark.parametrize("after_the_answer", [False, True])
+async def test_samples_read_as_the_provider_stopped_it_move_the_end_on(
+    seed_user, test_db_pool, after_the_answer
+):
+    """The sweep reads samples beside the checks, so a read can prove uptime
+    after the run was ended. One past the answer is of a later boot, however
+    often the sandbox was found down since."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _started_earlier(test_db_pool, computer_id, 60)
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    [run] = await _runs(test_db_pool, computer_id)
+    await asyncio.sleep(0.02)
+    down = run["first_down_at"]
+    proved = down + timedelta(milliseconds=5) if after_the_answer else down - timedelta(minutes=2)
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+
+    stored = await runs_db.store_run_metrics(
+        str(run["run_id"]), expected_through=None, final=False, ended_at=None,
+        aggregates={"sample_count": 1, "metrics_through": proved},
+    )
+
+    assert stored is not after_the_answer
+    [after] = await _runs(test_db_pool, computer_id)
+    if after_the_answer:
+        # Left for a read bounded by the run's own end, its samples uncounted.
+        assert (after["ended_at"], after["first_ended_at"]) == (run["ended_at"], None)
+        assert (after["sample_count"] or 0, after["metrics_through"]) == (0, None)
+    else:
+        assert (after["ended_at"], after["first_ended_at"]) == (proved, run["ended_at"])
+
+
+@pytest.mark.parametrize("past_the_end,ended_when_read", [(True, False), (False, False), (True, True)])
+async def test_samples_of_the_next_run_are_not_stored_on_the_one_before(
+    seed_user, test_db_pool, past_the_end, ended_when_read
+):
+    """Read while the run was open, and stored after it stopped and started
+    again. A read made to the run's end keeps a sample stamped just past it."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _started_earlier(test_db_pool, computer_id, 60)
+    await _stop(computer_id)
+    [run] = await _runs(test_db_pool, computer_id)
+    last = run["ended_at"] + timedelta(seconds=5 if past_the_end else -5)
+
+    stored = await runs_db.store_run_metrics(
+        str(run["run_id"]), expected_through=None, final=ended_when_read,
+        ended_at=run["ended_at"] if ended_when_read else None,
+        aggregates={"sample_count": 1, "metrics_through": last},
+    )
+
+    assert stored is (ended_when_read or not past_the_end)
+    [after] = await _runs(test_db_pool, computer_id)
+    assert after["ended_at"] == run["ended_at"]
+    assert after["metrics_through"] == (last if stored else None)
+
+
+async def test_a_run_no_check_saw_up_takes_its_uptime_from_the_samples(
+    seed_user, test_db_pool
+):
+    """It started and stopped between two sweeps, so its last read is its first."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _started_earlier(test_db_pool, computer_id, 6)
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == run["started_at"]
+    claim = dict(kinds=("daytona",), poll_every_seconds=240, limit=5, settle_seconds=120)
+    # The answer is newer than the settle time, so its samples may not be in yet.
+    assert await runs_db.claim_runs_for_metrics(**claim) == []
+
+    await _raw(
+        test_db_pool,
+        "UPDATE computer_runs SET first_down_at = NOW() - interval '3 minutes'"
+        " WHERE computer_id = %s",
+        computer_id,
+    )
+    [claimed] = await runs_db.claim_runs_for_metrics(**claim)
+    last = run["started_at"] + timedelta(minutes=2)
+    provider = AsyncMock()
+    provider.metrics_since.return_value = [MetricSample(timestamp=last, cpu_used_pct=5.0)]
+    assert await fold_run(claimed, provider, settle=timedelta(seconds=120))
+
+    assert provider.metrics_since.await_args.kwargs["until"] == claimed["first_down_at"]
+    [after] = await _runs(test_db_pool, computer_id)
+    assert (after["ended_at"], after["sample_count"]) == (last, 1)
+    assert after["metrics_final"]
+
+
+async def test_a_sandbox_back_up_after_the_provider_stopped_it_opens_a_new_run(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    await _raw(
+        test_db_pool,
+        "UPDATE computer_runs SET allocation_checked_at = NOW() - interval '5 minutes'"
+        " WHERE computer_id = %s",
+        computer_id,
+    )
+    assert "sb-1" in await _due()
+
+    # A reconnect starts the sandbox with no status write of its own.
+    await asyncio.sleep(0.05)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await reconcile_runs()
+
+    first, second = await _runs(test_db_pool, computer_id)
+    assert first["end_reason"] == "provider_stopped"
+    assert second["ended_at"] is None and second["started_at"] > first["ended_at"]
+
+
+async def test_an_answer_older_than_the_run_or_across_a_stop_ends_nothing(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    read = time.monotonic()
+    await asyncio.sleep(0.05)
+    await update_computer_status(computer_id, "running")
+    await _answer("daytona", "sb-1", _alloc("stopped"), asked_at=read)
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] is None and run["seen_up_at"] is None
+
+    # A replacement backs up and deletes the old sandbox under 'starting', and
+    # ends the run itself.
+    assert await try_claim_computer_for_start(computer_id, from_status="running")
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] is None
+
+    # A stop whose close was lost: the run ends there, so a sandbox started
+    # since says nothing of it.
+    await _raw(
+        test_db_pool,
+        "UPDATE computers SET status = 'running', stopped_at = NOW()"
+        " WHERE computer_id = %s",
+        computer_id,
+    )
+    await _answer("daytona", "sb-1", _alloc("running"))
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["seen_up_at"] is None
+
+
+async def test_the_stop_first_recorded_outlives_every_extension(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _stop(computer_id)
+    [stopped] = await _runs(test_db_pool, computer_id)
+    assert stopped["first_ended_at"] is None
+
+    for _ in range(2):
+        await asyncio.sleep(0.05)
+        await _answer("daytona", "sb-1", _alloc("stopping"))
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] > stopped["ended_at"]
+    assert run["first_ended_at"] == stopped["ended_at"]
+    assert run["seen_up_at"] is None
+
+
+async def _fail_start(computer_id):
+    claimed = await try_claim_computer_for_start(computer_id, from_status="stopped")
+    assert claimed is not None
+    await update_computer_status(
+        computer_id, "stopped", expected="starting",
+        run_end_reason=runs_db.START_FAILED,
+    )
+
+
+async def test_a_sandbox_that_comes_up_after_its_start_was_given_up_on_is_recorded(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    with computer_cause("automation"):
+        await _fail_start(computer_id)
+
+    [failed] = await _runs(test_db_pool, computer_id)
+    assert failed["ended_at"] == failed["started_at"]
+    assert failed["end_reason"] == runs_db.START_FAILED
+    assert failed["start_cause"] == "automation"
+    assert "sb-1" in await _due()
+
+    # Still off when first asked, and up by the next check.
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    await _age_runs_minutes(test_db_pool, computer_id, 5)
+    assert "sb-1" in await _due()
+    await _answer("daytona", "sb-1", _alloc("running"))
+    [up] = await _runs(test_db_pool, computer_id)
+    assert up["ended_at"] - up["started_at"] >= timedelta(minutes=5)
+    # None of it was time its owner had the computer.
+    assert up["first_ended_at"] == up["started_at"]
+
+    # Down again: the run ends when last seen up, and is let go in time.
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    [down] = await _runs(test_db_pool, computer_id)
+    assert down["ended_at"] == up["ended_at"]
+    await _age_runs_minutes(test_db_pool, computer_id, 31)
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    await _raw(
+        test_db_pool,
+        "UPDATE computer_runs SET allocation_checked_at = NOW() - interval '5 minutes'"
+        " WHERE computer_id = %s",
+        computer_id,
+    )
+    assert "sb-1" not in await _due()
+
+
+async def test_a_late_boot_seen_up_then_down_is_over(seed_user, test_db_pool):
+    """The wait for a slow boot ends once it was seen up: a start made since,
+    outside the server, does not stretch the run over the time between."""
+    computer_id = await _computer(seed_user)
+    await _fail_start(computer_id)
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    [up] = await _runs(test_db_pool, computer_id)
+    assert up["ended_at"] > up["started_at"]
+    for state in ("stopped", "running"):
+        await asyncio.sleep(0.02)
+        await _answer("daytona", "sb-1", _alloc(state))
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == up["ended_at"]
+
+
+async def test_a_start_that_never_came_up_leaves_an_empty_run(seed_user, test_db_pool):
+    computer_id = await _computer(seed_user)
+    await _fail_start(computer_id)
+    await _age_runs_minutes(test_db_pool, computer_id, 31)
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    # A later answer finding it up is another start's, not this one's.
+    await _answer("daytona", "sb-1", _alloc("running"))
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == run["started_at"] and run["first_ended_at"] is None
+
+
+async def test_a_failed_start_on_a_deleted_sandbox_waits_for_no_boot(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await _fail_start(computer_id)
+    await asyncio.sleep(0.02)
+    await _gone("daytona", "sb-1", archive_after_s=604800)
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == run["started_at"] and run["held_end"] == "gone"
+    await _age_runs_minutes(test_db_pool, computer_id, 5)
+    assert "sb-1" not in await _due()
+
+
+async def test_the_next_start_takes_over_from_a_failed_one(seed_user, test_db_pool):
+    computer_id = await _computer(seed_user)
+    await _fail_start(computer_id)
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await update_computer_status(computer_id, "running")
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+
+    failed, current = await _runs(test_db_pool, computer_id)
+    assert failed["ended_at"] <= current["started_at"]
+    assert failed["held_until"] == current["started_at"]
+    assert current["ended_at"] is None and current["seen_up_at"] is not None
+
+
+async def test_a_stop_whose_close_was_lost_survives_a_failed_restart(
+    seed_user, test_db_pool
+):
+    """The failed start writes a stop of its own over the one that ended the run."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    with patch.object(runs_db, "close_computer_run", side_effect=RuntimeError("lost")):
+        await _stop(computer_id)
+    stopped_at = await _stopped_at(test_db_pool, computer_id)
+    await asyncio.sleep(0.05)
+    await _fail_start(computer_id)
+
+    ran, failed = await _runs(test_db_pool, computer_id)
+    assert ran["ended_at"] == stopped_at and ran["end_reason"] == "reconciled"
+    assert failed["end_reason"] == runs_db.START_FAILED
+
+
+async def test_reconcile_ends_a_run_its_computer_stopped_during_whatever_it_reads_now(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    with patch.object(runs_db, "close_computer_run", side_effect=RuntimeError("lost")):
+        await _stop(computer_id)
+        await try_claim_computer_for_start(computer_id, from_status="stopped")
+    await runs_db.close_orphaned_runs()
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] is not None and run["end_reason"] == "reconciled"
+
+
+async def test_a_stop_whose_close_was_lost_survives_an_archive(seed_user, test_db_pool):
+    """Archiving a stopped computer takes it through 'stopping' to a later stop."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    with patch.object(runs_db, "close_computer_run", side_effect=RuntimeError("lost")):
+        await _stop(computer_id)
+    stopped_at = await _stopped_at(test_db_pool, computer_id)
+    await asyncio.sleep(0.05)
+    await _stop(computer_id)
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == stopped_at < await _stopped_at(test_db_pool, computer_id)
+    assert run["end_reason"] == "reconciled"
+
+
+@pytest.mark.parametrize("reason", [None, runs_db.REPLACED])
+async def test_a_replacement_whose_delete_was_lost_ends_when_last_known_up(
+    seed_user, test_db_pool, reason
+):
+    """The restore after the delete is none of the old sandbox's time."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await try_claim_computer_for_start(computer_id, from_status="running")
+    with patch.object(runs_db, "close_replaced_run", side_effect=RuntimeError("lost")):
+        await transitions.note_sandbox_replaced(computer_id, "sb-1")
+    await asyncio.sleep(0.05)
+    if reason is None:  # The new sandbox was built.
+        await try_bind_computer_provider_ref(
+            computer_id, provider_ref="sb-2", expected_previous_provider_ref="sb-1",
+            platform_secret_version=1,
+        )
+    else:
+        await update_computer_status(
+            computer_id, "stopped", expected="starting", run_end_reason=reason
+        )
+
+    old = (await _runs(test_db_pool, computer_id))[0]
+    assert old["ended_at"] == old["seen_up_at"] and old["end_reason"] == "replaced"
+
+
+async def test_a_replacement_abandoned_before_its_delete_keeps_the_time_until_then(
+    seed_user, test_db_pool
+):
+    """Its worker died with the old sandbox still up, and the reaper hands the
+    start back: nothing says the sandbox went, and it is asked about again."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await try_claim_computer_for_start(computer_id, from_status="running")
+    await asyncio.sleep(0.05)
+    await update_computer_status(
+        computer_id, "stopped", expected="starting", run_end_reason=runs_db.START_FAILED
+    )
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+
+    old, after = await _runs(test_db_pool, computer_id)
+    assert old["ended_at"] == await _stopped_at(test_db_pool, computer_id)
+    assert old["end_reason"] == "reconciled"
+    assert old["first_ended_at"] is None
+    assert after["end_reason"] == runs_db.START_FAILED
+    assert after["first_ended_at"] == after["started_at"] < after["ended_at"]
+
+
+@pytest.mark.parametrize("status", ["deleted", "error"])
+async def test_a_delete_whose_close_was_lost_ends_the_run_when_it_was_written(
+    seed_user, test_db_pool, status
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    with patch.object(runs_db, "close_computer_run", side_effect=RuntimeError("lost")):
+        gone = await update_computer_status(computer_id, status)
+    await asyncio.sleep(0.05)
+    await runs_db.close_orphaned_runs()
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] == gone["updated_at"]
+
+
+@pytest.fixture
+def reconnects():
+    install_reconnect_listener()
+    yield
+    start_report.set_runtime_listener(None)
+
+
+async def _came_up(sandbox_id, *, kind="daytona", started=True):
+    await start_report.report_runtime_start(start_report.RuntimeStartReport(
+        sandbox_id=sandbox_id, provider_kind=kind, state_before="stopped",
+        started=started, start_ms=20 if started else None,
+    ))
+
+
+async def _reconnect(sandbox_id, *, kind="daytona", down_s=0.02):
+    """What a reconnect reports while it starts a sandbox it found stopped."""
+    await start_report.report_runtime_down(sandbox_id, kind, time.monotonic())
+    await asyncio.sleep(down_s)
+    await _came_up(sandbox_id, kind=kind)
+
+
+@pytest.mark.parametrize("checked", [True, False])
+async def test_a_reconnect_after_the_provider_stopped_it_has_a_run_of_its_own(
+    seed_user, test_db_pool, reconnects, checked
+):
+    """Whether or not a check found it down first, the time it was off is on
+    neither run, and the session ends before any check would find it up."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    [seen] = [r["seen_up_at"] for r in await _runs(test_db_pool, computer_id)]
+    await asyncio.sleep(0.05)
+    if checked:
+        await _answer("daytona", "sb-1", _alloc("stopped"))
+
+    await _reconnect("sb-1")
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await _stop(computer_id)
+
+    first, second = await _runs(test_db_pool, computer_id)
+    assert (first["ended_at"], first["end_reason"]) == (seen, "provider_stopped")
+    assert second["ended_at"] > second["started_at"] > seen + timedelta(seconds=0.05)
+
+
+async def test_a_reconnect_whose_start_fails_leaves_no_run_open(
+    seed_user, test_db_pool, reconnects
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    for _ in range(3):
+        await start_report.report_runtime_down("sb-1", "daytona", time.monotonic())
+    await reconcile_runs()
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["end_reason"] == "provider_stopped"
+
+
+async def test_a_slower_reconnect_leaves_the_run_another_opened_meanwhile(
+    seed_user, test_db_pool, reconnects
+):
+    """Both found it stopped; the other one started it before this one said so."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await asyncio.sleep(0.02)
+    asked_at = time.monotonic()
+    await _reconnect("sb-1")
+    await start_report.report_runtime_down("sb-1", "daytona", asked_at)
+    await _came_up("sb-1")
+
+    first, second = await _runs(test_db_pool, computer_id)
+    assert first["end_reason"] == "provider_stopped" and second["ended_at"] is None
+
+
+async def test_a_reconnect_opens_the_run_of_a_start_that_died_before_it_said_so(
+    seed_user, test_db_pool, reconnects
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await asyncio.sleep(0.02)
+    await start_report.report_runtime_down("sb-1", "daytona", time.monotonic())
+    await _came_up("sb-1", started=False)
+
+    _, second = await _runs(test_db_pool, computer_id)
+    assert second["ended_at"] is None
+
+
+async def test_a_sandbox_found_down_again_after_it_was_seen_up_opens_no_run(
+    seed_user, test_db_pool, reconnects
+):
+    """A check finds it back up; before the reconcile, a reconnect finds it down
+    and cannot start it."""
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    for state in ("stopped", "running"):
+        await asyncio.sleep(0.02)
+        await _answer("daytona", "sb-1", _alloc(state))
+    await asyncio.sleep(0.02)
+    await start_report.report_runtime_down("sb-1", "daytona", time.monotonic())
+    await reconcile_runs()
+    assert len(await _runs(test_db_pool, computer_id)) == 1
+
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await reconcile_runs()
+    assert len(await _runs(test_db_pool, computer_id)) == 2
+
+
+async def test_an_ordinary_start_opens_its_run_when_it_is_written_running(
+    seed_user, test_db_pool, reconnects
+):
+    computer_id = await _computer(seed_user)
+    await try_claim_computer_for_start(computer_id)
+    await _reconnect("sb-1")
+    assert await _runs(test_db_pool, computer_id) == []
+
+    await update_computer_status(computer_id, "running")
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] is None
+
+
+async def test_a_kind_no_check_covers_keeps_its_run_through_a_reconnect(
+    seed_user, test_db_pool, reconnects
+):
+    computer_id = await _computer(seed_user, kind="docker", ref="box-1")
+    await update_computer_status(computer_id, "running")
+    await _reconnect("box-1", kind="docker")
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] is None
+
+
+async def test_an_older_answer_does_not_reopen_a_run_found_down_since(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await asyncio.sleep(0.02)
+    asked = time.monotonic()
+    await asyncio.sleep(0.02)
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    await _answer("daytona", "sb-1", _alloc("running"), asked_at=asked)
+    await reconcile_runs()
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["end_reason"] == "provider_stopped"
+
+
+@pytest.mark.parametrize("off", ["stopped", "archived", "error"])
+async def test_a_late_boot_is_recorded_from_when_the_sandbox_was_last_seen_off(
+    seed_user, test_db_pool, off
+):
+    computer_id = await _computer(seed_user)
+    await _fail_start(computer_id)
+    await _age_runs_minutes(test_db_pool, computer_id, 20)
+    await _answer("daytona", "sb-1", _alloc(off))
+    await _age_runs_minutes(test_db_pool, computer_id, 5)
+    assert "sb-1" in await _due()
+    await _answer("daytona", "sb-1", _alloc("running"))
+
+    [run] = await _runs(test_db_pool, computer_id)
+    assert timedelta(minutes=5) <= run["ended_at"] - run["started_at"] < timedelta(minutes=6)
+    assert run["first_ended_at"] == run["started_at"]
+
+
+async def test_a_run_the_provider_stopped_keeps_its_evidence_when_the_sandbox_returns(
+    seed_user, test_db_pool
+):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _started_earlier(test_db_pool, computer_id, 60)
+    await _raw(
+        test_db_pool,
+        "UPDATE computer_runs SET seen_up_at = NOW() - interval '50 minutes',"
+        " metrics_through = NOW() - interval '10 minutes' WHERE computer_id = %s",
+        computer_id,
+    )
+    await _answer("daytona", "sb-1", _alloc("stopped"))
+    [ended] = await _runs(test_db_pool, computer_id)
+    # Its samples show it up later than any answer did.
+    assert ended["ended_at"] == ended["seen_up_at"] == ended["metrics_through"]
+
+
+async def test_an_older_answer_does_not_end_a_run_seen_up_since(seed_user, test_db_pool):
+    computer_id = await _computer(seed_user)
+    await update_computer_status(computer_id, "running")
+    await _started_earlier(test_db_pool, computer_id, 10)
+    asked = time.monotonic()
+    await asyncio.sleep(0.05)
+    await _answer("daytona", "sb-1", _alloc("running"))
+    await _answer("daytona", "sb-1", _alloc("stopped"), asked_at=asked)
+    [run] = await _runs(test_db_pool, computer_id)
+    assert run["ended_at"] is None
+
+
+@pytest.mark.parametrize("kind,ref", [("ssh", "host"), ("docker", "sb-1"), ("daytona", None)])
+async def test_a_failed_start_no_check_could_follow_leaves_no_run(
+    seed_user, test_db_pool, kind, ref
+):
+    computer_id = await _computer(seed_user, kind=kind, ref=ref)
+    await _fail_start(computer_id)
+    assert await _runs(test_db_pool, computer_id) == []
 
 
 async def test_a_run_records_the_cause_of_the_start_that_opened_it(

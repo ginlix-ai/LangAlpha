@@ -232,6 +232,50 @@ class TestWhatIsStored:
         assert stored.detail["checks"] == checks
         assert stored.helper_version == "0.2.0"
 
+    @pytest.mark.parametrize(
+        "name,failure,reason",
+        [
+            ("tcp_gateway", "timed_out", "blocked"),
+            ("tcp_gateway", "refused", "blocked"),
+            ("tcp_gateway", "reset", "blocked"),
+            ("wss_gateway", "reset", "failing"),
+            ("wss_gateway", "timed_out", "failing"),
+        ],
+    )
+    def test_gateway_handshake_failures_are_not_network_blocks(
+        self, name, failure, reason
+    ):
+        checks = [{"name": name, "ok": False, "failure": failure}]
+        stored = health.from_report(NOTHING, _report(checks=checks), NOW)
+
+        assert stored.health == reason
+        assert stored.detail["checks"] == checks
+
+    @pytest.mark.parametrize(
+        "wss,reason",
+        [
+            ("timed_out", "blocked"),
+            ("dns", "blocked"),
+            ("refused", "blocked"),
+            ("reset", "failing"),
+            ("stalled", "failing"),
+            ("http_403", "failing"),
+            ("tls", "failing"),
+        ],
+    )
+    def test_a_blocked_port_is_a_block_only_while_nothing_answered_over_443(
+        self, wss, reason
+    ):
+        checks = [
+            {"name": "dns_gateway", "ok": True, "failure": None},
+            {"name": "tcp_gateway", "ok": False, "failure": "timed_out"},
+            {"name": "wss_gateway", "ok": False, "failure": wss},
+        ]
+        stored = health.from_report(NOTHING, _report(checks=checks), NOW)
+
+        assert stored.health == reason
+        assert stored.detail["checks"] == checks
+
 
 class TestHowItReads:
     def test_connected_only_while_the_tunnel_is_live(self):
@@ -328,7 +372,23 @@ class TestHowItReads:
             "detail": {"last_run": "unclean", "attempts": 2},
             "helper_version": "0.2.0",
             "crashes_24h": 4,
+            "drops_24h": 0,
+            "slow": False,
         }
+
+    def test_drops_count_for_a_day_and_a_late_answer_for_minutes(self):
+        row = _row(
+            live=True,
+            state="live",
+            health="connected",
+            health_since=NOW,
+            drops=[NOW - timedelta(hours=h) for h in (1, 23, 25)],
+            slow_at=NOW - timedelta(minutes=5),
+        )
+
+        reading = health.read(row, NOW)
+        assert (reading.drops_24h, reading.slow) == (2, True)
+        assert not health.read(row, NOW + timedelta(minutes=15)).slow
 
 
 class TestAHelperTooOldToSpeak:

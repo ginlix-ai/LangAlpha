@@ -11,10 +11,12 @@ import time
 import pytest
 
 from src.server.services.artifacts import references as rf
+from src.server.services.artifacts.manifest import resolve_ref
 from src.server.services.artifacts.references import (
     css_refs,
     file_references,
     markdown_refs,
+    respelled_markdown,
     script_refs,
 )
 
@@ -208,6 +210,62 @@ def test_a_markdown_document_lists_the_image_files_it_links_to_and_nothing_else(
         ("chart.png", "markdown"),
         ("drawn.png", "markdown"),
     ]
+
+
+def test_a_markdown_document_is_respelled_where_its_references_are_read():
+    text = (
+        '# img/c.png\n![c](img/c.png "img/c.png") and [c](<img/c.png>), [`img/c.png`](img/c.png).\n'
+        "![b][fig]\n[site](https://example.com/img/c.png) [other](img/d.png)\n"
+        '<img alt=c src="img/c.png">\n\n[fig]: img/c.png "Title"\n'
+    )
+    asked = []
+
+    def spell(ref):
+        asked.append(ref)
+        return "top/c.png" if ref == "img/c.png" else None
+
+    assert respelled_markdown(text, spell) == (
+        '# img/c.png\n![c](top/c.png "img/c.png") and [c](<top/c.png>), [`img/c.png`](top/c.png).\n'
+        "![b][fig]\n[site](https://example.com/img/c.png) [other](img/d.png)\n"
+        '<img alt=c src="top/c.png">\n\n[fig]: top/c.png "Title"\n'
+    )
+    assert set(asked) == set(markdown_refs(text))
+
+
+def test_a_reference_in_a_documents_code_is_an_example_left_as_written():
+    code = "`![c](c.png)` and ``<img src='c.png'>``\n\n```md\n![c](c.png)\n[f]: c.png\n```\n"
+    text = f"![c](c.png)\n{code}<a href='c.png'>c</a> ![c](c.png)"
+    assert respelled_markdown(text, lambda ref: "a&b.png") == (
+        f"![c](a%26b.png)\n{code}<a href='a%26b.png'>c</a> ![c](a%26b.png)"
+    )
+
+
+@pytest.mark.parametrize("written", ["![c](a\\_b.png)", "![c](<a_b.png>)", "![c](  a_b.png 'T')"])
+@pytest.mark.parametrize("name", ["b (2)/50% #1?.png", "a<b>.png", "back\\slash.png", "报告/图.png", "Q3: rates/a.png", "a&copy;.png"])
+def test_a_respelled_reference_still_names_the_file(written, name):
+    """In a destination a bare space or an odd parenthesis ends, and a URL
+    reads "#" and "?" as more than a path."""
+    [ref] = markdown_refs(respelled_markdown(written, lambda ref: name if ref == "a_b.png" else None))
+    assert resolve_ref(ref, "", "/") == name
+
+
+@pytest.mark.parametrize(
+    ("written", "respelled"),
+    [
+        ("![c](c.svg#view1)", "![c](top/n%231.svg#view1)"),
+        ("[c](c.svg?v=2#view%201)", "[c](top/n%231.svg?v=2#view%201)"),
+        ("![c](<c.svg#a b(c)>)", "![c](<top/n%231.svg#a%20b%28c%29>)"),
+        ('<img src="c.svg?a=1&amp;b=2#v">', '<img src="top/n%231.svg?a=1&amp;b=2#v">'),
+        ("<img src=c.svg#v width=9>", "<img src=top/n%231.svg#v width=9>"),
+        ("<a class=x href=c.svg>c</a>", "<a class=x href=top/n%231.svg>c</a>"),
+        # What another attribute's quotes hold is its text.
+        ('<img alt="1 > 0" src="c.svg">', '<img alt="1 > 0" src="top/n%231.svg">'),
+        ("<img alt=' src=c.svg' src=c.svg>", "<img alt=' src=c.svg' src=top/n%231.svg>"),
+    ],
+)
+def test_a_respelled_reference_keeps_its_query_and_fragment(written, respelled):
+    spell = {"c.svg": "top/n#1.svg"}
+    assert respelled_markdown(written, lambda ref: spell.get(resolve_ref(ref, "", "/") or "")) == respelled
 
 
 def test_an_image_preload_offers_every_candidate():

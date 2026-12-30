@@ -687,6 +687,18 @@ def test_stale_reads_tolerate_args_read_never_accepted():
     assert utils.stale_read_ids(messages, len(messages)) == {"r2"}
 
 
+@pytest.mark.parametrize("failed", [{"content": "body", "status": "error"}, {"content": "ERROR: File missing"}])
+def test_a_failed_read_leaves_the_one_before_it_current(failed):
+    messages = []
+    for call_id, result in (("r1", {"content": "body"}), ("r2", failed)):
+        messages += [
+            AIMessage("", tool_calls=[{"name": "Read", "id": call_id, "args": {"file_path": "report.md"}}]),
+            ToolMessage(**result, tool_call_id=call_id),
+        ]
+
+    assert utils.stale_read_ids(messages, len(messages)) == set()
+
+
 def test_stale_reads_match_history_dirs_in_absolute_paths():
     # The scratchpad is given to the model as an absolute path, so a note read
     # by it must count as the agent's own working file, as a relative read does.

@@ -30,6 +30,9 @@ function setup() {
     subagentHistory: { toolCalls: new Map() },
     setTokenUsage: vi.fn(),
     setNextSummary: vi.fn(),
+    setComputerWait: vi.fn(),
+    latestRunIdRef: { current: null },
+    latestRunEpochRef: { current: 0 },
     nextSummaryOwedRef: { current: false },
     t: (k: string) => k,
   };

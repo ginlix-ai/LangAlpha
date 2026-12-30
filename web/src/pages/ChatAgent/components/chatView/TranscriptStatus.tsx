@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Clock } from 'lucide-react';
+import { PresenceFold } from '@/components/ui/Disclosure';
 import { Loader } from '@/components/ui/loader';
 import { AnimatePresence, motion, useReducedMotion } from '@/lib/framer';
 import { DURATION, EASE_COLLAPSE, TWEEN } from '@/lib/motion';
@@ -43,6 +44,8 @@ interface TranscriptStatusProps {
   /** The thread whose due automations wait for its turn to end. */
   threadId: string;
   active: boolean;
+  /** The turn waits for its computer, or its stream still tries it. */
+  computerWait?: React.ReactNode;
   /** In the block so a reader at the end sees one arrive as they see a line. */
   notices?: readonly ThreadNotice[];
   /** The notices went to the docked composer: they leave here at once, since
@@ -78,6 +81,7 @@ export function TranscriptStatus({
   queuedSend,
   threadId,
   active,
+  computerWait,
   notices = [],
   noticesDocked = false,
 }: TranscriptStatusProps): React.ReactElement {
@@ -92,6 +96,7 @@ export function TranscriptStatus({
     lines.push({ key: 'turnHeld', node: <TurnHeldLine reason={turnHeld} model={model} /> });
   }
   if (cliQueue) lines.push({ key: 'cliQueue', node: <CliQueueLine wait={cliQueue} /> });
+  if (computerWait) lines.push({ key: 'computer', node: computerWait });
   if (compaction) lines.push({ key: 'compacting', node: <CompactingLine {...compaction} /> });
   if (queuedSend) {
     lines.push({
@@ -110,15 +115,14 @@ export function TranscriptStatus({
   if (waiting.length) lines.push({ key: 'automations', node: <QueuedAutomationNotice runs={waiting} /> });
   const exit = reducedMotion ? { duration: 0 } : { duration: DURATION.exit, ease: EASE_COLLAPSE };
   const row = {
-    className: 'overflow-hidden',
     initial: { opacity: 0 },
     animate: { opacity: 1, transition: reducedMotion ? { duration: 0 } : TWEEN.quick },
-    exit: { opacity: 0, height: 0, transition: exit },
   };
   // A leaving child has no props left to read, so whether it closes or goes
   // at once reaches it through AnimatePresence's `custom`.
   const noticeRow = {
     ...row,
+    className: 'overflow-hidden',
     variants: {
       gone: (docked: boolean) => ({ opacity: 0, height: 0, transition: docked ? { duration: 0 } : exit }),
     },
@@ -131,12 +135,14 @@ export function TranscriptStatus({
             from the top would hand to the next one in a frame while its own
             was still closing. It closes with the block's last line. */}
         {lines.length > 0 && (
-          <motion.div key="gap" aria-hidden className="h-3" exit={{ height: 0, transition: exit }} />
+          <PresenceFold key="gap"><div aria-hidden className="h-3" /></PresenceFold>
         )}
         {lines.map(({ key, node }) => (
-          <motion.div key={key} {...row}>
-            {node}
-          </motion.div>
+          // One that comes back while it closes opens again, as the row of a
+          // computer that drops, returns and drops again does.
+          <PresenceFold key={key}>
+            <motion.div {...row}>{node}</motion.div>
+          </PresenceFold>
         ))}
         {/* Each notice's gap is inside its own closing box, and hidden with
             it while the notice renders nothing. */}

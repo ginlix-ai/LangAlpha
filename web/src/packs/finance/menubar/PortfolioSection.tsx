@@ -99,7 +99,7 @@ export function PortfolioSection({ active }: SectionProps) {
         </>
       )}
       <p className="mb-note">
-        {t('settings:menubar.portfolio.manualNote')}
+        {t('settings:menubar.portfolio.source')}
         {day && day.otherCurrencies.length > 0 && (
           <> · {t('settings:menubar.portfolio.otherCurrencies', { list: day.otherCurrencies.join(', ') })}</>
         )}

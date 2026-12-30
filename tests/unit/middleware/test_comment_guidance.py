@@ -75,7 +75,6 @@ async def test_a_first_send_states_every_part_it_needs_in_order():
         "chart": "draw",
         "parts": ["base", "reading", "computer", "pictures", "chart"],
     }
-    assert row.id is None
 
 
 @pytest.mark.asyncio

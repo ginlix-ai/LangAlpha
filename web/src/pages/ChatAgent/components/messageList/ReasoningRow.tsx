@@ -9,6 +9,8 @@ import Markdown from '../Markdown';
 import { announceAnchoredToggle } from '../../utils/anchoredToggle';
 import { extractLeadingBoldHeader, extractReasoningHeaders } from '../../utils/reasoningHeaders';
 import { formatThoughtFor } from '@/lib/elapsed';
+import { useLocale } from '@/hooks/useLocale';
+import { compactNumber } from '@/lib/format';
 import { useNow } from '@/hooks/useNow';
 import { SPRING_FOLD } from '@/lib/motion';
 import { FoldPanel } from './FoldPanel';
@@ -20,14 +22,19 @@ function capitalizeFirst(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function useThinkingClock(startedAt: number | undefined, active: boolean, t: (k: string, o?: Record<string, unknown>) => string): string | null {
+function useThinkingClock(startedAt: number | undefined, tokens: number | undefined, active: boolean): string | null {
+  const { t } = useTranslation();
+  const locale = useLocale();
   const now = useNow(1000, active && !!startedAt);
   if (!active) return null;
   // `now` is state, so for up to one tick after mount it can predate `startedAt`.
   const raw = startedAt
     ? t('toolArtifact:thinkingFor', { duration: formatThoughtFor(Math.max(0, now - startedAt), t) })
     : t('toolArtifact:reasoningPending');
-  return capitalizeFirst(raw);
+  const label = capitalizeFirst(raw);
+  return tokens
+    ? t('toolArtifact:thinkingTokens', { label, tokens: compactNumber(tokens, locale) })
+    : label;
 }
 
 interface AnimatedReasoningContentProps {
@@ -104,7 +111,7 @@ export const ReasoningRow = memo(function ReasoningRow({ item, defaultExpanded =
   // line of thought copied up as a label is noise down a timeline. Live it
   // ticks, settled it states the duration, and only a thought whose duration
   // nothing recorded falls back to the bare word.
-  const clock = useThinkingClock(item.reasoningStartedAt, isStreaming && !effectiveTitle, t);
+  const clock = useThinkingClock(item.reasoningStartedAt, item.reasoningTokens, isStreaming && !effectiveTitle);
   const elapsed = item.reasoningElapsedMs;
   const durationTitle = !effectiveTitle && !isStreaming && typeof elapsed === 'number'
     ? capitalizeFirst(t('toolArtifact:thoughtFor', { duration: formatThoughtFor(elapsed, t) }))

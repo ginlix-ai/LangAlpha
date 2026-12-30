@@ -112,6 +112,54 @@ async def test_a_counted_crash_waits_for_its_owner_to_be_told_once(tunnel):
     assert await health_db.take_untold_health() == []
 
 
+async def test_a_drop_is_counted_and_its_owner_told_where_a_goodbye_is_not(
+    tunnel, test_db_pool
+):
+    await db.mark_disconnected(tunnel)
+    assert (await _row(tunnel))["drops"] is None
+    assert await health_db.take_untold_health() == []
+
+    await db.mark_disconnected(tunnel, dropped=True)
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE ssh_tunnels SET drops = array_prepend("
+            "NOW() - INTERVAL '25 hours', drops) WHERE tunnel_id = %s",
+            (tunnel,),
+        )
+    await db.mark_disconnected(tunnel, dropped=True)
+    assert len((await _row(tunnel))["drops"]) == 2
+    # Told once it can be read: when the machine is back and says hello.
+    assert await health_db.take_untold_health() == []
+    assert await db.mark_connected(tunnel)
+    clean = {**HELLO, "last_run": "clean"}
+    await health_db.record_control(tunnel, [clean])
+    assert await health_db.take_untold_health() == [USER]
+    await health_db.record_control(tunnel, [clean], continues=True)
+    assert await health_db.take_untold_health() == []
+    # A day on there is no drop left to tell of.
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE ssh_tunnels SET drops = ARRAY[NOW() - INTERVAL '25 hours'] "
+            "WHERE tunnel_id = %s",
+            (tunnel,),
+        )
+    assert await db.mark_connected(tunnel)
+    await health_db.record_control(tunnel, [clean])
+    assert await health_db.take_untold_health() == []
+
+
+async def test_a_slow_machine_is_written_once_a_minute(tunnel):
+    await db.mark_slow(tunnel)
+    first = (await _row(tunnel))["slow_at"]
+    await db.mark_slow(tunnel)
+    assert first is not None
+    assert (await _row(tunnel))["slow_at"] == first
+
+    # Its machine has a new connection, which that says nothing of.
+    assert await db.mark_connected(tunnel)
+    assert (await _row(tunnel))["slow_at"] is None
+
+
 async def test_a_connect_clears_what_was_said_before_it(tunnel):
     await health_db.record_control(tunnel, [{**HELLO, "last_run": "clean"}, {"type": "sleeping"}])
     assert (await _row(tunnel))["health"] == "asleep"

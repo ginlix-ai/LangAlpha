@@ -9,7 +9,7 @@
  */
 import type { ComponentProps } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ChatInputModelMenu } from '../chat-input.modelMenu';
 import type { ModelTuning } from '../chat-input.modelTuning';
@@ -42,13 +42,23 @@ const metadata = {
     pricing: { input: 2, output: 10 },
   },
   'sonnet-plan': {
-    display_name: 'Claude Sonnet', provider: 'claude-oauth',
+    display_name: 'Claude Sonnet', provider: 'claude-code',
     reasoning_efforts: ['low', 'medium', 'high'], reasoning_effort_default: 'medium',
     task_cost: { medium: { value: 1, measured: true } },
     pricing: { input: 2, output: 10 },
   },
   haiku: { display_name: 'Claude Haiku', provider: 'anthropic', task_cost: { any: { value: 0.1, measured: true } } },
-  luna: { display_name: 'GPT Luna', provider: 'openai', sdk: 'codex', reasoning_efforts: ['low', 'high'], reasoning_effort_default: 'high' },
+  luna: { display_name: 'GPT Luna', provider: 'openai', reasoning_efforts: ['low', 'high'], reasoning_effort_default: 'high', fast: {} },
+  // A model its provider also serves faster, at a price of its own.
+  quick: {
+    display_name: 'Quick', provider: 'fireworks', pricing: { input: 1, output: 4 },
+    fast: { cost: 2.5, pricing: { input: 2.5, output: 10 } },
+  },
+  // Every speed, of which Flex takes less off the input alone.
+  three: {
+    display_name: 'Three', provider: 'fireworks', pricing: { input: 0.15, output: 0.6 },
+    fast: { cost: 2.5, pricing: { input: 0.375, output: 1.5 } }, flex: { input_cost: 0.5, pricing: { input: 0.075, output: 0.6 } },
+  },
   local: { display_name: 'Local Llama', provider: 'ollama', task_cost_estimate: 0.3 },
   // Selected only, never listed: a ladder of levels with unusual names.
   wide: { display_name: 'Claude Wide', provider: 'anthropic', reasoning_efforts: ['none', 'xhigh', 'max'], reasoning_effort_default: 'xhigh' },
@@ -59,7 +69,7 @@ const metadata = {
   },
 };
 const payers: Record<string, Payer> = {
-  sonnet: 'credits', 'sonnet-plan': 'subscription:claude-oauth', haiku: 'credits', luna: 'own_key', local: 'server_key',
+  sonnet: 'credits', 'sonnet-plan': 'subscription:claude-code', haiku: 'credits', luna: 'own_key', local: 'server_key',
 };
 const groups = modelGroups({
   models: {
@@ -71,7 +81,7 @@ const groups = modelGroups({
 });
 
 const onReasoningEffortChange = vi.fn();
-const onFastModeChange = vi.fn();
+const onSpeedChange = vi.fn();
 const onSelectModel = vi.fn();
 
 function tuningFor(over: Partial<ModelTuning> = {}): ModelTuning {
@@ -79,8 +89,8 @@ function tuningFor(over: Partial<ModelTuning> = {}): ModelTuning {
     reasoningEffort: 'high',
     defaultEffort: 'medium',
     onReasoningEffortChange,
-    fastMode: false,
-    onFastModeChange,
+    speed: 'standard',
+    onSpeedChange,
     persistent: {},
     ...over,
   };
@@ -126,7 +136,7 @@ const row = (model: string) => screen.getAllByRole('row').find((r) => r.dataset.
 
 beforeEach(() => {
   onReasoningEffortChange.mockClear();
-  onFastModeChange.mockClear();
+  onSpeedChange.mockClear();
   onSelectModel.mockClear();
 });
 
@@ -194,12 +204,74 @@ describe('the pane', () => {
     expect(pane()).toHaveAccessibleDescription(/how a typical task's cost changes with effort/);
   });
 
-  it('lists the speeds on a Codex model and picks one', () => {
+  /** The speed rows as read, without the unseen note each carries. */
+  const speedRows = () => within(pane()).getAllByRole('menuitemradio').map((el) => {
+    const copy = el.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('[hidden]').forEach((unseen) => unseen.remove());
+    return copy.textContent;
+  });
+
+  it.each([
+    ['Flex', 'Flex is cheaper, but can take minutes longer'],
+    ['Fast', 'Fast answers sooner, but costs more'],
+  ])('says what %s trades in a tooltip on its row, without picking it', async (name, note) => {
+    open({ selectedModel: 'three' });
+    const row = within(pane()).getAllByRole('menuitemradio').find((el) => el.textContent?.startsWith(name))!;
+    expect(row).toHaveAccessibleDescription(note);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.click(row.querySelector('[data-slot="row-note"]')!);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(note);
+    expect(onSpeedChange).not.toHaveBeenCalled();
+  });
+
+  it('puts a tooltip away on a press of it, and stays open itself', async () => {
+    open({ selectedModel: 'three' });
+    fireEvent.click(pane().querySelector('[data-slot="row-note"]')!);
+    await screen.findByRole('tooltip');
+    const tip = document.querySelector('[data-slot="tooltip"]')!;
+    fireEvent.pointerDown(tip);
+    fireEvent.click(tip);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(onSpeedChange).not.toHaveBeenCalled();
+  });
+
+  it('lists the speeds a model has and picks one', () => {
     open({ selectedModel: 'luna' });
     const fast = within(pane()).getAllByRole('menuitemradio').find((el) => el.textContent?.startsWith('Fast'))!;
     fireEvent.click(fast);
-    expect(onFastModeChange).toHaveBeenCalledWith(true);
+    expect(onSpeedChange).toHaveBeenCalledWith('fast');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['credits', '2.5× credits'], ['own_key', '2.5× price'], ['subscription:codex-oauth', '2.5× usage'],
+  ] as [Payer, string][])('says what Fast costs a turn paid by %s', (payer, cost) => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: payer } });
+    expect(speedRows()).toEqual(['Standard', `Fast${cost}`]);
+  });
+
+  it('puts Flex first, with its cost', () => {
+    open({ selectedModel: 'three', payers: { ...payers, three: 'own_key' }, tuning: tuningFor({ speed: 'flex' }) });
+    expect(speedRows()).toEqual(['Flex0.5× input price', 'Standard', 'Fast2.5× price']);
+    expect(screen.getByText('$0.075 in · $0.60 out')).toBeInTheDocument();
+  });
+
+  it('prints no price for a speed whose own is not stated', () => {
+    open({ selectedModel: 'luna', metadata: { ...metadata, luna: { ...metadata.luna, pricing: { input: 1, output: 4 } } }, tuning: tuningFor({ speed: 'fast' }) });
+    expect(screen.queryByText('$1 in · $4 out')).toBeNull();
+  });
+
+  it('prices the speed the thread runs', () => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: 'own_key' }, tuning: tuningFor({ speed: 'fast' }) });
+    expect(screen.getByText(/\$2\.50.*\$10/)).toBeInTheDocument();
+  });
+
+  it('keeps Fast off with the reason where the plan does not reach it', () => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: 'credits' }, tuning: tuningFor({ speedsOffPlan: ['fast'] }) });
+    const fast = within(pane()).getAllByRole('menuitemradio').find((el) => el.textContent?.startsWith('Fast'))!;
+    expect(fast).toHaveAttribute('aria-disabled', 'true');
+    expect(fast).toHaveTextContent('Needs a higher plan');
   });
 
   it('says a model has nothing to tune rather than leaving a hole', () => {
@@ -373,9 +445,32 @@ describe('the strip, where the composer has no room for the pane', () => {
     expect(screen.getByText('Start a new thread')).toBeInTheDocument();
   });
 
-  it('adds the speeds on a Codex model', () => {
+  it('adds the speeds a model has', () => {
     open({ selectedModel: 'luna' });
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Speed' })).getByRole('radio', { name: 'Fast' }));
-    expect(onFastModeChange).toHaveBeenCalledWith(true);
+    expect(onSpeedChange).toHaveBeenCalledWith('fast');
+  });
+
+  it.each([
+    ['flex', 'Speed · 0.5× input price'], ['standard', 'Speed'], ['fast', 'Speed · 2.5× price'],
+  ] as const)('writes out what the picked speed costs at %s, which a phone has no tooltip for', (speed, line) => {
+    open({ selectedModel: 'three', payers: { ...payers, three: 'own_key' }, tuning: tuningFor({ speed }) });
+    expect(screen.getByText(line)).toBeInTheDocument();
+  });
+
+  it('explains the speeds a model has behind one mark a tap opens', async () => {
+    const view = open({ selectedModel: 'three' });
+    fireEvent.click(screen.getByRole('button', { name: 'About Speed' }));
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent('Flex is cheaper, but can take minutes longer');
+    expect(tip).toHaveTextContent('Fast answers sooner, but costs more');
+    view.unmount();
+    open({ selectedModel: 'luna' });
+    expect(screen.getByRole('radiogroup', { name: 'Speed' })).toHaveAccessibleDescription('Fast answers sooner, but costs more');
+  });
+
+  it('gives the reason in its place where Fast cannot be picked', () => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: 'credits' }, tuning: tuningFor({ speedsOffPlan: ['fast'] }) });
+    expect(screen.getByText('Speed · Needs a higher plan')).toBeInTheDocument();
   });
 });

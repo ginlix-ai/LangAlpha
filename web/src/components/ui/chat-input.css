@@ -1,15 +1,15 @@
 /* ====== ChatInput — tokens in the draft ====== */
 
-/* A `/skill` or `@file` where it was typed. The tint is drawn on a copy of the
+/* A `/skill`, `@file` or mention where it was typed. The tint is drawn on a copy of the
    draft under the textarea, with the same text in the same place: a textarea
    can hold no markup, and the words stay the textarea's own, so a tint a pixel
-   out is the worst that a mismatch can do. Its outline is a shadow rather than
-   padding, which would move the text out from over the words it marks. The
+   out is the worst that a mismatch can do. Its room at the sides is padding a
+   margin takes back, so the text stays over the words it marks. The
    layer sits over the textarea, letting everything through but a quote's token,
    which the pointer has to reach for its hover card.
 
-   A textarea can't color one word or hold an icon, so a draft with a quote in it
-   hands its words to the layer, and the textarea keeps the caret, the selection
+   A textarea can't color one word or hold an icon, so a draft with a quote, a
+   thread or a bot in it hands its words to the layer, and the textarea keeps the caret, the selection
    and all the input. `text-fill-color` is what hides them: the caret follows
    `color`. */
 .draft-token-layer {
@@ -17,6 +17,11 @@
   z-index: 1;
   top: 0;
   left: 0;
+  /* Room for the outline of a token at either end of a line, which this would
+     clip. The words keep the textarea's place and width. */
+  box-sizing: content-box;
+  margin-inline: -2px;
+  padding-inline: 2px;
   overflow: hidden;
   color: transparent;
   pointer-events: none;
@@ -25,9 +30,15 @@
 }
 
 .draft-token {
-  border-radius: 3px;
-  background-color: var(--color-accent-soft);
-  box-shadow: 0 0 0 2px var(--color-accent-soft);
+  /* A pixel of shadow above and below at most: a line leaves about two, and two
+     tokens can sit on neighbouring lines. */
+  margin-inline: -1px;
+  padding-inline: 1px;
+  border-radius: 4px;
+  /* This layer can sit above the textarea's own glyphs. */
+  --draft-mark: color-mix(in srgb, var(--color-graphite) 12%, transparent);
+  background-color: var(--draft-mark);
+  box-shadow: 0 0 0 1px var(--draft-mark);
 }
 
 .draft-token-layer[data-shows-text] {
@@ -39,20 +50,96 @@
 }
 
 .draft-token-quote {
-  position: relative;
-  color: var(--color-accent-primary);
+  color: var(--color-graphite);
   cursor: text;
   pointer-events: auto;
 }
 
-/* Over the room the token's own text leaves at its start. */
-.draft-token-quote > svg {
+/* A thread or a bot, as its chip once sent. Its token holds the room inside it,
+   so it leaves the spaces beside it to the text. A long one runs on to the next
+   line, each part of it with round ends. */
+.draft-token-chip {
+  margin-inline: 0;
+  padding-inline: 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* The blank room at a token's start, which its icon is placed over. It never
+   breaks, so the icon stays put on a token that runs over two lines. */
+.draft-token-lead {
+  position: relative;
+}
+
+.draft-token-mark {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1em;
+  color: var(--color-text-tertiary);
+  transform: translateY(-50%);
+}
+
+.draft-token-mark > svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+
+.draft-token-quote svg {
   position: absolute;
   top: 50%;
   left: 0;
   width: 1em;
   height: 1em;
   transform: translateY(-50%);
+}
+
+/* The predicted next message, over the empty field in the placeholder's place.
+   One line: taking it shows the whole of it in the box before it is sent. */
+.composer-suggestion {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+
+.composer-suggestion-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-suggestion-key {
+  /* Room to the action bar below the line and the box's edge above it. */
+  --tap-target-h: 40px;
+  --tap-target-y: -4px;
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-tertiary);
+  pointer-events: auto;
+}
+
+.composer-suggestion-key kbd {
+  padding: 3px 5px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1;
+}
+
+@media (hover: hover) {
+  .composer-suggestion-key:hover { color: var(--color-text-primary); }
 }
 
 /* ====== A chip: a paste, a chart or a sheet range in the composer, and any of
@@ -70,7 +157,7 @@
   max-width: min(288px, 100%);
   /* One text line of the draft beside it, so the two share a baseline. */
   min-height: 1.625em;
-  color: var(--color-accent-primary);
+  color: var(--color-graphite);
   font-size: 0.875rem;
   line-height: 1.625;
 }
@@ -149,6 +236,19 @@
   max-height: min(340px, 45dvh);
 }
 
+/* Under a composer that sits high on its page. */
+.mention-autocomplete.mention-autocomplete-below {
+  top: 100%;
+  bottom: auto;
+  margin: 6px 0 0;
+  transform-origin: top center;
+}
+
+/* Room for every group before anything is typed. */
+.mention-autocomplete.mention-autocomplete-threads {
+  max-height: min(388px, 50dvh);
+}
+
 .mention-autocomplete.mention-autocomplete-in-flow {
   position: static;
   margin-bottom: 4px;
@@ -161,7 +261,7 @@
   color: var(--color-text-tertiary);
 }
 
-/* A group's name over its rows: the bots in this chat, then the person's others. */
+/* A group's name over its rows. */
 .mention-autocomplete-group {
   padding: 6px 10px 2px;
   font-size: 0.6875rem;
@@ -209,6 +309,19 @@
   padding-left: 8px;
 }
 
+/* A thread's workspace, which gives way to the title, and when it last moved, which never clips. */
+.mention-autocomplete-item .thread-place {
+  display: flex;
+  gap: 4px;
+  flex: none;
+  max-width: 40%;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+
 /* A bot the person cannot call: listed, with why, and never picked. */
 .mention-autocomplete-item.is-blocked {
   cursor: default;
@@ -224,6 +337,19 @@
   cursor: pointer;
   font-size: 0.8125rem;
   transition: background-color var(--motion-quick) var(--ease-out);
+}
+
+/* The row Enter will choose. Focus stays in the composer, so the fill is the
+   only mark: stronger than a hover, which barely shows on this raised menu. */
+.mention-autocomplete-item.is-active {
+  background-color: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+}
+
+@media (forced-colors: active) {
+  .mention-autocomplete-item.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 /* A column of its own, so every description starts at one x. */
@@ -474,7 +600,7 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--color-accent-primary, #b88a2c);
+  background: var(--color-accent-bright);
   flex-shrink: 0;
 }
 
@@ -605,8 +731,8 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--color-accent-soft);
-  color: var(--color-accent-primary);
+  background: var(--color-graphite-soft);
+  color: var(--color-graphite);
   overflow: hidden;
 }
 

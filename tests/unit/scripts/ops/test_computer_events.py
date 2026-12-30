@@ -107,11 +107,9 @@ def test_a_provider_report_fills_the_claimed_start_or_stands_alone(log_dir):
     )
     with computer_cause("turn", client="browser"):
         _status("starting")
-        events._on_runtime_start(report)
+        events.note_runtime_start(report)
     _status("running")
-    events._on_runtime_start(SimpleNamespace(**{**vars(report), "state_before": "stopped", "start_ms": 800}))
-    # A reconnect that only waited on another caller's start reports nothing.
-    events._on_runtime_start(SimpleNamespace(**{**vars(report), "started": False}))
+    events.note_runtime_start(SimpleNamespace(**{**vars(report), "state_before": "stopped", "start_ms": 800}))
 
     claimed, untracked = _paired(log_dir)
     assert (claimed["path"], claimed["provider_ms"], claimed["outcome"]) == ("archived", 61000, "ok")

@@ -1,4 +1,4 @@
-"""A first message read past its quote tags, for the title it stamps and the title generated from it."""
+"""A message read past its quote tags: for the title a first message stamps, the title generated from it, and a reader of it as Markdown. The titles read its thread links as well."""
 
 import re
 
@@ -18,12 +18,24 @@ _QUOTE_OR_CHIP = re.compile(
 # Cut short, by this scan or by what a client clips a first query to.
 _UNCLOSED_QUOTE = re.compile(r'<quote source="[^"]*(?:">|$)')
 _CUT_TAG = re.compile(r"</?[a-z]*$")
+# A thread the person named with `@`, as the composer writes it; its title may
+# hold escaped brackets. An escaped one opens no link, and a title is bounded well
+# past what the composer writes, so a run of brackets is not read again from each.
+_THREAD_LINK = re.compile(r"(?<!\\)\[((?:\\.|[^\\\[\]\n]){1,300})\]\(/chat/t/[A-Za-z0-9-]+\)")
+_ESCAPED = re.compile(r"\\([\\\[\]])")
 # Stands in for the `<` of a tag that has no close after it, the same length, so
 # no match moves: the patterns above are lazy and would scan to the end from it.
 _HELD = "\ue000"
 # A placeholder the person typed is marked, so only a held tag is put back.
 _TYPED_HELD = _HELD + "\ue001"
 _HELD_TAGS = (('<quote source="', "</quote>"), ("<reply>", "</reply>"))
+
+
+def _named_threads(text: str) -> str:
+    """``text`` with each link to a thread read as that thread's title."""
+    if "](/chat/t/" not in text:
+        return text
+    return _THREAD_LINK.sub(lambda m: _ESCAPED.sub(r"\1", m[1]), text)
 
 
 def _hold(text: str) -> str:
@@ -76,24 +88,57 @@ def _read(scanned: str) -> tuple[str, list[str], str]:
 
 def typed_words(message: str) -> str:
     """What the user typed in a message, without the tags a quote of theirs
-    travels in and the chips it trails; what they quoted when that is all."""
+    travels in and the chips it trails, a thread they named by its title; what
+    they quoted when that is all."""
     if "<quote " not in message and not _QUOTE_OR_CHIP.search(message):
-        return message.strip()
+        return _named_threads(message.strip())
     said, quoted, _ = _read(message)
-    return said or (quoted[0] if quoted else message.strip())
+    return _named_threads(said) or (quoted[0] if quoted else message.strip())
+
+
+# A code fence too, as Markdown reads one: whichever opens first holds the rest.
+_FENCE_QUOTE_OR_CHIP = re.compile(
+    _QUOTE_OR_CHIP.pattern
+    + r"|^ {0,3}(`{3,}(?![^\n]*`)|~{3,}).*?(?:^ {0,3}\3[`~]*[ \t]*$|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def quotes_as_markdown(message: str) -> str:
+    """``message`` with each quote as a Markdown block quote, its reply under
+    it, and everything else as sent."""
+    if "<quote " not in message:
+        return message
+    held = _hold(message)
+    parts: list[str] = []
+    at = 0
+    for match in _FENCE_QUOTE_OR_CHIP.finditer(held):
+        if match[3]:
+            # Inside a code fence the person typed, a quote is an example of one.
+            continue
+        if match[1] is None:
+            # Chips come last, and what one holds is not a quote.
+            break
+        quoted = "\n".join(f"> {line}".rstrip() for line in match[1].strip().splitlines())
+        parts += [held[at : match.start()], quoted, match[2] or ""]
+        at = match.end()
+    if not parts:
+        return message
+    return _release("\n\n".join(p.strip("\r\n") for p in (*parts, held[at:]) if p.strip()))
 
 
 def stamped_title(first_query: str) -> str:
     """The first message as a line of words, not the tags a quote travels in.
 
-    What the user said, else what they quoted. A message with no quote stamps as
-    itself, which is also what the title generator's compare-and-swap expects.
+    What the user said, each thread they named by its title, else what they
+    quoted. A message with neither stamps as itself. The title generator's
+    compare-and-swap expects what this returns.
     """
     scanned = first_query[:SCANNED_CHARS]
     if "<quote " not in scanned:
-        return first_query[:_TITLE_CHARS]
+        return _named_threads(scanned)[:_TITLE_CHARS]
     said, quoted, _ = _read(scanned)
-    title = said or (quoted[0] if quoted else first_query)
+    title = _named_threads(said) or (quoted[0] if quoted else first_query)
     return " ".join(title.split())[:_TITLE_CHARS]
 
 

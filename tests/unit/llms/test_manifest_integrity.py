@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from src.llms.llm import ModelConfig
-from src.llms.pricing_utils import find_model_pricing
+from src.llms.pricing_utils import find_model_pricing, get_list_rates
 
 _REPO = Path(__file__).resolve().parents[3]
 
@@ -162,6 +162,33 @@ class TestManifestIntegrity:
             f"newly unpriced: {sorted(unpriced - _UNPRICED_KEYS)}; "
             f"now priced, drop from _UNPRICED_KEYS: {sorted(_UNPRICED_KEYS - unpriced)}"
         )
+
+    def test_every_speed_is_priced_and_asked_for_in_a_way_its_sdk_takes(self, model_config):
+        """A Fast or Flex call with no rates of its own would be recorded at
+        the standard price, or at none."""
+        rows = [
+            (name, entry, speed, entry[speed])
+            for name, entry in model_config.llm_config.items()
+            for speed in ("fast", "flex")
+            if entry.get(speed)
+        ]
+        assert rows
+        for name, entry, speed, how in rows:
+            provider = entry["provider"]
+            sdk = model_config.get_provider_info(provider)["sdk"]
+            (asks,) = how.keys() & {"model_id", "service_tier", "speed"}
+            # ``client_copy`` moves a call to standard speed on these alone.
+            assert (sdk == "anthropic") == (asks != "service_tier"), name
+            if "cost" in how:  # plan usage, which is not priced per call
+                continue
+            standard = get_list_rates(entry["model_id"], provider)
+            at_speed = (
+                get_list_rates(how["model_id"], provider)
+                if asks == "model_id"
+                else get_list_rates(entry["model_id"], provider, speed=speed)
+            )
+            assert at_speed is not None, (name, speed)
+            assert at_speed > standard if speed == "fast" else at_speed < standard, (name, speed)
 
     def test_coding_variant_resolves_pricing_via_parent(self, model_config):
         """z-ai-coding carries no pricing list, so it must either price a model

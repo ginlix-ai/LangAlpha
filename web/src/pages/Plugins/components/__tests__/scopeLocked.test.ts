@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scopeLocked } from '../ScopeControl';
+import { scopeLocked } from '../../utils/scopeOff';
 import { scopeOff } from '../../utils/scopeOff';
 
 /**

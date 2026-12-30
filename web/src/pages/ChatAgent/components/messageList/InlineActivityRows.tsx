@@ -21,6 +21,7 @@ const DIM = TWEEN.quick;
 interface ToolCallLiveRowProps {
   tc: ToolActivityItem;
   liveState?: LiveState;
+  onOpen?: () => void;
 }
 
 /** Live tool call row -- monochrome state visuals.
@@ -32,7 +33,7 @@ interface ToolCallLiveRowProps {
  *                  green ✓ to avoid the SaaS-default badge look.)
  * Failed state:    gray ✕ badge overlaid on the tool icon + past-tense title.
  */
-export const ToolCallLiveRow = memo(function ToolCallLiveRow({ tc, liveState }: ToolCallLiveRowProps): React.ReactElement {
+export const ToolCallLiveRow = memo(function ToolCallLiveRow({ tc, liveState, onOpen }: ToolCallLiveRowProps): React.ReactElement {
   const { t } = useTranslation();
   const toolName = tc.toolName || '';
   const args = tc.toolCall?.args;
@@ -49,6 +50,16 @@ export const ToolCallLiveRow = memo(function ToolCallLiveRow({ tc, liveState }: 
   const laNames = useLaNames([{ toolName, args }]);
   const summary = !isInProgress ? completedToolSummary(tc, t, laNames) : null;
 
+  const shimmer = (
+    <TextShimmer
+      as="span"
+      className="font-medium text-[0.8125rem] [--base-color:var(--Labels-Secondary)] [--base-gradient-color:var(--color-text-primary)] truncate"
+      duration={1.5}
+    >
+      {activeLabel || ''}
+    </TextShimmer>
+  );
+
   return (
     <motion.div
       className={`nrow ${stateClass} flex flex-wrap items-center gap-2 pl-3 pr-3 py-1.5`}
@@ -64,13 +75,7 @@ export const ToolCallLiveRow = memo(function ToolCallLiveRow({ tc, liveState }: 
       </div>
       <SwapCell swapKey={isInProgress ? 'running' : 'settled'} className="min-w-0 flex-1" layerClassName="flex items-center gap-2">
         {isInProgress ? (
-          <TextShimmer
-            as="span"
-            className="font-medium text-[0.8125rem] [--base-color:var(--Labels-Secondary)] [--base-gradient-color:var(--color-text-primary)] truncate"
-            duration={1.5}
-          >
-            {activeLabel || ''}
-          </TextShimmer>
+          onOpen ? <button type="button" onClick={onOpen} className="flex min-w-0 titem-title-button tap-target [--tap-target-h:34px]">{shimmer}</button> : shimmer
         ) : (
           <>
             <span className="font-medium shrink-0 whitespace-nowrap">{completedTitle}</span>

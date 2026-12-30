@@ -35,6 +35,48 @@
   overflow: hidden;
 }
 
+/* The overview stands beside the chart, giving up width down to 300px so the
+   chart keeps 310px, and goes over the chart where even that does not fit. The
+   area is measured, not the window, so a folded sidebar and a dragged chat both
+   count. */
+.market-left-panel .market-chart-area {
+  position: relative;
+  container: market-chart-area / inline-size;
+}
+
+.market-chart-area > .company-overview-panel {
+  width: clamp(300px, 100cqw - 310px, 380px);
+}
+
+.market-left-panel .chart-tools {
+  anchor-name: --market-chart-toolbar;
+}
+
+/* Over the chart it opens as the watchlist does, on the right under the button
+   that opened it, clear of the toolbar's quote and its hide-chat button. Its
+   z-index is the toolbar's, which comes later and so keeps its menus above. A
+   browser with no anchor positioning has it cover the toolbar until closed. */
+@container market-chart-area (width < 610px) {
+  .market-chart-area > .company-overview-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    z-index: 24;
+    width: min(380px, 100%);
+    height: auto;
+    border-right: none;
+    border-left: 1px var(--cs-rule-style, solid) var(--color-shell-edge, var(--color-border-default));
+  }
+
+  @supports (top: anchor(--x bottom)) {
+    .market-chart-area > .company-overview-panel {
+      top: anchor(--market-chart-toolbar bottom, 0px);
+      z-index: 23;
+    }
+  }
+}
+
 /* The market page gives its chart the height the shared page depth
    (--page-top) would take: its first rows sit at the chart toolbar's own 8px
    instead, and every panel beside it centres its first row on the same line,
@@ -52,6 +94,12 @@
 /* The chat header's own row centres 20px down its box. */
 .market-content-wrapper > .market-right-panel {
   padding-top: 2px;
+}
+
+/* Room for the ticker and the start of its price: the buttons wrap beneath
+   before a narrow chart loses both. */
+.market-left-panel .chart-toolbar-lead {
+  min-width: min(150px, 100%);
 }
 
 /* Keep the chat toggle reachable even with a wide saved panel on a
@@ -201,15 +249,6 @@ body.col-resizing * {
   background: var(--color-bg-hover);
   border-color: var(--color-border-elevated);
   color: var(--color-text-primary);
-}
-
-/* The Dashboard's quieter thumb; its shape is the app-wide one (tokens.css). */
-.market-center-container::-webkit-scrollbar-thumb {
-  background-color: var(--color-border-muted);
-}
-
-.market-center-container::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-border-default);
 }
 
 /* Mobile layout */

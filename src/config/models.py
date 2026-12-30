@@ -4,7 +4,6 @@ Pydantic models for infrastructure configuration.
 These models define the schema for config.yaml (infrastructure settings).
 """
 
-from datetime import date
 from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator, model_validator
@@ -307,15 +306,15 @@ class McpDescriptionsConfig(BaseModel):
 class ThreadSearchConfig(BaseModel):
     """The sweep that keeps conversation search's index whole.
 
-    A turn is indexed as it settles, in the process that ran it; each pass
-    finds the recently settled turns that trigger missed (a worker lost, a
-    deploy) and retries the answers whose read failed, and the deployment
-    walks every thread, the backfill for turns that settled before search
-    existed, then again each day. One worker sweeps at a time. Each batch
-    takes ``batch_threads`` threads; the walk goes in slices of a few
-    seconds' work, each resting at least as long as it took and never less
-    than ``pause_seconds``, so a backfill never holds the database or the
-    checkpoint reader for long. Off, turns are still indexed as they settle.
+    A turn is indexed as it settles, in the process that ran it, and so is a
+    background task's report; each pass finds the recently settled ones that
+    trigger missed (a worker lost, a deploy) and retries those whose read
+    failed, and the deployment walks every thread, the backfill for what
+    settled before search existed, then again each day. One worker sweeps at a
+    time. Each batch takes ``batch_threads`` threads; the walk goes in slices
+    of a few seconds' work, each resting at least as long as it took and never
+    less than ``pause_seconds``, so a backfill never holds the database or the
+    checkpoint reader for long. Off, both are still indexed as they settle.
     """
 
     enabled: bool = Field(default=True)
@@ -385,6 +384,18 @@ class SharedWorkspacesPolicy(BaseModel):
     )
 
 
+class BotsPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    others_may_call: StrictBool = Field(
+        default=True,
+        description=(
+            "Others in the user's group chats calling the user's bots, on the "
+            "user's credits, where the user lets them"
+        ),
+    )
+
+
 class PolicyLayer(BaseModel):
     """Restrictions on what users may do, one layer of the effective policy.
 
@@ -420,6 +431,7 @@ class PolicyLayer(BaseModel):
     shared_workspaces: SharedWorkspacesPolicy = Field(
         default_factory=SharedWorkspacesPolicy
     )
+    bots: BotsPolicy = Field(default_factory=BotsPolicy)
 
 
 class MarketWatchConfig(BaseModel):
@@ -459,11 +471,6 @@ class ClaudeCodeConfig(BaseModel):
         ge=256,
         description="Memory each Claude Code CLI on a cloud computer is counted at: its size's memory over this "
         "is how many it runs at once",
-    )
-    claude_oauth_ends_on: Optional[date] = Field(
-        default=None,
-        description="The day the Claude sign-in (claude-oauth) stops working on this deployment; set, the app "
-        "marks it legacy and asks the users signed in with it to move to Claude Code",
     )
 
 

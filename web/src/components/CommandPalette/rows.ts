@@ -1,5 +1,6 @@
 import {
   Archive,
+  ArchiveRestore,
   Copy,
   ExternalLink,
   FileText,
@@ -11,11 +12,17 @@ import {
   PinOff,
   Sparkles,
 } from 'lucide-react';
+import type { LinkOpens } from '@/api/linkOpens';
+import type { SharedFileRef } from '@/api/sharedWithMe';
 import type { MatchRange, SearchFileHit, SearchThreadHit, SearchTurnHit } from '@/api/search';
+import { sharedLinkPlace, type LinkWithin, type SharedLink, type SharedLinkPlace } from '@/lib/sharedLinks';
 import type { SlashCommand } from '@/components/ui/chat-input.types';
 import { answererName, conversationBotId } from '@/lib/bots';
+import { writerName } from '@/lib/sharedThreads';
 import { fileGlyph } from '@/pages/ChatAgent/components/filePanel/fileMeta';
 import { sentMessageWords, threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
+import { threadPath, workspaceFilePath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { foundPath, type Found } from '@/pages/ChatAgent/utils/findRoute';
 import type { Thread } from '@/types/api';
 import type { PaletteAction, PaletteItem, Place } from './types';
 
@@ -43,7 +50,7 @@ export function threadWhere(
   given: string | undefined,
   names: Names & { t: T },
 ): string {
-  return conversationOfBot ? names.t('palette.kind.bot') : names.workspaceName(workspaceId, given);
+  return conversationOfBot ? names.t('commandPalette:palette.kind.bot') : names.workspaceName(workspaceId, given);
 }
 
 /**
@@ -63,11 +70,17 @@ export interface NewWork {
 export interface Verbs extends Names {
   t: T;
   newWork: NewWork;
-  /** A thread, in its workspace; at a turn, or with words left unsent in its composer. */
-  openThread: (threadId: string, workspaceId: string, also?: { focusTurn?: number; draftMessage?: string }) => void;
+  /** A thread, in its workspace, with any words left unsent in its composer. */
+  openThread: (threadId: string, workspaceId: string, also?: { draftMessage?: string }) => void;
+  /** What a search found, where it was said. */
+  openFound: (found: Found, workspaceId: string) => void;
   /** A new thread in the workspace (where new work goes when unset), its composer holding a draft. */
   newThread: (workspaceId: string | undefined, draft?: { message?: string; commands?: SlashCommand[] }) => void;
   openFile: (workspaceId: string, path: string) => void;
+  /** Where a share link opens, beside the chat on screen where it can. */
+  openPlace: (place: SharedLinkPlace, within: LinkWithin) => void;
+  /** Asks where to save a copy of a file shared by link. */
+  saveShared: (file: SharedFileRef) => void;
   /** An app path, as a link to it would open it. */
   go: (path: string) => void;
   copy: (text: string) => void;
@@ -81,25 +94,22 @@ export interface Verbs extends Names {
    * its place, as from the sidebar.
    */
   archiveThread: (thread: ThreadRef) => void;
+  unarchiveThread: (thread: ThreadRef) => void;
 }
 
 type Actions = [PaletteAction, ...PaletteAction[]];
 
-export function runs(id: string, label: string, icon: PaletteAction['icon'], run: () => void, startsThread = false): PaletteAction {
-  return startsThread ? { id, label, icon, effect: 'run', run, startsThread } : { id, label, icon, effect: 'run', run };
+export function runs(id: string, label: string, icon: PaletteAction['icon'], run: () => void, pending = false): PaletteAction {
+  return pending ? { id, label, icon, effect: 'run', run, pending } : { id, label, icon, effect: 'run', run };
 }
-
-/** A file's link: the chat and the workspace page both open the file panel at `?file=`. */
-export const fileHref = (workspaceId: string, path: string) => `/chat/${workspaceId}?${new URLSearchParams({ file: path })}`;
 
 export function inNewTab(path: string, v: Verbs): PaletteAction[] {
   const open = v.openInNewTab;
-  return open ? [runs('new-tab', v.t('palette.do.openInNewTab'), ExternalLink, () => open(path))] : [];
+  return open ? [runs('new-tab', v.t('commandPalette:palette.do.openInNewTab'), ExternalLink, () => open(path))] : [];
 }
 
-function threadElsewhere(threadId: string, v: Verbs): PaletteAction[] {
-  const path = `/chat/t/${threadId}`;
-  return [...inNewTab(path, v), runs('copy-link', v.t('palette.do.copyLink'), Link2, () => v.copy(`${window.location.origin}${path}`))];
+function elsewhere(path: string, v: Verbs): PaletteAction[] {
+  return [...inNewTab(path, v), runs('copy-link', v.t('commandPalette:palette.do.copyLink'), Link2, () => v.copy(`${window.location.origin}${path}`))];
 }
 
 /** A thread as its row shows it, from the app's own list or from the server's search. */
@@ -116,6 +126,7 @@ export interface ThreadRef {
   at: string | null | undefined;
   /** Pinned to the top of its workspace. */
   pinned: boolean;
+  archived?: boolean;
   /** Its handle, which finds it too; absent where none is known. */
   handle?: string;
   /** The bot whose conversation it is (`conversationBotId`), which keeps
@@ -139,12 +150,14 @@ function threadChanges(ref: ThreadRef, v: Verbs): PaletteAction[] {
       icon: PencilLine,
       effect: 'edit',
       value: ref.savedTitle || sentMessageWords(ref.title),
-      placeholder: v.t('palette.rename.placeholder'),
+      placeholder: v.t('commandPalette:palette.rename.placeholder'),
       maxLength: 255, // ThreadUpdateRequest.title, as the sidebar's and the dialog's fields
       save: (title) => v.renameThread(ref, title),
     },
-    runs('pin', ref.pinned ? v.t('nav.unpinThread') : v.t('nav.pinToTop'), ref.pinned ? PinOff : Pin, () => v.pinThread(ref, !ref.pinned)),
-    runs('archive', v.t('nav.archiveThread'), Archive, () => v.archiveThread(ref)),
+    ...(ref.archived ? [] : [runs('pin', ref.pinned ? v.t('nav.unpinThread') : v.t('nav.pinToTop'), ref.pinned ? PinOff : Pin, () => v.pinThread(ref, !ref.pinned))]),
+    ref.archived
+      ? runs('unarchive', v.t('thread.unarchive'), ArchiveRestore, () => v.unarchiveThread(ref))
+      : runs('archive', v.t('nav.archiveThread'), Archive, () => v.archiveThread(ref)),
   ];
 }
 
@@ -189,6 +202,7 @@ export function threadOfHit(hit: SearchThreadHit, names: Names & { t: T }): Thre
     where: hit.automation_name ?? threadWhere(botId, hit.workspace_id, hit.workspace_name, names),
     at: hit.updated_at,
     pinned: hit.is_pinned,
+    archived: hit.archived,
     handle: hit.handle || undefined,
     conversationOf: botId,
   };
@@ -205,6 +219,7 @@ function threadOfTurn(hit: SearchTurnHit, names: Names & { t: T }): ThreadRef {
     where: threadWhere(botId, hit.workspace_id, hit.workspace_name, names),
     at: null,
     pinned: hit.is_pinned,
+    archived: hit.archived,
     conversationOf: botId,
   };
 }
@@ -213,13 +228,17 @@ function threadOfTurn(hit: SearchTurnHit, names: Names & { t: T }): ThreadRef {
 function threadFace(ref: ThreadRef, v: Verbs) {
   return {
     icon: MessageSquare,
-    title: ref.title || v.t('palette.untitledThread'),
-    meta: [ref.where, v.when(ref.at)].filter(Boolean).join(' · '),
+    title: ref.title || v.t('commandPalette:palette.untitledThread'),
+    meta: [ref.archived && v.t('thread.archived'), ref.where, v.when(ref.at)].filter(Boolean).join(' · '),
     pinned: ref.pinned || undefined,
   };
 }
 
-export function threadRow(ref: ThreadRef, v: Verbs): PaletteItem {
+/**
+ * A thread's row. Enter opens it where the reader left it, whatever found
+ * it; with a match inside it too (`found`), the next action opens it there.
+ */
+export function threadRow(ref: ThreadRef, v: Verbs, found?: Found): PaletteItem {
   const { threadId, workspaceId, conversationOf: botId } = ref;
   const face = threadFace(ref, v);
   return {
@@ -230,37 +249,63 @@ export function threadRow(ref: ThreadRef, v: Verbs): PaletteItem {
     preview: { kind: 'thread', threadId, conversationOf: botId },
     place: { kind: 'thread', threadId, workspaceId, title: face.title, conversationOf: botId },
     actions: [
-      runs('open', v.t('palette.do.open'), MessageSquare, () => v.openThread(threadId, workspaceId)),
-      ...threadElsewhere(threadId, v),
+      runs('open', v.t('commandPalette:palette.do.open'), MessageSquare, () => v.openThread(threadId, workspaceId)),
+      ...(found ? [runs('open-found', v.t('commandPalette:palette.do.openAtMatch'), MessageSquareQuote, () => v.openFound(found, workspaceId))] : []),
+      ...elsewhere(threadPath(threadId), v),
       ...threadChanges(ref, v),
     ],
   };
+}
+
+/** Where a match was said, and the words to find there. */
+export const foundOf = (hit: SearchTurnHit, words: readonly string[]): Found => ({
+  threadId: hit.thread_id,
+  words: words.join(' '),
+  turn: hit.turn_index,
+  side: hit.side,
+  message: hit.message_id,
+  taskId: hit.task_id,
+  postId: hit.post_id,
+  commentId: hit.comment_id,
+  sideChatOf: hit.side_chat_of,
+});
+
+/** Who said a match: the reader, the agent that answers there, a subagent, or a group chat's member or bot. */
+function speakerOf(hit: SearchTurnHit, botId: string | undefined, v: Verbs): string {
+  if (hit.source === 'task') return v.t('commandPalette:palette.subagent');
+  if (hit.source === 'post' || hit.side === 'user') return writerName(hit.author, v.t);
+  // A bot's conversation lives in Home, but its replies are the bot's.
+  return answererName(botId && v.botName?.(botId), v.isHome(hit.workspace_id), v.t);
 }
 
 /**
  * A turn that matched. In the search of its own thread every row would name
  * the same thread, so the matched words lead, then who said them and when;
  * elsewhere the thread is the first line and the words the second, after who
- * said them, and Tab searches that thread.
+ * said them, and Tab searches that thread. `words` are the ones searched for,
+ * which the thread opens on. A side chat's match is in its parent's panel, so
+ * the row has none of what a thread's row does to the thread.
  */
-export function turnRow(hit: SearchTurnHit, v: Verbs, { inThread = false } = {}): PaletteItem {
+export function turnRow(hit: SearchTurnHit, words: readonly string[], v: Verbs, { inThread = false } = {}): PaletteItem {
   const { thread_id: threadId, workspace_id: workspaceId, turn_index: turnIndex } = hit;
   const thread = threadOfTurn(hit, v);
-  // A bot's conversation lives in Home, but its replies are the bot's.
   const botId = thread.conversationOf;
-  const speaker = hit.side === 'user'
-    ? v.t('palette.you')
-    : answererName(botId && v.botName?.(botId), v.isHome(workspaceId), v.t);
+  const speaker = speakerOf(hit, botId, v);
+  const parent = hit.side_chat_of;
+  const found = foundOf(hit, words);
   const actions: Actions = [
-    runs('open-at-turn', v.t('palette.do.openAtTurn'), MessageSquareQuote, () => v.openThread(threadId, workspaceId, { focusTurn: turnIndex })),
-    runs('open-thread', v.t('palette.do.openThread'), MessageSquare, () => v.openThread(threadId, workspaceId)),
-    ...threadElsewhere(threadId, v),
-    ...threadChanges(thread, v),
+    runs('open-at-turn', v.t('commandPalette:palette.do.openAtTurn'), MessageSquareQuote, () => v.openFound(found, workspaceId)),
+    runs('open-thread', v.t('commandPalette:palette.do.openThread'), MessageSquare, () => v.openThread(parent ?? threadId, workspaceId)),
+    ...elsewhere(foundPath(found), v),
+    ...(parent ? [] : threadChanges(thread, v)),
   ];
+  const taskId = hit.task_id ?? undefined;
+  const messageId = hit.message_id ?? undefined;
+  const postId = hit.comment_id ?? hit.post_id ?? undefined;
   const row = {
-    id: `turn:${threadId}:${turnIndex}:${hit.side}`,
+    id: ['turn', threadId, postId ?? turnIndex, taskId ?? messageId ?? hit.side].join(':'),
     icon: MessageSquareQuote,
-    preview: { kind: 'turn', threadId, turnIndex, side: hit.side, conversationOf: botId },
+    preview: { kind: 'turn', threadId, turnIndex, side: hit.side, messageId, taskId, postId, conversationOf: botId },
     actions,
   } as const;
   if (inThread) {
@@ -271,9 +316,9 @@ export function turnRow(hit: SearchTurnHit, v: Verbs, { inThread = false } = {})
     ...row,
     title,
     pinned,
-    meta: [thread.where, v.when(hit.turn_at)].filter(Boolean).join(' · '),
+    meta: [thread.archived && v.t('thread.archived'), parent && v.t('commandPalette:palette.sideChat'), thread.where, v.when(hit.turn_at)].filter(Boolean).join(' · '),
     detail: { label: speaker, text: hit.snippet, spans: hit.matches },
-    place: { kind: 'thread', threadId, workspaceId, title, conversationOf: botId },
+    place: parent ? undefined : { kind: 'thread', threadId, workspaceId, title, conversationOf: botId },
   };
 }
 
@@ -298,9 +343,68 @@ export function fileRow(hit: SearchFileHit, v: Verbs): PaletteItem {
     spans: spans.length > 0 ? spans : undefined,
     meta: [path.slice(0, Math.max(cut - 1, 0)), v.workspaceName(workspaceId, hit.workspace_name)].filter(Boolean).join(' · '),
     actions: [
-      runs('open', v.t('palette.do.open'), FileText, () => v.openFile(workspaceId, path)),
-      ...inNewTab(fileHref(workspaceId, path), v),
-      runs('copy-path', v.t('palette.do.copyPath'), Copy, () => v.copy(path)),
+      runs('open', v.t('commandPalette:palette.do.open'), FileText, () => v.openFile(workspaceId, path)),
+      ...inNewTab(workspaceFilePath(workspaceId, path), v),
+      runs('copy-path', v.t('commandPalette:palette.do.copyPath'), Copy, () => v.copy(path)),
+    ],
+  };
+}
+
+/** Who a link opens to and what they may do there, for a link that opens as its page. */
+function linkAudience({ audience, audience_name: named, shared_by: by }: LinkOpens, t: T): string {
+  if (audience === 'public') return t('commandPalette:palette.link.anyone');
+  if (by) return named ? t('commandPalette:palette.link.sharedByWith', { by, named }) : t('commandPalette:palette.link.sharedBy', { by });
+  return named ? t('commandPalette:palette.link.sharedWith', { named }) : t('commandPalette:palette.link.organization');
+}
+
+function linkFacts(opens: LinkOpens, t: T): { icon: PaletteItem['icon']; meta: string; open: string } {
+  const { kind, name, place } = opens;
+  const icon = kind === 'thread' ? MessageSquare : kind === 'app' ? ExternalLink : fileGlyph(name ?? '');
+  const open = t('commandPalette:palette.do.open');
+  const canEdit = t('commandPalette:palette.link.canEdit');
+  switch (place?.kind) {
+    case 'drive': {
+      const drive = place.name ? t('commandPalette:palette.link.drive', { name: place.name }) : t('commandPalette:palette.link.yourDrive');
+      return { icon, meta: `${drive} · ${canEdit}`, open: t('commandPalette:palette.do.openInDrive') };
+    }
+    case 'workspace':
+      return { icon, meta: [place.name, canEdit].filter(Boolean).join(' · '), open: t('commandPalette:palette.do.openInWorkspace') };
+    case 'thread':
+      return { icon, meta: t('commandPalette:palette.link.conversation'), open: t('commandPalette:palette.do.openThread') };
+    case undefined:
+      if (kind === 'app') return { icon, meta: t('commandPalette:palette.link.app'), open };
+      // What they may do comes first: a long name behind it is cut short.
+      return { icon, meta: `${t('commandPalette:palette.link.viewOnly')} · ${linkAudience(opens, t)}`, open };
+  }
+}
+
+/** What is known of a pasted link: `opens` once the server says, and `pending` while where it opens is still being read. */
+export interface LinkRead {
+  opens: LinkOpens | undefined;
+  hasDrive: boolean;
+  pending: boolean;
+}
+
+/**
+ * A share link pasted into the field, opened here rather than on its public
+ * page: a file beside the chat on screen, where there is one. While it is
+ * being read the row is the link itself, and Enter waits, since the page at
+ * the link's own route could not open it beside the chat. A read that failed
+ * goes to that page, which says why.
+ */
+export function sharedLinkRow({ code, label, route, within }: SharedLink, { opens, hasDrive, pending }: LinkRead, v: Verbs): PaletteItem {
+  const facts = opens && linkFacts(opens, v.t);
+  const place = opens ? sharedLinkPlace(code, opens, hasDrive) : null;
+  const viewOnly = opens?.kind === 'file' && !opens.place;
+  return {
+    id: 'shared-link',
+    icon: facts?.icon ?? Link2,
+    title: opens?.name || label,
+    meta: facts?.meta,
+    actions: [
+      runs('open', facts?.open ?? v.t('commandPalette:palette.do.open'), facts?.icon ?? Link2, () => (place ? v.openPlace(place, within) : v.go(route)), pending),
+      ...(viewOnly ? [runs('save-copy', v.t('commandPalette:palette.do.saveCopy'), Copy, () => v.saveShared({ code, name: opens.name || label }))] : []),
+      ...inNewTab(route, v),
     ],
   };
 }
@@ -318,16 +422,16 @@ export function askRow(place: Place | null, text: string, v: Verbs): PaletteItem
     id: 'ask',
     icon: Sparkles,
     accent: true,
-    title: v.t('palette.askTitle', { query: words }),
+    title: v.t('commandPalette:palette.askTitle', { query: words }),
     meta,
     actions: [action],
   });
-  const ask = (run: () => void, startsThread = false) => runs('ask', v.t('palette.do.ask'), Sparkles, run, startsThread);
-  if (!place) return row(v.newWork.where, ask(() => v.newThread(undefined, { message: words }), true));
+  const ask = (run: () => void, pending = false) => runs('ask', v.t('commandPalette:palette.do.ask'), Sparkles, run, pending);
+  if (!place) return row(v.newWork.where, ask(() => v.newThread(undefined, { message: words }), v.newWork.pending));
   const agent = v.isHome(place.workspaceId)
     ? v.t('agents.chiefOfStaff')
     : v.t('palette.analystIn', { workspace: place.kind === 'workspace' ? place.name : v.workspaceName(place.workspaceId) });
   return place.kind === 'workspace'
     ? row(agent, ask(() => v.newThread(place.workspaceId, { message: words })))
-    : row(v.t('palette.inThisThread', { agent }), ask(() => v.openThread(place.threadId, place.workspaceId, { draftMessage: words })));
+    : row(v.t('commandPalette:palette.inThisThread', { agent }), ask(() => v.openThread(place.threadId, place.workspaceId, { draftMessage: words })));
 }

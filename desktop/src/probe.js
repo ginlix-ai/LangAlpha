@@ -2,6 +2,8 @@
 
 const { net } = require('electron')
 
+const { t } = require('./language')
+
 const TIMEOUT_MS = 5000
 
 /**
@@ -19,19 +21,22 @@ const TIMEOUT_MS = 5000
  * Node knows nothing about the OS proxy, a PAC script, or a certificate trusted
  * by the system store, so on a managed machine it can call a server unreachable
  * that the window loads fine, and the outage screen would then refuse to retry
- * its way out of a network that had already come back. The agreement runs both
- * ways: Chromium refuses its unsafe-port list here exactly as it would in the
- * window, so a port a window could never load no longer probes as reachable.
+ * its way out of a network that had already come back. A server that asks for a
+ * client certificate is given the one the window gives: refused here, it would
+ * be refused for the session, and the window could not load that server either.
+ * The agreement runs both ways: Chromium refuses its unsafe-port list here
+ * exactly as it would in the window, so a port a window could never load no
+ * longer probes as reachable.
  */
 async function probe(rawUrl) {
   let target
   try {
     target = new URL(rawUrl)
   } catch {
-    return { ok: false, error: 'That is not a valid URL.' }
+    return { ok: false, error: t('address.invalid') }
   }
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-    return { ok: false, error: 'Use an http:// or https:// address.' }
+    return { ok: false, error: t('address.scheme') }
   }
 
   // `net.request`, not `net.fetch`: fetch leaves `response.url` empty and
@@ -57,7 +62,7 @@ async function probe(rawUrl) {
 
     const timer = setTimeout(() => {
       request.abort()
-      settle({ ok: false, error: 'No response after 5 seconds.' })
+      settle({ ok: false, error: t('address.timeout') })
     }, TIMEOUT_MS)
 
     // Observed, never followed by hand: in `follow` mode Chromium walks the
@@ -80,7 +85,7 @@ async function probe(rawUrl) {
     })
 
     request.on('error', (err) => {
-      settle({ ok: false, error: `Could not reach it: ${err.message}` })
+      settle({ ok: false, error: t('address.unreachable', { error: err.message }) })
     })
 
     request.end()
@@ -100,7 +105,7 @@ async function probeWebApp(rawUrl) {
   if (result.ok && /[/+]json\b/i.test(result.contentType || '')) {
     return {
       ok: false,
-      error: 'That address serves data, not a web page, so it is likely LangAlpha\u2019s API rather than its web app. Use the address you open in a browser, such as http://localhost:5173.',
+      error: t('address.notWebApp'),
     }
   }
   return result

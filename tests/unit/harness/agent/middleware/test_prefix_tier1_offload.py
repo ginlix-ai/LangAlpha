@@ -153,7 +153,7 @@ def _compaction(payload: dict) -> AIMessage:
     return AIMessage(
         content=[{"type": "compaction", "content": "Summary.", "signature": "cmp-1"}],
         id="msg_cmp1",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "compaction"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
         usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
     )
 

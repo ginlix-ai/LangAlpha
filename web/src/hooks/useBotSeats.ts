@@ -119,7 +119,9 @@ export function useMyBotPlaces(workspaceId: string | null | undefined, threadId?
   const entry = useSharedEntry(workspaceId);
   const allowed = act && !!entry?.shared.member_bots;
   const list = act && workspaceId ? bots.data : undefined;
-  const places = useMemo(() => (!list?.length || !workspaceId ? NO_PLACES : list.map((bot) => {
+  // A workspace bot in the list is not the person's to seat: it is in
+  // every chat of its workspace for everyone the workspace reaches.
+  const places = useMemo(() => (!list?.length || !workspaceId ? NO_PLACES : list.filter((bot) => !bot.shared).map((bot) => {
     const seat = seatIn(bot, workspaceId);
     return { bot, seat, place: botPlace(bot, workspaceId, threadId) };
   })), [list, workspaceId, threadId]);

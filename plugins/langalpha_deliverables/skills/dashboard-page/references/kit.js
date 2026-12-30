@@ -1,8 +1,8 @@
 /*!
- * LangAlpha dashboard kit, v1.
+ * Dashboard kit, v1.
  *
  * Copy this file into your app and load it with <script src="kit.js"></script>.
- * The app holds no credentials: inside LangAlpha, the page framing it answers
+ * The app holds no credentials: inside the platform, the page framing it answers
  * every read over postMessage, as the signed-in user and within the scopes
  * the user granted. Opened anywhere else, the components say so and nothing
  * throws.
@@ -118,12 +118,12 @@
     if (la.status === 'connected') {
       try { window.parent.postMessage(msg, target); } catch (e) {
         // Params that cannot be cloned are the caller's to fix; anything else is the frame gone.
-        return laError(e && e.name === 'DataCloneError' ? 'bad_request' : 'unavailable', (e && e.message) || 'Could not reach LangAlpha');
+        return laError(e && e.name === 'DataCloneError' ? 'bad_request' : 'unavailable', (e && e.message) || 'Could not reach the app');
       }
       return null;
     }
     if (la.status === 'connecting') { outbox.push(msg); return null; }
-    return laError('unavailable', say('notConnected', 'Not connected to LangAlpha'));
+    return laError('unavailable', say('notConnected', 'Not connected to the app'));
   }
 
   function uniq(list) {
@@ -206,7 +206,7 @@
     la.connected = false;
     outbox = [];
     Object.keys(calls).forEach(function (id) {
-      calls[id].res({ ok: false, error: { code: 'unavailable', message: say('notConnected', 'Not connected to LangAlpha') } });
+      calls[id].res({ ok: false, error: { code: 'unavailable', message: say('notConnected', 'Not connected to the app') } });
     });
     resolveReady(la);
     emit('la:offline');
@@ -288,13 +288,13 @@
 
   /** Post a read or a subscription and wait for the page's answer to it. */
   function ask(msg) {
-    if (la.status === 'offline') return Promise.reject(laError('unavailable', 'Not connected to LangAlpha'));
+    if (la.status === 'offline') return Promise.reject(laError('unavailable', 'Not connected to the app'));
     return new Promise(function (resolve, reject) {
       var id = msg.id;
       calls[id] = {
         timer: setTimeout(function () {
           delete calls[id];
-          reject(laError('failed', say('noAnswer', 'LangAlpha did not answer {{method}}', { method: msg.method })));
+          reject(laError('failed', say('noAnswer', 'The app did not answer {{method}}', { method: msg.method })));
         }, REQUEST_TIMEOUT),
         res: function (m) {
           clearTimeout(calls[id] && calls[id].timer);
@@ -459,7 +459,10 @@
 
   // One stream per distinct set of symbols, shared by every callback on it.
   // The page answers with the symbols' quotes and sends each again whenever
-  // it changes: live while the market stream is up, polled otherwise.
+  // it changes: live while the market stream is up, polled otherwise. A quote
+  // whose refreshes stopped landing comes again with staleSince, the time it
+  // was last confirmed, and once more without it on recovery; an app from
+  // before that sends nothing.
   var streams = new Map();
   // On the wire, the streams opened in one task share a subscription, so a
   // page of tiles costs the page one request on its first paint, not one each.
@@ -592,6 +595,13 @@
     var quotes = Object.assign({}, this.quotes);
     subs.forEach(function (cb) { call(cb, quotes, err); });
   };
+
+  /** Since when these quotes (by symbol) are out of date: the oldest one's time once none is current, else null. */
+  function allStaleSince(quotes) {
+    var since = Object.keys(quotes).map(function (s) { return toTime(quotes[s].staleSince); });
+    return since.length && since.every(isFinite) ? Math.min.apply(null, since) : null;
+  }
+
   Stream.prototype.close = function () {
     streams.delete(this.key);
     var list = opening[this.kind], at = list ? list.indexOf(this) : -1;
@@ -1006,7 +1016,7 @@
     'a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}' +
     TAG_CSS +
     '.fresh-row{display:flex;justify-content:flex-end;margin:0 0 6px}.fresh-row:empty{display:none}' +
-    '.body{transition:opacity .2s}.body.dim{opacity:.55}' +
+    '.body{transition:opacity .2s}.body.dim,.old{opacity:.55}' +
     '.stale{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:var(--color-warning,#d97706)}.stale:empty{display:none}' +
     '.wdot{display:inline-block;flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:currentColor}' +
     '@media (prefers-reduced-motion:reduce){.body{transition:none}}';
@@ -1028,7 +1038,7 @@
       this.staleEl.setAttribute('part', 'stale');
       root.append(style, this.freshEl, this.body, this.staleEl);
       this._subs = new Map(); // slot -> { key, stop }, see sub()
-      this._fails = new Map(); // watch -> when it last read, while its re-reads fail
+      this._fails = new Map(); // what stopped refreshing (a watch, or 'quotes') -> when it last read
       this._gate = '';
       this._mounted = false;
       this._queued = false;
@@ -1076,10 +1086,10 @@
     }
     _setup() {
       this._stop();
-      // An element that reads nothing from LangAlpha starts without it.
+      // An element that reads nothing from the platform starts without it.
       if (this.constructor.standalone) { this._gate = 'ok'; this.start(); return; }
       if (la.status === 'connecting') { this._gate = 'wait'; this.skeleton(); return; }
-      if (la.status === 'offline') { this._gate = 'offline'; this.note(say('offline', 'Open this page from LangAlpha to see live data.')); return; }
+      if (la.status === 'offline') { this._gate = 'offline'; this.note(say('offline', 'Open this page from the app to see live data.')); return; }
       var missing = this._missing();
       if (missing.length) {
         this._gate = 'scope';
@@ -1171,40 +1181,49 @@
           if (!has) { self.fail(err, false); return; }
           // A missed beat or two is normal; the data is marked once it is
           // older than two refreshes, and stays on screen.
-          if (Date.now() - at >= Math.max(2 * every, 60e3)) { self._fails.set(token, at); self.markStale(); }
+          if (Date.now() - at >= Math.max(2 * every, 60e3)) self._failing(token, at);
         };
         var stop = la.watch(method, params, function (v, err) {
           if (err) { failed(err); return; }
           try { take.call(self, Array.isArray(v) ? v : []); } catch (e) { failed(e); return; }
           has = true;
           at = Date.now();
-          if (self._fails.delete(token)) self.markStale();
+          self._failing(token, null);
           self.schedule();
         }, opts);
         return function () {
           stop();
-          if (self._fails.delete(token)) self.markStale();
+          self._failing(token, null);
         };
       });
     }
     /**
      * Follow these symbols' quotes live, restarting only when the set changes.
-     * opts.take(quotes) (as this) keeps what paint needs, by default as this.q,
+     * They are kept as this.q, and the element is marked once none is current;
+     * while some are, quoteRows marks the rest. opts.take(quotes) (as this)
+     * instead keeps what paint needs from quotes whose price it does not draw,
      * and returns false when nothing drawn changed; opts.fail(err) hears a refusal.
      */
     quotes(symbols, opts) {
       var self = this, o = opts || {}, syms = toSymbols(symbols).slice(0, 200);
       var kind = o.kind === 'index' ? 'index' : '';
-      var take = o.take || function (quotes) { this.q = quotes; };
+      var take = o.take || function (quotes) { this.q = quotes; this._failing('quotes', allStaleSince(quotes)); };
       this.sub('quotes', kind + ':' + syms.join(','), function () {
         if (!syms.length) return null;
-        return la.stream(syms, function (quotes, err) {
+        var stop = la.stream(syms, function (quotes, err) {
           if (err) { if (o.fail) o.fail.call(self, err); return; }
           if (take.call(self, quotes) !== false) self.schedule();
         }, { kind: kind });
+        return function () { stop(); self._failing('quotes', null); };
       });
     }
-    /** Dim the data and say so while a watch's re-reads fail; clear it once none do. */
+    /** Note since when this source stopped refreshing, or null once it is current again. */
+    _failing(source, since) {
+      if (since === null ? !this._fails.delete(source) : this._fails.get(source) === since) return;
+      if (since !== null) this._fails.set(source, since);
+      this.markStale();
+    }
+    /** Dim the data and say so while anything it reads stopped refreshing; clear it once nothing has. */
     markStale() {
       var oldest = Infinity;
       this._fails.forEach(function (t) { if (t < oldest) oldest = t; });
@@ -1247,7 +1266,7 @@
   function scopeNote(scope, pending) {
     var name = say('scope.' + scope, SCOPE_NAME[scope] || scope);
     return pending
-      ? say('scopePending', 'Allow access to {{name}} in LangAlpha to show this.', { name: name })
+      ? say('scopePending', 'Allow access to {{name}} in the app to show this.', { name: name })
       : say('scopeMissing', 'This dashboard has no access to {{name}}.', { name: name });
   }
 
@@ -1492,7 +1511,9 @@
   /**
    * Each symbol's row: its quote (by upper-cased symbol), its freshness and
    * the dot that marks a row whose freshness differs from the list's tag.
-   * fr is the list's summary, whose main state the tag shows.
+   * old is the class dimming a row that stopped refreshing among rows that
+   * did not; once they all have, the element is dimmed whole. fr is the
+   * list's summary, whose main state the tag shows.
    */
   function quoteRows(symbols, q) {
     var rows = symbols.map(function (s) {
@@ -1500,7 +1521,11 @@
       return { sym: sym, q: r, f: fresh(r.freshness), cur: r.currency };
     });
     var fr = freshSummary(rows.map(function (r) { return r.f; }));
-    rows.forEach(function (r) { r.dot = odd(r.f, fr) ? rowDot(r.f) : ''; });
+    var some = allStaleSince(q) === null;
+    rows.forEach(function (r) {
+      r.dot = odd(r.f, fr) ? rowDot(r.f) : '';
+      r.old = some && r.q.staleSince ? ' old' : '';
+    });
     return { rows: rows, fr: fr };
   }
 
@@ -1529,7 +1554,7 @@
       this.setFreshness(fr.main);
       this.html(wl.items.map(function (it, i) {
         var r = list.rows[i], pushed = false;
-        var out = '<div class="row" part="row" data-sym="' + esc(r.sym) + '" role="link" tabindex="0">';
+        var out = '<div class="row' + r.old + '" part="row" data-sym="' + esc(r.sym) + '" role="link" tabindex="0">';
         if (fr.mixed) out += '<span class="fs">' + r.dot + '</span>';
         cols.forEach(function (c) {
           if (c === 'symbol') { out += '<span class="sym c1" part="symbol">' + esc(r.sym) + '</span>'; return; }
@@ -1743,7 +1768,7 @@
         if (r.gain !== null) { pnl += r.gain; cost += r.paid; gained++; curs.pl.push(r.cur); }
         if (r.paid !== null) { basis += r.paid; costed++; curs.cost.push(r.costCur); }
         var name = esc(h.name || r.q.name || '');
-        return '<tr part="row" data-sym="' + esc(r.sym) + '" role="link" tabindex="0"><td>' +
+        return '<tr class="' + r.old + '" part="row" data-sym="' + esc(r.sym) + '" role="link" tabindex="0"><td>' +
           (r.dot ? '<span class="fs">' + r.dot + '</span>' : '') +
           (showSym ? '<span class="sym" part="symbol">' + esc(r.sym) + '</span>' : '') +
           (showName ? '<div class="trunc' + (showSym ? ' muted nm' : '') + '" part="name">' + name + '</div>' : '') + '</td>' +
@@ -1762,7 +1787,9 @@
         pl: one(curs.pl) ? format.change(pnl) + '<div class="sub">' + format.percent(cost ? pnl / cost * 100 : null) + '</div>' + of(gained) : DASH,
         cost: one(curs.cost) ? format.price(basis, one(curs.cost)) + of(costed) : DASH
       };
-      var total = '<tr class="tot" part="total"><td>' + esc(say('total', 'Total')) + '</td>' +
+      // A total moves with every price in it, so one out of date dates it too.
+      var old = list.rows.some(function (r) { return r.old; }) ? ' old' : '';
+      var total = '<tr class="tot' + old + '" part="total"><td>' + esc(say('total', 'Total')) + '</td>' +
         nums.map(function (c) { return td(c, c === 'pl' ? tone(one(curs.pl) ? pnl : null) : '', totals[c]); }).join('') + '</tr>';
       var head = '<th part="header">' + esc(showSym ? say('column.symbol', 'Symbol') : say('column.name', 'Name')) + '</th>' + nums.map(function (c) {
         return '<th part="header"' + (COLUMNS[c].hides ? ' class="opt"' : '') + '>' + esc(say('column.' + c, COLUMNS[c].head)) + '</th>';
@@ -1809,7 +1836,7 @@
 
   // <la-updated src="data/screen.json" field="as_of" due="30 8,16 * * 1-5" timezone="America/New_York" grace="15">
   // How old the page's own data file is, and whether its scheduled run missed.
-  // It reads a file beside the page, so it needs no scope and works outside LangAlpha.
+  // It reads a file beside the page, so it needs no scope and works outside the platform.
   class LaUpdated extends LaElement {
     static get observedAttributes() { return ['src', 'field', 'due', 'timezone', 'grace']; }
     start() {
@@ -1844,7 +1871,7 @@
     }
   }
   LaUpdated.repaint = ['due', 'timezone', 'grace'];
-  // Nothing it shows comes from LangAlpha but its words.
+  // Nothing it shows comes from the platform but its words.
   LaUpdated.standalone = true;
   LaUpdated.ages = true;
   LaUpdated.css =

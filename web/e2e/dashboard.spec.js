@@ -104,6 +104,23 @@ function holdingsWidget(page) {
 }
 
 /**
+ * Preferences that keep what is saved, for `GET` and `PUT` alike. The tab a
+ * reader picks in the holdings widget is saved a moment later: with no answer
+ * for the save the widget goes back to its old tab, and takes a row's open
+ * menu with it.
+ */
+function savedPreferences() {
+  let prefs = defaultResponses['GET /users/me/preferences'];
+  return (route) => {
+    if (route.request().method() === 'PUT') {
+      const patch = route.request().postDataJSON();
+      prefs = { ...prefs, ...patch, other_preference: { ...prefs.other_preference, ...patch.other_preference } };
+    }
+    return route.fulfill({ json: prefs });
+  };
+}
+
+/**
  * Waits for the grid to stop moving. Each cell fits its content, so a widget
  * whose data lands after first paint resizes its cell and the cells below it
  * slide to their new places. A click is a press and a release: a row that
@@ -320,14 +337,7 @@ for (const width of [390, 1280]) {
     });
 
     test('switching to Holdings remembers the selected tab’s height', async ({ page }) => {
-      let prefs = defaultResponses['GET /users/me/preferences'];
-      await page.route('**/users/me/preferences', (route) => {
-        if (route.request().method() === 'PUT') {
-          const patch = route.request().postDataJSON();
-          prefs = { ...prefs, ...patch, other_preference: { ...prefs.other_preference, ...patch.other_preference } };
-        }
-        return route.fulfill({ json: prefs });
-      });
+      await page.route('**/users/me/preferences', savedPreferences());
       await page.goto('/dashboard');
       await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
       await gridSettled(page);
@@ -436,6 +446,49 @@ test.describe('Market Indices & News', () => {
     ).toBeVisible();
     await expect(news.getByTitle('Tech Stocks Surge')).toHaveCount(0);
   });
+
+  // Off macOS, Chromium can show white through an option or a select's
+  // scrollbar that is see-through. The open list is outside the page, so what
+  // it is painted from is checked instead.
+  for (const cardStyle of ['balanced', 'terminal', 'soft']) {
+    test(`the news source list is readable in dark, ${cardStyle}`, async ({ page }) => {
+      await page.addInitScript((style) => {
+        localStorage.setItem('theme', 'dark');
+        localStorage.setItem('cardStyle.v2', style);
+      }, cardStyle);
+      await mockAPI(page, dashboardOverrides({
+        'GET /news': { results: [sampleNewsArticle()], count: 1, next_cursor: null },
+      }));
+      await page.goto('/dashboard');
+
+      const source = widget(page, 'news.feed').getByRole('combobox');
+      await expect(source).toBeVisible();
+      const stamped = await page.evaluate(() => ({ ...document.documentElement.dataset }));
+      expect(stamped.theme).toBe('dark');
+      // Terminal is the style with no stamp.
+      expect(stamped.cardStyle ?? 'terminal').toBe(cardStyle);
+
+      const { menu, option, scrollbar, contrast } = await source.evaluate((el) => {
+        const probe = document.body.appendChild(document.createElement('div'));
+        probe.style.backgroundColor = 'var(--color-shell-float, var(--color-bg-elevated))';
+        const fill = (node, pseudo) => getComputedStyle(node, pseudo).backgroundColor;
+        const fills = { menu: fill(probe), option: fill(el.options[1]), scrollbar: fill(el, '::-webkit-scrollbar') };
+        probe.remove();
+        const luminance = (color) => {
+          const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((c) => {
+            const v = c / 255;
+            return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const [dark, light] = [fills.option, getComputedStyle(el.options[1]).color].map(luminance).sort((a, b) => a - b);
+        return { ...fills, contrast: (light + 0.05) / (dark + 0.05) };
+      });
+      expect(menu).toMatch(/^rgb\(/);
+      expect(contrast).toBeGreaterThanOrEqual(4.5);
+      expect({ option, scrollbar }).toEqual({ option: menu, scrollbar: menu });
+    });
+  }
 
   test('clicking news opens detail modal', async ({ page }) => {
     const article = sampleNewsArticle({
@@ -668,7 +721,10 @@ test.describe('Portfolio CRUD', () => {
   /** Switch to the Holdings tab and set up portfolio with a sample holding. */
   function portfolioOverrides(holdingOverrides = {}, extraOverrides = {}) {
     const holding = samplePortfolioHolding(holdingOverrides);
+    const preferences = savedPreferences();
     return dashboardOverrides({
+      'GET /users/me/preferences': preferences,
+      'PUT /users/me/preferences': preferences,
       'GET /users/me/portfolio': { holdings: [holding] },
       'GET /market-data/snapshots/stocks': {
         snapshots: [

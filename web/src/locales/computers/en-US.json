@@ -1,5 +1,11 @@
 {
   "computer": {
+    "health": {
+      "networkSlow": "It is answering slowly right now, so work on it may take longer.",
+      "networkDrops_one": "It lost its connection {{count}} time in the last day. A VPN, proxy or weak Wi-Fi can cause this.",
+      "networkDrops_other": "It lost its connection {{count}} times in the last day. A VPN, proxy or weak Wi-Fi can cause this.",
+      "networkDropsAtLeast": "It lost its connection {{max}} or more times in the last day. A VPN, proxy or weak Wi-Fi can cause this."
+    },
     "dependencies": {
       "title": "System dependencies",
       "checking": "Checking system tools…",
@@ -72,8 +78,6 @@
     "removeWithWorkspaces_other": "Remove computer and {{count}} workspaces",
     "removeWorkspaces_one": "This workspace is deleted with it:",
     "removeWorkspaces_other": "These {{count}} workspaces are deleted with it:",
-    "removeWorkspacesMore_one": "and {{count}} more",
-    "removeWorkspacesMore_other": "and {{count}} more",
     "removeWorkspacesAcknowledgeOne": "I understand {{name}} and its threads are deleted for good",
     "removeWorkspacesAcknowledge_other": "I understand these {{count}} workspaces and their threads are deleted for good",
     "removeWorkspacesLoading": "Finding the workspaces on it...",
@@ -86,6 +90,31 @@
       "stopping": "You can remove it once it has stopped.",
       "connecting": "You can remove it once it has connected.",
       "disconnecting": "You can remove it once it has disconnected."
+    },
+    "removeRunning": {
+      "message": "Still running on this computer: {{chats}}. Going on stops everything running on it; unfinished work is lost.",
+      "confirm": "Stop and remove",
+      "confirmMove": "Stop, move and remove"
+    },
+    "removeMove": {
+      "list_one": "1 workspace is on this computer:",
+      "list_other": "{{count}} workspaces are on this computer:",
+      "label_one": "What happens to it",
+      "label_other": "What happens to them",
+      "to": "Move to {{name}}",
+      "toAnother": "Move to another computer",
+      "destination": "Workspaces move to",
+      "toHint": "Files, threads and settings go along.",
+      "delete": "Delete",
+      "deleteHint": "Workspaces and their threads are deleted for good.",
+      "notMoved": "Installed dependencies, caches and Git history over 1 GB aren't moved.",
+      "notMovedDeleted": "Installed dependencies and caches aren't moved. They're deleted with this computer.",
+      "fromBackup": "{{from}} can't be reached, so workspaces are restored from their last backups. Changes since then aren't included.",
+      "deleteFilesHint": "Deletes {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. A copy of each moved workspace's folder stays in {{folder}}, as do files you put there yourself. The machine has to be connected.",
+      "confirm": "Move and remove",
+      "moving": "Moving workspaces…",
+      "progress": "Moving {{workspace}} ({{n}} of {{total}})",
+      "progressHint": "You can close this. The computer is removed once everything has moved."
     },
     "removeHomeFiles": {
       "failed": "Files written here while {{mac}} was away couldn't be copied into Home. Removing this computer deletes them.",
@@ -126,7 +155,12 @@
       "installation": "Installation",
       "checkHint": "Check Python, tools and managed files.",
       "healthy": "Installation healthy",
-      "repair": "Installation needs repair",
+      "problems_one": "{{count}} thing needs fixing",
+      "problems_other": "{{count}} things need fixing",
+      "fix_one": "Fix {{count}} problem",
+      "fix_other": "Fix {{count}} problems",
+      "fixing": "Fixing…",
+      "startFailed": "Couldn’t turn automatic start back on. On the PC, open the Start menu and choose “Fix {{brand}}”.",
       "checked": "Checked at {{time}}",
       "results": "View results",
       "review": "Review & repair"
@@ -241,6 +275,14 @@
       "archive": "Archive"
     },
     "ssh": {
+      "newCommand": "Get a new command",
+      "anyMachine": "Any Windows, Linux or Mac machine",
+      "runOnPc": "Run this in PowerShell on your Windows PC",
+      "windowsNote": "Needs WSL, Windows' own support for Linux. If it is missing, the command offers to install it, and the PC then needs a restart.",
+      "helperUnreachable": "The connection did not come up. Make sure the computer is awake and online, and that no VPN or firewall blocks it.",
+      "whichCommand": "Computer's system",
+      "linuxWithNode": "Linux with Node.js",
+      "linuxWithoutNode": "Linux without Node.js",
       "checkRuntime": "Check installation",
       "checkingRuntime": "Checking…",
       "repairRuntime": "Repair installation",
@@ -253,6 +295,8 @@
       "checkPassed": "Passed",
       "checkProblem": "Needs repair",
       "checkSkipped": "Not checked",
+      "checkStart": "Automatic start",
+      "checkTurnedOff": "Turned off",
       "checkPython": "Python 3.12",
       "checkPackages": "Python packages",
       "checkTools": "Command-line tools",
@@ -269,19 +313,65 @@
       "tunnelBadge": "tunnel"
     },
     "remoteControl": {
+      "title": "Remote control of this Mac",
+      "title_pc": "Remote control of this PC",
+      "intro": "{{brand}} Agent will work on this Mac as {{account}}, with everything that account can do.",
+      "intro_pc": "{{brand}} Agent will work in a Linux environment on this PC, with access to {{account}}'s files and commands in Windows.",
+      "meansLabel": "What it means",
+      "meansAccess": "It can run any command and read or change any file {{account}} can, in any folder. Its work stays in the folder you pick, but nothing on this Mac holds it there.",
+      "meansAccess_pc": "It can run commands, and read or change {{account}}'s Windows files in any folder. Its work stays in the folder you pick, but nothing on this PC holds it there.",
+      "meansBackground": "It keeps working after you close {{brand}}. Remote control runs in the background and starts again when you log in, until you turn it off.",
+      "meansBackground_pc": "It keeps working after you close {{brand}}, while you are signed in to Windows and this PC is awake. It starts again each time you sign in, until you turn it off.",
+      "meansCredentials": "It can read what command line tools keep for {{account}}, such as Git and cloud sign-ins, and reach your home or office network.",
+      "insecure": "Remote control needs this server's address to start with https, so this Mac can trust the pairing it is sent.",
+      "insecure_pc": "Remote control needs this server's address to start with https, so this PC can trust the pairing it is sent.",
       "meansAccount": "Anyone who signs in to your {{brand}} account can direct it.",
       "stopLabel": "Stopping it",
       "stop": "Pause it any time from the {{brand}} menu, or in System Settings under General, Login Items. Removing this computer in {{brand}} turns it off and deletes its keys from this Mac.",
+      "stop_pc": "Pause it any time from the {{brand}} icon in the notification area. Removing this computer in {{brand}} turns it off. Its files stay in the Linux environment until you remove “{{brand}} on this PC” in Windows Settings, under Apps, Installed apps.",
       "folderPrompts": "macOS may ask whether {{brand}} can open folders such as Documents or Desktop. You can say no: the agent's own folder does not need it.",
+      "folderPrompts_pc": "If this PC has no WSL, the part of Windows that runs Linux, Windows asks for your permission once and needs one restart.",
       "previewNotice": "Remote control is in preview while we build more safeguards. Until then the agent has the same access you do, so turn it on only on a Mac where that is all right.",
-      "acknowledge": "I understand {{brand}}'s agent can run commands and change files on this Mac as {{account}}.",
+      "previewNotice_pc": "Remote control is in preview while we build more safeguards. Until then the agent has the same access you do, so turn it on only on a PC where that is all right.",
+      "acknowledge": "I understand {{brand}} Agent can run commands and change files on this Mac as {{account}}.",
+      "acknowledge_pc": "I understand {{brand}} Agent can run commands and change files on this PC as {{account}}.",
       "turningOn": "Turning on remote control…",
       "connecting": "Connecting this Mac…",
       "needsApproval": "macOS needs your OK. In System Settings, under General, Login Items, allow {{brand}} in the background, then continue.",
       "continue": "Continue",
       "pairedElsewhere": "Connected to another account",
       "removeTurnsOff": "Remote control on this Mac turns off too.",
-      "anotherMacHint": "To add another Mac, <download>get the desktop app</download> on it and open this form there."
+      "removeTurnsOff_pc": "Remote control on this PC turns off too. The Linux environment stays until you remove “{{brand}} on this PC” in Windows Settings, under Apps, Installed apps.",
+      "anotherMacHint": "To add another Mac, <download>get the desktop app</download> on it and open this form there.",
+      "anotherMacHint_pc": "To add another PC, <download>get the desktop app</download> on it and open this form there.",
+      "linux": {
+        "toggle": "Use a Linux environment you already have",
+        "label": "Where the agent works",
+        "new": "{{brand}}'s own environment",
+        "newHint": "Kept apart from your own Linux.",
+        "recommended": "Recommended",
+        "ownHint": "The agent works beside what you have there, and can change it."
+      },
+      "steps": {
+        "windows": "Checking Windows",
+        "windowsDone": "Windows is ready",
+        "confirmHint": "{{brand}} asks you to confirm in a window of its own.",
+        "windowsHint": "Windows may ask for your permission.",
+        "download": "Downloading the Linux environment",
+        "downloadDone": "Linux environment downloaded",
+        "linux": "Setting up Linux",
+        "linuxDone": "Linux is set up",
+        "linuxHint": "This can take a few minutes.",
+        "connect": "Connecting this PC",
+        "connectDone": "Connected",
+        "keepOpen": "Keep {{brand}} open until this is done."
+      },
+      "restart": {
+        "title": "Restart this PC to finish",
+        "carriesOn": "WSL, the part of Windows that runs Linux, is installed. A restart finishes it. {{brand}} then opens again and carries on by itself.",
+        "comeBack": "WSL, the part of Windows that runs Linux, is installed. A restart finishes it. Then open {{brand}} and choose Reconnect again.",
+        "now": "Restart now"
+      }
     },
     "card": {
       "disk": "Disk",
@@ -299,6 +389,7 @@
       "takeBack": "Take the folder back",
       "takeBackDesc": "Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.",
       "takeBackOwned": "Keep using {{folder}}. Another computer works in it now, possibly one from another {{brand}} account or server. That computer stops working on this machine. The files in the folder stay.",
+      "takeBackUnfinished": "Keep using {{folder}}. A {{brand}} setup that didn't finish holds it now. If that setup is still running, it won't finish. The files in the folder stay.",
       "newFolder": "Use a new folder",
       "newFolderDesc": "Start again in another folder on this machine. The old folder is left as it is.",
       "newFolderLabel": "New folder",
@@ -312,6 +403,23 @@
       "submitting": "Reinstalling..."
     },
     "reconnect": {
+      "fix": {
+        "open": "Fix on this PC",
+        "useCommand": "Use a command",
+        "here": "If this is the PC, {{brand}} can check it and start it again. Your files stay in place.",
+        "elsewhere": "On your phone or another computer? On the PC, open the Start menu and choose “Fix {{brand}}”.",
+        "there": "On the PC, open the Start menu and choose “Fix {{brand}}”. It checks the connection and starts it again. Your files stay in place.",
+        "opened": "Waiting for the PC to connect. Your browser may ask before it opens the fix.",
+        "notOpened": "Nothing opened? Open the Start menu and choose “Fix {{brand}}”, or use a command.",
+        "connected": "{{name}} is connected again.",
+        "thisPc": "{{brand}} can check the connection on this PC and start it again. Your files stay in place.",
+        "setUpAgain": "Set it up again",
+        "restarting": "Reconnecting this PC. This can take a minute.",
+        "stillAway": "Still not connected? Set it up again."
+      },
+      "runThere": "Run this on that computer as {{username}}",
+      "runOnPc": "Run this in PowerShell on that PC",
+      "reinstalls": "It installs the helper again if that is broken or gone.",
       "title": "Reconnect {{name}}",
       "desc": "Connect this computer to its machine again. Its folder and workspaces stay as they are.",
       "onThatMac": "{{name}} is connected by the {{brand}} app on its Mac. Open {{brand}} on that Mac and choose Reconnect there.",
@@ -320,16 +428,22 @@
       "submit": "Reconnect",
       "submitting": "Reconnecting...",
       "moveToMac": "Move to this Mac",
+      "moveToMac_pc": "Move here",
       "moveToMachine": "Move to this machine",
       "notThisMac": "This Mac isn't the one {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old Mac.",
+      "notThisMac_pc": "{{name}} was in another Linux environment: its folder and files aren't in this one. Workspace files come back from their backup; anything never backed up stays in the old one.",
       "notThisMachine": "This isn't the machine {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old machine.",
       "notThisMacNoBackup": "This Mac isn't the one {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old Mac; a workspace backed up before then offers to restore that backup.",
+      "notThisMacNoBackup_pc": "{{name}} was in another Linux environment: its folder and files aren't in this one. Backup is off for this computer, so workspace files stay in the old one; a workspace backed up before then offers to restore that backup.",
       "notThisMachineNoBackup": "This isn't the machine {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old machine; a workspace backed up before then offers to restore that backup.",
       "moveDesc": "Move this computer to the machine below. It starts there once you confirm.",
       "keepBothMacNote": "To keep both, add this Mac as a computer of its own, and reconnect {{name}} from the Mac it was on.",
+      "keepBothMacNote_pc": "To keep both, add this one as a new computer, and reconnect {{name}} where it was.",
       "keepBothNote": "To keep both, add this machine as a computer of its own, and reconnect {{name}} to the machine it was on.",
       "addThisMac": "Add this Mac as a new computer",
-      "addThisMachine": "Add this machine as a new computer"
+      "addThisMac_pc": "Add this PC as a new computer",
+      "addThisMachine": "Add this machine as a new computer",
+      "otherPc": "{{name}} is another PC"
     },
     "removeHome": {
       "label": "Home moves to",
@@ -339,6 +453,17 @@
     },
     "needsComputer": {
       "body": "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace."
+    },
+    "helperUpdates": {
+      "label": "Update the helper automatically",
+      "onHint": "New versions install while {{name}} is idle. It disconnects for a few seconds.",
+      "onNewer": "Helper {{newer}} installs once {{name}} is idle. It disconnects for a few seconds.",
+      "failed": "The last helper update didn't work, so {{name}} is still on the version before. It tries again once a day.",
+      "offHint": "{{name}} keeps the helper version it has.",
+      "offNewer": "Helper {{newer}} is available. Turn this on to install it.",
+      "packageNewer": "Helper {{newer}} is available. To install it now, run this on the machine. Its automatic updates, where they are on, include the helper from then on.",
+      "command": "Update command",
+      "saveFailed": "Couldn't change helper updates"
     },
     "connectionDetails": {
       "title": "Connection",
@@ -360,11 +485,18 @@
       "logLines_one": "{{count}} log line",
       "logLines_other": "{{count}} log lines"
     },
-    "tierAutomatic": "Automatic (follows your plan)"
+    "tierAutomatic": "Automatic (follows your plan)",
+    "runtimeNote": {
+      "packages": "A Python update is on hold because it couldn't bring along {{packages}}.",
+      "space": "A Python update is on hold because this computer doesn't have enough free space.",
+      "other": "A Python update didn't finish.",
+      "next": "This computer keeps running on the environment it had. We'll try again the next time it starts, at most once a day. To try now, repair the installation.",
+      "tried": "Last tried {{time}}."
+    }
   },
   "homePlacement": {
     "onCloud": "{{mac}} can't be reached, so the Chief of Staff is working on {{cloud}} for now. What it writes is copied into Home on {{mac}} once it's back.",
-    "waiting": "{{mac}} can't be reached, so the Chief of Staff is waiting for it. Messages sent now won't run.",
+    "waiting": "{{mac}} can't be reached, so the Chief of Staff is waiting for it. Messages sent now run once it's back.",
     "handedBack_one": "{{count}} file written on {{cloud}} is now in Home/{{folder}} on {{mac}}.",
     "handedBack_other": "{{count}} files written on {{cloud}} are now in Home/{{folder}} on {{mac}}.",
     "leftOnCloud": "Too large to copy, so left on {{cloud}}: {{files}}.",
@@ -377,9 +509,59 @@
     "ranOn": "Ran on {{cloud}}",
     "addComputer": "Add a computer",
     "setUpThisMac": "Set up this Mac",
+    "setUpThisMac_pc": "Set up this PC",
     "openComputer": "Open {{name}}"
   },
   "workspace": {
     "quotaNoneLeft": "None left"
+  },
+  "thisMac": {
+    "restart": "Restart connection",
+    "restartAndSend": "Restart and send again",
+    "resume": "Resume",
+    "resumeAndSend": "Resume and send again",
+    "openLoginItems": "Open Login Items",
+    "openLoginItemsAndSend": "Open Login Items and send again",
+    "tryAgain": "Try again",
+    "seeWhy": "See what failed",
+    "sendsOnceConnected": "Your message sends once it connects.",
+    "notSent": "That took too long, so your message wasn't sent.",
+    "stopped": {
+      "title": "{{brand}}'s connection on this Mac stopped",
+      "title_pc": "{{brand}}'s connection on this PC stopped",
+      "body": "Your Mac is fine. Restart the connection to use it again.",
+      "body_pc": "Your PC is fine. Restart the connection to use it again.",
+      "manual": "Your Mac is fine. In the {{brand}} menu, pause remote control, then resume it. A newer version of the app does this for you.",
+      "manual_pc": "Your PC is fine. From the {{brand}} icon in the notification area, pause remote control, then resume it."
+    },
+    "reconnecting": {
+      "title": "Reconnecting this Mac",
+      "title_pc": "Reconnecting this PC",
+      "body": "This usually takes a few seconds.",
+      "body_pc": "This can take a minute."
+    },
+    "keepsStopping": {
+      "title": "The connection on this Mac keeps stopping",
+      "title_pc": "The connection on this PC keeps stopping",
+      "body": "Restarting it didn't help. Restart your Mac, then try again.",
+      "body_pc": "Restarting it didn't help. Restart your PC, then try again."
+    },
+    "paused": {
+      "title": "Remote control is paused on this Mac",
+      "title_pc": "Remote control is paused on this PC",
+      "body": "Resume it so {{brand}} can work here again.",
+      "manual": "Resume it from the {{brand}} menu.",
+      "manual_pc": "Resume it from the {{brand}} icon in the notification area."
+    },
+    "held": {
+      "title": "macOS is blocking {{brand}} in the background",
+      "body": "Turn on {{brand}} in Login Items so it can work here.",
+      "manual": "Turn on {{brand}} in System Settings, under General, Login Items."
+    },
+    "noRoute": {
+      "title": "{{brand}} can't connect from this Mac",
+      "title_pc": "{{brand}} can't connect from this PC",
+      "body": "Check that you're online, then try another network or turn off your VPN."
+    }
   }
 }

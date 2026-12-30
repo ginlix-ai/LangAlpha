@@ -637,23 +637,24 @@ describe('the encoder window', () => {
     assert.deepEqual(await ask(ses, { frame: { ...own } }), {})
   })
 
-  test('media of video only is allowed to the window\'s own page, main frame', () => {
+  test('a capture of video only is allowed to the window\'s own page, main frame', () => {
     const { ses, win } = make()
     const decide = (wc, permission, details) => new Promise((resolve) => ses.permissionRequest(wc, permission, resolve, details))
     return Promise.all([
-      decide(win.webContents, 'media', { isMainFrame: true, mediaTypes: ['video'] }),
-      decide(win.webContents, 'media', { isMainFrame: true, mediaTypes: [] }),
-      decide(win.webContents, 'media', { isMainFrame: true }),
-      decide(win.webContents, 'media', { isMainFrame: true, mediaTypes: ['audio'] }),
-      decide(win.webContents, 'media', { isMainFrame: true, mediaTypes: ['video', 'audio'] }),
-      decide(win.webContents, 'media', { isMainFrame: false, mediaTypes: ['video'] }),
-      decide(win.webContents, 'media', undefined),
+      decide(win.webContents, 'display-capture', { isMainFrame: true, mediaTypes: ['video'] }),
+      decide(win.webContents, 'display-capture', { isMainFrame: true, mediaTypes: [] }),
+      decide(win.webContents, 'display-capture', { isMainFrame: true }),
+      decide(win.webContents, 'display-capture', { isMainFrame: true, mediaTypes: ['audio'] }),
+      decide(win.webContents, 'display-capture', { isMainFrame: true, mediaTypes: ['video', 'audio'] }),
+      decide(win.webContents, 'display-capture', { isMainFrame: false, mediaTypes: ['video'] }),
+      decide(win.webContents, 'display-capture', undefined),
       decide(win.webContents, 'geolocation', { isMainFrame: true }),
       decide(win.webContents, 'notifications', { isMainFrame: true, mediaTypes: ['video'] }),
       decide(win.webContents, 'clipboard-read', { isMainFrame: true }),
-      decide({}, 'media', { isMainFrame: true, mediaTypes: ['video'] }),
+      decide({}, 'display-capture', { isMainFrame: true, mediaTypes: ['video'] }),
+      decide(win.webContents, 'media', { isMainFrame: true, mediaTypes: ['video'] }),
     ]).then((answers) => {
-      assert.deepEqual(answers, [true, true, true, false, false, false, false, false, false, false, false])
+      assert.deepEqual(answers, [true, true, true, false, false, false, false, false, false, false, false, false])
     })
   })
 

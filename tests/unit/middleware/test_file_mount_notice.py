@@ -89,8 +89,6 @@ class TestTheNotice:
         assert meta["kind"] == FILE_MOUNT_ROW_KIND
         assert meta["provenance"] == {"source": "harness", "serving": False}
         assert row.content == DOWN_TEXT
-        # The Pregel path mints ids for a row a hook returns.
-        assert row.id is None
 
     async def test_down_already_said_is_not_repeated(self):
         state = _state(_mount_row(False), AIMessage(content="working"))

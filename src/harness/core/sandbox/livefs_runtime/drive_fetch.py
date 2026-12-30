@@ -247,11 +247,11 @@ class Fetcher:
         stop = min(item.size, (fetch.last + 1) * self.block)
         n = stop - start
         cache = self.cache
+        if self._cancel(fetch):
+            self._leave(fetch)
+            self.counts["fetch_cancelled"] += 1
+            return False
         with cache.lock:
-            if self._stale(fetch):
-                self._let_go(fetch)
-                self.counts["fetch_cancelled"] += 1
-                return False
             if item.gone or item.fd is None:
                 self._let_go(fetch)
                 fetch.error = fail(errno.EIO) if fetch.waiters else None
@@ -262,13 +262,16 @@ class Fetcher:
                 self.counts["block_refused"] += 1
                 return self._into_memory(fetch, start, stop, buf)
 
-            def sink(at: int, chunk: memoryview) -> None:
+            def wanted() -> None:
                 if self._cancel(fetch):
                     raise _Cancelled
+
+            def sink(at: int, chunk: memoryview) -> None:
+                wanted()
                 write_at(item.fd, chunk, at)
 
             try:
-                self.source.fetch(fetch.space, item.sha, start, stop, sink, buf)
+                self.source.fetch(fetch.space, item.sha, start, stop, sink, buf, wanted=wanted)
             except BaseException as exc:
                 # Nothing of a fetch that did not finish stays held.
                 cache.cut(item, fetch.first, fetch.last, fetch, n)
@@ -292,9 +295,12 @@ class Fetcher:
         """For the reads waiting on it, when the cache has no room; a fetch
         ahead no read waits on is dropped."""
         with self.cache.lock:
-            if fetch.stream is not None and not fetch.waiters:
+            dropped = fetch.stream is not None and not fetch.waiters
+            if dropped:
                 self._let_go(fetch)
-                return False
+        if dropped:
+            self._leave(fetch)
+            return False
         data = bytearray(stop - start)
 
         def sink(at: int, chunk: memoryview) -> None:
@@ -305,6 +311,11 @@ class Fetcher:
             fetch.data = bytes(data)
         except OSError as exc:
             fetch.error = exc
-        with self.cache.lock:
-            self._let_go(fetch)
+        self._leave(fetch)
         return False
+
+    def _leave(self, fetch: Fetch) -> None:
+        """``fetch`` ends with nothing on disk. Its blocks may still hold what
+        one cancelled off them wrote, which that one left alone as they were
+        this fetch's by then."""
+        self.cache.cut(fetch.item, fetch.first, fetch.last, fetch, 0)

@@ -2,7 +2,8 @@ import { Suspense, lazy, useCallback, useMemo, useState, type ComponentType } fr
 import { useTranslation } from 'react-i18next';
 import { answererName } from '@/lib/bots';
 import { flattenInline } from '@/lib/plainLine';
-import { matchSpans } from '@/lib/textMatch';
+import { writerName } from '@/lib/sharedThreads';
+import { matchSpans, searchedTerms } from '@/lib/textMatch';
 import { packKind } from './packKinds';
 import { Highlighted } from './PaletteRow';
 import { useShown, type TurnBodyProps } from './turnBody';
@@ -79,16 +80,19 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
   // layout effects run before its ref is set, and the render setting it
   // starts hands them a showMatch that reaches it.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const { preview, loading, failure } = useSearchPreview(target);
+  const { preview, loading, failure } = useSearchPreview(target, words);
   const side = target.kind === 'turn' ? target.side : null;
 
   // The words that matched are what the reader came for: each body brings
   // the first of them on the side that matched into view as it draws.
   // Keyed on the words' text, as the bodies key their scroll: a render of
-  // the palette that keeps them asks for no new scroll. (Search words hold
-  // no spaces.)
-  const wordsKey = words.join(' ');
-  const matchWords = useMemo(() => (wordsKey ? wordsKey.split(' ') : []), [wordsKey]);
+  // the palette that keeps them asks for no new scroll. Said together as
+  // typed on the side that matched, the words are one term, as the chat marks
+  // them; not over a line's end, which may be a paragraph's, where the
+  // renderer marks no phrase.
+  const said = preview && (side === 'user' ? preview.user_text : side === 'agent' ? preview.answer_text : `${preview.user_text}\n${preview.answer_text}`);
+  const wordsKey = said != null ? searchedTerms(said.replaceAll('\n', '\0'), words).join('\n') : '';
+  const matchWords = useMemo(() => (wordsKey ? wordsKey.split('\n') : []), [wordsKey]);
   const showMatch = useCallback(() => {
     if (scroller) scrollToMatch(scroller, side ?? 'user', matchWords);
   }, [scroller, side, matchWords]);
@@ -110,16 +114,16 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
     );
   }
   // A bot's conversation lives in Home, but its replies are the bot's (as `turnRow` says).
-  const agent = answererName(target.conversationOf && names.botName?.(target.conversationOf), names.isHome(preview.workspace_id), t);
+  const agent = target.kind === 'turn' && target.taskId ? t('commandPalette:palette.subagent') : answererName(target.conversationOf && names.botName?.(target.conversationOf), names.isHome(preview.workspace_id), t);
   const place = threadWhere(target.conversationOf, preview.workspace_id, preview.workspace_name, { ...names, t });
   const sides = [
-    { side: 'user', kicker: t('palette.you'), text: preview.user_text },
-    { side: 'agent', kicker: agent, text: preview.answer_text },
+    { side: 'user', kicker: writerName(preview.author, t), text: preview.user_text },
+    { side: 'agent', kicker: preview.source === 'post' ? writerName(preview.author, t) : agent, text: preview.answer_text },
   ].filter(({ text }) => text.trim() !== '');
   return (
     <div ref={setScroller} className="command-palette-pane-scroll">
       <div className="command-palette-pane-head">
-        <div className="command-palette-pane-title">{preview.title || t('palette.untitledThread')}</div>
+        <div className="command-palette-pane-title">{preview.title || t('commandPalette:palette.untitledThread')}</div>
         <div className="command-palette-pane-meta">
           {[place, names.when(preview.turn_at)].filter(Boolean).join(' · ')}
         </div>
@@ -127,8 +131,8 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
       {sides.map(({ side: which, kicker, text }) => (
         <section key={which} data-side={which} className="command-palette-pane-turn">
           <div className="command-palette-pane-kicker">{kicker}</div>
-          <Suspense fallback={<PlainBody text={text} words={words} onShown={showMatch} />}>
-            <MarkdownBody text={text} words={words} onShown={showMatch} />
+          <Suspense fallback={<PlainBody text={text} words={matchWords} onShown={showMatch} />}>
+            <MarkdownBody text={text} words={matchWords} onShown={showMatch} />
           </Suspense>
         </section>
       ))}

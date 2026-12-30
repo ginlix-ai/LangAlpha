@@ -115,6 +115,22 @@ async def test_misses_fill_via_one_batched_call(service):
 
 
 @pytest.mark.asyncio
+async def test_pre_currency_yahoo_quote_is_refetched_once(service):
+    svc, cache, install = service
+    ref = to_canonical("CSPX.L")
+    old_key = f"quote:v12:{ref.asset_class.value}:{ref.instrument_key}"
+    cache.store[old_key] = _row("CSPX.L", 7.92)
+    provider = _StubProvider({"CSPX.L": dict(_row("CSPX.L", 792), currency="USD")})
+    install(provider)
+
+    for _ in range(2):
+        [(_, quote)] = await svc.get_quotes([ref])
+        assert (quote["price"], quote["currency"]) == (792, "USD")
+    assert provider.calls == [["CSPX.L"]]
+    assert cache.store[old_key]["price"] == 7.92
+
+
+@pytest.mark.asyncio
 async def test_partial_hit_fetches_only_misses(service):
     svc, cache, install = service
     provider = _StubProvider({"AAPL": _row("AAPL"), "MSFT": _row("MSFT")})

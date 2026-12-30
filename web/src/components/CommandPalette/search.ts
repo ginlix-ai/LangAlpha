@@ -196,6 +196,7 @@ export function narrowAnswer(answer: SearchResponse, words: readonly string[]): 
       .map((hit) => ({ ...hit, match: matchSpans(hit.path, words) })),
     next_cursor: answer.next_cursor,
     failed: answer.failed,
+    corrected: answer.corrected,
   };
 }
 

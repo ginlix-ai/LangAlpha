@@ -111,14 +111,16 @@ async def threads(seed_workspace, test_db_pool, patched_get_db_connection, monke
         await saver.adelete_thread(thread_id)
 
 
-def _args(*threads: str, apply: bool = True, recheck: bool = False) -> argparse.Namespace:
+def _args(
+    *threads: str, apply: bool = True, select: backfill.Select = "stale"
+) -> argparse.Namespace:
     return argparse.Namespace(
         apply=apply,
         days=None,
         user=None,
         workspace=None,
         thread=list(threads),
-        recheck=recheck,
+        select=select,
         concurrency=2,
         pause=0,
     )
@@ -203,6 +205,36 @@ async def test_a_deploy_that_changes_the_projection_rekeys_every_stored_turn(
     assert await _rows(*both) == after
 
 
+async def test_recut_takes_only_threads_whose_slices_were_cut_by_older_code(
+    threads, monkeypatch, capsys
+):
+    both = (threads.whole, threads.dead)
+    await backfill._run(_args(*both))
+    before = await _rows(*both)
+
+    # New projection code over current slices: a read projects those quickly.
+    monkeypatch.setattr(
+        keys, "_PROJECTION_VERSION", f"{keys.LINES_VERSION}.{slices.SLICE_KEY}.next"
+    )
+    capsys.readouterr()
+    assert await backfill._run(_args(*both, select="recut")) == 0
+    assert capsys.readouterr().out.startswith("0 threads:")
+    assert await _rows(*both) == before
+
+    monkeypatch.setattr(slices, "SLICE_KEY", f"{slices.SLICE_KEY}-next")
+    monkeypatch.setattr(
+        keys, "_PROJECTION_VERSION", f"{keys.LINES_VERSION}.{slices.SLICE_KEY}.next"
+    )
+    # Part done, as a stopped run leaves it: the rerun takes the rest.
+    assert await backfill._run(_args(threads.whole, select="recut")) == 0
+    capsys.readouterr()
+    assert await backfill._run(_args(*both, select="recut")) == 0
+    out = capsys.readouterr().out
+    assert "1 candidate threads: 1 projected (2 turns)" in out
+    assert "left: 0 threads" in out
+    assert _all_current(await _rows(*both))
+
+
 async def test_a_bulk_row_update_is_found_by_a_recheck(threads, capsys):
     """An UPDATE leaves every key's epoch current but moves the row versions
     the keys cover, so only the read path's own check sees it."""
@@ -220,11 +252,11 @@ async def test_a_bulk_row_update_is_found_by_a_recheck(threads, capsys):
     assert await _candidates(*both) == {threads.dead: (1, 0)}
 
     capsys.readouterr()
-    assert await backfill._run(_args(*both, recheck=True)) == 0
+    assert await backfill._run(_args(*both, select="recheck")) == 0
     assert "1 projected (3 turns), 1 already current" in capsys.readouterr().out
     after = {(t, i): key for t, i, _, key, *_ in await _rows(*both)}
     assert [k for k in before if before[k] != after[k]] == [(threads.whole, i) for i in (0, 1, 2)]
     assert _all_current(await _rows(*both))
 
-    assert await backfill._run(_args(*both, recheck=True)) == 0
+    assert await backfill._run(_args(*both, select="recheck")) == 0
     assert "0 projected (0 turns), 2 already current" in capsys.readouterr().out

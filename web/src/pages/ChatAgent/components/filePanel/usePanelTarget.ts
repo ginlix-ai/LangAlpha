@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { CommentAsk } from '../viewers/html/comments/useCommentUi';
-import { packTabKind } from './tabKinds';
+import { packTabKind } from '@/lib/packTabs';
 import type { PanelTarget } from './types';
 import type { FileTabsApi } from './useFileTabs';
 import type { PreviewsApi } from './usePreviews';

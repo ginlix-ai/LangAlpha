@@ -11,12 +11,13 @@
  * kept, the rows past the fold, the error line. A cut here jumps the whole
  * transcript.
  */
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, ChevronDown, X } from 'lucide-react';
-import { AnimatePresence, motion, PresenceContext, usePresence } from '@/lib/framer';
+import { AnimatePresence, motion } from '@/lib/framer';
 import { DURATION, SPRING_FOLD } from '@/lib/motion';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { ListFold } from '@/components/ui/ListFold';
 import { SwapCell } from '@/components/ui/crossfade';
 import { cn } from '@/lib/utils';
 import type { QueuedArtifactComment } from '@/types/api';
@@ -58,24 +59,6 @@ function focusAfterKeep(from: HTMLElement, deck: HTMLElement | null, focusCompos
 type Line =
   | { kind: 'file'; key: string; title: string; shown: boolean }
   | { kind: 'comment'; key: string; comment: QueuedArtifactComment; shown: boolean };
-
-/**
- * A line of the deck: unfolds when it joins (not when the deck first draws),
- * folds behind the "more" toggle, and folds out before it is removed.
- */
-function DeckFold({ shown, children }: { shown: boolean; children: React.ReactNode }): React.ReactElement {
-  const [present, safeToRemove] = usePresence();
-  const quietStart = useContext(PresenceContext)?.initial === false;
-  // A line already folded away has nothing to close when it leaves.
-  useEffect(() => {
-    if (!present && !shown) safeToRemove?.();
-  }, [present, shown, safeToRemove]);
-  return (
-    <Disclosure open={present && shown} appear={!quietStart} onClosed={present ? undefined : safeToRemove}>
-      {children}
-    </Disclosure>
-  );
-}
 
 function Row({ comment, openers, onKeep }: {
   comment: QueuedArtifactComment;
@@ -243,7 +226,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
       <div className={cn('grid min-w-0', folds && 'max-h-[200px] overflow-y-auto')}>
         <AnimatePresence initial={false}>
           {lines.map((line) => (
-            <DeckFold key={line.key} shown={line.shown}>
+            <ListFold key={line.key} shown={line.shown}>
               {line.kind === 'file' ? (
                 <div className="truncate pb-0.5 pl-[34px] pr-1 pt-1.5 text-[11px]" style={muted}>
                   {line.title}
@@ -258,7 +241,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
                   }}
                 />
               )}
-            </DeckFold>
+            </ListFold>
           ))}
         </AnimatePresence>
       </div>

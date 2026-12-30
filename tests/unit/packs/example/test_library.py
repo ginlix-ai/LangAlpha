@@ -129,7 +129,7 @@ async def test_library_relay_checks_saved_consent_and_unknown_tools(
     grant = {
         **frames._grant(),
         "destination_url": library.url,
-        "tool_denylist": list(families.denied_tools(library.name, ["catalog"])),
+        "granted_capabilities": ["catalog"],
     }
     monkeypatch.setattr(relay, "fetch_grant_for_relay", AsyncMock(return_value=grant))
     pin = AsyncMock(side_effect=frames._Dialled)

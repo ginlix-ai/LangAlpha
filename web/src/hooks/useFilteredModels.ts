@@ -3,6 +3,7 @@ import type { ConfiguredProvider } from './useConfiguredProviders';
 import type { PlatformModelsResponse } from '@/types/platform';
 import type { NativeCompactionKind } from './useAllModels';
 import { getModelAccess } from './usePlatformModels';
+import type { SpeedOffer } from '@/lib/modelTuning';
 
 /**
  * Model metadata entry as returned by the `/api/v1/models` endpoint.
@@ -54,6 +55,9 @@ export interface ModelMetadataEntry {
   task_cost_estimate?: number;
   /** List price in USD per million tokens. Absent = no price known. */
   pricing?: { input: number; output: number };
+  /** The model's Flex and Fast speeds. Absent = the model has none. */
+  flex?: SpeedOffer;
+  fast?: SpeedOffer;
 }
 
 /** The model and level every `task_cost` figure is a multiple of. */
@@ -367,11 +371,12 @@ export interface GatewayIndex {
   borrows: Record<string, string[]>;
 }
 
-/** `vendor/name.with.dots:suffix` -> `name-with-dots`, lowercased: the
- *  server's `gateway_slug`, which the index is keyed by. */
+/** `vendor/name.with.dots:suffix` -> `name-with-dots`, lowercased, a point
+ *  spelled `p` (`glm-5p3`) read as one: the server's `gateway_slug`, which the
+ *  index is keyed by. */
 export function gatewaySlug(modelId: string): string {
   const id = modelId.split(':', 1)[0];
-  return id.slice(id.lastIndexOf('/') + 1).toLowerCase().replaceAll('.', '-');
+  return id.slice(id.lastIndexOf('/') + 1).toLowerCase().replaceAll('.', '-').replace(/(?<=\d)p(?=\d)/g, '-');
 }
 
 /** The tuning defaults a gateway's pick takes from the built-in its id matches
@@ -427,7 +432,10 @@ export interface ProviderRow {
  * or the name a gateway's catalog gives the model, while the built-in's
  * display_name names the manifest's model, which this entry may not route to.
  * Provider compaction does not carry over either: it rides on the manifest's
- * own request settings, which a custom entry never inherits.
+ * own request settings, which a custom entry never inherits. Nor does a
+ * speed: it rides on the manifest's own id or request, and the entry sends its
+ * own. On the ChatGPT sign-in Fast is the plan's, so an entry there has it,
+ * with no figure for what it spends.
  */
 export function withCustomModels(
   rawMetadata: Record<string, ModelMetadataEntry>,
@@ -442,6 +450,8 @@ export function withCustomModels(
     const {
       display_name: _shadowedLabel,
       native_compaction: _shadowedNative,
+      fast: _shadowedFast,
+      flex: _shadowedFlex,
       pricing,
       task_cost: measured,
       task_cost_estimate: estimate,
@@ -460,6 +470,7 @@ export function withCustomModels(
       && (cm.model_id || cm.name) === (shadowed.model_id ?? cm.name);
     metadata[cm.name] = {
       ...declared,
+      ...(sdk === 'codex' ? { fast: {} } : {}),
       ...(sameModel && pricing ? { pricing } : {}),
       ...(sameModel && measured ? { task_cost: measured } : {}),
       ...(sameModel && estimate !== undefined ? { task_cost_estimate: estimate } : {}),

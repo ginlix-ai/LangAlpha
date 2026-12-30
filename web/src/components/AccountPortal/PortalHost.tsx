@@ -231,6 +231,8 @@ function PortalFrame({ slot, setStatus, onNav, returning, onReturned }: {
   const [following, setFollowing] = useState<{ to: string; from: string } | null>(null);
   // The last `navigate` sent: an answer to an earlier one is stale.
   const lastNavigate = useRef(0);
+  // The portal went out of sight since it was last told where to be.
+  const away = useRef(false);
   // The `navigate` on its way and the page it asked for. Until it is answered
   // the portal is moving, so the frame stays hidden even where the address is
   // back on the page the portal was showing.
@@ -413,6 +415,7 @@ function PortalFrame({ slot, setStatus, onNav, returning, onReturned }: {
 
   // The address moved under the portal: the rail, a link, Back.
   useEffect(() => {
+    if (page === null) away.current = connected;
     // A page the portal could not show is offered at top level, not asked for again.
     if (page === null || !connected || stuck !== null) return;
     if (pending !== null) {
@@ -420,8 +423,16 @@ function PortalFrame({ slot, setStatus, onNav, returning, onReturned }: {
       if (pending.to === page) return;
     } else if (page === at) {
       if (title) actions?.publishTitle(title, here);
+      // Back on the page it kept: told so, the portal reads it again. No move,
+      // so the frame shows at once and the answer is nothing to wait for.
+      if (away.current) {
+        away.current = false;
+        lastNavigate.current += 1;
+        postToPortal(frameRef.current, origin, { type: 'navigate', path: page, id: lastNavigate.current });
+      }
       return;
     }
+    away.current = false;
     // Still landing where the portal went.
     if (following !== null) return;
     lastNavigate.current += 1;

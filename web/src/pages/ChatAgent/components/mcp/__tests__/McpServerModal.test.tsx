@@ -234,6 +234,20 @@ describe('McpServerModal: header picker', () => {
     );
   });
 
+  it('refuses Import all while two rows would send the same header name', async () => {
+    const onImportAll = vi.fn();
+    render(<McpServerModal {...baseProps} onImportAll={onImportAll} />);
+    typeEntry('{"one":{"url":"https://one.example.com/mcp"},"two":{"command":"npx"}}');
+    fireEvent.click(screen.getByRole('button', { name: /add header/i }));
+    fireEvent.click(screen.getByRole('button', { name: /add header/i }));
+    for (const value of screen.getAllByPlaceholderText(/^value$/i)) {
+      fireEvent.change(value, { target: { value: 'EXAMPLE-TOKEN' } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Import all 2' }));
+    expect(await screen.findByText(/each header name can appear only once/i)).toBeInTheDocument();
+    expect(onImportAll).not.toHaveBeenCalled();
+  });
+
   it('refuses the save while two rows would send the same header name', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(<McpServerModal {...baseProps} onSubmit={onSubmit} />);

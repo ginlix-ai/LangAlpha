@@ -93,9 +93,9 @@ def test_a_step_steering_made_has_no_cut():
 
 def _due_request(**state):
     return SimpleNamespace(
-        model=SimpleNamespace(model_name="claude-opus-5-5"),
+        model=SimpleNamespace(model_name="claude-opus-5-6"),
         system_message=SimpleNamespace(content="Prompt B."),
-        state={STATE_SYSTEM_PIN: {"model": "claude-opus-5-5", "content": "Prompt A.", "stale": True}, **state},
+        state={STATE_SYSTEM_PIN: {"model": "claude-opus-5-6", "content": "Prompt A.", "stale": True}, **state},
     )
 
 
@@ -406,7 +406,7 @@ def _compaction(payload: dict) -> AIMessage:
     return AIMessage(
         content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
         id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "compaction"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
         usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
     )
 

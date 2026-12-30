@@ -13,8 +13,8 @@ Each save is one object whichever door it comes through, so a refusal added
 to a route cannot skip its sign-in: ``CatalogAdd`` (Plugins), ``WorkspaceAdd``,
 ``ServerEdit`` (from either) and ``BrokerageAdd``, which only a sign-in saves.
 The fifth thing a sign-in saves is a plugin whose one remote server needs it,
-installed by the plugin's own commit. A sign-in replaces a save's check,
-never its decision about whether the row is switched on.
+installed by the plugin's own commit. A sign-in replaces a save's check, and
+one that adds a server or reconnects it switches the row on.
 """
 
 from __future__ import annotations
@@ -187,6 +187,10 @@ class _Add:
     async def after_write(self) -> None:
         return None
 
+    async def after_connect(self) -> None:
+        """What a sign-in owes once the row and its connection are stored."""
+        await self.after_write()
+
     async def _insert(self) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -211,7 +215,8 @@ class _Add:
 
 class CatalogAdd(_Add):
     """``POST /api/v1/mcp/servers``. No ``enabled`` is written, so the row
-    takes the insert's default."""
+    takes the insert's default, off; a sign-in switches it on once its
+    connection is stored, so a row left without one is never on."""
 
     kind = PendingKind.SERVER
 
@@ -219,6 +224,9 @@ class CatalogAdd(_Add):
         return await create_catalog_server(
             self.user_id, self.server.name, **self.server.to_catalog_fields()
         )
+
+    async def after_connect(self) -> None:
+        await switch_on(self.user_id, self.server.name)
 
 
 class WorkspaceAdd(_Add):
@@ -539,7 +547,7 @@ class _AddFinish:
         await _refused(self.save.write(store), self.save.user_id)
 
     async def after_connect(self) -> None:
-        await self.save.after_write()
+        await self.save.after_connect()
 
 
 class _EditFinish:

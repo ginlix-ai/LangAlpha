@@ -25,6 +25,8 @@ export const PLAN_URL: string | null = consoleUrl('plans');
 
 export const INTEGRATIONS_URL: string | null = consoleUrl('integrations');
 
+export const ORGANIZATION_URL: string | null = consoleUrl('organization');
+
 /** The hosted onboarding questions; null where this app asks them. */
 export const ONBOARDING_USE_URL: string | null = consoleUrl('onboarding/use');
 

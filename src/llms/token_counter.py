@@ -12,6 +12,15 @@ from .llm import LLM
 logger = logging.getLogger(__name__)
 
 
+def cached_input_tokens(details: Dict[str, Any]) -> Optional[int]:
+    """Cached tokens in a LangChain input_token_details dict, which names them
+    after the service tier on one of OpenAI's (``flex_cache_read``)."""
+    for key in ("cache_read", "flex_cache_read", "priority_cache_read"):
+        if details.get(key) is not None:
+            return details[key]
+    return None
+
+
 def extract_cache_from_details(details: Dict[str, Any]) -> Dict[str, Any]:
     """Extract cache token counts from a LangChain input_token_details dict.
 
@@ -29,7 +38,7 @@ def extract_cache_from_details(details: Dict[str, Any]) -> Dict[str, Any]:
     result = {}
 
     # Cache reads
-    cache_read = details.get('cache_read')
+    cache_read = cached_input_tokens(details)
     if cache_read is not None and cache_read > 0:
         result['cached_tokens'] = cache_read
 
@@ -38,8 +47,12 @@ def extract_cache_from_details(details: Dict[str, Any]) -> Dict[str, Any]:
     cache_1h = details.get('ephemeral_1h_input_tokens')
 
     # Override from cache_creation field if present (dict or int)
-    if 'cache_creation' in details:
-        cache_creation = details['cache_creation']
+    written = next(
+        (k for k in ('cache_creation', 'flex_cache_creation', 'priority_cache_creation') if k in details),
+        None,
+    )
+    if written is not None:
+        cache_creation = details[written]
         if isinstance(cache_creation, dict):
             cache_5m = cache_creation.get('ephemeral_5m_input_tokens', cache_5m)
             cache_1h = cache_creation.get('ephemeral_1h_input_tokens', cache_1h)

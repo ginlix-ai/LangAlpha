@@ -7,7 +7,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { insertOptimisticThread } from '@/lib/threadListCache';
-import type { Thread } from '@/types/api';
+import type { Speed, Thread } from '@/types/api';
 import { sentMessageWords } from '../components/messageList/sentMessage';
 import { createThreadWithTitle } from '../utils/api';
 import { bumpThreadNavOrder } from '../hooks/navOrderFreeze';
@@ -23,14 +23,16 @@ export interface EnsureThreadIdArgs {
   platform: string | null | undefined;
   /** The user's zone, which the title reads relative dates on. */
   timezone: string;
+  /** The model the send names; absent when it follows the account's default. */
+  llmModel?: string;
   /** The composer's subagents pick for the new thread; absent leaves the
    *  owner's default to the server. */
   subagentsAllowed?: boolean;
-  /** The thread's own effort and fast mode, picked before it existed; absent
+  /** The thread's own effort and speed, picked before it existed; absent
    *  leaves the thread following Settings. Not the turn's level, which the
    *  send carries on its own. */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
   /** In a shared workspace, the thread starts shared with everyone there. */
   sharedWithWorkspace?: boolean;
   queryClient: QueryClient;
@@ -58,9 +60,10 @@ export async function ensureThreadId({
   title,
   platform,
   timezone,
+  llmModel,
   subagentsAllowed,
   reasoningEffortOverride,
-  fastModeOverride,
+  speedOverride,
   sharedWithWorkspace,
   queryClient,
   threadIdRef,
@@ -82,9 +85,10 @@ export async function ensureThreadId({
       title,
       platform,
       timezone,
+      llmModel: llmModel ?? null,
       subagentsAllowed,
       reasoningEffort: reasoningEffortOverride,
-      fastMode: fastModeOverride,
+      speed: speedOverride,
       sharedWithWorkspace,
     });
     // Stop landed during the round-trip: adopting the id now (navigate,

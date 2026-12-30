@@ -307,6 +307,32 @@ class TestSandboxDelegation:
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("recreatable", [True, False])
+    async def test_a_sandbox_cleanup_could_not_delete_is_left_to_the_sweep(
+        self, mock_create_provider, mock_provider, mock_runtime, recreatable
+    ):
+        """Its computer may be gone by then, and nothing else would name it."""
+        from harness.core.sandbox.sandbox import Sandbox
+
+        mock_create_provider.return_value = mock_provider
+        type(mock_provider).recreatable = recreatable
+        sandbox = Sandbox(config=_make_config())
+        sandbox.runtime = mock_runtime
+        sandbox.sandbox_id = "s"
+        sandbox.release_for_removal()
+        mock_runtime.delete.side_effect = RuntimeError("refused")
+
+        with patch("harness.core.sandbox.sandbox.report_abandoned", AsyncMock()) as report:
+            await sandbox.cleanup()
+        if recreatable:
+            report.assert_awaited_once_with(
+                "daytona", "s", "its delete failed: RuntimeError"
+            )
+        else:
+            report.assert_not_awaited()
+
+    @patch("harness.core.sandbox.sandbox.create_provider")
+    @pytest.mark.asyncio
     async def test_close_routes_to_provider(
         self, mock_create_provider, mock_provider, mock_runtime
     ):

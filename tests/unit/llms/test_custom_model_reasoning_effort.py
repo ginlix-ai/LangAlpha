@@ -240,7 +240,7 @@ class TestAShadowOnAnotherApiKeepsOnlyItsOwnControl:
     _URL = {"base_url": "https://gateway.example/v1"}
 
     def test_claude_over_chat_completions_gets_no_anthropic_keyword(self):
-        client = _build(self._gateway("claude-sonnet-5-5"), reasoning_effort="high", **self._URL)
+        client = _build(self._gateway("claude-sonnet-5-6"), reasoning_effort="high", **self._URL)
         assert "output_config" not in (client.model_kwargs or {})
         assert not client.metadata.get("reasoning_effort")
 
@@ -254,7 +254,7 @@ class TestAShadowOnAnotherApiKeepsOnlyItsOwnControl:
         assert client.reasoning == {"effort": "high"}
 
     def test_claude_over_the_messages_api_keeps_its_control(self):
-        client = _build(self._gateway("claude-sonnet-5-5", provider="anthropic"), reasoning_effort="high")
+        client = _build(self._gateway("claude-sonnet-5-6", provider="anthropic"), reasoning_effort="high")
         assert client.metadata["reasoning_effort"] == "high"
 
 

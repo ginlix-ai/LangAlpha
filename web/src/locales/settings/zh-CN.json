@@ -18,7 +18,7 @@
     "needs": "需要先开启“{{name}}”",
     "preview": "预览",
     "defaultLabel": "默认",
-    "costLabel": "代价",
+    "costLabel": "须知",
     "on": "开启",
     "off": "关闭",
     "isOn": "“{{name}}”已开启",
@@ -103,6 +103,14 @@
       "good_to_know": "你仍需在 Mac 上确认开启同步。",
       "caution": "关闭后将停止同步。macOS 可能会保留已下载的副本。"
     },
+    "prompt_suggestions": {
+      "label": "下一条消息建议",
+      "description": "每次回复后，空输入框会显示你接下来可能想发的消息。按 Tab 键（手机上点箭头）即可填入，也可以直接输入自己的内容。",
+      "cost": "每次回复多一次简短的模型调用",
+      "on_if": "你经常接着上一条回复继续追问。",
+      "off_if": "你觉得建议分散注意力，或不想有额外的模型调用。",
+      "good_to_know": "你点发送之前不会发出任何内容。使用你自己的 API 密钥或订阅时，会在回复刚结束、费用较低时读取整个对话，这次调用计入你的账户。可在“设置”的“模型”页选择读取的范围。"
+    },
     "wakeups": {
       "label": "唤醒",
       "description": "让 Agent 自己回到对话里接着完成任务：在指定时间、每隔几分钟、价格变动时，或它下的订单成交时。待触发的唤醒显示在输入框上方和“状态”面板中，随时可以在那里取消。",
@@ -137,9 +145,9 @@
     },
     "idle_compaction": {
       "label": "空闲时压缩",
-      "description": "长的 Claude 对话空闲时，在它一小时的提示词缓存过期之前先做好摘要，这样你下次发消息时既不用等摘要，也不必把整段对话重新发送一遍。只在缓存能保留一小时的情况下生效：Claude Code 模式，以及通过 Claude 登录（旧版）使用时。",
+      "description": "长的 Claude 对话空闲时，在它一小时的提示词缓存过期之前先做好摘要，这样你下次发消息时既不用等摘要，也不必把整段对话重新发送一遍。只在 Claude Code 模式下生效，那里的缓存能保留一小时。",
       "cost": "每次摘要约等于一轮的费用",
-      "on_if": "你使用 Claude Code 模式或 Claude 登录，并且常在休息之后回到长对话。",
+      "on_if": "你使用 Claude Code 模式，并且常在休息之后回到长对话。",
       "off_if": "你经常把长对话放下就不再回来：无论你是否回来，摘要都会运行。",
       "good_to_know": "每次摘要都要从仍有效的缓存中读取整个对话，再写出摘要，费用和一轮对话相当。"
     },
@@ -151,9 +159,13 @@
       "label": "Claude Code 模式",
       "description": "通过 Claude Code 运行你的 Claude 对话，用量计入你自己的 Claude 套餐。它用专为 {{brand}} 生成的 setup token 登录。Claude Code 在你自己的电脑上运行；如果此服务器提供该选项，也可以在云端计算机上运行，使用你的 setup token。请在设置的“模型接入”中选择运行位置。"
     },
-    "claude_oauth": {
-      "label": "Claude 登录（旧版）",
-      "description": "通过登录你的 Claude 账户使用 Claude Pro 或 Max 套餐，由 {{brand}} 直接调用 Claude。Claude Code 模式将取代它。"
+    "file_mentions": {
+      "label": "用 @ 引用文件",
+      "description": "在输入框中输入 @ 时，列出工作区的文件，而不是你的对话和 Bot。输入对话或 Bot 的标识，也能找到它。",
+      "cost": "不产生额外费用",
+      "on_if": "你经常边输入边让 Agent 看某个文件。",
+      "off_if": "你提到对话和 Bot 的时候比文件多。",
+      "good_to_know": "无论开关，都可以从文件面板把文件加进消息。在群聊中，@ 仍用来呼叫 Bot。"
     },
     "page_tabs": {
       "label": "页面标签",
@@ -215,6 +227,35 @@
   "subagentsDefaultDesc": "允许 Agent 将工作分派给子 Agent。所有对话都遵循此设置，除非你在某个对话的聊天输入框中将其切换为相反设置。",
   "ownContext": "在共享工作区中使用我的偏好和记忆",
   "ownContextDesc": "你在共享工作区发消息时，Agent 会按你的回答偏好作答，并可读取你的记忆。在与工作区共享的对话中，它的回答对工作区成员可见。",
+  "othersCallBots": "允许别人调用我的 Bot",
+  "othersCallBotsDesc": "他们可以在你们共同的群聊中调用你的 Bot，费用从你的积分中扣除。",
+  "othersCallBotsDenied": {
+    "organization": "你的组织不允许这样做",
+    "deployment": "此部署不允许这样做"
+  },
+  "speed": {
+    "title": "速度",
+    "desc": "“快速”响应更快，费用也更高；Flex 更便宜，但可能慢几分钟。",
+    "costBoth": "在 {{model}} 上，“快速”：{{fast}}；Flex：{{flex}}。",
+    "costOne": "在 {{model}} 上，“{{speed}}”：{{cost}}。",
+    "lacksToo": "该模型不支持“{{speed}}”，选了也会以标准速度运行。",
+    "lacks": "{{model}} 不支持“{{speed}}”，选了也会以标准速度运行。",
+    "lacksBoth": "{{model}} 两种都不支持，无论怎么选，都会以标准速度运行。",
+    "needsPlan": "在 {{model}} 上使用“{{speed}}”需要更高级的套餐，升级前会以标准速度运行。",
+    "sameAsChat": "与对话相同",
+    "chat": "对话",
+    "chatResult": "对话速度",
+    "chatDesc": "你发送的消息，以及汇报回对话的结果。每个对话都可以单独更改。",
+    "wakeups": "唤醒",
+    "wakeupsResult": "唤醒速度",
+    "wakeupsDesc": "Agent 自己回到对话继续工作时。",
+    "automations": "自动化",
+    "automationsResult": "自动化速度",
+    "automationsDesc": "所有自动化，无论由什么触发。每个自动化都可以单独更改。",
+    "background": "后台任务",
+    "backgroundResult": "后台任务速度",
+    "backgroundDesc": "机器人笔记等不需要你等待结果的任务。"
+  },
   "defaultModelChange": {
     "title": "将 {{model}} 设为默认模型？",
     "title_pair": "将 {{model}} 设为默认模型？",
@@ -331,6 +372,11 @@
     "guidanceDetailed": "完整",
     "coldCompaction": "长对话闲置后先总结",
     "coldCompactionDesc": "隔一段时间再回到较长的对话时，系统会在你发送下一条消息前先总结，比重新处理整段对话更省费用。",
+    "suggestionContext": "下一条消息建议",
+    "suggestionContextDesc": "空输入框中的建议依据什么生成。“最近消息”用后台模型读取最近几条消息，如果你的回复使用积分，会收取少量费用；“完整对话”还了解之前的工作，费用计入上一条回复所用的账户。“自动”在使用你自己的密钥或订阅时选“完整对话”，其他情况选“最近消息”。",
+    "suggestionAuto": "自动",
+    "suggestionDigest": "最近消息",
+    "suggestionThread": "完整对话",
     "fetchModel": "网页抓取模型",
     "fetchModelDesc": "用于提取网页内容。",
     "compactionModel": "上下文压缩模型",
@@ -424,7 +470,7 @@
   "composerGroup": "输入框",
   "artifacts": {
     "destination": "评论发送到",
-    "destinationDesc": "每条评论的默认去向。可在评论框里为单条评论另选对话；把文件绑定到对话后，它的评论都会发到那里。",
+    "destinationDesc": "每条评论的默认去向。可在评论框里为单条评论另选对话；把文件绑定到对话后，它的评论都会发到那里。选择第一项时，Bot 交办的工作会发给该 Bot。",
     "destinationBeside": "文件旁的对话",
     "destinationCreator": "生成它的对话",
     "destinationNew": "新对话",
@@ -572,7 +618,7 @@
       "needsInput": "等待输入",
       "finished": "已完成，未查看",
       "untitled": "未命名对话",
-      "empty": "没有正在运行或等待您处理的任务。",
+      "empty": "没有正在运行或等待你处理的任务。",
       "more": "还有 {{count}} 个"
     },
     "signedOut": {

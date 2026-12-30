@@ -138,7 +138,7 @@ export function FallbackModelsPicker({
           className="inline-flex items-center px-2 py-1 rounded text-xs font-medium"
           style={{
             border: "1px dashed var(--color-border-default)",
-            color: "var(--color-accent-primary)",
+            color: "var(--color-graphite)",
           }}
         >
           + {t("settings:addModels")}
@@ -193,8 +193,8 @@ export function FallbackModelsPicker({
                       key={m}
                       type="button"
                       onClick={() => handleToggle(m)}
-                      data-selected={isSelected || undefined}
-                      className="w-full flex items-center justify-between gap-2 px-2 row-inset rounded-md text-xs transition-colors text-(--color-text-primary) data-selected:text-(--color-accent-light) data-selected:bg-(--color-accent-soft) not-data-selected:hover:bg-(--color-bg-elevated)"
+                      aria-pressed={isSelected}
+                      className="w-full flex items-center justify-between gap-2 px-2 row-inset rounded-md text-xs transition-colors text-(--color-text-primary) aria-pressed:text-(--color-graphite) aria-pressed:bg-(--color-graphite-soft) aria-[pressed=false]:hover:bg-(--color-bg-hover)"
                     >
                       <span>{modelLabel(m, metadata)}</span>
                       <PayerBadge payer={payers?.[m]} className="ml-auto" />

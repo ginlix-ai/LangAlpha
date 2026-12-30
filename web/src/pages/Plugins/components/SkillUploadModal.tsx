@@ -63,12 +63,15 @@ export function SkillUploadModal({
   onClose,
   onUpload,
   workspaceId = null,
+  stacked = false,
 }: {
   onClose: () => void;
   /** Resolves to the stored skill, which the dialog names on its way out. */
   onUpload: (file: File, onProgress: (percent: number) => void) => Promise<SkillInfo | undefined>;
   /** Where the skill lands: one workspace, or null for every workspace. */
   workspaceId?: string | null;
+  /** Opened over another dialog, which dims the page for both. */
+  stacked?: boolean;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -314,6 +317,7 @@ export function SkillUploadModal({
       }
       onClose={onClose}
       closeDisabled={uploading}
+      stacked={stacked}
       width="narrow"
       footer={footer}
     >
@@ -337,7 +341,7 @@ export function SkillUploadModal({
           }}
           onDragLeave={() => setDragOver(false)}
           onDrop={drop}
-          // Keyboard focus is the accent edge with its halo drawn inside: the
+          // Keyboard focus is the graphite edge with its halo drawn inside: the
           // zone opens the dialog's body, which scrolls and has no top padding,
           // so anything drawn outside the zone loses its top edge to the clip.
           // Read off the same pointer record that holds every other ring off.
@@ -345,7 +349,7 @@ export function SkillUploadModal({
             'flex flex-col items-center justify-center gap-1.5 rounded-md py-8 px-4 cursor-pointer text-center',
             'border border-dashed focus-visible:outline-hidden',
             dragOver ? 'border-[color:var(--color-accent-primary)]' : 'border-[color:var(--color-border-muted)]',
-            '[:root:not([data-pointer-focus])_&:focus-visible]:border-solid [:root:not([data-pointer-focus])_&:focus-visible]:border-[color:var(--color-accent-primary)] [:root:not([data-pointer-focus])_&:focus-visible]:shadow-[inset_0_0_0_1px_var(--color-accent-soft)]',
+            '[:root:not([data-pointer-focus])_&:focus-visible]:border-solid [:root:not([data-pointer-focus])_&:focus-visible]:border-[color:var(--color-graphite)] [:root:not([data-pointer-focus])_&:focus-visible]:shadow-[inset_0_0_0_1px_var(--color-graphite-soft)]',
           )}
           style={{ color: 'var(--color-text-tertiary)' }}
         >

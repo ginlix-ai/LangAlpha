@@ -142,7 +142,7 @@ describe('useSubagentTabs — workflow-child transcript hydration', () => {
     const { rendered, flushHydrate } = harness(vi.fn());
     act(() => rendered.result.current.handleOpenSubagentTask({ subagentId: CHILD, status: 'completed' }));
     await act(async () => flushHydrate());
-    const chatActions = { threadId: 'thread-1', navigation: {}, sendInstruction: vi.fn() };
+    const chatActions = { threadId: 'thread-1', navigation: {}, sendInstruction: vi.fn(), readRuns: vi.fn() };
     const source = () => {
       const { getAgent, subagentTranscripts } = rendered.result.current;
       return { messages: [], getAgent, subagentTranscripts, chatActions };
@@ -190,7 +190,7 @@ describe('useSubagentTabs — workflow-child transcript hydration', () => {
     }
     const source = () => ({
       messages: [], getAgent: current().getAgent, subagentTranscripts: current().subagentTranscripts,
-      chatActions: { threadId: 'thread-1', navigation: {}, sendInstruction: vi.fn() },
+      chatActions: { threadId: 'thread-1', navigation: {}, sendInstruction: vi.fn(), readRuns: vi.fn() },
     });
     const { reader, publish } = createTranscriptStore(source());
     expect(reader.conversation(CHILD)?.agent).toMatchObject({

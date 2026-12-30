@@ -298,6 +298,7 @@ async def suggest_bot_names(
                 user_prompt=build_user_prompt(description, names, note, shown),
                 response_schema=BotNamesSchema,
                 slot="background",
+                waited_on=True,
             ),
             timeout=_LLM_TIMEOUT_S,
         )

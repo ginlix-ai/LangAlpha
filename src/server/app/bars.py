@@ -13,12 +13,12 @@ three access modes over the same envelope-v4 cache the legacy router uses:
 """
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from src.data_client.normalize import listing_currency, series_lineage
+from src.data_client.normalize import bar_in_progress, is_future, listing_currency, series_lineage
 from market_protocol import (
     OHLCV_SCHEMAS,
     AssetClass,
@@ -33,8 +33,9 @@ from market_protocol import (
     to_legacy_api,
 )
 from market_protocol.intervals import is_intraday_schema, legacy_for_schema
-from src.data_client.freshness import measure_bars, measure_daily
+from src.data_client.freshness import measure_daily
 from src.data_client.instrument_clock import clock_for
+from src.packs.finance.chart_freshness import measure_chart
 from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.daily_cache_service import DailyCacheService
 from src.server.services.cache.intraday_cache_service import IntradayCacheService
@@ -284,7 +285,15 @@ async def get_bars(
     # Header lineage rides on the fetch result — no second cache read.
     env_header = result.header or {}
     header = _series_header(ref, schema, env_header, result)
-    records = _shape_records(bars, phase, live=(mode != "before"), tier=header.tier)
+    # An open venue's newest daily bar can be a finished day's: a futures venue
+    # reopens in the evening for the next day. And a future's still takes late
+    # prints just after its close.
+    head_phase = phase
+    if schema == "ohlcv-1d" and bars and (phase == "open" or is_future(ref)):
+        head_day = clock.trading_date_of(_bar_time(bars[-1]))
+        forming = bar_in_progress(head_day, ref, "1day", datetime.now(timezone.utc), tier=header.tier)
+        head_phase = "open" if forming else "closed"
+    records = _shape_records(bars, head_phase, live=(mode != "before"), tier=header.tier)
     series = Series(header=header, records=records).model_dump(
         by_alias=True, mode="json", exclude=_WIRE_EXCLUDE,
     )
@@ -314,9 +323,9 @@ async def get_bars(
     if mode != "before":
         source = series_publisher(env_header) or None
         measured = (
-            measure_bars(
-                legacy_symbol, interval, result.data or [], is_index=is_index,
-                source=source, tier=header.tier,
+            await measure_chart(
+                legacy_symbol, interval, result.data or [], ref=ref,
+                is_index=is_index, tier=header.tier, source=source, user_id=user_id,
             )
             if intraday
             else measure_daily(legacy_symbol, result.data or [], is_index=is_index, source=source)

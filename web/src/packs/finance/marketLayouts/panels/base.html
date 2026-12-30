@@ -137,6 +137,13 @@
       canvas.width = innerWidth;
       canvas.height = innerHeight;
       const copy = document.documentElement.cloneNode(true);
+      // A copy forgets how far each list was scrolled, and an image cannot scroll: its rows move instead.
+      const copies = copy.querySelectorAll('*');
+      document.documentElement.querySelectorAll('*').forEach((el, i) => {
+        if (!el.scrollTop) return;
+        copies[i].style.overflow = 'hidden';
+        for (const row of copies[i].children) row.style.transform = 'translateY(' + -el.scrollTop + 'px)';
+      });
       copy.querySelectorAll('script,meta').forEach(el => el.remove());
       const plot = document.querySelector('#custom-plot');
       if (plot) {

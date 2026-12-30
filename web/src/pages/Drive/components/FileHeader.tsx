@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Code2, Eye, MoreHorizontal, Pencil } from 'lucide-react';
+import { Code2, Eye, Link2, MoreHorizontal, Pencil } from 'lucide-react';
 import { HeaderButton } from '@/components/mcp/McpPrimitives';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,6 +25,7 @@ import { EntryMenuItems } from './EntryMenuItems';
 import { EntryName } from './EntryName';
 import { MemoChip } from './MemoBadges';
 import { Crumbs } from './Crumbs';
+import { SharedMarker } from './SharedMarker';
 import { BackButton, ClosePane, ICON_BUTTON, PaneAction } from './PaneFrame';
 
 /** The save's quiet mark beside the editor's buttons. */
@@ -66,7 +67,7 @@ export function FileHeader({ path, entry, mobile, editor, edit, html, comments, 
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { back, backTo, leaveEditor, pageAction, fileCrumbs } = useDriveContext();
+  const { here: { allows }, ask, back, backTo, leaveEditor, pageAction, fileCrumbs } = useDriveContext();
   const backLabel = backTo === 'memos' ? t('drive:backToMemos') : t('drive:backToFolder');
   const mark = useSaveMark(editor);
   const { session, dirty } = editor;
@@ -90,6 +91,7 @@ export function FileHeader({ path, entry, mobile, editor, edit, html, comments, 
           <div className="drive-file-name-row">
             <h2 className="drive-file-name"><EntryName name={name} title={path} /></h2>
             {memoState(entry).kind === 'memo' && <MemoChip />}
+            {entry && <SharedMarker entry={entry} />}
           </div>
           {/* The line is there before the entry is, so the header never grows under the reader. */}
           <p className="drive-file-meta" title={entry ? formatTimestamp(entry.modified_at, locale) : undefined}>{meta || '\u00a0'}</p>
@@ -138,6 +140,10 @@ export function FileHeader({ path, entry, mobile, editor, edit, html, comments, 
                 {edit !== 'none' && (
                   // On a phone the name needs the row: the action keeps its icon.
                   <PaneAction icon={Pencil} label={t('drive:actions.edit')} compact={mobile} onClick={editor.start} disabled={edit === 'waiting'} />
+                )}
+                {/* On a phone the menu's first item, as the name needs the row. */}
+                {allows.change && !mobile && (
+                  <PaneAction icon={Link2} label={t('drive:actions.shareShort')} compact={false} onClick={() => ask.share(entry)} />
                 )}
                 {pageAction}
                 <DropdownMenu>

@@ -322,12 +322,12 @@ SKILLS: tuple[PlacedSkill, ...] = (
     PlacedSkill(
         SkillDefinition(
             name="dashboard-page",
-            description="The user's own LangAlpha Dashboard: build or change the page they see when they open LangAlpha, with live market data and custom data refreshed on a schedule",
+            description="The user's own Dashboard: build or change the home page they see when they open the app, with live market data and custom data refreshed on a schedule",
             skill_md_path="skills/dashboard-page/SKILL.md",
             command="dashboard",
         ),
         after="interactive-dashboard",
-        # Its apps read the LangAlpha kit from this skill's references.
+        # Its apps read the dashboard kit from this skill's references.
         needed_by=("interactive-dashboard",),
     ),
     PlacedSkill(

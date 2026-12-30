@@ -26,11 +26,18 @@ from .drive_protocol import (
     errno_for,
     read_frames,
 )
-from .drive_ranges import Connections, get_range
-from .remote import REQUEST_TIMEOUT_S, THROTTLE_BUDGET_S, Remote, fail
+from .drive_ranges import Answer, Connections, Span, get_range, retry_after
+from .remote import REQUEST_TIMEOUT_S, Remote, fail
 
 #: A save of the largest file over a slow link, or a ``texts`` page.
 BULK_TIMEOUT_S = 180
+#: Seconds without a byte of a ranged read before it is asked for again: under
+#: half of what one is tried for (``drive_source.FETCH_FOR_S``).
+RANGE_TIMEOUT_S = 40
+#: Seconds after a large file's request began past which it is not sent again
+#: here (a dropped connection, a new token, a throttle): the fetch it is for
+#: has a deadline (``drive_source.FETCH_FOR_S``) and asks again itself.
+AGAIN_WITHIN_S = 15.0
 
 _JSON = {"Content-Type": "application/json"}
 
@@ -67,13 +74,6 @@ class Refused(OSError):
         self.retry_after = retry_after
 
 
-def _retry_after(resp) -> float | None:
-    try:
-        return max(float(resp.getheader("Retry-After")), 0.0)
-    except (TypeError, ValueError):
-        return None
-
-
 def _message(body: bytes) -> str | None:
     try:
         answer = json.loads(body)
@@ -92,7 +92,7 @@ class DriveClient:
         self.feed = Remote(config_path, FEED_WAIT_S + 20, pacer=self.quick)
         #: Ranges of large files through the server (``content_into``), as
         #: many at once as the block cache fetches, each kept alive.
-        self.ranges = Connections(BULK_TIMEOUT_S, RANGE_POOL)
+        self.ranges = Connections(RANGE_TIMEOUT_S, RANGE_POOL)
 
     @staticmethod
     def _answer(status: int, data: bytes, ok: tuple[int, ...] = (200,)) -> dict:
@@ -176,30 +176,24 @@ class DriveClient:
         "link", "url", "expires_in", "size"}`` (a signed GET on the store) or
         ``{"via": "api", "size"}`` (``content_into``). ENOENT once the space
         no longer holds that version."""
-        return self._get("source", {"space": space, "sha256": sha})
+        status, _, data = self.quick.request(
+            "GET", f"{ACTION_PREFIX}/source", {"space": space, "sha256": sha}, within=AGAIN_WITHIN_S)
+        return self._answer(status, data)
 
     def content_into(
-        self, space: str, sha: str, start: int, end: int, sink: Callable[[memoryview], None], buf: memoryview
-    ) -> None:
-        """Bytes ``start`` to ``end`` (exclusive) of ``sha``, handed to ``sink``
-        as they arrive. A 401 reads the token file again and a 429 waits, as
-        every other request does: neither reached a handler."""
-        reloaded, throttled = False, 0.0
-        while True:
+        self, space: str, sha: str, want: Span, sink: Callable[[int, memoryview], None], buf: memoryview
+    ) -> Answer | None:
+        """One paced request for ``want`` of ``sha`` through the server, as
+        ``get_range`` answers it. A 401 reads the token file again and asks
+        once more: it reached no handler."""
+        until = time.monotonic() + AGAIN_WITHIN_S
+        for last in (False, True):
             url, headers = self.quick.prepared(f"{ACTION_PREFIX}/content", {"space": space, "sha256": sha})
-            answer = get_range(self.ranges, url, headers, start, end, sink, buf)
-            if answer is None:
-                return
-            if answer.status == 401 and not reloaded:
-                reloaded = True
-                self.quick.reload()
-                continue
-            if answer.status == 429 and throttled < THROTTLE_BUDGET_S:
-                wait = Remote.throttle_wait(answer.retry_after)
-                time.sleep(wait)
-                throttled += wait
-                continue
-            raise Refused(answer.status, answer.body)
+            answer = get_range(self.ranges, url, headers, want, sink, buf)
+            if last or answer is None or answer.status != 401 or time.monotonic() >= until:
+                break
+            self.quick.reload()
+        return answer
 
     def entry(self, space: str, path: str) -> WireEntry | None:
         try:
@@ -228,7 +222,7 @@ class DriveClient:
             "PUT", f"{ACTION_PREFIX}/write", {"space": space, "path": path}, body=body, headers=headers, call=call
         )
         if status == 503:
-            raise Refused(status, data, _retry_after(resp))
+            raise Refused(status, data, retry_after(resp))
         return self._answer(status, data)
 
     # --- saves in parts -------------------------------------------------
@@ -247,7 +241,7 @@ class DriveClient:
             body=body, headers=headers, call=call,
         )
         if status == 503:
-            raise Refused(status, data, _retry_after(resp))
+            raise Refused(status, data, retry_after(resp))
         return self._answer(status, data)
 
     def upload_sign(self, space: str, upload_id: str, parts: list[dict]) -> dict:
@@ -256,7 +250,7 @@ class DriveClient:
             body=json.dumps({"parts": parts}).encode(), headers=_JSON,
         )
         if status == 503:
-            raise Refused(status, data, _retry_after(resp))
+            raise Refused(status, data, retry_after(resp))
         return self._answer(status, data)
 
     def upload_part(self, space: str, upload_id: str, number: int, body: bytes, md5: str) -> dict:
@@ -266,7 +260,7 @@ class DriveClient:
             body=body, headers={"Content-MD5": md5, "Content-Type": "application/octet-stream"},
         )
         if status == 503:
-            raise Refused(status, data, _retry_after(resp))
+            raise Refused(status, data, retry_after(resp))
         return self._answer(status, data)
 
     def upload_complete(self, space: str, upload_id: str) -> dict:
@@ -274,7 +268,7 @@ class DriveClient:
             "POST", f"{ACTION_PREFIX}/uploads/{upload_id}/complete", {"space": space}, body=b"",
         )
         if status == 503:
-            raise Refused(status, data, _retry_after(resp))
+            raise Refused(status, data, retry_after(resp))
         return self._answer(status, data, ok=(200, 202))
 
     def upload_status(self, space: str, upload_id: str) -> dict:

@@ -13,7 +13,7 @@
  * the picker shows before, and a shared workspace's file, which can take no
  * other, shows none.
  */
-import type { ShareAudience } from '@/types/api';
+import type { FileAudience, ShareAudience } from '@/types/api';
 import type { ShareOutState } from '@/hooks/useSharedWorkspaces';
 
 export type LinkSurface = 'thread' | 'file';
@@ -36,7 +36,7 @@ export interface LinkStanding {
   state: 'open' | 'paused' | 'blocked';
   /** Turning the thread's link on makes it the members' one. */
   turnsOnToMembers: boolean;
-  picker: { value: ShareAudience; publicAllowed: boolean } | null;
+  picker: { value: FileAudience; publicAllowed: boolean } | null;
   note: LinkNote | null;
 }
 
@@ -47,7 +47,7 @@ export function linkStanding({ surface, linkOn, publicLinks, shareOut, audience,
   publicLinks: boolean;
   /** Null outside a shared workspace. */
   shareOut: ShareOutState | null;
-  audience: ShareAudience | undefined;
+  audience: FileAudience | undefined;
   audiences: readonly ShareAudience[] | undefined;
   /** Who set the rule on public links, to start a sentence and inside one. */
   who: { start: string; mid: string };
@@ -58,7 +58,7 @@ export function linkStanding({ surface, linkOn, publicLinks, shareOut, audience,
   const lockedOut = inShared && !shareOut.canChangeLinks;
   const keptIn = shareOut?.rule === 'none';
   const offersMembers = audiences?.includes('organization') === true && (thread || !inShared);
-  const membersOnly = audience === 'organization' || (!thread && inShared);
+  const membersOnly = audience === 'organization' || audience === 'team' || (!thread && inShared);
   // Opening to anyone, which nothing allows here.
   const held = !publicAllowed && !membersOnly;
   const turnsOnToMembers = thread && !linkOn && held && offersMembers;
@@ -87,7 +87,7 @@ export function linkStanding({ surface, linkOn, publicLinks, shareOut, audience,
     keptIn,
     state,
     turnsOnToMembers,
-    picker: showsPicker ? { value: membersOnly ? 'organization' : 'public', publicAllowed } : null,
+    picker: showsPicker ? { value: audience === 'team' ? audience : membersOnly ? 'organization' : 'public', publicAllowed } : null,
     note,
   };
 }

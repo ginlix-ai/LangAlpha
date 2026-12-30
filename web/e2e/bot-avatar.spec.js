@@ -16,7 +16,14 @@ test.beforeEach(async ({ page }) => {
     'GET /bots': { bots: [bot] },
   });
   await replayNothing();
-  await page.goto(`/chat/t/${TH}`);
+  // The page load can outlast an assertion's wait on a slow CPU, so it is
+  // waited for here rather than by whichever check a test makes first.
+  await Promise.all([
+    page.waitForEvent('requestfinished', (request) => request.url().includes(`/threads/${TH}/messages/replay`)),
+    page.goto(`/chat/t/${TH}`),
+  ]);
+  // Disabled until the history is drawn, and focus() does not wait for that.
+  await expect(page.locator('[data-handoff="composer"] textarea')).toBeEnabled();
 });
 
 test('the idle bot looks across the chat even beyond its button', async ({ page }) => {
@@ -163,9 +170,18 @@ test('stays above the composer on send and keeps working through a pat', async (
   });
   const composer = page.locator('[data-handoff="composer"]');
   const avatar = page.getByRole('button', { name: 'Pat Sprout' });
-  await sampleFrames(page, () => ({
-    width: document.querySelector('[data-bot-flight]')?.getBoundingClientRect().width,
-  }));
+  // Read at the flight's midpoint, whichever frame it is: a slow machine may
+  // draw none while the character is between its two sizes.
+  await sampleFrames(page, () => {
+    const el = document.querySelector('[data-bot-flight]');
+    const flight = el?.getAnimations()[0];
+    if (!flight) return {};
+    const now = flight.currentTime;
+    flight.currentTime = flight.effect.getTiming().duration / 2;
+    const { width } = el.getBoundingClientRect();
+    flight.currentTime = now;
+    return { width };
+  });
   await avatar.dragTo(composer.locator('textarea'));
   await expect(page.locator('[data-bot-flight]')).toHaveCount(0);
   // The same flight grows the header character to its full size.

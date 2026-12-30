@@ -265,6 +265,7 @@ class UsagePersistenceService:
         conn: Optional[Any] = None,
         is_byok: bool = False,
         settle_task_run_id: Optional[str] = None,
+        charged: bool = True,
     ) -> bool:
         """
         Persist usage data to conversation_usage table.
@@ -294,6 +295,7 @@ class UsagePersistenceService:
                 rolls back together, so the run can never read settled with its
                 spend missing from billing, nor billed while still counting as
                 in-flight.
+            charged: False records what was spent and charges none of it.
 
         Returns:
             True if successful, False otherwise
@@ -308,6 +310,9 @@ class UsagePersistenceService:
         try:
             # Calculate infrastructure credits
             self._infrastructure_credits = self._calculate_infrastructure_credits()
+
+            if not charged:
+                self._token_credits = self._infrastructure_credits = Decimal("0.0")
 
             # Calculate total credits
             total_credits = self._token_credits + self._infrastructure_credits
@@ -341,6 +346,7 @@ class UsagePersistenceService:
                 "infrastructure_credits": float(self._infrastructure_credits),
                 "total_credits": float(total_credits),
                 "is_byok": effective_is_byok,
+                "credit_exempt": not charged,
                 "created_at": timestamp
             }
 
@@ -473,6 +479,8 @@ async def persist_between_turns(
     is_byok: bool = False,
     conn: Optional[Any] = None,
     infrastructure_credits: Optional[Decimal] = None,
+    charged: bool = True,
+    traced: bool = True,
 ) -> bool:
     """Write a usage row for work on a thread outside any turn, marked
     ``between_turns`` with ``verb`` so the platform's rollup leaves it out of
@@ -483,6 +491,9 @@ async def persist_between_turns(
     caller priced them, in place of ``tool_usage`` times today's price list,
     which then only describes the row: a paid call is billed at the credits
     its ledger row stores, rate included.
+
+    ``traced`` False marks the row's calls as sent with tracing off, so a
+    reader that looks each call up in the traces leaves them out.
 
     With ``conn`` a failed write raises instead of returning False: the row
     is the charge for whatever the caller's transaction takes, so the two
@@ -496,9 +507,11 @@ async def persist_between_turns(
     usage.record_tool_usage_batch(tool_usage or {})
     if infrastructure_credits is not None:
         usage.price_tool_usage(infrastructure_credits)
-    usage._token_usage = {**(usage._token_usage or {}), "between_turns": verb}
+    usage._token_usage = {
+        **(usage._token_usage or {}), "between_turns": verb, **({} if traced else {"untraced": True}),
+    }
     written = await usage.persist_usage(
-        response_id=str(uuid4()), status=status, conn=conn, is_byok=is_byok
+        response_id=str(uuid4()), status=status, conn=conn, is_byok=is_byok, charged=charged
     )
     if conn is not None and not written:
         raise RuntimeError(f"no {verb} usage row written for thread {thread_id}")

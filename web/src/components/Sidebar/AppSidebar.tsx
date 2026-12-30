@@ -7,7 +7,8 @@ import { useDesktopNavItems } from '../nav/useNavItems';
 import { cn } from '@/lib/utils';
 import NavigationPanel from '@/pages/ChatAgent/components/NavigationPanel';
 import NavDisplayOptions from '@/pages/ChatAgent/components/NavDisplayOptions';
-import { useBotsLead } from '@/pages/ChatAgent/components/bots/useBotsLead';
+import { NavSectionAction, NavSectionHeader } from '@/pages/ChatAgent/components/NavSection';
+import { useNavLead } from '@/pages/ChatAgent/components/useNavLead';
 import { useNavTreeProps } from '@/pages/ChatAgent/hooks/useNavTreeProps';
 import type { NavWorkspace } from '@/pages/ChatAgent/hooks/useNavigationData';
 import AccountMenu from './AccountMenu';
@@ -27,6 +28,12 @@ import './Sidebar.css';
 // Off first load: only the desktop app has an update to offer, so a browser
 // never fetches the button or its copy.
 const AppUpdate = lazy(withCopy(() => import('./AppUpdate'), ['appUpdate']));
+
+/** The strip's ref: index.html's fallback strip stands down while this one is
+ *  in the page. Set on that element, so nothing else is restyled. */
+function handOverWindowDrag(strip: HTMLDivElement | null) {
+  document.getElementById('window-drag')?.toggleAttribute('data-handed-over', strip !== null);
+}
 
 interface AppSidebarProps {
   /** Out of the layout, Arc-style; the shell owns it and the content column. */
@@ -128,10 +135,10 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
 
   const palette = useCommandPalette();
 
-  // With bots on, the Bots section and the Workspaces header scroll with the
-  // workspace tree as one list, as the phone's drawer has them: every bot and
-  // every workspace stays reachable however many there are of either.
-  const lead = useBotsLead(LEAD_HEADER, currentThreadId);
+  // The Bots section and the Workspaces header scroll with the workspace tree
+  // as one list, as the phone's drawer has them: every bot and every workspace
+  // stays reachable however many there are of either.
+  const lead = useNavLead(WORKSPACES_HEADER, currentThreadId);
 
   return (
     <aside
@@ -144,7 +151,7 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
       onPointerEnter={peek.panelHover?.onPointerEnter}
       onPointerLeave={peek.panelHover?.onPointerLeave}
     >
-      <div className="sidebar-window-drag" aria-hidden="true" />
+      <div ref={handOverWindowDrag} className="sidebar-window-drag" aria-hidden="true" />
       {/* The panel's share of the top bar, under the bar's corner. */}
       <div className="sidebar-panel-header" data-chrome="drag" />
 
@@ -186,8 +193,6 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
         })}
       </nav>
 
-      {!lead && <WorkspacesHeader />}
-
       <div className="sidebar-tree">
         <NavigationPanel {...navTreeProps} lead={lead} />
       </div>
@@ -217,44 +222,23 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
   );
 }
 
-/** The Workspaces header: its title opens the gallery, beside a new
- *  workspace, the tree's display options and the gallery again. `sticky`
- *  keeps it at the foot of the tree's scroll, which it leads with bots on. */
-function WorkspacesHeader({ sticky = false }: { sticky?: boolean }) {
+/** The Workspaces header: a new workspace, the tree's display options and the
+ *  gallery, beside the title that folds the section. */
+function WorkspacesHeader() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   // Same create flow as the gallery, without leaving the current page first.
   const openCreateWorkspace = useOpenCreateWorkspace();
-  const openGallery = () => navigate('/chat');
   return (
-    <div className={cn('sidebar-section-header', sticky && 'is-sticky-foot')}>
-      <button className="sidebar-section-title" onClick={openGallery}>
-        {t('sidebar.workspaces')}
-      </button>
-      <div className="sidebar-section-actions">
-        <button
-          className="nav-panel-dismiss-btn sidebar-section-action-btn"
-          onClick={() => openCreateWorkspace?.()}
-          aria-label={t('workspace.newWorkspace')}
-          title={t('workspace.newWorkspace')}
-        >
-          <Plus className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-        </button>
-        <NavDisplayOptions />
-        <button
-          className="nav-panel-dismiss-btn sidebar-section-action-btn"
-          onClick={openGallery}
-          aria-label={t('sidebar.workspaceGallery')}
-          title={t('sidebar.workspaceGallery')}
-        >
-          <LayoutGrid className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-        </button>
-      </div>
-    </div>
+    <NavSectionHeader section="workspaces" title={t('sidebar.workspaces')} foot>
+      <NavSectionAction icon={Plus} label={t('workspace.newWorkspace')} onClick={() => openCreateWorkspace?.()} />
+      <NavDisplayOptions />
+      <NavSectionAction icon={LayoutGrid} label={t('sidebar.workspaceGallery')} onClick={() => navigate('/chat')} />
+    </NavSectionHeader>
   );
 }
 
 // One element, so the lead it heads keeps its identity across renders.
-const LEAD_HEADER = <WorkspacesHeader sticky />;
+const WORKSPACES_HEADER = <WorkspacesHeader />;
 
 export default AppSidebar;

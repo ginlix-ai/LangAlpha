@@ -5,5 +5,7 @@
 {"type":"settings","keep_awake":true}
 {"type":"settings","api":"https://app.example.com/api/v1","keep_awake":false}
 {"type":"settings","api":"https://app.example.com/api/v1"}
+{"type":"settings","api":"https://app.example.com/api/v1","gateway_wss_host":"api.example.com"}
+{"type":"settings","gateway_wss":"1"}
 {"type":"removed"}
 {"type":"inventory_v1","id":"136aa819-8234-489e-86c8-3554188f7be8"}

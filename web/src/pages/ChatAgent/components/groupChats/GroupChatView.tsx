@@ -13,6 +13,7 @@
  * room for both the panel covers it.
  */
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, MoreHorizontal, PanelRight, Pencil, Archive, Trash2, Users } from 'lucide-react';
@@ -25,6 +26,7 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import { withCopy } from '@/i18n';
 import { preloadableLazy } from '@/lib/lazyWithMotion';
 import { clampPanelWidth } from '@/lib/panelUtils';
+import { readDriveLocation } from '@/lib/driveLinks';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSharedEntry } from '@/hooks/useSharedWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
@@ -48,6 +50,7 @@ import { DEFAULT_PANEL_WIDTH } from '../filePanel/detailWidth';
 import { useSidePanelWidth, type FitPanelWidth } from '../filePanel/useSidePanel';
 import { useThreadRowActions } from '../useThreadRowActions';
 import { useWorkspacePanel } from '../filePanel/useWorkspacePanel';
+import { useDeepLink, useFileDeepLink } from '../chatView/useFileDeepLink';
 import { SharedThreadContext } from '../messageList/SharedThreadContext';
 import { ChatBotsContext } from '../threadPosts/chatBots';
 import { PostFileOpenContext } from '../threadPosts/postFileOpen';
@@ -58,6 +61,8 @@ import type { GroupChatComposerHandle } from './GroupChatComposer';
 import { CommentsLine, NewCommentsPill } from './GroupChatComments';
 import { GroupChatPanelContext, type GroupChatPanelHost } from './groupChatPanel';
 import { readGroupChat } from './groupChatRead';
+import { useArrival } from '../../hooks/useArrival';
+import { readPostFind } from '../../utils/findRoute';
 import { quoteOf } from './quotedName';
 import { PostsPane } from './PostsPane';
 import { useGroupChatBots } from './useGroupChatBots';
@@ -66,8 +71,7 @@ import { usePostSender } from './postSend';
 import { useGroupChatPosts } from './useGroupChatPosts';
 
 // Preloadable, as a thread's: a lazy panel suspends on its first render even with its code in.
-// `mcp` and `plugins` are spare where a pack's code already loaded them, and needed where none did.
-const FilePanel = preloadableLazy(withCopy(() => import('../FilePanel'), ['mcp', 'plugins', 'publish', 'vault', ...__PACK_COPY_FILE_PANEL__]));
+const FilePanel = preloadableLazy(withCopy(() => import('../FilePanel'), ['publish', ...__PACK_COPY_FILE_PANEL__]));
 const loadFilePanel = FilePanel.preload;
 
 const NO_POSTS: never[] = [];
@@ -155,7 +159,12 @@ export default function GroupChatView({ workspaceId, threadId, workspaceName, is
   // The workspace's panel, as the workspace's page holds it; every ask opens it.
   const onLand = useCallback((target: UnsequencedTarget) => openPanel(target.kind), [openPanel]);
   const panel = useWorkspacePanel({ workspaceId, workspaceName: place, isHome: false, onLand });
-  const { leaveFiles, openInPanel } = panel;
+  const { leaveFiles, openInPanel, handleOpenFile } = panel;
+  // The panel's links in the address (one picked in search), as a thread's view reads them.
+  useFileDeepLink(isActive, workspaceId, handleOpenFile);
+  useDeepLink('drive', isActive, useCallback((place: string) => {
+    openInPanel({ kind: 'drive', loc: readDriveLocation(new URLSearchParams(place)) });
+  }, [openInPanel]));
   const { setOverride: setPanelOverride, refresh: refreshPanelFiles, shownWorkspaceId } = panel.files;
   usePageTabLeaveGuard(isActive ? leaveFiles : null);
   const togglePanel = useCallback(() => {
@@ -242,6 +251,18 @@ export default function GroupChatView({ workspaceId, threadId, workspaceName, is
     threadId, workspaceId, me, bots.mentionBots, sender, cover, isActive, leaveFiles, rootRef,
     queryClient, openPost, openInPanel, openPostFile, refreshPanelFiles, describeAway,
   ]);
+
+  // An address naming a comment (a search's hit) opens its message's tab,
+  // where the comments go to it (PostsPane). A message's own is in the chat,
+  // so a panel lying over it gives way.
+  const { search } = useLocation();
+  useArrival(isActive && !posts.isPending, () => {
+    const asked = readPostFind(search);
+    if (!asked) return;
+    if (asked.commentId) host.openMessage(asked.postId);
+    else if (panelOpen && cover) leaveFiles(() => setPanelOpen(false));
+    else setExpanded(false);
+  });
 
   // Comments by others nobody here has opened, but those open now.
   const watched = useSyncExternalStore(subscribePageWatched, isPageWatched);

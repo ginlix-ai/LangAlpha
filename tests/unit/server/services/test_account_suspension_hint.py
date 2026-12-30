@@ -101,7 +101,7 @@ async def _refusals(cache) -> dict:
             AsyncMock(return_value=True),
         ),
         patch.object(account_stop, "stop_account_work", stop),
-        patch("src.server.services.egress.direct_tools.get_connection", AsyncMock()),
+        patch("src.server.services.egress.standing.get_connection", AsyncMock()),
     ):
         epoch = cache.store.get(EPOCH)
         out = {
@@ -225,7 +225,7 @@ async def test_a_restore_notice_racing_a_slow_fetch_keeps_the_hint_cleared():
         assert (await fetch).suspended  # the caller still gets its answer
     # Its write, the hint with it, was refused: the restore is newer.
     assert HINT not in cache.store
-    assert "platform_membership:v6:u" not in cache.store
+    assert "platform_membership:v7:u" not in cache.store
 
 
 async def test_a_suspending_notice_racing_a_slow_fetch_keeps_the_hint():

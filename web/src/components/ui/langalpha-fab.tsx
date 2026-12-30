@@ -1,4 +1,5 @@
 import React, { useRef, useCallback, useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, useMotionValue, useAnimationControls, type PanInfo } from '@/lib/framer';
 import { SPRING_DRAG, TWEEN } from '@/lib/motion';
 import { MarkSvg } from '@/components/brand/LangAlphaMark';
@@ -16,6 +17,7 @@ const EDGE_MARGIN = 12;
  * Tap (not drag) opens the chat input.
  */
 function LangAlphaFab({ onClick }: LangAlphaFabProps) {
+  const { t } = useTranslation();
   const x = useMotionValue(0);
   const y = useMotionValue(0);
   const controls = useAnimationControls();
@@ -95,7 +97,7 @@ function LangAlphaFab({ onClick }: LangAlphaFabProps) {
       initial={{ scale: 0.6, opacity: 0 }}
       exit={{ scale: 0.6, opacity: 0, transition: TWEEN.exit }}
       className="langalpha-fab"
-      aria-label="Open chat"
+      aria-label={t('chatView:chat.openChat')}
     >
       <MarkSvg
         width="26"

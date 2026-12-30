@@ -1,6 +1,5 @@
 import copy
-import functools
-import inspect
+import importlib
 import logging
 import os
 import json
@@ -16,7 +15,8 @@ from langchain_deepseek import ChatDeepSeek
 from langchain_qwq import ChatQwen
 
 from . import claude_code, env_isolation
-from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint
+from .client_copy import mark_speed
+from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint, same_endpoint
 from .model_spec import (
     ModelSpec,
     canonical_reasoning_efforts,
@@ -24,6 +24,7 @@ from .model_spec import (
     client_wire,
     default_reasoning_effort,
     reasoning_block,
+    speed_of,
 )
 from .preferences import compaction_profile_for
 from .pricing_utils import get_list_rates
@@ -84,12 +85,13 @@ class ModelConfig:
         )
 
         # A gateway's catalog routes each model to one of its APIs, each a
-        # variant of the gateway: the same connection, called another way.
+        # variant of the gateway: the same connection, called another way. One
+        # that names no routes serves every model on its own API.
         self._connections: dict[str, str] = {}
         for name, info in self._flat_providers.items():
             catalog = info.get("model_catalog")
             if catalog and not info.get("parent_provider"):
-                for route in [*catalog["routes"].values(), catalog["fallback_route"]]:
+                for route in [*catalog.get("routes", {}).values(), catalog.get("fallback_route", name)]:
                     if route != name:
                         self._connections[route] = name
 
@@ -425,6 +427,10 @@ class ModelConfig:
                     "input": round(rates[0], 4),
                     "output": round(rates[1], 4),
                 }
+            for speed in ("fast", "flex"):
+                described = self._speed_metadata(model_info, provider, speed, rates)
+                if described is not None:
+                    entry[speed] = described
             # What a typical benchmark task costs at each level the model
             # offers, against a baseline model (see task_costs.py), else the
             # estimate its list price gives on the same scale.
@@ -447,11 +453,43 @@ class ModelConfig:
             result[model_name] = entry
         return result
 
+    @staticmethod
+    def _speed_metadata(
+        model_info: dict[str, Any], provider: str, speed: str, rates: Any
+    ) -> dict[str, Any] | None:
+        """What the speed control says of a model that runs at ``speed``: its
+        list price, how many times the standard price that is, and the tier it
+        asks for where the entry sets one. None for a model without it.
+
+        ``cost`` is the entry's own where it declares one (plan usage). Where
+        only the input is cheaper, ``input_cost`` says so instead."""
+        how = speed_of(model_info, speed)
+        if how is None:
+            return None
+        entry: dict[str, Any] = {key: how[key] for key in ("tier", "cost") if key in how}
+        if "cost" in how:
+            return entry
+        at_speed = (
+            get_list_rates(how["model_id"], provider)
+            if "model_id" in how
+            else get_list_rates(model_info["model_id"], provider, speed=speed)
+        )
+        if at_speed is None:
+            return entry
+        entry["pricing"] = {"input": round(at_speed[0], 4), "output": round(at_speed[1], 4)}
+        if rates is not None and all(rates):
+            input_cost, cost = (round(new / old, 2) for new, old in zip(at_speed, rates))
+            if cost == 1 and input_cost != 1:
+                entry["input_cost"] = input_cost
+            else:
+                entry["cost"] = cost
+        return entry
+
     def get_input_modalities(self, model_name: str) -> list[str]:
         """Get supported input modalities for a model. Defaults to ["text"].
 
         Reads directly from models.json entries, so variant providers
-        (codex-oauth, claude-oauth, etc.) are resolved correctly without
+        (codex-oauth, grok-oauth, etc.) are resolved correctly without
         needing parent-provider fallback.
         """
         model_config = self.llm_config.get(model_name)
@@ -525,13 +563,13 @@ class ModelConfig:
 
 _UNSET = object()  # Sentinel to distinguish "no override" from "override to None"
 
-# How long an OpenAI-SDK stream may go without a chunk before the call fails.
-# The SDK's own default is 120s, and a model can be silent that long while it
-# writes one large tool call whose arguments its provider does not stream, so
-# real calls failed at it, and failed again on every retry. 600s matches the
-# read timeout, which keepalive frames reset and so cannot catch this alone.
-# It bounds the wait for the first chunk too, so a timeout is retried once
-# rather than the full count (``is_stalled_stream``).
+# How long a stream may go without a chunk before the call fails.
+# langchain-openai and langchain-anthropic default to 120s, and a model can be
+# silent that long while it writes one large tool call whose arguments its
+# provider does not stream, so real calls failed at it, and failed again on
+# every retry. 600s matches the read timeout, which keepalive frames reset and
+# so cannot catch this alone. It bounds the wait for the first chunk too, so a
+# timeout is retried once rather than the full count (``is_stalled_stream``).
 STREAM_CHUNK_TIMEOUT_S = 600.0
 
 
@@ -581,6 +619,15 @@ ENDPOINT_PARAM_KEYS = (
     "anthropic_api_url",
     "client_options",
 )
+
+# Where a client keeps the endpoint it settled on.
+_CLIENT_ENDPOINT_FIELDS = ("anthropic_api_url", "openai_api_base", "openrouter_api_base", "base_url")
+
+# Where an SDK goes for a provider that declares no endpoint.
+_SDK_DEFAULT_BASE_URLS = {
+    "anthropic": env_isolation.ANTHROPIC_DEFAULT_BASE_URL,
+    "gemini": env_isolation.GEMINI_DEFAULT_BASE_URL,
+}
 
 # Constructor keys that choose how a client connects: a proxy, an http client,
 # a prebuilt SDK client. A client held to an egress transport drops them, since
@@ -654,6 +701,10 @@ class LLM:
     # put together without ``__init__``.
     egress_transport: Callable[[str], Any] | None = None
 
+    # What the model's standard client differs by while this one runs fast
+    # (``mark_speed``).
+    standard: dict[str, Any] | None = None
+
     @classmethod
     def get_model_config(cls) -> ModelConfig:
         """Get or create the model configuration singleton."""
@@ -669,6 +720,7 @@ class LLM:
         reasoning_effort: str | None = None,
         *,
         egress_transport: Callable[[str], Any] | None = None,
+        speed: str = "standard",
         **override_params,
     ):
         """
@@ -685,6 +737,8 @@ class LLM:
                 is sent through, given its SDK family ("openai", "anthropic",
                 "gemini" or "openrouter"). None leaves each SDK its own; whether an endpoint
                 needs one is the caller's call, not the factory's.
+            speed: "fast" or "flex", asked for the way the model's entry says
+                and priced as it. Nothing changes for a model without it.
             **override_params: Additional parameters to override defaults.
         """
         self.egress_transport = egress_transport
@@ -697,6 +751,12 @@ class LLM:
 
         self.custom_model_name = spec.name  # Store the custom name
         self.model = spec.model_id  # Use model_id for API calls
+        #: The speed the client runs, and what its standard one differs by.
+        self.speed = "standard"
+        variant = spec.speeds.get(speed) or {}
+        if "model_id" in variant:
+            self.speed, self.standard = speed, {"model": spec.model_id}
+            self.model = variant["model_id"]
         self.provider = spec.provider
 
         # System serving: route through platform proxy when no BYOK key. An
@@ -744,7 +804,20 @@ class LLM:
                     effort, self.parameters, self.extra_body, spec.reasoning_surface
                 )
 
+        if "service_tier" in variant:
+            override_params = {"service_tier": variant["service_tier"], **override_params}
+        elif "speed" in variant:
+            self.speed, self.standard = speed, {"speed": None}
+            self.extra_body = {**(self.extra_body or {}), "speed": variant["speed"]}
+
         # Override with any provided parameters
+        if tier := override_params.get("service_tier"):
+            # The tier a caller asks for is the turn's speed (``speed_kwargs``);
+            # one the entry declares is the model's own at any speed.
+            own_tier = self.parameters.get("service_tier")
+            if own_tier != tier:
+                self.speed = "flex" if tier == "flex" else "fast"
+                self.standard = {"service_tier": own_tier}
         self.parameters.update(override_params)
 
         # A level the caller asked for outright is the request being answered,
@@ -795,7 +868,7 @@ class LLM:
 
         # Optional default headers from provider config, with model-level beta merging
         self.default_headers = self.provider_info.get("default_headers")
-        self._merge_additional_betas(spec.additional_betas)
+        self._merge_additional_betas([*spec.additional_betas, *variant.get("betas", ())])
 
     def _merge_additional_betas(self, additional_betas: list[str] | None) -> None:
         """Merge model-level additional_betas into the anthropic-beta header."""
@@ -884,10 +957,15 @@ class LLM:
         # an insight) is a session of its own.
         session_header = self.provider_info.get("session_header")
         if session_header:
+            session = _derive_codex_affinity(cache_key) if cache_key else str(uuid.uuid4())
             self.default_headers = {
                 **(self.default_headers or {}),
-                session_header: _derive_codex_affinity(cache_key) if cache_key else str(uuid.uuid4()),
+                session_header: session,
             }
+            # One that also reads it from the body (Fireworks): the header alone
+            # does not hold a conversation on the server that has it cached.
+            if self.sdk == "anthropic" and self.provider_info.get("session_in_body"):
+                self.extra_body = {**(self.extra_body or {}), "metadata": {"user_id": session}}
 
         effective_cache_key: str | None = None
         if cache_key and (
@@ -919,6 +997,8 @@ class LLM:
         else:
             raise ValueError(f"Unsupported SDK: {self.sdk} for provider {self.provider}")
 
+        if self.standard:
+            mark_speed(client, self.speed, self.standard)
         if self.api_key_override is not None:
             env_isolation.isolate_client(self.sdk, client, self.parameters, self.custom_model_name)
 
@@ -955,7 +1035,7 @@ class LLM:
         client.metadata = {
             **existing,
             "billing_type": billing_type,
-            "provider_route": self._provider_route(),
+            "provider_route": self._provider_route(client),
             "manifest_model": self.custom_model_name,
             "pricing_model_id": self.model,
             "pricing_provider": self.provider,
@@ -978,7 +1058,7 @@ class LLM:
 
         return client
 
-    def _provider_route(self) -> str:
+    def _provider_route(self, client: Any) -> str:
         """Identity of the upstream this client actually reaches.
 
         The provider key alone is not that identity. BYOK can repoint a built-in
@@ -987,10 +1067,20 @@ class LLM:
         both keep ``provider`` while changing the upstream. Since a reasoning
         signature is only verifiable by the endpoint that minted it, an
         off-manifest ``base_url`` is qualified into the route so it gets its own
-        lineage instead of inheriting the manifest route's trust.
+        lineage instead of inheriting the manifest route's trust. Where a
+        model's ``parameters`` name one too, the client says which it took:
+        SDKs differ on that, and some spellings they ignore.
         """
-        if self.base_url != self.provider_info.get("base_url"):
-            return f"{self.provider}{ROUTE_ENDPOINT_SEP}{self.base_url}"
+        base_url = self.base_url
+        if any(level.get(key) for _, level in param_levels(self.parameters) for key in ENDPOINT_PARAM_KEYS):
+            named = next((url for field in _CLIENT_ENDPOINT_FIELDS if (url := getattr(client, field, None))), None)
+            if isinstance(named, Mapping):  # Gemini's client_options
+                named = named.get("api_endpoint")
+            # Naming the endpoint the client would use anyway moves nothing.
+            if named and not same_endpoint(named, base_url or _SDK_DEFAULT_BASE_URLS.get(self.sdk)):
+                base_url = named
+        if base_url != self.provider_info.get("base_url"):
+            return f"{self.provider}{ROUTE_ENDPOINT_SEP}{base_url}"
         return self.provider
 
     def _resolve_api_key(self) -> str:
@@ -1019,16 +1109,15 @@ class LLM:
         transport = self.egress_transport(family)
         # Redirects are not followed: no model API needs one, and a hop is one
         # more connection for an endpoint to choose.
-        if family == "openai":
-            import openai
-
-            # Explicitly, or the field falls back to OPENAI_PROXY, which
-            # ChatOpenAI refuses beside a client of its own.
-            params["openai_proxy"] = None
-            params["http_client"] = openai.DefaultHttpxClient(
+        if family in ("openai", "anthropic"):
+            sdk = importlib.import_module(family)
+            # Explicitly, or the field falls back to OPENAI_PROXY or
+            # ANTHROPIC_PROXY, which LangChain refuses beside a client of ours.
+            params[f"{family}_proxy"] = None
+            params["http_client"] = sdk.DefaultHttpxClient(
                 transport=transport, follow_redirects=False
             )
-            params["http_async_client"] = openai.DefaultAsyncHttpxClient(
+            params["http_async_client"] = sdk.DefaultAsyncHttpxClient(
                 transport=transport, follow_redirects=False
             )
         elif family == "gemini":
@@ -1041,46 +1130,6 @@ class LLM:
             params["follow_redirects"] = False
         else:
             raise ValueError(f"No egress hold for SDK family {family!r}")
-
-    def _hold_anthropic_to_egress(self, llm) -> None:
-        """Pre-seed ChatAnthropic's SDK clients with ones on the egress transport.
-
-        ChatAnthropic takes no http client: it builds each SDK client lazily in a
-        cached property from a default one. Seeding the cache is the one way in,
-        so a release that stops caching under these names is refused here rather
-        than left to dial on its own.
-        """
-        if self.egress_transport is None:
-            return
-        import anthropic
-
-        for name in ("_client", "_async_client"):
-            if not isinstance(inspect.getattr_static(type(llm), name, None), functools.cached_property):
-                raise TypeError(
-                    f"{type(llm).__name__}.{name} is not a cached property; "
-                    "the egress transport cannot be attached"
-                )
-        transport = self.egress_transport("anthropic")
-        client_params = llm._client_params
-        http_kwargs = {"timeout": client_params["timeout"]} if "timeout" in client_params else {}
-        # Not followed, as in ``_hold_params_to_egress``.
-        http_kwargs["follow_redirects"] = False
-        sync_client = anthropic.Client(
-            **client_params,
-            http_client=anthropic.DefaultHttpxClient(transport=transport, **http_kwargs),
-        )
-        async_client = anthropic.AsyncClient(
-            **client_params,
-            http_client=anthropic.DefaultAsyncHttpxClient(transport=transport, **http_kwargs),
-        )
-        if client_params.get("auth_token"):
-            # As ChatAnthropicOAuth does for its own clients: the SDK fills a
-            # None api_key from the environment, and a bearer client must not
-            # send that key alongside its token.
-            sync_client.api_key = None
-            async_client.api_key = None
-        llm.__dict__["_client"] = sync_client
-        llm.__dict__["_async_client"] = async_client
 
     def _resolve_base_url(self, param_name: str = "base_url") -> dict:
         """Resolve base URL with HOST_IP substitution. Returns dict to merge into params."""
@@ -1111,10 +1160,6 @@ class LLM:
         # Handle Response API if configured
         if self.use_response_api:
             params["output_version"] = "responses/v1"
-
-        # Enable use_previous_response_id if configured in provider
-        if self.use_previous_response_id:
-            params["use_previous_response_id"] = True
 
         # Add all parameters from llm_config
         params.update(self.parameters)
@@ -1150,8 +1195,28 @@ class LLM:
         return params
 
     def _get_openai_llm(self, cache_key: str | None = None):
-        """Get OpenAI or OpenAI-compatible LLM."""
-        return ChatOpenAI(**self._build_openai_params(cache_key))
+        """Get OpenAI or OpenAI-compatible LLM: ``ChatResponses`` for a provider
+        that opts in to raw reasoning or to continuing stored responses."""
+        params = self._build_openai_params(cache_key)
+        # The model's own word over its provider's. Taken off either way, at both
+        # levels the constructor reads: upstream's own handling of the flag
+        # continues from an id without checking it still stands for the history.
+        nested = dict(params.get("model_kwargs") or {})
+        said = [level.pop("use_previous_response_id", None) for level in (params, nested)]
+        chain = next((flag for flag in said if flag is not None), self.use_previous_response_id) is True
+        if "model_kwargs" in params:
+            params["model_kwargs"] = nested
+        raw = self.use_response_api and self.provider_info.get("raw_reasoning") is True
+        if not (chain or raw):
+            return ChatOpenAI(**params)
+
+        from src.llms.extension import ChatResponses
+
+        # Not the model's to choose here: it also picks the API, and the other
+        # forms lose the reasoning and the ids a later request is built from.
+        nested.pop("output_version", None)
+        params["output_version"] = "responses/v1"
+        return ChatResponses(**params, raw_reasoning=raw, chain_responses=chain)
 
     def _get_dashscope_llm(self, cache_key: str | None = None):
         """Get DashScope (Qwen) LLM via ``ChatDashScope`` (streamed reasoning bridge)."""
@@ -1278,9 +1343,6 @@ class LLM:
     def _get_anthropic_llm(self):
         """Get Anthropic LLM."""
         from langchain_anthropic import ChatAnthropic
-        from src.llms.extension import ChatAnthropicOAuth
-
-        is_oauth = self.provider_info.get("access_type") == "oauth"
 
         params = {
             "model": self.model,
@@ -1289,6 +1351,7 @@ class LLM:
             "max_tokens": 32000,  # Default for Anthropic SDK models
             "max_retries": 5,
             "timeout": 600.0,  # 10 minutes - sufficient for long reasoning
+            "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
         }
 
         # Set base URL from provider configuration if available
@@ -1322,14 +1385,8 @@ class LLM:
         if self.extra_body:
             params.setdefault("model_kwargs", {})["extra_body"] = self.extra_body
 
-        if self.egress_transport is not None:
-            _drop_connection_params(params, self.model)
-
-        # OAuth tokens (sk-ant-oat*) need Authorization: Bearer, not X-Api-Key.
-        # ChatAnthropicOAuth redirects api_key → auth_token on the underlying SDK client.
-        llm = ChatAnthropicOAuth(**params) if is_oauth else ChatAnthropic(**params)
-        self._hold_anthropic_to_egress(llm)
-        return llm
+        self._hold_params_to_egress(params, "anthropic")
+        return ChatAnthropic(**params)
 
     def _get_gemini_llm(self):
         """Get Gemini LLM."""
@@ -1559,7 +1616,6 @@ def get_input_modalities(
 # a single global cap can't be right: the same document is fine on Sonnet 5 and
 # rejected on Sonnet 4.6. OpenAI documents a size limit but no page limit, hence
 # None — "not bounded by pages" rather than "unknown".
-_ANTHROPIC_SDK_PROVIDERS = frozenset({"anthropic", "claude-oauth"})
 _GEMINI_MAX_PDF_PAGES = 1000
 _ANTHROPIC_MAX_PDF_PAGES_1M = 600
 _ANTHROPIC_MAX_PDF_PAGES = 100
@@ -1575,7 +1631,7 @@ def get_max_pdf_pages(model_name: str) -> int | None:
     model_info = LLM.get_model_config().get_model_config(model_name) or {}
     provider = model_info.get("provider", "")
 
-    if provider in _ANTHROPIC_SDK_PROVIDERS:
+    if provider == "anthropic":
         context = model_info.get("context") or 0
         return (
             _ANTHROPIC_MAX_PDF_PAGES_1M
@@ -1627,7 +1683,7 @@ _IMAGE_FAMILIES = frozenset({
 
 def _provider_family(provider: str) -> str:
     """The root of a provider's variant chain, so a regional or plan route
-    (``z-ai-cn-coding``, ``claude-oauth``) is judged as the vendor it serves."""
+    (``z-ai-cn-coding``, ``grok-oauth``) is judged as the vendor it serves."""
     config = LLM.get_model_config()
     seen = {provider}
     while (parent := config.get_parent_provider(provider)) not in seen:

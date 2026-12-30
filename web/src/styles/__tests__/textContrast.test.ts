@@ -56,3 +56,7 @@ describe('text tokens hold 4.5:1', () => {
     expect(ratio(darkTextOn(name, card), card)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+it('keeps progress visible against the track in light mode', () => {
+  expect(ratio(lightToken('--color-progress-fill'), lightToken('--color-border-default'))).toBeGreaterThanOrEqual(3);
+});

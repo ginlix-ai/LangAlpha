@@ -1,4 +1,4 @@
-.PHONY: help config _ensure-env up down clean dev dev-web install test test-sandbox e2b-templates daytona-snapshots test-web test-bridge bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
+.PHONY: help config _ensure-env up down clean dev dev-web install check check-backend check-web check-all test test-sandbox e2b-templates daytona-snapshots daytona-v2-image test-web test-bridge test-kit bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -53,10 +53,23 @@ dev-web: ## Start frontend dev server
 # ---------------------------------------------------------------------------
 # Testing
 # ---------------------------------------------------------------------------
-test: ## Run backend unit tests
-	uv run pytest tests/unit/ -v --tb=short
+check check-backend check-web check-all: export CHECK_TESTS = $(value TESTS)
+check: ## Run the unit tests your change can affect, backend and web (TESTS="path ..." runs just those files or folders)
+	uv run python -m scripts.check
 
-test-sandbox: _sandbox-prepare ## Run sandbox integration tests (PROVIDER=memory|docker|daytona|e2b)
+check-backend: ## The backend half of check
+	uv run python -m scripts.check --only backend
+
+check-web: ## The web half of check
+	uv run python -m scripts.check --only web
+
+check-all: ## Run every backend and web unit test the same way
+	uv run python -m scripts.check --all
+
+test: ## Run backend unit tests, on four processes as CI does
+	uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short
+
+test-sandbox: _sandbox-prepare ## Run sandbox integration tests (PROVIDER=memory|docker|daytona|daytona_v2|e2b)
 	SANDBOX_TEST_PROVIDER=$(PROVIDER) uv run pytest tests/integration/sandbox/ -v --tb=short
 
 e2b-templates: ## Build the E2B sandbox templates for every resource tier
@@ -65,12 +78,18 @@ e2b-templates: ## Build the E2B sandbox templates for every resource tier
 daytona-snapshots: ## Build the Daytona sandbox snapshots for every resource tier
 	uv run python scripts/daytona_snapshots.py
 
+daytona-v2-image: ## Build the image for sandboxes on Daytona's second platform
+	uv run python scripts/daytona_v2_image.py
+
 test-web: ## Run frontend unit tests
 	cd web && pnpm vitest run
 
 BRIDGE := ../src/server/preview_proxy/bridge
 test-bridge: ## Typecheck and test the preview page bridge against the viewer's protocol, on web's toolchain
 	cd web && node $(BRIDGE)/generate-shared.mjs --check && pnpm exec tsc -p $(BRIDGE) && pnpm exec tsc -p $(BRIDGE)/tsconfig.test.json && pnpm exec vitest run --root $(BRIDGE)
+
+test-kit: ## Test the dashboard kit in a page, on web's toolchain
+	cd web && pnpm exec vitest run --root ../tests/unit/plugins
 
 bridge-shared: ## Regenerate the bridge part compiled from the app's quote search and pin rule
 	cd web && node $(BRIDGE)/generate-shared.mjs
@@ -84,7 +103,7 @@ test-chartkit: ## Run the chartkit package suite in its own environment
 test-edgar-engine: ## Run the edgar-engine package suite in its own environment
 	cd libs/edgar-engine && uv run pytest -v --tb=short
 
-test-all: test test-web test-bridge test-market-protocol test-chartkit test-edgar-engine ## Run all tests (backend + frontend + page bridge + libs)
+test-all: test test-web test-bridge test-kit test-market-protocol test-chartkit test-edgar-engine ## Run all tests (backend + frontend + page bridge + libs)
 	$(MAKE) test-sandbox PROVIDER=memory
 
 # ---------------------------------------------------------------------------

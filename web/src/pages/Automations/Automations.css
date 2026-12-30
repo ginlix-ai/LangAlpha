@@ -144,22 +144,6 @@
   text-decoration-color: var(--color-border-default);
 }
 
-/* A pane here shows its scrollbar only while it moves, or while the pointer
-   is on the thumb. The app-wide webkit scrollbar is always painted, and a
-   pane that overflows by a few rows turns it into a stripe the height of the
-   content. */
-.automations-scroller::-webkit-scrollbar-thumb {
-  background-color: transparent;
-}
-
-.automations-scroller[data-scrolling]::-webkit-scrollbar-thumb {
-  background-color: var(--color-border-elevated);
-}
-
-.automations-scroller::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-text-tertiary);
-}
-
 /* ── Starting points ────────────────────────────────── */
 
 /* A starting point to press: its cadence in the label column, its name

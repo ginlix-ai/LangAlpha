@@ -1,4 +1,4 @@
-"""User-level MCP OAuth API — connect, callback, disconnect, schema refresh.
+"""User-level MCP OAuth API — connect, callback, disconnect.
 
 Endpoints:
 - POST   /api/v1/mcp/servers/{name}/oauth/start    → {authorize_url}
@@ -8,7 +8,6 @@ Endpoints:
 - DELETE /api/v1/mcp/servers/{name}/oauth          → disconnect
 - POST   /api/v1/mcp/org-connectors/{id}/oauth/start → {authorize_url}, a member's own sign-in
 - DELETE /api/v1/mcp/org-connectors/{id}/oauth       → the member signs out of it
-- POST   /api/v1/mcp/servers/{name}/oauth/refresh-schemas → host-side re-discovery
 
 The callback carries NO session auth by design: it is the AS redirecting the
 user's browser, on any worker — identity comes exclusively from the
@@ -38,7 +37,7 @@ from src.config.env import SERVER_BASE_URL
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.mcp_catalog import apply_catalog_enabled
-from src.server.services.mcp_oauth import TokenUnavailable, disconnect_server
+from src.server.services.mcp_oauth import disconnect_server
 from src.server.services.mcp_oauth.connect import (
     STATE_TTL_SECONDS,
     McpOAuthError,
@@ -495,23 +494,3 @@ async def org_connector_oauth_disconnect(connector_id: str, user_id: CurrentUser
         user_id, Action.CONNECTOR_SIGNED_OUT, resource=("org_connector", connector_id),
     )
     return {"ok": True}
-
-
-@router.post("/servers/{name}/oauth/refresh-schemas")
-@handle_api_exceptions("refresh MCP OAuth schemas", logger)
-async def oauth_refresh_schemas(name: str, user_id: CurrentUserId) -> dict:
-    from src.server.services.mcp_oauth.discovery import refresh_user_tool_schemas
-
-    try:
-        row = await refresh_user_tool_schemas(user_id, name)
-    except TokenUnavailable as e:
-        raise HTTPException(
-            status_code=409, detail=f"Connection unusable: {e.reason}"
-        )
-    return {
-        "server_name": row["server_name"],
-        "status": row["status"],
-        "error": row.get("error") or "",
-        "tool_count": len(row.get("tools") or []),
-        "discovered_at": row.get("discovered_at"),
-    }

@@ -1,6 +1,6 @@
 {
   "name": "langalpha",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Command-line client for LangAlpha: threads, workspaces, computers and automations",
   "license": "Apache-2.0",
   "repository": {
@@ -30,7 +30,8 @@
     "@types/node": "^22.10.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.0",
-    "vitest": "^3.0.0"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   },
-  "packageManager": "pnpm@12.6.0"
+  "packageManager": "pnpm@12.30.1"
 }

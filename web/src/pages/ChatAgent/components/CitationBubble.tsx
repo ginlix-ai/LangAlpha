@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { useCitationMetadata } from './CitationMetadataContext';
 import { Favicon } from './Favicon';
@@ -7,6 +8,7 @@ import './CitationBubble.css';
 type MarkdownComponentProps = Record<string, any>;
 
 function CitationBubble({ node: _node, label, href, ...props }: MarkdownComponentProps): React.ReactElement {
+  const { t } = useTranslation();
   const meta = useCitationMetadata(href || '');
   const domain = label || '';
   const displayName = meta?.source || domain.replace(/\.[^.]+$/, '') || domain;
@@ -22,7 +24,7 @@ function CitationBubble({ node: _node, label, href, ...props }: MarkdownComponen
           href={url || undefined}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label={`Source: ${displayName}`}
+          aria-label={t('chatView:chat.sourceAria', { name: displayName })}
           onClick={(e) => { if (!url || !/^https?:\/\//.test(url)) e.preventDefault(); }}
           className="cite-bubble-pill"
           style={{

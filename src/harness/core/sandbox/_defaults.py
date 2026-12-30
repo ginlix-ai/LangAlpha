@@ -63,7 +63,7 @@ DEFAULT_DEPENDENCIES = [
     # Core
     # Exact pin, never a range: mcp_setup joins this list into a shell
     # command, where "<" would parse as a redirect.
-    "mcp==2.0.0",
+    "mcp==2.4.0",
     "fastapi",
     "pandas",
     "requests",
@@ -77,7 +77,7 @@ DEFAULT_DEPENDENCIES = [
     # Financial data
     # Pinned to the version uv.lock gives the server, so a rebuilt image
     # cannot move the sandbox's Yahoo client ahead of it.
-    "yfinance==1.8.0",
+    "yfinance==1.9.0",
     # market_protocol's session calendars, which tell the market-data servers
     # whether a bar has settled.
     "exchange-calendars==4.13.2",

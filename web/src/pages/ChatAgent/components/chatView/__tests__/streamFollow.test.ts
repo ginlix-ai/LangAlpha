@@ -192,6 +192,42 @@ describe('createStreamFollow', () => {
     expect(following.current).toBe(true);
   });
 
+  // A row above turns out taller as it is laid out, and a block lands below in
+  // the same frame: by distance alone the reader has left the end.
+  it('keeps following through a shift that growth lands with', () => {
+    const { c, box } = scroller(1000, 2000);
+    c.scrollTo = (({ top }: ScrollToOptions) => { box.top = top!; }) as typeof c.scrollTo;
+    const following = { current: true };
+    const engine = createStreamFollow(c, following);
+    box.height = 2600;
+    engine.shift(400);
+    expect(box.top).toBe(1400);
+    expect(engine.scrolled()).toBe(false);
+    expect(following.current).toBe(true);
+  });
+
+  it('carries a landing on from where a shift put it', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => frames.push(f));
+    const { c, box } = scroller(1000, 5000);
+    c.scrollTo = (({ top }: ScrollToOptions) => { box.top = top!; }) as typeof c.scrollTo;
+    let target = 200;
+    const engine = createStreamFollow(c, { current: false });
+    engine.land(() => target);
+    frames.shift()!(100);
+    const before = box.top;
+    box.height += 400;
+    target += 400;
+    engine.shift(400);
+    expect(box.top).toBe(before + 400);
+    // The same moment again: the glide is where it was, 400px on.
+    frames.shift()!(100);
+    expect(box.top).toBeCloseTo(before + 400, 3);
+    frames.shift()!(5000);
+    expect(box.top).toBe(600);
+  });
+
   it('lets the pull lapse', () => {
     const { c, box } = scroller(1000, 2000);
     const following = { current: true };

@@ -389,6 +389,11 @@ class BackgroundTask:
         return not self.asyncio_task.done()
 
     @property
+    def is_starting(self) -> bool:
+        """Registered, its spawn still ahead of the writer (``publish_writer``)."""
+        return not self.completed and self.asyncio_task is None
+
+    @property
     def live_writers(self) -> list[asyncio.Task]:
         """The writer handles still running, whatever the terminal status says.
 

@@ -494,8 +494,8 @@ def _away_sentence(name: str | None, away: TunnelAway) -> str:
             return f"{subject} is updating its {product} helper and reconnects in a moment."
         case TunnelAwayReason.REMOVED:
             return (
-                f"{product}'s helper was removed from {named}{at}. Run the pairing "
-                "command there again to add it back."
+                f"{product}'s helper was removed from {named}{at}. Reconnect it "
+                "from the computer's details to add it back."
             )
         case TunnelAwayReason.BLOCKED:
             return (
@@ -508,7 +508,7 @@ def _away_sentence(name: str | None, away: TunnelAway) -> str:
             if away.helper:
                 look = (
                     f"If it is on, check that {product} is still installed there with "
-                    "Remote control on."
+                    "Remote control on, or, on Linux, reconnect it from the computer's details."
                 )
             else:
                 look = "If it is on, check that it has internet; it reconnects by itself."
@@ -551,7 +551,7 @@ def not_connected_error(
             "whenever it is on and online, so check that it is awake and has "
             "internet."
         )
-    return SSHConnectError("not_connected", sentence, computer_id=computer_id)
+    return SSHConnectError("not_connected", sentence, computer_id=computer_id, away=away)
 
 
 def _tunnel_error(target: SSHTarget, exc: asyncssh.ChannelOpenError) -> SSHConnectError:
@@ -588,10 +588,12 @@ async def _through_gateway(
     The gateway only relays bytes: the handshake, the pinned host key and the
     owner's key are between this process and the machine. A gateway
     connection that died while idle is found out by the channel it fails to
-    open, and dialed again once.
+    open, and dialed again once; one that closes under that dial too is a
+    gateway not answering, never the machine refusing.
     """
     gateway = _gateway()
-    for attempt in range(2):
+    closed: BaseException | None = None
+    for _ in range(2):
         conn = await gateway.connection()
         handshake = Handshake()
         try:
@@ -606,10 +608,11 @@ async def _through_gateway(
             # A connection that is closing refuses new channels a loop turn
             # before it reads as closed.
             await asyncio.sleep(0)
-            if attempt == 0 and conn.is_closed():
+            if conn.is_closed():
                 # Including a ChannelOpenError: asyncssh answers a channel
                 # asked of a connection already gone with one.
                 gateway.drop(conn)
+                closed = e
                 continue
             if isinstance(e, asyncssh.ChannelOpenError):
                 raise _tunnel_error(target, e) from e
@@ -626,7 +629,7 @@ async def _through_gateway(
             ) from e
         _log_negotiated(machine, "tunnel")
         return machine
-    raise AssertionError("unreachable")  # pragma: no cover
+    raise SSHConnectError("gateway_unreachable", _GATEWAY_DOWN) from closed
 
 
 # -- Connecting -----------------------------------------------------------------

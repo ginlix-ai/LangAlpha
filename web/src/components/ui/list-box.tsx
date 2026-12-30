@@ -58,7 +58,7 @@ const ListBoxItem = <T extends object>({
              (dropdown-menu's ITEM_HIGHLIGHT), so every floating list marks its
              row alike. Not on any focus: a pressed row keeps focus, and lit by
              it, it would stay lit beside the hovered one */
-          "data-focus-visible:bg-accent/15 data-hovered:bg-accent/15",
+          "data-focus-visible:bg-(--color-bg-hover) data-hovered:bg-(--color-bg-hover)",
           /* Keyboard focus: the inward ring tokens.css draws on a focused
              option. Colored here as well because a list driven from a search
              field moves a virtual focus, which :focus-visible never sees, and

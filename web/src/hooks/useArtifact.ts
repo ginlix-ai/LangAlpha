@@ -14,16 +14,17 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { partialMatchKey, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { ALL, refreshArtifactComments, refreshArtifactRecord } from '@/lib/artifactCache';
+import { ALL, putBinding, refreshArtifactComments, refreshArtifactRecord } from '@/lib/artifactCache';
 import { artifactUnread, readAll, readThrough, unreadComments, type ArtifactUnread } from '@/lib/artifactCommentReads';
-import { GRANT_RENEW_MARGIN_MS, MIN_RENEW_INTERVAL_MS, msUntilRenewal } from '@/lib/expiry';
+import { grantRenewal } from '@/hooks/grantRenewal';
 import { NO_PAGE_LOADS, usePageLoads } from '@/lib/pageLoads';
-import { isClientError, retryUnlessClientError } from '@/api/errors';
+import { retryUnlessClientError } from '@/api/errors';
 import { workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
 import {
   bindArtifact,
   createArtifactGrant,
   ensureArtifact,
+  ensureDriveLink,
   findArtifact,
   getArtifact,
   getArtifactDestinations,
@@ -54,11 +55,9 @@ import type {
   DestinationThread,
   PublishArtifactRequest,
   QueuedArtifactComment,
-  ShareAudience,
+  AudienceChoice,
+  LinkShown,
 } from '@/types/api';
-
-/** A grant lasts 12h; keep the entry that long so a re-opened version does not mint again. */
-const GRANT_GC_MS = 12 * 60 * 60_000;
 
 /**
  * The version visitors see, or 0 when there is none. A page kept as a
@@ -68,6 +67,13 @@ const GRANT_GC_MS = 12 * 60 * 60_000;
 export function sharedSeq(artifact: Pick<Artifact, 'shared' | 'latest_seq' | 'shared_seq'> | null | undefined): number {
   if (!artifact?.shared) return 0;
   return artifact.shared_seq ?? artifact.latest_seq;
+}
+
+/** The link as `artifact` shows it, for a write that opens files by it; nothing from a server that has no revision to compare. */
+export function linkShown({ revision, audience = 'public', team_id: teamId }: Artifact): LinkShown | undefined {
+  if (revision === undefined) return undefined;
+  if (audience !== 'team') return { revision, audience };
+  return teamId ? { revision, audience, team_id: teamId } : undefined;
 }
 
 /** The key a path is read under: the spelling the file routes answer for, so two spellings share one entry. */
@@ -94,6 +100,8 @@ function patchRead(read: PathRead | undefined, artifactId: string, patch: (a: Ar
 
 export function putArtifact(qc: QueryClient, artifact: Artifact): void {
   qc.setQueryData(queryKeys.artifacts.detail(artifact.artifact_id), artifact);
+  if (artifact.drive) qc.setQueryData(queryKeys.artifacts.driveLink(artifact.drive.entry_id), artifact);
+  if (artifact.workspace_id === null) return;
   qc.setQueryData(queryKeys.artifacts.byTarget(artifact.workspace_id, artifact), artifact);
   qc.setQueriesData<PathRead>(
     { queryKey: queryKeys.artifacts.pathsIn(artifact.workspace_id) },
@@ -375,29 +383,59 @@ export function useDestinationThread(
   });
 }
 
-/** Bind and unbind. A bind makes the record if the file has none. */
+/**
+ * Bind and unbind, one at a time in the order made, so the last pick is the
+ * one that stands. A bind makes the record if the file has none; `title`
+ * names a thread the file's own answer may not (one found by a search).
+ */
 export function useArtifactBinding() {
   const qc = useQueryClient();
   const ensure = useEnsureArtifact();
-  const settle = (artifact: Artifact) => {
-    putArtifact(qc, artifact);
-    void qc.invalidateQueries({ queryKey: queryKeys.artifacts.destinationsOf(artifact.artifact_id) });
-  };
+  const scope = { id: 'artifact-binding' };
   const bind = useMutation({
-    mutationFn: async ({ workspaceId, target, threadId }: { workspaceId: string; target: ArtifactTarget; threadId: string }) => {
+    scope,
+    mutationFn: async ({ workspaceId, target, threadId }: {
+      workspaceId: string;
+      target: ArtifactTarget;
+      threadId: string;
+      title?: string | null;
+    }) => {
       const artifact = await ensure(workspaceId, target);
       return bindArtifact(artifact.artifact_id, threadId);
     },
-    onSuccess: settle,
+    onSuccess: (artifact, to) => {
+      putArtifact(qc, artifact);
+      putBinding(qc, artifact.artifact_id, to);
+    },
   });
   const unbind = useMutation({
+    scope,
     mutationFn: (artifactId: string) => unbindArtifact(artifactId),
-    onSuccess: settle,
+    onSuccess: (artifact) => {
+      putArtifact(qc, artifact);
+      putBinding(qc, artifact.artifact_id, null);
+    },
   });
   return { bind, unbind };
 }
 
 // --- Publish and versions ---
+
+/**
+ * The link of a Drive file the reader is about to share, made private if it
+ * has none. Read again on every open: in a shared space another member may
+ * have published, changed or stopped it since.
+ */
+export function useDriveLink(space: string, entryId: string): OwnedArtifact {
+  const link = useQuery<Artifact, Error>({
+    queryKey: queryKeys.artifacts.driveLink(entryId),
+    queryFn: () => ensureDriveLink(space, entryId),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: retryUnlessClientError,
+  });
+  return { record: link.data, error: link.data ? null : link.error, fetching: link.isFetching, retry: () => void link.refetch() };
+}
 
 /**
  * The live file against the latest version, and what a publish now would
@@ -479,14 +517,7 @@ export function useArtifactGrant(artifactId: string | null | undefined): UseQuer
     queryKey: queryKeys.artifacts.grant(artifactId ?? ''),
     queryFn: () => createArtifactGrant(artifactId!),
     enabled: !!artifactId,
-    staleTime: ({ state }) =>
-      msUntilRenewal(state.data?.expires_in, state.dataUpdatedAt, GRANT_RENEW_MARGIN_MS, state.dataUpdatedAt),
-    refetchInterval: ({ state }) =>
-      isClientError(state.error)
-        ? false
-        : Math.max(msUntilRenewal(state.data?.expires_in, state.dataUpdatedAt, GRANT_RENEW_MARGIN_MS), MIN_RENEW_INTERVAL_MS),
-    gcTime: GRANT_GC_MS,
-    retry: retryUnlessClientError,
+    ...grantRenewal,
   });
 }
 
@@ -500,7 +531,7 @@ export function useArtifactPublishing() {
   const qc = useQueryClient();
   const settle = (artifact: Artifact) => {
     putArtifact(qc, artifact);
-    refreshArtifactRecord(qc, { artifactId: artifact.artifact_id, workspaceId: artifact.workspace_id });
+    refreshArtifactRecord(qc, { artifactId: artifact.artifact_id, workspaceId: artifact.workspace_id, kind: artifact.kind });
   };
   const publish = useMutation({
     mutationFn: ({ artifactId, body }: { artifactId: string; body: PublishArtifactRequest }) =>
@@ -516,12 +547,13 @@ export function useArtifactPublishing() {
     onSuccess: settle,
   });
   const keepUpdated = useMutation({
-    mutationFn: ({ artifactId, on }: { artifactId: string; on: boolean }) => setArtifactKeepUpdated(artifactId, on),
+    mutationFn: ({ artifact, on }: { artifact: Artifact; on: boolean }) =>
+      setArtifactKeepUpdated(artifact.artifact_id, on, linkShown(artifact)),
     onSuccess: settle,
   });
   const audience = useMutation({
-    mutationFn: ({ artifactId, audience: to }: { artifactId: string; audience: ShareAudience }) =>
-      setArtifactAudience(artifactId, to),
+    mutationFn: ({ artifact, to }: { artifact: Artifact; to: AudienceChoice }) =>
+      setArtifactAudience(artifact.artifact_id, to, linkShown(artifact)),
     onSuccess: settle,
   });
   return { publish, unshare, keepUpdated, audience };

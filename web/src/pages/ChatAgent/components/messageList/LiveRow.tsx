@@ -9,10 +9,12 @@ import {
   type AnimationPlaybackControls,
   type MotionValue,
 } from '@/lib/framer';
-import { DURATION, SPRING_FOLD, SPRING_SNAPPY, TWEEN } from '@/lib/motion';
+import { DURATION, EASE_REVEAL, SPRING_FOLD, SPRING_SNAPPY, TWEEN } from '@/lib/motion';
+import { isPageUnseen } from '@/lib/pageVisibility';
 import { ROW_FOLD } from './liveZoneTiming';
 import { CardCallsContext } from './cardCalls';
 import { CountToggleContext, type PanelRow } from './countToggle';
+import { rowContent } from './rowContent';
 
 /**
  * Enter/exit wrapper for the live-zone rows that never hands framer `auto`.
@@ -41,10 +43,19 @@ import { CountToggleContext, type PanelRow } from './countToggle';
  * elsewhere in the transcript still animate `auto` and are a follow-up.
  *
  * The box opens first and the content then rises into it, a few px as it
- * fades in, once the box is nearly open; leaving, the content fades and lifts
+ * fades in, once the box is open; leaving, the content fades and lifts
  * while the box holds, and the box closes after. A box that opened over
  * content already showing drew the top of every glyph first and cut them off
  * at the bottom, a blind unrolling down the page, and closed the same way back.
+ *
+ * The content moves on the browser's own animation engine, as framer runs the
+ * row's fade beside it, so both play on through a commit that holds the page
+ * up. Only the box, which the scroll follows, is written frame by frame.
+ *
+ * A row that arrives in the place of others (`over`: the count, as the steps it
+ * counts fold away) comes in over them as they fade, and its box opens on the
+ * clock theirs close on. Opened first, it pushed everything below down by its
+ * own height, and their closing then pulled it back up.
  *
  * Rows the reader's own toggle of the count brings or sends away are the
  * exception (`countToggle.ts`): they fold together as one panel, which writes
@@ -56,11 +67,10 @@ import { CountToggleContext, type PanelRow } from './countToggle';
  *  whatever the content becomes in that window, so a tool row whose label
  *  fills in over its first frames still glides in instead of snapping. */
 const ENTER_MS = 500;
-/** A row opening from rest is launched at the spring's own rate, which makes
- *  the opening an exponential ease-out that never overshoots: nearly open in
- *  160ms rather than 270, and the content, which waits for the box, comes in
- *  that much sooner. */
-const OPEN_RATE = Math.sqrt(SPRING_SNAPPY.stiffness);
+/** A row opening from rest. A tween and not the live rows' spring, whose tail
+ *  went on moving everything below for 200ms after it looked done: this is as
+ *  fast through the first half and then arrives. */
+const OPEN = { duration: DURATION.fold, ease: EASE_REVEAL };
 /** Half the former `space-y-2` on each side, so row-to-row spacing stays
  *  0.5rem and tracks --app-font-scale; the gap closes with the row's height. */
 const ROW_GAP = '0.25rem';
@@ -73,11 +83,10 @@ const GAP_CLOSE = ROW_FOLD;
  *  the content has gone from it. A live row clearing out takes the curve every
  *  exit takes: a leaving row should not draw the eye. */
 const LEAVE = { opacity: TWEEN.exit, height: { ...ROW_FOLD, delay: DURATION.exit } };
-/** How open the box is before the content comes in, and how far the content
- *  rises in and lifts out. A card taking a row's place moves the same way. */
-const RISE_AT = 0.9;
-export const RISE_IN_PX = 4;
-export const RISE_OUT_PX = 3;
+/** How much of the box may be left to open when the content comes in, in px.
+ *  The box takes that last step at once, so nothing moves under content that
+ *  is on screen, even when the page is held up as it arrives. */
+const OPEN_ENOUGH_PX = 1;
 
 /** Both writes are needed: the style write is what paints this frame (framer
  *  applies a jumped value on its own next frame), and the jump is what stops
@@ -94,6 +103,10 @@ type Passage = 'own' | 'row' | 'panel';
 /** What the effects ask of the row's height and content, which the first one
  *  owns. */
 interface RowMotion {
+  /** The rows it was taking the place of are coming back under it, or leaving
+   *  again before they had: it joins their panel, whose top it is, so its
+   *  space is there before they are. */
+  giveBack: () => void;
   settle: (reenter?: boolean) => void;
   /** The content lifting out as the row leaves on its own. */
   lift: () => void;
@@ -105,7 +118,7 @@ interface RowMotion {
   unfold: () => void;
 }
 
-const AT_REST: RowMotion = { settle: () => {}, lift: () => {}, fold: () => {}, takeStep: () => {}, unfold: () => {} };
+const AT_REST: RowMotion = { giveBack: () => {}, settle: () => {}, lift: () => {}, fold: () => {}, takeStep: () => {}, unfold: () => {} };
 
 function paddingOf(el: HTMLElement): { top: number; bottom: number } {
   const style = getComputedStyle(el);
@@ -131,10 +144,19 @@ interface LiveRowProps {
   /** The steps the row draws, by row key, which makes it a row of the count
    *  (`CountToggleContext`) and names it for the toggle to find. */
   steps?: readonly string[];
+  /** The list under the row, whose rows it takes the place of when it arrives
+   *  in the commit they leave. */
+  over?: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
 }
 
-export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap, calls, steps, children }: LiveRowProps) {
+/** Whether rows of `list` are folding away. AnimatePresence has made them
+ *  inert by the time a layout effect reads this; one that went to a card gave
+ *  up its space already. */
+const hasLeaving = (list: HTMLElement | null | undefined) =>
+  [...(list?.children ?? [])].some((row) => row.hasAttribute('inert') && !row.hasAttribute('data-handed-over'));
+
+export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap, calls, steps, over, children }: LiveRowProps) {
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const height = useMotionValue(0);
@@ -162,12 +184,14 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
     : toggle.step !== null && steps.includes(toggle.step) ? 'row'
     : reduceMotion ? 'own' : 'panel';
   const readToggled = useEffectEvent(() => toggled);
+  const readLeaving = useEffectEvent(() => hasLeaving(over?.current));
   const readStepHeight = useEffectEvent(() => toggle?.stepHeight ?? null);
   const joinPanel = useEffectEvent((row: PanelRow) => toggle?.panel.join(row));
   // How the row arrived, for its first layout only. A row already there when
   // its AnimatePresence first rendered (a reload mid-run, a tab return) opens
-  // settled, as `initial={false}` asks.
-  const quietStart = useContext(PresenceContext)?.initial === false;
+  // settled, as `initial={false}` asks, and so does one nobody saw arrive.
+  const presence = useContext(PresenceContext);
+  const [quietStart] = useState(() => presence?.initial === false || isPageUnseen());
   const arrivalRef = useRef<{ by: Passage | 'settled'; stepHeight: number | null }>({
     by: toggled !== 'own' ? toggled : quietStart ? 'settled' : 'own',
     stepHeight: toggle?.stepHeight ?? null,
@@ -197,50 +221,45 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
     if (!outer || !inner) return;
     const arrival = arrivalRef.current;
     arrivalRef.current = { by: 'settled', stepHeight: null };
-    let mountedAt = arrival.by === 'own' ? performance.now() : -Infinity;
+    // In a view that is display:none there is nothing to play it to, then or
+    // once the view is shown.
+    const arrives = arrival.by === 'own' && inner.getClientRects().length > 0;
+    let mountedAt = arrives ? performance.now() : -Infinity;
     let target = 0;
     let running: AnimationPlaybackControls | null = null;
-    // The content's own tween, after the box. A stopped tween ticks once more
-    // as it stops, so each one checks it is still the latest.
-    let rise: 'waiting' | AnimationPlaybackControls | null = null;
-    let leg = 0;
-    const stopContent = () => {
-      leg++;
-      if (rise && rise !== 'waiting') rise.stop();
-      rise = null;
-    };
-    const tweenContent = (transition: typeof TWEEN.quick | typeof TWEEN.exit, paint: (p: number) => void) => {
-      stopContent();
-      const own = leg;
-      rise = animate(0, 1, {
-        ...transition,
-        onUpdate: (p) => { if (own === leg) paint(p); },
-        onComplete: () => { if (own === leg) rise = null; },
-      });
-    };
-    const riseIn = () => tweenContent(TWEEN.quick, (p) => {
-      inner.style.opacity = p < 1 ? `${p}` : '';
-      inner.style.transform = p < 1 ? `translateY(${(1 - p) * RISE_IN_PX}px)` : '';
-    });
-    const lift = () => {
-      if (readReduceMotion()) return;
-      tweenContent(TWEEN.exit, (p) => { inner.style.transform = `translateY(${-p * RISE_OUT_PX}px)`; });
-    };
+    const content = rowContent(inner);
     // A step taken over from a row of another height: the box is easing from
     // that height to this row's own, the content held at the middle of it,
     // where both rows draw the step.
     let easingIn = false;
-    // Whatever the row was doing on its own stops where a toggle takes it from.
-    const halt = () => {
+    // How much of its box a row taking others' place has, while it opens over
+    // them. A share and not a height, so a row that grows meanwhile stays on
+    // the clock the others leave on.
+    let share: number | null = null;
+    const endTakeOver = () => {
+      if (share === null) return;
+      share = null;
       running?.stop();
       running = null;
-      stopContent();
+      outer.style.overflow = 'hidden';
+    };
+    // Whatever the row was doing on its own stops where a toggle takes it from.
+    const halt = () => {
+      endTakeOver();
+      running?.stop();
+      running = null;
+      content.rest();
       easingIn = false;
       inner.style.transform = '';
     };
-    // The content comes in once the box is nearly open, so no frame clips it.
+    // The content comes in once the box is open, so no frame clips it.
     const unwatch = height.on('change', (h) => {
-      if (rise === 'waiting' && readPresent() && h >= target * RISE_AT) riseIn();
+      if (content.held && readPresent() && h >= target - OPEN_ENOUGH_PX) {
+        content.riseIn();
+        running?.stop();
+        running = null;
+        writeHeight(height, outer, target);
+      }
       if (easingIn && readPresent()) {
         easingIn = h !== target;
         inner.style.transform = easingIn ? `translateY(${(h - target) / 2}px)` : '';
@@ -253,11 +272,23 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
       // No boxes at all: the view holding this row is display:none (a cached
       // background thread that keeps streaming). Its content is still there;
       // measuring it as 0 would fold every row and clamp the scroll on return.
-      if (inner.getClientRects().length === 0) return;
+      if (inner.getClientRects().length === 0) {
+        // Back where nobody sees it: it has nothing to play, and no height
+        // until the view is shown, whatever its exit had got to.
+        if (reenter) {
+          running?.stop();
+          running = null;
+          content.rest();
+          mountedAt = -Infinity;
+          target = NaN;
+        }
+        return;
+      }
       const next = inner.getBoundingClientRect().height;
       if (next === target && !reenter) return;
       const shrink = next < target;
       target = next;
+      if (share !== null) return writeHeight(height, outer, target * share);
       running?.stop();
       running = null;
       // A re-entry mid-exit starts from wherever the exit tween stopped, so
@@ -269,30 +300,32 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
       const entering = performance.now() - mountedAt < ENTER_MS;
       if (!readReduceMotion() && ((shrink && animateShrink) || entering)) {
         const from = height.get();
-        // A retarget keeps the velocity it has; framer carries it over.
-        const launch = entering && next > from && height.getVelocity() === 0;
-        if (launch) {
-          stopContent();
-          rise = 'waiting';
-          inner.style.opacity = '0';
-          inner.style.transform = `translateY(${RISE_IN_PX}px)`;
-        }
-        running = animate(height, next, launch ? { ...SPRING_SNAPPY, velocity: OPEN_RATE * (next - from) } : SPRING_SNAPPY);
+        if (from < next - OPEN_ENOUGH_PX) {
+          if (reenter) content.hold();
+        } else if (content.held) content.riseIn();
+        else if (reenter) content.turnBack();
+        // Opening from rest, or turned round, it opens afresh; a box already
+        // on its way keeps the velocity it has, which framer carries over.
+        const opens = next > from && (reenter || height.getVelocity() === 0);
+        running = animate(height, next, opens ? OPEN : SPRING_SNAPPY);
         return;
       }
       writeHeight(height, outer, next);
-      if (rise === 'waiting') riseIn();
+      if (content.held || reenter) content.rest();
     };
     const unfold = () => {
+      endTakeOver();
       if (!panelRow) return;
       panelRow = null;
       // Whatever the panel had dimmed the content to.
       inner.style.opacity = '';
     };
     const fold = (opening: boolean) => {
-      // A row the panel was already moving joins again as it is, as dim as
-      // it had got.
+      // A row already moving, on its own or in a panel, joins as it is, as dim
+      // as it had got.
+      const dimmed = Number(getComputedStyle(inner).opacity || 1);
       halt();
+      inner.style.opacity = dimmed < 1 ? `${dimmed}` : '';
       const own = inner.getBoundingClientRect().height;
       if (opening) target = own;
       const row: PanelRow = {
@@ -300,17 +333,21 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
         opening,
         from: height.get(),
         to: opening ? own : 0,
-        shown: inner.style.opacity === '' ? 1 : Number(inner.style.opacity),
-        paint: (h, shown) => {
+        shown: dimmed,
+        paint: (h, opacity) => {
           if (panelRow !== row) return;
           writeHeight(height, outer, h);
-          inner.style.opacity = shown < 1 ? `${shown}` : '';
+          inner.style.opacity = opacity < 1 ? `${opacity}` : '';
         },
         land: () => {
           if (panelRow !== row) return;
           panelRow = null;
-          if (opening) settle();
-          else letGo();
+          if (!opening) return letGo();
+          // Whole, though the next toggle may have cut the panel short.
+          inner.style.opacity = '';
+          target = row.to;
+          writeHeight(height, outer, target);
+          settle();
         },
       };
       panelRow = row;
@@ -333,11 +370,38 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
       // the step moves by the sum of the two, on one curve.
       running = animate(height, own, SPRING_FOLD);
     };
-    motionRef.current = { settle, lift, fold, takeStep, unfold };
+    const lift = () => {
+      if (!readReduceMotion()) content.lift();
+    };
+    const giveBack = () => {
+      if (share !== null || panelRow) fold(true);
+    };
+    motionRef.current = { giveBack, settle, lift, fold, takeStep, unfold };
+
+    /** Arrives over the rows leaving under it, trading heights with them. */
+    const takeOver = () => {
+      target = inner.getBoundingClientRect().height;
+      share = 0;
+      outer.style.overflow = 'visible';
+      content.riseIn();
+      running = animate(0, 1, {
+        ...LEAVE.height,
+        onUpdate: (p) => {
+          if (share === null) return;
+          share = p;
+          writeHeight(height, outer, target * p);
+        },
+        onComplete: endTakeOver,
+      });
+    };
 
     if (arrival.by === 'panel') fold(true);
     else if (arrival.by === 'row') takeStep(arrival.stepHeight);
-    else settle();
+    else if (arrives && !readReduceMotion() && readLeaving()) takeOver();
+    else {
+      if (arrives) content.hold();
+      settle();
+    }
     const mo = new MutationObserver(() => settle(false, true));
     mo.observe(inner, { childList: true, characterData: true, subtree: true });
     const ro = new ResizeObserver(() => settle());
@@ -348,9 +412,14 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
       running?.stop();
       unwatch();
       unfold();
-      stopContent();
+      content.rest();
     };
   }, [height]);
+
+  // Before the block starts the panel, which its own layout effect does.
+  useLayoutEffect(() => {
+    if (toggle && readToggled() === 'own') motionRef.current.giveBack();
+  }, [toggle]);
 
   // A gap that changes (the summary arriving above the first row, the first
   // row leaving so the next one is first) tweens in px, and every frame of it

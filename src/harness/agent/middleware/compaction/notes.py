@@ -40,7 +40,7 @@ from langgraph.types import Command
 
 from harness.agent.middleware.utils import run_ids
 from harness.agent.middleware.compaction.measure import context_tokens
-from harness.agent.middleware.compaction.utils import read_ahead
+from harness.agent.middleware.compaction.utils import call_failed, read_ahead
 from harness.agent.middleware.runtime_context.changes import UPDATE_SCHEMA_VERSION
 from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
@@ -552,11 +552,14 @@ def _count_back(
     """``_calls_since_notes``, and whether a write (or row) ended the count
     rather than the start of ``messages``."""
     count = 0
+    failed: set[str] = set()
     for message in reversed(messages):
+        if isinstance(message, ToolMessage) and call_failed(message):
+            failed.add(message.tool_call_id)
         if rows_end and _notes_row(message) is not None:
             return count, True
         if isinstance(message, AIMessage):
-            if any(_writes_notes(call, folder) for call in message.tool_calls):
+            if any(_writes_notes(call, folder) and call.get("id") not in failed for call in message.tool_calls):
                 return count, True
             count += len(message.tool_calls)
     return count, False

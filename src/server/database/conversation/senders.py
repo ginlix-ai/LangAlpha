@@ -12,7 +12,7 @@ from typing import Any, Optional
 from psycopg.rows import dict_row, tuple_row
 
 from src.server.contracts.status import INTERRUPT_REASONS_AWAITING_ANSWER
-from src.server.contracts.turn_kinds import posted_by_server
+from src.server.contracts.turn_kinds import USER_QUERY_TYPES, posted_by_server
 from src.server.database.conversation.thread_reach import OTHERS_SENT_SQL
 from src.server.database.pool import get_db_connection
 
@@ -195,6 +195,24 @@ async def turn_typed(thread_id: str, turn_index: int) -> bool:
         return await _typed_row(cur, await cur.fetchone())
 
 
+async def person_wrote(thread_id: str) -> bool:
+    """Whether any turn on the thread was a person's to start, a regenerate
+    they asked for included. An answer to an interrupt and a message steered
+    into a run are none: each is part of the turn it reached."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM conversation_queries q
+                 WHERE q.conversation_thread_id = %s AND q.type = ANY(%s) AND {_TYPED_SQL}
+            )
+            """,
+            (thread_id, sorted(USER_QUERY_TYPES - {"resume_feedback"})),
+        )
+        row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def thread_creator(thread_id: str) -> Optional[str]:
     async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
         await cur.execute(
@@ -207,11 +225,15 @@ async def thread_creator(thread_id: str) -> Optional[str]:
 
 async def stamp_thread_creator(thread_id: str, user_id: str) -> None:
     """Name who started a shared workspace's thread, once: the first send's
-    sender, whichever door made the row."""
+    sender, whichever door made the row. A workspace bot's conversation for
+    a group chat, or one a reset, a move or a delete left behind, never gets
+    a starter: they could then make everyone's calls private or delete them,
+    or alone read a chat of a workspace they left."""
     async with get_db_connection() as conn:
         await conn.execute(
             "UPDATE conversation_threads SET created_by = %s"
-            " WHERE conversation_thread_id = %s AND created_by IS NULL",
+            " WHERE conversation_thread_id = %s AND created_by IS NULL"
+            " AND workspace_shared_at IS NULL AND bot_chat_id IS NULL",
             (user_id, thread_id),
         )
 

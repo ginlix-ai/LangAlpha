@@ -7,15 +7,18 @@ import { useEnsureArtifact } from '@/hooks/useArtifact';
 import { targetFor } from '@/lib/artifactTarget';
 import { ThreadLifecycleFeed } from '@/lib/threadLifecycle/ThreadLifecycleFeed';
 import PublishDialog from '../ChatAgent/components/PublishDialog';
+import { FileBotChip } from '../ChatAgent/components/filePanel/FileBotChip';
 import {
   useArtifactVersionView, versionReducer, type VersionAction, type VersionStore,
 } from '../ChatAgent/components/filePanel/useArtifactVersionView';
+import { useAnsweredElsewhere } from '../ChatAgent/components/filePanel/useAnsweredElsewhere';
 import { ArtifactFrames } from '../ChatAgent/components/viewers/html/ArtifactFrames';
 import { ArtifactVersionPicker } from '../ChatAgent/components/viewers/html/ArtifactVersionPicker';
 import { CommentTools } from '../ChatAgent/components/viewers/html/comments/CommentTools';
 import { useCommentUi } from '../ChatAgent/components/viewers/html/comments/useCommentUi';
 import { exportServedPdf } from '../ChatAgent/components/viewers/html/useHtmlActions';
 import { buildServeUrl } from '../ChatAgent/components/viewers/html/wsfilesUrl';
+import { readWorkspaceFile } from '../ChatAgent/utils/api/files';
 import { shareLinkHref } from '../ChatAgent/utils/api/shareLinks';
 import { ShareTopBar, ShareTopBarAction } from './ShareTopBar';
 import type { SharedOwnerFileMetadata } from './api';
@@ -56,7 +59,7 @@ function useAddressVersionStore(): VersionStore {
  *
  * No chat sits beside it, so a comment sent from here starts a turn on its
  * destination (the bound thread, else the one whose agent wrote the file,
- * else a new one) and the card links there.
+ * else a new one) and the card links there. The page reloads on its answer.
  */
 export default function OwnerArtifactView({ code, metadata }: {
   code: string;
@@ -69,6 +72,15 @@ export default function OwnerArtifactView({ code, metadata }: {
   const versionStore = useAddressVersionStore();
   const versionView = useArtifactVersionView(workspaceId, path, versionStore);
   const [reloads, setReloads] = useState(0);
+  const reload = () => setReloads((n) => n + 1);
+  // No panel here reads the file's bytes to notice an agent's edits: they
+  // show once its answer comes, or on Reload page. An answer comes before its
+  // turn ends, and the backup, which the frame's route serves until the
+  // server is on the file's computer, is made after. This read puts it there.
+  const [openedAt] = useState(() => Date.now());
+  useAnsweredElsewhere({
+    workspaceId, path, threadId: null, readAt: openedAt, onAnswer: () => void readWorkspaceFile(workspaceId, path).catch(() => {}).then(reload),
+  });
   const [publishOpen, setPublishOpen] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const ui = useCommentUi();
@@ -117,9 +129,10 @@ export default function OwnerArtifactView({ code, metadata }: {
         name={name}
         actions={(
           <>
+            <FileBotChip workspaceId={workspaceId} path={path} bar />
             <CommentTools tabId={VIEW_ID} workspaceId={workspaceId} target={{ kind: 'file', path }} ui={ui} variant="bar" modeDisabled={versionView.version !== null} />
             <ArtifactVersionPicker view={versionView} variant="bar" />
-            <ShareTopBarAction icon={RefreshCw} label={t('filePanel:reloadPage')} onClick={() => setReloads((n) => n + 1)} />
+            <ShareTopBarAction icon={RefreshCw} label={t('filePanel:reloadPage')} onClick={reload} />
             <ShareTopBarAction icon={FileDown} label={t('filePanel:saveAsPdf')} onClick={() => void savePdf()} disabled={pdfBusy} />
             <ShareTopBarAction icon={Link2} label={t('filePanel:artifact.publish')} onClick={() => setPublishOpen(true)} />
           </>
@@ -128,8 +141,6 @@ export default function OwnerArtifactView({ code, metadata }: {
       <PublishDialog open={publishOpen} workspaceId={workspaceId} path={path} onClose={() => setPublishOpen(false)} />
       <div className="share-content">
         <ArtifactFrames
-          // The agent's edits reach the page on a reload: no panel here reads
-          // the file's bytes to notice them.
           revision={`r${reloads}`}
           fileName={name}
           workspaceId={workspaceId}

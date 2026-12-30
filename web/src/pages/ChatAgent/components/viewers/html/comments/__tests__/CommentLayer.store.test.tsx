@@ -48,7 +48,7 @@ function FakeComposer({ value, onChange, onSubmit, replyTo }: StoreComposerProps
   return (
     <div data-testid={replyTo ? 'fake-reply' : 'fake-composer'}>
       <textarea data-testid="fake-field" value={value} onChange={(e) => onChange(e.target.value)} />
-      <button type="button" onClick={() => void onSubmit({ text: value, bot: null })}>go</button>
+      <button type="button" onClick={() => void onSubmit({ text: value, bots: [] })}>go</button>
     </div>
   );
 }
@@ -75,7 +75,7 @@ afterEach(() => {
 function setup(store: CommentStore | null, target: CommentPlace) {
   let send: (message: PageToViewer) => void = () => {};
   const post = vi.fn();
-  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
+  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
   const bridge = {
     session: 's',
     path: target.path,
@@ -121,7 +121,7 @@ describe('the comment layer over its store', () => {
     fireEvent.change(await screen.findByTestId('fake-field'), { target: { value: 'tighten this' } });
     fireEvent.click(screen.getByText('go'));
     await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(create).toHaveBeenCalledWith({ path: 'p1/f1', anchor: { kind: 'element', path: '#a' } }, { text: 'tighten this', bot: null });
+    expect(create).toHaveBeenCalledWith({ path: 'p1/f1', anchor: { kind: 'element', path: '#a' } }, { text: 'tighten this', bots: [] });
     expect(recordsRead).toEqual([]);
   });
 });

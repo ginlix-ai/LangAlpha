@@ -20,6 +20,8 @@ from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from src.llms.reply_end import unfinished_call
+
 logger = logging.getLogger(__name__)
 
 PLAN_TOOL_NAME = "UpdatePlan"
@@ -188,7 +190,11 @@ def _superseded(state: dict, tool_call_id: str) -> bool:
     message = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
     if message is None:
         return False
-    calls = [call for call in message.tool_calls if call.get("name") == PLAN_TOOL_NAME]
+    calls = [
+        call
+        for call in message.tool_calls
+        if call.get("name") == PLAN_TOOL_NAME and unfinished_call(message, call.get("id")) is None
+    ]
     at = next((i for i, call in enumerate(calls) if call.get("id") == tool_call_id), None)
     if at is None:
         return False

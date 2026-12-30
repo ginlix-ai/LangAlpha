@@ -15,9 +15,17 @@ vi.mock('@/packs/finance/chat/CompanyCharts', () => {
   };
 });
 
+import { deriveStockQuote } from '../../hooks/useStockQuoteModel';
+import { mapSnapshotToStockQuote } from '../../utils/api';
+import type { SnapshotData } from '@/types/market';
 import CompanyOverviewPanel from '../CompanyOverviewPanel';
 
-const props = { symbol: '000300.SH', visible: true, onClose: () => {}, loading: false };
+/** The header's quote for a snapshot row, or one still waiting for its row. */
+const headerQuote = (symbol: string, snapshot: SnapshotData | null = null) => deriveStockQuote({
+  symbol, ...mapSnapshotToStockQuote(symbol, snapshot), quoteData: null, marketStatus: null, wsStatus: 'disconnected',
+});
+
+const props = { symbol: '000300.SH', onClose: () => {}, loading: false, quote: headerQuote('000300.SH') };
 
 afterEach(async () => {
   await act(() => i18n.changeLanguage('en-US'));
@@ -112,5 +120,52 @@ describe('CompanyOverviewPanel', () => {
   it('a company payload with nothing to draw reads as no data', () => {
     render(<CompanyOverviewPanel {...props} symbol="ACME" data={{ symbol: 'ACME' }} />);
     expect(screen.getByText('No data available')).toBeInTheDocument();
+  });
+
+  it('prints the header\'s live quote over the one the overview was cached with, and times the rest', () => {
+    const readAt = new Date();
+    readAt.setHours(10, 32, 0, 0);
+    const { container } = render(
+      <CompanyOverviewPanel
+        {...props}
+        symbol="ACME.HK"
+        quote={headerQuote('ACME.HK', {
+          symbol: 'ACME.HK', currency: 'HKD', price: 352.4, change: -6.6, change_percent: -1.84,
+          previous_close: 359, open: 358, high: 360.2, low: 349.2, volume: 16_912_400,
+        })}
+        data={{
+          symbol: 'ACME.HK', currency: 'HKD', asOfTs: readAt.getTime(),
+          quote: {
+            price: 351.8, change: -7.2, changePct: -2.01, open: 358, previousClose: 359, dayHigh: 359, dayLow: 349.6,
+            volume: 15_698_531, yearHigh: 639, yearLow: 333, marketCap: 3.17e12, pe: 11.53,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText('HK$352.40')).toBeInTheDocument();
+    expect(screen.getByText('-HK$6.60 (-1.84%)')).toBeInTheDocument();
+    expect(screen.getByText('HK$349.20 - HK$360.20')).toBeInTheDocument();
+    expect(screen.getByText('16.91M')).toBeInTheDocument();
+    expect(screen.queryByText('HK$351.80')).not.toBeInTheDocument();
+    // The time stands between the live figures and the overview's own.
+    expect(container.textContent).toMatch(/16\.91M.*updated 10:32\sAM.*HK\$333\.00 - HK\$639\.00.*HK\$3\.17T.*11\.53/);
+  });
+
+  it('puts the time above the price while the overview\'s own is all there is', () => {
+    const { container } = render(
+      <CompanyOverviewPanel
+        {...props}
+        symbol="ACME.HK"
+        quote={headerQuote('ACME.HK')}
+        data={{ symbol: 'ACME.HK', currency: 'HKD', asOfTs: new Date().setHours(10, 32, 0, 0), quote: { price: 351.8 } }}
+      />,
+    );
+    expect(container.textContent).toMatch(/updated 10:32\sAM.*HK\$351\.80/);
+  });
+
+  it('times the overview\'s figures when it came without a quote', () => {
+    const data = { symbol: 'ACME.HK', asOfTs: new Date().setHours(10, 32, 0, 0), performance: { '1D': 1.2 } };
+    render(<CompanyOverviewPanel {...props} symbol="ACME.HK" quote={headerQuote('ACME.HK')} data={data} />);
+    expect(screen.getByText(/updated 10:32/)).toBeInTheDocument();
   });
 });

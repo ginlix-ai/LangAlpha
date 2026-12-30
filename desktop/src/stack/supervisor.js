@@ -168,22 +168,22 @@ function createSupervisor({
 
   const view = () => ({
     state,
-    steps: steps.map((s, i) => ({ ...s, status: statusOf(s, i) })),
+    steps: steps.map((id, i) => ({ id, status: statusOf(id, i) })),
     failure,
     origin,
     logsDir: data.logs,
   })
   const changed = () => events.emit('change', view())
 
-  function statusOf(step, i) {
-    if (step.id === failedStep) return 'failed'
+  function statusOf(id, i) {
+    if (id === failedStep) return 'failed'
     if (i < reached) return 'done'
     if (i === reached) return state === 'failed' ? 'pending' : 'running'
     return 'pending'
   }
 
   function activate(id) {
-    reached = steps.findIndex((s) => s.id === id)
+    reached = steps.indexOf(id)
     logFor('supervisor').note(`step: ${id}`)
     changed()
   }
@@ -194,7 +194,6 @@ function createSupervisor({
     const logName = err.log || 'supervisor'
     failure = {
       step: failedStep,
-      label: steps.find((s) => s.id === failedStep)?.label || failedStep,
       message: err.message,
       dataNote: plan.dataNoteText(err.dataNote),
       log: null,

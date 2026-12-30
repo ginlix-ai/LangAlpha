@@ -8,7 +8,7 @@ the cross-worker consumer counter. Process-local run state stays in
 
 import json
 import logging
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from src.server.services.answer_model import ReplyModel
 from src.server.services.thread_status import UNREAD
@@ -184,8 +184,10 @@ async def append_run_end_event(
     images: Optional[Dict[str, str]] = None,
     posted_nothing: Optional[bool] = None,
     reply_model: ReplyModel | None | object = UNREAD,
+    times: Optional[Mapping[str, int]] = None,
     closing_frames: Sequence[str] = (),
     stopped_by: Optional[str] = None,
+    waiting_for_computer: Optional[Mapping[str, Any]] = None,
     redis_event_ttl: int,
     max_stored_messages: int,
 ) -> None:
@@ -281,10 +283,18 @@ async def append_run_end_event(
         # what a reload will.
         if posted_nothing is not None:
             frame_data["posted_nothing"] = posted_nothing
+        # The run's saved start and settle (``run_times``), so a live view
+        # shows the length a reload will, whenever it hears the frame.
+        if times:
+            frame_data.update(times)
         # Who stopped a cancelled run when it was not its user: a reader
         # shows the account's suspension as that, not as a stop they made.
         if stopped_by:
             frame_data["stopped_by"] = stopped_by
+        # The thread's wait for the computer that stopped it, as its status
+        # says it, so the view goes from one line to the next with no gap.
+        if waiting_for_computer:
+            frame_data["waiting_for_computer"] = waiting_for_computer
         data = json.dumps(frame_data, ensure_ascii=False)
         payload = f"event: {RUN_END_EVENT_TYPE}\ndata: {data}\n\n".encode(
             "utf-8"

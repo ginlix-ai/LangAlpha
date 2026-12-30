@@ -84,9 +84,9 @@ class TestOriginGate:
         out, _ = _sanitize(msgs, "anthropic")
         assert out is msgs
 
-    def test_oauth_variant_shares_the_anthropic_lineage(self):
-        """claude-oauth and anthropic both reach api.anthropic.com."""
-        msgs = [HumanMessage("q"), ai([signed(), TEXT], origin="claude-oauth")]
+    def test_claude_code_shares_the_anthropic_lineage(self):
+        """claude-code and anthropic both reach api.anthropic.com."""
+        msgs = [HumanMessage("q"), ai([signed(), TEXT], origin="claude-code")]
         out, _ = _sanitize(msgs, "anthropic")
         assert out is msgs
 
@@ -134,7 +134,7 @@ class TestOriginGate:
         assert types_of(out[0]) == ["text"]
 
     def test_unstamped_message_resolves_via_model_id(self):
-        msgs = [ai([signed(), TEXT], model_name="claude-opus-5-5")]
+        msgs = [ai([signed(), TEXT], model_name="claude-opus-5-6")]
         out, _ = _sanitize(msgs, "anthropic")
         assert out is msgs
 
@@ -439,13 +439,13 @@ class TestRequestPath:
     @pytest.mark.asyncio
     async def test_client_provider_route_drives_the_target_lineage(self):
         request = _FakeRequest(
-            "claude-oauth", [ai([signed(SHIM_SIGNATURE), TEXT], origin="deepseek")]
+            "claude-code", [ai([signed(SHIM_SIGNATURE), TEXT], origin="deepseek")]
         )
         handler = AsyncMock(return_value=AIMessage(content="out"))
 
         await ReasoningCompatibilityMiddleware().awrap_model_call(request, handler)
 
-        # claude-oauth resolves to the anthropic lineage, so deepseek's block goes.
+        # claude-code resolves to the anthropic lineage, so deepseek's block goes.
         assert types_of(request.overridden_with[0]) == ["text"]
 
     @pytest.mark.asyncio
@@ -491,10 +491,10 @@ class TestOriginStamping:
         handler = AsyncMock(return_value=response)
 
         result = await ReasoningCompatibilityMiddleware().awrap_model_call(
-            self._request("claude-oauth"), handler
+            self._request("codex-oauth"), handler
         )
 
-        assert result.result[0].response_metadata[ORIGIN_KEY] == "claude-oauth"
+        assert result.result[0].response_metadata[ORIGIN_KEY] == "codex-oauth"
         assert isinstance(result.result[1], ToolMessage)
         assert result.structured_response == {"kept": True}
         # Rebuilt, not mutated.

@@ -445,6 +445,14 @@ describe('history replay: an older page', () => {
 
     await expect(loadOlderHistoryPage(rt, olderRequest(73), page!.carry)).rejects.toThrow('History page interrupted');
   });
+
+  it('fails a page that ended clean before its last turn, whose missing turns nothing would ask for again', async () => {
+    const { rt } = buildRuntime();
+    const page = await loadNewest(rt, [header(73, true), ...turns(73, 75), DONE]);
+    api.replayThreadHistory.mockImplementationOnce(replayOf([header(70, true), ...turns(70, 71)]));
+
+    await expect(loadOlderHistoryPage(rt, olderRequest(73), page!.carry)).rejects.toThrow('History page interrupted');
+  });
 });
 
 describe('history replay: what a page carries to the one before it', () => {

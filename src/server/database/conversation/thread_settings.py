@@ -20,7 +20,7 @@ class Pick:
 class Tuning:
     llm_model: str | None
     reasoning_effort: str | None
-    fast_mode: bool | None
+    speed: str | None
 
 
 async def remember_picks(
@@ -58,7 +58,7 @@ async def remember_picks(
                 FROM picks p
                 WHERE t.conversation_thread_id = p.conversation_thread_id
                   AND (p.set_model OR p.set_effort)
-                RETURNING t.llm_model, t.reasoning_effort, t.fast_mode
+                RETURNING t.llm_model, t.reasoning_effort, t.speed
                 """,
                 {
                     "thread_id": thread_id,
@@ -76,14 +76,21 @@ async def clear_thread_llm_model(conversation_thread_id: str, llm_model: str) ->
     """Forget the thread's model, only while it is still ``llm_model``.
 
     Conditional so a model named after the dead one was read is never lost.
+    Never a workspace bot's conversation's: its editors chose it, and each
+    caller judges it by their own account, so one who cannot run it runs
+    their default for that turn and leaves the bot's model to the next.
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 """
-                UPDATE conversation_threads
+                UPDATE conversation_threads t
                 SET llm_model = NULL
-                WHERE conversation_thread_id = %s AND llm_model = %s
+                WHERE t.conversation_thread_id = %s AND t.llm_model = %s
+                  AND NOT (t.bot_role = 'conversation' AND EXISTS (
+                      SELECT 1 FROM bots b
+                      WHERE b.bot_id = t.bot_id AND b.user_id LIKE 'shared-%%'
+                  ))
                 """,
                 (conversation_thread_id, llm_model),
             )

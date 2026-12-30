@@ -1,6 +1,6 @@
 import { useMemo, type ComponentProps } from 'react';
 import { ChartCandlestick, MessageCircleDashed, Quote } from 'lucide-react';
-import { quotePreview } from '@/components/ui/chat-input.quoteTokens';
+import { quotePreview } from '@/components/ui/chat-input.draftTokens';
 import { QuoteCard } from '@/components/ui/chat-input.quoteCard';
 import { parseSentMessage, type SentPart } from '@/components/ui/chat-input.wire';
 import '@/components/ui/chat-input.css';

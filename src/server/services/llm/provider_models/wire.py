@@ -36,7 +36,6 @@ ERROR_BODY_BYTES = 64 * 1024
 _OPENAI_DEFAULT_BASE = "https://api.openai.com/v1"
 _ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com"
 _GEMINI_DEFAULT_BASE = "https://generativelanguage.googleapis.com"
-_ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
 
 # Shapes of list endpoint, one per SDK family that answers differently.
 OPENAI, ANTHROPIC, GEMINI, CODEX, OPENROUTER = (
@@ -141,16 +140,9 @@ def build_list_request(
     """
     url, shape = list_url(info, list_shape(info), base_url)
     headers: dict[str, str] = {str(k): str(v) for k, v in (info.get("default_headers") or {}).items()}
-    oauth = info.get("access_type") == "oauth"
     if shape == ANTHROPIC:
         headers["anthropic-version"] = "2023-06-01"
-        if oauth:
-            headers["Authorization"] = f"Bearer {api_key}"
-            beta = [b for b in headers.get("anthropic-beta", "").split(",") if b]
-            if _ANTHROPIC_OAUTH_BETA not in beta:
-                beta.append(_ANTHROPIC_OAUTH_BETA)
-            headers["anthropic-beta"] = ",".join(beta)
-        elif api_key:
+        if api_key:
             headers["x-api-key"] = api_key
     elif shape == GEMINI:
         if api_key:
@@ -337,6 +329,10 @@ def _normalize_openai(payload: Any) -> list[dict]:
             continue
         domain = item.get("domain")
         if isinstance(domain, str) and domain not in _CHAT_DOMAINS:
+            continue
+        # Fireworks marks each model; one that takes no tools (an embedding, a
+        # reranker) runs no turn. Its ``supports_chat`` is wrong on live models.
+        if item.get("supports_tools") is False:
             continue
         out.append(_model(
             model_id,

@@ -20,7 +20,9 @@ import { handOffToggleFocus } from '../ChatAgent/components/filePanel/panelToggl
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
 import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/LinkActionsContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { useTranslation } from 'react-i18next';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { useShareInApp } from './shareInApp';
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
 import {
   handleHistoryUserMessage,
@@ -57,6 +59,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import type { MessageRecord, SetMessages } from '../ChatAgent/hooks/utils/types';
 import { applyPlanSnapshot, readPlanSteps } from '@/pages/ChatAgent/session/planUpdate';
 import { eventOrder } from '@/pages/ChatAgent/session/eventOrder';
+import { replayedRunTimes, stampReplayedTimes, type ReplayedTimes } from '@/pages/ChatAgent/session/stream/runTimes';
 import { threadPlans } from '../ChatAgent/components/messageList/requestPlans';
 
 
@@ -109,6 +112,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const filePanelTargetSeq = useRef(0);
   const { isLoggedIn, isInitialized: authInitialized } = useAuth();
   const isMobile = useIsMobile();
+  const inApp = useShareInApp();
   const [rightPanelWidth, setRightPanelWidth] = useState(750);
   // What the panel has in front: a pack's tab with a floor (a chart) holds the divider there.
   const [panelTabKind, setPanelTabKind] = useState<TabKindName | null>(null);
@@ -139,10 +143,10 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
 
     const assistantMessagesByPair = new Map<number, string>();
     const pairStateByPair = new Map<number, PairState>();
-    // The turn's end, paired with the user bubble's timestamp to give the fold
-    // row its duration. This view replays the public stream itself rather than
+    // When each turn's run began and ended, which give the fold row its
+    // duration. This view replays the public stream itself rather than
     // going through `replayHistory`, so it has to do this pass on its own.
-    const runSettledAtByPair = new Map<number, number>();
+    const runTimesByPair = new Map<number, ReplayedTimes>();
     let _currentActivePairIndex: number | null = null;
     let _currentActivePairState: PairState | undefined = undefined;
 
@@ -155,20 +159,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
 
     // Cast setMessages to the narrower type expected by historyEventHandlers
     const setMessagesCompat: SetMessages = setMessages;
-
-    const stampSettledTurns = () => {
-      if (runSettledAtByPair.size === 0) return;
-      const settledAtByMessageId = new Map<string, number>();
-      for (const [pairIndex, settledAt] of runSettledAtByPair) {
-        const tailId = assistantMessagesByPair.get(pairIndex);
-        if (tailId) settledAtByMessageId.set(tailId, settledAt);
-      }
-      if (settledAtByMessageId.size === 0) return;
-      setMessages(prev => prev.map(msg => {
-        const settledAt = settledAtByMessageId.get(msg.id as string);
-        return msg.role === 'assistant' && settledAt !== undefined ? { ...msg, completedAt: settledAt } : msg;
-      }));
-    };
 
     (async () => {
       try {
@@ -185,7 +175,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           }
 
           if (eventType === 'replay_done') {
-            stampSettledTurns();
+            setMessages(prev => stampReplayedTimes(prev, assistantMessagesByPair, runTimesByPair));
             setLoading(false);
             return;
           }
@@ -204,10 +194,8 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
 
           // user_message
           if (eventType === 'user_message' && hasPairIndex) {
-            if (typeof event.run_completed_at === 'string') {
-              const settledAt = Date.parse(event.run_completed_at);
-              if (Number.isFinite(settledAt)) runSettledAtByPair.set(event.turn_index as number, settledAt);
-            }
+            const times = replayedRunTimes(event);
+            if (times) runTimesByPair.set(event.turn_index as number, times);
             handleHistoryUserMessage({
               event,
               pairIndex: event.turn_index as number,
@@ -313,6 +301,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
             handleHistoryToolCalls({
               assistantMessageId: currentAssistantMessageId,
               toolCalls: event.tool_calls as Array<Record<string, unknown>>,
+              earlyEnd: event.early_end as string | undefined,
               pairState,
               setMessages: setMessagesCompat,
             });
@@ -494,7 +483,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   // This thread's writes break ties between namesakes, the same tiebreak the
   // owner view passes. Identity-stable, so the actions memo below does not
   // rebuild on every replayed message.
-  const getRecentWritePaths = useStableHandler(() => collectRecentWritePaths(messages as TurnMessage[], folders));
+  const getRecentWritePaths = useStableHandler(() => collectRecentWritePaths(messages as TurnMessage[], '', folders));
 
   // Read-only adapter for the transcript's action surface. The shared view has
   // no turn to edit/regenerate/rate and no interrupt to approve. Subagent-task
@@ -553,13 +542,15 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     e.preventDefault();
     isDraggingRef.current = true;
     const startX = e.clientX;
-    const startWidth = rightPanelWidth;
+    // The view's own width: in the app the sidebar takes some of the window's.
+    const cap = e.currentTarget.parentElement!.clientWidth * panelMaxRatio;
+    const startWidth = Math.min(rightPanelWidth, cap);
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       if (!isDraggingRef.current) return;
       const delta = startX - moveEvent.clientX;
       // The floor goes in before the cap so a narrow window still wins.
-      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), window.innerWidth * panelMaxRatio));
+      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), cap));
       setRightPanelWidth(newWidth);
     };
 
@@ -585,7 +576,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const filePanel = (
     <WorkspaceProvider workspaceId={null} downloadFile={null} folders={folders}>
       <FilePanel
-        readOnly
         canDownload={canDownload}
         workspaceId=""
         apiAdapter={fileApiAdapter}
@@ -618,29 +608,29 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   return (
     <LinkActionsContext value={SHARE_LINK_ACTIONS}>
     <div
-      className="pf-shell relative flex h-screen w-full overflow-hidden"
+      className={cn('pf-shell relative flex w-full overflow-hidden', inApp ? 'h-full' : 'h-screen')}
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
       {/* Left Side: Topbar + Chat Window — identical structure to ChatView,
           inert and isolated under an expanded panel as there. */}
       <div className={cn('flex flex-col flex-1 min-w-0', panelExpanded && 'isolate')} inert={panelExpanded}>
         {/* Top bar — matches ChatView's top bar exactly */}
-        <div className="flex items-center justify-between px-4 py-2 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
+        <div data-chrome={inApp ? 'drag' : undefined} className="flex items-center justify-between px-4 py-2 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
           <div className="flex items-center gap-4 min-w-0 shrink">
-            <Link
+            {inApp ? <SidebarReveal titlebar /> : <Link
               to="/"
               className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
-              title={`Back to ${BRAND_NAME}`}
+              title={t('chatView:chat.shared.back')}
             >
               <ArrowLeft className="h-5 w-5" />
-            </Link>
+            </Link>}
             <h1 className="title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate" style={{ color: 'var(--color-text-primary)' }}>
-              {metadata.workspace_name || metadata.title || 'Shared Conversation'}
+              {metadata.workspace_name || metadata.title || t('chatView:chat.shared.untitled')}
             </h1>
             {loading && (
               <span className="text-xs whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
-                Loading history...
+                {t('chatView:chat.shared.loadingHistory')}
               </span>
             )}
           </div>
@@ -655,8 +645,8 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                 aria-pressed={showFilePanel}
                 className={cn('transition-colors hover:bg-(--color-border-muted)', isMobile ? 'p-2 rounded-md' : 'p-1.5 -mr-2 rounded-[4px]')}
                 style={{ color: 'var(--color-text-primary)' }}
-                title="Workspace Files"
-                aria-label="Workspace Files"
+                title={t('chatView:chat.shared.files')}
+                aria-label={t('chatView:chat.shared.files')}
               >
                 <PanelRight className={isMobile ? 'h-5 w-5' : 'h-4 w-4'} />
               </button>
@@ -684,7 +674,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                         <span aria-hidden="true" className="shrink-0">
                           <Loader size={20} className="text-(--color-text-tertiary)" />
                         </span>
-                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>Loading conversation...</span>
+                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('chatView:chat.shared.loading')}</span>
                       </div>
                     ) : (
                       <WorkspaceProvider workspaceId={null} downloadFile={imageDownloader} folders={folders}>
@@ -721,20 +711,21 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                       className="text-sm px-1 py-2"
                       style={{ color: 'var(--color-text-tertiary)' }}
                     >
-                      This is a read-only shared conversation
+                      {t('chatView:chat.shared.readOnly')}
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-                        Powered by{' '}
-                        <Link to="/" className="hover:underline" style={{ color: 'var(--color-accent-primary)' }}>
-                          {BRAND_NAME}
-                        </Link>
+                        <Trans
+                          t={t}
+                          i18nKey="chatView:chat.shared.poweredBy"
+                          components={{ 1: <Link to="/" className="font-medium text-(--color-graphite) hover:underline" /> }}
+                        />
                       </span>
                       <button
                         disabled
                         className="flex items-center justify-center w-8 h-8 rounded-lg"
                         style={{
-                          backgroundColor: 'var(--color-accent-disabled)',
+                          backgroundColor: 'var(--color-graphite-soft)',
                           color: 'var(--color-text-tertiary)',
                           cursor: 'not-allowed',
                         }}
@@ -780,7 +771,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           {!panelExpanded && <div className="chat-split-divider" onMouseDown={handleDividerMouseDown} />}
           <div
             className={panelExpanded ? 'absolute inset-0 z-10' : 'shrink-0'}
-            style={panelExpanded ? undefined : { width: rightPanelWidth }}
+            style={panelExpanded ? undefined : { width: rightPanelWidth, maxWidth: `${panelMaxRatio * 100}%` }}
           >
             {filePanel}
           </div>

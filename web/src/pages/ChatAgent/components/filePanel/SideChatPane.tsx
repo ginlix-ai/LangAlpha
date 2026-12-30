@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
+import { useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { TranscriptDisplayContext, useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { isImeComposing } from '@/lib/ime';
@@ -27,8 +28,13 @@ import { LiveMessageList } from '../MessageList';
 import { SharedThreadContext } from '../messageList/SharedThreadContext';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
 import { useStreamFollow } from '../chatView/transcriptFollow';
+import { useComputerHold } from '../chatView/useComputerHold';
 import { OlderHistoryRow } from '../chatView/OlderHistoryRow';
 import { useHistoryBackfill } from '../chatView/useHistoryBackfill';
+import { HistoryFloor } from '../chatView/HistoryFloor';
+import { useTurnJump } from '../chatView/useTurnJump';
+import { useArrival } from '../../hooks/useArrival';
+import { readSideFind } from '../../utils/findRoute';
 import { sideChatReferencePrefix } from '@/components/ui/chat-input.wire';
 import { rememberSideDraft, SideChatParent } from './sideChat';
 import type { SideChatSession, SideFileArtifact } from './sideChat';
@@ -142,7 +148,8 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
       flushProfile();
     };
   }, [isLoading, flushProfile]);
-  const { view } = useSharedThreadView(side.workspaceId, chat.messages, isLoading, pendingInterrupt);
+  const { view, othersTurn } = useSharedThreadView(side.workspaceId, chat.messages, isLoading, pendingInterrupt);
+  const computerHold = useComputerHold({ threadId, workspaceId: side.workspaceId, chat, shared: view, othersTurn: !!othersTurn });
   const awaitingAdmission = useSyncExternalStore(side.subscribe, () => side.awaitingAdmission);
   const upload = useSyncExternalStore(side.subscribe, () => side.upload);
   const files = useSyncExternalStore(side.subscribe, () => side.openingFiles);
@@ -228,11 +235,22 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const { holdPlace } = useStreamFollow(box, content, { live: isLoading, loading: isLoadingHistory });
+  const { holdPlace, reveal } = useStreamFollow(box, content, { live: isLoading, loading: isLoadingHistory });
   const { snapshot, load, backfill } = chat.olderHistory;
   const getRoot = useCallback(() => box, [box]);
   const visible = active && !!box && !isLoadingHistory;
   useHistoryBackfill({ snapshot, ready: visible, backfill, place: holdPlace });
+  // A search's hit in this chat, which the address holds beside its parent's.
+  const { jump, drop, openWork } = useTurnJump({
+    isActive: active, ready: visible, messages: chat.messages, status: snapshot.status, load, place: holdPlace, reveal, scrollRoot: getRoot,
+  });
+  const { search } = useLocation();
+  useArrival(active, () => {
+    const asked = readSideFind(search);
+    if (asked?.threadId === threadId && asked.turn !== null) jump({ target: asked.turn, match: asked });
+    // Back to the chat as it was before a hit leaves no marks of one.
+    else drop();
+  });
   const sendOpening = useEffectEvent(chat.handleSendMessage);
   useEffect(() => {
     mounted.current = side;
@@ -319,34 +337,38 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
       {notice && <div role="status" className="px-4 pb-2 text-xs text-(--color-text-secondary)">{notice}</div>}
       {dialog}
       <div ref={setBox} className="min-h-0 flex-1 overflow-auto overscroll-contain">
-        <div ref={setContent} className="mx-auto max-w-3xl p-4">
-          <OlderHistoryRow getRoot={getRoot} status={snapshot.status}
-            canLoad={visible && snapshot.status === 'idle'} onLoad={() => void load(holdPlace)} />
-          {chat.messages.length > 0 || isLoading ? (
-            <MessageActionsProvider actions={actions}>
-              <DispatchStatusProvider>
-                {/* The fork runs as a regular thread even when its parent is a bot. */}
-                <TranscriptDisplayContext value={display.bot ? { ...display, bot: null } : display}>
-                  <SharedThreadContext value={view}>
-                    <SubagentTelemetryContext value={subagentTelemetry}>
-                      <WorkflowRunContext value={resolveWorkflowRun}>
-                        <ThreadCommandsContext value={threadId}>
-                          <LiveMessageList store={chat.liveMessages} isLoading={isLoading} />
-                        </ThreadCommandsContext>
-                      </WorkflowRunContext>
-                    </SubagentTelemetryContext>
-                  </SharedThreadContext>
-                </TranscriptDisplayContext>
-              </DispatchStatusProvider>
-            </MessageActionsProvider>
-          ) : !chat.historyLoadFailed && <p className="text-sm text-(--color-text-secondary)">{isLoadingHistory ? t('common.loading') : side.initialMessage || t('sideChat:empty')}</p>}
-          {messageError && <ErrorBanner error={messageError} reportThreadId={threadId} />}
-          {chat.historyLoadFailed && !isLoadingHistory && !isLoading && (
-            <button type="button" className="tap-target text-sm underline" onClick={chat.retryHistory}>
-              {t('common.retry')}
-            </button>
-          )}
-        </div>
+        <HistoryFloor history={snapshot}>
+          <div ref={setContent} className="mx-auto w-full max-w-3xl p-4">
+            <OlderHistoryRow getRoot={getRoot} status={snapshot.status}
+              canLoad={visible && snapshot.status === 'idle'} onLoad={() => void load(holdPlace)} />
+            {chat.messages.length > 0 || isLoading || isLoadingHistory ? (
+              <MessageActionsProvider actions={actions}>
+                <DispatchStatusProvider>
+                  {/* The fork runs as a regular thread even when its parent is a bot. */}
+                  <TranscriptDisplayContext value={display.bot ? { ...display, bot: null } : display}>
+                    <SharedThreadContext value={view}>
+                      <SubagentTelemetryContext value={subagentTelemetry}>
+                        <WorkflowRunContext value={resolveWorkflowRun}>
+                          <ThreadCommandsContext value={threadId}>
+                            <LiveMessageList store={chat.liveMessages} isLoading={isLoading} isLoadingHistory={isLoadingHistory} openWork={openWork}
+                              holding={computerHold.holding} awaitsComputer={computerHold.awaitsComputer} />
+                          </ThreadCommandsContext>
+                        </WorkflowRunContext>
+                      </SubagentTelemetryContext>
+                    </SharedThreadContext>
+                  </TranscriptDisplayContext>
+                </DispatchStatusProvider>
+              </MessageActionsProvider>
+            ) : !chat.historyLoadFailed && <p className="text-sm text-(--color-text-secondary)">{side.initialMessage || t('sideChat:empty')}</p>}
+            {computerHold.notice && <div className="pt-3">{computerHold.notice}</div>}
+            {messageError && <ErrorBanner error={messageError} reportThreadId={threadId} />}
+            {chat.historyLoadFailed && !isLoadingHistory && !isLoading && (
+              <button type="button" className="tap-target text-sm underline" onClick={chat.retryHistory}>
+                {t('common.retry')}
+              </button>
+            )}
+          </div>
+        </HistoryFloor>
       </div>
       {!awaitingAdmission && !isLoading && upload !== 'pending' && !!files?.length && (
         <ul className="mx-3 mb-1 flex max-h-28 shrink-0 flex-wrap gap-2 overflow-auto">

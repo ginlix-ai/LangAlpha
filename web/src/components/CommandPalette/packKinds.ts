@@ -8,7 +8,7 @@ import type { Verbs } from './rows';
 import type { Kind, PaletteItem } from './types';
 
 /** The views of the palette that are not one kind alone. */
-const VIEWS = ['all', 'thread', 'about'] as const;
+const VIEWS = ['all', 'thread', 'about', 'link'] as const;
 
 export interface PackKind {
   kind: Kind;

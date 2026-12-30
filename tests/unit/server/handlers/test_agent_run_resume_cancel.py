@@ -40,9 +40,11 @@ def _resume():
     request.llm_model = None
     request.steer_only = False
     request.retry_of_run_id = None
+    request.waited_s = request.steer_job_id = request.fork_from_turn = None
     request.request_key = None
     request.artifact_comment_ids = None
     request.artifact_comments = None
+    request.about_tasks = None
     request.disable_subagents = False
     return request
 

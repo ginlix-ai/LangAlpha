@@ -28,7 +28,7 @@ from src.config.models import FeatureFlagOverride, InfrastructureConfig
 from src.packs.finance.features import features as finance_features
 from tests.conftest import create_test_app
 
-FINANCE = ("market_watch", "order_wakeups", "a_share_pack")
+FINANCE = ("market_watch", "order_wakeups", "a_share_pack", "tradingview_chart")
 
 # The order the settings page lists and ``requires`` is checked in, which a
 # pack placing its flags must leave as it was when the catalog held them.
@@ -44,18 +44,21 @@ WITH_FINANCE = (
     "wakeups",
     "order_wakeups",
     "scratchpad",
+    "prompt_suggestions",
+    "file_mentions",
     "page_tabs",
     "provider_compaction",
     "idle_compaction",
     "a_share_pack",
+    "tradingview_chart",
     "claude_code_runtime",
-    "claude_oauth",
     "teams",
     "org_connectors",
     "org_library",
     "shared_workspaces",
     "shared_workspaces_member_context",
     "bots_in_shared_workspaces",
+    "workspace_bots",
 )
 
 

@@ -15,20 +15,27 @@ import { chatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Computer } from '@/types/api';
 
-import { lineSizers, lineWords, type LineWords } from '../utils/connectionLine';
+import { lineSizers, lineWords, networkWords, type LineWords } from '../utils/connectionLine';
 import {
   connectionNotices,
   ownConnection,
   type HelperReading,
+  type NetworkTrouble,
   type OwnConnection,
   type OwnMachineWay,
 } from '../utils/computerStatus';
 
+/** A lead standing alone as a title, which takes no full stop. */
+export function asTitle(lead: string): string {
+  return lead.replace(/[.。]$/, '');
+}
+
 /** The line's words; inside an unseen sizing copy its button is inert, as nothing hidden takes focus or a click. */
-function Line({ words, onAction }: { words: LineWords; onAction?: () => void }) {
+function Line({ words, titled, onAction }: { words: LineWords; titled?: boolean; onAction?: () => void }) {
   return (
     <>
-      <span className="computer-card-failure-lead">{words.lead}</span> {words.detail}
+      {words.lead && <><span className="computer-card-failure-lead">{titled ? asTitle(words.lead) : words.lead}</span>{' '}</>}
+      {words.detail}
       {words.action && (
         <>
           {' '}
@@ -52,10 +59,13 @@ function Line({ words, onAction }: { words: LineWords; onAction?: () => void }) 
  * word from its helper, the line leads with why (asleep, shut down, blocked)
  * and says what brings it back, in place of the plain disconnected.
  */
-function ConnectionLine({ connection, state, className, onKeepAwake }: {
+function ConnectionLine({ connection, state, className, titled, brief, onKeepAwake }: {
   connection: OwnConnection;
   state: string;
   className?: string;
+  /** Its lead is a panel's title, and the panel goes once it connects, so no height is held for its other wordings. */
+  titled?: boolean;
+  brief?: boolean;
   onKeepAwake?: () => void;
 }) {
   const { t } = useTranslation();
@@ -65,7 +75,9 @@ function ConnectionLine({ connection, state, className, onKeepAwake }: {
   const when = Number.isNaN(ms) ? '' : chatTime(ms, locale, now);
   const shown = lineWords(t, connection, when, !!onKeepAwake);
   if (!shown) return null;
-  const others = lineSizers(t, connection, when, chatTime(now, locale, now), !!onKeepAwake);
+  const others = titled || brief ? [] : lineSizers(t, connection, when, chatTime(now, locale, now), !!onKeepAwake);
+  // The status above it already says connected.
+  const lead = brief && connection.phase === 'up' ? '' : shown.lead;
   // A live region: the machine connects and disconnects with nobody acting
   // here. The sizing copies below are hidden from it.
   return (
@@ -77,14 +89,16 @@ function ConnectionLine({ connection, state, className, onKeepAwake }: {
       data-state={state}
       data-reason={connection.away?.reason}
     >
-      <Unplug
-        aria-hidden="true"
-        className="computer-card-failure-glyph"
-        // Held in place while connected, so the text never moves sideways.
-        style={{ color: 'var(--color-text-tertiary)', visibility: connection.phase === 'up' ? 'hidden' : 'visible' }}
-      />
+      {!brief && (
+        <Unplug
+          aria-hidden="true"
+          className="computer-card-failure-glyph"
+          // Held in place while connected, so the text never moves sideways.
+          style={{ color: 'var(--color-text-tertiary)', visibility: connection.phase === 'up' ? 'hidden' : 'visible' }}
+        />
+      )}
       <span className="computer-card-failure-text grid min-w-0">
-        <span className="[grid-area:1/1]"><Line words={shown} onAction={onKeepAwake} /></span>
+        <span className="[grid-area:1/1]"><Line words={{ ...shown, lead }} titled={titled} onAction={onKeepAwake} /></span>
         {/* The other wordings, laid under the shown one unseen, so the line is
             as tall as its longest at this width and nothing below it moves as
             the machine comes and goes. */}
@@ -120,6 +134,16 @@ export function HelperCrashNote({ crashes, className }: {
   );
 }
 
+/** What the amber status of a machine on a poor network means. The status is right above it, so it takes no glyph of its own. */
+export function NetworkNote({ trouble, className }: { trouble: NetworkTrouble; className?: string }) {
+  const { t } = useTranslation();
+  return (
+    <p className={cn('computer-card-failure', className)} data-testid="computer-network">
+      <span className="computer-card-failure-text">{networkWords(t, trouble)}</span>
+    </p>
+  );
+}
+
 /**
  * A connected machine whose helper is too old to talk to the server: it
  * can't say why it goes away, keep the machine awake or run diagnostics until
@@ -139,10 +163,14 @@ function HelperOutdatedNote({ way, className }: { way: OwnMachineWay; className?
 }
 
 /** Where a machine's connection is said in full: the line, and beside it a helper that is out of date or keeps restarting. */
-export function ConnectionNotes({ computer, className, onKeepAwake, alertsOnly }: {
+export function ConnectionNotes({ computer, className, titled, brief, onKeepAwake, alertsOnly }: {
   alertsOnly?: boolean;
   computer: Computer;
   className?: string;
+  /** Shown in a panel whose title is the line's lead. */
+  titled?: boolean;
+  /** Right under the machine's status, in a panel sized to its words: they repeat nothing of it and hold no room. */
+  brief?: boolean;
   /** Where an asleep Mac's line takes the person to keep it awake; left out, it offers nothing. */
   onKeepAwake?: () => void;
 }) {
@@ -151,15 +179,22 @@ export function ConnectionNotes({ computer, className, onKeepAwake, alertsOnly }
   return connectionNotices(connection).map((notice) => {
     switch (notice) {
       case 'line':
-        if (alertsOnly) return null;
+        // What is wrong with its network says more than that it is connected.
+        if (alertsOnly || (brief && connection.helper?.network)) return null;
         return (
           <ConnectionLine
             key={notice}
             connection={connection}
             state={computer.status}
             className={className}
+            titled={titled}
+            brief={brief}
             onKeepAwake={onKeepAwake}
           />
+        );
+      case 'network':
+        return connection.helper?.network && (
+          <NetworkNote key={notice} trouble={connection.helper.network} className={className} />
         );
       case 'outdated':
         return <HelperOutdatedNote key={notice} way={connection.way} className={className} />;

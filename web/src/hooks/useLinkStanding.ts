@@ -1,6 +1,6 @@
 import { RULE, allows } from '@/lib/accountRules';
 import { linkStanding, type LinkStanding, type LinkSurface } from '@/lib/linkStanding';
-import type { ShareAudience } from '@/types/api';
+import type { FileAudience, ShareAudience } from '@/types/api';
 import { useAccount } from './useAccount';
 import { useShareOut } from './useSharedWorkspaces';
 
@@ -9,7 +9,7 @@ import { useShareOut } from './useSharedWorkspaces';
 export function useLinkStanding(workspaceId: string | null | undefined, link: {
   surface: LinkSurface;
   linkOn: boolean;
-  audience: ShareAudience | undefined;
+  audience: FileAudience | undefined;
   audiences: readonly ShareAudience[] | undefined;
 }): LinkStanding {
   const { policy, setterName } = useAccount();

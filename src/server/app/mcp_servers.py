@@ -83,6 +83,7 @@ from src.server.services.mcp_import import (
     run_mcp_import,
 )
 from src.server.services.account import refuse_user_connector
+from src.server.services.egress.grant_resync import sync_workspace_grants_now
 from src.server.services.mcp_saves import (
     NOT_FOUND,
     ServerEdit,
@@ -90,6 +91,7 @@ from src.server.services.mcp_saves import (
     parse_server,
 )
 from src.server.services.mcp_validation import check_servers
+from src.server.services.plugins.bundled import component_owners
 from src.server.services.vault_invalidation import (
     after_secrets_changed,
     refs_for_server,
@@ -205,12 +207,14 @@ def _effective_server(
     missing_secrets: list[str] | None = None,
     env_refs: list[str] | None = None,
     header_refs: list[str] | None = None,
+    bundle: str | None = None,
 ) -> EffectiveServer:
     """Build one effective-list row; editability derives from origin.
 
     A user row is editable from any workspace because the edit lands on the
     one account-level definition; a brokerage's row is managed by its own
-    connect flow on Plugins.
+    connect flow on Plugins. ``bundle`` is the plugin that ships a built-in,
+    which the resolver does not carry.
     """
     tools = tools or []
     srv = entry.config
@@ -219,7 +223,7 @@ def _effective_server(
     return EffectiveServer(
         oauth_status=entry.oauth_status,
         disabled_scope=entry.disabled_scope,
-        plugin_name=entry.plugin_name,
+        plugin_name=entry.plugin_name or bundle,
         name=srv.name,
         origin=origin,
         transport=srv.transport,
@@ -277,6 +281,7 @@ async def list_servers(workspace_id: str, user_id: CurrentUserId) -> EffectiveSe
         workspace_rows=schema_rows, user_rows=user_schema_rows
     )
     secret_names = set(user_secret_names)
+    bundles = component_owners().servers
 
     def _row_for(entry: ResolvedServer) -> EffectiveServer:
         srv = entry.config
@@ -307,6 +312,7 @@ async def list_servers(workspace_id: str, user_id: CurrentUserId) -> EffectiveSe
             env_refs=env_refs,
             header_refs=header_refs,
             config_version=resolved.version,
+            bundle=bundles.get(srv.name) if origin is Origin.BUILTIN else None,
         )
 
     # One row per entry, in resolver order: the running set first, then the
@@ -617,7 +623,7 @@ async def _apply_toggle_now(
     the 503, since nothing would serve it.
     """
     try:
-        await _sync_sandbox_grants_now(workspace_id, user_id)
+        await sync_workspace_grants_now(workspace_id, user_id)
     except HTTPException as e:
         if not (disabling and _account_unknown(e)):
             raise
@@ -713,7 +719,7 @@ async def discover_server(
     rows = await discover_and_cache(workspace_id, sandbox, [server])
     row = rows[0] if rows else None
     if row is not None and row.get("status") == "ok":
-        # The probe wrote a fresh snapshot WITHOUT a version bump, so a live
+        # A first snapshot is written WITHOUT a version bump, so a live
         # session's composite/summary would short-circuit past it on the next
         # acquire. Refresh explicitly (background, best-effort) so the agent
         # sees the same tools the UI now shows.
@@ -780,45 +786,6 @@ async def _discover_org_connector(
 
 def _account_unknown(e: HTTPException) -> bool:
     return isinstance(e.detail, dict) and e.detail.get("type") == "service_unavailable"
-
-
-async def _sync_sandbox_grants_now(workspace_id: str, user_id: str) -> None:
-    """Retire a workspace's out-of-scope relay grants before replying.
-
-    ``schedule_proactive_apply`` converges these too, but it sleeps first and
-    swallows its own failures, so between the 200 and that task a turn already
-    in flight still holds an active grant for a server the workspace no longer
-    resolves. The relay authorizes against the grant row on every request, so
-    retiring the row here is what actually stops the next call; the scheduled
-    apply still runs, because it is what pushes the new credential file into
-    the sandbox.
-
-    The kept set is the one ``sync_egress_relay`` keeps, which is why it is
-    read from the same ``grant_scope``: narrowing it to the directly bound
-    servers would retire the grants the sandbox wrappers dial through.
-    """
-    from src.server import runtime
-
-    base_config = runtime.agent_config
-    if base_config is None:
-        return
-    from src.server.services.egress.grant_resync import sync_grants_until_current
-    from src.server.services.egress.grant_scope import grant_refs, user_snapshots
-
-    snapshots = await user_snapshots(user_id)
-    # Not raised when the retries are exhausted: ``schedule_proactive_apply``
-    # runs behind it and re-resolves, so the retirement has somewhere else to
-    # land, and failing the toggle would be the harsher answer to a race that
-    # fixes itself. A row on no computer has no apply behind it, but no turn
-    # holds its grants either: the turn that binds it syncs the whole set.
-    await sync_grants_until_current(
-        base_config,
-        user_id=user_id,
-        workspace_id=workspace_id,
-        refs=lambda resolved: grant_refs(
-            resolved, user_id=user_id, snapshots=snapshots
-        ),
-    )
 
 
 async def _get_live_sandbox(workspace_id: str, workspace: dict) -> Any | None:

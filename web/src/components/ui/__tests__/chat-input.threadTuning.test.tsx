@@ -1,5 +1,5 @@
 /**
- * A composer's reasoning effort and fast mode are its thread's own, over what
+ * A composer's reasoning effort and speed are its thread's own, over what
  * Settings gives the model. A thread host owns them (the hook behind `tuning`
  * is pinned in useThreadTuning's tests); a composer with no thread holds them
  * and hands them to the thread its send starts. These pin what each shows and
@@ -17,6 +17,7 @@ import ChatInput, { type ChatInputHandle } from '../chat-input';
 import type { ThreadTuning } from '../chat-input.types';
 import type { ModelTuning } from '../chat-input.modelTuning';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
+import type { Speed } from '@/types/api';
 import { queryKeys } from '@/lib/queryKeys';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
@@ -40,7 +41,7 @@ vi.mock('@/hooks/useAllModels', () => ({
     payers: {},
     validModelNames: new Set(['model-default']),
     metadata: {
-      'model-default': { sdk: 'codex', reasoning_efforts: ['low', 'medium', 'high'], reasoning_effort_default: 'medium' },
+      'model-default': { fast: { cost: 2 }, reasoning_efforts: ['low', 'medium', 'high'], reasoning_effort_default: 'medium' },
     },
     isLoading: false,
     systemDefaults: { default_model: 'model-default' },
@@ -65,11 +66,11 @@ vi.mock('../chat-input.modelMenu', () => ({
     <>
       <span>{`effort:${tuning.reasoningEffort}`}</span>
       <span>{`default:${tuning.defaultEffort}`}</span>
-      <span>{`fast:${tuning.fastMode}`}</span>
+      <span>{`speed:${tuning.speed}`}</span>
       <button type="button" onClick={() => tuning.onReasoningEffortChange('high')}>pick-high</button>
       <button type="button" onClick={() => tuning.onReasoningEffortChange(null)}>pick-default</button>
-      <button type="button" onClick={() => tuning.onFastModeChange?.(true)}>pick-fast</button>
-      <button type="button" onClick={() => tuning.onFastModeChange?.(false)}>pick-standard</button>
+      <button type="button" onClick={() => tuning.onSpeedChange?.('fast')}>pick-fast</button>
+      <button type="button" onClick={() => tuning.onSpeedChange?.('standard')}>pick-standard</button>
     </>
   ),
   ModelTriggerMeasure: () => null,
@@ -81,11 +82,11 @@ interface TreeProps {
   onSend?: (...args: unknown[]) => void;
   tuning?: ThreadTuning;
   onPickReasoningEffort?: (effort: string | null) => void;
-  onPickFastMode?: (fast: boolean | null) => void;
+  onPickSpeed?: (speed: Speed | null) => void;
   inputRef?: React.Ref<ChatInputHandle>;
 }
 
-function tree({ onSend = vi.fn(), tuning, onPickReasoningEffort, onPickFastMode, inputRef }: TreeProps = {}) {
+function tree({ onSend = vi.fn(), tuning, onPickReasoningEffort, onPickSpeed, inputRef }: TreeProps = {}) {
   queryClient.setQueryData(queryKeys.user.preferences(), mocks.preferences);
   return (
     <QueryClientProvider client={queryClient}>
@@ -96,7 +97,7 @@ function tree({ onSend = vi.fn(), tuning, onPickReasoningEffort, onPickFastMode,
           model="model-default"
           tuning={tuning}
           onPickReasoningEffort={onPickReasoningEffort}
-          onPickFastMode={onPickFastMode}
+          onPickSpeed={onPickSpeed}
         />
       </MemoryRouter>
     </QueryClientProvider>
@@ -113,7 +114,7 @@ function sentOptions(onSend: ReturnType<typeof vi.fn>) {
   return onSend.mock.calls.at(-1)?.[0].modelOptions as Record<string, unknown>;
 }
 
-describe('ChatInput: the thread owns its effort and fast mode', () => {
+describe('ChatInput: the thread owns its effort and speed', () => {
   beforeEach(() => {
     ContextBus.__resetForTests();
     ChatInputRegistry.__resetForTests();
@@ -121,7 +122,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     // Settings: the model's profile says low, the account says fast.
     mocks.preferences = {
-      model_preference: { fast_mode: true, profiles: { 'model-default': { reasoning_effort: 'low' } } },
+      model_preference: { speed: 'fast', profiles: { 'model-default': { reasoning_effort: 'low' } } },
     };
     mocks.mutate.mockReset();
     mocks.mutateAsync.mockReset();
@@ -130,58 +131,75 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
 
   it('shows and sends what Settings gives a thread with none of its own', () => {
     const onSend = vi.fn();
-    render(tree({ onSend, tuning: { reasoningEffort: null, fastMode: null } }));
+    render(tree({ onSend, tuning: { reasoningEffort: null, speed: null } }));
     expect(screen.getByText('effort:low')).toBeInTheDocument();
     expect(screen.getByText('default:low')).toBeInTheDocument();
-    expect(screen.getByText('fast:true')).toBeInTheDocument();
+    expect(screen.getByText('speed:fast')).toBeInTheDocument();
 
     send('hi');
-    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'low', fastMode: true });
+    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'low', speed: 'fast' });
   });
 
   it("shows the thread's own clamped onto the model's ladder, and sends it as held", () => {
     const onSend = vi.fn();
-    render(tree({ onSend, tuning: { reasoningEffort: 'max', fastMode: false } }));
+    render(tree({ onSend, tuning: { reasoningEffort: 'max', speed: 'standard' } }));
     expect(screen.getByText('effort:high')).toBeInTheDocument();
     expect(screen.getByText('default:low')).toBeInTheDocument();
 
     send('hi');
-    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'max', fastMode: false });
+    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'max', speed: 'standard' });
     expect(sentOptions(onSend)).not.toHaveProperty('reasoningEffortOverride');
   });
 
   it('claims and sends no level while the thread is unread, so the server runs its own', () => {
     const onSend = vi.fn();
-    render(tree({ onSend, tuning: { reasoningEffort: undefined, fastMode: undefined } }));
+    render(tree({ onSend, tuning: { reasoningEffort: undefined, speed: undefined } }));
     expect(screen.getByText('effort:null')).toBeInTheDocument();
 
     send('hi');
-    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: null, fastMode: null });
+    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: null, speed: null });
   });
 
   it('hands a pick to the host and never writes Settings', () => {
     const onPickReasoningEffort = vi.fn();
-    const onPickFastMode = vi.fn();
-    render(tree({ tuning: { reasoningEffort: null, fastMode: null }, onPickReasoningEffort, onPickFastMode }));
+    const onPickSpeed = vi.fn();
+    render(tree({ tuning: { reasoningEffort: null, speed: null }, onPickReasoningEffort, onPickSpeed }));
 
     fireEvent.click(screen.getByText('pick-high'));
     expect(onPickReasoningEffort).toHaveBeenCalledWith('high');
-    // Speed on the side Settings is on follows Settings; the other side is the thread's own.
+    // The speed Settings gives follows Settings; any other is the thread's own.
     fireEvent.click(screen.getByText('pick-standard'));
-    expect(onPickFastMode).toHaveBeenCalledWith(false);
+    expect(onPickSpeed).toHaveBeenCalledWith('standard');
     expect(mocks.mutate).not.toHaveBeenCalled();
     expect(mocks.mutateAsync).not.toHaveBeenCalled();
   });
 
-  it("returns the thread to Settings with a pick of the side Settings is on", () => {
+  it('shows Standard for a speed the model lacks, and still sends the speed as chosen', () => {
+    const onSend = vi.fn();
+    render(tree({ onSend, tuning: { reasoningEffort: null, speed: 'flex' } }));
+    expect(screen.getByText('speed:standard')).toBeInTheDocument();
+
+    send('hi');
+    expect(sentOptions(onSend)).toMatchObject({ speed: 'flex' });
+  });
+
+  it('takes Standard as following Settings where the model lacks the speed set there', () => {
+    mocks.preferences = { model_preference: { speed: 'flex' } };
+    const onPickSpeed = vi.fn();
+    render(tree({ tuning: { reasoningEffort: null, speed: 'fast' }, onPickSpeed }));
+    fireEvent.click(screen.getByText('pick-standard'));
+    expect(onPickSpeed).toHaveBeenCalledWith(null);
+  });
+
+  it("returns the thread to Settings with a pick of the speed Settings gives", () => {
     const onPickReasoningEffort = vi.fn();
-    const onPickFastMode = vi.fn();
-    render(tree({ tuning: { reasoningEffort: 'high', fastMode: false }, onPickReasoningEffort, onPickFastMode }));
+    const onPickSpeed = vi.fn();
+    render(tree({ tuning: { reasoningEffort: 'high', speed: 'standard' }, onPickReasoningEffort, onPickSpeed }));
 
     fireEvent.click(screen.getByText('pick-default'));
     expect(onPickReasoningEffort).toHaveBeenCalledWith(null);
     fireEvent.click(screen.getByText('pick-fast'));
-    expect(onPickFastMode).toHaveBeenCalledWith(null);
+    expect(onPickSpeed).toHaveBeenCalledWith(null);
   });
 
   it('with no host, holds its picks and hands them to the thread its send starts', () => {
@@ -190,25 +208,25 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     render(tree({ onSend, inputRef }));
     send('first');
     expect(sentOptions(onSend)).not.toHaveProperty('reasoningEffortOverride');
-    expect(sentOptions(onSend)).not.toHaveProperty('fastModeOverride');
+    expect(sentOptions(onSend)).not.toHaveProperty('speedOverride');
 
     fireEvent.click(screen.getByText('pick-high'));
     fireEvent.click(screen.getByText('pick-standard'));
     expect(screen.getByText('effort:high')).toBeInTheDocument();
-    expect(screen.getByText('fast:false')).toBeInTheDocument();
+    expect(screen.getByText('speed:standard')).toBeInTheDocument();
 
     send('second');
     expect(sentOptions(onSend)).toMatchObject({
       reasoningEffort: 'high',
-      fastMode: false,
+      speed: 'standard',
       reasoningEffortOverride: 'high',
-      fastModeOverride: false,
+      speedOverride: 'standard',
     });
     // A start with nothing typed reads the options rather than sending, and
     // hands on the same picks.
     expect(inputRef.current?.getModelOptions()).toMatchObject({
       reasoningEffortOverride: 'high',
-      fastModeOverride: false,
+      speedOverride: 'standard',
     });
     expect(mocks.mutate).not.toHaveBeenCalled();
   });

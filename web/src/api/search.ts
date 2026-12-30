@@ -31,9 +31,17 @@ export interface SearchThreadHit {
   match: MatchRange[];
   /** The thread's handle, where the server sends it. */
   handle?: string | null;
+  /** The thread is archived: found after every live one. */
+  archived?: boolean;
   /** The bot the thread belongs to, as the thread lists say it; absent from an older server. */
   bot_id?: string | null;
   bot_role?: ThreadBotRole | null;
+}
+
+/** Someone other than the reader, a group chat's bot among them. */
+export interface SearchAuthor {
+  /** None for a person with no name. */
+  name: string | null;
 }
 
 export interface SearchTurnHit {
@@ -53,6 +61,21 @@ export interface SearchTurnHit {
   is_pinned: boolean;
   /** The turn's thread has a title of its own; `thread_title` is otherwise its first message. */
   has_title: boolean;
+  archived?: boolean;
+  /** What was found: a turn of the conversation, what a subagent reported back, or a group chat's message. */
+  source?: 'turn' | 'task' | 'post';
+  /** The message that says it, when it was sent while the turn was running: its bubble's request key. */
+  message_id?: string | null;
+  /** A `task` hit's subagent, whose transcript it opens, and what it was asked to do. */
+  task_id?: string | null;
+  task_name?: string | null;
+  /** A `post` hit's message, and the comment under it the words are in, if one. */
+  post_id?: string | null;
+  comment_id?: string | null;
+  /** Who sent the message, or wrote the post, when it was not the reader. */
+  author?: SearchAuthor | null;
+  /** The thread whose panel holds this one, for a side chat. */
+  side_chat_of?: string | null;
   /** The turn's thread's bot, as on a thread hit. */
   bot_id?: string | null;
   bot_role?: ThreadBotRole | null;
@@ -79,9 +102,15 @@ export interface SearchResponse {
   next_cursor: Record<SearchKind, string | null>;
   /** Kinds whose search ran out of time; the others still answered. */
   failed: SearchKind[];
+  /** The query searched in place of the one asked, which found nothing: a word of it misspelled. It is the one a cursor pages. */
+  corrected?: string | null;
 }
 
+/** The longest query the server takes. */
+export const MAX_SEARCH_CHARS = 200;
+
 export interface SearchParams {
+  /** At most `MAX_SEARCH_CHARS`. */
   q: string;
   /** Per kind; the server allows up to 50. */
   limit?: number;
@@ -92,6 +121,24 @@ export interface SearchParams {
   workspaceId?: string;
   /** Only this thread's turns, with no cap per thread; the threads come back empty. */
   threadId?: string;
+  /** False leaves out what subagents reported. */
+  tasks?: boolean;
+  /** ISO times: from `since`, up to and not including `until`. */
+  since?: string;
+  until?: string;
+}
+
+/** What the preview pane asks for: a turn (the newest with none named), a subagent's report or a group chat's message. */
+export interface SearchPreviewTarget {
+  threadId: string;
+  turnIndex: number | null;
+  /** One sent while the turn was running, in place of its own message. */
+  messageId?: string | null;
+  taskId?: string | null;
+  /** A message, or a comment under one. */
+  postId?: string | null;
+  /** The words searched for: each side comes cut around where it says them. */
+  q?: string;
 }
 
 export interface SearchPreview {
@@ -101,17 +148,20 @@ export interface SearchPreview {
   workspace_name: string;
   turn_index: number;
   turn_at: string;
-  /** Each side clipped to about 4000 characters. */
+  /** Each side clipped to about 4000 characters, around the words asked for. */
   user_text: string;
   answer_text: string;
+  source?: 'turn' | 'task' | 'post';
+  /** As on its hit. */
+  author?: SearchAuthor | null;
 }
 
 export async function searchConversations(
-  { q, limit, kinds, cursor, workspaceId, threadId }: SearchParams,
+  { q, limit, kinds, cursor, workspaceId, threadId, tasks, since, until }: SearchParams,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<SearchResponse> {
   const { data } = await api.get<Partial<SearchResponse>>('/api/v1/search', {
-    params: { q, limit, kinds: typeof kinds === 'string' ? kinds : kinds?.join(','), cursor: cursor ?? undefined, workspace_id: workspaceId, thread_id: threadId },
+    params: { q, limit, kinds: typeof kinds === 'string' ? kinds : kinds?.join(','), cursor: cursor ?? undefined, workspace_id: workspaceId, thread_id: threadId, tasks, since, until },
     signal,
   });
   // A kind not asked for (or a server that predates it) comes back absent.
@@ -121,17 +171,17 @@ export async function searchConversations(
     files: data.files ?? [],
     next_cursor: { threads: null, turns: null, files: null, ...data.next_cursor },
     failed: data.failed ?? [],
+    corrected: data.corrected ?? null,
   };
 }
 
-/** One turn of a thread, or its newest indexed turn when `turnIndex` is unset; 404 until it is indexed. */
+/** What a row stands for, as text; 404 until it is indexed. */
 export async function getSearchPreview(
-  threadId: string,
-  turnIndex: number | null,
+  { threadId, turnIndex, messageId, taskId, postId, q }: SearchPreviewTarget,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<SearchPreview> {
   const { data } = await api.get<SearchPreview>('/api/v1/search/preview', {
-    params: { thread_id: threadId, turn_index: turnIndex ?? undefined },
+    params: { thread_id: threadId, turn_index: turnIndex ?? undefined, message_id: messageId ?? undefined, task_id: taskId ?? undefined, post_id: postId ?? undefined, q: q || undefined },
     signal,
   });
   return data;

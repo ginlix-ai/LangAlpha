@@ -88,8 +88,9 @@ export function heikinAshi(bars: readonly PriceBar[], from = 0, to = bars.length
   return result;
 }
 
-function lowerBound(bars: readonly PriceBar[], time: number) {
-  let lo = 0, hi = bars.length;
+/** The first of `bars[0..end)` at or after `time`; `end` when none is. */
+function lowerBound(bars: readonly PriceBar[], time: number, end = bars.length) {
+  let lo = 0, hi = end;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (bars[mid].time < time) lo = mid + 1;
@@ -114,7 +115,12 @@ export class PriceDisplay {
   }
 
   private options?: {
-    bars: () => readonly PriceBar[];
+    /**
+     * The bars on the series, `bars[0..end)`: a bar replay steps along its
+     * tape rather than cutting it every bar, so a paint reads the window it
+     * is given rather than a copy.
+     */
+    bars: () => { bars: readonly PriceBar[]; end: number };
     style: PriceStyle;
     colors: ChartThemeColors;
     opacity?: (time: number) => number;
@@ -143,10 +149,10 @@ export class PriceDisplay {
     if (!this.options || (!this.options.sessions && !this.options.study && this.options.style.candle !== 'heikin-ashi')) return null;
     const range = this.host?.chart.timeScale().getVisibleRange();
     if (!range) return null;
-    const bars = this.options.bars();
-    const start = lowerBound(bars, Number(range.from));
-    if (start >= bars.length || bars[start].time > Number(range.to)) return null;
-    const end = lowerBound(bars, Number(range.to) + 1);
+    const { bars, end: shown } = this.options.bars();
+    const start = lowerBound(bars, Number(range.from), shown);
+    if (start >= shown || bars[start].time > Number(range.to)) return null;
+    const end = lowerBound(bars, Number(range.to) + 1, shown);
     const levels: number[] = [];
     if (this.options.style.candle === 'heikin-ashi') {
       const [first] = heikinAshi(bars, start, start + 1);
@@ -180,7 +186,7 @@ export class PriceDisplay {
         if (!this.host) return;
         const { chart, series } = this.host;
         const ts = chart.timeScale();
-        drawShapes(context, shapes, opt.bars(), time => ts.timeToCoordinate(time as UTCTimestamp) ?? NaN,
+        drawShapes(context, shapes, opt.bars().bars, time => ts.timeToCoordinate(time as UTCTimestamp) ?? NaN,
           price => series.priceToCoordinate(price) ?? NaN, ts.options().barSpacing, opt.colors.bg);
       }),
     }) });
@@ -193,9 +199,9 @@ export class PriceDisplay {
     const { colors, style, opacity } = this.options;
     const ts = chart.timeScale(), range = ts.getVisibleRange();
     if (!range) return;
-    const bars = this.options.bars();
-    const from = lowerBound(bars, Number(range.from));
-    const to = lowerBound(bars, Number(range.to) + 1);
+    const { bars, end } = this.options.bars();
+    const from = lowerBound(bars, Number(range.from), end);
+    const to = lowerBound(bars, Number(range.to) + 1, end);
     if (to <= from) return;
     const raw = bars.slice(from, to);
     const y = (price: number) => series.priceToCoordinate(price) ?? NaN;

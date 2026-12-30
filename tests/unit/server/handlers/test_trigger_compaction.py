@@ -4,7 +4,7 @@ Tests for trigger_compaction() — the manual /compact endpoint handler.
 Manual /compact is sent as the agent's own model call between turns
 (``ask_between_turns``), on an agent built and resolved as the thread's next
 turn would be: the user's compaction_model, the thread's own model, effort,
-fast mode, workspace and role. An agent that compacts nothing falls back to
+speed, workspace and role. An agent that compacts nothing falls back to
 the summarizer alone (``compact_messages``) on the same config.
 """
 
@@ -30,6 +30,8 @@ from fastapi import HTTPException
 
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.services.turn_runtime import TurnRoute
+
+from tests.unit.server.thread_rows import thread_row as plain_row
 
 
 HANDLER = "src.server.handlers.thread_maintenance"
@@ -161,15 +163,9 @@ def _asked(answer=None, *, error=None):
 @pytest.fixture(autouse=True)
 def thread_row():
     """The thread's row and its workspace, as ``thread_route`` reads them: an
-    analyst's workspace, no model, effort or fast mode of its own. Tests
+    analyst's workspace, no model, effort or speed of its own. Tests
     change the dict in place, or patch the reads themselves."""
-    meta = {
-        "workspace_id": "ws-1",
-        "llm_model": None,
-        "reasoning_effort": None,
-        "fast_mode": None,
-        "msg_type": "agent",
-    }
+    meta = plain_row(workspace_id="ws-1")
     workspace = {"workspace_id": "ws-1", "user_id": "user-1", "status": "running"}
     with (
         patch(THREAD_META, new=AsyncMock(side_effect=lambda _t: meta)),
@@ -365,7 +361,7 @@ async def _compact_on_thread_model(base_config, resolve_stub):
         patch(
             THREAD_META,
             new_callable=AsyncMock,
-            return_value={"llm_model": "m-thread", "msg_type": "agent", "workspace_id": "ws-1"},
+            return_value=plain_row(llm_model="m-thread", workspace_id="ws-1"),
         ),
         patch(f"{THREAD_MODEL}.turn_model", new_callable=AsyncMock, side_effect=lambda *a, held, **k: held),
         patch(f"{LLM_HANDLER}.resolve_llm_config", new=_resolve),
@@ -404,7 +400,7 @@ async def test_manual_compact_runs_the_default_when_the_threads_model_cannot_run
 @pytest.mark.asyncio
 @pytest.mark.parametrize("home", [False, True], ids=["analyst", "chief_of_staff"])
 async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread_row, home):
-    """The thread's own effort and fast mode, in the workspace and role its
+    """The thread's own effort and speed, in the workspace and role its
     next turn runs in, reach the resolver, and the agent is built in that
     role: a call between turns sends that turn's prompt and tools, or the
     provider's cache misses."""
@@ -413,7 +409,7 @@ async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread
 
     workspace_id = get_home_workspace_id("user-1") if home else "ws-1"
     thread_row["meta"].update(
-        workspace_id=workspace_id, reasoning_effort="high", fast_mode=True
+        workspace_id=workspace_id, reasoning_effort="high", speed="fast"
     )
     thread_row["workspace"]["workspace_id"] = workspace_id
     stub_resolve = _stub_thread_agent()
@@ -436,7 +432,8 @@ async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread
         None,
         True,
         reasoning_effort="high",
-        fast_mode=True,
+        speed="fast",
+        use="chat",
         thread_id="thread-1",
         enabled_subagents=None,
         workspace_id=workspace_id,
@@ -512,7 +509,7 @@ async def test_manual_compact_summarizes_with_the_subsidiary_oauth_client(base_c
     """When the user has an OAuth-resolved subsidiary compaction client (the
     same client the auto path uses), manual /compact must summarize with it
     rather than re-resolving via the system LLM factory. Otherwise users on
-    Codex/Claude OAuth or BYOK get billed wrong or 4xx."""
+    Codex OAuth or BYOK get billed wrong or 4xx."""
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     stub_resolve = _stub_thread_agent()
@@ -1158,7 +1155,7 @@ class TestSessionAcquireIdentity:
             patch(
                 "src.server.database.conversation.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"workspace_id": "ws-1"},
+                return_value=plain_row(workspace_id="ws-1"),
             ),
             patch(
                 "src.server.services.workspace_manager.WorkspaceManager.get_instance",
@@ -1214,7 +1211,7 @@ class TestSessionAcquireIdentity:
         with (
             patch(
                 "src.server.database.conversation.get_thread_by_id",
-                new=AsyncMock(return_value={"workspace_id": "ws-1"}),
+                new=AsyncMock(return_value=plain_row(workspace_id="ws-1")),
             ),
             patch(
                 "src.server.services.workspace_manager.WorkspaceManager.get_instance",
@@ -1295,7 +1292,7 @@ class TestTheBackendsFolder:
         with ExitStack() as stack:
             for target, new in (
                 ("src.server.database.conversation.get_thread_by_id",
-                 AsyncMock(return_value={"workspace_id": "ws-1"})),
+                 AsyncMock(return_value=plain_row(workspace_id="ws-1"))),
                 ("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                  MagicMock(return_value=manager)),
                 ("src.server.services.agent_build.build_agent_graph_with_session", AsyncMock(return_value=graph)),
@@ -1369,7 +1366,7 @@ async def test_the_session_is_acquired_with_the_workspace_id_as_a_str(base_confi
     with (
         patch(
             "src.server.database.conversation.get_thread_by_id",
-            new=AsyncMock(return_value={"workspace_id": workspace_id}),
+            new=AsyncMock(return_value=plain_row(workspace_id=workspace_id)),
         ),
         patch(
             "src.server.services.workspace_manager.WorkspaceManager.get_instance",
@@ -1408,7 +1405,7 @@ def _claude_code_config(base_config):
     from src.llms.llm import create_llm
 
     config = base_config.model_copy(deep=True)
-    config.llm_client = create_llm("claude-sonnet-5-5-code")
+    config.llm_client = create_llm("claude-sonnet-5-6-code")
     return config
 
 
@@ -1437,7 +1434,7 @@ async def _compact_claude_code_thread(base_config, held_model, *, compaction=Non
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": held_model, "msg_type": "agent", "workspace_id": "ws-1"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model=held_model, workspace_id="ws-1")),
         patch(f"{HANDLER}._resolver", new_callable=AsyncMock),
         patch(f"{THREAD_MODEL}.resolve_turn_config", new=resolve),
     ):
@@ -1449,7 +1446,7 @@ async def _compact_claude_code_thread(base_config, held_model, *, compaction=Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("held_model", ["claude-sonnet-5-5-code", None])
+@pytest.mark.parametrize("held_model", ["claude-sonnet-5-6-code", None])
 async def test_a_claude_code_thread_is_compacted_by_claude_code(base_config, held_model):
     """The CLI compacts its own session, which the write installs beside the
     thread's messages, and the marker shows the compact in replay. A thread
@@ -1472,22 +1469,18 @@ async def test_a_claude_code_thread_is_compacted_by_claude_code(base_config, hel
 @pytest.mark.asyncio
 async def test_a_claude_code_compactions_summary_request_lands_in_the_usage_records(base_config, usage_rows):
     """On the compact's row, as an API thread's summary calls do."""
-    from claude_agent_sdk import ResultMessage
-
     from harness.agent.claude_code import compaction as compaction_module
     from harness.agent.claude_code.cli import RuntimeSpec
 
     async def compacted(state):
-        result = ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=0,
-                               session_id="s", model_usage={"claude-test": {"inputTokens": 200, "outputTokens": 300,
-                                                                            "cacheReadInputTokens": 1000,
-                                                                            "cacheCreationInputTokens": 0}})
         spec = RuntimeSpec(system_prompt="s", model="claude-test", tools=[], billing={"billing_type": "oauth"})
-        await compaction_module._metered(spec, result)
+        await compaction_module.meter(spec, {"claude-test": {
+            "inputTokens": 200, "outputTokens": 300, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 0,
+        }})
         return _claude_code_compaction()
 
     with patch("src.server.database.api_keys.is_byok_active", new=AsyncMock(return_value=False)):
-        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", compaction=compacted)
+        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", compaction=compacted)
     assert outcome["summary_text"] == "the summary"
     (row,) = usage_rows
     assert (row["status"], row["is_byok"], row["token_usage"]["between_turns"]) == ("completed", True, "compact")
@@ -1499,7 +1492,7 @@ async def test_a_claude_code_compactions_summary_request_lands_in_the_usage_reco
 async def test_a_claude_code_session_with_nothing_to_summarize_is_left_as_it_is(base_config):
     from harness.agent.middleware.compaction.compact import NOTHING_TO_COMPACT
 
-    stub, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code")
+    stub, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code")
     assert outcome.status_code == 400 and outcome.detail == NOTHING_TO_COMPACT
     stub.graph.aupdate_state.assert_not_awaited()
 
@@ -1509,7 +1502,7 @@ async def test_a_claude_code_thread_whose_model_does_not_resolve_is_not_compacte
     """Only Claude Code compacts a Claude Code session: a failed resolve does
     not fall back to the base config, whose model would rewrite the record."""
     resolve = AsyncMock(side_effect=RuntimeError("db blip"))
-    stub, ask, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", resolve=resolve)
+    stub, ask, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", resolve=resolve)
     assert outcome.status_code == 500
     ask.assert_not_awaited()
     stub.graph.turn.return_value.compact_between_turns.assert_not_awaited()
@@ -1522,7 +1515,7 @@ async def test_a_claude_code_model_that_fails_to_resolve_is_answered_without_the
     leaked = "connection to postgresql://app:hunter2@db.example.internal:5432/app refused"
     resolve = AsyncMock(side_effect=RuntimeError(leaked))
     with caplog.at_level("WARNING"):
-        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", resolve=resolve)
+        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", resolve=resolve)
     assert (outcome.status_code, outcome.detail) == (500, "Failed to trigger compaction")
     assert leaked in caplog.text
 
@@ -1535,7 +1528,7 @@ async def test_a_compaction_the_cli_fails_answers_with_the_status_its_failure_ca
     from src.llms.claude_code import ClaudeTurnFailed
 
     failure = ClaudeTurnFailed(kind, "API Error: 429 rate limited")
-    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", compaction=failure)
+    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", compaction=failure)
     assert isinstance(outcome, HTTPException)
     assert outcome.status_code == status and outcome.detail == f"Failed to trigger compaction: {failure}"
 
@@ -1545,7 +1538,7 @@ async def test_a_compaction_failure_is_answered_without_the_credentials_its_text
     from src.llms.claude_code import ClaudeTurnFailed
 
     failure = ClaudeTurnFailed("api_error", "the provider said Authorization: Bearer abcdefgh12345 for sk-abcdefgh12345")
-    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", compaction=failure)
+    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", compaction=failure)
     assert outcome.status_code == 502 and outcome.detail.startswith("Failed to trigger compaction: api_error: the provider said")
     assert "abcdefgh12345" not in outcome.detail and "[REDACTED]" in outcome.detail
 
@@ -1555,7 +1548,7 @@ async def test_a_compaction_whose_login_anthropic_refused_is_refused_as_admissio
     from src.llms.claude_code import ClaudeTurnFailed
 
     _, _, _, outcome = await _compact_claude_code_thread(
-        base_config, "claude-sonnet-5-5-code", compaction=ClaudeTurnFailed("auth_failed", "401 invalid token")
+        base_config, "claude-sonnet-5-6-code", compaction=ClaudeTurnFailed("auth_failed", "401 invalid token")
     )
     assert outcome.status_code == 400
     assert {k: outcome.detail[k] for k in ("type", "reason")} == {"type": "claude_code_off", "reason": "signed_out"}
@@ -1589,7 +1582,7 @@ async def test_a_thread_claude_code_last_replied_on_is_not_summarized_by_another
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None, "msg_type": "agent", "workspace_id": "ws-1"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model=None, workspace_id="ws-1")),
         patch(f"{HANDLER}._resolver", new_callable=AsyncMock),
         patch(f"{THREAD_MODEL}.resolve_turn_config", new=AsyncMock(side_effect=RuntimeError("db blip"))),
         pytest.raises(HTTPException) as refused,
@@ -1608,7 +1601,7 @@ async def test_a_claude_code_thread_is_not_offloaded(base_config):
     with (
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": "claude-haiku-5-5-code"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model="claude-haiku-5-5-code")),
         pytest.raises(HTTPException) as refused,
     ):
         await trigger_offload("thread-1")
@@ -1630,7 +1623,7 @@ async def test_a_thread_claude_code_last_replied_on_is_not_offloaded(base_config
     with (
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model=None)),
         pytest.raises(HTTPException) as refused,
     ):
         await trigger_offload("thread-1")
@@ -1653,7 +1646,7 @@ async def test_a_compaction_between_turns_reads_when_the_previous_run_settled():
         assert (await _previous_run("t-1")).previous_run_settled_at == settled
     refused = {"status": "error", "usage_settled_at": datetime(2026, 3, 1, 15, 0, tzinfo=UTC), "metadata": {"pending_input": {}}}
 
-    async def _latest(thread_id, *, without_key=None):
+    async def _latest(thread_id, *, without_key=None, **kwargs):
         return {"status": "completed", "usage_settled_at": settled} if without_key == "pending_input" else refused
 
     with patch(latest, new=_latest):
@@ -1875,7 +1868,7 @@ async def test_a_claude_code_thread_waiting_on_the_user_is_refused_before_the_cl
     """The compaction's CLI would load the session with the call pending and
     nothing to run it, and run until the compaction budget."""
     stub, ask, _, outcome = await _compact_claude_code_thread(
-        base_config, "claude-sonnet-5-5-code", compaction=_claude_code_compaction(), waiting=True
+        base_config, "claude-sonnet-5-6-code", compaction=_claude_code_compaction(), waiting=True
     )
     assert outcome.status_code == 409
     assert {k: outcome.detail[k] for k in ("code", "verb")} == {"code": "awaiting_input", "verb": "compact"}

@@ -17,6 +17,7 @@ import {
   CONNECTION_PHASES,
   type AwayReason,
   type ConnectionPhase,
+  type NetworkTrouble,
   type OwnConnection,
   type OwnMachineWay,
   type ShownAway,
@@ -26,15 +27,6 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 
 /** The helper's command on the machine. Its name is the program's, not the product's, so it never follows the brand. */
 export const HELPER_COMMAND = 'langalpha-helper';
-
-/**
- * A helper subcommand as the person types it, `sub` with its arguments. Each
- * needs the folder the helper runs with, which only the person knows, so it
- * is a placeholder.
- */
-export function helperCommand(t: Translate, sub: string): string {
-  return `${HELPER_COMMAND} ${sub} --dir <${t('computer.health.folderPlaceholder', 'folder')}>`;
-}
 
 /**
  * What a reason's words need beyond its keys, which are all
@@ -58,25 +50,13 @@ const AWAY: Record<AwayReason, AwayRow> = {
   failing: {},
 };
 
-/** Where the pairing script's tunnel logs every try, `<id>` being its folder's (`ls ~/.langalpha`). */
-const TUNNEL_LOG = '~/.langalpha/tunnel-<id>/tunnel.log';
-
 /**
- * The reasons a way of reaching the machine words its own way, and the part
- * of `computer.health` holding those words; every other reads `detail`, which
- * tells a helper's owner to run it. A remote-control Mac's helper runs inside
- * the desktop app, whose command is not on the person's PATH, so its words say
- * what to check, or point at the checks its details already show; a stopped
- * one is a login item, which after a restart runs only once someone logs in.
- * A pairing script's tunnel has no helper to run and says nothing of itself,
- * so it only goes silent, and that points at its service and its log.
+ * The reasons a Mac under Remote control words its own way: its helper is a
+ * login item of the desktop app, so a stopped one runs once someone logs in,
+ * and a silent one is checked in the app. Any other machine that is on and
+ * stays away is reconnected, whose command puts its helper or tunnel back.
  */
-const OWN_DETAIL: Record<OwnMachineWay, { part: string; reasons: ReadonlySet<AwayReason> } | null> = {
-  remoteControl: { part: 'detailRemoteControl', reasons: new Set(['stopped', 'silent', 'blocked', 'failing']) },
-  script: { part: 'detailScript', reasons: new Set(['silent']) },
-  helper: null,
-  direct: null,
-};
+const MAC_REASONS: ReadonlySet<AwayReason> = new Set(['stopped', 'silent']);
 
 /** The line's lead for a reason; `when` is since when, empty when not known. */
 export function awayLead(t: Translate, away: ShownAway, when: string): string {
@@ -87,14 +67,15 @@ export function awayLead(t: Translate, away: ShownAway, when: string): string {
 
 /** What the reason means and what brings the machine back, for how the machine is reached. */
 export function awayDetail(t: Translate, away: ShownAway, way: OwnMachineWay): string {
-  const own = OWN_DETAIL[way];
-  const part = own?.reasons.has(away.reason) ? own.part : 'detail';
-  const command = helperCommand(t, away.reason === 'silent' ? 'status' : 'doctor');
-  if (away.reason !== 'failing') return t(`computer.health.${part}.${away.reason}`, { command, log: TUNNEL_LOG });
+  const part = way === 'remoteControl' && MAC_REASONS.has(away.reason) ? 'detailRemoteControl' : 'detail';
+  if (away.reason !== 'failing') return t(`computer.health.${part}.${away.reason}`);
   const { why } = away;
-  if (why && 'check' in why) return t(`computer.health.${part}.failing`, { why: failedCheckPhrase(t, why.check), command });
-  if (why) return t(`computer.health.${part}.failingError`, { error: why.error, command });
-  return t(`computer.health.${part}.failingNoWhy`, { command });
+  if (why && 'checks' in why) {
+    const phrase = why.checks.map((check) => failedCheckPhrase(t, check)).join(t('computer.health.why.and'));
+    return t('computer.health.detail.failing', { why: phrase });
+  }
+  if (why) return t('computer.health.detail.failingError', { error: why.error });
+  return t('computer.health.detail.failingNoWhy');
 }
 
 /** The line's lead for a phase; `when` is since when it is down, empty when not known. */
@@ -128,7 +109,7 @@ function connectionDetail(t: Translate, phase: ConnectionPhase, way: OwnMachineW
     case 'script':
       return up
         ? t('computer.connection.tunnelUp', "It stays connected while it's on and online.")
-        : t('computer.connection.tunnelDown', "It connects by itself whenever it's on and online.");
+        : t('computer.connection.tunnelDown', "It connects by itself whenever it's on and online. If it's on and stays offline, reconnect it.");
     default:
       return up
         ? t('computer.connection.directUp', 'It is reached over SSH each time it is used.')
@@ -205,10 +186,10 @@ export function lineSizers(
 }
 
 /** Checks the helper runs, each named for what it shows a person. */
-const CHECKS = new Set(['dns_gateway', 'tcp_gateway', 'https_api', 'gateway_host_key', 'clock', 'service', 'sftp', 'xvfb']);
+const CHECKS = new Set(['dns_gateway', 'tcp_gateway', 'wss_gateway', 'https_api', 'gateway_host_key', 'clock', 'service', 'sftp', 'xvfb']);
 
 /** The failure kinds the helper reports, each in plain words; `error` stands in for none given. */
-const FAILURES = new Set(['timed_out', 'refused', 'reset', 'dns', 'tls', 'mismatch', 'missing', 'skew', 'error']);
+const FAILURES = new Set(['timed_out', 'refused', 'reset', 'stalled', 'dns', 'tls', 'mismatch', 'missing', 'skew', 'error']);
 
 /** `http_403`: the server answered, with a status that isn't success. */
 const HTTP_FAILURE = /^http_(\d{3})$/;
@@ -229,14 +210,22 @@ export function failureWords(t: Translate, failure: string | null): string {
 /** Checks whose own phrase holds only for one kind of failure. */
 const PHRASED_FOR: Record<string, string> = { gateway_host_key: 'mismatch' };
 
-/** The end of "its helper says …", for the first check that failed. */
+/** The end of "its helper says …", for one check that failed. */
 function failedCheckPhrase(t: Translate, check: HelperCheck): string {
   const only = PHRASED_FOR[check.name];
   if (CHECKS.has(check.name) && (!only || check.failure === only)) {
-    return t(`computer.health.why.${check.name}`);
+    return t(`computer.health.why.${check.name}`, { failure: failureWords(t, check.failure) });
   }
   // A row's label starts a line; mid-sentence it reads lower case, an
   // acronym ("SFTP") kept.
   const label = checkLabel(t, check.name).replace(/^(\p{Lu})(?=\p{Ll})/u, (c) => c.toLowerCase());
   return t('computer.health.why.other', { check: label, failure: failureWords(t, check.failure) });
+}
+
+/** The machine's network trouble in a sentence, and what may be behind it. */
+export function networkWords(t: Translate, trouble: NetworkTrouble): string {
+  if (trouble.kind === 'slow') return t('computers:computer.health.networkSlow');
+  return trouble.capped
+    ? t('computers:computer.health.networkDropsAtLeast', { max: trouble.count })
+    : t('computers:computer.health.networkDrops', { count: trouble.count });
 }

@@ -8,7 +8,7 @@ Covers:
 - BYOK client resolution path
 - OAuth client resolution path
 - Reasoning effort priority: per-request > user pref > None
-- fast_mode / service_tier resolution
+- the speed each client runs
 - Custom model with BYOK disabled falls back to system default
 """
 
@@ -83,7 +83,7 @@ class TestModelPriority:
             # an old model setting that conflicts with the server's Browser flag.
             return {
                 "other_preference": {"feature_overrides": {"browser": cached, "bots": cached}},
-                "model_preference": {"feature_overrides": {"browser": True, "claude_oauth": True}},
+                "model_preference": {"feature_overrides": {"browser": True, "org_connectors": True}},
             }
 
         with (
@@ -94,7 +94,7 @@ class TestModelPriority:
             config = await resolve_llm_config(base_config, "user-1", None, False)
         assert config.feature_enabled("browser") is False
         assert config.feature_enabled("bots") is False
-        assert config.feature_enabled("claude_oauth") is False
+        assert config.feature_enabled("org_connectors") is False
 
     @pytest.mark.asyncio
     async def test_system_default_used(self, base_config):
@@ -929,14 +929,14 @@ class TestCustomModelFallback:
 
 
 # ---------------------------------------------------------------------------
-# fast_mode / service_tier
+# speed
 # ---------------------------------------------------------------------------
 
 
-class TestFastMode:
+class TestSpeed:
     @pytest.mark.asyncio
-    async def test_fast_mode_per_request(self, base_config):
-        """Per-request fast_mode should be passed to OAuth resolver as service_tier."""
+    async def test_the_turns_own_speed(self, base_config):
+        """What the turn asks for reaches the OAuth resolver."""
         from src.server.services.llm.config import resolve_llm_config
 
         mock_mc = _mock_model_config()
@@ -948,19 +948,29 @@ class TestFastMode:
                 return_value=None,
             ) as mock_oauth,
             patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
+            patch("src.llms.llm.create_llm", return_value=MagicMock(metadata={})),
         ):
             await resolve_llm_config(
-                base_config, "user-1", None, False, fast_mode=True
+                base_config, "user-1", None, False, speed="fast"
             )
-        # OAuth resolver should be called with service_tier="priority"
-        # Roles resolve after the main model and never take a service tier,
-        # so the tier is asserted on the main model's own call.
+        # Roles resolve after the main model and never run fast,
+        # so it is asserted on the main model's own call.
         main_call = next(c for c in mock_oauth.call_args_list if c.args[1] == "system-default-model")
-        assert main_call.kwargs.get("service_tier") == "priority"
+        assert main_call.kwargs.get("speed") == "fast"
 
     @pytest.mark.asyncio
-    async def test_fast_mode_from_preference(self, base_config):
-        """User pref fast_mode used when no per-request value."""
+    @pytest.mark.parametrize(
+        ("run", "speed"),
+        [
+            ({}, "fast"),
+            ({"use": "wakeup"}, "fast"),
+            ({"use": "automation"}, "standard"),
+            ({"user_facing": False}, "flex"),
+            ({"user_facing": False, "speed": "standard"}, "standard"),
+        ],
+    )
+    async def test_the_saved_speed_goes_by_what_the_run_is_for(self, base_config, run, speed):
+        """The chat's own speed never reaches a call nobody is waiting on."""
         from src.server.services.llm.config import resolve_llm_config
 
         mock_mc = _mock_model_config()
@@ -968,7 +978,7 @@ class TestFastMode:
             patch(
                 f"{USER_MODELS}.get_model_preference",
                 new_callable=AsyncMock,
-                return_value={"fast_mode": True},
+                return_value={"speed": "fast", "background_speed": "flex"},
             ),
             patch(
                 f"{CLIENTS}.resolve_oauth_llm_client",
@@ -976,14 +986,15 @@ class TestFastMode:
                 return_value=None,
             ) as mock_oauth,
             patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
+            patch("src.llms.llm.create_llm", return_value=MagicMock(metadata={})),
         ):
             await resolve_llm_config(
-                base_config, "user-1", None, False
+                base_config, "user-1", None, False, **run
             )
-        # Roles resolve after the main model and never take a service tier,
-        # so the tier is asserted on the main model's own call.
+        # Roles resolve after the main model and never run fast,
+        # so it is asserted on the main model's own call.
         main_call = next(c for c in mock_oauth.call_args_list if c.args[1] == "system-default-model")
-        assert main_call.kwargs.get("service_tier") == "priority"
+        assert main_call.kwargs.get("speed") == speed
 
 
 class TestTuningReachesEveryClient:
@@ -1006,7 +1017,7 @@ class TestTuningReachesEveryClient:
         for call in mock_oauth.call_args_list:
             offers.setdefault(call.args[1], []).append({
                 "reasoning_effort": call.args[2],
-                "service_tier": call.kwargs.get("service_tier"),
+                "speed": call.kwargs.get("speed"),
             })
         return offers
 
@@ -1026,8 +1037,8 @@ class TestTuningReachesEveryClient:
                 return_value={
                     "fallback_models": ["spare"],
                     "profiles": {
-                        "system-default-model": {"fast_mode": True, "reasoning_effort": "high"},
-                        "spare": {"fast_mode": False, "reasoning_effort": "low"},
+                        "system-default-model": {"speed": "fast", "reasoning_effort": "high"},
+                        "spare": {"speed": "standard", "reasoning_effort": "low"},
                     },
                 },
             ),
@@ -1045,13 +1056,13 @@ class TestTuningReachesEveryClient:
 
         offers = self._offers_by_model(mock_oauth)
         assert offers["system-default-model"][0] == {
-            "reasoning_effort": "high", "service_tier": "priority",
+            "reasoning_effort": "high", "speed": "fast",
         }
         # The spare said it is not fast. Standing in for a fast model does not
         # change that, and it must not be billed as though it did, as the turn's
         # fallback or as the summary's.
-        assert {"reasoning_effort": "low", "service_tier": None} in offers["spare"]
-        assert all(offer["service_tier"] is None for offer in offers["spare"])
+        assert {"reasoning_effort": "low", "speed": "standard"} in offers["spare"]
+        assert all(offer["speed"] == "standard" for offer in offers["spare"])
 
     @pytest.mark.asyncio
     async def test_a_fallback_still_takes_the_turns_own_override(self, base_config):
@@ -1089,6 +1100,73 @@ class TestTuningReachesEveryClient:
         # this ladder-less mock leaves unset; the override is not the summary's.
         efforts = [offer["reasoning_effort"] for offer in self._offers_by_model(mock_oauth)["spare"]]
         assert Counter(efforts) == Counter(["high", None])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("turn", "saved", "runs_fast"),
+        [
+            ("fast", None, False), ("fast", "fast", True), (None, "fast", False),
+            ("standard", "fast", False),
+        ],
+    )
+    async def test_a_fallback_runs_fast_only_by_its_own_settings(
+        self, base_config, turn, saved, runs_fast
+    ):
+        """Fast is picked at the named model's price, and the composer sends the
+        speed it shows on every turn, so it says nothing of a fallback."""
+        from src.server.services.llm.config import resolve_llm_config
+
+        mock_mc = _mock_model_config(
+            system_models={"system-default-model", "system-background-model", "spare"}
+        )
+        with (
+            patch(
+                f"{USER_MODELS}.get_model_preference",
+                new_callable=AsyncMock,
+                return_value={"fallback_models": ["spare"], "profiles": {"spare": {"speed": saved}}},
+            ),
+            patch(
+                f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None,
+            ) as mock_oauth,
+            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
+            patch("src.llms.llm.create_llm", return_value=MagicMock(metadata={})),
+        ):
+            await resolve_llm_config(base_config, "user-1", None, False, speed=turn)
+
+        offers = self._offers_by_model(mock_oauth)["spare"]
+        assert any(offer["speed"] == "fast" for offer in offers) is runs_fast
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("turn", "helpers"), [("flex", "flex"), ("fast", "standard")])
+    async def test_every_helper_takes_the_turns_flex_and_never_its_fast(self, base_config, turn, helpers):
+        """Fast is bought per call, so one Fast turn must not become N, even
+        where the helper's own model saves Fast. Flex was picked for its price,
+        which helpers at full price would undo."""
+        from src.server.services.llm.config import resolve_llm_config
+
+        mock_mc = _mock_model_config(
+            system_models={"system-default-model", "system-background-model", "sub-model", "spare"}
+        )
+        base_config.subagents.definitions = {"desk": SubagentConfig(description="Desk", model="sub-model")}
+        base_config.subagents.enabled = ["desk"]
+        with (
+            patch(
+                f"{USER_MODELS}.get_model_preference",
+                new_callable=AsyncMock,
+                return_value={"fallback_models": ["spare"], "profiles": {"sub-model": {"speed": "fast"}}},
+            ),
+            patch(
+                f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None,
+            ) as mock_oauth,
+            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
+            patch("src.llms.llm.create_llm", return_value=MagicMock(metadata={})),
+        ):
+            await resolve_llm_config(base_config, "user-1", None, False, speed=turn)
+
+        offers = self._offers_by_model(mock_oauth)
+        assert offers.pop("system-default-model")[0]["speed"] == turn
+        assert "sub-model" in offers and "spare" in offers
+        assert {offer["speed"] for each in offers.values() for offer in each} == {helpers}
 
     @pytest.mark.asyncio
     async def test_a_subagent_runs_its_own_models_level_not_the_requests(
@@ -1130,7 +1208,7 @@ class TestTuningReachesEveryClient:
         offers = self._offers_by_model(mock_oauth)
         assert offers["system-default-model"][0]["reasoning_effort"] == "high"
         # Priority is bought per call; one fast turn must not become N.
-        assert offers["sub-model"] == [{"reasoning_effort": "medium", "service_tier": None}]
+        assert offers["sub-model"] == [{"reasoning_effort": "medium", "speed": "standard"}]
 
 
 # ---------------------------------------------------------------------------

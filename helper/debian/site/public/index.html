@@ -34,6 +34,7 @@ footer { font-size:.89rem; border:0 }
 <h2>1. Get the install command from Settings</h2>
 <p>Sign in to LangAlpha. Open <strong>Settings → Computers → New computer</strong>, choose <strong>Your machine (SSH) → Linux / WSL helper → Ubuntu / Debian</strong>, then expand <strong>Install with APT</strong>.</p>
 <p>Copy the command from Settings and run it on your Linux computer. It verifies the download, restricts this APT source to the helper and installs the package. You’ll need curl and sudo.</p>
+<p>If your computer installs updates automatically (unattended-upgrades), the package adds the helper to them, and nothing else. To update it by hand instead, comment out the line in <code>/etc/apt/apt.conf.d/52langalpha-helper</code>.</p>
 <p>Administrators can also use the <a href="https://github.com/ginlix-ai/LangAlpha/blob/main/helper/debian/README.md#install-from-packageslangalphaai">installation guide</a> from a trusted checkout of ginlix-ai/LangAlpha.</p>
 </section>
 <section>

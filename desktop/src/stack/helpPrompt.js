@@ -2,6 +2,9 @@
 
 const path = require('node:path')
 
+// In English whatever the app's language: a coding agent reads it, beside logs in English.
+const { step: STEP } = require('../locales/en-US.json').setup
+
 const REPO = 'https://github.com/ginlix-ai/langalpha'
 const HOSTED = 'https://langalpha.ai'
 const HOSTED_DOWNLOAD = 'https://langalpha.ai/download'
@@ -33,7 +36,7 @@ function helpPrompt({ failure, logsDir, dataDir, source, appVersion, system }) {
 
   if (failure) {
     lines.push('What the app showed them:')
-    lines.push(`- Step that failed: ${failure.label || failure.step}`)
+    lines.push(`- Step that failed: ${STEP[failure.step]}`)
     if (failure.message) lines.push(`- Error: ${failure.message}`)
     if (failure.dataNote) lines.push(`- About their data: ${failure.dataNote}`)
     if (failure.tail) {

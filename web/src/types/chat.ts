@@ -100,6 +100,9 @@ export interface ModelFallbackNotice {
   paidBy?: string;
   /** The provider `to`'s call went through, which names a sign-in's plan. */
   provider?: string;
+  /** The same model finishing at Standard, not a switch: the speed that had
+   *  no room for the call. */
+  leftSpeed?: 'fast' | 'flex';
 }
 
 /** A thread moved onto a model that keeps a session of its own (Claude
@@ -241,6 +244,8 @@ export interface ToolCallProcess {
   toolCall: ToolCallData | null;
   toolCallResult: ToolCallResultData | null;
   isInProgress: boolean;
+  /** Still out, but its turn stopped for the user's answer. */
+  isPaused?: boolean;
   isComplete: boolean;
   isFailed?: boolean;
   order: number;
@@ -654,6 +659,8 @@ export type MessageProvenance =
       senderName: string | null; text: string | null;
       /** The post's files; absent or empty for none. */
       files?: ThreadPostFile[];
+      /** Who called the bot, when not its owner; absent for the owner's own call. */
+      caller?: { userId: string; name: string | null } | null;
     }
   /** An automation saved from this thread that the server switched off. */
   | { kind: 'automation_stopped'; automationId: string; name: string };
@@ -704,13 +711,15 @@ export type UserMessage = {
    *  projectTurns). A paged transcript starts mid-thread, so position alone
    *  cannot name the turn. */
   turnIndex?: number;
+  /** Run identified by replay or a stream attach, used only to verify turn links. */
+  replayRunId?: string;
   attachments?: Attachment[];
   /**
    * Widget context snapshots attached to this message. Rendered as inline
    * chip cards below the user bubble (like attachments) and forwarded to the
    * backend via `additional_context`.
    */
-  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').WidgetContextSnapshot[];
+  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').SentCard[];
   /**
    * Regions and price levels a message picked on a chart carried, read back
    * from its turn's query metadata and drawn as read-only cards below the
@@ -734,6 +743,8 @@ export type UserMessage = {
   /** On a Home turn that ran on the cloud stand-in while Home's own machine
    *  could not be reached: drawn as a quiet line under the message. */
   homeFallback?: import('./sse').HomeFallback;
+  /** The turn's wait for its computer before it ran. */
+  waited?: import('@/pages/ChatAgent/session/computerWait').Waited;
   steeringDelivered?: boolean;
   steering?: boolean;
   /** The request key this view sent the message under. A delivery that
@@ -766,6 +777,9 @@ export type UserMessage = {
    *  of it: the bubble opens no turn of the server's, and an edit of it goes
    *  out as a send. */
   unadmitted?: boolean;
+  /** The reason a person gave for rejecting a paused call, which replay draws
+   *  as a message: its turn carries on the one before it. */
+  resumesPause?: true;
   /** Sent from this view, as against drawn from history, a replay or a
    *  reconnect: only such a bubble arrives with an entrance (isFreshSend). */
   sentHere?: true;
@@ -781,6 +795,8 @@ export type AssistantMessage = {
   isHistory?: boolean;
   /** The backend turn this bubble belongs to (see UserMessage.turnIndex). */
   turnIndex?: number;
+  /** Run identified by replay or a stream attach, used only to verify turn links. */
+  replayRunId?: string;
   /** The bubble a reconnect's bubble continues: where the same run's stream
    *  was writing when it dropped (`session/stream/continuedBubbles.ts`). */
   continues?: string;
@@ -824,7 +840,8 @@ export type AssistantMessage = {
    *  stopped turn): `true` when its user stopped it, which the "⏹ Stopped"
    *  chip says, `suspension` when the account's suspension ended it, or
    *  `computer_lost` when its computer stopped answering and the turn was
-   *  not carried on, each of which its own chip says. */
+   *  not carried on, each of which its own chip says. An `EarlyEnd` when
+   *  nobody stopped it and its reply still never finished. */
   stopped?: TurnStop;
   /** The reply to a send the server refused before admitting it (see
    *  UserMessage.unadmitted). */
@@ -845,14 +862,26 @@ export type AssistantMessage = {
   postedNothing?: boolean;
   /** The run's resolved model, independent of later composer changes. */
   turnModel?: TurnModel;
-  /** Server settlement instant supplied by historical replay. */
+  /** When the server saved the run as settled: from replay, the run's
+   *  `run_end`, or a read of its times (`session/stream/runTimes.ts`). */
   completedAt?: number;
+  /** When the server says that run began, with `completedAt`: later than the
+   *  message it answers for a reply regenerated or retried. Absent from an
+   *  older server's replay. */
+  startedAt?: number;
+  /** When the run began on this browser's clock, where the message it answers
+   *  does not say: what a running turn counts from, and what a locally observed
+   *  end is measured against. */
+  clockFrom?: number;
   /** Local observation of completion, stop, or failure. Not set on transport
-   * loss or a paused turn; replay's completedAt takes precedence. */
+   * loss or a paused turn; the server's completedAt takes precedence. */
   completionObservedAt?: number;
 };
 
-export type TurnStop = true | 'suspension' | 'computer_lost';
+/** How the model's reply stopped short, as the stream names it: cut off at
+ *  its output limit, or declined by the model. */
+export type EarlyEnd = 'length' | 'refusal';
+export type TurnStop = true | 'suspension' | 'computer_lost' | 'not_sent' | EarlyEnd;
 
 export type NotificationVariant = 'info' | 'success' | 'warning';
 

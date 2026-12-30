@@ -31,7 +31,7 @@ vi.mock('@/hooks/usePreferences', () => ({
 vi.mock('@/hooks/useAllModels', () => ({
   useAllModels: () => ({
     systemDefaults: { default_model: 'deploy-default', background_model: 'deploy-background' },
-    payers: { 'model-default': 'credits', 'model-twin': 'subscription:claude-oauth' },
+    payers: { 'model-default': 'credits', 'model-twin': 'subscription:grok-oauth' },
     metadata: {
       'model-twin': { display_name: 'Model Default' },
       'model-a': { display_name: 'Model A' },
@@ -68,7 +68,7 @@ describe('DefaultModelOfferNotice', () => {
   it('keeps identical model names distinct when asking which threads to move', () => {
     renderWithProviders(<Offer model="model-twin" />);
     fireEvent.click(screen.getByRole('button', { name: 'Make default' }));
-    expect(screen.getByRole('radiogroup')).toHaveAccessibleName(/Model Default · Claude plan/);
+    expect(screen.getByRole('radiogroup')).toHaveAccessibleName(/Model Default · Grok plan/);
     expect(screen.getByRole('radio', { checked: false })).toHaveAccessibleName(/Model Default · .*credits/);
   });
 

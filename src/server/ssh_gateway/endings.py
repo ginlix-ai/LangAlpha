@@ -30,6 +30,10 @@ class Ending(StrEnum):
     GATEWAY_STOPPING = "gateway_stopping"
 
 
+# The endings that are a machine's network losing it: it neither said it was
+# going nor was let go.
+LOST = frozenset({Ending.SILENCE, Ending.DROPPED, Ending.UNANSWERED_OPENS})
+
 # An error's text kept with a dropped login's cause is cut to this.
 _ERROR_MAX = 200
 

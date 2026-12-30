@@ -76,6 +76,10 @@ describe('sentMessageWords', () => {
     expect(sentMessageWords(`first ${said('One?', 'yes')} then\n${said('Two?')}`)).toBe('first yes then');
   });
 
+  it('names a mentioned thread by its title', () => {
+    expect(sentMessageWords('Follow up on [Launch \\[v2\\]](/chat/t/launch-plan-4821), please')).toBe('Follow up on Launch [v2], please');
+  });
+
   it('falls back to what was quoted, then to a chart by name', () => {
     expect(sentMessageWords(said('One?'))).toBe('One?');
     expect(sentMessageWords(formatContextBlock({ ...chartChip, snippet: 'hint' }, t))).toBe('context.chartInPanel: AAPL 1D');
@@ -96,6 +100,15 @@ describe('markDraftTokens', () => {
       '<draft-token>/dcf</draft-token> see <draft-token>@a/b.md</draft-token> and /tmp',
     );
     expect(markDraftTokens('run `@x` and a@b.com')).toBe('run `@x` and a@b.com');
+  });
+
+  it('marks one hard against a bracket or Chinese words, not one in a link or a path', () => {
+    expect(markDraftTokens('(@sage) 请问@sage的想法')).toBe('(<draft-token>@sage</draft-token>) 请问<draft-token>@sage</draft-token>的想法');
+    expect(markDraftTokens('[profile](@sage)')).toBe('[profile](@sage)');
+    for (const link of ['[a](https://x.com/中@sage)', '![a](https://x.com/中@sage.png)', '[a](https://x.com/b_(中@sage)_c)', '[a](<https://x.com/b (@sage>)', 'https://x.com/中@sage']) {
+      expect(markDraftTokens(`${link} @sage`)).toBe(`${link} <draft-token>@sage</draft-token>`);
+    }
+    expect(markDraftTokens('[@sage](https://x.com/@sage) a/@b')).toBe('[@sage](https://x.com/@sage) a/@b');
   });
 });
 

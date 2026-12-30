@@ -1,3 +1,5 @@
+@reference '../../styles/tokens.css';
+
 /* The row across the top of the window (App.css explains the layout). Placed
    in the layout but with no z-index of its own, so it makes no stacking
    context: its corner rises over the sidebar, peeking too, while the tabs
@@ -70,13 +72,9 @@ html.desktop-mac .app-topbar-corner .sidebar-brand {
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
+  @apply scrollbar-none;
   padding: 3px;
   margin: -3px;
-}
-
-.page-tabs-list::-webkit-scrollbar {
-  display: none;
 }
 
 .page-tab {

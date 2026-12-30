@@ -116,7 +116,7 @@ async def test_a_direct_call_for_a_suspended_account_is_refused_before_anything_
     connection = AsyncMock()
     stack, _ = _account(SUSPENDED)
     with stack, patch(
-        "src.server.services.egress.direct_tools.get_connection", connection
+        "src.server.services.egress.standing.get_connection", connection
     ):
         refusal = await DirectMCPBinding(user_id="u").check("crm", "search")
     assert refusal == (

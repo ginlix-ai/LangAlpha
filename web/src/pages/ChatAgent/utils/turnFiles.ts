@@ -197,7 +197,8 @@ function filesInMessage(message: TurnMessage, folders: ComputerFolders | null | 
     });
   }
 
-  for (const { parts, call } of writeCalls(message, folders?.rootDir)) {
+  for (const { parts, call, computer } of writeCalls(message, folders?.rootDir)) {
+    if (computer) continue;
     const placed = placeRef(parts, folders);
     if (!placed || !openablePath(placed.path)) continue;
     const { path, workspaceId } = placed;

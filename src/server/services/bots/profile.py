@@ -30,6 +30,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
+from harness.agent.bot_memory import BotMemory
 from harness.agent.roles import AgentRole
 from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.turn_kinds import posted_by_server
@@ -83,22 +84,34 @@ HANDS_TO_IN_CHAT = (
 #: ``final`` on the last message ends the turn there, so no closing prose is
 #: written: without the stop, models recapped what they had just sent on
 #: most turns, whatever the prompt said of the flag.
+_MESSAGES = (
+    "Talk like a colleague in a chat: everything the user should see goes "
+    "out through send_message, one message per call, which they see the "
+    "moment you send it. When the work takes more than a quick look, your "
+    "first call is a send_message saying in a line what you are on; then "
+    "send the result when you have it, and nothing for the steps between. "
+    "Keep each message short, the result or what you did first, with no "
+    "headings, long lists or reports; {long} When you answer or come "
+    "back to a message that is not the newest in the chat, pass its id as "
+    "quote. Assume send_message is "
+    "the only way the user sees anything from you: nothing you write outside "
+    "it reaches them. Send the message that finishes your reply with final "
+    "set; nothing runs after that step{last}."
+)
 REPLY_STYLES = {
-    "messages": (
-        "Talk like a colleague in a chat: everything the user should see goes "
-        "out through send_message, one message per call, which they see the "
-        "moment you send it. When the work takes more than a quick look, your "
-        "first call is a send_message saying in a line what you are on; then "
-        "send the result when you have it, and nothing for the steps between. "
-        "Keep each message short, the result or what you did first, with no "
-        "headings, long lists or reports; put "
-        "anything long in a file and say where it is. When you answer or come "
-        "back to a message that is not the newest in the chat, pass its id as "
-        "quote. Assume send_message is "
-        "the only way the user sees anything from you: nothing you write outside "
-        "it reaches them. Send the message that finishes your reply with final "
-        "set; nothing runs after that step, so save anything first or in the "
-        "same step."
+    "messages": _MESSAGES.format(
+        long="put anything long in a file and say where it is.",
+        last=", so save anything first or in the same step",
+    ),
+}
+#: The same on a turn that saves nothing, which has no file to put it in.
+READS_ONLY_REPLY_STYLES = {
+    "messages": _MESSAGES.format(
+        long=(
+            "you can save no file here, so what needs more room goes in "
+            "further messages."
+        ),
+        last="",
     ),
 }
 
@@ -195,12 +208,28 @@ class BotTurn:
     profile_name: Optional[str] = None
     tone: Optional[BotTone] = None
     tools: Optional[BotToolsSettings] = None
+    #: For a workspace bot, where it was set up, as its section names it
+    #: (:func:`shared_by`); None for a person's.
+    shared_by: Optional[str] = None
+    #: Whether its turn saves nothing (``TurnScope``), so its section points
+    #: at no file or memory to keep anything in.
+    reads_only: bool = False
+    #: What it keeps for itself; None for a turn read with no bot row's id.
+    memory: Optional[BotMemory] = None
+    #: Whether Home's memory and agent.md, which it kept before it had its
+    #: own, are still to be copied to it (``bots.memory.copy_from_home``):
+    #: ``all``, ``open_work`` or None.
+    memory_from_home: Optional[str] = None
 
     @classmethod
     def of_row(cls, row: Mapping[str, Any]) -> BotTurn:
+        from src.server.database.shared_workspaces import is_holder
+
         settings = settings_of(row)
+        shared = is_holder(row.get("user_id"))
         hands_to = row.get("reach") == "all" and row.get("workspace_id")
         return cls(
+            shared_by=shared_by(row),
             name=row["name"],
             handle=row["handle"],
             description=row["description"],
@@ -212,6 +241,10 @@ class BotTurn:
             profile_name=settings.profile,
             tone=settings.tone,
             tools=settings.tools,
+            memory=BotMemory(
+                str(row["bot_id"]), in_home=row.get("reach") == "all" and not shared, shared=shared
+            ),
+            memory_from_home=row.get("memory_from_home"),
         )
 
     @property
@@ -252,7 +285,23 @@ class BotTurn:
         bot["reply_style"] = self.reply_style
         if self.tone:
             bot["tone"] = self.tone
+        if self.shared_by:
+            bot["shared_by"] = self.shared_by
+        if self.reads_only:
+            bot["reads_only"] = True
         return {BOT_KEY: bot}
+
+
+def shared_by(row: Mapping[str, Any]) -> Optional[str]:
+    """Where a workspace bot was set up, as its section's first sentence
+    names it: its shared workspace, by the name it has now
+    (``get_turn_bot``'s ``workspace_name``); None for a person's bot."""
+    from src.server.database.shared_workspaces import is_holder
+
+    if not is_holder(row.get("user_id")):
+        return None
+    name = " ".join(str(row.get("workspace_name") or "").split())
+    return f'The "{_quoted(name)}" shared workspace' if name else "A shared workspace"
 
 
 async def read_bot_turn(bot_id: Optional[str], *, user_id: str) -> Optional[BotTurn]:
@@ -270,6 +319,11 @@ async def read_bot_turn(bot_id: Optional[str], *, user_id: str) -> Optional[BotT
     from src.server.services.bots.seats import has_counting_seat
 
     bot = BotTurn.of_row(row)
+    if bot.shared_by is not None:
+        # A workspace bot sits nowhere: a turn in its conversation for a
+        # chat answers one call, as its caller (``GroupBot.caller``, filled
+        # from the turn's stamp), and posts where that caller may call it.
+        return replace(bot, group_bot=GroupBot(str(bot_id), user_id, shared=True))
     if not await has_counting_seat(user_id, str(bot_id)):
         return bot
     return replace(bot, group_bot=GroupBot(str(bot_id), user_id))
@@ -291,6 +345,8 @@ class _Section:
     reply_row: Optional[str]
     hands_to: str
     tone: Optional[str] = None
+    shared_by: Optional[str] = None
+    reads_only: bool = False
 
     @classmethod
     def of(cls, user_profile: Mapping[str, Any]) -> Optional[_Section]:
@@ -299,7 +355,9 @@ class _Section:
             return None
         work_style = bot.get("work_style")
         reply_style = bot.get("reply_style")
-        replies = REPLY_STYLES.get(reply_style) if isinstance(reply_style, str) else None
+        reads_only = bool(bot.get("reads_only"))
+        styles = READS_ONLY_REPLY_STYLES if reads_only else REPLY_STYLES
+        replies = styles.get(reply_style) if isinstance(reply_style, str) else None
         hands_to = bot.get("hands_to")
         tone = bot.get("tone")
         return cls(
@@ -311,6 +369,8 @@ class _Section:
             replies=replies,
             tone=TONES.get(tone) if isinstance(tone, str) else None,
             reply_row=ONE_ANSWER_ROW if reply_style == "one_answer" else replies,
+            shared_by=_quoted(bot["shared_by"]) if bot.get("shared_by") else None,
+            reads_only=reads_only,
             hands_to=(
                 (HANDS_TO_IN_CHAT if work_style == "in_chat" else HANDS_TO).format(
                     name=_quoted(hands_to)
@@ -338,7 +398,9 @@ class _BotProfile:
             return {}
         rendered = {"Your name": f"{bot.name} (`@{bot.handle}`)"}
         description = " ".join(bot.instructions.split())
-        if not bot.keeps_description:
+        if bot.shared_by:
+            rendered["Your instructions"] = description
+        elif not bot.keeps_description:
             rendered["Your instructions from the user"] = description
         else:
             rendered[NOTES_LABEL] = description or NO_NOTES_ROW
@@ -370,6 +432,8 @@ class _BotProfile:
                 "hands_to": bot.hands_to,
                 "reply_style": bot.replies,
                 "tone": bot.tone,
+                "shared_by": bot.shared_by,
+                "reads_only": bot.reads_only,
             }
         }
 

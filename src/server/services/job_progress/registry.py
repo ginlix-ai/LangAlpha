@@ -14,11 +14,15 @@ every job on its computer whatever worker launched it:
 - ``lease_key(computer)``: the one worker following it, by a token,
 - ``ended_key(command)``: set by the job's end, which nothing written for the
   job after it outlives (``end_jobs``, ``snapshot``), a late follow included,
-- ``snapshot_key(command)``: the job's snapshot (``snapshot``).
+- ``snapshot_key(command)``: the job's snapshot (``snapshot``),
+- ``unanswered_key(thread, name)``: the job of a call that was cancelled, by
+  its lane and call (``call_name``) and by its command id, which a later wait
+  names it by: how its log is found once it is no longer followed.
 
 Every key outlives its last write by ``ADDRESS_TTL_S`` (a snapshot by
-``SNAPSHOT_TTL_S``), which the follower refreshes while it follows, so one
-left by a worker that died goes on its own.
+``SNAPSHOT_TTL_S``, a cancelled call's by ``UNANSWERED_TTL_S``), which the
+follower refreshes while it follows, so one left by a worker that died goes
+on its own.
 Coordination and transport only: the jobs' files are the truth, and a lost
 entry costs a job's progress, never its run.
 """
@@ -43,6 +47,8 @@ ADDRESS_TTL_S = 6 * 3600
 #: A snapshot outlives its last write or refresh by this long, so one whose
 #: job's end never ran (a worker gone mid-settle) still goes.
 SNAPSHOT_TTL_S = 3600
+#: How long a cancelled call's output can still be opened.
+UNANSWERED_TTL_S = 7 * 24 * 3600
 #: A follower's hold on its computer: renewed every ``LEASE_RENEW_S``, so a
 #: worker that dies hands the computer on within a lease.
 LEASE_MS = 10_000
@@ -80,6 +86,15 @@ def told_key(command_id: str) -> str:
 
 def snapshot_key(command_id: str) -> str:
     return f"command:progress:{command_id}"
+
+
+def call_name(agent: str, tool_call_id: str) -> str:
+    """A call within its thread: call ids repeat across lanes."""
+    return f"{agent}:{tool_call_id}"
+
+
+def unanswered_key(thread_id: str, name: str) -> str:
+    return f"progress:unanswered:{thread_id}:{name}"
 
 
 class ProgressUnavailable(RuntimeError):
@@ -133,7 +148,8 @@ def text(value: Any) -> str:
 
 class Followed(NamedTuple):
     """A followed job: its address, and when it was first followed (epoch
-    seconds), which tells a reaper a job its call may not have launched."""
+    seconds), which tells a reaper a job its call may not have launched. For
+    a cancelled call's (``unanswered_job``), when it was kept."""
 
     address: JobAddress
     at: float
@@ -218,7 +234,7 @@ async def jobs_on(computer_id: str) -> Optional[Dict[str, Followed]]:
     return jobs
 
 
-async def thread_jobs(thread_id: str) -> List[JobAddress]:
+async def thread_jobs(thread_id: str) -> List[Followed]:
     """The jobs followed in a thread, oldest followed first. A UUID is read
     in its canonical spelling, as its address names it, whatever spelling
     the caller's thread check accepted.
@@ -238,7 +254,42 @@ async def thread_jobs(thread_id: str) -> List[JobAddress]:
         raise ProgressUnavailable(f"jobs of thread {thread_id} not read: {e}") from e
     jobs = [f for f in map(decode, values) if f is not None]
     jobs = [f for f in jobs if f.address.thread_id == str(thread_id)]
-    return [f.address for f in sorted(jobs, key=lambda f: f.at)]
+    return sorted(jobs, key=lambda f: f.at)
+
+
+async def keep_unanswered(address: JobAddress) -> None:
+    """Remember the job of a cancelled call, by its call and by its command. A
+    provider may give a later call the same id; the newest one cancelled is
+    kept. Raises nothing: one not kept shows no output."""
+    address, redis = canonical(address), client()
+    if redis is None or not address.thread_id or not address.tool_call_id:
+        return
+    value = encode(address, time.time())
+    try:
+        async with redis.pipeline(transaction=False) as pipe:
+            for name in (call_name(address.agent, address.tool_call_id), address.command_id):
+                pipe.set(unanswered_key(address.thread_id, name), value, ex=UNANSWERED_TTL_S)
+            await pipe.execute()
+    except Exception as e:  # noqa: BLE001 - its output is not shown
+        logger.debug(f"[PROGRESS] cancelled call of {address.command_id} not kept: {e}")
+
+
+async def unanswered_job(thread_id: str, name: str) -> Optional[Followed]:
+    """The job of a call that was cancelled, by its ``call_name`` or its
+    command id, and when it was kept; None when none is.
+
+    Raises:
+        ProgressUnavailable: Redis failed or is off.
+    """
+    thread_id = normalize_uuid(thread_id) or thread_id
+    redis = client()
+    if redis is None:
+        raise ProgressUnavailable("no Redis")
+    try:
+        value = await redis.get(unanswered_key(thread_id, name))
+    except Exception as e:
+        raise ProgressUnavailable(f"cancelled call of {thread_id} not read: {e}") from e
+    return decode(value) if value is not None else None
 
 
 async def thread_job_ids(thread_id: str) -> set[str]:

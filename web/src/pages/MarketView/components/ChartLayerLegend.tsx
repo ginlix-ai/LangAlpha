@@ -83,7 +83,8 @@ function Dot({ layer, hidden }: { layer: ChartLayer; hidden: boolean }): React.R
 
 interface LayerActions {
   toggleHidden: (entry: ChartLayerEntry) => void;
-  ask: (entry: ChartLayerEntry) => void;
+  /** Absent where no composer is beside the chart. */
+  ask?: (entry: ChartLayerEntry) => void;
   remove: (entry: ChartLayerEntry) => void;
 }
 
@@ -142,13 +143,15 @@ function LayerDetail({ entry, actions }: { entry: ChartLayerEntry; actions: Laye
         >
           {hidden ? <Eye size={14} /> : <EyeOff size={14} />}
         </ActionButton>
-        <ActionButton
-          label={t('marketView:layers.ask')}
-          onClick={() => actions.ask(entry)}
-          className="[--tap-target-x:7px]"
-        >
-          <MessageSquare size={14} />
-        </ActionButton>
+        {actions.ask && (
+          <ActionButton
+            label={t('marketView:layers.ask')}
+            onClick={() => actions.ask?.(entry)}
+            className="[--tap-target-x:7px]"
+          >
+            <MessageSquare size={14} />
+          </ActionButton>
+        )}
         <span className="flex-1" />
         <ActionButton label={t('marketView:layers.remove')} onClick={() => actions.remove(entry)} danger>
           <Trash2 size={14} />
@@ -287,7 +290,7 @@ export function ChartLayerLegend({ chartKey, className }: ChartLayerLegendProps)
   const { t } = useTranslation();
   const { toast } = useToast();
   const locale = useLocale();
-  const composer = useChartComposer();
+  const { ask } = useChartComposer();
   const rows = useChartLayerRows(chartKey);
   const hidden = useHiddenLayers(chartKey);
   const entries: ChartLayerEntry[] = rows.map((layer) => ({ layer, hidden: hidden.has(layer.layer_id) }));
@@ -297,8 +300,8 @@ export function ChartLayerLegend({ chartKey, className }: ChartLayerLegendProps)
     toggleHidden: (entry) => {
       if (chartKey) setLayerHidden(chartKey, entry.layer.layer_id);
     },
-    ask: ({ layer }) => {
-      const handled = composer.ask({
+    ask: ask && (({ layer }) => {
+      const handled = ask({
         symbol: layer.symbol,
         timeframe: layer.timeframe,
         layerId: layer.layer_id,
@@ -306,7 +309,7 @@ export function ChartLayerLegend({ chartKey, className }: ChartLayerLegendProps)
         summary: layer.layer.summary,
       });
       if (!handled) toast({ title: t('marketView:layers.askUnavailable') });
-    },
+    }),
     remove: (entry) => removeLayer.mutate(entry.layer),
   };
 

@@ -25,6 +25,7 @@ import { useAuth } from './contexts/AuthContext';
 import { useIsMobile } from './hooks/useIsMobile';
 import { useServerPacks } from './hooks/useServerPacks';
 import { useSyncAppearance } from './hooks/useAppearance';
+import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { useLocale } from './hooks/useLocale';
 import { useShellOnboardingRoute } from './hooks/useOnboardingRoute';
 import { setupSkipped } from './hooks/useSetupGate';
@@ -53,11 +54,13 @@ import { SuspendedGate } from './components/organization/SuspendedAccount';
 import { forgetHostedSignIn, hostedSignInReturn, landAfterSignIn } from './lib/hostedSignIn';
 import { markBooted, reloadIfStale, watchStaleBuild } from './lib/staleBuild';
 import { appSectionOf, openingPathFor } from './lib/appRoutes';
+import { publicSharePath } from './lib/sharedLinks';
 import { lazyWithMotion } from './lib/lazyWithMotion';
 import { CommandPaletteProvider } from './components/CommandPalette/CommandPaletteProvider';
 import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
 import { DesktopMenuCommands } from './lib/desktopMenuCommands/DesktopMenuCommands';
 import { setSentryUser } from './lib/sentry';
+import { ThreadOpenClock } from './lib/ThreadOpenClock';
 import { withCopy } from '@/i18n';
 import './App.css';
 
@@ -500,17 +503,28 @@ function AriaLocale({ children }: { children: React.ReactNode }) {
   return <I18nProvider locale={locale}>{children}</I18nProvider>;
 }
 
-/** The account's look, applied on every signed-in page: the setup wizard and
+/** The account's language and look, applied on every signed-in page: the setup wizard and
  *  the welcome flow render outside Main, and a fresh browser has to show the
- *  account's look there too. Mounted only while signed in, so a sign-out ends
+ *  account's there too. Mounted only while signed in, so a sign-out ends
  *  it and the next account's sign-in starts it afresh. */
-function AppearanceSync() {
+function AccountSync() {
+  useSyncUserLocale();
   useSyncAppearance();
   return null;
 }
 
+/** Where an app address goes signed out: the entry, but a shared link opened
+ *  in the app still has a public page, so its address passed on still opens.
+ *  Someone who was signed in here (`left`) goes to the entry from there too. */
+function SignedOutRedirect({ left }: { left: boolean }) {
+  const shared = publicSharePath(useLocation());
+  return <Navigate to={(!left && shared) || APP_ENTRY_PATH} replace />;
+}
+
 function App() {
   const { isLoggedIn, isInitialized, userId } = useAuth();
+  const [wasLoggedIn, setWasLoggedIn] = useState(isLoggedIn);
+  if (isLoggedIn && !wasLoggedIn) setWasLoggedIn(true);
   useFinderSync(isInitialized, isLoggedIn ? userId : null);
   const packPublicRoutes = usePackPublicRoutes();
 
@@ -548,7 +562,8 @@ function App() {
 
   return (
     <AriaLocale>
-    {isLoggedIn && <AppearanceSync />}
+    <ThreadOpenClock signedOut={!isLoggedIn} />
+    {isLoggedIn && <AccountSync />}
     <Routes>
       <Route path={APP_ENTRY_PATH} element={appEntryElement} />
       {isPlatformMode && APP_ENTRY_PATH === '/' && (
@@ -617,7 +632,7 @@ function App() {
       {/* The pages packs serve signed in or out (`ShellPart.publicPages`). */}
       {packPublicRoutes}
       <Route path="/*" element={
-        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <Navigate to={APP_ENTRY_PATH} replace />
+        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <SignedOutRedirect left={wasLoggedIn} />
       } />
     </Routes>
     </AriaLocale>

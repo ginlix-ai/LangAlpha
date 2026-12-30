@@ -10,6 +10,7 @@
  * close beside streaming stocks before the open is the product, not a fault.
  */
 import { FRESHNESS_TONE, resolveFreshnessBadge, type FreshnessFields, type FreshnessSpec } from '@/lib/freshness';
+import { isOverdue, type QuoteRefresh } from '@/lib/quotes/overdue';
 
 /** The dot, in Market View's vocabulary: a pulse only for a streaming tick. */
 export type LivenessDot = 'live' | 'realtime' | 'delayed' | 'closed' | 'warning';
@@ -18,10 +19,8 @@ export interface LivenessRow {
   key: string;
   isIndex: boolean;
   fields: FreshnessFields | null;
-  /** When the cache last took a figure for it: a REST read or a tick. */
-  updatedAt: number;
-  /** A read for it is in flight now. */
-  fetching: boolean;
+  /** When the cache last took a figure for it, a REST read or a tick, and how its reads go. */
+  refresh: QuoteRefresh;
   /** The socket is live for it: connected, with a recent tick for it. */
   streaming: boolean;
 }
@@ -39,13 +38,6 @@ export interface Liveness {
   row: RowLiveness;
 }
 
-/**
- * A figure this old with no read in flight has stopped refreshing: past two of
- * the slowest poll (a streamed stock's REST read, every minute, which a quiet
- * name before the open may get no tick between).
- */
-export const OVERDUE_MS = 150_000;
-
 const DOT_FOR_STATE: Record<FreshnessSpec['state'], LivenessDot> = {
   live: 'realtime',
   delayed: 'delayed',
@@ -58,7 +50,7 @@ const DOT_FOR_STATE: Record<FreshnessSpec['state'], LivenessDot> = {
 const RANK: Record<LivenessDot, number> = { live: 0, realtime: 1, delayed: 2, closed: 3, warning: -1 };
 
 export function rowLiveness(row: LivenessRow, now: number): RowLiveness | null {
-  if (!row.fetching && now - row.updatedAt > OVERDUE_MS) return { kind: 'overdue', spec: null, dot: 'warning' };
+  if (isOverdue(row.refresh, now)) return { kind: 'overdue', spec: null, dot: 'warning' };
   if (row.streaming) return { kind: 'streaming', spec: null, dot: 'live' };
   const spec = row.fields ? resolveFreshnessBadge(row.fields) : null;
   if (!spec) return null;

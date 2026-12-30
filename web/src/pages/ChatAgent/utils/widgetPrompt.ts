@@ -20,6 +20,11 @@ export interface WidgetSent {
    */
   widgetId: string;
   title?: string;
+  /** For a connector's page, whose last note is a card in the message box
+   *  under `widgetId`: that card goes with the message, or where the user took
+   *  it out, this one, which says only where the message came from. `data` is
+   *  not read then. */
+  fromBox?: WidgetContextSnapshot;
 }
 
 /** A host's answer to one prompt call. */
@@ -76,13 +81,28 @@ export function snapshotSendParts(snapshots: WidgetContextSnapshot[] | null | un
     : { contexts: [], options: {} };
 }
 
+/** Route state past this (about 5 MB) risks a failed navigation, which would lose the message. */
+const MAX_ROUTE_CARDS_BYTES = 5 * 1024 * 1024;
+
+/**
+ * `snapshotSendParts` for a send that a page hands to the chat as route
+ * state. Cards too big for it are left out of the bubble alone: their
+ * `contexts` still carry them to the agent.
+ */
+export function snapshotRouteParts(snapshots: WidgetContextSnapshot[] | null | undefined): WidgetSendParts {
+  const parts = snapshotSendParts(snapshots);
+  if (!snapshots?.length || new Blob([JSON.stringify(snapshots)]).size <= MAX_ROUTE_CARDS_BYTES) return parts;
+  console.warn('Context cards are too large for route state; the message goes without them in its bubble');
+  return { ...parts, options: {} };
+}
+
 /**
  * A widget's call as the parts of a send, the channel the dashboard's
  * "+ to context" cards ride: the model reads its data beside the text, and the
  * bubble shows the card rather than the JSON. Nothing when no widget sent it.
  */
 export function widgetSendParts(sent?: WidgetSent): WidgetSendParts {
-  return snapshotSendParts(sent ? [widgetPromptSnapshot(sent)] : null);
+  return snapshotSendParts(sent ? [sent.fromBox ?? widgetPromptSnapshot(sent)] : null);
 }
 
 /** Past this the JSON goes compact: indentation is for a reader, and a big payload is read by the model. */
@@ -155,7 +175,9 @@ export function widgetPromptSnapshot({ data, widgetId, title }: WidgetSent): Wid
  */
 export function draftWidgetPrompt(composer: ChatInputHandle | null | undefined, text: string, sent?: WidgetSent): void {
   if (!composer) return;
-  if (sent) {
+  if (sent?.fromBox) {
+    composer.addWidgetSnapshot(sent.fromBox);
+  } else if (sent) {
     const snapshot = widgetPromptSnapshot(sent);
     const key = sent.data === undefined ? 'none' : contentKey(JSON.stringify(sent.data));
     composer.addWidgetSnapshot({ ...snapshot, widget_id: `${snapshot.widget_id}:${key}` });

@@ -22,7 +22,13 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from src.server.database.computer import MAKE_PRIMARY_INTENT, REMOVAL_INTENT
+from src.server.database.computer import (
+    MAKE_PRIMARY_INTENT,
+    REMOVAL_INTENT,
+    RemovalClaim,
+    removal_held,
+    removal_waiting,
+)
 from src.server.database.egress_grants import (
     lock_user_egress_state,
     retire_workspace_grants,
@@ -103,11 +109,13 @@ LEFT_FOLDER_RETRY_MAX_S = 6 * 60 * 60
 
 
 class MoveRefused(Exception):
-    """A move that cannot start or commit, with the code the client words."""
+    """A move that cannot start or commit, with the code the client words, and
+    the workspace's name where the client may not know which one it was."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, workspace_name: Optional[str] = None):
         super().__init__(code)
         self.code = code
+        self.workspace_name = workspace_name
 
 
 def _stale_projection(alias: str = "") -> str:
@@ -125,7 +133,7 @@ async def claim_workspace_move(
     make_primary: bool = False,
     from_backup: bool = False,
     may_be_left: Callable[[str], bool] = lambda kind: False,
-    removal: Optional[tuple[str, Dict[str, Any]]] = None,
+    removal: Optional[RemovalClaim] = None,
     expected_source: Optional[str] = None,
     intent_taken_at: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -142,8 +150,10 @@ async def claim_workspace_move(
     files are backed up, which the commit's flip holds to as well.
 
     ``removal`` is a computer to remove once this move commits and the intent
-    to keep on it (``database.computer.REMOVAL_INTENT``), written with the
-    move so neither commits without the other.
+    to keep on it (``database.computer.RemovalClaim``), written with the
+    move so neither commits without the other. One carried on by a worker
+    that no longer holds it is refused as ``superseded``, and the workspace
+    has to be on that computer still.
 
     ``expected_source`` is the computer the caller judged ``from_backup`` by:
     a workspace that moved off it since is refused as ``move_in_progress``,
@@ -164,7 +174,7 @@ async def claim_workspace_move(
         "target": target,
         "make_primary": make_primary,
         "from_backup": from_backup,
-        "removing": normalize_uuid(removal[0]) if removal else None,
+        "removing": normalize_uuid(removal.computer_id) if removal else None,
         "early": _EARLY,
         "active": _ACTIVE,
     }
@@ -228,6 +238,9 @@ async def claim_workspace_move(
             # and making a computer primary moves nothing but Home.
             if is_home_row(workspace) != make_primary:
                 raise MoveRefused("not_movable")
+            await _check_source_removal(cur, str(workspace["computer_id"]), removal)
+            if removal:
+                expected_source = params["removing"]
             if expected_source is not None and str(workspace["computer_id"]) != str(
                 expected_source
             ):
@@ -281,11 +294,103 @@ async def claim_workspace_move(
                         updated_at = NOW()
                     WHERE computer_id = %s
                     """,
-                    (Json({**removal[1], "move_id": str(move["move_id"])}), params["removing"]),
+                    (Json({**removal.intent, "move_id": str(move["move_id"])}), params["removing"]),
                 )
             return move
     except UniqueViolation:
         raise MoveRefused("move_in_progress") from None
+
+
+async def _check_source_removal(
+    cur, source_computer_id: str, removal: Optional[RemovalClaim]
+) -> None:
+    """While a computer's removal waits, moves off it are the removal's to make.
+
+    Another's would leave behind what only the removal's backup takes
+    (``backup_project_files``'s ``last_copy``), on a disk that goes next. The
+    owner may ask for the removal anew, but not while a worker settles it,
+    who may be past the last look at it and deleting what they now keep.
+
+    Raises:
+        MoveRefused: ``superseded`` for a worker that no longer holds it, or
+            ``move_in_progress``.
+    """
+    await cur.execute(
+        f"SELECT config->'{REMOVAL_INTENT}' AS intent FROM computers WHERE computer_id = %s",
+        (source_computer_id,),
+    )
+    row = await cur.fetchone()
+    intent = (row and row["intent"]) or {}
+    if removal and removal.taken_at:
+        if intent.get("taken_at") != removal.taken_at:
+            raise MoveRefused("superseded")
+    elif removal_waiting(intent) and (removal is None or removal_held(intent)):
+        raise MoveRefused("move_in_progress")
+
+
+async def check_moves_off(
+    user_id: str,
+    source: str,
+    workspace_ids: Sequence[str],
+    *,
+    move_to: Optional[str] = None,
+    home_to: Optional[str] = None,
+    from_backup: bool = False,
+) -> None:
+    """Refuse what the claims to move ``workspace_ids`` off ``source`` onto
+    ``move_to``, and Home onto ``home_to``, would, short of what runs on
+    ``source``. Unlocked, for a caller that first does what it can't take
+    back; each claim decides."""
+    home_id = get_home_workspace_id(user_id)
+    if home_id in {normalize_uuid(i) for i in workspace_ids}:
+        raise MoveRefused("not_movable", HOME_FOLDER)
+    if normalize_uuid(source) in {normalize_uuid(i) for i in (move_to, home_to) if i}:
+        raise MoveRefused("same_computer")
+    leaving = [*workspace_ids, *([home_id] if home_to else [])]
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await _check_source_removal(cur, source, RemovalClaim(source, {}))
+        await cur.execute(
+            f"""
+            SELECT computer_id::text AS computer_id, files_backup FROM computers
+            WHERE user_id = %s AND computer_id::text = ANY(%s) AND {_TAKES_A_WORKSPACE}
+            """,
+            (user_id, [normalize_uuid(i) for i in (move_to, home_to) if i]),
+        )
+        backed_up = {r["computer_id"]: r["files_backup"] for r in await cur.fetchall()}
+        await cur.execute(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM workspace_moves
+                WHERE user_id = %(user)s AND phase = ANY(%(active)s)
+                  AND NOT (phase = ANY(%(early)s) AND {move_stale()})
+            ) AS moving
+            """,
+            {"user": user_id, "active": _ACTIVE, "early": _EARLY},
+        )
+        moving = (await cur.fetchone())["moving"]
+        never_backed_up = None
+        if from_backup:
+            await cur.execute(
+                """
+                SELECT name FROM workspaces w
+                WHERE w.workspace_id::text = ANY(%s) AND w.computer_id::text = %s
+                  AND NOT EXISTS (
+                      SELECT 1 FROM workspace_files f WHERE f.workspace_id = w.workspace_id
+                  )
+                ORDER BY array_position(%s, w.workspace_id::text)
+                LIMIT 1
+                """,
+                (leaving, source, leaving),
+            )
+            never_backed_up = await cur.fetchone()
+    if any(i and normalize_uuid(i) not in backed_up for i in (move_to, home_to)):
+        raise MoveRefused("target_unavailable")
+    if home_to and not backed_up[normalize_uuid(home_to)]:
+        raise MoveRefused("not_backed_up", HOME_FOLDER)
+    if never_backed_up:
+        raise MoveRefused("no_backup", never_backed_up["name"])
+    if moving:
+        raise MoveRefused("move_in_progress")
 
 
 async def _check_left_for_backup(

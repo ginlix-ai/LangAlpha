@@ -23,7 +23,7 @@ vi.mock('@/hooks/useAllWorkspaces', () => ({
 }));
 
 vi.mock('../useComputers', () => ({
-  useComputerRoots: () => mocks.computers.map((c) => ({ computer_id: c.computer_id, root_dir: c.root_dir })),
+  useComputerRoots: () => mocks.computers.map((c) => ({ computer_id: c.computer_id, name: c.name, root_dir: c.root_dir })),
 }));
 
 const viewed = (extra: Record<string, unknown> = {}) => ({
@@ -91,12 +91,12 @@ describe('useComputerFolders', () => {
     ];
     mocks.computers = [
       { computer_id: 'c-1', root_dir: '/home/workspace' },
-      { computer_id: 'c-2', root_dir: '/home/nosudo/langalpha-2/' },
+      { computer_id: 'c-2', name: 'Studio  Mac', root_dir: '/home/nosudo/langalpha-2/' },
     ];
     const { result } = renderHook(() => useComputerFolders('ws-home'));
     expect(result.current?.siblings.map((s) => s.dirName)).toEqual(['AMD']);
     expect(result.current?.otherComputers).toEqual([
-      { root: '/home/nosudo/langalpha-2', workspaces: [{ workspaceId: 'ws-ssh', dirName: 'ssh-e2e', previousDirNames: [] }] },
+      { root: '/home/nosudo/langalpha-2', workspaces: [{ workspaceId: 'ws-ssh', dirName: 'ssh-e2e', previousDirNames: [], computer: ['c-2', 'studio mac'] }] },
     ]);
     mocks.computers = [];
   });

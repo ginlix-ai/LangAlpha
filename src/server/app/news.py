@@ -26,6 +26,7 @@ from src.server.models.news import (
 )
 from src.server.services.cache.news_cache_service import NewsCacheService, news_cache_key
 from src.server.dependencies.principal import DataReadUserId
+from src.server.utils.locale import reader_locale
 from src.utils.cache.throttle import throttle
 from src.utils.refusals import refused
 
@@ -205,21 +206,11 @@ async def _get_news_data(
     return await fetch()
 
 
-def _first_accept_language(header: str | None) -> str:
-    """First language tag of an Accept-Language header, quality params stripped."""
-    if not header:
-        return ""
-    return header.split(",")[0].split(";")[0].strip()
-
-
 async def _eligible(gate: NewsGate, user_id: str, accept_language: str | None = None) -> bool:
     """A gated feed: the gate's feature enabled AND a locale with its prefix.
 
-    ``users.locale`` is left null at signup and only ever written by the
-    Settings dropdown, so a null column means "unknown", not "some other
-    language", so the request's Accept-Language stands in for it. The feed is
-    public data; the gate keeps the provider contract truthful (server-side,
-    not just widget-side). Any lookup failure means ineligible.
+    The feed is public data; the gate keeps the provider contract truthful
+    (server-side, not just widget-side). Any lookup failure means ineligible.
     """
     from src.server.database.user import get_user
     from src.server.services.features import user_feature_enabled
@@ -230,10 +221,8 @@ async def _eligible(gate: NewsGate, user_id: str, accept_language: str | None = 
         )
         if not enabled:
             return False
-        locale = str((user or {}).get("locale") or "")
-        if not locale:
-            locale = _first_accept_language(accept_language)
-        return locale.lower().startswith(gate.locale)
+        locale = reader_locale((user or {}).get("locale"), accept_language)
+        return (locale or "").lower().startswith(gate.locale)
     except Exception:  # noqa: BLE001
         logger.warning("news.eligibility_check_failed | feature=%s", gate.feature, exc_info=True)
         return False
@@ -290,7 +279,12 @@ async def get_news(
         None,
         max_length=32,
         pattern=r"^[a-z0-9_-]+$",
-        description="Target a specific news provider (e.g. 'tickertick')",
+        description=(
+            "Target a specific news provider (e.g. 'tickertick'). For one that covers only "
+            "some markets, a ticker request with no cursor, date or sort falls back to the "
+            "default chain, if one is configured, for the other tickers, or for all of "
+            "them should it fail."
+        ),
     ),
 ) -> NewsCompactResponse:
     ticker_list = _parse_tickers(tickers, user_id=user_id)
@@ -322,10 +316,13 @@ async def get_news(
 
     async def _fetch_from_provider() -> dict:
         if provider:
-            from src.data_client import get_news_source
+            from src.data_client import get_news_source, get_ticker_news_source
 
+            # A cursor or a time window is one source's own, so those requests
+            # stay with the source they name.
+            named = get_ticker_news_source if ticker_list and not bypass_cache else get_news_source
             try:
-                source = await get_news_source(provider)
+                source = await named(provider)
             except ValueError as e:
                 # Unknown/unavailable provider is a client error, not a 500.
                 raise HTTPException(

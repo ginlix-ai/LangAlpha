@@ -409,4 +409,4 @@ class TestCancelWhileTheSlotIsLetGo:
                 await call
         record.assert_not_awaited()
         backend.stop_job.assert_awaited_once()
-        assert backend.stop_job.await_args.kwargs == {"discard": True}
+        assert backend.stop_job.await_args.kwargs == {"discard": False}

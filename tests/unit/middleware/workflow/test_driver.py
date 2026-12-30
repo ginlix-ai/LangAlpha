@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command
 
 from harness.agent.middleware.background_subagent.registry import (
@@ -27,6 +27,7 @@ from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
     read_task_result,
 )
 from src.config.models import WorkflowOrchestrationConfig
+from src.llms.reply_end import noted_text
 
 from .conftest import FakeBackend, workflow_script
 
@@ -382,6 +383,23 @@ async def test_schema_failure_retries_once_then_succeeds() -> None:
     second = json.loads(backend.writes[f"{driver.base_rel}/children/001.json"])
     assert first["schema_valid"] is False
     assert second["schema_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_child_cut_off_after_a_value_that_fits_is_asked_again() -> None:
+    cut = AIMessage('{"value": 1}\n{"value": 2, "no', response_metadata={"normalized_finish_reason": "length"})
+    driver, _, dispatcher, backend = await _make_driver(
+        _script("return await agent('json', { schema: { type: 'object', required: ['value'] } });"),
+        behaviors=[
+            Immediate({"success": True, "result": noted_text(cut, cut.text)}),
+            Immediate({"success": True, "result": '{"value": 7}'}),
+        ],
+    )
+
+    await driver.run()
+
+    assert "cut off" in dispatcher.calls[1]["prompt"]
+    assert json.loads(backend.writes[f"{driver.base_rel}/result.json"]) == {"value": 7}
 
 
 @pytest.mark.asyncio

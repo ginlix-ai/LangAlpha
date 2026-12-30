@@ -1,4 +1,5 @@
 import { commandLine, parseEntry, shellSplit, suggestName } from './mcpEntry';
+import { coerceMcpName, mapImportServers, normalizeMcpServers } from './mcpImport';
 import { isPlaceholder, placeholderArgIndexes } from './mcpImportPlaceholders';
 import {
   headersToMap,
@@ -11,7 +12,7 @@ import {
   type HeaderRow,
   type KvRow,
 } from './McpKeyValueEditor';
-import { EXPOSURE_MODES, collectVaultRefs, validateRemoteUrl } from './mcpSchemas';
+import { EXPOSURE_MODES, collectVaultRefs, remoteUrlProblem, type Problem } from './mcpSchemas';
 import type { McpServerDraft, McpServerInput, McpTransport } from '../../utils/api';
 
 /**
@@ -39,6 +40,8 @@ export interface FilledFrom {
   from: string;
   /** How many more servers that config held. */
   more: number;
+  /** The config as it was pasted, for the import that takes them all. */
+  config: string;
   /** The legal name coerced from that key, offered as this server's name. */
   name: string;
   /** The prompt-tuning fields it carried, absent where it carried none. */
@@ -71,7 +74,7 @@ export type Draft =
       filled?: FilledFrom;
     }
   | { kind: 'stdio'; entry: string; headers: HeaderRow[]; env: KvRow[]; filled?: FilledFrom }
-  | { kind: 'invalid'; entry: string; note: string; headers: HeaderRow[]; env: KvRow[] };
+  | { kind: 'invalid'; entry: string; problem: Problem; headers: HeaderRow[]; env: KvRow[] };
 
 /** The form fields that are not part of the server's address. */
 export interface DraftMeta {
@@ -144,11 +147,11 @@ export function entryChanged(draft: Draft, raw: string): Draft {
   if (parsed.kind === 'empty') {
     return { kind: 'empty', entry: raw, headers: draft.headers, env: draft.env };
   }
-  if (parsed.kind === 'json-error' || parsed.kind === 'command-error') {
+  if (parsed.kind === 'invalid') {
     return {
       kind: 'invalid',
       entry: raw,
-      note: parsed.error,
+      problem: parsed.problem,
       headers: draft.headers,
       env: draft.env,
     };
@@ -158,6 +161,7 @@ export function entryChanged(draft: Draft, raw: string): Draft {
     const filled: FilledFrom = {
       from: s.originalName,
       more: parsed.more,
+      config: raw,
       name: s.name,
       meta: {
         ...(s.description ? { description: s.description } : {}),
@@ -315,36 +319,8 @@ export function commandChanged(body: McpServerInput | null, initial: McpServerDr
  */
 export function probeTarget(draft: Draft): { url: string; headers: Record<string, string> } | null {
   const url = draftUrl(draft);
-  if (draft.kind !== 'remote' || draft.transport === 'sse' || validateRemoteUrl(url) !== null) return null;
+  if (draft.kind !== 'remote' || draft.transport === 'sse' || remoteUrlProblem(url) !== null) return null;
   return { url, headers: draftHeaderMap(draft) };
-}
-
-/** Why the address policy refuses a remote address, by what the user changes. */
-export type RemoteUrlProblem = 'scheme' | 'local' | 'userinfo' | 'secret' | 'malformed';
-
-/**
- * Which fix a refused address needs, read in `validateRemoteUrl`'s own order
- * and only once it has refused, so this can never refuse what the policy (and
- * the backend's `validate_remote_url`, which it mirrors) would let through. An
- * `http://` address that https alone would not rescue is reported for what
- * still blocks it: told to switch the scheme, the user of `http://localhost`
- * would only meet the next refusal.
- */
-export function remoteUrlProblem(url: string): RemoteUrlProblem | null {
-  if (!url || validateRemoteUrl(url) === null) return null;
-  if (url.includes('${')) return 'secret';
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return 'malformed';
-  }
-  if (parsed.protocol !== 'https:') {
-    if (parsed.protocol !== 'http:') return 'scheme';
-    return remoteUrlProblem(`https:${url.slice('http:'.length)}`) ?? 'scheme';
-  }
-  if (parsed.username || parsed.password) return 'userinfo';
-  return 'local';
 }
 
 /**
@@ -454,6 +430,43 @@ export function draftPayload(draft: Draft, meta: DraftMeta): McpServerInput | nu
   return null;
 }
 
+/**
+ * A pasted config for the import that takes all of it, with what the form
+ * changed since written into the server it was filled from. Untouched, it goes
+ * on exactly as pasted.
+ */
+export function configWithEdits(filled: FilledFrom, payload: McpServerInput | null): string {
+  if (!payload) return filled.config;
+  const pasted = draftPayload(entryChanged(initialDraft(null), filled.config), {
+    name: filled.name,
+    description: filled.meta.description ?? '',
+    instruction: filled.meta.instruction ?? '',
+    exposure: filled.meta.exposure ?? 'summary',
+    discoveryUsesSecrets: false,
+  });
+  // Not a choice an import carries.
+  const said = (body: McpServerInput | null) =>
+    JSON.stringify({ ...body, discovery_uses_secrets: undefined });
+  if (said(payload) === said(pasted)) return filled.config;
+
+  const { name: typed, discovery_uses_secrets: _, ...def } = payload;
+  const config: unknown = JSON.parse(filled.config);
+  // Compared as the import cleans them up: two servers that end up with one
+  // name there would cost one of the two.
+  const { name } = coerceMcpName(typed);
+  const { servers } = normalizeMcpServers(config);
+  const free = !servers.some((s) => s.name === name && s.originalName !== filled.from);
+  return JSON.stringify(
+    mapImportServers(
+      config,
+      (raw, was) => (raw === filled.from ? def : was),
+      (raw) => (raw === filled.from && free && name ? name : raw),
+    ),
+    null,
+    2,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // The form
 // ---------------------------------------------------------------------------
@@ -466,6 +479,9 @@ export function draftPayload(draft: Draft, meta: DraftMeta): McpServerInput | nu
 export interface FormState {
   draft: Draft;
   meta: Omit<DraftMeta, 'name'>;
+  /** The last config pasted in, kept through edits of the address it filled so
+   *  its other servers can still be imported. Emptying the field drops it. */
+  paste?: FilledFrom;
   /**
    * The addresses a key may go to without the user saying so again: ones
    * committed with a key already in the form, ones that asked for a key
@@ -499,13 +515,14 @@ export function formReducer(state: FormState, action: FormAction): FormState {
     case 'entry': {
       const draft = entryChanged(state.draft, action.raw);
       const filled = draft.kind === 'remote' || draft.kind === 'stdio' ? draft.filled : undefined;
-      if (!filled) return { ...state, draft };
+      if (!filled) return { ...state, draft, paste: draft.kind === 'empty' ? undefined : state.paste };
       // A pasted config also carries the fields that live outside the draft,
       // and its address arrives whole with its key beside it: nothing about
       // it is half-typed, so it is checked as it stands.
       const remote = draft.kind === 'remote';
       return {
         draft,
+        paste: filled,
         meta: { ...state.meta, ...filled.meta },
         trusted: remote ? trusting(state.trusted, draftUrl(draft)) : state.trusted,
         headersSettled: state.headersSettled || remote,

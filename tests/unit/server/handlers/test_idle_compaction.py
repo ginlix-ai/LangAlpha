@@ -327,12 +327,34 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
     monkeypatch.setattr("src.server.services.shared_workspaces.access.shared_org_of", AsyncMock(return_value=org))
     write = SummaryWrite({}, {"original_message_count": 214}, "the summary")
 
-    await handler._announce(ROW, SimpleNamespace(meta={"workspace_id": "ws-1"}), write)
+    owner = "shared-1" if org else "u-1"
+    thread = SimpleNamespace(meta={"workspace_id": "ws-1"}, route=SimpleNamespace(owner_id=owner))
+    await handler._announce(ROW, thread, write)
 
     publish.assert_awaited_once_with(
         user_id="u-1", thread_id="t-1", workspace_id="ws-1",
         original_message_count=214, summary_text="the summary", shared_org=org,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", [{"side_effect": RuntimeError}, {"return_value": None}], ids=["failed", "none"])
+@pytest.mark.parametrize(("owner", "told"), [("shared-1", 0), ("u-1", 1)])
+async def test_a_shared_thread_is_announced_to_nobody_while_its_organization_is_unread(
+    monkeypatch, read, owner, told
+):
+    """Never to the person the row names, who may have left since; one's own
+    thread is still announced to them."""
+    from src.server.handlers.thread_maintenance import SummaryWrite
+
+    publish = AsyncMock()
+    monkeypatch.setattr("src.server.services.idle_compaction.publish_thread_compacted", publish)
+    monkeypatch.setattr("src.server.services.shared_workspaces.access.shared_org_of", AsyncMock(**read))
+    thread = SimpleNamespace(meta={"workspace_id": "ws-1"}, route=SimpleNamespace(owner_id=owner))
+
+    await handler._announce(ROW, thread, SummaryWrite({}, {"original_message_count": 2}, "s"))
+
+    assert publish.await_count == told
 
 
 # -- the workspace's computer a summary uses -------------------------------------
@@ -511,7 +533,7 @@ def session_at(monkeypatch):
     return write
 
 
-def _cc_config(model: str = "claude-sonnet-5-5"):
+def _cc_config(model: str = "claude-sonnet-5-6"):
     from src.llms.claude_code import ClaudeCodeTarget
 
     return SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model=model))
@@ -523,7 +545,7 @@ SESSION = {"session_id": "s-1", "entries": [], "pinned": {"system_prompt": "p", 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("model", "due", "reason"),
-    [("claude-opus-5-5", True, "request_changed"), ("claude-sonnet-5-5", False, "under_cold"), ("claude-sonnet-5-5", True, None)],
+    [("claude-opus-5-6", True, "request_changed"), ("claude-sonnet-5-6", False, "under_cold"), ("claude-sonnet-5-6", True, None)],
     ids=["model-changed", "not-due", "due"],
 )
 async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_settings(
@@ -537,7 +559,7 @@ async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_se
     row = await session_at({
         "messages": [HumanMessage("hi", id="h"), AIMessage("hello", id="a")],
         "claude_session": [SESSION],
-        "_claude_code_rules": {"model": "claude-sonnet-5-5", "effort": None, "at": 1.0},
+        "_claude_code_rules": {"model": "claude-sonnet-5-6", "effort": None, "at": 1.0},
     })
 
     if reason is None:
@@ -570,7 +592,7 @@ async def test_a_claude_code_firing_reads_the_sessions_pin_in_the_threads_scope(
         "messages": [HumanMessage("hi", id="h"), AIMessage("hello", id="a")],
         "claude_session": [{"session_id": "s-1", "pinned": pin,
                             "entries": [{"type": "assistant", "timestamp": stamp, "message": {"usage": usage}}]}],
-        "_claude_code_rules": {"model": "claude-sonnet-5-5", "effort": None, "at": 1.0},
+        "_claude_code_rules": {"model": "claude-sonnet-5-6", "effort": None, "at": 1.0},
     })
 
     with pytest.raises(_Skip) as skip:
@@ -611,9 +633,10 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     )
     advance = AsyncMock(return_value=True)
     monkeypatch.setattr("src.server.database.conversation.threads_write.advance_thread_checkpoint_id", advance)
-    config = SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model="claude-sonnet-5-5"))
+    config = SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model="claude-sonnet-5-6"))
     thread = SimpleNamespace(
-        meta={"workspace_id": "ws-0"}, route=SimpleNamespace(owner_id="u-1"), computer={"computer_id": "c-1"}, runs_in="ws-1"
+        meta={"workspace_id": "ws-0", "bot_chat_id": None, "workspace_shared_at": None},
+        route=SimpleNamespace(owner_id="u-1"), computer={"computer_id": "c-1"}, runs_in="ws-1"
     )
     launcher = object()
 
@@ -627,7 +650,7 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     assert rules.backend.transcripts.home is history and rules.backend.transcripts.shell is False
     turn = agent.graph.turn({"configurable": {"thread_id": "t-1"}})
     assert turn.launcher is launcher and turn.identity == "u-1" and turn.spec.builds_pin is False
-    assert turn.spec.model == "claude-sonnet-5-5"
+    assert turn.spec.model == "claude-sonnet-5-6"
 
     assert await agent.write({"ui": [{"type": "ui", "id": "u-1", "name": "context_window", "props": {}}]}, "idle_compact")
     written = advance.await_args.kwargs["to_checkpoint_id"]

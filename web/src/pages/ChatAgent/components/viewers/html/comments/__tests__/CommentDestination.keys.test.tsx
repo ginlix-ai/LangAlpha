@@ -33,7 +33,7 @@ function setup(props: Partial<React.ComponentProps<typeof CommentDestination>> =
   renderWithProviders(
     <FieldFocus value={() => screen.getByRole('textbox', { name: 'Comment' }).focus()}>
       <textarea aria-label="Comment" />
-      <CommentDestination choices={[worked]} status={{ kind: 'ready', selected: worked.key }} onPick={vi.fn()} search={{ artifactId: 'art-1', onPick: onFound }} {...props} />
+      <CommentDestination choices={[worked]} status={{ kind: 'ready', selected: worked.key }} onPick={vi.fn()} search={{ artifactId: 'art-1', bots: [], current: null, onPickBot: vi.fn(), onPick: onFound }} {...props} />
     </FieldFocus>,
   );
   return { onFound, user: userEvent.setup() };

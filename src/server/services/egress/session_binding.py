@@ -270,7 +270,9 @@ async def _push_credentials(
             grants=grants, jwt_exp=minted.expires_at, user_id=user_id
         )
 
-    if not await sandbox.upload_egress_relay_credentials(payload):
+    # A machine opened as away holds nothing, and its connectors that run from
+    # the server need only the grants.
+    if not sandbox.stands_in and not await sandbox.upload_egress_relay_credentials(payload):
         logger.warning(
             "[EGRESS] credential push failed for workspace %s — binding unchanged",
             workspace_id,

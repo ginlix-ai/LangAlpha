@@ -3,51 +3,51 @@ fails the statement that writes its whole thread."""
 
 import pytest
 
-from src.server.services.search.index import MAX_CHARS, _clean
+from src.server.services.search.index import MAX_CHARS, clean_text
 
 
 def test_half_a_surrogate_pair_and_nul_are_replaced_and_pairs_kept():
-    assert _clean("a\x00b\ud83dc 🚀") == "ab�c 🚀"
-    assert _clean("🚀").encode("utf-8") == "🚀".encode("utf-8")
+    assert clean_text("a\x00b\ud83dc 🚀") == "ab�c 🚀"
+    assert clean_text("🚀").encode("utf-8") == "🚀".encode("utf-8")
 
 
 def test_capped_in_characters():
-    assert len(_clean("x" * (MAX_CHARS + 5))) == MAX_CHARS
-    assert _clean(None) == ""
+    assert len(clean_text("x" * (MAX_CHARS + 5))) == MAX_CHARS
+    assert clean_text(None) == ""
 
 
 def test_a_long_quote_loses_its_end_not_what_the_person_typed_after_it():
     sent = '<quote source="msg:1">' + "q" * MAX_CHARS + "</quote>\n<reply>Ship it</reply>"
-    kept = _clean(sent)
+    kept = clean_text(sent)
     assert len(kept) == MAX_CHARS
     assert kept.endswith("q</quote>\n<reply>Ship it</reply>")
     # What the person typed between two quotes stays too.
     two = ('<quote source="msg:1">' + "q" * MAX_CHARS + "</quote>\n<reply>" + "m" * 200 + "</reply>"
            + '<quote source="msg:2">' + "p" * 50 + "</quote>")
-    kept = _clean(two)
+    kept = clean_text(two)
     assert len(kept) <= MAX_CHARS and "m" * 200 + '</reply><quote source="msg:2">' in kept
     assert kept.endswith("p</quote>")
     # Typed words longer than the cap are what is cut, after every passage.
     long = '<quote source="msg:1">' + "q" * MAX_CHARS + "</quote>\n<reply>" + "r" * MAX_CHARS + "</reply>"
-    kept = _clean(long)
+    kept = clean_text(long)
     assert len(kept) == MAX_CHARS
     assert kept.startswith('<quote source="msg:1"></quote>') and kept.endswith("r")
 
 
 def test_an_opener_whose_source_does_not_close_the_tag_quotes_nothing():
     sent = '<quote source="a" x>KEEP-ME<quote source="b">' + "q" * MAX_CHARS + "</quote>" + "r" * MAX_CHARS
-    assert _clean(sent).startswith('<quote source="a" x>KEEP-ME<quote source="b"></quote>r')
+    assert clean_text(sent).startswith('<quote source="a" x>KEEP-ME<quote source="b"></quote>r')
 
 
 def test_a_quote_that_opens_inside_a_broken_source_is_still_a_quote():
     sent = '<quote source="bad <quote source="real">' + "q" * MAX_CHARS + "</quote> MINE"
-    assert _clean(sent).endswith("</quote> MINE")
+    assert clean_text(sent).endswith("</quote> MINE")
 
 
 def test_a_quote_in_a_code_fence_the_person_typed_is_kept_whole():
     example = '```\n<quote source="m">' + "e" * 100 + "</quote>\n```"
     sent = example + '<quote source="real">' + "q" * MAX_CHARS + "</quote> MINE"
-    kept = _clean(sent)
+    kept = clean_text(sent)
     assert kept.startswith(example)
     assert kept.endswith("</quote> MINE")
 
@@ -55,7 +55,7 @@ def test_a_quote_in_a_code_fence_the_person_typed_is_kept_whole():
 def test_a_quote_tag_in_the_persons_reply_is_their_words():
     reply = '<reply>see <quote source="x">' + "r" * 100 + "</quote></reply>"
     sent = '<quote source="m">hi</quote>' + reply + '<quote source="real">' + "q" * MAX_CHARS + "</quote> MINE"
-    kept = _clean(sent)
+    kept = clean_text(sent)
     assert reply in kept
     assert kept.endswith("</quote> MINE")
 
@@ -63,7 +63,7 @@ def test_a_quote_tag_in_the_persons_reply_is_their_words():
 def test_openers_with_no_close_are_read_once():
     # A quote pattern scanning to the end from each opener took half a minute here.
     sent = '<quote source="a">' * 20_000
-    assert _clean(sent) == sent[:MAX_CHARS]
+    assert clean_text(sent) == sent[:MAX_CHARS]
 
 
 

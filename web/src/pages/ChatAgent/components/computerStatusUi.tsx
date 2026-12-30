@@ -13,6 +13,21 @@ import {
   statusIsConnection,
   type StatusSubject,
 } from '../utils/computerStatus';
+import { useThisMac } from '../hooks/useRemoteControl';
+import { MAC_TROUBLE_STATUS } from '../utils/macTrouble';
+
+/**
+ * How a computer's status reads, on every surface: this Mac's by its shell,
+ * which knows what the server can't (a paused or stopped helper), and any
+ * other's by the server's word.
+ */
+function useStatusUi({ enabled }: { enabled: boolean }) {
+  const thisMac = useThisMac({ enabled });
+  return (computer: StatusSubject | null | undefined) => {
+    const trouble = computer && thisMac.of(computer)?.trouble;
+    return trouble ? MAC_TROUBLE_STATUS[trouble] : computerStatusUi(computer);
+  };
+}
 
 interface ComputerStatusIndicatorProps {
   /** The computer, not its status: its kind decides the words (Running or
@@ -52,7 +67,7 @@ export function ComputerStatusIndicator({
   className,
 }: ComputerStatusIndicatorProps) {
   const { t } = useTranslation();
-  const ui = computerStatusUi(computer);
+  const ui = useStatusUi({ enabled: computer?.kind === 'ssh' })(computer);
   const label = t(ui.labelKey, ui.fallback);
   const Icon = ui.icon;
   const announces = computer && statusIsConnection(computer)
@@ -63,7 +78,8 @@ export function ComputerStatusIndicator({
   if (ui.shape === 'live') {
     glyph = <Loader size={glyphSize} style={{ color: ui.color }} />;
   } else if (ui.shape === 'icon' && Icon) {
-    glyph = <Icon style={{ width: glyphSize, height: glyphSize, color: ui.color }} />;
+    const size = Math.max(glyphSize, ui.iconMin ?? 0);
+    glyph = <Icon style={{ width: size, height: size, color: ui.color }} />;
   } else {
     glyph = (
       <span
@@ -91,7 +107,7 @@ export function ComputerStatusIndicator({
       {glyphOnly ? (
         <span className="sr-only">{detail ? `${label}, ${detail}` : label}</span>
       ) : (
-        <span>
+        <span style={ui.tinted ? { color: ui.color } : undefined}>
           {label}
           {detail && (
             <>
@@ -116,10 +132,11 @@ export function ConnectionAnnouncements({
   computers: ReadonlyArray<StatusSubject & { computer_id: string; name: string }>;
 }) {
   const { t } = useTranslation();
+  const statusUi = useStatusUi({ enabled: true });
   return (
     <div className="sr-only" data-testid="connection-announcements">
       {computers.filter(statusIsConnection).map((computer) => {
-        const ui = computerStatusUi(computer);
+        const ui = statusUi(computer);
         return (
           <span key={computer.computer_id} role="status" aria-live="polite">
             {`${computer.name}, ${t(ui.labelKey, ui.fallback)}`}

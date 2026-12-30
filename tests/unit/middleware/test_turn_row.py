@@ -110,12 +110,6 @@ class TestTheRowIsAPersistedMessage:
         assert meta["created_at"] == NOW.isoformat()
 
     @pytest.mark.asyncio
-    async def test_no_id_is_minted(self):
-        """The row is returned from a middleware hook, so the Pregel path stamps
-        it; an id minted here would re-roll on every replay."""
-        assert (await _row()).id is None
-
-    @pytest.mark.asyncio
     async def test_the_row_reads_back_as_the_update_that_wrote_it(self):
         update = runtime_update_from_message(await _row(preferred_market="US"))
 

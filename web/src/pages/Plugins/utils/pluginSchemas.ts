@@ -3,7 +3,7 @@
  * authoritative (services/plugins/fetch.py + install.py); this exists so the
  * wizard can refuse an install that is certain to fail before uploading.
  */
-import { validateRemoteUrl } from '@/pages/ChatAgent/components/mcp/mcpSchemas';
+import { remoteUrlProblem, type RemoteUrlProblem } from '@/pages/ChatAgent/components/mcp/mcpSchemas';
 
 /** Mirrors MAX_PACKAGE_BYTES (services/plugins/fetch.py). */
 export const MAX_PLUGIN_ZIP_BYTES = 64 * 1024 * 1024;
@@ -29,21 +29,16 @@ export function validatePluginZip(file: File): string | null {
   return null;
 }
 
-/**
- * The remote-URL policy's refusals, restated as reason key suffixes. The
- * policy stays `validateRemoteUrl`'s to decide; what it returns is an English
- * sentence written for the MCP server form, and an install dialog must not
- * speak another surface's vocabulary or another user's language. Prefixes,
- * because two of the host refusals differ only in their tail.
- */
-const URL_REASON_KEYS: ReadonlyArray<readonly [string, string]> = [
-  ['url is required', 'urlRequired'],
-  ['url must not contain secrets', 'hasPlaceholder'],
-  ['url must use https', 'notHttps'],
-  ['url must not contain userinfo', 'hasUserinfo'],
-  ['url must include a host', 'badHost'],
-  ['url host', 'badHost'],
-];
+/** The remote-URL policy's refusals, as this dialog's reason key suffixes: it
+ *  must not speak of the connector form's headers and commands. */
+const URL_REASON: Record<RemoteUrlProblem, string> = {
+  required: 'urlRequired',
+  secret: 'hasPlaceholder',
+  scheme: 'notHttps',
+  userinfo: 'hasUserinfo',
+  local: 'badHost',
+  malformed: 'badUrl',
+};
 
 /**
  * Returns null when the URL can be submitted, else a reason key suffix (as
@@ -53,12 +48,8 @@ const URL_REASON_KEYS: ReadonlyArray<readonly [string, string]> = [
  * archive endpoints, so a plain repository URL is fine here.
  */
 export function validatePluginSourceUrl(raw: string): string | null {
-  const reason = validateRemoteUrl(raw.trim());
-  if (!reason) return null;
-  const matched = URL_REASON_KEYS.find(([prefix]) => reason.startsWith(prefix));
-  // An unrecognized refusal is still a refusal: fall back to the generic key
-  // rather than leaking the policy's own sentence into this dialog.
-  return matched ? matched[1] : 'badUrl';
+  const problem = remoteUrlProblem(raw.trim());
+  return problem && URL_REASON[problem];
 }
 
 /**

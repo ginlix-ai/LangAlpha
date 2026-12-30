@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import * as z from 'zod/mini';
 import { useWatchlistData } from '@/pages/Dashboard/hooks/useWatchlistData';
 import { usePortfolioData } from '@/pages/Dashboard/hooks/usePortfolioData';
 import { marketStatusQuery } from '@/lib/marketUtils';
@@ -14,14 +15,13 @@ const TAB_PREF = 'quote-list-tab';
 const SORT_PREF = (tab: QuoteListTab) => `quote-list-sort-${tab}`;
 
 function readTab(): QuoteListTab {
-  return loadPref<unknown>(TAB_PREF, 'watchlist') === 'holdings' ? 'holdings' : 'watchlist';
+  return loadPref(TAB_PREF, z.enum(['watchlist', 'holdings']), 'watchlist');
 }
 
 /** A saved sort, kept only while it still names one of the tab's columns. */
 function readSort(tab: QuoteListTab): SortState | null {
-  const raw = loadPref<Partial<SortState> | null>(SORT_PREF(tab), null);
-  const known = COLUMNS[tab].some((c) => c.key === raw?.key);
-  return known && raw?.key && (raw.dir === 'asc' || raw.dir === 'desc') ? { key: raw.key, dir: raw.dir } : null;
+  const sort = z.object({ key: z.enum(COLUMNS[tab].map((c) => c.key)), dir: z.enum(['asc', 'desc']) });
+  return loadPref(SORT_PREF(tab), z.nullable(sort), null);
 }
 
 /**

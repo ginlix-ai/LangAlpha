@@ -24,6 +24,8 @@ from harness.core.session import Session
 from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
 
 if TYPE_CHECKING:
+    from harness.agent.bot_memory import BotMemory
+    from harness.agent.host import ComputerWatch
     from harness.agent.parts import AgentPart
     from harness.agent.subagents.ceiling import ToolCeiling
     from src.server.contracts.group_chat import GroupBot
@@ -118,11 +120,14 @@ async def _seated_computers(
     """The shared workspaces' computers a bot's turn may reach, as a reader
     each call asks again, and what it answers now; none for any other turn,
     for a turn in a shared workspace itself, and when the read fails, which
-    leaves the turn without them."""
-    if group_bot is None or not user_id or group_bot.owner_id != user_id or not own_data:
-        return None, []
+    leaves the turn without them. A workspace bot sits nowhere: its turns
+    have its own workspace's computer and no other."""
     from src.server.services.computer_reach import SeatedComputers
 
+    if group_bot is None or not user_id:
+        return None, []
+    if group_bot.shared or group_bot.owner_id != user_id or not own_data:
+        return None, []
     seated = SeatedComputers(group_bot.owner_id, group_bot.bot_id)
     try:
         return seated, list(await seated())
@@ -131,6 +136,17 @@ async def _seated_computers(
             "Could not read the shared computers of bot %s", group_bot.bot_id, exc_info=True
         )
         return None, []
+
+
+async def _answers_a_chat(group_bot: "GroupBot | None", thread_id: str | None) -> bool:
+    """Whether the turn is in a workspace bot's conversation for a group
+    chat, which only a workspace bot's turn reads."""
+    if group_bot is None or not group_bot.shared or not thread_id:
+        return False
+    from src.server.contracts.group_chat import is_chat_conversation
+    from src.server.database.conversation import get_thread_auth_meta
+
+    return is_chat_conversation(await get_thread_auth_meta(thread_id))
 
 
 def _home_where_the_turn_runs(
@@ -228,6 +244,7 @@ async def build_agent_graph_with_session(
     window_coverage: WindowCoverage | None = None,
     cancel_notices: CancelNotices | None = None,
     reached_computers: set[str] | None = None,
+    computer_watch: "ComputerWatch | None" = None,
     claude_code_launcher: Any | None = None,
     thread_history: Any | None = None,
     transcript_origin: "TranscriptOrigin | None" = None,
@@ -236,6 +253,8 @@ async def build_agent_graph_with_session(
     own_chat: "OwnChat | None" = None,
     parts_scope: "tuple[AgentPart, ...] | None" = None,
     tool_ceiling: "ToolCeiling | None" = None,
+    bot_memory: "BotMemory | None" = None,
+    memory_refusals: Mapping[str, str] | None = None,
 ) -> Any:
     """Build a BackgroundSubagentOrchestrator from a pre-acquired session (WorkspaceManager path).
 
@@ -274,14 +293,16 @@ async def build_agent_graph_with_session(
 
     ``parts_scope`` is the agent parts the turn is built with
     (``harness.agent.parts.scope``), None for every installed one, and
-    ``tool_ceiling`` the most its agents may use (``AgentBuilder.build``);
-    both come from the bot whose conversation the thread is
-    (``AgentInputs.scope``). The run's own task sets the same scope
-    (``AgentInputs.scoped``), which the middleware reads as it runs.
+    ``tool_ceiling`` the most its agents may use (``AgentBuilder.build``) and
+    ``bot_memory`` what the bot keeps for itself; all three come from the bot
+    whose conversation the thread is (``AgentInputs.scope``).
+    The run's own task sets the same scope (``AgentInputs.scoped``), which the
+    middleware reads as it runs. ``memory_refusals`` are the memory tiers this
+    turn may not save to.
     """
     # Every part the build reads is the turn's: the scope is set for the
     # whole build, the tasks it starts included.
-    with parts.scope(parts_scope, ceiling=tool_ceiling):
+    with parts.scope(parts_scope, ceiling=tool_ceiling, bot_memory=bot_memory):
         if not any(part is RUNTIME for part in parts.installed()):
             # Without it the build still succeeds, as the agent alone, so a
             # process that skipped the install would serve turns without the
@@ -343,10 +364,21 @@ async def build_agent_graph_with_session(
         else:
             vault_secrets = dict(getattr(session.sandbox, "vault_secrets", None) or {})
 
+        # A workspace bot's conversation for a group chat is called by many
+        # in turn, and the one whose call a turn answers is gone once it ends:
+        # nothing may ask them, and nothing may run on past the turn to answer
+        # later, so ``attended=False`` builds no question, no wakeup, no
+        # subagent, and keeps every command in the turn (no
+        # ``run_in_background``, no hand-off of a command still running at
+        # its wait). Decided by the thread, so the prompt of each thread
+        # stays one for its cache; a private chat is its person's, attended
+        # as a person's bot is.
+        unattended = await _answers_a_chat(group_bot, thread_id)
         inner_agent = builder.build(
             sandbox=session.sandbox,
             mcp_registry=mcp_registry,
-            disable_subagents=disable_subagents,
+            disable_subagents=disable_subagents or unattended,
+            attended=not unattended,
             operation_callback=operation_callback,
             checkpointer=checkpointer,
             background_registry=background_registry,
@@ -384,12 +416,14 @@ async def build_agent_graph_with_session(
             subagent_switch=subagent_switch,
             window_coverage=window_coverage,
             cancel_notices=cancel_notices,
+            computer_watch=computer_watch,
             computers=computers,
             claude_code_launcher=claude_code_launcher,
             thread_history=thread_history,
             transcript_origin=transcript_origin,
             member_context=member_context,
             tool_ceiling=tool_ceiling,
+            memory_refusals=memory_refusals,
         )
 
         logger.debug(

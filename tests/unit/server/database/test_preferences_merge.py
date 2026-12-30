@@ -66,7 +66,7 @@ class TestGeneratedStatement:
             user_id="u",
             risk_preference={"a": 1, "b": None},
             other_preference={"c": 2},
-            model_preference={"profiles": {"m1": {"fast_mode": True}}},
+            model_preference={"profiles": {"m1": {"speed": "fast"}}},
             replace=replace,
         )
         sql, params = executed[0]
@@ -142,9 +142,9 @@ class TestMovedKeyDeletes:
         """``profiles`` has no pre-move copy, and a dict offered to the shallow
         column would replace the bag rather than merge into it."""
         await upsert_user_preferences(
-            user_id="u", model_preference={"profiles": {"m1": None}, "fast_mode": None}
+            user_id="u", model_preference={"profiles": {"m1": None}, "reasoning_effort": None}
         )
-        assert ["fast_mode"] in _values(executed[0][1])
+        assert ["reasoning_effort"] in _values(executed[0][1])
         assert not any(
             isinstance(v, list) and "profiles" in v for v in _values(executed[0][1])
         )

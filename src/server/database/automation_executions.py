@@ -13,7 +13,7 @@ from src.server.database.automation import (
     UNSETTLED_STATUSES,
     not_a_server_skip,
 )
-from src.server.contracts.status import RESTART_INTERRUPTED_META, RESTART_RESUME_TTL
+from src.server.contracts.status import RESTART_INTERRUPTED_META, resume_open_sql
 from src.server.database.home_stand_in import home_stand_in_could_run_sql
 from src.server.database.pool import get_db_connection
 from src.server.database.ssh_tunnels import awaited_computer_back_sql
@@ -549,11 +549,11 @@ async def list_abandoned_executions(
                       WHERE r.conversation_response_id = e.conversation_response_id
                         AND (r.status = 'in_progress'
                              OR (r.status = 'cancelled' AND r.metadata ? %s
-                                 AND r.cancel_requested_at > NOW() - %s))
+                                 AND {resume_open_sql("r")}))
                   )
                 ORDER BY e.heartbeat_at
                 LIMIT %s
-            """, (quiet_seconds, RESTART_INTERRUPTED_META, RESTART_RESUME_TTL, limit))
+            """, (quiet_seconds, RESTART_INTERRUPTED_META, limit))
             return [dict(row) for row in await cur.fetchall()]
 
 

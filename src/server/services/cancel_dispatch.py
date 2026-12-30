@@ -54,6 +54,37 @@ def _cancel_outcome(
     return outcome
 
 
+async def _stop_waiting(
+    thread_id: str, run_id: str | None, *, by: Stopper
+) -> dict | None:
+    """End the wait of ``run_id``, or of the thread's latest run when none is
+    named, for its computer; None when it does not wait."""
+    from src.server.database.runs import restart_resume as rr_db
+    from src.server.ports.outbox import nudge
+    from src.server.services.computer_wait_actions import publish_wait_ended
+
+    waiting = await rr_db.waiting_run(thread_id)
+    if waiting is None or run_id not in (None, str(waiting["conversation_response_id"])):
+        return None
+    run_id = str(waiting["conversation_response_id"])
+    stopped = await rr_db.cancel_wait(thread_id, run_id, by=by)
+    if stopped is None:
+        return None
+    logger.info(f"[cancel] ended the wait of run={run_id} thread={thread_id} by={by}")
+    if stopped.returned or stopped.comments:
+        from src.server.services.artifacts.comments import publish_returned_comments
+
+        await publish_returned_comments(thread_id, stopped.returned, stopped.comments)
+    await publish_wait_ended(run_id, thread_id)
+    nudge()
+    return _cancel_outcome(
+        cancelled=True,
+        thread_id=thread_id,
+        returned_steers=stopped.returned,
+        message="Stopped waiting for the computer.",
+    )
+
+
 async def cancel_workflow(
     thread_id: str,
     run_id: Optional[str] = None,
@@ -137,10 +168,19 @@ async def cancel_workflow(
         # like an omitted one, not skip both the active-run lookup and the
         # honest no_active_run response below.
         target_run_id = run_id or None
+        active = None
         if target_run_id is None:
             active = await tl_db.get_active_run(thread_id)
             if active:
                 target_run_id = str(active["conversation_response_id"])
+
+        # A turn that waits for its computer has ended as far as the ledger
+        # goes, so its stop is not an intent on a live row but the end of the
+        # wait itself.
+        if active is None:
+            waited = await _stop_waiting(thread_id, target_run_id, by=by)
+            if waited is not None:
+                return waited
 
         intent_state = None
         returned: list = []

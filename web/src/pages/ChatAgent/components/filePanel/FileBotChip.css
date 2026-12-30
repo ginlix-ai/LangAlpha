@@ -1,0 +1,57 @@
+/* The bot that has the file, beside its Comment button in the crumb row. */
+.file-bot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px 0 4px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+.file-bot-chip[data-empty] {
+  padding: 0 7px;
+  color: var(--color-text-secondary);
+}
+.file-bot-chip:hover,
+.file-bot-chip[data-state='open'] {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-hover);
+}
+.file-bot-chip-name {
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-bot-chip-more {
+  color: var(--color-text-tertiary);
+}
+/* The file's own page, whose buttons are taller (ShareTopBar). */
+.file-bot-chip[data-bar] {
+  height: 30px;
+}
+/* The file's path gives way before the bot's name, which nothing else says:
+   the file's is on the tab above. By so much that the name keeps every pixel,
+   since a fraction short it is cut. */
+.file-panel-crumbs:has(.file-bot-chip) > .file-panel-crumb-trail {
+  flex-shrink: 100000;
+}
+/* Short on room the row's gaps close up (it is the `file-crumbs` container,
+   FilePanel.css). */
+@container file-crumbs (max-width: 520px) {
+  .file-panel-crumbs:has(.file-bot-chip) > * {
+    margin-inline-end: -0.25rem;
+  }
+  .file-bot-chip {
+    padding: 0 4px;
+  }
+  .file-bot-chip-name {
+    max-width: 5rem;
+  }
+  .file-bot-chip-more {
+    display: none;
+  }
+}

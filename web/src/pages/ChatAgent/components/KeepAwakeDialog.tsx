@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ModalShell } from '@/components/ui/ModalShell';
 
-import { useSetKeepAwake } from '../hooks/useKeepAwake';
+import { useSetKeepAwake } from '../hooks/useMachineChoice';
 import { KeepAwakeAnswers, keepAwakeAsking } from './keepAwakeUi';
 
 function KeepAwakeDialog({ computerId, onClose }: { computerId: string; onClose: () => void }) {
@@ -17,7 +17,7 @@ function KeepAwakeDialog({ computerId, onClose }: { computerId: string; onClose:
   const mutation = useSetKeepAwake();
   // The switch moves at once and a refusal is toasted, so the answer closes it.
   const answer = (keepAwake: boolean) => {
-    mutation.mutate({ computerId, keepAwake });
+    mutation.mutate({ computerId, on: keepAwake });
     onClose();
   };
   const footer = <KeepAwakeAnswers answer={answer} className="items-center justify-end" />;

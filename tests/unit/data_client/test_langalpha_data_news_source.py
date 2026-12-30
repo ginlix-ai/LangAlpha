@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -121,3 +122,23 @@ async def test_multi_ticker_fan_out_is_bounded():
 
     assert len(out["results"]) == 30
     assert peak == news_source._FANOUT_CONCURRENCY
+
+
+@pytest.mark.asyncio
+async def test_every_ticker_failing_is_an_error_so_the_chain_moves_on():
+    client = AsyncMock()
+    client.get_news.side_effect = RuntimeError("down")
+    with pytest.raises(RuntimeError):
+        await LangAlphaDataNewsSource(client).get_news(tickers=["AAPL", "MSFT"])
+
+
+@pytest.mark.asyncio
+async def test_a_busy_ticker_leaves_a_quiet_one_its_share():
+    def answer(*, ticker, **_kwargs):
+        rows = [_raw("quiet", 1)] if ticker == "CLX" else [_raw(f"busy{h}", h) for h in range(9, 4, -1)]
+        return {"results": [{**r, "tickers": [ticker]} for r in rows]}
+
+    client = AsyncMock()
+    client.get_news.side_effect = answer
+    page = await LangAlphaDataNewsSource(client).get_news(tickers=["AAPL", "CLX"], limit=3)
+    assert [a["id"] for a in page["results"]] == ["busy9", "busy8", "quiet"]

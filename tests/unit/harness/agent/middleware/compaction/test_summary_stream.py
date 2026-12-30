@@ -155,3 +155,48 @@ async def test_a_model_that_never_writes_keeps_to_its_share():
 
     assert summary.source == "fallback"
     assert loop.time() - started < 0.6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "tried", "source"), [
+    (429, ["flex", "standard"], "model"),
+    (404, ["flex", "standard"], "model"),
+    (401, ["flex"], "server"),
+])
+async def test_a_refused_flex_summary_is_asked_again_at_standard_speed(monkeypatch, status, tried, source):
+    """Its own model is the only one on hand, so without that try the turn
+    would go on with the server's digest."""
+    from src.llms.client_copy import client_speed
+    from src.llms.llm import create_llm
+
+    asked = []
+
+    async def attempt(prepare, model, **_):
+        asked.append(client_speed(model))
+        if asked[-1] == "flex":
+            refusal = RuntimeError("refused")
+            refusal.status_code = status
+            raise refusal
+        return [], AIMessage(SUMMARY)
+
+    monkeypatch.setattr(summarize, "_attempt", attempt)
+    flex = create_llm("gpt-6.1-terra", api_key="k", speed="flex")
+    summary = await awrite_summary(model=flex, fallback=None, prepare=_ready, server=_server, budget=5.0)
+    assert (asked, summary.source) == (tried, source)
+
+
+@pytest.mark.asyncio
+async def test_a_flex_summary_left_queued_leaves_time_for_standard(monkeypatch):
+    from src.llms.client_copy import client_speed
+    from src.llms.llm import create_llm
+
+    async def attempt(prepare, model, *, quiet_until, **_):
+        if client_speed(model) == "flex":
+            async with asyncio.timeout_at(quiet_until):
+                await asyncio.sleep(3600)
+        return [], AIMessage(SUMMARY)
+
+    monkeypatch.setattr(summarize, "_attempt", attempt)
+    flex = create_llm("gpt-6.1-terra", api_key="k", speed="flex")
+    summary = await awrite_summary(model=flex, fallback=None, prepare=_ready, server=_server, budget=0.3)
+    assert summary.source == "model"

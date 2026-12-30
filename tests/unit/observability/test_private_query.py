@@ -7,6 +7,7 @@ span keep, and the rest of the query stays.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import logging
 import sys
 import types
@@ -373,27 +374,29 @@ def test_the_async_hook_is_a_coroutine_and_redacts_the_same():
     assert span.attributes["url.full"] == "https://h.example/x?token=***"
 
 
-def test_the_httpx_instrumentation_is_installed_with_both_hooks(monkeypatch):
+def test_both_httpx_lines_are_instrumented_with_both_hooks(monkeypatch):
     installed: dict = {}
 
-    class _Instrumentor:
-        def instrument(self, **kwargs):
-            installed.update(kwargs)
+    def _instrumentor(line):
+        return lambda: types.SimpleNamespace(instrument=lambda **kwargs: installed.update({line: kwargs}))
 
     module = types.ModuleType("opentelemetry.instrumentation.httpx")
-    module.HTTPXClientInstrumentor = _Instrumentor
+    module.HTTPXClientInstrumentor = _instrumentor("httpx")
+    module.HTTPX2ClientInstrumentor = _instrumentor("httpx2")
     monkeypatch.setitem(sys.modules, "opentelemetry.instrumentation.httpx", module)
 
     otel._instrumentor_installers()["httpx"]()
 
-    assert installed["request_hook"] is redact_client_span
-    assert installed["async_request_hook"] is redact_client_span_async
+    hooks = {"request_hook": redact_client_span, "async_request_hook": redact_client_span_async}
+    assert installed == {"httpx": hooks, "httpx2": hooks}
 
 
-def test_a_real_client_span_records_no_key():
-    pytest.importorskip("opentelemetry.instrumentation.httpx", reason="observability extra not installed")
-    import httpx
-    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+@pytest.mark.parametrize("line", ["httpx", "httpx2"])
+def test_a_real_client_span_records_no_key(line):
+    instrumentation = pytest.importorskip(
+        "opentelemetry.instrumentation.httpx", reason="observability extra not installed"
+    )
+    httpx = importlib.import_module(line)
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -401,13 +404,13 @@ def test_a_real_client_span_records_no_key():
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    instrumentor = HTTPXClientInstrumentor()
+    instrumentor = getattr(instrumentation, f"{line.upper()}ClientInstrumentor")()
     instrumentor.instrument(
         tracer_provider=provider,
         request_hook=redact_client_span,
         async_request_hook=redact_client_span_async,
     )
-    import httpcore
+    httpcore = importlib.import_module(line.replace("httpx", "httpcore"))
 
     # The instrumentation wraps the real transports; only their connection
     # pools are stood in for, so nothing leaves the machine.

@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 const config = require('./config')
+const { t } = require('./language')
 const origins = require('./origins')
 const store = require('./store')
 
@@ -251,14 +252,14 @@ async function promptReady(updaterInstance, win, version) {
   promptedFor = version
   const { response } = await dialog.showMessageBox(win, {
     type: 'info',
-    buttons: ['Later', 'Restart Now'],
+    buttons: [t('update.later'), t('update.restartNow')],
     defaultId: 0,
-    title: 'Update ready',
-    message: `LangAlpha ${version} is ready to install.`,
+    title: t('update.readyTitle'),
+    message: t('update.ready', { version }),
     // Automatic updates turned off while it downloaded keep it from installing on quit.
     detail: installsOnQuit()
-      ? 'It will be applied the next time you quit, or you can restart now.'
-      : 'Restart to install it.',
+      ? t('update.readyOnQuit')
+      : t('update.readyOnRestart'),
   })
   if (response === 1) await restartToInstall(updaterInstance, hooks.beforeInstall)
 }
@@ -427,12 +428,12 @@ async function announce(version, win) {
   if (!win || win.isDestroyed()) return false
   const { response } = await dialog.showMessageBox(win, {
     type: 'info',
-    buttons: ['Later', 'Download'],
+    buttons: [t('update.later'), t('update.download')],
     defaultId: 1,
     cancelId: 0,
-    title: 'Update available',
-    message: `LangAlpha ${version} is available.`,
-    detail: `This build does not update itself. You are on ${app.getVersion()}; download the new version to move over.`,
+    title: t('update.availableTitle'),
+    message: t('update.available', { version }),
+    detail: t('update.availableByHand', { current: app.getVersion() }),
   })
   // config.downloadPage is guaranteed by src/config.js, which refuses to launch
   // a notify build without one.
@@ -460,12 +461,12 @@ async function offerDownload(version, win) {
   if (!win || win.isDestroyed()) return false
   const { response } = await dialog.showMessageBox(win, {
     type: 'info',
-    buttons: ['Later', 'Download'],
+    buttons: [t('update.later'), t('update.download')],
     defaultId: 1,
     cancelId: 0,
-    title: 'Update available',
-    message: `LangAlpha ${version} is available.`,
-    detail: `Automatic updates are off. You are on ${app.getVersion()}; download it now and it installs when you restart.`,
+    title: t('update.availableTitle'),
+    message: t('update.available', { version }),
+    detail: t('update.availableNotAutomatic', { current: app.getVersion() }),
   })
   if (response !== 1) return true
   // A check that found a newer one while the dialog was open offers it for itself.
@@ -610,17 +611,17 @@ async function checkManually(win) {
     if (!isConfigured()) {
       return void dialog.showMessageBox(win, {
         type: 'info',
-        title: 'Updates',
-        message: 'This build does not update itself.',
-        detail: `You are on ${app.getVersion()}. Download a newer build from the releases page.`,
+        title: t('update.title'),
+        message: t('update.notConfigured'),
+        detail: t('update.notConfiguredDetail', { current: app.getVersion() }),
       })
     }
     const updaterInstance = load()
     if (!updaterInstance) {
       return void dialog.showMessageBox(win, {
         type: 'warning',
-        title: 'Updates',
-        message: 'The updater is unavailable in this build.',
+        title: t('update.title'),
+        message: t('update.unavailable'),
       })
     }
 
@@ -641,11 +642,11 @@ async function checkManually(win) {
       const ahead = currentChannel() === 'stable' && versionChannel() === 'nightly'
       dialog.showMessageBox(win, {
         type: 'info',
-        title: 'Updates',
+        title: t('update.title'),
         message: ahead
-          ? `LangAlpha ${app.getVersion()} is newer than the latest stable release.`
-          : `LangAlpha ${app.getVersion()} is the latest version.`,
-        ...(ahead ? { detail: 'It moves to the next stable release once one newer than it is out. An older version cannot run on the data this one has upgraded.' } : {}),
+          ? t('update.aheadOfStable', { current: app.getVersion() })
+          : t('update.latest', { current: app.getVersion() }),
+        ...(ahead ? { detail: t('update.aheadOfStableDetail') } : {}),
       })
     } else if (notifyOnly) {
       setUpdate({ status: 'available', version })
@@ -661,15 +662,15 @@ async function checkManually(win) {
       // offered after that.
       const { response } = await dialog.showMessageBox(win, {
         type: 'info',
-        buttons: ['Later', 'Restart Now'],
+        buttons: [t('update.later'), t('update.restartNow')],
         defaultId: 0,
-        title: 'Updates',
-        message: `LangAlpha ${update.version} is ready to install.`,
+        title: t('update.title'),
+        message: t('update.ready', { version: update.version }),
         // Turning automatic updates off keeps an update downloaded before then
         // from installing on quit, so only a restart installs it.
         detail: installsOnQuit()
-          ? 'It will be applied the next time you quit, or you can restart now.'
-          : 'Restart to install it.',
+          ? t('update.readyOnQuit')
+          : t('update.readyOnRestart'),
       })
       if (response === 1) await restartToInstall(updaterInstance, hooks.beforeInstall)
     } else if (!automatic() && update.status !== 'downloading') {
@@ -678,19 +679,19 @@ async function checkManually(win) {
     } else {
       dialog.showMessageBox(win, {
         type: 'info',
-        title: 'Updates',
-        message: `LangAlpha ${version} is downloading.`,
+        title: t('update.title'),
+        message: t('update.downloading', { version }),
         detail: pageShowsUpdates()
-          ? 'Update ready shows in the sidebar once it has downloaded.'
-          : 'You will be asked once it is ready to install.',
+          ? t('update.downloadingInSidebar')
+          : t('update.downloadingAsks'),
       })
     }
   } catch (err) {
     if (recheck) return
     dialog.showMessageBox(win, {
       type: 'warning',
-      title: 'Updates',
-      message: 'Could not check for updates.',
+      title: t('update.title'),
+      message: t('update.checkFailed'),
       detail: err.message,
     })
   } finally {
@@ -720,12 +721,12 @@ function pickChannel(name, win) {
     updaterInstance.autoInstallOnAppQuit = false
   }
   if (staged) {
-    const label = name === 'nightly' ? 'Nightly' : 'Stable'
+    const channel = t(`menu.${name}`)
     return dialog.showMessageBox(win, {
       type: 'info',
-      title: 'Update Channel',
-      message: `LangAlpha ${staged} installs when you quit.`,
-      detail: `It downloaded before you picked ${label}. Updates after it come from ${label}.`,
+      title: t('menu.updateChannel'),
+      message: t('update.stagedOther', { version: staged }),
+      detail: t('update.stagedOtherDetail', { channel }),
     })
   }
   // Whatever the other channel found is no longer what a restart installs.

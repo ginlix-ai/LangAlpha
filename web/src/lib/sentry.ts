@@ -18,11 +18,15 @@ type SentryModule = typeof import('@sentry/react');
 // Paths that are their own credential: a share page, a public share, a file
 // grant, a share-link code, a helper's pairing. The segment after each goes
 // as a placeholder, in the page's URL and in every breadcrumb's.
-const CAPABILITY_PATH = /(\/(?:api\/v1\/public\/shared|wsfiles\/g|artifacts\/g|share-links|pairings)\/)[^/?#\s"'()<>]+/g;
-// A share page is `/s/` or `/a/` at the root of a path: at the start of the
+const CAPABILITY_PATH = /(\/(?:api\/v1\/public\/shared|wsfiles\/g|artifacts\/g|share-links|shared-with-me|drive-pages|pairings)\/)[^/?#\s"'()<>]+/g;
+// A share page is `/s/`, `/a/` or `/shared/` at the root of a path: at the start of the
 // text or after a separator, as in an error's message, never inside another
 // path (`/assets/s/x`).
-const SHARE_PAGE = /(^|[\s"'(=])((?:https?:\/\/[^/\s"']+)?\/[sa]\/)[^/?#\s"'()<>]+/g;
+const SHARE_PAGE = /(^|[\s"'(=])((?:https?:\/\/[^/\s"']+)?\/(?:[sa]|shared)\/)[^/?#\s"'()<>]+/g;
+
+// The Drive's address for a file shared by link, whose code is as good as the
+// link; a chat's own address holds it encoded in `?drive=`, which goes whole.
+const SHARED_IN_DRIVE = /([?&](?:link|drive)=)[^&#\s"'()<>]+/g;
 
 // A session token named in an address: an auth link's fragment
 // (`#access_token=…&refresh_token=…`), which the SDK's query filter keeps.
@@ -32,6 +36,7 @@ export function redactCapabilities(text: string): string {
   return text
     .replace(SHARE_PAGE, '$1$2[redacted]')
     .replace(CAPABILITY_PATH, '$1[redacted]')
+    .replace(SHARED_IN_DRIVE, '$1[redacted]')
     .replace(SESSION_TOKEN, '$1$2=[redacted]');
 }
 

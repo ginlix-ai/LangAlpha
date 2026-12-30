@@ -88,6 +88,8 @@ function ModelFallbackLabel({ notice }: { notice: ModelFallbackNotice }): string
   const { t } = useTranslation();
   const name = useModelName();
   const paidBy = usePaidByLabel();
+  if (notice.leftSpeed === 'flex') return t('chatView:chat.flexUnavailableNotification');
+  if (notice.leftSpeed) return t('chatView:chat.fastUnavailableNotification');
   const from = name(notice.from);
   const to = name(notice.to);
   const payer = paidBy(notice.paidBy, notice.to, notice.provider);

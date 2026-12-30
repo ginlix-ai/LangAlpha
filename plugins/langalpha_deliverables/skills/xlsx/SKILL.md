@@ -35,21 +35,24 @@ This is the right output when the user wants something they will **keep working 
 Every derived number is a formula. Inputs live in their own cells and formulas reference them. The sole exception is a **solved value**: an inverse-model parameter (the growth rate a spot price implies, the rate that zeroes a residual) that needs numerical root-finding and has no direct solution the sheet can hold without a circular reference. Choosing to solve in Python or with Goal Seek does not qualify a calculation the sheet could express. A solved value is stored as a blue input with a `Solved:` comment (form under Provenance below) and a live residual row on `Checks`: the forward calculation at the solved value minus its target, with a tolerance, so the row fails when the target or any other input has moved and the value no longer fits.
 
 ```python
+import os
+
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.comments import Comment
 
+author = os.environ.get("LANGALPHA_PRODUCT_NAME", "AI agent")  # comments are signed with the product's name
 wb = Workbook()
 inputs = wb.active
 inputs.title = "Inputs"
 inputs["A1"], inputs["B1"] = "Revenue growth", 0.08
 inputs["B1"].font = Font(color="0000FF")          # blue = hardcoded input
 inputs["B1"].number_format = "0.0%"
-inputs["B1"].comment = Comment("Source: FY2025 guidance, Q4 call", "LangAlpha")
+inputs["B1"].comment = Comment("Source: FY2025 guidance, Q4 call", author)
 inputs["A2"], inputs["B2"] = "FY2025 revenue ($mm)", 1240.0
 inputs["B2"].font = Font(color="0000FF")
 inputs["B2"].number_format = "#,##0"
-inputs["B2"].comment = Comment("Source: 10-K FY2025, p.42", "LangAlpha")
+inputs["B2"].comment = Comment("Source: 10-K FY2025, p.42", author)
 
 model = wb.create_sheet("Model")
 model["A1"] = "($mm)"
@@ -128,7 +131,7 @@ Negatives in parentheses, zero as a dash, units in the header (`Revenue ($mm)`),
 
 **Cover sheet**: the first visible sheet is what a human meets when they open the file cold, so it reads as a summary of the answer. A contents-only cover is a defect. It carries, top to bottom: a status strip (the readiness posture the model skill assigned, the as-of date of the data, and whether the workbook has been recalculated), the read-through in one or two sentences, headline metric tiles, the scenario output table, the source posture in a line, the open caveats, and a map of the remaining sheets saying what each one holds. Every number on it is a live formula pointing at the cell it reports (`=Output!B12`, green), never a value typed across, or the cover starts lying the first time the reader changes an input; `audit.py` reports `cover_static` when the first visible sheet holds no formula at all. The cover is an additional first sheet, not a reason to fan the model out: a three-sheet DCF becomes `Cover`, `DCF`, `WACC`, `Checks` and the model keeps its shape.
 
-**Provenance**: every blue input carries a cell comment naming its source (`Comment("Source: 10-K FY2025, p.42", "LangAlpha")`). A judgement call is a source too: write `Comment("Assumption: glide toward the long-run rate", "LangAlpha")`, never an empty comment, which `audit.py` counts as missing. A solved value names its target and the way back to it: `Comment("Solved: revenue CAGR at which DCF!B40 equals spot DCF!B7; re-solve with python build_dcf.py --resolve", "LangAlpha")`, and `audit.py` fails a `Solved:` cell that no `Checks` verdict depends on. External data gets a plain-text URL in an adjacent note cell or on the data sheet. The human reading the model should never have to ask where a number came from.
+**Provenance**: every blue input carries a cell comment naming its source (`Comment("Source: 10-K FY2025, p.42", author)`, signed with the product's name as above). A judgement call is a source too: write `Comment("Assumption: glide toward the long-run rate", author)`, never an empty comment, which `audit.py` counts as missing. A solved value names its target and the way back to it: `Comment("Solved: revenue CAGR at which DCF!B40 equals spot DCF!B7; re-solve with python build_dcf.py --resolve", author)`, and `audit.py` fails a `Solved:` cell that no `Checks` verdict depends on. External data gets a plain-text URL in an adjacent note cell or on the data sheet. The human reading the model should never have to ask where a number came from.
 
 **Assumptions block**: every scenario knob (growth, margin, discount rate, exit multiple) is one labelled input cell. A case selector is a single input cell that formulas `CHOOSE` or `INDEX` from; never three copies of the model.
 

@@ -1,4 +1,5 @@
 import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
+import { shownStop } from '../../session/stream/stopBubble';
 import { holdsAnswerText, type ContentProjection } from './contentProjection';
 import type { FoldState, MessageRecord } from './types';
 
@@ -36,7 +37,7 @@ export function isFoldedAway({ fold, message, projection, isTurnTail, endsReply,
     && !isTurnTail
     && !holdsAnswerText(projection, endsReply)
     && !message.error
-    && !message.stopped
+    && !shownStop(message, isTurnTail)
     && (bot || sourceCount === 0)
     && !projection.hasRetained;
 }

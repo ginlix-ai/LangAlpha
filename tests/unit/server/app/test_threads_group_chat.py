@@ -64,7 +64,7 @@ async def test_a_message_to_a_colleagues_group_chat_is_refused_the_same_way():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("body", [{"subagents_allowed": False}, {"title": "x", "fast_mode": True}])
+@pytest.mark.parametrize("body", [{"subagents_allowed": False}, {"title": "x", "speed": "fast"}])
 async def test_patching_the_agents_tuning_of_a_group_chat_is_refused(body):
     with (
         as_owner(CRUD),
@@ -248,6 +248,7 @@ TURN_ROUTES = [
     ("POST", "/api/v1/threads/t-1/summarize", None),
     ("POST", "/api/v1/threads/t-1/offload", None),
     ("POST", "/api/v1/threads/t-1/steers/k-1/send-now", None),
+    ("DELETE", "/api/v1/threads/t-1/steers/k-1", None),
     ("POST", "/api/v1/threads/t-1/tasks/a1/messages/i-1/send-now", None),
     ("POST", "/api/v1/threads/t-1/share", {"is_shared": True}),
     ("POST", "/api/v1/threads/t-1/fork", {"cut": "through_turn", "turn_index": 0}),
@@ -269,3 +270,48 @@ async def test_a_group_chat_is_refused_by_every_route_that_changes_a_turn(method
     ):
         resp = await _request(method, path, body)
     _refused(resp)
+
+
+@pytest.mark.asyncio
+async def test_a_computers_token_takes_back_no_message(monkeypatch):
+    """Its agent could drop what the user queued without their knowing."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from src.server.app.threads import messaging
+    from src.server.utils import api
+
+    monkeypatch.setattr(api, "HOST_MODE", "platform")
+    computer = AsyncMock(side_effect=AssertionError("read as a computer's"))
+    monkeypatch.setattr("src.server.dependencies.principal._computer_principal", computer)
+    app = FastAPI()
+    app.include_router(messaging.router)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.delete(
+            "/api/v1/threads/t-1/steers/k-1", headers={"Authorization": "Bearer lac1.c-1.secret"}
+        )
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_message_to_a_shared_bots_conversation_from_someone_it_is_not_for_is_no_thread():
+    """Who the bot is for is the access rule's to say: anyone else is answered
+    as no thread, and nothing of the turn runs."""
+    from fastapi import HTTPException
+
+    app = _app_for(CALLER)
+    holder = "shared-5f19e0c2-1b5c-4c7d-9a0b-9e3f2a1d8cc6"
+    conversation = {
+        **CHAT, "user_id": holder, "group_chat": False, "bot_id": "b-1", "bot_role": "conversation",
+    }
+    refused = HTTPException(status_code=404, detail="Thread not found")
+    with (
+        _stub_downstream(owner_id=holder),
+        patch(f"{MESSAGING}.get_thread_auth_meta", AsyncMock(return_value=conversation)),
+        patch(f"{MESSAGING}.thread_access", new=AsyncMock(side_effect=refused)) as reached,
+        patch(f"{MESSAGING}._settle_against_branch", new=AsyncMock()) as settle,
+    ):
+        resp = await _post(app, "/api/v1/threads/tid-bot/messages")
+    assert resp.status_code == 404
+    reached.assert_awaited_once()
+    settle.assert_not_awaited()

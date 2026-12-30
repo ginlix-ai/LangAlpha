@@ -26,8 +26,10 @@
 # the log field the import names, and the credential segment of a path that
 # is one (a file or artifact grant, a public share, a share-link code, a
 # helper's pairing: the paths utils.error_text.CAPABILITY_PATH_RE names), and
-# the code of a share page this server serves, /s/<code> and /a/<code>, which
-# is read at the start of the path alone. A
+# the code of a share page this server serves, /s/<code>, /a/<code> and
+# /shared/<code>, which is read at the start of the path alone, or of the file
+# shared by link that a Drive address names (?shared=1&link=<code>), which a
+# chat's address holds encoded in ?drive=, masked whole. A
 # parameter is a credential when its name, in any case, is code, state, key,
 # sig, auth, jwt, grant or ticket, or holds token, signature, secret,
 # password, credential, accesskey or apikey (api_key, api-key): the names the
@@ -44,7 +46,7 @@
 # a path that spells an unreserved character (a letter, a digit, - . _ ~) as a
 # percent-escape, which no client needs to, is replaced whole up to its query.
 (query_credentials) {
-	{args[0]} regexp "(?i)([?&#](?:[^=&]*(?:token|signature|secret|password|credential|accesskey|api[-_]?key)[^=&]*|[^=&]*%[^=&]*|code|state|key|sig|auth|jwt|grant|ticket)=)[^&]*|((?:/|%2f)(?:api(?:/|%2f)v1(?:/|%2f)public(?:/|%2f)shared|wsfiles(?:/|%2f)g|artifacts(?:/|%2f)g|share-links|pairings)(?:/|%2f))[^/?#]+|^((?:[a-z][a-z0-9+.-]*:)?(?://[^/?#]*)?/[as](?:/|%2f))[^/?#]+|/[^?#]*%(?:2[de]|3[0-9]|[46][1-9a-f]|[57][0-9a]|5f|7e)[^?#]*" "${1}${2}${3}REDACTED"
+	{args[0]} regexp "(?i)([?&#](?:link|drive|[^=&]*(?:token|signature|secret|password|credential|accesskey|api[-_]?key)[^=&]*|[^=&]*%[^=&]*|code|state|key|sig|auth|jwt|grant|ticket)=)[^&]*|((?:/|%2f)(?:api(?:/|%2f)v1(?:/|%2f)public(?:/|%2f)shared|wsfiles(?:/|%2f)g|artifacts(?:/|%2f)g|share-links|shared-with-me|drive-pages|pairings)(?:/|%2f))[^/?#]+|^((?:[a-z][a-z0-9+.-]*:)?(?://[^/?#]*)?/(?:[as]|shared)(?:/|%2f))[^/?#]+|/[^?#]*%(?:2[de]|3[0-9]|[46][1-9a-f]|[57][0-9a]|5f|7e)[^?#]*" "${1}${2}${3}REDACTED"
 }
 
 # What the logs below leave out of a request: Caddy already leaves out the

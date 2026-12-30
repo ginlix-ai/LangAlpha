@@ -432,6 +432,40 @@ class TestPriceCall:
         assert singles[2].cost > singles[3].cost
 
 
+@pytest.mark.parametrize(
+    ("asked", "served", "multiple"),
+    [
+        (None, None, 1),
+        # A provider that names no tier ran the speed asked for.
+        ("fast", None, 2),
+        ("fast", "priority", 2),
+        ("fast", "fast", 2),
+        # No room: served, and priced, at standard speed.
+        ("fast", "default", 1),
+        ("flex", "flex", 0.5),
+        # Streaming can write the tier more than once.
+        ("flex", "flexflex", 0.5),
+    ],
+)
+def test_a_call_is_priced_at_the_speed_that_served_it(monkeypatch, asked, served, multiple):
+    from src.utils.tracking.core import price_call
+    from src.utils.tracking.per_call_token_tracker import build_call_record
+
+    card = {**_FLAT_CARD, "speed_rates": {"fast": 2, "flex": 0.5}}
+    monkeypatch.setattr(f"{PRICING_MODULE}.find_model_pricing", lambda *_a, **_k: card)
+    message = make_llm_result("m", 4_000, 600).generations[0][0].message
+    if served:
+        message.response_metadata["service_tier"] = served
+
+    attribution = {"pricing_model_id": "m", **({"speed": asked} if asked else {})}
+    record = build_call_record(
+        message, None, attribution, run_id="r", parent_run_id=None, timestamp="2026-01-05T09:00:00+00:00",
+    )
+    at_standard = price_call({**record, "speed": None}).cost
+    assert at_standard > 0
+    assert price_call(record).cost == pytest.approx(multiple * at_standard)
+
+
 def test_a_response_with_no_response_metadata_still_bills():
     """Used to raise inside the callback, which langchain swallows: the call
     completed having metered nothing."""

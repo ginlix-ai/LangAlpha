@@ -27,7 +27,7 @@ const ON = { file_id: 'f1', name: 'brief.md', mime_type: 'text/markdown', size: 
 const PDF = { file_id: 'f-pdf', name: 'notes.pdf', mime_type: 'application/pdf', size: 3000 };
 const spotOf = (anchor: never | null) => ({ root_post_id: 'c1', file: ON, file_on: null, label: null, quote: 'the quote', anchor });
 const post = (id: string, minute: number, extra: Partial<ThreadPost>): ThreadPost => ({
-  post_id: id, thread_id: 'g1', text: 'words', to_bot: null, parent_id: id === 'c1' ? null : 'c1',
+  post_id: id, thread_id: 'g1', text: 'words', to_bots: [], parent_id: id === 'c1' ? null : 'c1',
   created_at: `2026-12-16T15:0${minute}:00Z`,
   author: { kind: 'member', user_id: 'u1', name: 'Pat' },
   spot: spotOf(id === 'c1' ? ANCHOR : null),

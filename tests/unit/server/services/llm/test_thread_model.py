@@ -234,10 +234,10 @@ async def test_only_existing_threads_scope_moves_anything(saved_scope, apply_to)
 @pytest.mark.asyncio
 async def test_threads_move_onto_a_claude_code_default_too():
     """Each opens its next turn on the brief its old model writes."""
-    after = {"preferred_model": "claude-sonnet-5-5-code", "default_model_scope": "existing_threads"}
+    after = {"preferred_model": "claude-sonnet-5-6-code", "default_model_scope": "existing_threads"}
     moved, reassign = await _carry(after, None)
     assert moved == 3
-    reassign.assert_awaited_once_with("user-1", "m-a", "claude-sonnet-5-5-code", conn=None)
+    reassign.assert_awaited_once_with("user-1", "m-a", "claude-sonnet-5-6-code", conn=None)
 
 
 @pytest.mark.asyncio

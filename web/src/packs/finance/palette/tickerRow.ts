@@ -26,7 +26,7 @@ export function tickerRow(symbol: string, name: string, meta: string | undefined
       runs('chart', v.t('commandPalette:palette.do.openChart'), ChartCandlestick, () => v.go(chart)),
       ...inNewTab(chart, v),
       ...(v.newWork.canStartThread
-        ? [runs('new-thread', v.t('commandPalette:palette.do.newThreadAbout', { symbol }), Sparkles, () => v.newThread(undefined, { message: `${symbol} ` }), true)]
+        ? [runs('new-thread', v.t('commandPalette:palette.do.newThreadAbout', { symbol }), Sparkles, () => v.newThread(undefined, { message: `${symbol} ` }), v.newWork.pending)]
         : []),
       ...(inView ? [] : [mentioning]),
       runs('copy-symbol', v.t('commandPalette:palette.do.copySymbol'), Copy, () => v.copy(symbol)),

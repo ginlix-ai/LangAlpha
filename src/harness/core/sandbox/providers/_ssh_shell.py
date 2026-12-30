@@ -8,6 +8,7 @@ reads the same text as Linux, branching where the two differ.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from collections.abc import Iterable, Mapping
@@ -22,7 +23,11 @@ from harness.core.paths import (
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
 from harness.core.sandbox.providers._output_cap import truncation_notice
 from harness.core.sandbox.providers._proc_sh import EXEC_MARK, PROC_SH, ps_start_sh
-from harness.core.sandbox.providers._ssh_root import CLAIM_HOLD, ROOT_MARKER
+from harness.core.sandbox.providers._ssh_root import (
+    CLAIM_HOLD,
+    ROOT_MARKER,
+    own_root_sh,
+)
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 # Past the cap the rest of a command's output is read and dropped, so the
 # command is never blocked writing.
@@ -311,13 +316,23 @@ def read_state_script(cdir: str) -> str:
     return f"d={shlex.quote(cdir)}; {state_sh('$d')}echo $__la_up\n"
 
 
+# Expects the computer's folder in ``$d``. ``sub NAME`` makes a folder in it and
+# never a parent, so nothing here makes that folder again once it is gone.
+_CLAIMED = (
+    '[ -d "$d" ] || { echo "The computer\'s folder is gone." >&2; exit 1; }\n'
+    'sub() { [ -d "$d/$1" ] || mkdir -- "$d/$1" || [ -d "$d/$1" ] || exit 1; }\n'
+)
+
+
 def layout_script(cdir: str) -> str:
-    """Makes the computer's folder; prints ``has-env`` when its env file is
-    already there."""
-    d = shlex.quote(cdir)
+    """Lays out the computer's folder; prints ``has-env`` when its env file is
+    already there. Only the claim of its root makes the folder
+    (``root_dir_script``), so a start whose root was taken back since fails
+    here and in each step after, rather than finish beside the new holder."""
     return (
-        f"mkdir -p {d}/execs {d}/sessions && chmod 700 {d} && "
-        f"{{ [ -e {d}/env.sh ] && echo has-env; true; }}\n"
+        f"d={shlex.quote(cdir)}\n{_CLAIMED}"
+        'sub execs; sub sessions; chmod 700 "$d" && '
+        '{ [ -e "$d/env.sh" ] && echo has-env; true; }\n'
     )
 
 
@@ -342,7 +357,7 @@ def mark_running_script(cdir: str) -> str:
     records a stop without sudo leaves still name live processes.
     """
     return (
-        f"d={shlex.quote(cdir)}\n"
+        f"d={shlex.quote(cdir)}\n{_CLAIMED}"
         + BOOT_KEY_SH
         + '__la_sk=; { read -r __la_st __la_sk < "$d/state"; } 2>/dev/null\n'
         + 'if [ -n "$__la_sk" ] && [ "$__la_sk" != "$__la_k" ]; then\n'
@@ -352,22 +367,34 @@ def mark_running_script(cdir: str) -> str:
         + "  done\n"
         + "  echo rebooted\n"
         + "fi\n"
-        + 'mkdir -p "$d/sessions/run-$__la_k"\n'
+        + 'sub sessions; sub "sessions/run-$__la_k"\n'
         + _write_state('"running $__la_k"', "exit 1")
     )
 
 
-def delete_script(cdir: str, *, root: str | None = None) -> str:
-    """Removes the computer's own folder and, given its *root*, the
-    credentials the server put there for its processes. Every other file in
-    the root is the owner's and stays."""
-    script = f"rm -rf -- {shlex.quote(cdir)}\n"
-    if root is not None:
-        layout = SandboxLayout(root)
-        held = " ".join(shlex.quote(p) for p in layout.credential_files)
-        checks = shlex.quote(layout.join(SandboxLayout.MCP_CHECK_PREFIX))
-        script += f"rm -f -- {held} {checks}*\n"
-    return script
+def delete_script(cdir: str, root: str, *, unfinished_only: bool = False) -> str:
+    """Removes the computer's own folder and the credentials the server put in
+    *root* for its processes. Those go only from a root that is its own
+    (``own_root_sh``): one it never claimed, or another computer took, may
+    hold the owner's or that computer's. Under the claims' hold, so none takes
+    the root between that look and the delete; a hold it cannot get deletes
+    nothing. Every other file in the root is the owner's and stays. With
+    *unfinished_only* a computer whose setup has finished stays too: it may
+    finish while the stop before this runs."""
+    q = shlex.quote
+    computers, me = posixpath.split(cdir)
+    layout = SandboxLayout(root)
+    held = " ".join(q(p) for p in layout.credential_files)
+    checks = q(layout.join(SandboxLayout.MCP_CHECK_PREFIX))
+    return (
+        f"d={q(cdir)}; c={q(computers)}; k=; [ ! -d \"$d\" ] || k=1\n"
+        # Nothing was ever set up here, so not even the hold is.
+        f'[ -n "$k" ] || [ -e {q(posixpath.join(root, ROOT_MARKER))} ] || exit 0\n'
+        f"{CLAIM_HOLD}"
+        + ('[ ! -e "$d/state" ] || exit 0\n' if unfinished_only else "")
+        + 'rm -rf -- "$d"\n'
+        f'if {own_root_sh(root, me)} && [ -n "$o$k" ]; then rm -f -- {held} {checks}*; fi\n'
+    )
 
 
 # -- Env ------------------------------------------------------------------------
@@ -727,7 +754,8 @@ _SUPERVISOR_SH = _proc_or_ps(_SUPERVISOR_LINUX_SH, _SUPERVISOR_PS_SH)
 
 
 def stop_script(cdir: str, *, root: bool, computer_root: str = "") -> str:
-    """Mark the computer stopped and end every process group it left.
+    """Mark the computer stopped, unless its setup never finished, which no
+    ``state`` says (``marked_by``), and end every process group it left.
 
     A group is signalled only while it is proven the record's (``psig``):
     its leader is the process recorded, a zombie one included, or a member
@@ -737,10 +765,11 @@ def stop_script(cdir: str, *, root: bool, computer_root: str = "") -> str:
     says such records remain. Given ``computer_root``, the computer's MCP
     supervisor and the servers in its session end too, however it was
     started, and so do its detached jobs (``sandbox/jobs``), which leave the
-    session of the exec that started them. A job's record stays, so it reads
+    session of the exec that started them; in a root another computer marked
+    they are that one's, and go on. A job's record stays, so it reads
     as having vanished.
     """
-    supervisor = ""
+    supervisor = in_root = ""
     if root:
         records = '"$d"/execs/r[0-9]*'
         cleanup = 'rm -f "$d"/execs/r[0-9]*'
@@ -749,9 +778,14 @@ def stop_script(cdir: str, *, root: bool, computer_root: str = "") -> str:
         records = '"$d"/sessions/run-*/*/*.pid "$d"/execs/[0-9]*'
         cleanup = 'rm -rf "$d"/sessions/run-*; rm -f "$d"/execs/[0-9]*'
         if computer_root:
-            records += f" {shlex.quote(computer_root)}/{SandboxLayout.SYSTEM_JOBS_DIR}/*/pid"
+            # /dev/null holds no job and no supervisor runs there.
+            in_root = (
+                f"cr=/dev/null; if {own_root_sh(computer_root, posixpath.basename(cdir))}; "
+                f"then cr={shlex.quote(computer_root)}; fi\n"
+            )
+            records += f' "$cr"/{SandboxLayout.SYSTEM_JOBS_DIR}/*/pid'
             supervisor = (
-                f"  for pid in $(la_sup {shlex.quote(computer_root)}); do\n"
+                '  for pid in $(la_sup "$cr"); do\n'
                 '    S="$S $(la_sid "$pid")"; kill -"$1" -- "-$pid"; kill -"$1" "$pid"; n=1\n'
                 "  done 2>/dev/null\n"
             )
@@ -760,14 +794,16 @@ def stop_script(cdir: str, *, root: bool, computer_root: str = "") -> str:
         mark = (
             BOOT_KEY_SH
             + '__la_sk=; { read -r __la_st __la_sk < "$d/state"; } 2>/dev/null\n'
+            + 'if [ -e "$d/state" ]; then\n'
             + _write_state("stopped", "true")
+            + "fi\n"
             + 'if [ -n "$__la_sk" ] && [ "$__la_sk" != "$__la_k" ]; then\n'
             + '  rm -rf "$d"/sessions/run-*; rm -f "$d"/execs/*; exit 0\n'
             + "fi\n"
         )
     return f"""d={shlex.quote(cdir)}
 [ -d "$d" ] || exit 0
-{mark}{PROC_SH}{SESSION_SH}{_SUPERVISOR_SH if supervisor else ""}S= P=
+{mark}{in_root}{PROC_SH}{SESSION_SH}{_SUPERVISOR_SH if supervisor else ""}S= P=
 sig() {{
   n=0
   for f in {records}; do

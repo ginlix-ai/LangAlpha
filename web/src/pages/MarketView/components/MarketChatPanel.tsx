@@ -16,13 +16,17 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumber } from '@/lib/format';
 import { readReplyScroll } from '@/lib/replyScroll';
+import { ThreadCommandsContext } from '../../ChatAgent/components/commands/threadCommandsContext';
 import { LiveMessageList } from '../../ChatAgent/components/MessageList';
+import { useComputerHold } from '../../ChatAgent/components/chatView/useComputerHold';
 import { MessageActionsProvider } from '../../ChatAgent/components/messageList/MessageActionsContext';
 import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
 import { useWidgetPromptActions } from '../../ChatAgent/components/chatView/useWidgetPromptActions';
 import { newThreadCarry } from '../../ChatAgent/components/chatView/newThreadCarry';
 import { ThreadMessageContext, useThreadMessageAction } from '../../ChatAgent/contexts/ThreadMessageContext';
 import { usePublishFile } from '../../ChatAgent/components/chatView/usePublishFile';
+import { QueuedTray } from '../../ChatAgent/components/chatView/QueuedTray';
+import { useForeignRunCatchUp } from '../../ChatAgent/hooks/useForeignRunCatchUp';
 import { useComposerGiveBack } from '../../ChatAgent/components/chatView/useComposerGiveBack';
 import { SubagentTelemetryContext, useHistoryTelemetry } from '../../ChatAgent/components/SubagentTelemetryContext';
 import { CliQueueLine } from '../../ChatAgent/components/CliQueueNotice';
@@ -39,12 +43,15 @@ import { RetiredModelNotice } from '../../ChatAgent/components/chatView/RetiredM
 import { useComposerNotices } from '../../ChatAgent/components/chatView/useComposerNotices';
 import { useNextSummary } from '../../ChatAgent/hooks/useNextSummaryHint';
 import { DispatchStatusProvider } from '../../ChatAgent/hooks/useAnalystDispatchStatus';
+import { OlderHistoryRow } from '../../ChatAgent/components/chatView/OlderHistoryRow';
+import { useHistoryBackfill } from '../../ChatAgent/components/chatView/useHistoryBackfill';
+import { HistoryFloor } from '../../ChatAgent/components/chatView/HistoryFloor';
 import { useStreamFollow } from '../../ChatAgent/components/chatView/transcriptFollow';
 import { useTranscriptFollow } from '../../ChatAgent/components/chatView/useTranscriptFollow';
 import { useActiveThreadPublisher } from '@/lib/threadLifecycle/useActiveThreadPublisher';
 import { appendPathSuffix, getPreviewUrl, previewFailure, summarizeThread, offloadThread, type NextSummary } from '../../ChatAgent/utils/api';
 import { attachmentSendParts, type AttachmentMeta } from '../../ChatAgent/utils/fileUpload';
-import type { WidgetSendParts } from '../../ChatAgent/utils/widgetPrompt';
+import { snapshotSendParts, type WidgetSendParts } from '../../ChatAgent/utils/widgetPrompt';
 import type { SendOptions } from '../../ChatAgent/session/types';
 import type { SubagentInfo } from '../../ChatAgent/components/ToolCallDetailView';
 import { useToolCallLookup } from '../../ChatAgent/components/chatView/toolCallLookup';
@@ -399,6 +406,15 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // The market panel's thread is what the user is looking at — same active
   // contract as ChatAgent (no unseen dot for watched finishes, seen on open).
   useActiveThreadPublisher(hidden ? null : threadId);
+  // A queued message opens its turn on the server, and this shows it.
+  useForeignRunCatchUp({
+    threadId,
+    isActive: !hidden,
+    busy: isLoading || isLoadingHistory,
+    awaitingReportBack: chat.awaitingReportBack,
+    isOwnRun: chat.isOwnRun,
+    catchUp: chat.reconnectIfStaleRun,
+  });
   // The thread once the server has named it; undefined for a new chat.
   const realThreadId = threadId && threadId !== '__default__' ? threadId : undefined;
 
@@ -424,6 +440,13 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
 
   const showTranscript = messages.length > 0 || isLoading || isLoadingHistory;
   const follow = useStreamFollow(messagesContainer, transcript, { live: isLoading, loading: isLoadingHistory });
+  // A thread opens on its newest turns: the rest of a page goes in behind
+  // them, and older ones as the reader scrolls up.
+  const { holdPlace } = follow;
+  const { snapshot: olderHistory, load: loadOlderHistory, backfill } = chat.olderHistory;
+  const getScrollRoot = useCallback(() => messagesContainer, [messagesContainer]);
+  const transcriptReady = !hidden && !!messagesContainer && !isLoadingHistory;
+  useHistoryBackfill({ snapshot: olderHistory, ready: transcriptReady, backfill, place: holdPlace });
   // What the next send summarizes first, which every turn the reader starts carries.
   const { summary: summaryHint, starters: summarized } = useNextSummary(chat);
   const notices = useComposerNotices({
@@ -481,6 +504,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       const attached = attachmentSendParts(files);
       contexts.push(...attached.contexts);
       metaItems.push(...attached.meta);
+      contexts.push(...snapshotSendParts(modelOptions.widgetSnapshots).contexts);
 
       const additionalContext = contexts.length > 0 ? contexts : null;
       const attachmentMeta = metaItems.length > 0 ? metaItems : null;
@@ -594,6 +618,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   };
   const widgetPrompts = useWidgetPromptActions({
     chatInputRef,
+    sendHeld: isLoadingHistory || !!pendingInterrupt || !!captureStatus || !!isCompacting,
     send: (text, parts) => sendFromWidget(text, parts, { ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
     openThread: (text, parts, carry) => onStartThread({ text, parts, options: carry }),
     readCarry: () => newThreadCarry(readComposerOptions(), threadSubagents, threadTuning.tuning),
@@ -613,9 +638,11 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   }, [firstSend, sendFirst]);
 
   const { onPublishFile, dialog: publishDialog } = usePublishFile(activeWorkspaceId);
-  const { othersTurn } = useSharedThreadView(
-    publishDialog && isLoading ? activeWorkspaceId : null, messages, isLoading, pendingInterrupt,
-  );
+  const shared = useSharedThreadView(activeWorkspaceId, messages, isLoading, pendingInterrupt);
+  const othersTurn = publishDialog && isLoading ? shared.othersTurn : null;
+  const computerHold = useComputerHold({
+    threadId: realThreadId, workspaceId: activeWorkspaceId, chat, shared: shared.view, othersTurn: !!shared.othersTurn,
+  });
   const threadMessage = useThreadMessageAction({
     workspaceId: othersTurn ? null : activeWorkspaceId,
     chat,
@@ -773,31 +800,42 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
             )}
           </div>
         ) : (
-          <div ref={setTranscript} style={{ padding: '16px 24px', maxWidth: '100%' }}>
-            <ChartSurfaceContext value={chartSurface}>
-              <SubagentTelemetryContext value={subagentTelemetry}>
-                <MessageActionsProvider actions={messageActions}>
-                  <DispatchStatusProvider>
-                    <LiveMessageList
-                      store={liveMessages}
-                      isLoading={isLoading}
-                      isLoadingHistory={isLoadingHistory}
-                      feedbackByTurn={feedbackByTurn}
-                      dispatcherContext={dispatcherContext}
-                    />
-                  </DispatchStatusProvider>
-                </MessageActionsProvider>
-                <ThreadMessageContext value={threadMessage}>
-                  {publishDialog}
-                </ThreadMessageContext>
-              </SubagentTelemetryContext>
-            </ChartSurfaceContext>
-            {messageError && (
-              <div style={{ margin: '8px 0' }}>
-                <ErrorBanner error={messageError} reportThreadId={realThreadId} />
-              </div>
-            )}
-          </div>
+          <HistoryFloor history={olderHistory}>
+            <div ref={setTranscript} style={{ padding: '16px 24px', maxWidth: '100%' }}>
+              <OlderHistoryRow
+                getRoot={getScrollRoot}
+                status={olderHistory.status}
+                canLoad={transcriptReady && olderHistory.status === 'idle'}
+                onLoad={() => void loadOlderHistory(holdPlace)}
+              />
+              <ChartSurfaceContext value={chartSurface}>
+                <SubagentTelemetryContext value={subagentTelemetry}>
+                  <MessageActionsProvider actions={messageActions}>
+                    <DispatchStatusProvider>
+                      <LiveMessageList
+                        store={liveMessages}
+                        isLoading={isLoading}
+                        isLoadingHistory={isLoadingHistory}
+                        feedbackByTurn={feedbackByTurn}
+                        dispatcherContext={dispatcherContext}
+                        holding={computerHold.holding}
+                        awaitsComputer={computerHold.awaitsComputer}
+                      />
+                    </DispatchStatusProvider>
+                  </MessageActionsProvider>
+                  <ThreadMessageContext value={threadMessage}>
+                    {publishDialog}
+                  </ThreadMessageContext>
+                </SubagentTelemetryContext>
+              </ChartSurfaceContext>
+              {computerHold.notice && <div className="pt-3">{computerHold.notice}</div>}
+              {messageError && (
+                <div style={{ margin: '8px 0' }}>
+                  <ErrorBanner error={messageError} reportThreadId={realThreadId} />
+                </div>
+              )}
+            </div>
+          </HistoryFloor>
         )}
       </div>
 
@@ -812,7 +850,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
           <button
             className="market-quick-query-shuffle"
             onClick={onShuffleQueries}
-            title="Show different suggestions"
+            title={t('marketView:otherSuggestions')}
+            aria-label={t('marketView:otherSuggestions')}
           >
             <RefreshCw size={13} />
           </button>
@@ -865,6 +904,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       )}
 
       {captureStatus}
+      <QueuedTray chat={chat} composer={chatInputRef} />
       <ChatInput
         threadTurnModels={threadTurnModels}
         sendHeld={!!captureStatus}
@@ -884,7 +924,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         onToggleSubagents={threadSubagents.setAllowed}
         tuning={threadTuning.tuning}
         onPickReasoningEffort={threadTuning.setReasoningEffort}
-        onPickFastMode={threadTuning.setFastMode}
+        onPickSpeed={threadTuning.setSpeed}
         emptyWorkspacesHint={emptyWorkspacesHint}
         workspaces={workspaces}
         selectedWorkspaceId={selectedWorkspaceId}
@@ -915,7 +955,10 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         notices={notices}
       />
 
-      <MarketDetailDialog payload={hidden ? null : dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
+      {/* What a running command has printed is read off the thread it runs in. */}
+      <ThreadCommandsContext value={realThreadId ?? null}>
+        <MarketDetailDialog payload={hidden ? null : dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
+      </ThreadCommandsContext>
     </div>
   );
 }

@@ -21,12 +21,12 @@ it('restores the scroll position after a temporary gap in replay', ({ onTestFini
   const tab = { kind: 'chat' as const, id: 'a', chatId: 'task:a', title: 'Review', session };
   const agent = {
     id: tab.chatId, taskId: tab.chatId, name: tab.title, description: tab.title, type: 'research',
-    status: 'completed', isActive: false, toolCalls: 0, tokenUsage: ZERO_USAGE, currentTool: '',
+    status: 'completed', isActive: false, deferred: false, toolCalls: 0, tokenUsage: ZERO_USAGE, currentTool: '',
     messages: [{ role: 'assistant' }],
   };
   const ready = {
     messages: [], getAgent: () => agent,
-    chatActions: { navigation: {}, sendInstruction: vi.fn() },
+    chatActions: { navigation: {}, sendInstruction: vi.fn(), readRuns: vi.fn() },
   };
   const store = createTranscriptStore(ready);
   render(<ChatTabBody transcript={store.reader} tab={tab} />);

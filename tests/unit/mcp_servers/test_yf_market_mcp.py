@@ -30,7 +30,7 @@ class TestSearchTickers:
         mock_yf.Search.assert_called_once_with("apple", max_results=8, news_count=5)
         assert_ok_envelope(result, source="yfinance", count=2)  # quotes + news
         assert result["data"]["quotes"] == [
-            {"symbol": "AAPL", "shortname": "Apple Inc."}
+            {"symbol": "AAPL", "short_name": "Apple Inc."}
         ]
         assert len(result["data"]["news"]) == 1
 
@@ -102,7 +102,7 @@ class TestScreenStocks:
 
         mock_yf.EquityQuery.assert_called_once_with("GT", ["percentchange", 3])
         mock_yf.screen.assert_called_once_with(
-            mock_query, sortField="percentchange", sortAsc=False, size=25
+            mock_query, sortField="percentchange", sortAsc=False, size=25, offset=0
         )
         assert_ok_envelope(result, source="yfinance", count=1)
         assert result["data"]["quotes"] == [{"symbol": "TSLA"}]
@@ -120,7 +120,7 @@ class TestScreenStocks:
         result = screen_stocks(filters, sort_field="price", sort_asc=True, limit=10)
 
         mock_yf.screen.assert_called_once_with(
-            mock_query, sortField="price", sortAsc=True, size=10
+            mock_query, sortField="price", sortAsc=True, size=10, offset=0
         )
         assert_ok_envelope(result, count=0)
 
@@ -173,7 +173,7 @@ class TestGetPredefinedScreen:
 
         result = get_predefined_screen("day_gainers")
 
-        mock_yf.screen.assert_called_once_with("day_gainers")
+        mock_yf.screen.assert_called_once_with("day_gainers", count=25, offset=0)
         assert_ok_envelope(result, count=1)
         assert result["screen_name"] == "day_gainers"
 
@@ -216,15 +216,17 @@ class TestGetEarningsCalendar:
 
         mock_yf.Calendars.assert_called_once_with(start="2026-01-01", end="2026-02-01")
         mock_cal.get_earnings_calendar.assert_called_once_with(
-            filter_most_active=False, limit=100, force=True
+            filter_most_active=False, limit=100, offset=0, force=True
         )
         assert_ok_envelope(result, source="yfinance", count=2)
         assert result["start"] == "2026-01-01"
         assert result["end"] == "2026-01-31"
         assert "truncated" not in result
+        assert result["next_offset"] is None
+        assert result["end_unverified"] is True
         assert result["timezone"] == "America/New_York"
         assert [row["symbol"] for row in result["data"]] == ["AAPL", "SMALL"]
-        assert result["data"][0]["event_start_date"] == "2026-01-16 08:30:00"
+        assert result["data"][0]["event_start_date"] == "2026-01-16T08:30:00"
 
     @patch("plugins.yfinance.yf_market_mcp_server.yf")
     def test_full_page_is_reported_as_truncated(self, mock_yf):
@@ -241,6 +243,7 @@ class TestGetEarningsCalendar:
         result = get_earnings_calendar("2026-01-15", "2026-01-15")
 
         assert result["truncated"] is True
+        assert result["next_offset"] == 100
 
     @patch("plugins.yfinance.yf_market_mcp_server.yf")
     def test_empty_calendar(self, mock_yf):
@@ -321,7 +324,7 @@ class TestGetIndustryInfo:
         mock_yf.Industry.assert_called_once_with("software-infrastructure")
         assert_ok_envelope(result, count=2)  # top_performing + top_growth
         assert result["industry"] == "software-infrastructure"
-        assert result["data"]["sector_key"] == "technology"
+        assert result["data"]["sector"] == "technology"
         assert result["data"]["sector_name"] == "Technology"
         assert len(result["data"]["top_performing_companies"]) == 1
         assert len(result["data"]["top_growth_companies"]) == 1
@@ -337,6 +340,23 @@ class TestGetIndustryInfo:
 
 
 class TestScreenStaleness:
+    @patch("plugins.yfinance.yf_market_mcp_server.yf")
+    def test_combined_pages_expose_timestamps_for_scan_wide_freshness(self, mock_yf):
+        newest = 1_793_739_602
+        mock_yf.screen.side_effect = [
+            {"quotes": [{"symbol": "AAPL", "regularMarketTime": newest}], "total": 2},
+            {"quotes": [{"symbol": "MSFT", "regularMarketTime": newest - 86400}], "total": 2},
+        ]
+        filters = [{"operator": "gt", "operands": ["percentchange", 3]}]
+        first = screen_stocks(filters, limit=1)
+        second = screen_stocks(filters, limit=1, offset=first["next_offset"])
+        assert "stale_price" not in second["data"]["quotes"][0]
+        assert second["units"]["quotes.regular_market_time"] == "epoch_seconds"
+        quotes = first["data"]["quotes"] + second["data"]["quotes"]
+        latest = max(q["regular_market_time"] for q in quotes)
+        stale = [q["symbol"] for q in quotes if latest - q["regular_market_time"] > 18 * 3600]
+        assert stale == ["MSFT"]
+
     @patch("plugins.yfinance.yf_market_mcp_server.yf")
     def test_quotes_that_did_not_trade_in_the_session_are_flagged(self, mock_yf):
         today = 1_793_739_602
@@ -373,8 +393,8 @@ class TestMarketStatusTimes:
         result = get_market_status("US")
 
         assert result["timezone"] == "America/New_York"
-        assert result["data"]["status"]["open"] == "2026-11-03 09:30:00"
-        assert result["data"]["status"]["close"] == "2026-11-03 16:00:00"
+        assert result["data"]["status"]["open"] == "2026-11-03T09:30:00"
+        assert result["data"]["status"]["close"] == "2026-11-03T16:00:00"
 
 
 class TestCalendarTruncation:
@@ -395,3 +415,4 @@ class TestCalendarTruncation:
 
         assert result["count"] == 99
         assert result["truncated"] is True
+        assert result["next_offset"] == 100

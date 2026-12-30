@@ -74,9 +74,9 @@ def extract_content_with_type(content: Any) -> Tuple[Optional[str], Optional[str
         if _is_metadata_object(content):
             return None, None
 
-        # Handle reasoning objects with summary field
-        if content.get("type") == "reasoning" and "summary" in content:
-            text = _extract_text_from_summary(content["summary"])
+        # Handle Responses reasoning items
+        if _is_reasoning_item(content):
+            text = _reasoning_item_text(content)
             return (text, "reasoning") if text else (None, None)
 
         # Handle reasoning objects with summary field but no type (e.g., from additional_kwargs)
@@ -112,9 +112,9 @@ def extract_content_with_type(content: Any) -> Tuple[Optional[str], Optional[str
                 if _is_metadata_object(item):
                     continue
 
-                # Handle reasoning objects
-                if item.get("type") == "reasoning" and "summary" in item:
-                    text = _extract_text_from_summary(item["summary"])
+                # Handle Responses reasoning items
+                if _is_reasoning_item(item):
+                    text = _reasoning_item_text(item)
                     if text:
                         text_parts.append(text)
                         has_reasoning = True
@@ -184,6 +184,26 @@ def _is_metadata_object(obj: Any) -> bool:
     return len(content_keys) == 0
 
 
+def raw_reasoning_text(block: Any) -> str:
+    """The reasoning a Responses item carries as text in its ``content``, the
+    model's own rather than a summary of it."""
+    if not isinstance(block, dict) or block.get("type") != "reasoning":
+        return ""
+    return _extract_text_from_summary(block.get("content")) or ""
+
+
+def _is_reasoning_item(block: dict) -> bool:
+    """A Responses reasoning item, whichever of its two texts it carries."""
+    return block.get("type") == "reasoning" and ("summary" in block or "content" in block)
+
+
+def _reasoning_item_text(block: dict) -> Optional[str]:
+    """The text of a Responses reasoning item. A stream shows a summary and raw
+    reasoning as each arrives, so an item with both reads the same later."""
+    texts = (_extract_text_from_summary(block.get("summary")), raw_reasoning_text(block))
+    return "\n\n".join(text for text in texts if text) or None
+
+
 def _extract_text_from_summary(summary: Any) -> Optional[str]:
     """
     Extract text from a summary field in reasoning objects.
@@ -215,17 +235,17 @@ def _extract_text_from_summary(summary: Any) -> Optional[str]:
     return combined_text if combined_text else None
 
 
-def _reasoning_section(content: Any) -> Optional[tuple[Any, int]]:
-    """The (reasoning item, summary part) a streamed chunk belongs to, or None."""
+def _reasoning_section(content: Any) -> Optional[tuple[Any, str, int]]:
+    """The (reasoning item, which of its texts, part) a streamed chunk belongs to, or None."""
     items = [content] if isinstance(content, dict) else (content if isinstance(content, list) else [])
     for item in items:
         if not isinstance(item, dict) or item.get("type") != "reasoning":
             continue
-        summary = item.get("summary")
-        if isinstance(summary, list):
-            for s in summary:
-                if isinstance(s, dict) and "index" in s:
-                    return item.get("index"), s["index"]
+        for text in ("summary", "content"):
+            parts = item.get(text)
+            for part in parts if isinstance(parts, list) else ():
+                if isinstance(part, dict) and "index" in part:
+                    return item.get("index"), text, part["index"]
     return None
 
 
@@ -235,16 +255,17 @@ class ReasoningSpacer:
     The OpenAI Responses API splits reasoning into summary parts, each opening
     with its own ``**Title**``, and one response can hold several reasoning
     items. ``summary_index`` numbers the parts within one item and starts over
-    at 0 in the next, so a section is the pair (item, part): langchain-openai
-    gives each item its own block ``index``. Without a blank line where the
-    pair changes, the next title glues onto the previous section
+    at 0 in the next, and raw reasoning is numbered from 0 again beside the
+    summary, so a section is (item, text, part): langchain-openai gives each
+    item its own block ``index``. Without a blank line where the section
+    changes, the next title glues onto the previous section
     (``**A****B**``). Decided on the text actually sent, so a chunk that opens
     a part with no text, or text the stream drops, leaves no state behind.
     One per reasoning stream; ``reset`` when the stream's reasoning closes.
     """
 
     def __init__(self) -> None:
-        self._section: Optional[tuple[Any, int]] = None
+        self._section: Optional[tuple[Any, str, int]] = None
 
     def space(self, content: Any, text: str) -> str:
         """``text``, the reasoning sent from chunk ``content``, spaced from the last section."""
@@ -363,12 +384,13 @@ def format_llm_content(content: Union[str, List, None], additional_kwargs: Optio
                     if reasoning_text:
                         reasoning_parts.append(reasoning_text)
 
-                    # OpenAI Response API format: {"type": "reasoning", "summary": [...]}
-                    summary = item.get("summary", [])
-                    if summary and isinstance(summary, list) and len(summary) > 0:
-                        extracted = _extract_text_from_summary(summary)
-                        if extracted:
-                            reasoning_parts.append(extracted)
+                    # Responses API format: {"type": "reasoning", "summary": [...], "content": [...]}.
+                    # content_blocks moves the raw text of an item with no summary to extras.
+                    extracted = _reasoning_item_text(item)
+                    if not extracted and not reasoning_text:
+                        extracted = raw_reasoning_text({**(item.get("extras") or {}), "type": "reasoning"})
+                    if extracted:
+                        reasoning_parts.append(extracted)
 
                 elif item_type == "thinking":
                     # Anthropic extended thinking format: {"type": "thinking", "thinking": "..."}

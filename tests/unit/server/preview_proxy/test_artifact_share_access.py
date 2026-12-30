@@ -13,6 +13,7 @@ from __future__ import annotations
 import inspect
 import re
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -96,6 +97,20 @@ async def test_every_fetch_asks_the_link_row_again(shared_file):
 
 
 @pytest.mark.asyncio
+async def test_a_drive_file_is_served_only_while_the_drive_is_on(shared_file, monkeypatch):
+    drive_on = AsyncMock(return_value=False)
+    monkeypatch.setattr(artifact_proxy, "drive_on", drive_on)
+    token = await _visitor_grant()
+    # A workspace file's never asks.
+    assert await _load(token) is not None
+    drive_on.assert_not_awaited()
+    shared_file.return_value = replace(_STORED, drive=True)
+    assert await _load(token) is None
+    drive_on.return_value = True
+    assert await _load(token) is not None
+
+
+@pytest.mark.asyncio
 async def test_an_ended_grant_answers_no_304_for_a_file_the_browser_kept(shared_file):
     token = await _visitor_grant()
     served = await _load(token)
@@ -118,11 +133,12 @@ async def test_a_visitor_file_is_never_held_without_asking(shared_file):
 def test_the_row_is_read_as_one_statement_that_holds_every_condition():
     source = re.sub(r"\s+", " ", inspect.getsource(artifacts_db.get_shared_version_file))
     for condition in (
-        "w.status <> 'deleted'",
+        # Null for a deleted workspace or a Drive file in the trash.
+        "{OWNER_SQL} IS NOT NULL",
         # The version visitors see, never a newer one kept for the owner.
         "f.artifact_id = l.artifact_id AND f.seq = l.shared_seq",
         "l.code = %(code)s",
-        "l.kind = 'file'",
+        "{LINK_RECORDS}",
         "l.artifact_id = %(artifact_id)s",
         "l.shared_at IS NOT NULL",
         "l.revision = %(revision)s",

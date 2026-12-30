@@ -46,9 +46,9 @@ from harness.agent.middleware.direct_mcp import (
     stamp_result,
     vendor_questions,
 )
-from harness.agent.middleware.tool.argument_parsing import parse_tool_args
+from harness.agent.middleware.tool.argument_parsing import parse_tool_args, text_args
 from harness.agent.middleware.tool.error_handling import format_tool_error
-from harness.agent.pending_calls import pending_calls
+from harness.agent.pending_calls import runnable_calls
 from harness.agent.wire import USER_REPLIED
 
 # What the interrupt payload calls itself, and the artifact key a receipt
@@ -187,7 +187,9 @@ class OrderLedger(Protocol):
         """
         ...
 
-    async def refuse(self, attempt_id: str, reason: str) -> dict[str, Any] | None:
+    async def refuse(
+        self, attempt_id: str, reason: str, *, code: str | None = None
+    ) -> dict[str, Any] | None:
         """End an attempt that will never reach a vendor, and receipt it.
 
         A refusal ends an order as much as a fill does, and the message
@@ -278,10 +280,12 @@ class OrderGovernanceMiddleware(AgentMiddleware):
     def __init__(self, ledger: OrderLedger, tools: Sequence[BaseTool]) -> None:
         self._ledger = ledger
         self._stamps: dict[str, dict[str, Any]] = {}
+        self._text_args: dict[str, frozenset[str]] = {}
         for tool in tools:
             stamp = direct_tool_meta(tool)
             if stamp and _order_of(stamp):
                 self._stamps[tool.name] = stamp
+                self._text_args[tool.name] = text_args(tool)
         # Per-turn execution context, rebuilt by the node that proposes: which
         # attempt each call in flight belongs to. Never truth about whether a
         # call may run -- that answer is the guarded consume, on the row. A
@@ -297,9 +301,9 @@ class OrderGovernanceMiddleware(AgentMiddleware):
     # -- proposal and verdict ------------------------------------------------
 
     def _order_calls(self, state: Any) -> tuple[AIMessage | None, list[dict[str, Any]]]:
-        """The last assistant message and its order calls still waiting on a result."""
+        """The last assistant message and its order calls still to run."""
         messages = (state or {}).get("messages") or []
-        at, pending = pending_calls(messages)
+        at, pending = runnable_calls(messages)
         calls = [call for call in pending if call.get("name") in self._stamps]
         return (messages[at], calls) if calls else (None, [])
 
@@ -370,7 +374,12 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         # message keeps the args as the model sent them, since every later
         # request carries it and its thinking was produced behind that form.
         calls = [
-            {**call, "args": parse_tool_args(call.get("args") or {}, call["name"])}
+            {
+                **call,
+                "args": parse_tool_args(
+                    call.get("args") or {}, call["name"], self._text_args[call["name"]]
+                ),
+            }
             for call in calls
         ]
         proposals: dict[str, Proposed] = {}
@@ -446,7 +455,7 @@ class OrderGovernanceMiddleware(AgentMiddleware):
                     f"Refused: this order ({_order_phrase(stamp)}) was not "
                     "approved, so it was not sent."
                 )
-                receipt = await self._ledger.refuse(attempt_id, reason)
+                receipt = await self._ledger.refuse(attempt_id, reason, code="not_approved")
             messages.append(self._blocked(call, stamp, reason, receipt))
 
         # A refused call keeps its declaration, the way the stock approval

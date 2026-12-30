@@ -1,15 +1,18 @@
+import { rewriteThreadLinks } from '@/components/ui/chat-input.threadMentions';
+import { WIDE_CHAR } from '@/components/ui/chat-input.tokens';
 import { parseSentMessage } from '@/components/ui/chat-input.wire';
-import { mapOutsideCode, splitLines } from '../../utils/markdownSegments';
+import { ADDRESS, mapOutsideCode, splitLines } from '../../utils/markdownSegments';
 import { DRAFT_TOKEN_TAG } from '../markdown/draftTokenContext';
 
-/** A sent message as a line of words: what the user said, else what they quoted. */
+/** A sent message as a line of words: what the user said, each thread they named by
+ *  its title, else what they quoted. */
 export function sentMessageWords(content: string): string {
   const parts = parseSentMessage(content);
   const said = parts.flatMap((part) => {
     if (part.kind === 'text') return [part.text];
     return part.kind === 'context' && part.reply ? [part.reply] : [];
   });
-  if (said.length > 0) return said.join(' ');
+  if (said.length > 0) return rewriteThreadLinks(said.join(' '), (thread) => thread.title);
   const first = parts.find((part) => part.kind === 'context');
   if (first?.kind !== 'context') return content;
   return first.chart || first.sideChat ? first.source ?? '' : first.body;
@@ -35,7 +38,8 @@ export function sentMessageForCopy(content: string): string {
 }
 
 const SKILL_TOKENS = /^(?:\/[\w.-]+(?=\s|$)\s*)+/;
-const FILE_TOKEN = /(^|\s)(@[\w./#:!-]*[\w/-])/g;
+/** An `@` word after a space, an open bracket, or a character of a script that puts no space between words, outside an address. */
+const AT_TOKEN = new RegExp(`${ADDRESS}|(^|\\s|\\(|${WIDE_CHAR.source})(@[\\w./#:!-]*[\\w/-])`, 'g');
 
 /** Four spaces or a tab begins a code block, in which no markup is markup. */
 const INDENTED = /^(?: {4}|\t)/;
@@ -50,7 +54,7 @@ const mark = (token: string) => `<${DRAFT_TOKEN_TAG}>${token}</${DRAFT_TOKEN_TAG
 export function markDraftTokens(text: string): string {
   const skills = SKILL_TOKENS.exec(text)?.[0] ?? '';
   const rest = mapOutsideCode(text.slice(skills.length), (prose) => splitLines(prose)
-    .map((line) => (INDENTED.test(line) ? line : line.replace(FILE_TOKEN, (_, lead: string, token: string) => `${lead}${mark(token)}`)))
+    .map((line) => (INDENTED.test(line) ? line : line.replace(AT_TOKEN, (found, lead?: string, token?: string) => (token ? `${lead}${mark(token)}` : found))))
     .join(''));
   return skills.replace(/\/[\w.-]+/g, mark) + rest;
 }

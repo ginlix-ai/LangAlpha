@@ -43,7 +43,7 @@ function setup(historyStatus?: string) {
   const close = () => attached.sink!.onTaskRunClosed('Qm3xLp', 'completed');
   const written = () => updateSubagentCard.mock.calls.map(([, data]) => data as Record<string, unknown>);
   const runs = () => Object.fromEntries(subagentHistory.get().runs);
-  return { close, written, runs, refreshClaudeCodePlan };
+  return { close, written, runs, refreshClaudeCodePlan, lanes: rt.subagentStateRefsRef.current };
 }
 
 afterEach(() => {
@@ -68,6 +68,16 @@ describe('muxSink: a task run closing', () => {
     close();
     close();
     expect(refreshClaudeCodePlan).toHaveBeenCalledOnce();
+  });
+});
+
+describe('muxSink: the calls a closed task left out', () => {
+  it('end on the lane too, which a later run of the task draws again', () => {
+    const { close, lanes } = setup();
+    const messages = [{ id: 'm', role: 'assistant', toolCallProcesses: { c1: { isInProgress: true, isComplete: false } } }];
+    lanes['task:Qm3xLp'] = { messages } as unknown as (typeof lanes)[string];
+    close();
+    expect(lanes['task:Qm3xLp'].messages[0].toolCallProcesses).toEqual({ c1: { isInProgress: false, isComplete: true } });
   });
 });
 

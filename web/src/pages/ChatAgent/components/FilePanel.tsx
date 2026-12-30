@@ -34,6 +34,7 @@ import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ApiAdapter, ChatTabSpec, PackTarget, PanelAccess, PanelTarget, TabKindName } from './filePanel/types';
 import { EDITABLE_EXTENSIONS, getFileExtension, viewerFor } from './filePanel/fileMeta';
 import { useFileUpload } from './filePanel/useFileUpload';
+import { usePanelWork, type PanelWork } from './filePanel/usePanelWork';
 import { useFileEdit } from './filePanel/useFileEdit';
 import { usePanelConfirm } from './filePanel/usePanelConfirm';
 import { selectionSourceName, useSelectionContext } from './filePanel/useSelectionContext';
@@ -54,11 +55,14 @@ import { useSharedEntry, useWorkspaceCapabilities } from '@/hooks/useSharedWorks
 import { FileContextMenu, type FileMenuAction } from './filePanel/FileContextMenu';
 import { useFileDownloads } from './filePanel/useFileDownloads';
 import { useFileBodyCache, useFileBody } from './filePanel/useFileBody';
+import { useAnsweredElsewhere } from './filePanel/useAnsweredElsewhere';
 import { useChangedFiles } from './filePanel/useChangedFiles';
 import { countLines } from '../utils/fileLocation';
 import { TabStrip } from './filePanel/TabStrip';
 import { AnimatePresence } from '@/lib/framer';
+import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { TreeColumn } from './filePanel/TreeColumn';
+import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
 import { FileCrumbs } from './filePanel/FileCrumbs';
 import { BrowserCrumbs } from './filePanel/BrowserCrumbs';
 import { PreviewCrumbs } from './filePanel/PreviewCrumbs';
@@ -119,8 +123,8 @@ interface FilePanelProps {
   transcript?: TranscriptReader | null;
   /** Opens a reference to another workspace (a `__wsref__` link inside a viewed file). */
   onOpenFile?: OpenFileHandler | null;
-  /** This thread's Write/Edit paths, newest first, for resolving a reference by name. */
-  getRecentWritePaths?: (() => string[]) | null;
+  /** This thread's Write/Edit paths in one workspace, newest first, for resolving a reference by name. */
+  getRecentWritePaths?: ((workspaceId: string) => string[]) | null;
   files?: string[];
   /** The listing is the first of more: the folder holds more files than one listing brings back. */
   filesTruncated?: boolean;
@@ -130,7 +134,6 @@ interface FilePanelProps {
    *  computer away with no backup. While it is away nothing can change. */
   filesSource?: FilesSource | null;
   onRefreshFiles?: () => void;
-  readOnly?: boolean;
   /** Whether this viewer may save a file's bytes. A copy-link share grants
    *  `allow_files` without `allow_download`, and the download endpoint refuses
    *  what `allow_files` alone opened, so an offered save fails after the click. */
@@ -162,8 +165,8 @@ interface FilePanelProps {
    *  The host that sizes the panel reads this, since a pack's tab (a chart)
    *  can have a floor of its own. */
   onActiveTabKindChange?: ((kind: TabKindName | null) => void) | null;
-  /** Set while a Home or analyst panel shows a sibling's files in place of
-   *  its own: the panel names that workspace and offers the way back, asking
+  /** Set while the panel shows another workspace's files in place of the
+   *  view's own: it names that workspace and offers the way back, asking
    *  first about unsaved edits as its own close does. */
   onReturnHome?: (() => void) | null;
   /** What the way back is labelled with; Home when unset. */
@@ -176,8 +179,9 @@ interface FilePanelProps {
   fileCommentStore?: CommentStore | null;
 }
 
-function FilePanel({
+function WorkspacePanel({
   workspaceId,
+  work,
   threadId = null,
   onClose,
   onToggleExpanded = null,
@@ -197,7 +201,6 @@ function FilePanel({
   filesError = null,
   filesSource = null,
   onRefreshFiles,
-  readOnly = false,
   canDownload = true,
   singleFileMode = false,
   persistTabs = true,
@@ -215,7 +218,7 @@ function FilePanel({
   returnLabel = null,
   browserView = null,
   fileCommentStore = null,
-}: FilePanelProps): React.ReactElement {
+}: FilePanelProps & { work: PanelWork }): React.ReactElement {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -228,7 +231,7 @@ function FilePanel({
   // Memoised as one object: every hook below closes over these, and rebuilding
   // them per render would make each of those callbacks unstable in turn.
   const { readFileFn, readFileFullFn, downloadFileAsArrayBufferFn, openRangedFn, triggerDownloadFn, writeFileFn, resolveFileFn } = useMemo(() => {
-    const adapter: ApiAdapter = apiAdapter ?? {};
+    const adapter: Partial<ApiAdapter> = apiAdapter ?? {};
     const { readFile, readFileFull, downloadFileAsArrayBuffer, triggerDownload, writeFile, resolveFile } = adapter;
     return {
       // A share serves its files as they stand, never from a backup.
@@ -288,13 +291,7 @@ function FilePanel({
     }
   });
 
-  // A peek at one file borrows its workspace's id for its reads; its strip
-  // must not become that workspace's seed, so it is kept in memory only, and
-  // the last chart symbol is neither read nor left behind. The strip is still
-  // this workspace's: pointing the panel at another one starts that
-  // workspace's strip rather than leaving these tabs under the new id.
-  const persistStrip = !singleFileMode && persistTabs;
-  const tabs = useFileTabs(workspaceId, threadId, { persist: persistStrip, active: isActive, chat: chatKey });
+  const tabs = useFileTabs(workspaceId, threadId, { persist: persistTabs, active: isActive, chat: chatKey });
   const activeTab = tabs.activeTab;
   // The tree lists the workspace's files, so it sits beside a file or the
   // empty tab and nothing else: a chart, a tool result or an app is its own
@@ -322,13 +319,14 @@ function FilePanel({
     if (browserGone && browserTabId) closeBrowserTab(browserTabId);
   }, [browserGone, browserTabId, closeBrowserTab]);
   // Publishing, comments, versions and a file's record are the owner's: a
-  // read-only panel, or a share's, shows a file alone. Decided here once, and
-  // what acts on it reads this rather than deciding again.
+  // share's panel changes nothing and shows a file alone. Decided here once,
+  // and what acts on it reads this rather than deciding again.
   const servePrefix = apiAdapter?.servePrefix;
   const access = useMemo<PanelAccess>(
-    () => (servePrefix ? { kind: 'share', servePrefix } : readOnly || !workspaceId ? { kind: 'readOnly' } : { kind: 'owner' }),
-    [servePrefix, readOnly, workspaceId],
+    () => (servePrefix != null ? { kind: 'share', servePrefix } : { kind: 'owner' }),
+    [servePrefix],
   );
+  const readOnly = access.kind === 'share';
 
   const { body, loading: fileLoading, error: readError, readAt, refetch } = useFileBody({
     cache, path: selectedFile, workspaceStatus: wsData?.status,
@@ -341,7 +339,7 @@ function FilePanel({
   const commentUi = useCommentUi(onAddContext ? askAboutWords : null);
   const comments = access.kind === 'owner' ? commentUi : undefined;
 
-  const { markRead, forget: forgetChanged, hasChanged } = useChangedFiles(transcript);
+  const { markRead, forget: forgetChanged, hasChanged } = useChangedFiles(transcript, workspaceId);
   useEffect(() => {
     if (selectedFile && readAt) markRead(selectedFile);
   }, [selectedFile, readAt, markRead]);
@@ -364,7 +362,7 @@ function FilePanel({
   const [pageCounts, setPageCounts] = useState<Record<string, number>>({});
 
   const { uploadProgress, uploadSaving, cancelUpload, uploadError, setUploadError, fileInputRef, isDragOver, handleFileInputChange, handleDragEnter, handleDragLeave, handleDragOver, handleDrop } =
-    useFileUpload({ workspaceId, onRefreshFiles, away });
+    useFileUpload({ workspaceId, work, onRefreshFiles, away });
 
   const setFileContent = useCallback((next: React.SetStateAction<string | null>) => {
     if (!selectedFile) return;
@@ -426,6 +424,11 @@ function FilePanel({
   useEffect(() => {
     if (htmlChanged && htmlArtifactPath) cache.invalidate(htmlArtifactPath);
   }, [htmlChanged, htmlArtifactPath, cache]);
+  // So is one another chat's agent answers comments on, a bot's above all.
+  useAnsweredElsewhere({
+    workspaceId, threadId: threadId ?? null, readAt: readAt || null, onAnswer: cache.invalidate,
+    path: comments && !fileCommentStore && !edit.isEditing ? selectedFile : null,
+  });
 
   // Replay the tab's own location whenever it comes back to the front. A
   // location the tab has already been to is a replay; a new one is an ask.
@@ -466,11 +469,12 @@ function FilePanel({
     }
     tabs.forgetPaths(paths);
   }, [tabs, forgetTab, forgetChanged, cache]);
-  const selection = useFileSelection({ workspaceId, filteredSortedFiles: filter.filteredSortedFiles, targetDirectory: scopeDir, onRefreshFiles, onDeleted: forgetDeleted, away });
+  const selection = useFileSelection({ workspaceId, work, filteredSortedFiles: filter.filteredSortedFiles, targetDirectory: scopeDir, onRefreshFiles, onDeleted: forgetDeleted, away });
   // A restore offer holds the folder's backup until the reader answers it.
   const restoreOffered = !!wsData?.files_restore_offered_at;
   const backup = useFileBackup({
     workspaceId,
+    work,
     files,
     readOnly,
     computerId: wsData?.computer_id ?? null,
@@ -481,7 +485,7 @@ function FilePanel({
   const { setDeleteError } = selection;
   const { setBackupResult } = backup;
 
-  const { open: treeOpen, setOpen: setTreeOpen } = useTreeOpen(workspaceId, narrow);
+  const { open: treeOpen, setOpen: setTreeOpen } = useTreeOpen(workspaceId, narrowOrUnmeasured);
   // The empty tab is the listing itself, laid across the whole body whatever
   // the column's own state; a file opened from it narrows it to the column,
   // or folds it away for a reader who keeps the column folded.
@@ -515,6 +519,7 @@ function FilePanel({
     files,
     workspaceStatus: wsData?.status,
     resolveFileFn,
+    workspaceId,
     getRecentWritePaths,
     onBeforeOpen,
     clearSearch,
@@ -566,9 +571,7 @@ function FilePanel({
     : null;
   // A workspace file copied into that Drive, from the tree's menu: the file the
   // picker is open for.
-  // The workspace is kept with the path: the panel can be given another
-  // workspace while the dialog is up, and the copy is of the file chosen.
-  const [saveToDrive, setSaveToDrive] = useState<{ workspaceId: string; path: string } | null>(null);
+  const [saveToDrive, setSaveToDrive] = useState<string | null>(null);
 
 
   // The chat's status, which the Status tab follows: a market watch, or a
@@ -616,9 +619,9 @@ function FilePanel({
     } else if (action === 'download-many') {
       void downloads.downloadMany([...selection.selectedPaths]);
     } else if (action === 'save-to-drive') {
-      setSaveToDrive({ workspaceId, path: filePath });
+      setSaveToDrive(filePath);
     }
-  }, [onAddContext, openFileAt, downloads, selection.selectedPaths, setContextMenu, tabs, workspaceId]);
+  }, [onAddContext, openFileAt, downloads, selection.selectedPaths, setContextMenu, tabs]);
 
   /**
    * Coming back to a tab whose file the agent has rewritten re-reads it. The
@@ -814,7 +817,7 @@ function FilePanel({
   const liveViews: PanelLauncher[] = readOnly ? [] : liveViewsFor(offered).flatMap((view): PanelLauncher[] => {
     if ('pack' in view) {
       const { key, labelKey, icon, kind, ask } = view.pack;
-      return [{ key, label: t(labelKey), icon, open: () => { cancelPending(); tabs.openTab(kind, ask({ workspaceId, persist: persistStrip })); } }];
+      return [{ key, label: t(labelKey), icon, open: () => { cancelPending(); tabs.openTab(kind, ask({ workspaceId, persist: persistTabs })); } }];
     }
     return browserView && workspaceId && browserHere ? [{ key: 'browser', label: t('filePanel:browserTab'), icon: Globe, open: () => { cancelPending(); tabs.openBrowser(); } }] : [];
   });
@@ -829,6 +832,8 @@ function FilePanel({
   // The thread's Status is one tab, so picking it again brings that tab
   // forward. A panel with no thread (the gallery's) has no Status to show.
   const openSettings = workspaceComputerAction(wsData, !readOnly && capabilities.machineSettings);
+  const settingsWorkspace = !readOnly && capabilities.machineSettings && wsData && !isHomeWorkspace(wsData) ? wsData : null;
+  const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
   const openStatus = threadId ? () => { cancelPending(); tabs.openStatus(); } : null;
 
   // A right click on the new tab button picks what the tab opens on: the
@@ -866,7 +871,7 @@ function FilePanel({
         onClose={closeTabs}
         onPin={tabs.pinTab}
         transcript={transcript}
-        onNewTab={singleFileMode || readOnly ? null : newTab}
+        onNewTab={readOnly ? null : newTab}
         newTabMenu={newTabMenu}
         // A panel locked to one file still replaces it in place, and a step
         // only revisits what this panel already showed.
@@ -878,9 +883,6 @@ function FilePanel({
         treeOpen={treeShown}
         // On the empty tab the tree is the tab, not a column to fold.
         onToggleTree={singleFileMode || activeTab.kind !== 'file' ? null : () => setTreeOpen((v) => !v)}
-        // Locked to one file, the panel has no tree to pin the store in, so
-        // the strip offers it instead.
-        onOpenMemory={singleFileMode && stores ? openMemory : null}
         expanded={expanded}
         onToggleExpanded={onToggleExpanded}
         onPanelClose={closePanel}
@@ -1125,6 +1127,7 @@ function FilePanel({
               previews={previews.previews}
               onOpenPreview={openPreviewTab}
               pinned={pinned}
+              onOpenWorkspaceSettings={settingsWorkspace ? () => { cancelPending(); setWorkspaceSettingsOpen(true); } : null}
               onOpenSettings={openSettings ? () => { cancelPending(); openSettings(); } : null}
               filesRestoreIncomplete={filesRestoreIncomplete}
               truncatedAt={filesTruncated ? files.length : null}
@@ -1138,6 +1141,11 @@ function FilePanel({
         </div>
 
       <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileInputChange} />
+
+      {settingsWorkspace && (
+        <WorkspaceSettingsHost open={workspaceSettingsOpen} workspaceId={settingsWorkspace.workspace_id}
+          workspaceName={settingsWorkspace.name} onClose={() => setWorkspaceSettingsOpen(false)} />
+      )}
 
       {contextMenu && (
         <FileContextMenu
@@ -1169,9 +1177,9 @@ function FilePanel({
       {saveToDrive && (
         <Suspense fallback={null}>
           <SaveToDrive
-            name={saveToDrive.path.split('/').pop() || saveToDrive.path}
+            name={saveToDrive.split('/').pop() || saveToDrive}
             // The bytes a download gives, whatever the file is.
-            read={async () => (await downloadFileAsArrayBufferFn(saveToDrive.workspaceId, saveToDrive.path)).buffer}
+            read={async () => (await downloadFileAsArrayBufferFn(workspaceId, saveToDrive)).buffer}
             onClose={() => setSaveToDrive(null)}
             onOpenFolder={openDriveFolder}
           />
@@ -1183,6 +1191,17 @@ function FilePanel({
     {confirmDialog}
     </RouteLeaveGuardContext>
   );
+}
+
+/**
+ * One mount per workspace. A host points its panel at another workspace while
+ * it is up, and everything the panel holds by path (the files picked for a
+ * delete, the tree's search and folder, a page count) names a different file
+ * there. What runs on past the switch is held here.
+ */
+function FilePanel(props: FilePanelProps): React.ReactElement {
+  const work = usePanelWork();
+  return <WorkspacePanel key={props.workspaceId} work={work} {...props} />;
 }
 
 export default FilePanel;

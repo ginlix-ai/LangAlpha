@@ -84,10 +84,6 @@ vi.mock('@/pages/Dashboard/utils/api', () => ({
   pollCodexDevice: vi.fn(async () => ({})),
   getCodexOAuthStatus: vi.fn(async () => ({ connected: false })),
   disconnectCodexOAuth: vi.fn(async () => ({})),
-  initiateClaudeOAuth: vi.fn(async () => ({})),
-  submitClaudeCallback: vi.fn(async () => ({})),
-  getClaudeOAuthStatus: vi.fn(async () => ({ connected: false })),
-  disconnectClaudeOAuth: vi.fn(async () => ({})),
 }));
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({

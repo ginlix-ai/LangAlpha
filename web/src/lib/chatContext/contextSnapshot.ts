@@ -23,6 +23,14 @@ import { useEffect, useSyncExternalStore } from 'react';
 /** The `widget_type` of what a ShowWidget widget in the chat sent with a message. */
 export const SHOW_WIDGET_CONTEXT_TYPE = 'chat.show_widget';
 
+/** The `widget_type` of what the user did in a connector's page in the chat. */
+export const MCP_APP_CONTEXT_TYPE = 'chat.mcp_app';
+
+/** Whether a card is from something in one chat, and so in that chat's box alone. A dashboard's is in every box. */
+export function isChatCard(card: WidgetContextSnapshot): boolean {
+  return card.widget_type.startsWith('chat.');
+}
+
 export interface WidgetContextSnapshot {
   widget_type: string;
   widget_id: string;
@@ -37,12 +45,15 @@ export interface WidgetContextSnapshot {
   /** Structured raw payload — persisted to query_metadata.widget_contexts for replay. */
   data: Record<string, unknown>;
   /**
-   * Optional JPEG data URL for chart-bearing widgets. Backend frontend code
+   * Optional JPEG or PNG data URL for chart-bearing widgets. Backend frontend code
    * splits this into a separate MultimodalContext(type='image') item so the
    * existing modality gate handles vision-vs-text-only routing.
    */
   image_jpeg_data_url?: string;
 }
+
+/** A card on a sent message. One read by a running turn keeps its raw data only when it has no text to draw. */
+export type SentCard = Omit<WidgetContextSnapshot, 'data'> & Partial<Pick<WidgetContextSnapshot, 'data'>>;
 
 export interface WidgetContextExporters {
   /** Snapshot the entire widget. Always required. */

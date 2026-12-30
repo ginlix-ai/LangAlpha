@@ -22,7 +22,7 @@ describe('DriveList', () => {
     await act(() => i18n.changeLanguage('en-US'));
     const ctx = {
       here: personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
@@ -39,7 +39,7 @@ describe('DriveList', () => {
   it('marks the open file when the URL spells it in another case', () => {
     const ctx = {
       here: personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
     } as DriveContextValue;
     const { container } = renderWithProviders(
       <DriveContext value={ctx}>
@@ -53,7 +53,7 @@ describe('DriveList', () => {
     const open = vi.fn();
     const ctx = {
       here: personalHere('shared'), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open,
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
@@ -70,7 +70,7 @@ describe('DriveList', () => {
     const trash = vi.fn();
     const ctx = {
       here: knowledgeHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash, leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask,
+      trash, leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask,
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
@@ -93,7 +93,7 @@ describe('DriveList', () => {
   it('says how a knowledge base fills when it is empty, with no upload', () => {
     const ctx = {
       here: knowledgeHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
@@ -116,7 +116,7 @@ describe('DriveList', () => {
   it('held to an entry, names neither the space nor the folders above the entry', () => {
     const ctx = {
       here: knowledgeHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'panel' as const, fileCrumbs: false, ask: askStub(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'panel' as const, fileCrumbs: false, ask: askStub(),
       within: { path: 'pack', name: 'pack' },
     } as DriveContextValue;
     const list = (dir: string) => (

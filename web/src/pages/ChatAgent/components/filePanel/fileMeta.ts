@@ -2,7 +2,6 @@ import { File, FileImage, FileText } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { fileExtension, fileKind, fileKindIcon } from '../../utils/filePaths';
 import { AGENT_SYSTEM_DIRS, LARGE_TOOL_RESULTS_DIR, LEGACY_ROOT_DIRS } from '@/pages/ChatAgent/utils/agentPaths.generated';
-import type { SortOption } from './types';
 import type { FocusViewer } from './useFileFocus';
 
 /** The one extension reader; re-exported here for the panel's own callers. */
@@ -83,12 +82,6 @@ export function getAvailableTypes(filePaths: string[]): string[] {
   // Fixed display order, filtered to only those present
   return ['Docs', 'Code', 'Data', 'Image', 'Other'].filter((t) => types.has(t));
 }
-
-export const SORT_OPTIONS: SortOption[] = [
-  { value: 'name-asc', label: 'Name A-Z' },
-  { value: 'name-desc', label: 'Name Z-A' },
-  { value: 'type', label: 'Type' },
-];
 
 export function sortFiles(filePaths: string[], sortBy: string): string[] {
   const sorted = [...filePaths];

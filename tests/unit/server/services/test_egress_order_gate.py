@@ -82,7 +82,7 @@ def _grant(**overrides) -> dict:
         "server_name": None,
         "destination_url": DESTINATION,
         "allowed_methods": ["POST"],
-        "tool_denylist": [],
+        "granted_capabilities": ["account", "paper_trading", "trading"],
         "tool_direct_only": [],
         "grant_status": "active",
         "connection_status": "connected",
@@ -148,7 +148,8 @@ async def _prepare(*, body: bytes | None = None, headers=None, attempt=_UNSET):
             "src.server.services.egress.credentials.ensure_fresh_access_token",
             AsyncMock(
                 return_value=AccessToken(
-                    access_token="vendor-token", token_type="Bearer", generation=1
+                    access_token="vendor-token", token_type="Bearer", generation=1,
+                    server_url=DESTINATION,
                 )
             ),
         ),

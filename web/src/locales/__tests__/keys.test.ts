@@ -108,7 +108,8 @@ const VAR = /\{\{\s*-?\s*([A-Za-z_$][\w$]*)/g;
 const FILLED = new Set(Object.keys(i18n.options.interpolation?.defaultVariables ?? {}));
 
 function stringVariants(obj: unknown, key: string): string[] {
-  return PLURAL_SUFFIXES.map((suffix) => lookup(obj, key + suffix)).filter((v): v is string => typeof v === 'string');
+  // `_pc` is the same call's text in the Windows app (`lib/hereT.ts`).
+  return [...PLURAL_SUFFIXES, '_pc'].map((suffix) => lookup(obj, key + suffix)).filter((v): v is string => typeof v === 'string');
 }
 
 /** The source from `start` (an opening bracket) to its match, skipping
@@ -325,6 +326,18 @@ describe('zh-CN covers the whole en-US catalog', () => {
   });
 });
 
+// A key's `_pc` text is what the Windows app reads in its place (`lib/hereT.ts`).
+describe('the words for a PC', () => {
+  const MACS = /\bMac\b|macOS|System Settings|Login Items|系统设置|登录项/;
+
+  it.each([['en-US', enUS], ['zh-CN', zhCN]] as const)('stand beside a Mac text and never name a Mac (%s)', (_name, catalog) => {
+    const pc = leaves(catalog).filter((key) => key.endsWith('_pc'));
+    expect(pc.length).toBeGreaterThan(20);
+    expect(pc.filter((key) => typeof lookup(catalog, key.slice(0, -'_pc'.length)) !== 'string')).toEqual([]);
+    expect(pc.filter((key) => MACS.test(String(lookup(catalog, key))))).toEqual([]);
+  });
+});
+
 // The catalog above is what a build with the selected packs ships. Each folder
 // on disk also has to hold up alone, read raw: base's is a build with no pack,
 // and a pack's namespaces and the keys it adds to base's (`+<ns>`) ship only
@@ -380,11 +393,11 @@ describe('Trans slots', () => {
 
 // ── zh-CN house rules ─────────────────────────────────────
 //
-// Two rules a translation pass keeps breaking, checked over the whole catalog
+// Three rules a translation pass keeps breaking, checked over the whole catalog
 // since a new key is where they slip in. A product name or a code term beside
 // Chinese takes a space on each side ("在 E2B 上"), and "Agent" and "Chief of
 // Staff" are product names, left in English rather than rendered as 智能体 or
-// 幕僚长.
+// 幕僚长. The reader is 你 throughout, never the formal 您.
 describe('zh-CN house rules', () => {
   const values = leaves(zhCN).map((key) => [key, String(lookup(zhCN, key))] as const);
 
@@ -395,5 +408,9 @@ describe('zh-CN house rules', () => {
 
   it('never translates Agent or Chief of Staff', () => {
     expect(values.filter(([, v]) => /智能体|幕僚长/.test(v)).map(([k]) => k)).toEqual([]);
+  });
+
+  it('addresses the reader as 你', () => {
+    expect(values.filter(([, v]) => v.includes('您')).map(([k]) => k)).toEqual([]);
   });
 });

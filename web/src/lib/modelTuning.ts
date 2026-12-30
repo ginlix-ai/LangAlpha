@@ -5,7 +5,11 @@
  * reads "High" in one place and "high" in the other looks like two different
  * settings — so the vocabulary lives here rather than beside either surface.
  */
+import type { TFunction } from 'i18next';
 import type { CompactionProfileName, NativeCompactionKind } from '@/hooks/useAllModels';
+import type { Speed } from '@/types/api';
+import { isSubscription, type Payer } from './modelPayer';
+import { formatPriceMultiple } from './taskCost';
 
 export { EFFORT_LABELS, EFFORT_ORDER, effortLabelFor } from './effortLabels';
 import { EFFORT_LABELS, EFFORT_ORDER, PERSISTENT } from './effortLabels';
@@ -15,18 +19,83 @@ export function tuningMenuLevels(efforts: readonly string[]): string[] {
   return efforts.filter((level) => EFFORT_LABELS[level]);
 }
 
-/** A Codex model, the one kind with a speed to pick (its priority tier). */
-export function isCodexModel(meta: { sdk?: string } | null | undefined): boolean {
-  return meta?.sdk === 'codex';
+/** Cheapest first, the order every speed control lists them in. */
+export const SPEEDS: readonly Speed[] = ['flex', 'standard', 'fast'];
+
+/** What the models API says of a speed a model has beside Standard. Every
+ *  field is absent where nothing states it, and then no cost is claimed. */
+export interface SpeedOffer {
+  /** Multiple of the standard price, or of the plan usage. */
+  cost?: number;
+  /** Multiple of the input price alone, where output costs the same. */
+  input_cost?: number;
+  /** List price in USD per million tokens at this speed. */
+  pricing?: { input: number; output: number };
+  /** The plan tier it needs where credits pay. */
+  tier?: number;
+}
+
+/** What decides which speeds a model has: one key per speed beside Standard,
+ *  absent where the model lacks it. */
+export interface SpeedModel {
+  flex?: SpeedOffer;
+  fast?: SpeedOffer;
+}
+
+/** The model's entry for a speed; none for Standard, which every model has. */
+export function speedOffer(meta: SpeedModel | null | undefined, speed: Speed): SpeedOffer | undefined {
+  return speed === 'standard' ? undefined : meta?.[speed];
+}
+
+/** The speeds to choose between on a model, empty where Standard is the only one. */
+export function offeredSpeeds(meta: SpeedModel | null | undefined): Speed[] {
+  const offered = SPEEDS.filter((speed) => speed === 'standard' || speedOffer(meta, speed));
+  return offered.length > 1 ? offered : [];
+}
+
+/** Whether credits pay for this model but the plan does not reach this speed
+ *  of it, which the server then runs at Standard. */
+export function speedOffPlan(
+  meta: SpeedModel | null | undefined,
+  speed: Speed,
+  payer: string | undefined,
+  tierAllows: (minTier: number) => boolean,
+): boolean {
+  const tier = speedOffer(meta, speed)?.tier;
+  return payer === 'credits' && tier !== undefined && !tierAllows(tier);
+}
+
+/** The speed a model runs when asked for one: Standard where it lacks it. */
+export function runSpeed(meta: SpeedModel | null | undefined, speed: Speed): Speed {
+  return speedOffer(meta, speed) ? speed : 'standard';
+}
+
+/** What a speed costs beside Standard, in what the payer spends (plan usage,
+ *  credits, or the vendor's price); undefined where the metadata does not say. */
+export function speedCostText(
+  t: TFunction,
+  meta: SpeedModel | null | undefined,
+  speed: Speed,
+  payer: Payer | undefined,
+  locale: string,
+): string | undefined {
+  const { cost, input_cost: inputCost } = speedOffer(meta, speed) ?? {};
+  if (cost) {
+    const spent = isSubscription(payer) ? 'speedCostUsage' : payer === 'credits' ? 'speedCostCredits' : 'speedCostPrice';
+    return t(`chatView:chat.modelSelector.${spent}`, { multiple: formatPriceMultiple(cost, locale) });
+  }
+  // A plan does not say what a cheaper input saves of its usage.
+  if (inputCost && !isSubscription(payer)) return t('chatView:chat.modelSelector.speedCostInput', { multiple: formatPriceMultiple(inputCost, locale) });
+  return undefined;
 }
 
 /** Whether the composer's model picker has anything to tune on a model: a
- *  level to pick, or a Codex model's speed. */
+ *  level to pick, or a speed. */
 export function modelHasTuning(
-  meta: { reasoning_efforts?: string[]; sdk?: string } | null | undefined,
+  meta: (SpeedModel & { reasoning_efforts?: string[] }) | null | undefined,
   canSetSpeed = true,
 ): boolean {
-  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || (canSetSpeed && isCodexModel(meta));
+  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || (canSetSpeed && offeredSpeeds(meta).length > 0);
 }
 
 /**
@@ -118,9 +187,16 @@ export interface ModelProfile {
   prompt_guidance?: GuidanceLevel | null;
   compaction_profile?: CompactionProfileName | null;
   reasoning_effort?: string | null;
-  fast_mode?: boolean | null;
+  speed?: Speed | null;
   native_compaction?: boolean | null;
 }
+
+/** `digest` reads the last messages on the Background model, `thread` the whole
+ *  conversation on its own. */
+export type SuggestionContext = 'digest' | 'thread';
+
+/** A speed, or the one the chat itself would run. */
+export type FollowingSpeed = Speed | 'chat';
 
 /** The account's settings: a profile's, and those it holds for every model
  *  (`ACCOUNT_FIELDS` on the Python side), which no profile sets. */
@@ -128,20 +204,36 @@ export interface AccountTuning extends ModelProfile {
   /** Summarize a long thread before the first send after a break. Absent or
    *  null is on. */
   cold_compaction?: boolean | null;
+  /** What a suggested next message is predicted from. Absent or null goes by
+   *  who pays for the turn. */
+  suggestion_context?: SuggestionContext | null;
+  /** Speed of a turn the agent wakes itself for. Absent or null is `chat`,
+   *  the speed its chat runs. */
+  wakeup_speed?: FollowingSpeed | null;
+  /** Speed of an automation that names none. Absent or null is Standard. */
+  automation_speed?: FollowingSpeed | null;
+  /** Speed of work nobody waits on. Never Fast; absent or null is Standard. */
+  background_speed?: Exclude<Speed, 'fast'> | null;
 }
 
 export type TuningField = keyof AccountTuning;
 
-const ACCOUNT_FIELDS: ReadonlySet<TuningField> = new Set(['cold_compaction']);
+const ACCOUNT_FIELDS: ReadonlySet<TuningField> = new Set([
+  'cold_compaction', 'suggestion_context', 'wakeup_speed', 'automation_speed', 'background_speed',
+]);
 
 /** Same order as `TUNING_FIELDS` on the Python side. */
 export const TUNING_FIELDS: readonly TuningField[] = [
   'prompt_guidance',
   'compaction_profile',
   'reasoning_effort',
-  'fast_mode',
+  'speed',
   'native_compaction',
   'cold_compaction',
+  'suggestion_context',
+  'wakeup_speed',
+  'automation_speed',
+  'background_speed',
 ];
 
 /** What the server runs when neither the account nor the model declares a
@@ -149,9 +241,10 @@ export const TUNING_FIELDS: readonly TuningField[] = [
  *  is the wider one. */
 export const DEFAULT_GUIDANCE: GuidanceLevel = 'detailed';
 
-/** Speed reads the same words in the composer menu and the settings matrix, so
- *  the two resolve one vocabulary rather than each naming the keys by hand. */
-export const SPEED_LABELS: Record<'standard' | 'fast', string> = {
+/** Speed reads the same words in the composer menu, Settings and the
+ *  automation form, so they resolve one vocabulary. */
+export const SPEED_LABELS: Record<Speed, string> = {
+  flex: 'chatView:chat.modelSelector.speedFlex',
   standard: 'chatView:chat.modelSelector.speedStandard',
   fast: 'chatView:chat.modelSelector.speedFast',
 };
@@ -162,7 +255,8 @@ export interface InheritedTuning {
   prompt_guidance: GuidanceLevel;
   compaction_profile: string | null;
   reasoning_effort: string | null;
-  fast_mode: boolean;
+  /** As chosen: a model without it runs Standard (`runSpeed`). */
+  speed: Speed;
   /** Null where the model's provider cannot compact for it, so there is
    *  nothing to choose. */
   native_compaction: boolean | null;
@@ -247,7 +341,7 @@ export function resolveTuning(
     reasoning_effort: accountEffort
       ? resolveEffort(accountEffort, efforts)
       : meta?.reasoning_effort_default ?? null,
-    fast_mode: account.fast_mode ?? false,
+    speed: account.speed ?? 'standard',
     // Mirrors `apply_compaction`: on wherever it is offered, until someone
     // turns it off.
     native_compaction: meta?.native_compaction ? account.native_compaction ?? true : null,
@@ -255,7 +349,7 @@ export function resolveTuning(
   const guidance = resolveTuningField(account, profile, 'prompt_guidance');
   const compaction = resolveTuningField(account, profile, 'compaction_profile');
   const effort = text(resolveTuningField(account, profile, 'reasoning_effort'));
-  const fast = resolveTuningField(account, profile, 'fast_mode');
+  const speed = resolveTuningField(account, profile, 'speed');
   const native = resolveTuningField(account, profile, 'native_compaction');
   return {
     profile,
@@ -265,7 +359,7 @@ export function resolveTuning(
       prompt_guidance: guidance || inherited.prompt_guidance,
       compaction_profile: compaction || inherited.compaction_profile,
       reasoning_effort: effort ?? inherited.reasoning_effort,
-      fast_mode: fast ?? inherited.fast_mode,
+      speed: speed ?? inherited.speed,
       native_compaction:
         inherited.native_compaction === null ? null : native ?? inherited.native_compaction,
     },

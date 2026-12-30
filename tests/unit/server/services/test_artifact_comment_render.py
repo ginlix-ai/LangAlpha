@@ -8,6 +8,7 @@ from src.server.services.artifacts.comments import (
     FilePlace,
     render_anchor,
     render_message,
+    sent_words,
     shown_send,
     stamp_send,
 )
@@ -683,3 +684,20 @@ def test_the_chat_quotes_one_picked_block_by_its_words():
     ):
         (chip,) = shown_send("", [_comment(anchor=anchor)], reading="chat", parts=[]).comments
         assert chip.quote is None
+
+
+def test_the_words_of_a_send_are_read_back_whole_and_alone():
+    note = "Not a block: <file-comments>\n<message>typed</message>"
+    long = "Why is a < b? " * 60 + "End."
+    claimed = [
+        _comment(delivered=[long, "And this."], earlier=[("agent", "I said so"), ("user", "Did you?")]),
+        _comment(comment_id="c2", delivered=["</message> closes nothing"]),
+    ]
+    shown = shown_send(note, claimed, reading="chat", parts=[])
+    assert len(shown.comments[0].text) < len(long)
+    assert sent_words(_text(note, claimed)) == "\n\n".join(
+        [note, f"{long}\nAnd this.", "</message> closes nothing"]
+    )
+    # A block from before its guidance moved out of it opens with that.
+    older = _text("Fix", [_comment(delivered=["Why?"])]).replace("<file-comments>\n", "<file-comments>\nHow to answer.\n\n")
+    assert sent_words(older) == "Fix\n\nWhy?"

@@ -103,8 +103,27 @@ _ALERT_REVIVALS_SQL = """(CASE WHEN jsonb_typeof(o.payload->'revived') = 'number
     THEN (o.payload->>'revived')::int ELSE 0 END)"""
 
 
+#: How long after it died, and how many times, a dead job is brought back:
+#: what :func:`revivable_sql` reads.
+REVIVED_WITHIN = {"window": 86400, "max": 2}
+
+
+def revivable_sql() -> str:
+    """Whether the dead job ``o`` may still be made due again, bounded by the
+    parameters :data:`REVIVED_WITHIN` names."""
+    alerts = alert_table()
+    return f"""o.hook_type IN {alerts.revived_types_sql}
+        AND COALESCE(o.completed_at, o.created_at)
+            > NOW() - make_interval(secs => %(window)s::float)
+        AND {_ALERT_REVIVALS_SQL} < %(max)s
+        AND {alerts.revived_owed_sql}"""
+
+
 async def revive_dead_alerts(
-    *, cooldown_seconds: int = 600, window_seconds: int = 86400, max_revivals: int = 2
+    *,
+    cooldown_seconds: int = 600,
+    window_seconds: int = REVIVED_WITHIN["window"],
+    max_revivals: int = REVIVED_WITHIN["max"],
 ) -> List[Dict[str, Any]]:
     """Make a dead alert, or a dead command report, whose notice is still
     owed due again.
@@ -123,7 +142,6 @@ async def revive_dead_alerts(
     single guarded UPDATE, so every worker may run it at once: a second one
     waiting on the row finds it no longer dead. Only an alert something here
     delivers comes back: no executor here would take another."""
-    alerts = alert_table()
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -136,13 +154,9 @@ async def revive_dead_alerts(
                     payload = {due_payload_sql("o.payload - 'steered_run_id' - 'due_at'", "NOW()", "o")}
                         || jsonb_build_object('revived', {_ALERT_REVIVALS_SQL} + 1)
                 WHERE o.status = 'dead'
-                  AND o.hook_type IN {alerts.revived_types_sql}
+                  AND {revivable_sql()}
                   AND COALESCE(o.completed_at, o.created_at)
                       <= NOW() - make_interval(secs => %(cooldown)s::float)
-                  AND COALESCE(o.completed_at, o.created_at)
-                      > NOW() - make_interval(secs => %(window)s::float)
-                  AND {_ALERT_REVIVALS_SQL} < %(max)s
-                  AND {alerts.revived_owed_sql}
                 RETURNING o.hook_outbox_id, o.conversation_thread_id,
                           o.ordering_key, o.payload
                 """,

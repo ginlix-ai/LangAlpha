@@ -29,6 +29,16 @@ from src.server.models.conversation import WorkspaceThreadListItem
 logger = logging.getLogger(__name__)
 
 BotReach = Literal["all", "workspace"]
+#: Whose a bot is: a person's, or a shared workspace's, which lives there for
+#: its people (``models/workspace_bot.py``).
+BotOwnerKind = Literal["person", "workspace"]
+#: Why a workspace bot listed in another workspace's group chat cannot be
+#: called there: its workspace answers no other workspace's calls
+#: (``outside_calls_off``, the default) or keeps its work inside it from the
+#: caller (``kept_inside``), the chat's workspace keeps members' bots out
+#: (``members_bots_off``), or the caller is not in the bot's workspace
+#: (``not_for_you``).
+BotUnavailable = Literal["outside_calls_off", "members_bots_off", "kept_inside", "not_for_you"]
 WorkStyle = Literal["hand_off", "in_chat", "auto"]
 ReplyStyle = Literal["messages", "one_answer"]
 BotTone = Literal["brief", "warm", "formal"]
@@ -320,11 +330,25 @@ class BotOptionsOut(BaseModel):
 
 class BotLastMessage(BaseModel):
     """The last words of a bot's chat: its reply in the latest turn that has
-    words, else what its owner sent in that turn."""
+    words, else what its owner sent in that turn; or its latest answer in a
+    group chat, when that is newer."""
 
     author: Literal["bot", "user"] = Field(description="Whose words these are.")
     text: str = Field(description="Their head as one line of plain text, cut short.")
-    at: datetime = Field(description="When that turn was sent.")
+    at: datetime = Field(description="When that turn was sent, or that answer posted.")
+
+
+class SharedBotInfo(BaseModel):
+    """The shared workspace a workspace bot lives in, as the bot list gives
+    it to someone that workspace reaches."""
+
+    workspace_id: str
+    workspace_name: Optional[str] = Field(None, description="The workspace's name now.")
+    may_edit: bool = Field(
+        False,
+        description="The caller may change it and its memory, move or delete it "
+        "(/api/v1/workspace-bots): a manager of its workspace, or its maker.",
+    )
 
 
 class BotOut(BaseModel):
@@ -348,14 +372,22 @@ class BotOut(BaseModel):
     conversation: Optional[WorkspaceThreadListItem] = Field(
         None,
         description="That thread as the thread lists return it, run state "
-        "included. Its llm_model, reasoning_effort and fast_mode are the bot's "
+        "included. Its llm_model, reasoning_effort and speed are the bot's "
         "tuning, changed with PATCH /threads/{thread_id}.",
     )
     seats: list[BotSeat] = Field(
         default_factory=list,
         description="The shared workspaces it is in, one each, while its seats "
         "there count: its owner reaches it and its managers let members bring "
-        "their bots. Empty while bots in shared workspaces are off.",
+        "their bots. Empty while bots in shared workspaces are off, and for a "
+        "workspace bot, which lives in its workspace.",
+    )
+    shared: Optional[SharedBotInfo] = Field(
+        None,
+        description="A workspace bot of a shared workspace the caller reaches. "
+        "Its thread_id, conversation and last_message are the caller's own "
+        "private chat with it (null before POST /api/v1/workspace-bots/{bot_id}/chat "
+        "opens one); null for the caller's own bot.",
     )
     last_message: Optional[BotLastMessage] = Field(
         None, description="The last words of its chat; null before any."
@@ -379,6 +411,13 @@ class BotOwner(BaseModel):
     name: Optional[str] = None
 
 
+class BotHome(BaseModel):
+    """The shared workspace a workspace bot lives in."""
+
+    workspace_id: str
+    name: Optional[str] = None
+
+
 class WorkspaceBot(BaseModel):
     """A bot in a shared workspace, as its members see it."""
 
@@ -387,6 +426,30 @@ class WorkspaceBot(BaseModel):
     handle: str
     owner: BotOwner
     mine: bool = Field(description="The caller owns it, so may call it.")
+    callable: bool = Field(
+        False,
+        description="The caller may call it here: theirs, one whose owner lets others call it, "
+        "or a workspace bot not ``unavailable``.",
+    )
+    kind: BotOwnerKind = Field(
+        "person",
+        description="Whose bot it is: a person's, seated here, or a workspace's, which lives "
+        "in ``home_workspace`` and is listed in every chat here; ``owner.name`` is then the "
+        "workspace's name.",
+    )
+    home_workspace: Optional[BotHome] = Field(
+        None, description="For a workspace bot, the shared workspace it lives in."
+    )
+    unavailable: Optional[BotUnavailable] = Field(
+        None,
+        description="For a workspace bot of another workspace, why it cannot be called here; "
+        "null when it can.",
+    )
+    denied_by: Optional[Literal["organization", "deployment"]] = Field(
+        None,
+        description="For another person's bot that is not callable, who set the rule that keeps "
+        "people from calling each other's bots; null when that is its owner's choice.",
+    )
     added_at: datetime
     place: SeatPlace = Field(
         description="workspace: in the whole workspace; chats: in some of its chats."
@@ -505,4 +568,31 @@ class BotSuggestOut(BaseModel):
     )
     workspace_id: Optional[str] = Field(
         None, description="The workspace the bot's work seems to belong in, if any."
+    )
+
+
+class BotMemoryFile(BaseModel):
+    key: str = Field(
+        description="``open_work.md``, the bot's open work; ``memory/memory.md``, the index its "
+        "conversations open with; or ``memory/<name>.md``, a file the index points to."
+    )
+    content: str
+    modified_at: Optional[str] = None
+
+
+class BotMemoryOut(BaseModel):
+    """What a bot keeps for itself."""
+
+    files: list[BotMemoryFile]
+    truncated: bool = Field(False, description="There are more files than one answer lists.")
+
+
+class BotMemoryFileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=512)
+    content: str = Field(description="The whole file, replacing what it held.")
+    modified_at: Optional[str] = Field(
+        description="``modified_at`` as the read returned it, null for a file that is not "
+        "there. Once it was saved since, the write is refused (409 ``memory_changed``)."
     )

@@ -15,7 +15,7 @@ import { mediumTime } from '@/lib/format';
 import { indexName } from '@/lib/indices';
 import { providerLabel } from '@/lib/providerLabels';
 import { queryKeys } from '@/lib/queryKeys';
-import type { QuoteRow } from '@/lib/quotes';
+import type { QuoteRefresh, QuoteRow } from '@/lib/quotes';
 import { panelLiveness, rowLiveness, stateKey, type LivenessDot, type LivenessRow, type RowLiveness } from './feedLiveness';
 import { useShownQuotes, type ShownQuote } from '@/lib/quotes/liveQuotes';
 
@@ -28,8 +28,7 @@ const TOOLTIP_ORDER: readonly LivenessDot[] = ['warning', 'live', 'realtime', 'd
 interface CachedQuote {
   fields: FreshnessFields | null;
   source: string | null;
-  updatedAt: number;
-  fetching: boolean;
+  refresh: QuoteRefresh;
 }
 
 /**
@@ -44,19 +43,20 @@ function useCachedQuotes(shown: readonly ShownQuote[]): Record<string, CachedQuo
     const out: Record<string, CachedQuote> = {};
     for (const key of keys ? keys.split(',') : []) {
       const state = queryClient.getQueryState<QuoteRow | null>(queryKeys.quote.detail(key));
-      const fetching = state?.fetchStatus === 'fetching';
-      if (!state?.data) {
+      if (!state) continue;
+      const { dataUpdatedAt, errorUpdatedAt, fetchStatus } = state;
+      const refresh = { dataUpdatedAt, errorUpdatedAt, fetchStatus };
+      if (!state.data) {
         // Never answered because every read failed: that is no figure at all,
         // which says more than leaving the badge blank. A symbol no provider
         // has answers null, a success, and stays out.
-        if (state?.status === 'error') out[key] = { fields: null, source: null, updatedAt: 0, fetching };
+        if (state.status === 'error') out[key] = { fields: null, source: null, refresh };
         continue;
       }
       out[key] = {
         fields: { tier: state.data.tier ?? null, freshness: state.data.freshness ?? null },
         source: state.data.freshness?.source ?? state.data.source ?? null,
-        updatedAt: state.dataUpdatedAt,
-        fetching,
+        refresh,
       };
     }
     return JSON.stringify(out);
@@ -102,7 +102,7 @@ export function LivenessBadge({ active }: { active: boolean }) {
   });
   const sources = [...new Set(rows.map((r) => providerLabel(r.source, t)).filter((s): s is string => !!s))];
   if (sources.length) lines.push(`${t('marketView:header.source')}: ${sources.join(', ')}`);
-  const answered = rows.map((r) => r.updatedAt).filter((at) => at > 0);
+  const answered = rows.map((r) => r.refresh.dataUpdatedAt).filter((at) => at > 0);
   if (answered.length) lines.push(t('settings:menubar.feed.updated', { time: mediumTime(Math.min(...answered), locale) }));
 
   const liveness = panelLiveness(rows, now);

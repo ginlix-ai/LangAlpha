@@ -61,6 +61,17 @@ function stubScrollHeight(px: number): () => void {
   };
 }
 
+describe('MessageBubble: a message of cards alone', () => {
+  it('shows the card with no empty bubble over it', () => {
+    const widgetSnapshots = [{ widget_type: 'chat.chart', widget_id: 'c', label: 'SPY · 1D', captured_at: '2026-12-29T12:00:00Z', text: 'SPY', data: {} }];
+    const { container, unmount } = renderBubble(makeMessage({ content: '', widgetSnapshots }));
+    expect(screen.getByText('SPY · 1D')).toBeInTheDocument();
+    expect(container.querySelector('.pf-bubble')).toBeNull();
+    unmount();
+    expect(renderBubble(makeMessage({ widgetSnapshots })).container.querySelector('.pf-bubble')).not.toBeNull();
+  });
+});
+
 describe('MessageBubble — user copy action', () => {
   it('copies the user message content and flips to the copied state', async () => {
     renderBubble(makeMessage());

@@ -41,7 +41,7 @@ export function ToggleSwitch({ checked, onChange, disabled, className, ariaLabel
         className,
       )}
       style={{
-        backgroundColor: checked ? 'var(--color-accent-primary)' : 'var(--color-shell-fill, var(--color-bg-elevated))',
+        backgroundColor: checked ? 'var(--color-graphite)' : 'var(--color-shell-fill, var(--color-bg-elevated))',
         borderColor: checked
           ? 'var(--color-shell-fill, var(--color-border-muted))'
           : 'var(--color-shell-edge, var(--color-border-muted))',
@@ -51,7 +51,7 @@ export function ToggleSwitch({ checked, onChange, disabled, className, ariaLabel
         data-slot="switch-thumb"
         className={cn(
           'pointer-events-none inline-block h-4 w-4 transform rounded-[var(--cs-radius-mark,calc(infinity*1px))] shadow-sm ring-0 transition',
-          checked ? 'bg-white' : 'bg-[var(--color-shell-edge-hover,#fff)]',
+          checked ? 'bg-(--color-bg-page)' : 'bg-[var(--color-shell-edge-hover,#fff)]',
         )}
         style={{
           transform: checked ? 'translateX(16px)' : 'translateX(0)',

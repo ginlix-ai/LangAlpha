@@ -4,7 +4,7 @@
  * among it: a new grant reloads every frame open on the file.
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
-import type { ArtifactKind } from '@/types/artifacts';
+import type { AnsweredThread, ArtifactDestinations, ArtifactKind } from '@/types/artifacts';
 import { queryKeys } from '@/lib/queryKeys';
 
 export interface ArtifactRef {
@@ -75,10 +75,15 @@ export function refreshArtifactComments(
 /**
  * The record changed: a publish, an Update, a version keep updated cut, an
  * unshare, the setting toggled, a bind or unbind. Its detail, versions,
- * status and destinations are read again, and the workspace's share links,
- * which list what is shared.
+ * status and destinations are read again, and what lists it as shared: the
+ * workspace's share links, or the Drive's marks.
  */
-export function refreshArtifactRecord(qc: QueryClient, { artifactId, workspaceId }: ArtifactRef): void {
+export function refreshArtifactRecord(qc: QueryClient, { artifactId, workspaceId, kind }: ArtifactRef): void {
+  if (kind === 'drive_link') {
+    // By every file: the event names no entry. Only an open dialog holds one.
+    void qc.invalidateQueries({ queryKey: queryKeys.artifacts.allDriveLinks });
+    void qc.invalidateQueries({ queryKey: queryKeys.drive.linksAll });
+  }
   void qc.invalidateQueries({ queryKey: queryKeys.artifacts.detail(artifactId) });
   void qc.invalidateQueries({ queryKey: queryKeys.artifacts.versions(artifactId) });
   void qc.invalidateQueries({ queryKey: queryKeys.artifacts.status(artifactId) });
@@ -87,6 +92,40 @@ export function refreshArtifactRecord(qc: QueryClient, { artifactId, workspaceId
     void qc.invalidateQueries({ queryKey: queryKeys.artifacts.pathsIn(workspaceId) });
     void qc.invalidateQueries({ queryKey: queryKeys.shareLinks.byWorkspace(workspaceId) });
   }
+}
+
+/** The thread `answer` knows by `threadId`, as its own candidates or a bot's conversation. */
+function answeredThread(answer: ArtifactDestinations, threadId: string): AnsweredThread | undefined {
+  const bot = answer.bots?.find((b) => b.thread_id === threadId);
+  if (bot) return { thread_id: threadId, title: bot.name, usable: true };
+  return [answer.beside, answer.creator, answer.worked, answer.bound]
+    .find((thread) => thread?.thread_id === threadId) ?? undefined;
+}
+
+/**
+ * The file's comments now go to `to`, or where they go unbound (null). Every
+ * answer held for it says so before it is read again, so a comment sent while
+ * that read is out, or after it failed, never goes where they went before.
+ */
+export function putBinding(qc: QueryClient, artifactId: string, to: { threadId: string; title?: string | null } | null): void {
+  const queryKey = queryKeys.artifacts.destinationsOf(artifactId);
+  // The key holds the "Another chat…" searches too, which name no default.
+  qc.setQueriesData<ArtifactDestinations | unknown[] | null>({ queryKey }, (held) => {
+    if (!held || !('default' in held)) return held;
+    if (!to) return held.automatic ? { ...held, bound: null, default: held.automatic } : held;
+    const bound = { title: to.title ?? null, ...answeredThread(held, to.threadId), thread_id: to.threadId, usable: true };
+    return { ...held, bound, default: { ...held.default, rule: 'bound' as const, thread: bound } };
+  });
+  void qc.invalidateQueries({ queryKey });
+}
+
+/**
+ * A bot was made, changed or deleted: the list, and every file's
+ * destinations, which name the bots that can take its comments.
+ */
+export function refreshBots(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
+  void qc.invalidateQueries({ queryKey: queryKeys.artifacts.allDestinations });
 }
 
 /**
@@ -101,9 +140,11 @@ export function refreshArtifactThreads(qc: QueryClient): void {
  * A Drive file was trashed, restored, purged or saved, which no comment
  * event says: a file in the trash leaves every chat's queue and the list
  * markers, one brought back returns to them, and an agent's save can make
- * its chat the file's default destination.
+ * its chat the file's default destination. Its shared link closes and opens
+ * with it, so the marks of shared files go too.
  */
 export function refreshDriveComments(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: queryKeys.drive.linksAll });
   refreshArtifactComments(qc, EVERY_DRIVE_FILE, ALL);
 }
 
@@ -115,4 +156,6 @@ export function refreshEveryArtifact(qc: QueryClient): void {
   refreshArtifactThreads(qc);
   void qc.invalidateQueries({ queryKey: [...queryKeys.artifacts.all, 'versions'] });
   void qc.invalidateQueries({ queryKey: queryKeys.shareLinks.all });
+  void qc.invalidateQueries({ queryKey: queryKeys.artifacts.allDriveLinks });
+  void qc.invalidateQueries({ queryKey: queryKeys.drive.linksAll });
 }

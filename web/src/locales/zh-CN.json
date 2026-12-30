@@ -4,6 +4,8 @@
     "challenge": "服务器前的防火墙暂时拦下了这个请求，刷新页面后再试。"
   },
   "common": {
+    "viewUnavailable": "此处无法使用该视图。",
+    "viewFailed": "无法加载该视图，请重新加载页面后再试。",
     "submit": "提交",
     "staleBuild": {
       "title": "有新版本可用",
@@ -36,6 +38,7 @@
     "done": "完成",
     "failed": "失败",
     "language": "语言",
+    "languageNotSaved": "语言未能保存到你的账户，下次打开应用时可能会变回原来的语言。",
     "languageCurrent": "语言：{{language}}",
     "optional": "（可选）",
     "sortable": {
@@ -47,7 +50,9 @@
       "dropped": "{{name}} 已放到 {{over}} 的位置。",
       "cancelled": "已取消移动 {{name}}。"
     },
-    "infoAbout": "关于“{{name}}”"
+    "infoAbout": "关于“{{name}}”",
+    "quotedAsk": "“{{name}}”",
+    "deleting": "正在删除..."
   },
   "auth": {
     "login": "登录",
@@ -125,7 +130,11 @@
       "weakPassword": "密码还不符合要求。",
       "otpExpired": "链接无效或已过期。",
       "samePassword": "新密码不能与当前密码相同。",
-      "generic": "出错了，请重试。"
+      "generic": "出错了，请重试。",
+      "loginFailed": "登录失败",
+      "signupFailed": "注册失败",
+      "linkNotSent": "链接发送失败",
+      "emailNotSent": "邮件发送失败"
     }
   },
   "sidebar": {
@@ -182,7 +191,7 @@
     "threadCreated": "创建于",
     "threadModel": "模型",
     "threadTurns": "轮次",
-    "threadNeedsInput": "等待您的输入",
+    "threadNeedsInput": "等待你的输入",
     "threadUnseen": "已完成，尚未查看",
     "draft": "草稿",
     "draftPrefix": "草稿：",
@@ -202,10 +211,16 @@
       "settings": "设置",
       "showMore_one": "再显示 {{count}} 个",
       "showMore_other": "再显示 {{count}} 个",
-      "threadsIn": "Bot 交办的对话显示在",
+      "displayOptions": "Bot 显示选项",
+      "threadsIn": "对话显示在",
       "underBot": "Bot",
       "inWorkspace": "工作区",
       "inBoth": "两处",
+      "threadsOrder": "对话排序方式",
+      "orderCreated": "创建时间",
+      "threadsStart": "对话默认",
+      "startOpen": "展开",
+      "startFolded": "收起",
       "moreBots_one": "还有 {{count}} 个 Bot",
       "moreBots_other": "还有 {{count}} 个 Bot",
       "showFewer": "收起",
@@ -214,7 +229,11 @@
       "working": "工作中…",
       "waiting": "等你回复",
       "you": "你：{{text}}",
-      "noMessages": "还没有消息"
+      "noMessages": "还没有消息",
+      "sharedTitle": "{{workspace}} 的 {{name}}",
+      "livesIn": "在 {{workspace}}",
+      "unnamedWorkspace": "共享工作区",
+      "openFailed": "没能打开你和 {{name}} 的聊天，请重试。"
     }
   },
   "workspace": {
@@ -283,10 +302,10 @@
         "restoring": "正在从备份恢复文件…"
       }
     },
-    "notOnPlan": "您的套餐不支持此功能，请升级后使用。",
-    "tierLimitReached": "您的 {{tier}} 工作区数量已达上限。",
+    "notOnPlan": "你的套餐不支持此功能，请升级后使用。",
+    "tierLimitReached": "你的 {{tier}} 工作区数量已达上限。",
     "computerPreparing": "这台计算机仍在准备中，请在准备就绪后重试。",
-    "workspaceLimitReached": "您的工作区数量已达上限。",
+    "workspaceLimitReached": "你的工作区数量已达上限。",
     "options": "选项",
     "cosTryAsking": "试着问问",
     "cosStarter1": "这周我的分析师们都在做什么？",
@@ -304,7 +323,12 @@
     "filesUploadNote": "工作区创建后上传 · 单个文件最大 50 MB",
     "dragFilesHere": "拖放文件到此处或",
     "clickToBrowse": "点击浏览",
-    "cosWorksOn": "运行于"
+    "cosWorksOn": "运行于",
+    "deleteConfirm": {
+      "title": "删除工作区",
+      "ask": "确定要删除这个工作区吗？",
+      "cannotUndo": "此操作无法撤销，工作区中的所有数据都会被永久删除。"
+    }
   },
   "computer": {
     "nameLabel": "名称",
@@ -320,6 +344,7 @@
     "provider": {
       "label": "提供商",
       "daytonaDesc": "基于容器的沙箱",
+      "daytonaV2Desc": "微虚拟机（MicroVM），启动后接着之前的状态运行",
       "e2bDesc": "微虚拟机（MicroVM）",
       "dockerDesc": "在本机运行",
       "sshDesc": "任何 Linux 服务器或 Mac",
@@ -388,6 +413,8 @@
       "primary": "这是你的默认计算机。请先将另一台计算机设为默认，Home 会随之迁移过去。",
       "hasWorkspaces": "它上面有一个未列出的工作区。请查看列表后重试。",
       "busy": "这台计算机正忙，请稍后再试。",
+      "turnActive": "Home 中有对话仍在运行。请等它结束或先将其停止，再移除这台计算机。",
+      "commandRunning": "这台计算机上有命令仍在运行。请等它结束或在对应的对话中将其停止，再移除这台计算机。",
       "onlyComputer": "这是你唯一的计算机，无法移除。请先添加另一台计算机。",
       "handbackOwed": "{{mac}} 离线期间在这台计算机上写的文件还没复制回 Home。请等 {{mac}} 恢复连接后再试。"
     },
@@ -494,19 +521,21 @@
     },
     "ssh": {
       "filesBackup": "备份工作区文件",
-      "filesBackupHint": "在服务器上保留每个工作区文件的副本，文件夹丢失时可以恢复。版本控制和依赖文件夹不会备份。",
+      "filesBackupHint": "在服务器上保留副本，文件夹丢失时可以恢复。",
       "previewLabel": "预览",
-      "previewNotice": "连接自己的机器是一项新功能，请谨慎使用。Agent 可以执行所连接账户能做的任何操作，建议为它单独创建一个账户，而不是使用你自己的账户。",
-      "pairIntro": "请在要添加的机器（Linux 或 macOS）上，以 Agent 要使用的用户身份运行这条命令：",
+      "previewNotice": "Agent 可以执行你在那台计算机上的账户能做的任何操作。",
+      "pairIntro": "在你的 Linux 计算机或 Mac 上运行",
       "existingHelper": "现有助手",
       "existingSSH": "SSH 服务器",
-      "apt": "Ubuntu / Debian",
-      "standalone": "独立安装 · 无需 sudo",
       "showLink": "显示配对链接",
       "hideLink": "隐藏配对链接",
       "aptIntro": "适用于启用了 systemd 的 Ubuntu 22.04+ 或 Debian 12+。使用 WSL 时，请保持发行版运行。",
       "installApt": "通过 APT 安装",
-      "aptScope": "添加带签名的 APT 软件源，限制该源仅提供助手，然后安装或更新助手。需要 curl 和 sudo。",
+      "aptScope": "添加带签名的 APT 软件源，限制该源仅提供助手，然后安装或更新助手。如果这台机器开启了系统自动更新，助手也会随之更新。需要 curl 和 sudo。",
+      "restrictedNetwork": "网络访问受限？",
+      "restrictedInstall": "如果 Ubuntu 22.04 无法访问 APT 软件源，请向管理员索取安装脚本和适用于当前处理器的安装包。通过其他可信渠道核对校验值，运行安装脚本后再配对。",
+      "restrictedInstructions": "安装包使用说明",
+      "restrictedConnect": "配对仍需访问服务器和 SSH 网关。如果 SSH 端口被阻止，管理员启用备用连接后，0.6 及以上版本的助手可尝试通过 443 端口建立安全 WebSocket 连接。",
       "aptCommand": "APT 安装命令",
       "connectPackage": "请使用 0.3.0 或更高版本的助手。要更新，请按上方 APT 安装步骤操作。以普通用户身份运行以下命令，无需 sudo。",
       "connectCommand": "连接命令",
@@ -520,15 +549,14 @@
       "adoptInfo": "等待任务完成。安装软件包后，以当前连接的用户身份运行以下命令。连接会重启，计算机和文件会保留，无需重新配对。",
       "adoptCommand": "迁移命令",
       "linuxHelper": "Linux / WSL 助手",
-      "linuxSources": "使用镜像或本地安装包？",
-      "linuxSourceHelp": "运行命令前，将 HTTPS 镜像地址写入 ~/.langalpha/mirror，或将安装包按原文件名放入 ~/.langalpha/downloads/。请向管理员索取适用于你处理器的安装包。",
       "runtime": "Python 环境",
       "full": "完整",
       "minimal": "精简",
-      "reuse": "复用 Python 和本地安装包",
+      "reuse": "使用这台计算机上已有的 Python 和安装包",
+      "aboutSize": "约 {{size}}。",
+      "reuseSaves": "使用这台计算机上已有的 Python 和安装包（约节省 {{size}}）",
       "nextStart": "更改将在下次启动此计算机时生效。",
       "stopFirst": "计算机断开连接后可以更改这些设置。",
-      "recommendReuse": "建议复用，预计可节省 {{size}}。",
       "checkingFiles": "正在检查本地文件…",
       "downloadingFiles": "已下载 {{done}}，共 {{total}}",
       "installingFiles": "正在安装 Python 包…",
@@ -536,18 +564,11 @@
       "reusedPackages_one": "已复用 {{count}} 个包",
       "preparingRuntime": "正在配置 Python…",
       "saveFailed": "无法保存 Python 环境设置。请刷新后重试。",
-      "fullTools": "包含数据分析、文档和浏览器工具。",
-      "minimalTools": "仅包含基础 Python 工具。需要 pandas、文档或浏览器工具时，可在计算机详情中切换到完整版。",
-      "estimatedDownload": "预计下载量",
-      "compareDownloads": "完整 {{full}} · 精简 {{minimal}}",
-      "alreadyHere": "此选项所需的文件可能已在本地。",
+      "fullTools": "数据分析、文档和浏览器工具。",
+      "minimalTools": "仅基础 Python，之后可切换到完整版。",
+      "alreadyHere": "这台计算机上已有所需文件。",
       "preferMinimal": "磁盘空间不足，建议选择精简版并预留安装空间。",
-      "pythonFound": "检测到系统 Python 3.12。",
-      "localMatches": "找到 {{matches}} 个匹配的包。",
-      "estimatedSavings": "复用预计可节省 {{size}}。",
-      "typicalSizes": "首次下载通常为完整版 520 MiB 或精简版 75 MiB。",
       "reuseHint": "检查系统 Python、pip 和 uv 缓存、本地环境及 ~/.langalpha/wheels/。仅复用通过校验的文件，缺少的文件会自动下载。",
-      "linuxIntro": "在 Linux 或 WSL 中以普通用户身份运行。此命令会通过 systemd 安装后台服务，无需 SSH 服务器。请保持 WSL 运行以维持连接。",
       "pairIntroLocal": "请在运行 {{brand}} 的这台电脑的终端里，以 Agent 要使用的用户身份运行这条命令。要添加其他机器，请手动设置。",
       "pairLoading": "正在获取命令...",
       "viewScript": "查看脚本",
@@ -561,7 +582,7 @@
       "limitReached_one": "最多可以添加 {{count}} 台 SSH 计算机。请先移除一台，再添加新的。",
       "limitReached_other": "最多可以添加 {{count}} 台 SSH 计算机。请先移除一台，再添加新的。",
       "pairUnavailable": "此服务器不支持一行命令，请手动设置。",
-      "manualLink": "改为手动设置",
+      "manualLink": "手动设置",
       "pairingLink": "改用一行命令",
       "addressLabel": "主机或 SSH 命令",
       "addressHint": "如需其他端口，在末尾加上 :2222。",
@@ -582,7 +603,7 @@
       "diskFree": "可用 {{free}}",
       "sudoRoot": "以 root 身份连接。",
       "sudoYes": "可使用 sudo",
-      "sudoNo": "无法使用 sudo，部分工具可能无法安装。",
+      "sudoNo": "没有 sudo，部分工具可能无法安装。",
       "claudeCodePolicy": "这台电脑上装有你所在组织的 Claude Code 策略，因此 Claude Code 模型无法在这里运行。",
       "folder": "文件夹",
       "folderHint": "工作区在你机器上的存放位置。",
@@ -602,30 +623,35 @@
         "expired": "这条命令已过期，请运行新的命令。",
         "rateLimited_other": "这个账号在过去一小时内尝试的 SSH 连接过多。请在 {{count}} 分钟后重试。",
         "generic": "无法连接，请重试。"
-      }
+      },
+      "addLinux": "改用辅助程序",
+      "runThere": "在你的 Linux 或 WSL 计算机上运行",
+      "runHere": "在运行 {{brand}} 的这台计算机上运行",
+      "withNode": "已安装 Node.js",
+      "withoutNode": "没有 Node.js",
+      "useSshServer": "改用 SSH"
     },
     "remoteControl": {
       "cardTitle": "这台 Mac",
       "cardDesc": "关闭 {{brand}} 后仍可工作",
       "alreadyAdded": "已添加",
-      "title": "远程控制这台 Mac",
-      "intro": "{{brand}} 的 Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
-      "meansLabel": "这意味着",
-      "meansAccess": "它可以运行任何命令，在任何文件夹中读取或修改 {{account}} 有权访问的任何文件。它的工作会放在你选择的文件夹里，但这台 Mac 上没有任何机制把它限制在那里。",
-      "meansBackground": "关闭 {{brand}} 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
-      "meansCredentials": "它可以读取命令行工具为 {{account}} 保存的内容，例如 Git 和云服务的登录信息，也能访问你的家庭或办公网络。",
       "turnOn": "开启远程控制",
       "tryAgain": "重试",
       "failed": "无法开启远程控制，请重试。",
-      "insecure": "远程控制要求服务器地址以 https 开头，这台 Mac 才能信任收到的配对信息。",
       "thisMacBadge": "这台 Mac",
+      "thisMacBadge_pc": "这台电脑",
       "provider": "远程控制",
       "asAccount": "以 {{account}} 身份",
-      "paused": "远程控制已暂停，可在 {{brand}} 菜单中恢复。",
       "cardTitlePc": "这台电脑",
-      "windowsSoon": "即将支持 Windows",
       "needsApp": "需要桌面应用",
       "needsAppHint": "要添加这台 Mac，请<download>下载桌面应用</download>，并在应用中打开此表单。"
+    },
+    "thisMac": {
+      "stopped": "连接已停止",
+      "reconnecting": "正在重新连接",
+      "paused": "已暂停",
+      "held": "被 macOS 阻止",
+      "noRoute": "无法连接"
     },
     "card": {
       "spec": "配置",
@@ -666,6 +692,23 @@
       "failed": "无法迁移 Home，因此没有移除任何内容。请重试。",
       "movedNotRemoved": "Home 已迁移到 {{home}}，但 {{name}} 没有被移除。"
     },
+    "removeMove": {
+      "stopped": "{{workspace}} 无法迁移，因此没有移除 {{name}}。",
+      "alreadyMoved_one": "已有 {{count}} 个工作区完成迁移。",
+      "alreadyMoved_other": "已有 {{count}} 个工作区完成迁移。",
+      "movedNotRemoved": "工作区已迁移，但 {{name}} 没有被移除。",
+      "reason": {
+        "running": "这台计算机上又有工作开始运行。",
+        "busy": "这台计算机正忙，请稍后再试。",
+        "noRoom": "这台计算机的可用磁盘空间不足，无法完成迁移。",
+        "noBackup": "它没有可用于恢复的备份。",
+        "sourceUnavailable": "无法连接这台计算机来复制文件。",
+        "targetUnavailable": "目标计算机当前不可用。",
+        "interrupted": "迁移中断，请重试。",
+        "cancelled": "迁移已取消。",
+        "moveInProgress": "另一个工作区正在迁移，请等它完成后再试。"
+      }
+    },
     "unsavedReason": {
       "too_large": "文件过大，无法在此备份。请移动或拆分。",
       "too_large_sized": "文件过大（{{size}}），无法在此备份。请移动或拆分。",
@@ -698,30 +741,25 @@
       "detail": {
         "asleep": "唤醒后会自动重新连接。",
         "shut_down": "开机后会自动重新连接。",
-        "stopped": "它的辅助程序停止了，辅助程序重新运行后会自动连接。",
-        "silent": "它可能已关机或离线。如果它开着，请在那台机器上运行 {{command}} 查看。",
+        "stopped": "如果这台计算机开着，请重新连接它。",
+        "silent": "它可能已关机或离线。如果它开着，请重新连接它。",
         "updating": "更新完成后会自动重新连接。",
-        "removed": "它的辅助程序已被移除，所以无法连接。",
-        "blocked": "它连不上连接服务器，可能被网络拦截了。请在那台机器上运行 {{command}}。",
-        "failing": "辅助程序报告：{{why}}。请在那台机器上运行 {{command}}。",
-        "failingError": "上次尝试失败（{{error}}）。请在那台机器上运行 {{command}}。",
-        "failingNoWhy": "请在那台机器上运行 {{command}} 查看原因。"
-      },
-      "folderPlaceholder": "目录",
-      "detailRemoteControl": {
-        "stopped": "它的辅助程序停止了：这台 Mac 重启或关机了，或者远程控制被关闭了。有人在这台 Mac 上登录且远程控制开启后，它会自动连接。",
-        "silent": "它可能已关机或离线。请确认它已开机联网，并且 {{brand}} 仍装在上面、远程控制已开启。",
+        "removed": "它的辅助程序已被移除。重新连接即可装回。",
         "blocked": "它连不上连接服务器，可能被网络拦截了。可在这台计算机的详情中查看检查结果。",
         "failing": "辅助程序报告：{{why}}。可在这台计算机的详情中查看检查结果。",
         "failingError": "上次尝试失败（{{error}}）。可在这台计算机的详情中查看检查结果。",
         "failingNoWhy": "可在这台计算机的详情中查看检查结果，找出原因。"
       },
-      "detailScript": {
-        "silent": "它可能已关机或离线。如果它开着，请确认隧道服务正在运行，并在那台机器上查看 {{log}}，了解它连不上的原因。"
+      "folderPlaceholder": "目录",
+      "detailRemoteControl": {
+        "stopped": "它的辅助程序停止了：这台 Mac 重启或关机了，或者远程控制被关闭了。有人在这台 Mac 上登录且远程控制开启后，它会自动连接。",
+        "silent": "它可能已关机或离线。请确认它已开机联网，并且 {{brand}} 仍装在上面、远程控制已开启。"
       },
       "outdatedMac": "这台 Mac 上的 {{brand}} 版本过旧，无法说明断开原因、保持唤醒或运行诊断。请在这台 Mac 上更新 {{brand}}。",
       "outdated": "它的辅助程序版本过旧，无法说明断开原因或运行诊断。请在那台机器上更新辅助程序。",
       "keepAwakeLink": "保持唤醒",
+      "networkSlowShort": "网络较慢",
+      "networkDropsShort": "网络不稳定",
       "crashed_other": "过去 24 小时内，它的辅助程序意外停止了 {{count}} 次，已自动重启。",
       "crashedAtLeast": "过去 24 小时内，它的辅助程序意外停止了至少 {{max}} 次，已自动重启。",
       "label": {
@@ -737,6 +775,7 @@
       "check": {
         "dns_gateway": "连接服务器地址",
         "tcp_gateway": "连接服务器",
+        "wss_gateway": "443 端口连接",
         "https_api": "{{brand}} 服务器",
         "gateway_host_key": "连接服务器密钥",
         "clock": "系统时钟",
@@ -748,6 +787,7 @@
         "timed_out": "超时",
         "refused": "被拒绝",
         "reset": "连接被重置",
+        "stalled": "停止响应",
         "dns": "无法解析域名",
         "tls": "安全连接失败",
         "http": "返回 HTTP {{status}}",
@@ -759,6 +799,8 @@
       "why": {
         "dns_gateway": "无法解析连接服务器的地址",
         "tcp_gateway": "无法访问连接服务器",
+        "wss_gateway": "通过 443 端口连接失败（{{failure}}）",
+        "and": "，",
         "https_api": "无法访问 {{brand}} 服务器",
         "gateway_host_key": "连接服务器的密钥与配对信息不符",
         "clock": "系统时钟不准",
@@ -789,7 +831,7 @@
       "remoteControlUp": "只要 Mac 处于唤醒状态并已联网，就会一直保持连接，关掉桌面应用也不影响。",
       "remoteControlDown": "请唤醒你的 Mac 并确认已联网。它会自动连上，关掉桌面应用也没关系。",
       "tunnelUp": "只要机器开着且能联网，就会一直保持连接。",
-      "tunnelDown": "只要机器开着且能联网，它会自动重新连接。",
+      "tunnelDown": "只要机器开着且能联网，它会自动重新连接。如果机器开着却一直离线，请重新连接它。",
       "directUp": "每次使用时都会通过 SSH 连接它。",
       "directDown": "下次使用时会再试一次。请确认机器已开机且能联网。"
     }
@@ -800,7 +842,7 @@
     "thread": "对话",
     "tasks": "任务",
     "noThreadsYet": "暂无对话",
-    "startConversation": "开始对话以创建您的第一个会话",
+    "startConversation": "开始对话以创建你的第一个会话",
     "loadingThreads": "加载对话中...",
     "backToWorkspaces": "返回工作区",
     "failedLoadThreads": "加载对话失败，请刷新页面。",
@@ -822,7 +864,17 @@
     "noArchivedThreads": "暂无已归档的对话",
     "failedPinThread": "置顶对话失败，请重试。",
     "failedUnpinThread": "取消置顶对话失败，请重试。",
-    "failedArchiveThread": "归档对话失败，请重试。"
+    "failedArchiveThread": "归档对话失败，请重试。",
+    "deleteConfirm": {
+      "title": "删除对话",
+      "ask": "确定要删除这个对话吗？",
+      "cannotUndo": "此操作无法撤销，对话中的所有数据都会被永久删除。"
+    },
+    "deleteGroupChatConfirm": {
+      "title": "删除群聊",
+      "ask": "确定要删除这个群聊吗？",
+      "cannotUndo": "此操作无法撤销，群聊中的所有数据都会被永久删除。"
+    }
   },
   "share": {
     "copyLink": "复制链接"
@@ -888,7 +940,7 @@
     "cliQueue": {
       "runMore": "调高同时运行数"
     },
-    "placeholderDefault": "输入 / 调用技能，@ 引用文件",
+    "placeholderDefault": "输入 / 调用技能，@ 提及对话和 Bot",
     "modelSelector": {
       "effortNone": "关闭",
       "effortMinimal": "极简",
@@ -936,7 +988,9 @@
     "groupChat": {
       "unread": "未读",
       "showMore_other": "还有 {{count}} 个群聊"
-    }
+    },
+    "tooManyRequests": "同时进行的请求过多，请稍等片刻。",
+    "rateLimited": "请求过于频繁，请稍后重试。"
   },
   "context": {
     "quote": {
@@ -1000,7 +1054,8 @@
         },
         "remoteControl": {
           "title": "开启远程控制",
-          "desc": "让 Agent 在这台 Mac 上工作，关闭 {{brand}} 后仍可继续。"
+          "desc": "让 Agent 在这台 Mac 上工作，关闭 {{brand}} 后仍可继续。",
+          "desc_pc": "让 Agent 在这台电脑上工作，关闭 {{brand}} 后仍可继续。"
         },
         "integrations": {
           "title": "连接聊天应用",
@@ -1049,7 +1104,7 @@
       "defaultModel": "默认模型",
       "defaultModelDesc": "运行所有对话，无论是在单个工作区还是跨所有工作区。",
       "backgroundModel": "后台模型",
-      "backgroundModelDesc": "运行后台任务：生成对话标题、读取网页。",
+      "backgroundModelDesc": "运行后台任务：生成对话标题和下一条消息建议、读取网页。",
       "backgroundPlaceholder": "选择后台模型...",
       "defaultsToBackground": "默认使用后台模型",
       "backgroundSameAsDefault": "与默认模型相同",
@@ -1125,9 +1180,13 @@
         "turnOn": "开启 Claude Code",
         "mac": {
           "name": "通过远程控制连接你的 Mac",
+          "name_pc": "通过远程控制连接这台电脑",
           "noteBrowser": "下载 {{brand}} Mac 版，然后在应用中开启远程控制。",
+          "noteBrowser_pc": "下载最新的 {{brand}} Windows 版，然后在应用中开启远程控制。",
           "noteDesktop": "让 {{brand}} 的 Agent 在这台 Mac 上工作，Claude Code 随后就在这里运行。",
+          "noteDesktop_pc": "让 {{brand}} 的 Agent 在这台电脑上工作，Claude Code 随后就在这里运行。",
           "getApp": "下载 Mac 版",
+          "getApp_pc": "下载 Windows 版",
           "turnOn": "开启远程控制"
         },
         "ssh": {
@@ -1149,6 +1208,7 @@
           "body": "等它重新上线，就可以在这里登录 Claude。",
           "bodyMany": "等其中一台重新上线，就可以在这里登录 Claude。",
           "helper": "在这台 Mac 上打开 {{brand}}，确认远程控制已开启。",
+          "helper_pc": "请确认它已开机并联网，且已开启远程控制。",
           "ssh": "确认它已开机，并允许 {{brand}} 通过 SSH 连接。"
         },
         "ready": {
@@ -1229,39 +1289,18 @@
     "near": "{{window}}已用 {{percent}}%，将于 {{time}} 重置。",
     "limitDetail": "{{short}}限额已用完，{{time}} 重置"
   },
-  "claudeCodeAnnouncement": {
-    "title": "原生 Claude Code 模式上线了",
-    "body": "它直接运行 Claude Code，和你自己运行一样，也是我们推荐的用法。",
-    "endsOn": "旧的登录方式将于 {{date}} 停用。如需继续使用你的 Claude 套餐，请在此之前切换。",
-    "switch": "切换到 Claude Code",
+  "claudeSignInRetired": {
+    "title": "Claude 登录方式已停用",
+    "body": "原先选用其模型的地方，现在改用默认模型。",
+    "bodyKeepPlan": "原先选用其模型的地方，现在改用默认模型。如需继续使用你的 Claude 套餐，请设置 Claude Code。",
+    "setUp": "设置 Claude Code",
+    "pickModel": "选择模型",
     "learnMore": "了解更多",
     "dismiss": "关闭"
   },
   "palette": {
-    "copyFailed": "无法复制到剪贴板",
-    "untitledThread": "未命名对话",
     "analystIn": "{{workspace}} 的分析师",
-    "askTitle": "提问“{{query}}”",
-    "kind": {
-      "bot": "Bot"
-    },
-    "do": {
-      "open": "打开",
-      "openInNewTab": "在新标签页打开",
-      "copyLink": "复制链接",
-      "ask": "提问",
-      "openAtTurn": "定位到这一轮",
-      "openThread": "打开对话",
-      "copyPath": "复制路径"
-    },
-    "search": "搜索",
-    "inThisThread": "{{agent}}，在此对话中",
-    "you": "你",
-    "pinned": "已置顶",
-    "unpinned": "已取消置顶",
-    "rename": {
-      "placeholder": "新标题"
-    }
+    "search": "搜索"
   },
   "report": {
     "menuItem": "报告问题",
@@ -1505,7 +1544,7 @@
       "accept": "允许访问",
       "required": "请选择你本人有权限访问的组织或团队云盘。"
     },
-    "placeholder": "输入 / 使用命令，@ 引用文件",
+    "placeholder": "输入 / 使用命令，@ 提及对话",
     "kicker": "共享 · {{organization}}",
     "sectionLabel": "{{organization}} 的共享工作区",
     "edit": "编辑工作区",
@@ -1595,7 +1634,9 @@
       "badName": "这个名称不可用，请换一个。",
       "generic": "操作没有成功，请重试。",
       "teamNotYours": "只能选择你所在的团队。",
-      "teamNotFound": "这个团队已不存在，请选择其他团队。"
+      "teamNotFound": "这个团队已不存在，请选择其他团队。",
+      "hasBots": "请先移走或删除它的 Bot：{{bots}}",
+      "hasBotsUnnamed": "请先移走或删除它的 Bot。"
     },
     "shareOut": {
       "label": "在工作区之外分享",
@@ -1625,6 +1666,18 @@
       "noMatches": "没有匹配的团队。",
       "alsoIn": "也在 {{team}} 中",
       "everyoneClears": "组织里的任何人都可以打开。开启后会移除所有已选团队。"
+    },
+    "botMakers": {
+      "label": "谁可以在这里创建 Bot",
+      "help": "在这里创建的 Bot 运行在这个工作区里，用它的电脑和记忆，为这里的每个人服务。",
+      "members": "成员",
+      "membersBody": "这个工作区里的任何人都可以在这里创建 Bot。",
+      "managers": "仅限管理者",
+      "managersBody": "只有管理者可以在这里创建 Bot。已创建的 Bot 会保留。"
+    },
+    "botOutsideCalls": {
+      "label": "接受其他工作区的调用",
+      "help": "允许在其他工作区的群聊里调用本工作区的 Bot。在那里，它们可以读取本工作区的文件和记忆来回答，但不能运行代码，也不能保存任何内容。"
     }
   },
   "cliApproval": {

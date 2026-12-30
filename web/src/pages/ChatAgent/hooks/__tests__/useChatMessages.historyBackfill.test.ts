@@ -52,8 +52,8 @@ const mockStatus = getWorkflowStatus as Mock;
 type Emit = (e: Record<string, unknown>) => void;
 type PageRequest = { page?: PageBudget; beforeTurn?: number };
 
-// Every turn weighs this much on the wire.
-const TURN_BYTES = 1_000_000;
+// What every turn weighs on the wire.
+let turnBytes = 1_000_000;
 
 /**
  * A thread of turns 0..80 served as the backend pages it under a budget: the
@@ -63,7 +63,7 @@ const TURN_BYTES = 1_000_000;
 async function serve(tid: string, onEvent: Emit, req: PageRequest = {}) {
   const end = req.beforeTurn === undefined ? 80 : req.beforeTurn - 1;
   let count = Math.min(req.page?.limit ?? end + 1, end + 1);
-  if (req.page) count = Math.min(count, Math.max(req.page.minTurns, Math.floor(req.page.maxBytes / TURN_BYTES)));
+  if (req.page) count = Math.min(count, Math.max(req.page.minTurns, Math.floor(req.page.maxBytes / turnBytes)));
   const from = end - count + 1;
   onEvent({ event: 'history_page', first_turn_index: from, has_more: from > 0 });
   for (let k = from; k <= end; k++) {
@@ -86,10 +86,11 @@ async function mount(threadId?: () => string) {
   return hook;
 }
 
-describe('useChatMessages – filling in a newest page cut short on its bytes', () => {
+describe('useChatMessages – filling in behind the turns a thread opens on', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     screen.phone = false;
+    turnBytes = 1_000_000;
     mockStatus.mockResolvedValue({ can_reconnect: false, status: 'completed', latest_turn_index: 80 });
     mockFetchTurns.mockResolvedValue({ turns: [] });
     mockReplay.mockImplementation(serve);
@@ -97,7 +98,7 @@ describe('useChatMessages – filling in a newest page cut short on its bytes', 
 
   it('fills a desktop back to a page of turns, then owes nothing', async () => {
     const { result } = await mount();
-    // 3 MB of 1 MB turns, raised to jsdom's floor of 5.
+    // What fills jsdom's screen: 5 turns.
     expect(result.current.messages[0].id).toBe('history-user-76');
     expect(result.current.olderHistory.snapshot.aligned).toBe(true);
 
@@ -108,9 +109,22 @@ describe('useChatMessages – filling in a newest page cut short on its bytes', 
     }
     // 76..80, then 5 turns a page until 20 are loaded: 61..80.
     expect(olderCalls().map((req) => req.beforeTurn)).toEqual([76, 71, 66]);
-    expect(olderCalls()[0].page).toEqual({ limit: 20, maxBytes: 3_000_000, minTurns: 5 });
+    expect(olderCalls()[0].page).toEqual({ limit: 5, maxBytes: 3_000_000, minTurns: 5 });
     expect(result.current.messages[0].id).toBe('history-user-61');
     expect(result.current.olderHistory.snapshot.status).toBe('idle');
+  });
+
+  it('opens light turns no deeper, and fills them in the same small pages', async () => {
+    turnBytes = 1_000;
+    const { result } = await mount();
+    expect(result.current.messages[0].id).toBe('history-user-76');
+    const place = vi.fn((_n: number, commit: () => void) => commit());
+    await act(async () => {
+      await result.current.olderHistory.backfill(place);
+    });
+    // Under the reader's hold, which counts the bubbles put above them.
+    expect(place).toHaveBeenCalledWith(10, expect.any(Function));
+    expect(result.current.messages[0].id).toBe('history-user-71');
   });
 
   it('gives a phone one page, then holds the next one ready for the trigger', async () => {

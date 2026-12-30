@@ -59,6 +59,16 @@ describe('ChatInput: the return key', () => {
     expect(document.activeElement).toBe(box);
   });
 
+  it('queues for the next turn with Option or Alt held, and only then', () => {
+    const { box, onSend } = renderInput();
+    fireEvent.change(box, { target: { value: 'later' } });
+    fireEvent.keyDown(box, { key: 'Enter', altKey: true });
+    expect(onSend.mock.lastCall![0]).toMatchObject({ message: 'later', modelOptions: { nextTurn: true } });
+    fireEvent.change(box, { target: { value: 'now' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.lastCall![0].modelOptions).not.toHaveProperty('nextTurn');
+  });
+
   it('is a line break with an on-screen keyboard up, whose return key has no shift', () => {
     keyboardUp();
     const { box, onSend } = renderInput();

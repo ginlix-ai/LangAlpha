@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { matchRank, matchSpans, matchesAllWords, queryWords } from '../textMatch';
+import { matchRank, matchSpans, matchesAllWords, queryWords, searchedTerms } from '../textMatch';
 
 describe('textMatch', () => {
   it('splits a query into lowercased words', () => {
@@ -25,5 +25,17 @@ describe('textMatch', () => {
   it('finds the spans the words cover, merged', () => {
     expect(matchSpans('NVDA Q3 nvda', ['nvda'])).toEqual([[0, 4], [8, 12]]);
     expect(matchSpans('dark theme', ['dar', 'ark'])).toEqual([[0, 4]]);
+  });
+
+  it('finds a one or two letter word only where a word starts, as the server does', () => {
+    expect(matchSpans('She said AI and Aiming', ['ai'])).toEqual([[9, 11], [16, 18]]);
+    expect(matchSpans('贵州茅台', ['茅台'])).toEqual([[2, 4]]);
+    // A phrase too, by its first word: the answer's words are the match.
+    expect(matchSpans('Dubai model', ['ai model'])).toEqual([]);
+    expect(searchedTerms('Dubai model\0AI tools for this model', ['ai', 'model'])).toEqual(['ai', 'model']);
+  });
+
+  it('keeps its offsets past a letter whose lower case is longer, and reads signs as typed', () => {
+    expect(matchSpans('İstanbul (+2.0%)', ['+2.0%'])).toEqual([[10, 15]]);
   });
 });

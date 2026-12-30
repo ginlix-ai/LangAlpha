@@ -18,10 +18,10 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, ClassVar
 
 import anthropic
-import httpx
+import httpx2
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -286,7 +286,7 @@ def reply(
     *,
     tool: tuple[str, dict[str, Any]] | None = None,
     text: str = "",
-    model_name: str = "claude-opus-5-5",
+    model_name: str = "claude-opus-5-6",
 ) -> AIMessage:
     """A scripted Anthropic answer: a signed thinking block, then text or one tool call."""
     content: list[dict[str, Any]] = [{"type": "thinking", "thinking": "", "signature": f"sig-{n}"}]
@@ -320,7 +320,7 @@ def refusal(message: str, status: int = 400) -> anthropic.APIStatusError:
     """The error the API answers a request with, as the SDK raises it; a
     scripted reply may be one."""
     body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
-    response = httpx.Response(status, json=body, request=httpx.Request("POST", _MESSAGES_URL))
+    response = httpx2.Response(status, json=body, request=httpx2.Request("POST", _MESSAGES_URL))
     kind = anthropic.BadRequestError if status == 400 else anthropic.APIStatusError
     return kind(message, response=response, body=body)
 
@@ -585,7 +585,7 @@ class Wire:
             return self
 
         acreate = ChatAnthropic._acreate
-        send = httpx.AsyncClient.send
+        send = httpx2.AsyncClient.send
 
         async def _acreate(model, payload):
             wire._record(payload)
@@ -601,22 +601,35 @@ class Wire:
             try:
                 message, transformations = wire._answer(wire.payloads[-1], betas)
             except anthropic.APIStatusError as e:
-                return httpx.Response(e.status_code, json=e.body, request=request)
+                return httpx2.Response(e.status_code, json=e.body, request=request)
             body = _api_message(message, wire.payloads[-1], transformations)
             if json.loads(request.content).get("stream"):
-                return httpx.Response(
+                return httpx2.Response(
                     200, headers={"content-type": "text/event-stream"}, content=_sse(body), request=request
                 )
-            return httpx.Response(200, json=body, request=request)
+            return httpx2.Response(200, json=body, request=request)
 
         monkeypatch.setattr(ChatAnthropic, "_acreate", _acreate)
-        monkeypatch.setattr(httpx.AsyncClient, "send", _send)
+        monkeypatch.setattr(httpx2.AsyncClient, "send", _send)
         monkeypatch.setattr(ChatAnthropic, "_should_stream", lambda self, **_: stream)
         return self
 
 
-def anthropic_model(model_name: str = "claude-opus-5-5") -> Any:
+def anthropic_model(model_name: str = "claude-opus-5-6") -> Any:
     """The client the agent gets for this catalog model, with a placeholder key."""
     from src.llms.llm import create_llm
 
     return create_llm(model_name, api_key="sk-ant-test-placeholder")
+
+
+class HourCacheAnthropic(ChatAnthropic):
+    """A Claude client on a route that caches for an hour, which it says as
+    ``cache_ttl`` (``route_ttl_seconds``)."""
+
+    cache_ttl: ClassVar[str] = "1h"
+
+
+def hour_cache_model() -> HourCacheAnthropic:
+    """``anthropic_model`` on such a route, with the betas it sends."""
+    headers = anthropic_model().default_headers
+    return HourCacheAnthropic(model="claude-opus-5-6", api_key="sk-ant-test-placeholder", default_headers=headers)

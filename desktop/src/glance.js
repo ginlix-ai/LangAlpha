@@ -4,6 +4,7 @@ const path = require('node:path')
 const { app, powerMonitor } = require('electron')
 
 const config = require('./config')
+const { t } = require('./language')
 const origins = require('./origins')
 const policy = require('./policy')
 const theme = require('./theme')
@@ -24,7 +25,7 @@ const { alive, appSenderWindow, gatedIpc } = require('./sender')
  * `host` is what main owns: `mainWindow()`, `showMain(url?)`,
  * `openInitialWindow()`, `route(url)` (a navigation out of the menu bar page),
  * `recordFacts(win)` and `packs()` (what the app's page offers, null until it
- * says; packItems.js). `commands` is commands.js's, `settings` the settings
+ * says; packItems.js) and `remote` (remoteControl.js). `commands` is commands.js's, `settings` the settings
  * service, `lifecycle` lifecycle.js's.
  */
 function createGlance({ traits, settings, commands, lifecycle, store, host, timers }) {
@@ -37,7 +38,10 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
       traits,
       appName: config.appName,
       packs: host.packs(),
+      remote: traits.remoteInTray ? host.remote.menuState() : null,
       actions: {
+        pauseRemote: () => host.remote.pause(),
+        resumeRemote: () => host.remote.resume(),
         showGlance: () => show(),
         showMain: () => host.showMain(),
         edit: (patchFor) => settings.update(patchFor(settings.get())),
@@ -147,12 +151,17 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     if (!store.get('trayNoticeShown')) {
       store.set('trayNoticeShown', true)
       notifier.notice({
-        title: `${config.appName} is still running in the tray`,
-        body: 'Open it from the icon in the notification area, or quit from that icon\'s menu.',
+        title: t('tray.stillRunning', { app: config.appName }),
+        body: t('tray.stillRunningBody'),
         onClick: () => host.showMain(),
       })
     }
     return true
+  }
+
+  function refreshMenus() {
+    tray.update()
+    attention.refreshMenu()
   }
 
   /** Whether the user is looking at thread `id`: the focused main window shows it. */
@@ -200,10 +209,18 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     keepRunningInTray,
     isOpenAsWindow: menubar.isOpenAsWindow,
     drawBadge: attention.drawBadge,
-    /** The packs the app offers changed: the menus that list a pack's items follow. */
-    packsChanged: () => {
-      tray.update()
-      attention.packsChanged()
+    /** The packs the app offers changed: the icon's menu and the Dock's follow. */
+    refreshMenus,
+    /**
+     * The app's language changed. The menu bar page reads it only as it loads,
+     * and words the panel, the lines beside the icon and the notifications, so
+     * it loads again.
+     */
+    relabel: () => {
+      refreshMenus()
+      attention.drawBadge()
+      attention.installUserTasks()
+      menubar.reload()
     },
     installUserTasks: attention.installUserTasks,
     // The quit is certain: the icon goes, and its rotation and refresh with it.

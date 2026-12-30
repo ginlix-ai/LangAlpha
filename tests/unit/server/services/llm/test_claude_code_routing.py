@@ -17,12 +17,12 @@ from tests.unit.server.services.claude_code.fakes import Cache, serving
 from src.server.services.llm.config import resolve_llm_config, saved_default_model
 
 HANDLER = "src.server.services.llm.config"
-CODE = "claude-sonnet-5-5-code"
+CODE = "claude-sonnet-5-6-code"
 
 
 def _base() -> AgentConfig:
     return AgentConfig(
-        llm=LLMConfig(name="claude-sonnet-5-5", background="claude-haiku-5-5", fallback=["claude-haiku-5-5"]),
+        llm=LLMConfig(name="claude-sonnet-5-6", background="claude-haiku-5-5", fallback=["claude-haiku-5-5"]),
         security=SecurityConfig(),
         logging=LoggingConfig(),
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
@@ -128,7 +128,7 @@ async def test_chief_of_staff_runs_the_deployment_model_beside_a_claude_code_def
     with patch(f"{HANDLER}.chief_of_staff_default_runs", new_callable=AsyncMock, return_value=None) as placed:
         config = await _resolve({"preferred_model": CODE}, role="chief_of_staff")
     placed.assert_awaited_once_with("user-1", None)
-    assert config.llm.name == "claude-sonnet-5-5" and not isinstance(config.llm_client, ClaudeCodeTarget)
+    assert config.llm.name == "claude-sonnet-5-6" and not isinstance(config.llm_client, ClaudeCodeTarget)
 
 
 @pytest.mark.asyncio
@@ -150,7 +150,7 @@ async def test_chief_of_staff_runs_the_deployment_model_beside_a_claude_code_def
     """Not refused: a turn naming no model never chose that default."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     config = await _resolve({"preferred_model": CODE}, runs=runs, opted_in=opted_in, role="chief_of_staff")
-    assert config.llm.name == "claude-sonnet-5-5" and not isinstance(config.llm_client, ClaudeCodeTarget)
+    assert config.llm.name == "claude-sonnet-5-6" and not isinstance(config.llm_client, ClaudeCodeTarget)
 
 
 @pytest.mark.asyncio
@@ -164,7 +164,7 @@ async def test_a_named_claude_code_model_is_refused_the_same_way():
 async def test_an_opted_in_turn_resolves_to_the_runtime_target_on_the_users_own_credential(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")  # a fallback could be built, and is not
     config = await _resolve({"preferred_model": CODE, "fallback_models": ["claude-haiku-5-5"]})
-    assert isinstance(config.llm_client, ClaudeCodeTarget) and config.llm_client.model == "claude-sonnet-5-5"
+    assert isinstance(config.llm_client, ClaudeCodeTarget) and config.llm_client.model == "claude-sonnet-5-6"
     assert config.credential_source == CredentialSource.OAUTH and config.claude_code_admitted == Admitted("saved_token", "saved_token")
     assert config.fallback_llm_clients == [] and config.fallback_llm_names == []
     assert not any(isinstance(c, ClaudeCodeTarget) for c in config.subsidiary_llm_clients.values())
@@ -175,15 +175,15 @@ async def test_an_opted_in_turn_resolves_to_the_runtime_target_on_the_users_own_
 async def test_a_claude_code_row_saved_as_a_role_or_fallback_reads_as_unset(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")  # the deployment's key builds the fallback that stays
     config = await _resolve({
-        "preferred_model": "claude-sonnet-5-5",
-        "compaction_model": "claude-opus-5-5-code",
+        "preferred_model": "claude-sonnet-5-6",
+        "compaction_model": "claude-opus-5-6-code",
         "fetch_model": "claude-haiku-5-5-code",
         "preferred_background_model": CODE,
         "fallback_models": ["claude-haiku-5-5-code", "claude-haiku-5-5"],
     })
     # Each reads as if never saved: compaction runs the turn's model, fetch the
     # Background model, and Background follows the primary.
-    assert (config.llm.compaction, config.llm.fetch, config.llm.background) == ("claude-sonnet-5-5", None, "claude-sonnet-5-5")
+    assert (config.llm.compaction, config.llm.fetch, config.llm.background) == ("claude-sonnet-5-6", None, "claude-sonnet-5-6")
     assert config.fallback_llm_names == ["claude-haiku-5-5"]
 
 
@@ -195,7 +195,7 @@ async def test_a_claude_code_row_saved_as_the_background_default_reads_as_unset(
 
 
 def test_background_follows_the_primary_unless_the_primary_is_claude_code():
-    assert saved_default_model({"preferred_model": "claude-sonnet-5-5"}, "background") == "claude-sonnet-5-5"
+    assert saved_default_model({"preferred_model": "claude-sonnet-5-6"}, "background") == "claude-sonnet-5-6"
     assert saved_default_model({"preferred_model": CODE}, "background") is None
 
 
@@ -210,5 +210,5 @@ async def test_a_subagent_can_be_pinned_to_a_claude_code_row_with_no_key_of_its_
         search_provider="", search_depth="", skills=frozenset(), connectors=(),
         brokerages_connected=False, oauth_accounts={},
     )
-    assert ctx.model_known("claude-sonnet-5-5") and ctx.model_known(CODE)
+    assert ctx.model_known("claude-sonnet-5-6") and ctx.model_known(CODE)
     assert await ctx.model_has_key(CODE)

@@ -43,6 +43,11 @@ class TurnOrigin:
 GuidancePart = Literal["computer", "pictures", "chart"]
 
 
+#: The live event of a turn that waits for its computer mid-task: its
+#: ``signal`` is ``waiting``, then ``over`` where the turn goes on. A turn that
+#: pauses says so by ending.
+COMPUTER_WAIT_EVENT_TYPE = "computer_wait"
+
 #: The key a tool sets to true in its result's artifact when the result ends
 #: the turn: the other calls of its step still run, and no model call follows.
 ENDS_TURN = "ends_turn"

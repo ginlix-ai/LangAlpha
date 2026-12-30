@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useEffectEvent, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Previewer } from 'pagedjs';
@@ -14,6 +14,7 @@ import { stripLineNumbers } from './toolDisplayConfig';
 import { LARGE_TOOL_RESULTS_PREFIX } from './filePanel/fileMeta';
 import { PRINT_PAGE_STYLE } from './printPageStyle';
 import { renderToPdf } from '@/lib/shellPdf';
+import { diagramsDrawn } from './markdown/diagramsDrawn';
 import './ExportPreviewModal.css';
 
 // ---------------------------------------------------------------------------
@@ -22,13 +23,16 @@ import './ExportPreviewModal.css';
 
 interface PrintFont {
   value: string;
-  label: string;
+  /** The typeface's own name; the system font has none, so it is worded in the reader's language. */
+  label?: string;
+  /** The group's key under `filePanel:fontGroup`. */
   group: string;
   google?: string;
 }
 
 interface PrintPreset {
-  label: string;
+  /** Its name's key under `filePanel:exportPreset`. */
+  id: string;
   font: string;
   size: number;
   height: number;
@@ -40,20 +44,20 @@ interface PrintPreset {
 
 export const PRINT_FONTS: PrintFont[] = [
   // Sans-serif
-  { value: 'system-ui, -apple-system, sans-serif', label: 'System Sans', group: 'Sans-serif' },
-  { value: '"Inter", sans-serif', label: 'Inter', group: 'Sans-serif', google: 'Inter' },
-  { value: '"Open Sans", sans-serif', label: 'Open Sans', group: 'Sans-serif', google: 'Open+Sans' },
-  { value: '"Noto Sans", sans-serif', label: 'Noto Sans', group: 'Sans-serif', google: 'Noto+Sans' },
-  { value: '"Roboto", sans-serif', label: 'Roboto', group: 'Sans-serif', google: 'Roboto' },
+  { value: 'system-ui, -apple-system, sans-serif', group: 'sans' },
+  { value: '"Inter", sans-serif', label: 'Inter', group: 'sans', google: 'Inter' },
+  { value: '"Open Sans", sans-serif', label: 'Open Sans', group: 'sans', google: 'Open+Sans' },
+  { value: '"Noto Sans", sans-serif', label: 'Noto Sans', group: 'sans', google: 'Noto+Sans' },
+  { value: '"Roboto", sans-serif', label: 'Roboto', group: 'sans', google: 'Roboto' },
   // Serif
-  { value: '"Merriweather", serif', label: 'Merriweather', group: 'Serif', google: 'Merriweather' },
-  { value: '"Lora", serif', label: 'Lora', group: 'Serif', google: 'Lora' },
-  { value: '"Source Serif 4", serif', label: 'Source Serif', group: 'Serif', google: 'Source+Serif+4' },
-  { value: '"Noto Serif", serif', label: 'Noto Serif', group: 'Serif', google: 'Noto+Serif' },
+  { value: '"Merriweather", serif', label: 'Merriweather', group: 'serif', google: 'Merriweather' },
+  { value: '"Lora", serif', label: 'Lora', group: 'serif', google: 'Lora' },
+  { value: '"Source Serif 4", serif', label: 'Source Serif', group: 'serif', google: 'Source+Serif+4' },
+  { value: '"Noto Serif", serif', label: 'Noto Serif', group: 'serif', google: 'Noto+Serif' },
   // Monospace
-  { value: '"JetBrains Mono", monospace', label: 'JetBrains Mono', group: 'Mono', google: 'JetBrains+Mono' },
-  { value: '"Fira Code", monospace', label: 'Fira Code', group: 'Mono', google: 'Fira+Code' },
-  { value: '"Source Code Pro", monospace', label: 'Source Code Pro', group: 'Mono', google: 'Source+Code+Pro' },
+  { value: '"JetBrains Mono", monospace', label: 'JetBrains Mono', group: 'mono', google: 'JetBrains+Mono' },
+  { value: '"Fira Code", monospace', label: 'Fira Code', group: 'mono', google: 'Fira+Code' },
+  { value: '"Source Code Pro", monospace', label: 'Source Code Pro', group: 'mono', google: 'Source+Code+Pro' },
 ];
 
 export const GOOGLE_FONTS_URL =
@@ -64,10 +68,10 @@ export const GOOGLE_FONTS_URL =
   '&display=swap';
 
 export const PRINT_PRESETS: PrintPreset[] = [
-  { label: 'Equity Research', font: '"Inter", sans-serif', size: 11, height: 1.4 },
-  { label: 'Academic', font: '"Source Serif 4", serif', size: 12, height: 1.6 },
-  { label: 'Technical', font: '"JetBrains Mono", monospace', size: 12, height: 1.5 },
-  { label: 'General', font: 'system-ui, -apple-system, sans-serif', size: 14, height: 1.6 },
+  { id: 'equityResearch', font: '"Inter", sans-serif', size: 11, height: 1.4 },
+  { id: 'academic', font: '"Source Serif 4", serif', size: 12, height: 1.6 },
+  { id: 'technical', font: '"JetBrains Mono", monospace', size: 12, height: 1.5 },
+  { id: 'general', font: 'system-ui, -apple-system, sans-serif', size: 14, height: 1.6 },
 ];
 
 // ---------------------------------------------------------------------------
@@ -99,6 +103,13 @@ export default function ExportPreviewModal({
   const isMobile = useIsMobile();
   const printRef = useRef<HTMLDivElement>(null);
   const pagedContainerRef = useRef<HTMLDivElement>(null);
+  // The same element, as state: each layout mounts one of its own, and the
+  // dialog mounts its content a render late, so the preview starts from this.
+  const [pagedContainer, setPagedContainer] = useState<HTMLDivElement | null>(null);
+  const mountPagedContainer = useCallback((el: HTMLDivElement | null) => {
+    pagedContainerRef.current = el;
+    setPagedContainer(el);
+  }, []);
   const abortRef = useRef<AbortController | null>(null);
 
   // ---- Typography settings ----
@@ -109,7 +120,7 @@ export default function ExportPreviewModal({
   // ---- Async content ----
   const [fullContent, setFullContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [pageCount, setPageCount] = useState(0);
   const [rendering, setRendering] = useState(false);
   /** A save in flight, which is a different wait from `rendering` (the preview). */
@@ -137,7 +148,7 @@ export default function ExportPreviewModal({
     const signal = controller.signal;
 
     setLoading(true);
-    setError(null);
+    setError(false);
     readFileFullFn(workspaceId, fileName)
       .then((res) => {
         if (signal.aborted) return;
@@ -149,7 +160,7 @@ export default function ExportPreviewModal({
       })
       .catch((err) => {
         if (signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'Failed to load content');
+        setError(true);
         setLoading(false);
       });
   }, [readFileFullFn, workspaceId, fileName]);
@@ -161,7 +172,7 @@ export default function ExportPreviewModal({
       abortRef.current?.abort();
       setFullContent(null);
       setLoading(false);
-      setError(null);
+      setError(false);
       setPageCount(0);
       setRendering(false);
       return;
@@ -204,7 +215,8 @@ export default function ExportPreviewModal({
   // crashes from Paged.js trying to layout elements that were removed from
   // the DOM by a newer render clearing the container.
   const renderGenRef = useRef(0);
-  useEffect(() => {
+  // Before paint: Save must not show as ready between the file and its preview.
+  useLayoutEffect(() => {
     if (!fullContent || loading || error) return;
     const sourceEl = printRef.current;
     const container = pagedContainerRef.current;
@@ -218,6 +230,8 @@ export default function ExportPreviewModal({
       // Wait two frames for Markdown component to render into sourceEl
       await new Promise((r) => requestAnimationFrame(r));
       await new Promise((r) => requestAnimationFrame(r));
+      // Save waits for this preview, so its copy has them too.
+      await diagramsDrawn(sourceEl);
       if (gen !== renderGenRef.current) return;
 
       // Hide container during rendering to prevent layout flash.
@@ -285,7 +299,7 @@ export default function ExportPreviewModal({
     };
 
     renderPreview();
-  }, [fullContent, loading, error, debouncedTypo]);
+  }, [fullContent, loading, error, debouncedTypo, pagedContainer]);
 
   // ---- Apply zoom changes without re-rendering Paged.js ----
   useEffect(() => {
@@ -399,9 +413,9 @@ export default function ExportPreviewModal({
   // ---- Shared control fragments ----
   const presetSelect = (
     <Select
-      value={activePreset?.label ?? ''}
+      value={activePreset?.id ?? ''}
       onChange={(e) => {
-        const p = PRINT_PRESETS.find((pr) => pr.label === e.target.value);
+        const p = PRINT_PRESETS.find((pr) => pr.id === e.target.value);
         if (p) {
           setPrintFontFamily(p.font);
           setPrintFontSize(p.size);
@@ -409,10 +423,10 @@ export default function ExportPreviewModal({
         }
       }}
     >
-      {!activePreset && <option value="">{t('filePanel:custom') ?? 'Custom'}</option>}
+      {!activePreset && <option value="">{t('filePanel:custom')}</option>}
       {PRINT_PRESETS.map((p) => (
-        <option key={p.label} value={p.label}>
-          {p.label}
+        <option key={p.id} value={p.id}>
+          {t(`filePanel:exportPreset.${p.id}`)}
         </option>
       ))}
     </Select>
@@ -421,10 +435,10 @@ export default function ExportPreviewModal({
   const fontSelect = (
     <Select value={printFontFamily} onChange={(e) => setPrintFontFamily(e.target.value)}>
       {Object.entries(fontGroups).map(([group, fonts]) => (
-        <optgroup key={group} label={group}>
+        <optgroup key={group} label={t(`filePanel:fontGroup.${group}`)}>
           {fonts.map((f) => (
             <option key={f.value} value={f.value}>
-              {f.label}
+              {f.label ?? t('filePanel:fontSystem')}
             </option>
           ))}
         </optgroup>
@@ -494,7 +508,7 @@ export default function ExportPreviewModal({
 
   const pageCountLabel = !loading && !error && pageCount > 0 && (
     <span className="export-preview-page-count">
-      {t('filePanel:pages', { count: pageCount }) ?? `~${pageCount} pages`}
+      {t('filePanel:pages', { count: pageCount })}
     </span>
   );
 
@@ -504,12 +518,15 @@ export default function ExportPreviewModal({
     debouncedTypo.size !== printFontSize ||
     debouncedTypo.height !== printLineHeight;
 
+  // Until the whole file is read, the source holds only what the viewer had.
+  const saveWaits = fullContent === null || rendering || typoPending || saving;
+
   const saveBtn = (
     <button
       className="export-preview-save-btn"
       onClick={() => void handleSave()}
-      disabled={rendering || typoPending || saving}
-      style={rendering || typoPending || saving ? { opacity: 0.6, cursor: 'wait' } : undefined}
+      disabled={saveWaits}
+      style={saveWaits ? { opacity: 0.6, cursor: 'wait' } : undefined}
     >
       {saving ? t('filePanel:pdfGenerating') : t('filePanel:saveAsPdf')}
     </button>
@@ -526,7 +543,7 @@ export default function ExportPreviewModal({
       {fontSizeStepper}
       <label className="export-preview-sidebar-label">{t('filePanel:lineHeight')}</label>
       {lineHeightStepper}
-      <label className="export-preview-sidebar-label">{t('filePanel:zoom') ?? 'Zoom'}</label>
+      <label className="export-preview-sidebar-label">{t('filePanel:zoom')}</label>
       {zoomStepper}
       {pageCountLabel}
       {saveBtn}
@@ -554,7 +571,7 @@ export default function ExportPreviewModal({
           {lineHeightStepper}
         </div>
         <div className="export-preview-mobile-row">
-          <label className="export-preview-sidebar-label">{t('filePanel:zoom') ?? 'Zoom'}</label>
+          <label className="export-preview-sidebar-label">{t('filePanel:zoom')}</label>
           {zoomStepper}
         </div>
         <div className="export-preview-mobile-row">
@@ -571,15 +588,14 @@ export default function ExportPreviewModal({
       {error ? (
         <div className="export-preview-error">
           <p>
-            {t('filePanel:exportLoadError') ??
-              'Could not load full content. Export may be incomplete.'}
+            {t('filePanel:exportLoadError')}
           </p>
           <div style={{ display: 'flex', gap: 8 }}>
             <button onClick={() => fetchContent()} className="export-preview-retry-btn">
-              {t('filePanel:tryAgain') ?? 'Try Again'}
+              {t('filePanel:tryAgain')}
             </button>
-            <button onClick={() => { setError(null); setFullContent(content); }} className="export-preview-anyway-btn">
-              {t('filePanel:exportAnyway') ?? 'Export Anyway'}
+            <button onClick={() => { setError(false); setFullContent(content); }} className="export-preview-anyway-btn">
+              {t('filePanel:exportAnyway')}
             </button>
           </div>
         </div>
@@ -621,7 +637,7 @@ export default function ExportPreviewModal({
             document.body,
           )}
           {/* Paged.js renders paginated page sheets here */}
-          <div ref={pagedContainerRef} className="export-preview-paged" />
+          <div ref={mountPagedContainer} className="export-preview-paged" />
         </>
       )}
     </div>

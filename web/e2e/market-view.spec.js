@@ -1,6 +1,9 @@
 import { test, expect, mockAPI } from './fixtures.js';
 import { WORKSPACE, storedPref, bars, hasMagenta } from './market-view-helpers.js';
 
+const showRsi = (page) => page.addInitScript(() =>
+  localStorage.setItem('market-chart:rsi', JSON.stringify({ period: 14, shown: true })));
+
 test.describe('MarketView workspace restore', () => {
   for (const mode of ['fast', 'ptc']) {
     test(`a stored workspace missing from the list is never requested (${mode})`, async ({ page }) => {
@@ -73,6 +76,44 @@ test('chart menus switch by keyboard and close on selection, outside press and r
   await expect(panels).toHaveCount(0);
 });
 
+test('the TradingView chart is offered only to a user who turned it on', async ({ page }) => {
+  // One picked it before it was opt-in: the stored pick alone must not open it.
+  await page.addInitScript(() => localStorage.setItem('market-chart:chartMode', JSON.stringify('tradingview')));
+  await page.route('https://s3.tradingview.com/**', (route) => route.abort());
+  let features = [{ key: 'tradingview_chart', enabled: false }];
+  await mockAPI(page, {
+    'GET /features': (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ features }) }),
+    'GET /market-data/daily/stocks/AAPL': { data: bars },
+  });
+  await page.setViewportSize({ width: 2200, height: 1000 });
+  const read = page.waitForResponse('**/api/v1/features');
+  await page.goto('/market?symbol=AAPL');
+  await read;
+  await expect(page.locator('.light-chart-visible')).toBeVisible();
+  await expect(page.locator('.chart-mode-switcher')).toHaveCount(0);
+
+  features = [{ key: 'tradingview_chart', enabled: true }];
+  await page.reload();
+  const modes = page.locator('.chart-mode-switcher .interval-btn');
+  await expect(modes).toHaveText(['Built-in', 'TradingView']);
+  await expect(page.locator('.light-chart-hidden')).toHaveCount(1);
+  await modes.first().click();
+  await expect(page.locator('.light-chart-visible')).toBeVisible();
+  await expect(page.locator('.chart-indicators')).toContainText(/MA20: \d/);
+
+  // The embed cannot be captured, so the picture sent is the built-in chart's and says so.
+  await modes.last().click();
+  await page.getByRole('button', { name: 'Capture chart' }).click();
+  await expect(page.locator('img[src^="data:image/png"]').first()).toBeVisible();
+  await page.route('**/threads/**/messages', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'));
+  const composer = page.getByRole('textbox', { name: 'Message to the agent' });
+  await composer.fill('What do you see?');
+  await composer.press('Enter');
+  const image = (await sent).postDataJSON().additional_context.find((c) => c.type === 'image');
+  expect(image.description).toContain("Chart mode: standard · session (the app's built-in chart; the user has the TradingView chart open");
+});
+
 test('hiding market chat gives the chart the whole row and keeps the draft', async ({ page }) => {
   await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: bars } });
   await page.setViewportSize({ width: 950, height: 800 });
@@ -98,6 +139,66 @@ test('hiding market chat gives the chart the whole row and keeps the draft', asy
   await page.getByRole('button', { name: 'Explore ideas with agent' }).click();
   await expect(composer).toBeVisible();
   await expect(composer).toHaveValue(/interactive layouts/);
+});
+
+test('the company overview never squeezes the chart away, whatever the chat and window take', async ({ page }) => {
+  const days = Array.from({ length: 400 }, (_, i) => ({
+    time: Date.UTC(2025, 6, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
+  }));
+  await mockAPI(page, {
+    'GET /market-data/daily/stocks/AAPL': route => route.fulfill({
+      json: { data: new URL(route.request().url()).searchParams.has('to') ? [] : days },
+    }),
+  });
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto('/market?symbol=AAPL');
+  const plot = page.locator('.chart-wrapper');
+  const tooltip = page.locator('.crosshair-tooltip-grid');
+  // A little left of the middle, where the default view puts the latest bar.
+  const candleInView = async () => {
+    const { width } = await plot.boundingBox();
+    await expect(async () => {
+      await page.mouse.move(0, 0);
+      await plot.hover({ position: { x: width * 0.3, y: 80 } });
+      await expect(tooltip).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 15000 });
+  };
+  await candleInView();
+
+  const chart = page.locator('.market-chart-container');
+  const overview = page.locator('.company-overview-panel');
+  const toggle = page.getByRole('button', { name: 'Company Overview', exact: true });
+  await toggle.click();
+  await expect(overview).toBeVisible();
+  await candleInView();
+
+  // Beside the chart where both fit, over it (sharing its span) where not.
+  const layout = async () => {
+    const [c, o] = [await chart.boundingBox(), await overview.boundingBox()];
+    return { width: Math.round(c.width), beside: o.x + o.width <= c.x + 1 };
+  };
+  for (const width of [1440, 1280, 1100, 1024, 960, 854, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    const area = (await page.locator('.market-chart-area').boundingBox()).width;
+    await expect.poll(async () => (await layout()).beside).toBe(area >= 610);
+    expect((await layout()).width).toBeGreaterThanOrEqual(Math.min(310, Math.floor(area)));
+    // Neither button is under another panel: a trial click fails if it is.
+    await overview.getByRole('button', { name: 'Close' }).click({ trial: true });
+    await page.getByRole('button', { name: 'Hide chat', exact: true }).click({ trial: true });
+  }
+
+  // Dragging the chat as wide as it goes moves the panel over the chart.
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect.poll(async () => (await layout()).beside).toBe(true);
+  const handle = await page.locator('.market-resize-handle').boundingBox();
+  await page.mouse.move(handle.x + 2, 400);
+  await page.mouse.down();
+  await page.mouse.move(300, 400, { steps: 8 });
+  await page.mouse.up();
+  expect((await layout()).width).toBeGreaterThanOrEqual(310);
+  await overview.getByRole('button', { name: 'Close' }).click();
+  await expect(overview).toBeHidden();
+  await candleInView();
 });
 
 test('five daily bars stay near 80% and show the first date only after an empty page', async ({ page }) => {
@@ -295,14 +396,14 @@ test('the crosshair reads the hovered volume even when the histogram is hidden',
   await expect(plot.getByText('Loaded from')).toBeInViewport({ timeout: 15000 });
   const volume = plot.locator('.crosshair-tooltip-row').first().locator('span').last();
   await plot.hover({ position: { x: 3, y: 80 } });
-  await expect(volume).toHaveText('3.7M');
+  await expect(volume).toHaveText('3.65M');
   await plot.hover({ position: { x: 80, y: 80 } });
   await expect(volume).toHaveText('0');
   await page.getByRole('button', { name: /Candle type and volume/ }).click();
   await page.locator('.price-menu').getByRole('checkbox', { name: /Volume bars/ }).click();
   await page.keyboard.press('Escape');
   await plot.hover({ position: { x: 3, y: 80 } });
-  await expect(volume).toHaveText('3.7M');
+  await expect(volume).toHaveText('3.65M');
 });
 
 test('daily FX uses the UTC trading date and keeps pip precision across the header and chart', async ({ page }) => {
@@ -384,6 +485,7 @@ test('a live second extends the loaded minute and its indicators match a full re
     },
   });
   await page.setViewportSize({ width: 2100, height: 900 });
+  await showRsi(page);
   await page.goto('/market?symbol=CBRS&tf=1min');
   const values = page.locator('.chart-indicators');
   await expect(values).toContainText('MA20: 170.50', { timeout: 15000 });
@@ -429,7 +531,12 @@ test('a live second extends the loaded minute and its indicators match a full re
   await expect(values).toContainText('MA20: 170.45');
 });
 
-test('MA and RSI can be hidden independently and restored with their periods', async ({ page }) => {
+test('RSI is off until asked for; MA and RSI hide independently and keep their periods', async ({ page }) => {
+  // What the chart wrote just by opening while RSI was on by default.
+  await page.addInitScript(() => {
+    localStorage.setItem('market-chart:showRsi', 'true');
+    localStorage.setItem('market-chart:rsiPeriod', '14');
+  });
   await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: bars } });
   await page.setViewportSize({ width: 2200, height: 1000 });
   await page.goto('/market?symbol=AAPL');
@@ -438,21 +545,25 @@ test('MA and RSI can be hidden independently and restored with their periods', a
   const pricePane = page.locator('.chart-wrapper .tv-lightweight-charts tr').first();
   const height = () => pricePane.evaluate((row) => row.clientHeight);
   const button = (name) => page.getByRole('button', { name, exact: true });
-  await expect(values).toContainText('RSI (14): 100', { timeout: 15000 });
-  const originalHeight = await height();
+  await expect(values).toHaveText('MA20: 170.50MA50: 155.50', { timeout: 15000 });
+  const fullHeight = await height();
+  expect(await storedPref(page, 'rsi')).toBeNull();
   // The data can arrive while the chart's reveal animation still hides the buttons.
   const ma20 = values.getByTitle('Hide MA20');
   await expect(ma20).toBeVisible();
   await ma20.press('Enter');
   await expect(values.getByTitle('Hide MA50')).toBeFocused();
   await page.locator('.toolbar-item--indicators > button').click();
+  await button('RSI').click();
+  await expect(values).toContainText('RSI (14): 100');
+  await expect.poll(height).toBeLessThan(fullHeight);
   await button('RSI (7)').click();
   await button('Moving averages').click();
   await expect(values).toHaveText('RSI (7): 100');
   await button('RSI').click();
   await expect(values).toHaveCount(0);
-  await expect.poll(height).toBeGreaterThan(originalHeight);
-  await expect.poll(() => storedPref(page, 'showRsi')).toBe('false');
+  await expect.poll(height).toBe(fullHeight);
+  await expect.poll(() => storedPref(page, 'rsi')).toBe('{"period":7,"shown":false}');
   await page.reload();
   await page.setViewportSize({ width: 950, height: 900 });
   await page.locator('.toolbar-item--menu > button').click();
@@ -510,6 +621,28 @@ test('restoring a long MA during a scroll retries after the empty page', async (
   await expect(loading).toBeHidden();
 });
 
+test("a message carries what the user's chart draws", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('market-chart:maPeriods', '[100]');
+    localStorage.setItem('market-chart:priceStyle', '{"candle":"hollow","volumeOverlays":["session"]}');
+    localStorage.setItem('market-chart:priceScaleMode', '1');
+  });
+  await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: bars } });
+  await page.setViewportSize({ width: 2200, height: 1000 });
+  await page.goto('/market?symbol=AAPL');
+  await expect(page.locator('.chart-indicators')).toContainText('MA100', { timeout: 15000 });
+  await page.locator('.toolbar-item--indicators > button').click();
+  await page.getByRole('button', { name: 'RSI (7)', exact: true }).click();
+  await page.route('**/threads/**/messages', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+  const composer = page.getByRole('textbox', { name: 'Message to the agent' });
+  await composer.fill('What do you see?');
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/messages'));
+  await composer.press('Enter');
+  expect((await sent).postDataJSON().chart_views[0].settings).toEqual({
+    ma: [100], rsi: 7, candle: 'hollow', volume: ['session'], scale: 'log',
+  });
+});
+
 test('restoring RSI beside an agent pane keeps the panes separate', async ({ page }) => {
   const layer = {
     id: 'osc', version: 1, title: 'Oscillator', symbol: 'AAPL', timeframe: '1day', source: { kind: 'python' },
@@ -527,6 +660,7 @@ test('restoring RSI beside an agent pane keeps the panes separate', async ({ pag
     'GET /market-data/daily/stocks/AAPL': { data: bars },
   });
   await page.setViewportSize({ width: 2200, height: 1000 });
+  await showRsi(page);
   await page.goto('/market?symbol=AAPL&ws=ws-mine');
   const oscillator = () => hasMagenta(page.locator('.chart-wrapper .tv-lightweight-charts tr:has(canvas)').nth(-2));
   const indicators = page.locator('.chart-indicators');
@@ -625,6 +759,7 @@ test.describe('chart actions on touch screens', () => {
   test('wrapped indicator shortcuts keep separate touch targets', async ({ page }) => {
     await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: bars } });
     await page.setViewportSize({ width: 1400, height: 920 });
+    await showRsi(page);
     await page.goto('/market?symbol=AAPL');
     const values = page.locator('.chart-subrow-readouts');
     await expect(values).toContainText('RSI (14): 100', { timeout: 15000 });

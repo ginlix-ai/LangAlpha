@@ -1,3 +1,5 @@
+@reference '../../../../styles/tokens.css';
+
 /* ====== Tab strip ======
    It reuses .file-panel-header, so the row keeps the height the ChatView
    header is aligned against; the 28px tabs sit inside that padding rather
@@ -14,10 +16,7 @@
   flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: none;
-}
-.file-panel-tabs::-webkit-scrollbar {
-  display: none;
+  @apply scrollbar-none;
 }
 /* An end with tabs past it fades out rather than cutting a pill in half.
    32px is TAB_ROW_FADE in TabStrip.tsx, which keeps the active tab clear of it. */

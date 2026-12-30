@@ -1,7 +1,28 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { DriveEntry } from '@/types/drive';
-import { besidePath, drivePathKey, driveLinkPath, followMove, isWithinKey, linkedFile, sortEntries } from '../drivePaths';
+import { besidePath, drivePathKey, driveLinkPath, followMove, isWithinKey, linkedFile, sortEntries, versionPath } from '../drivePaths';
+
+describe('versionPath', () => {
+  it('reads a reference from the document\'s own folder', () => {
+    expect(versionPath('Q3', 'img/c.png', 1)).toBe('Q3/img/c.png');
+    expect(versionPath('Q3', '../shared/c.png', 1)).toBe('shared/c.png');
+  });
+
+  it('reads one that climbs past the folder the version starts at, and back down', () => {
+    expect(versionPath('', '../../A/B/c.png', 2)).toBe('c.png');
+    expect(versionPath('pages', '../../B/img/c.png', 2)).toBe('img/c.png');
+    // Past the space's own top there is nowhere to climb, as in the Drive.
+    expect(versionPath('', '../../../A/B/c.png', 2)).toBe('c.png');
+  });
+
+  it('reads one from the space\'s top without the folders the version left out', () => {
+    expect(versionPath('Q3', '/Reports/Q3/c.png', 1)).toBe('Q3/c.png');
+    // Beside `A/images/c.png` in the version, which the same words name from its own folder.
+    expect(versionPath('', '/A/images/c.png', 1)).toBe('images/c.png');
+    expect(versionPath('', 'A/images/c.png', 1)).toBe('A/images/c.png');
+  });
+});
 
 describe('linkedFile', () => {
   it('reads a Drive path in the space it names, and a relative one beside the file', () => {

@@ -23,6 +23,7 @@ from harness.config.plugins import bundled_skill_dirs
 from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
+    DaytonaV2Config,
     E2BConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -100,6 +101,18 @@ class IdleCompactConfig(BaseModel):
     #: and a Claude Code thread whose CLI runs off the workspace's computer
     #: needs none of it.
     start_computer: bool = True
+
+
+class PromptSuggestionConfig(BaseModel):
+    """The next message suggested after a completed turn (the
+    ``prompt_suggestions`` feature): how much of the conversation the digest
+    it is predicted from holds."""
+
+    digest_exchanges: int = Field(default=4, ge=1, le=20)
+    digest_tokens: int = Field(default=4000, ge=500, le=20000)
+    #: What the user chose to predict from (``Tuning.suggestion_context``),
+    #: set by ``resolve_llm_config``; None goes by who pays for the turn.
+    context: str | None = Field(default=None, exclude=True)
 
 
 class CompactionConfig(BaseModel):
@@ -558,6 +571,8 @@ class AgentConfig(BaseModel):
     # Compaction middleware configuration
     compaction: CompactionConfig = Field(default_factory=CompactionConfig)
 
+    prompt_suggestions: PromptSuggestionConfig = Field(default_factory=PromptSuggestionConfig)
+
     #: How much prompt scaffolding the main model gets, resolved per model and
     #: stamped by ``resolve_llm_config``, the twin of ``CompactionConfig
     #: .profile``. None means nobody resolved it, and the agents fall back to
@@ -606,12 +621,16 @@ class AgentConfig(BaseModel):
     # Who that credential bills, as a failed turn names it; set beside it.
     credential_payer: CredentialPayer | None = Field(default=None, exclude=True)
     subsidiary_llm_clients: dict[str, Any] = Field(default_factory=dict, exclude=True)
-    # The main model at its own default level, set only when the main client
-    # runs persistent reasoning. A persistent turn is the person's own: every
-    # role that would otherwise run a copy of the main client (a subagent with
-    # no model of its own, a summary, fetch) runs this instead, so one turn's
-    # day-long mode is never multiplied across its helpers.
+    # The main model without what only the person's own turn should run, set
+    # only when the main client has it: persistent reasoning (this is at the
+    # model's default level instead) or Fast (this is at standard speed).
+    # Every role that would otherwise run a copy of the main client (a subagent
+    # with no model of its own, a summary, fetch) runs this, so one turn's
+    # day-long mode or higher price is never multiplied across its helpers.
     steady_llm_client: Any | None = Field(default=None, exclude=True)
+    # The speed the run's settings came to (``resolve_turn_tuning``), whether or
+    # not the main model has it: a helper on another model may.
+    run_speed: str = Field(default="standard", exclude=True)
     # Scaffolding level per role key, for the model that role actually runs.
     # Written alongside the clients above, because a role without a client of
     # its own still runs a model: by name, or by inheriting the main one.
@@ -707,6 +726,9 @@ class AgentConfig(BaseModel):
             python_version: Python version in sandbox (default: "3.12")
             auto_stop_interval: Seconds before auto-stop (default: 3600)
 
+        Optional - Daytona's second platform (used when no other key is set):
+            DAYTONA_V2_API_KEY: Your Daytona API key
+
         Optional - E2B (used when no Daytona key is set):
             E2B_API_KEY: Your E2B API key (https://e2b.dev/dashboard?tab=keys)
             E2B_DOMAIN / E2B_API_URL / E2B_SANDBOX_URL: self-hosted E2B only
@@ -801,6 +823,10 @@ class AgentConfig(BaseModel):
             # Non-Daytona providers don't need Daytona config; use defaults
             daytona_config = DaytonaConfig()
 
+        daytona_v2_config = DaytonaV2Config.from_section(None)
+        if resolved_provider == "daytona_v2":
+            daytona_v2_config.require_api_key()
+
         e2b_config = E2BConfig.from_section(None)
         if resolved_provider == "e2b":
             e2b_config.require_api_key()
@@ -857,6 +883,7 @@ class AgentConfig(BaseModel):
         sandbox_config = SandboxConfig(
             provider=resolved_provider,
             daytona=daytona_config,
+            daytona_v2=daytona_v2_config,
             e2b=e2b_config,
         )
 
@@ -876,8 +903,11 @@ class AgentConfig(BaseModel):
             background_auto_wait=kwargs.pop("background_auto_wait", False),
         )
 
+        from src.llms.client_copy import without_fast
+
         # Set runtime data - store the LLM client directly
         config.llm_client = llm
+        config.steady_llm_client = without_fast(llm)
 
         return config
 
@@ -944,7 +974,7 @@ class AgentConfig(BaseModel):
 
     def role_base_client(self) -> Any | None:
         """The client a role runs a copy of when it has none of its own: the
-        main client, or its steady twin on a persistent turn."""
+        main client, or its steady twin where it has one."""
         return self.steady_llm_client if self.steady_llm_client is not None else self.llm_client
 
     def prompt_guidance_for_role(self, role: str) -> str | None:

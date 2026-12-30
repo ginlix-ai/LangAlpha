@@ -14,7 +14,7 @@ from typing import Any
 UNBOUNDED_RECURSION_LIMIT = 1_000_000_000
 
 # Where a refused call's ToolMessage says it was refused, and by what ("repeat",
-# "poll", "time_up"). On the message rather than in its words, because a
+# "poll", "time_up", "unfinished"). On the message rather than in its words, because a
 # tool's output is anyone's text: a command's stdout, an MCP tool's reply or a
 # fetched page can start with the refusal's words, and a guard that skipped
 # those would let that output hide its own polling loop.

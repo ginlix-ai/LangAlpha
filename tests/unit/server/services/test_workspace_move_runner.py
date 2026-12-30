@@ -19,7 +19,12 @@ import pytest
 
 from src.server.services.computer_manager import ComputerManager
 from src.server.contracts.computer_errors import ComputerBusyError
-from src.server.services.computer_manager._move import _PUT_BACK_GIVE_UP_S, _folder_held
+from src.server.services.computer_manager._move import (
+    _PUT_BACK_GIVE_UP_S,
+    _check_target_takes,
+    _folder_held,
+)
+from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME
 from src.server.services.workspace_move import MoveNoRoom, move_error, move_from_row
 from tests.unit.restored_overlay import archive, python3_on_path
@@ -442,6 +447,86 @@ async def test_a_folder_with_no_room_on_its_owners_machine_stays_and_fails_the_m
     assert not (root / AWAY).exists()
     assert not any((root / "_internal" / "leftovers").glob("*.copying"))
     assert move_error(raised.value)["code"] == "no_room"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "removal", "again"),
+    [
+        ("docker", {"state": "moving_workspaces", "move_id": MOVE_ID}, True),
+        ("docker", {"state": "waiting_for_home", "move_id": MOVE_ID}, True),
+        ("docker", {"state": "workspaces_not_moved", "move_id": MOVE_ID}, False),
+        ("docker", {"state": "moving_workspaces", "move_id": "another"}, False),
+        ("docker", None, False),
+        ("ssh", {"state": "moving_workspaces", "move_id": MOVE_ID}, False),
+    ],
+)
+async def test_a_sandbox_about_to_be_removed_is_backed_up_again_under_the_hold(
+    tmp_path, kind, removal, again
+):
+    """A file saved while the first backup read the folder is only in the
+    leftovers, which go with the sandbox; an owner's machine keeps them. Only
+    where they go is the backup told it is the last copy, both times."""
+    root = tmp_path / "root"
+    folder = root / "Research"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("old")
+    mirror = {}
+    last_copies = []
+
+    async def back_up(workspace_id, *, held_folder=None, last_copy=False, **kwargs):
+        assert folder.exists()
+        last_copies.append(last_copy)
+        mirror["notes.md"] = (folder / "notes.md").read_text()
+        if held_folder is None:
+            (folder / "notes.md").write_text("saved meanwhile")
+        return True
+
+    @asynccontextmanager
+    async def held(computer_id, workspace_id):
+        yield object()
+
+    manager = _manager()
+    manager.backup_project_files = back_up
+    computer = {
+        **_computer(), "kind": kind, "root_dir": str(root),
+        "config": {"removal": removal} if removal else {},
+    }
+    session = SimpleNamespace(sandbox=SimpleNamespace(runtime=_LocalShell()))
+    with (
+        patch(f"{_MOVE}.get_computer", AsyncMock(return_value=computer)),
+        patch(f"{_MOVE}.advance_workspace_move", AsyncMock(return_value={})),
+        patch(f"{_MOVE}._folder_held", held),
+        patch(f"{_MOVE}.get_workspace_dir_name", AsyncMock(return_value="Research")),
+        patch(f"{_MOVE}.stage_workspace_move", AsyncMock(return_value=_staged())),
+        patch(f"{_MOVE}._check_target_takes", AsyncMock()) as takes,
+    ):
+        move = _staged(target_computer_id="target-1")
+        assert await manager._back_up_and_set_aside(move, session, asyncio.Event())
+
+    assert mirror["notes.md"] == ("saved meanwhile" if again else "old")
+    assert last_copies == ([True, True] if again else [False])
+    assert takes.await_count == (2 if again else 0)
+    assert (root / AWAY / "notes.md").read_text() == "saved meanwhile"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "refused"), [("docker", True), ("ssh", False)])
+async def test_a_file_the_target_can_never_be_given_keeps_the_last_copy_where_it_is(kind, refused):
+    """A direct sandbox stores files of any size. One that takes its files
+    through the server is refused this one at every restore."""
+    big = [("data/ticks.bin", 300 * 1024**2)]
+    with (
+        patch("src.utils.storage.STORAGE_PROVIDER", "s3"),
+        patch("src.utils.storage.BLOB_TRANSFER_MODE", "auto"),
+        patch(f"{_MOVE}.get_computer", AsyncMock(return_value={**_computer(), "kind": kind})),
+        patch(f"{_MOVE}.list_files_over", AsyncMock(return_value=big)),
+    ):
+        if not refused:
+            return await _check_target_takes("ws-1", "target-1")
+        with pytest.raises(BackupIncomplete) as raised:
+            await _check_target_takes("ws-1", "target-1")
+    assert "data/ticks.bin (too large to back up)" in raised.value.user_message
 
 
 # --- a move from the backup, off a machine its owner brought ----------------

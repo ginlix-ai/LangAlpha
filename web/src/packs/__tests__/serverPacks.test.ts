@@ -45,7 +45,7 @@ describe('a finance bundle on a server that runs finance, and on one that runs n
     // Main draws a pack's routes only while it is offered, and the catch-all sends the rest to the opening path.
     expect(PACK_ROUTES.every(({ pack }) => FINANCE.has(pack) && !NONE.has(pack))).toBe(true);
     expect(NAV_ITEMS.filter((item) => item.pack && !NONE.has(item.pack)).map((item) => item.key)).toEqual(
-      expect.arrayContaining(['/dashboard', '/market', '/orders']),
+      expect.arrayContaining(['/dashboard', '/market']),
     );
     expect(openingPathFor(FINANCE)).toBe('/dashboard');
     expect(openingPathFor(NONE)).toBe('/chat');
@@ -83,7 +83,7 @@ describe('a finance bundle on a server that runs finance, and on one that runs n
   it('the Plugins page parts', () => {
     const count = (offered: typeof FINANCE) => {
       const parts = pluginPartsFor(offered);
-      return parts.toolBadges.length + parts.serverSwitches.length + Object.keys(parts.blocks).length;
+      return parts.toolBadges.length + parts.serverSwitches.length + Object.keys(parts.blocks).length + parts.brokerageTabs.length;
     };
     expect(count(FINANCE)).toBeGreaterThan(0);
     expect(count(NONE)).toBe(0);

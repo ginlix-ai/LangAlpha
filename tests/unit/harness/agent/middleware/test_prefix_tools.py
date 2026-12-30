@@ -32,7 +32,6 @@ from tests.unit.harness.agent.prefix_stability import (
     thinking_count,
 )
 
-_MODELS = ["claude-opus-5-5", "claude-opus-5-5-oauth"]
 _CFG = {"configurable": {"thread_id": "t-prefix-tools", "user_id": "u-1"}}
 
 
@@ -68,11 +67,11 @@ _CHARTS = SkillDefinition(
 )
 
 
-def _agent(model_name: str, saver: InMemorySaver, tools: list, *, skills: bool = False):
+def _agent(saver: InMemorySaver, tools: list, *, skills: bool = False):
     """The agent as one turn's build makes it: the tool middleware in the main
     stack's order, around a turn row that lands beside a change message."""
     return create_agent(
-        model=anthropic_model(model_name),
+        model=anthropic_model(),
         tools=tools,
         system_prompt="You are a test agent.",
         middleware=[
@@ -106,8 +105,7 @@ def _changes(payload: dict) -> list[list[tuple[str, str, str]]]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model_name", _MODELS)
-async def test_a_skill_loading_its_tools_keeps_every_earlier_thinking_prefix(monkeypatch, model_name):
+async def test_a_skill_loading_its_tools_keeps_every_earlier_thinking_prefix(monkeypatch):
     wire = Wire(
         [
             reply(1, tool=("Read", {"file_path": "/home/user/.agents/skills/charts/SKILL.md"})),
@@ -119,8 +117,8 @@ async def test_a_skill_loading_its_tools_keeps_every_earlier_thinking_prefix(mon
     ).install(monkeypatch)
     saver = InMemorySaver()
     tools = [read_file, get_data, draw_chart]
-    await _agent(model_name, saver, tools, skills=True).ainvoke({"messages": [HumanMessage("Chart NVDA")]}, _CFG)
-    await _agent(model_name, saver, tools, skills=True).ainvoke({"messages": [HumanMessage("And AMD")]}, _CFG)
+    await _agent(saver, tools, skills=True).ainvoke({"messages": [HumanMessage("Chart NVDA")]}, _CFG)
+    await _agent(saver, tools, skills=True).ainvoke({"messages": [HumanMessage("And AMD")]}, _CFG)
 
     assert [thinking_count(p) for p in wire.payloads] == [0, 1, 2, 3, 4]
     assert all_breaks(wire) == []
@@ -135,10 +133,7 @@ async def test_a_skill_loading_its_tools_keeps_every_earlier_thinking_prefix(mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model_name", _MODELS)
-async def test_a_tool_added_and_removed_between_turns_keeps_every_earlier_thinking_prefix(
-    monkeypatch, model_name
-):
+async def test_a_tool_added_and_removed_between_turns_keeps_every_earlier_thinking_prefix(monkeypatch):
     wire = Wire(
         [
             reply(1, tool=("get_data", {"query": "a"})),
@@ -156,7 +151,7 @@ async def test_a_tool_added_and_removed_between_turns_keeps_every_earlier_thinki
         ([get_data, place_order], "Buy NVDA"),
         ([get_data], "Look up b"),
     ):
-        await _agent(model_name, saver, tools).ainvoke({"messages": [HumanMessage(text)]}, _CFG)
+        await _agent(saver, tools).ainvoke({"messages": [HumanMessage(text)]}, _CFG)
 
     assert [thinking_count(p) for p in wire.payloads] == [0, 1, 2, 3, 4, 5]
     assert all_breaks(wire) == []
@@ -175,7 +170,7 @@ async def test_a_tool_added_and_removed_between_turns_keeps_every_earlier_thinki
     entry = [m for m in wire.payloads[2]["messages"] if m["role"] == "system"][-1]
     assert [b["type"] for b in entry["content"]] == ["text", "tool_addition"]
     # The request's betas replace the client's beta header, so they carry it.
-    header = anthropic_model(model_name).default_headers["anthropic-beta"].split(",")
+    header = anthropic_model().default_headers["anthropic-beta"].split(",")
     assert wire.payloads[2]["betas"][: len(header)] == header
     assert "inline-tools-2026-09-15" in wire.payloads[2]["betas"]
 
@@ -187,8 +182,7 @@ def get_data_reworded(query: str) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model_name", _MODELS)
-async def test_a_deploy_rewording_a_tool_keeps_every_earlier_thinking_prefix(monkeypatch, model_name):
+async def test_a_deploy_rewording_a_tool_keeps_every_earlier_thinking_prefix(monkeypatch):
     """A build between turns that changed a tool's description: the thread
     keeps the array it first sent, and the next turn start gives the model
     the new definition under the same name."""
@@ -201,8 +195,8 @@ async def test_a_deploy_rewording_a_tool_keeps_every_earlier_thinking_prefix(mon
         ]
     ).install(monkeypatch)
     saver = InMemorySaver()
-    await _agent(model_name, saver, [get_data]).ainvoke({"messages": [HumanMessage("Look up a")]}, _CFG)
-    await _agent(model_name, saver, [get_data_reworded]).ainvoke({"messages": [HumanMessage("Look up b")]}, _CFG)
+    await _agent(saver, [get_data]).ainvoke({"messages": [HumanMessage("Look up a")]}, _CFG)
+    await _agent(saver, [get_data_reworded]).ainvoke({"messages": [HumanMessage("Look up b")]}, _CFG)
 
     assert [thinking_count(p) for p in wire.payloads] == [0, 1, 2, 3]
     assert all_breaks(wire) == []
@@ -227,7 +221,7 @@ async def test_a_tool_not_offered_is_refused_when_called(monkeypatch):
         return "chart"
 
     Wire([reply(1, tool=("draw_chart", {"symbol": "NVDA"})), reply(2, text="Sorry.")]).install(monkeypatch)
-    out = await _agent("claude-opus-5-5", InMemorySaver(), [read_file, get_data, spy_chart], skills=True).ainvoke(
+    out = await _agent(InMemorySaver(), [read_file, get_data, spy_chart], skills=True).ainvoke(
         {"messages": [HumanMessage("Chart NVDA")]}, _CFG
     )
 
@@ -247,8 +241,8 @@ async def test_other_targets_get_the_tools_the_stack_chose(monkeypatch):
             reply(2, text="Charted."),
         ]
     ).install(monkeypatch)
-    model = anthropic_model("claude-opus-5-5")
-    monkeypatch.setattr(model, "profile", {**model.profile, "mid_conversation_tools": False})
+    model = anthropic_model("claude-opus-5-6")
+    monkeypatch.setattr(model, "model", "claude-sonnet-5")
     agent = create_agent(
         model=model,
         tools=[read_file, get_data, draw_chart],

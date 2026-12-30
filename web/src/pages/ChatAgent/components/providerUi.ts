@@ -30,6 +30,7 @@ interface ProviderUi {
 
 const PROVIDER_UI: Partial<Record<string, ProviderUi>> = {
   daytona: { label: 'Daytona', descKey: 'computer.provider.daytonaDesc' },
+  daytona_v2: { label: 'Daytona', descKey: 'computer.provider.daytonaV2Desc' },
   e2b: { label: 'E2B', descKey: 'computer.provider.e2bDesc' },
   docker: { label: 'Docker', descKey: 'computer.provider.dockerDesc' },
   ssh: {
@@ -192,38 +193,33 @@ export function providerOptions(t: Translate, providers: readonly ComputerProvid
   });
 }
 
-/** The This Mac card's value. Not a provider kind: this Mac is added by remote control as an `ssh` computer. */
+/** The card of this PC in a browser, where it is added by its own command, as an `ssh` computer. The desktop app on it adds it as this Mac's card does. */
+export const THIS_PC_OPTION = 'this-pc';
+
+/** The card of the Mac or PC the desktop app runs on. Not a provider kind: it is added by remote control as an `ssh` computer. */
 export const THIS_MAC_OPTION = 'this-mac';
 
 /**
  * Whether this Mac can still be added, or a computer already is this Mac; or,
- * held, what adding the machine the reader is on would take: the desktop app,
- * on a Mac in a browser (`needsApp`), or Windows support (`windows`).
+ * held, that it takes the desktop app, on a Mac in a browser (`needsApp`).
  */
-export type ThisMacCard = 'offered' | 'added' | 'needsApp' | 'windows';
+export type ThisMacCard = 'offered' | 'added' | 'needsApp';
 
-/** This Mac's card, after the hosted providers: offered in the desktop app on a Mac, held elsewhere. */
+/** This Mac's or PC's card, after the hosted providers: offered in the desktop app, held in a browser on a Mac. */
 export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGate): RadioCardOption<string> {
-  if (gate.ownMachinesRule !== null && state !== 'windows') {
+  const title = t('computer.remoteControl.thisMacBadge', 'This Mac');
+  if (gate.ownMachinesRule !== null) {
     return {
       value: THIS_MAC_OPTION,
-      title: t('computer.remoteControl.cardTitle', 'This Mac'),
+      title,
       description: gate.ownMachinesRule,
       note: t('organization.machines.notAllowed'),
       disabled: true,
     };
   }
-  if (state === 'windows') {
-    return {
-      value: THIS_MAC_OPTION,
-      title: t('computer.remoteControl.cardTitlePc', 'This PC'),
-      description: t('computer.remoteControl.windowsSoon', 'Windows support is coming soon'),
-      disabled: true,
-    };
-  }
   return {
     value: THIS_MAC_OPTION,
-    title: t('computer.remoteControl.cardTitle', 'This Mac'),
+    title,
     description: state === 'needsApp'
       ? t('computer.remoteControl.needsApp', 'Needs the desktop app')
       : t('computer.remoteControl.cardDesc', 'Works even with {{brand}} closed'),
@@ -231,5 +227,17 @@ export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGa
       ? t('computer.remoteControl.alreadyAdded', 'Already added')
       : state === 'offered' ? t('computer.ssh.previewLabel', 'Preview') : null,
     disabled: state !== 'offered',
+  };
+}
+
+/** This PC's card, in a browser on Windows, where this server can set one up. */
+export function thisPcOption(t: Translate, gate: ProviderGate): RadioCardOption<string> {
+  const held = gate.ownMachinesRule;
+  return {
+    value: THIS_PC_OPTION,
+    title: t('computer.remoteControl.cardTitlePc', 'This PC'),
+    description: held ?? t('computer.remoteControl.cardDesc', 'Works even with {{brand}} closed'),
+    note: held === null ? t('computer.ssh.previewLabel', 'Preview') : t('organization.machines.notAllowed'),
+    disabled: held !== null,
   };
 }

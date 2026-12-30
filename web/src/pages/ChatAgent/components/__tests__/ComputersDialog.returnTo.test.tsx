@@ -23,11 +23,8 @@ vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null, isLoading: fal
 
 vi.mock('../../utils/api', () => import('./computersDialogApi').then((m) => m.computersApi()));
 
-vi.mock('../mcp/McpTab', () => ({ McpTab: ({ workspaceId }: { workspaceId: string }) => <div>MCP for {workspaceId}</div> }));
-vi.mock('../SkillsTab', () => ({ SkillsTab: ({ workspaceId }: { workspaceId: string }) => <div>Skills for {workspaceId}</div> }));
-
 import { queryKeys } from '@/lib/queryKeys';
-import { createComputer, getComputerProviders, getComputers, getWorkspace, getWorkspaces, getSandboxStats, installSandboxPackages, refreshWorkspace } from '../../utils/api';
+import { createComputer, getComputerProviders, getComputers, getWorkspace, getWorkspaces, getSandboxStats, installSandboxPackages } from '../../utils/api';
 import {
   closeComputersPanel,
   openComputersPanel,
@@ -71,10 +68,9 @@ describe('ComputersDialog: opened directly', () => {
     }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible());
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'MCP servers' })).toBeNull();
   });
 
-  it.each(['daytona', 'e2b', 'docker'])('offers packages and refresh for a running %s workspace', async kind => {
+  it.each(['daytona', 'e2b', 'docker'])('offers packages for a running %s workspace', async kind => {
     const user = userEvent.setup();
     mockGetComputers.mockResolvedValue(withSecond({ kind, status: 'running', provider_ref: 'live' }));
     vi.mocked(getWorkspace).mockResolvedValue({ workspace_id: 'ws-1', computer_id: SECOND_ID } as Awaited<ReturnType<typeof getWorkspace>>);
@@ -83,7 +79,6 @@ describe('ComputersDialog: opened directly', () => {
       packages: [], directory_breakdown: [], mcp_servers: [], skills: [],
     });
     vi.mocked(installSandboxPackages).mockResolvedValue({ success: true });
-    vi.mocked(refreshWorkspace).mockResolvedValue({ status: 'ok', refreshed_tools: true, skills_uploaded: kind !== 'docker' });
     renderWithProviders(<StoreDriven />);
     act(() => openComputersPanel({
       view: 'details', computerId: SECOND_ID, returnTo: { workspaceId: 'ws-1', name: 'Research' },
@@ -99,18 +94,13 @@ describe('ComputersDialog: opened directly', () => {
     await user.click(dialog.getByRole('button', { name: 'Install' }));
     expect(await dialog.findByText('Invalid package: numpy+pandas')).toBeVisible();
     await user.click(dialog.getByRole('button', { name: 'Second machine' }));
-    await user.click(dialog.getByRole('button', { name: 'MCP servers' }));
-    await user.click(dialog.getByRole('button', { name: 'Refresh tools' }));
-    expect(await dialog.findByText(kind === 'docker' ? 'Tools refreshed. Skills were skipped.' : 'Tools and skills refreshed.')).toBeInTheDocument();
-    expect(refreshWorkspace).toHaveBeenCalledWith('ws-1');
-    await user.click(dialog.getByRole('button', { name: 'Second machine' }));
     await user.click(dialog.getByRole('button', { name: /^System details/ }));
     await dialog.findByText('Workspace usage');
     if (kind === 'docker') expect(dialog.queryByText('42G')).toBeNull();
     else expect(await dialog.findByText('42G')).toBeVisible();
   });
 
-  it('shows the linked machine and keeps workspace tools scoped to the opener', async () => {
+  it('shows the linked machine, and leaves connectors and skills to the workspace', async () => {
     const user = userEvent.setup();
     (getWorkspace as Mock).mockResolvedValue({ workspace_id: 'ws-1', computer_id: SECOND_ID });
     renderWithProviders(<StoreDriven />);
@@ -120,11 +110,8 @@ describe('ComputersDialog: opened directly', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Computer settings' }));
     expect(await dialog.findByRole('heading', { name: 'Second machine' })).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Start' })).toBeEnabled();
-    for (const [label, body] of [['MCP servers', 'MCP for ws-1'], ['Skills', 'Skills for ws-1']]) {
-      await user.click(dialog.getByRole('button', { name: label }));
-      expect(await dialog.findByText(body)).toBeInTheDocument();
-      await user.click(dialog.getByRole('button', { name: 'Second machine' }));
-    }
+    expect(dialog.queryByRole('button', { name: 'MCP servers' })).toBeNull();
+    expect(dialog.queryByRole('button', { name: 'Skills' })).toBeNull();
     await user.click(dialog.getByRole('button', { name: 'Research' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });

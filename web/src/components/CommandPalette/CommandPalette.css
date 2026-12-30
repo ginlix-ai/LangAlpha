@@ -32,8 +32,6 @@
   padding: 4px 6px 6px;
   /* Rows scrolled to by the keys keep a little of the list above and below. */
   scroll-padding-block: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-elevated) transparent;
 }
 
 .command-palette-group {
@@ -225,8 +223,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 14px 16px 18px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-elevated) transparent;
 }
 .command-palette-pane-head { margin-bottom: 14px; }
 .command-palette-pane-title {

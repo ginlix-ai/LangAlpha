@@ -2,6 +2,7 @@ import type { Automation, AutomationPayload, AutomationUpdatePayload, BaseTrigge
 import type { ComposerScope } from '@/components/ui/chat-input.types';
 import type { TriggerBody } from '@/packs/slots/automationForms';
 import type { PackAutomationFormFields } from '@/packs/wire';
+import type { Speed } from '@/types/api';
 import { deviceTimezone } from '@/lib/deviceTimezone';
 import { DEFAULT_CRON } from './cron';
 import { rezone } from './moments';
@@ -30,6 +31,8 @@ interface BaseFormState {
   place: string;
   instruction: string;
   thread_strategy: Automation['thread_strategy'];
+  /** Null follows the account's setting for automations. */
+  speed: Speed | null;
   max_failures: number;
   /** Every channel the automation delivers to. The form offers one of Slack
    *  or Discord, but the agent can set others, and an edit keeps them. */
@@ -57,6 +60,7 @@ export const INITIAL_FORM: FormState = {
   place: '',
   instruction: '',
   thread_strategy: 'continue',
+  speed: null,
   max_failures: 3,
   delivery_methods: [],
   ...packDefaults(),
@@ -83,6 +87,7 @@ export function automationToFormState(automation: Automation, timezone = deviceT
     place: runsInHome(automation, homeId) ? ALL_WORKSPACES : automation.workspace_id ?? '',
     instruction: automation.instruction,
     thread_strategy: automation.thread_strategy,
+    speed: automation.speed ?? null,
     max_failures: automation.max_failures,
     delivery_methods: automation.delivery_config?.methods ?? [],
     ...Object.assign({}, ...packFields),
@@ -122,23 +127,33 @@ function filledInstruction(form: FormState): string {
   return INSTRUCTION_RULES.reduce((text, rule) => rule.fill(form, text), form.instruction);
 }
 
+/** What is wrong with a one-time run's moment, by its message. `initial` is
+ *  what an edit opened with: a moment left alone is not the edit's to judge,
+ *  so a finished run can still be renamed. */
+export function onceProblem(
+  form: FormState,
+  now: number,
+  initial?: FormState,
+): 'automation:onceHint' | 'automation:oncePassed' | null {
+  if (form.trigger_type !== 'once' || form.next_run_at === initial?.next_run_at) return null;
+  const at = Date.parse(form.next_run_at);
+  if (Number.isNaN(at)) return 'automation:onceHint';
+  return at <= now ? 'automation:oncePassed' : null;
+}
+
 /**
  * The server's own rules, checked before the round trip so the reader gets
  * a sentence and the field instead of a 422. `initial` is what an edit
- * opened with: a one-time moment left alone is not the edit's to judge, so
- * a finished run can still be renamed. The place picker offers All
- * workspaces beside the workspaces, so a missing place is asked for as either.
+ * opened with (`onceProblem`). The place picker offers All workspaces beside
+ * the workspaces, so a missing place is asked for as either.
  */
 export function validateForm(
   form: FormState,
   now = Date.now(),
   initial?: FormState,
 ): FormProblem | null {
-  if (form.trigger_type === 'once' && form.next_run_at !== initial?.next_run_at) {
-    const at = Date.parse(form.next_run_at);
-    if (Number.isNaN(at)) return { messageKey: 'automation:onceHint', section: 'when' };
-    if (at <= now) return { messageKey: 'automation:oncePassed', section: 'when' };
-  }
+  const once = onceProblem(form, now, initial);
+  if (once) return { messageKey: once, section: 'when' };
   const kindProblem = triggerForm(form.trigger_type)?.validate(form);
   if (kindProblem) return kindProblem;
   for (const rule of INSTRUCTION_RULES) {
@@ -153,7 +168,7 @@ export function validateForm(
 
 type Settings = Pick<
   AutomationPayload,
-  'name' | 'workspace_id' | 'instruction' | 'thread_strategy' | 'max_failures' | 'delivery_config'
+  'name' | 'workspace_id' | 'instruction' | 'thread_strategy' | 'speed' | 'max_failures' | 'delivery_config'
 >;
 
 /** What every save states, whatever starts the automation. `workspaceId` is
@@ -164,6 +179,7 @@ function settingsPayload(form: FormState, workspaceId: string): Settings {
     workspace_id: workspaceId,
     instruction: filledInstruction(form),
     thread_strategy: form.thread_strategy,
+    speed: form.speed,
     max_failures: form.max_failures,
     delivery_config: { methods: form.delivery_methods },
   };

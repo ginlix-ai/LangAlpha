@@ -147,6 +147,7 @@ function registerFinder(remote, mainWindow, isMenubar) {
   const { app, dialog, ipcMain, shell } = require('electron')
   const { appSenderWindow } = require('./sender')
   const config = require('./config')
+  const { t } = require('./language')
   const { LOGIN_ITEMS_URL } = require('./remoteControl')
   const bundle = path.resolve(path.dirname(process.execPath), '../Helpers/LangAlpha Files.app')
   const host = path.join(bundle, 'Contents/MacOS/FilesHost')
@@ -186,12 +187,9 @@ function registerFinder(remote, mainWindow, isMenubar) {
     },
     async confirm(win, origin) {
       const { response } = await dialog.showMessageBox(win, {
-        type: 'question', message: 'Show LangAlpha Files in Finder?',
-        detail: 'This Mac will keep downloaded files and conversation transcripts from ' + origin
-          + '. Local apps and agents can read these files and make edits under your account. macOS may keep copies after you disconnect. '
-          + 'This includes shared spaces and conversations you can access. Changes to writable Drive files, '
-          + 'profile, memory, workflows and automations sync back.',
-        buttons: ['Cancel', 'Show in Finder'], defaultId: 0, cancelId: 0,
+        type: 'question', message: t('dialog.finderTitle'),
+        detail: t('dialog.finderDetail', { origin }),
+        buttons: [t('dialog.cancel'), t('dialog.finderShow')], defaultId: 0, cancelId: 0,
       })
       return response === 1
     },

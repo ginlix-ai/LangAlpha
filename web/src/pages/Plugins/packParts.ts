@@ -3,14 +3,23 @@ import pluginsParts from 'virtual:packs/plugins';
 import { KeyOwners } from '@/packs/merge';
 import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import { PackClash } from '@/packs/types';
-import type { PluginBlockPlace, ServerSwitches, ToolBadge } from '@/packs/slots/plugins';
+import type { BrokerageTab, PluginBlockPlace, ServerSwitches, ToolBadge } from '@/packs/slots/plugins';
+import { CONNECTIONS_VIEW } from './utils/detailParam';
 
 const BLOCK_PLACES = { brokeragesAside: true } satisfies Record<PluginBlockPlace, true>;
+
+export interface OwnedBrokerageTab extends BrokerageTab {
+  /** Whose gates answer for it. */
+  pack: string;
+}
 
 function merge(offered: OfferedPacks) {
   const badgeKeys = new KeyOwners('tool badges');
   const switchKeys = new KeyOwners('server switches');
   const places = new KeyOwners('plugin blocks');
+  const tabIds = new KeyOwners('brokerage tabs');
+  tabIds.claim(CONNECTIONS_VIEW, 'base');
+  const brokerageTabs: OwnedBrokerageTab[] = [];
   const toolBadges: ToolBadge[] = [];
   const serverSwitches: ServerSwitches[] = [];
   const blocks: Partial<Record<PluginBlockPlace, ComponentType>> = {};
@@ -29,8 +38,12 @@ function merge(offered: OfferedPacks) {
       places.claim(place, pack);
       blocks[place as PluginBlockPlace] = Block;
     }
+    for (const tab of part.brokerageTabs ?? []) {
+      tabIds.claim(tab.id, pack);
+      brokerageTabs.push({ ...tab, pack });
+    }
   }
-  return { toolBadges, serverSwitches, blocks };
+  return { toolBadges, serverSwitches, blocks, brokerageTabs };
 }
 
 export interface PluginParts {
@@ -40,6 +53,8 @@ export interface PluginParts {
   serverSwitches: readonly ServerSwitches[];
   /** The block a pack draws at each place, where one does. */
   blocks: Readonly<Partial<Record<PluginBlockPlace, ComponentType>>>;
+  /** The packs' tabs of the Brokerages section, in `VITE_PACKS` order. */
+  brokerageTabs: readonly OwnedBrokerageTab[];
 }
 
 /** What the packs offered add to the Plugins page. */

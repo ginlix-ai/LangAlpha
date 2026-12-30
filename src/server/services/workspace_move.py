@@ -12,6 +12,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from harness.core.sandbox.providers import provider_class
 from src.server.database import workspace_move as db
+from src.server.database.computer import RemovalClaim
 from src.server.database.workspace_move import MoveRefused
 from src.server.models.workspace_move import WorkspaceMoveError, WorkspaceMoveOut
 from src.server.contracts.computer_errors import ComputerBusyError
@@ -107,7 +108,7 @@ async def claim_workspace_move(
     target_computer_id: str,
     make_primary: bool = False,
     from_backup: bool = False,
-    removal: Optional[tuple[str, Dict[str, Any]]] = None,
+    removal: Optional[RemovalClaim] = None,
     expected_source: Optional[str] = None,
     intent_taken_at: Optional[str] = None,
 ) -> Dict[str, Any]:

@@ -7,7 +7,7 @@ reconciler, which retries its own calls; neither owns the other.
 from collections.abc import Iterator
 from typing import Any
 
-from daytona import DaytonaConnectionError
+from daytona.v0 import DaytonaConnectionError
 
 
 def daytona_error_status(exc: Exception) -> int | None:

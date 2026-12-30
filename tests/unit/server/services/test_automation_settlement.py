@@ -1549,7 +1549,7 @@ async def test_a_run_the_claude_plan_stopped_settles_with_no_strike_in_its_owner
 
 @pytest.mark.asyncio
 async def test_a_run_another_subscription_refused_at_its_limit_settles_as_that_plans_limit():
-    """ChatGPT, a Claude sign-in or Grok: a wait for the reset, no strike,
+    """ChatGPT or Grok: a wait for the reset, no strike,
     and the report words the plan and its reset on the owner's clock."""
     limit = {"plan": "ChatGPT Plus", "window": "five_hour", "until": "2030-01-03T20:40:00+00:00"}
     run = _ended(

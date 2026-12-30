@@ -18,6 +18,9 @@ export interface BuiltinMcpServer {
   plugin_enabled?: boolean | null;
   /** Workspaces with a disable-marker for this builtin, all-scopes view only. */
   disabled_workspace_ids?: string[];
+  /** Whether a workspace created later starts with it on; all-scopes view
+   *  only. */
+  enabled_in_new_workspaces?: boolean;
 }
 
 export async function getBuiltinMcpServers(): Promise<{ servers: BuiltinMcpServer[] }> {

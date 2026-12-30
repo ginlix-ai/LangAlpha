@@ -57,6 +57,11 @@ def _no_stale_servers(monkeypatch):
     monkeypatch.setattr(mcp_discovery, "_stale_server_names", _none)
 
 
+@pytest.fixture(autouse=True)
+def _nothing_listed_before(monkeypatch):
+    monkeypatch.setattr(mcp_discovery, "get_tool_schemas", AsyncMock(return_value=[]))
+
+
 # ---------------------------------------------------------------------------
 # sanitize_discovered_tools — count cap
 # ---------------------------------------------------------------------------

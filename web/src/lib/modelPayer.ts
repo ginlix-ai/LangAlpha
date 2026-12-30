@@ -46,9 +46,14 @@ export const paidByUser = (payer: Payer | undefined): boolean =>
 // "Subscription" beside "Credits" reads as the user's plan with this app, which is
 // where credits come from.
 const SUBSCRIPTION_PLANS: Record<string, string> = {
-  'claude-oauth': 'Claude',
   'codex-oauth': 'ChatGPT',
   'grok-oauth': 'Grok',
+};
+
+// A plan tagged with its product name alone. The model picker heads the tag
+// with the maker's name, which the full "Fireworks Nexus plan" would cut off.
+const PLAN_TAGS: Record<string, string> = {
+  'fireworks-nexus': 'Nexus',
 };
 
 const PAYER_LABEL_KEYS = {
@@ -70,6 +75,7 @@ export function payerLabel(
   if (!isSubscription(payer)) return t(PAYER_LABEL_KEYS[payer]);
   const provider = payer.slice(SUBSCRIPTION.length);
   if (provider === CLAUDE_CODE) return t('payer.claudeCode');
+  if (PLAN_TAGS[provider]) return PLAN_TAGS[provider];
   const plan = SUBSCRIPTION_PLANS[provider] ?? planName?.(provider);
   if (!plan) return t('payer.subscription');
   return /\bplan$/i.test(plan) ? plan : t('payer.plan', { plan });

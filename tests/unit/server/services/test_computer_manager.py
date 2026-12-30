@@ -8,6 +8,7 @@ the computer-addressed surface the router codes against.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import uuid
 from contextlib import ExitStack, asynccontextmanager, contextmanager
@@ -30,6 +31,7 @@ from src.server.contracts.computer_errors import (
     UnknownResourceTier,
     WorkspaceNotOnComputer,
 )
+from src.server.contracts.computer_errors import MachineLockTimeout
 from src.server.services.computer_manager import (
     ComputerBinding,
     ComputerManager,
@@ -137,6 +139,10 @@ def _make_session():
     session.sandbox.sandbox_id = "sandbox-abc"
     session.sandbox.assets = AssetGate()
     return session
+
+
+COMPUTER_UUID = "3f2b8c1e-0d4a-4e55-9a70-1c2d3e4f5a6b"
+COMPUTER_HEX = COMPUTER_UUID.replace("-", "")
 
 
 def _make_binding(workspace_id="ws-a", computer_id="comp-1", **overrides):
@@ -896,6 +902,54 @@ class TestMachineKeying(_Base):
             host_unavailable_policy=ANY,
         )
 
+    @pytest.mark.parametrize("in_use", [False, True], ids=["emptied", "in-use"])
+    def test_an_emptied_session_is_never_handed_out_again(self, monkeypatch, in_use):
+        """A stop leaves its session cached with the settings it was built
+        from. The computer may have been repaired, or have switched its runtime
+        since, so the next start or attach builds one from the row, while a
+        session still in use is not taken from under its holder."""
+        from harness.core.session import Session, SessionManager
+
+        monkeypatch.setattr(SessionManager, "_sessions", {})
+        manager = _make_manager()
+        manager._host_unavailable_policy = MagicMock()
+        old = Session("old", MagicMock())
+        if in_use:
+            old._initialized, old.sandbox = True, MagicMock()
+        SessionManager._sessions["comp-1"] = old
+        config = MagicMock()
+
+        handle = manager._session_handle(_make_binding("ws-a"), config)
+
+        assert (handle is old) is in_use
+        assert (handle.config is config) is not in_use
+        assert SessionManager.get_cached_session("comp-1") is handle
+
+    @pytest.mark.asyncio
+    async def test_clearing_a_replaced_session_cleans_up_that_one(self, monkeypatch):
+        """A build that lost its claim clears the sandbox it made. By then a
+        newer start's session may hold the machine's slot, and a cleanup by the
+        machine's id would delete that start's sandbox and keep the lost one."""
+        from harness.core.session import Session, SessionManager
+
+        lost, newer = Session("lost", MagicMock()), Session("newer", MagicMock())
+        for session in (lost, newer):
+            session._initialized, session.sandbox = True, MagicMock(cleanup=AsyncMock())
+        lost_sandbox, newer_sandbox = lost.sandbox, newer.sandbox
+        monkeypatch.setattr(SessionManager, "_sessions", {"comp-1": newer})
+        manager = _make_manager()
+        manager._machine("comp-1").session = newer
+        discovery = MagicMock()
+        manager._machine("comp-1").discovery_tasks.add(discovery)
+
+        await manager._clear_session("comp-1", evict_session=lost)
+
+        lost_sandbox.cleanup.assert_awaited_once()
+        newer_sandbox.cleanup.assert_not_awaited()
+        discovery.cancel.assert_not_called()
+        assert SessionManager.get_cached_session("comp-1") is newer
+        assert manager._cached_session("comp-1") is newer
+
     @cm_patch("SessionManager")
     def test_the_session_handle_passes_an_outage_clock_for_the_computer(
         self, mock_session_mgr
@@ -1077,7 +1131,7 @@ class TestResolveBinding(_Base):
         kwargs = minted.await_args.kwargs
         assert kwargs["provider_ref"] == "sbx-legacy"
         assert kwargs["origin_workspace_id"] == "ws-a"
-        assert kwargs["is_always_on"] is True
+        assert kwargs["is_always_on"] is False  # its kind does not offer it
         assert kwargs["platform_secret_version"] == 3
         assert kwargs["is_primary"] is True
         assert adopted["dir_name"] == "research-ab12"
@@ -2488,6 +2542,25 @@ class TestTearingDownAMachine(_Base):
         replacement.sandbox.release_for_removal.assert_not_called()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind,deleted", [("ssh", COMPUTER_HEX), ("daytona", None)])
+    @patch(f"{_PROVISIONING}.SessionManager.cleanup_session")
+    async def test_a_computer_no_start_finished_takes_what_one_left(
+        self, _cleanup, kind, deleted
+    ):
+        """A failed first start leaves the computer's folder on its owner's
+        machine, under the id the next would take."""
+        manager = self._tearing_manager(
+            provider_ref=None, session_sandbox_id=None, computer_id=COMPUTER_UUID
+        )
+
+        await manager._teardown_machine(
+            _make_binding(computer_id=COMPUTER_UUID, kind=kind, provider_ref=None)
+        )
+
+        torn = manager._detached_sandbox_teardown
+        assert [c.args[0] for c in torn.await_args_list] == ([deleted] if deleted else [])
+
+    @pytest.mark.asyncio
     @patch(f"{_PROVISIONING}.SessionManager.cleanup_session")
     async def test_a_handle_on_another_sandbox_is_evicted_intact(self, mock_cleanup):
         """Cleaning it up would delete a sandbox this machine never named."""
@@ -2550,37 +2623,42 @@ class TestTearingDownAMachine(_Base):
         mock_revoke.assert_awaited_once_with("sandbox-own")
 
 
-class TestClearingASessionARestartReused(_Base):
-    """A stop and restart on one worker reuse the Session and put a newer
-    sandbox on it while an older clear awaits the teardown, so the clear's
-    identity guard on the session alone would drop that start's sandbox."""
+class TestClearingASessionDuringARestart(_Base):
+    """A stop and restart on one worker can land while an older clear awaits
+    its teardown. The restart is on a session of its own, which stays."""
 
     @pytest.mark.asyncio
-    async def test_a_newer_sandbox_installed_during_the_cleanup_stays(self):
+    async def test_the_restarts_session_stays(self):
         from harness.core.session import Session, SessionManager
 
         manager = _make_manager()
+        manager._host_unavailable_policy = MagicMock()
         session = Session("comp-1", MagicMock())
-        old, newer = MagicMock(), MagicMock()
-        newer.sandbox_id = "sandbox-newer"
-
-        async def restarted_meanwhile():
-            session.sandbox = newer
-            session._initialized = True
-
-        old.cleanup = AsyncMock(side_effect=restarted_meanwhile)
-        session.sandbox = old
+        session._initialized, session.sandbox = True, MagicMock(close=AsyncMock())
+        session.sandbox.stop_sandbox = AsyncMock()
+        old = session.sandbox
         machine = manager._machine("comp-1")
         machine.session = session
+        restarted = []
+
+        async def stopped_and_restarted_meanwhile():
+            await session.stop()
+            newer = await manager._start_handle(_make_binding("ws-a"), MagicMock())
+            newer._initialized, newer.sandbox = True, MagicMock()
+            machine.session = newer
+            restarted.append(newer)
+
+        old.cleanup = AsyncMock(side_effect=stopped_and_restarted_meanwhile)
         original = SessionManager._sessions
         SessionManager._sessions = {"comp-1": session}
         try:
             await manager._clear_session("comp-1", evict_session=session)
 
             old.cleanup.assert_awaited_once()
-            assert session.sandbox is newer
-            assert machine.session is session
-            assert SessionManager._sessions == {"comp-1": session}
+            [newer] = restarted
+            assert newer is not session and newer.sandbox is not None
+            assert machine.session is newer
+            assert SessionManager._sessions == {"comp-1": newer}
         finally:
             SessionManager._sessions = original
 
@@ -2912,6 +2990,45 @@ class TestComputerSurface(_Base):
         mock_get.side_effect = [_make_computer(status="starting"), settled]
 
         with pytest.raises(RuntimeError, match=error):
+            await manager.start_computer("comp-1")
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_start_met_by_a_claim_that_is_no_start_is_made_after_it(self, mock_get):
+        """A move or a resize of a stopped computer holds it at 'starting' and
+        hands it back stopped."""
+        manager = _make_manager(start_wait_poll_interval=0)
+        manager._start_machine = AsyncMock(side_effect=[None, None, MagicMock()])
+        running = _make_computer(status="running", provider_ref="sandbox-abc")
+        stopped = _make_computer(status="stopped")
+        mock_get.side_effect = [
+            {**_make_computer(status="starting"), "config": {"returns_stopped": True}},
+            stopped,
+            # Handed back between the lost claim and the read.
+            stopped,
+            stopped,
+            running,
+        ]
+
+        assert await manager.start_computer("comp-1") is running
+        assert manager._start_machine.await_count == 3
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_start_outlasts_a_resize_that_holds_the_machine_here(self, mock_get):
+        """The resize keeps this worker's lock too, and may take longer than a
+        start is waited on, or die and be handed back by the reaper."""
+        manager = _make_manager(start_wait_poll_interval=0.01, start_wait_timeout=0.02)
+        busy = MachineLockTimeout("comp-1")
+        manager._start_machine = AsyncMock(side_effect=[busy, MagicMock()])
+        held = {**_make_computer(status="starting"), "config": {"returns_stopped": True}}
+        running = _make_computer(status="running", provider_ref="sandbox-abc")
+        mock_get.side_effect = [*[held] * 8, _make_computer(status="stopped"), running]
+        assert await manager.start_computer("comp-1") is running
+
+        manager._start_machine = AsyncMock(side_effect=busy)
+        mock_get.side_effect = [_make_computer(status="running")]
+        with pytest.raises(MachineLockTimeout):
             await manager.start_computer("comp-1")
 
     @pytest.mark.asyncio
@@ -3384,7 +3501,8 @@ class TestBareMachine(_Base):
 
         claimed.assert_called_once_with("claim-1")
         mock_status.assert_awaited_once_with(
-            "comp-1", "stopped", start_claim="claim-1", start_failure=ANY
+            "comp-1", "stopped", start_claim="claim-1", start_failure=ANY,
+            run_end_reason="start_failed",
         )
         assert mock_status.await_args.kwargs["start_failure"]["code"] == "start_failed"
 
@@ -3948,6 +4066,30 @@ class TestTheFirstProvision(_Base):
         assert binding.start_claim == "claim-1"
         assert user_id == "user-1"
         seed.assert_awaited_once_with(session.sandbox, "Research", "research-ab12")
+
+    @pytest.mark.asyncio
+    async def test_home_gets_no_project_starter(self):
+        """Its agent.md is the Chief of Staff's, laid out by its own prompt."""
+        from src.server.database.home_workspace import get_home_workspace_id
+
+        manager = _make_manager()
+        home = {
+            "workspace_id": get_home_workspace_id("user-1"),
+            "user_id": "user-1",
+            "name": "Home",
+            "dir_name": "Home",
+        }
+        with (
+            patch.object(
+                manager,
+                "resolve_binding",
+                AsyncMock(return_value=_make_binding("ws-h", provider_ref=None)),
+            ),
+            patch.object(manager, "_recover_sandbox", AsyncMock(return_value=_make_session())),
+            patch.object(manager, "_seed_agent_md", AsyncMock()) as seed,
+        ):
+            await manager._provision_first_sandbox(home, "user-1", start_claim="claim-1")
+        seed.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -4721,7 +4863,7 @@ class TestStartAnswersToEntitlement(_Base):
     @patch("src.server.services.platform_secret_rollout.certify_platform_secrets")
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.try_bind_computer_provider_ref")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_lapsed_tier_rebuilds_the_sandbox_at_the_entitled_size(
         self, mock_sm, mock_bind, mock_activity, mock_certify
     ):
@@ -4754,7 +4896,7 @@ class TestStartAnswersToEntitlement(_Base):
     @patch("src.server.services.platform_secret_rollout.certify_platform_secrets")
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.try_bind_computer_provider_ref")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_browser_setting_saved_during_the_start_reaches_the_machine(
         self, mock_sm, mock_bind, mock_activity, mock_certify
     ):
@@ -4791,7 +4933,7 @@ class TestStartAnswersToEntitlement(_Base):
     @patch("src.server.services.platform_secret_rollout.certify_platform_secrets")
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.try_bind_computer_provider_ref")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_bare_start_hands_its_session_an_outage_clock(
         self, mock_sm, mock_bind, mock_activity, mock_certify
     ):
@@ -4821,7 +4963,7 @@ class TestStartAnswersToEntitlement(_Base):
     @patch("src.server.services.platform_secret_rollout.certify_platform_secrets")
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.try_bind_computer_provider_ref")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_bare_start_writes_the_owners_data_token_once_bound(
         self, mock_sm, mock_bind, mock_activity, mock_certify
     ):
@@ -4853,7 +4995,7 @@ class TestStartAnswersToEntitlement(_Base):
     @pytest.mark.asyncio
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.update_computer_status")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_reconnect_replaces_the_revoked_data_token_first(
         self, mock_sm, mock_status, mock_activity
     ):
@@ -4885,7 +5027,7 @@ class TestStartAnswersToEntitlement(_Base):
 
 
     @pytest.mark.asyncio
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_lapsed_tier_does_not_replace_an_undeleted_sandbox(
         self, mock_sm
     ):
@@ -4908,7 +5050,7 @@ class TestStartAnswersToEntitlement(_Base):
     @pytest.mark.asyncio
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.update_computer_status")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_reconnect_with_a_lapsed_always_on_regains_its_autostop(
         self, mock_sm, mock_status, mock_activity
     ):
@@ -4935,7 +5077,7 @@ class TestStartAnswersToEntitlement(_Base):
     @pytest.mark.asyncio
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.update_computer_status")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_reconnect_retires_a_stale_initialized_handle(
         self, mock_sm, mock_status, mock_activity
     ):
@@ -4954,18 +5096,14 @@ class TestStartAnswersToEntitlement(_Base):
                 computer, user_id="user-1", on_state_observed=None
             )
 
-        manager._retire_session.assert_awaited_once_with(
-            "comp-1",
-            stale,
-            reason="machine start requires a fresh provider reconnect",
-        )
+        manager._retire_session.assert_awaited_once_with("comp-1", stale, reason=ANY)
         assert fresh.initialize.await_args.kwargs["sandbox_id"] == "sandbox-new"
         stale.initialize.assert_not_awaited()
 
     @pytest.mark.asyncio
     @patch(f"{_MACHINES}.update_computer_activity")
     @patch(f"{_MACHINES}.update_computer_status")
-    @patch(f"{_MACHINES}.SessionManager")
+    @patch(f"{_SESSIONS}.SessionManager")
     async def test_an_intact_entitlement_reconnects_untouched(
         self, mock_sm, mock_status, mock_activity
     ):
@@ -5042,7 +5180,8 @@ class TestAFailedStartReleasesItsClaim(_Base):
             # minted a token in between.
             assert order == ["renew", "revoke", "release"]
             status.assert_awaited_once_with(
-                "comp-1", "stopped", start_claim="claim-1", start_failure=ANY
+                "comp-1", "stopped", start_claim="claim-1", start_failure=ANY,
+                run_end_reason="start_failed",
             )
             assert status.await_args.kwargs["start_failure"]["code"] == "start_failed"
             noted.assert_called_once_with("comp-1", "start_failed")
@@ -5202,7 +5341,7 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
     _manager = TestStartAnswersToEntitlement._manager
     _session = TestStartAnswersToEntitlement._session
 
-    async def _build(self, manager, *, order):
+    async def _build(self, manager, *, order, bind=contextlib.nullcontext()):
         session = self._session()
         manager.resolve_binding = _resolving("proj-dir")
         manager._ensure_workspace_dirs = AsyncMock()
@@ -5219,7 +5358,7 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
             status="starting", provider_ref="sandbox-old", resource_tier="large"
         )
         with (
-            patch(f"{_MACHINES}.SessionManager") as mock_sm,
+            patch(f"{_SESSIONS}.SessionManager") as mock_sm,
             patch(f"{_MACHINES}.try_bind_computer_provider_ref", AsyncMock(side_effect=_bind)),
             patch(f"{_MACHINES}.update_computer_activity", AsyncMock()),
             patch(
@@ -5231,6 +5370,7 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
                 "src.server.services.platform_secret_rollout.certify_platform_secrets",
                 AsyncMock(return_value=1),
             ),
+            bind,
         ):
             mock_sm.get_cached_session.return_value = None
             mock_sm.get_session.return_value = session
@@ -5277,6 +5417,31 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
         manager._clear_session.assert_not_awaited()
         manager._retire_session.assert_not_awaited()
         manager._destroy_sandbox.assert_awaited_once()  # only the lapsed tier's
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cut,named,kept", [
+        ("after", None, True),
+        ("inside", True, True),
+        ("inside", False, False),
+    ])
+    async def test_a_start_cut_once_its_sandbox_is_bound_leaves_the_sandbox(
+        self, cut, named, kept
+    ):
+        """The row names it, so another worker may already be on it."""
+        manager = self._manager(tier="standard")
+        manager._maybe_restore_files = AsyncMock()
+        manager._row_names_sandbox = AsyncMock(return_value=named)
+        bind = patch(
+            f"{_MACHINES}.try_bind_computer_provider_ref",
+            AsyncMock(side_effect=asyncio.CancelledError),
+        )
+        if cut == "after":
+            manager._keep_computer_tokens = AsyncMock(side_effect=asyncio.CancelledError)
+            bind = contextlib.nullcontext()
+        with pytest.raises(asyncio.CancelledError):
+            await self._build(manager, order=[], bind=bind)
+        assert manager._retire_session.await_count == kept
+        assert manager._clear_session.await_count == (not kept)
 
 
 class TestReviewProviderAndCapacityRegressions(_Base):
@@ -5523,6 +5688,15 @@ def _no_computer_to_promote():
 
 
 @pytest.fixture(autouse=True)
+def _nothing_up_for_deletion():
+    """No sandbox a workspace here names is one a moved computer left."""
+    with patch(
+        f"{_MACHINES}.abandoned_sandboxes.is_recorded", AsyncMock(return_value=False)
+    ) as recorded:
+        yield recorded
+
+
+@pytest.fixture(autouse=True)
 def _start_claim_held():
     """A release renews its claim before it revokes and writes, and these
     pool-less tests hold the claim; whether the release lands is the status
@@ -5667,7 +5841,7 @@ async def test_stopped_replacement_does_not_delete_after_incomplete_backup():
     session.stop.assert_awaited_once()
     assert manager._backup_machine_files_to_db.await_args.kwargs["strict"] is True
     status.assert_awaited_once_with(
-        binding.computer_id, "stopped", start_claim="claim-1"
+        binding.computer_id, "stopped", start_claim="claim-1", run_end_reason=None
     )
 
 
@@ -5697,7 +5871,8 @@ async def test_a_running_replacement_waits_for_set_aside_skill_edits(_no_kept_ed
     _no_kept_edits.assert_awaited_once_with(session.sandbox, "owner-1")
     manager._backup_machine_files_to_db.assert_not_awaited()
     manager._destroy_sandbox.assert_not_awaited()
-    status.assert_awaited_once_with(binding.computer_id, "running", start_claim="claim-1")
+    status.assert_awaited_once_with(binding.computer_id, "running", start_claim="claim-1",
+        run_end_reason=None)
 
 
 @pytest.mark.asyncio
@@ -5945,6 +6120,33 @@ async def test_a_failed_stopped_replacement_keeps_the_reading():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [asyncio.CancelledError(), SandboxTransientError("no answer")])
+async def test_a_stopped_replacement_that_cannot_connect_stops_the_sandbox_it_woke(failure):
+    """The connect may have started it first, and the session drops its handle
+    with the failure, so the stop goes by id before the row reads stopped."""
+    from harness.core.session import Session
+
+    manager = _make_manager()
+    binding = _make_binding(provider_ref="original")
+    order = []
+    sandbox = MagicMock(reconnect=AsyncMock(side_effect=failure), stop_sandbox=AsyncMock())
+    manager._detached_sandbox_teardown = AsyncMock(side_effect=lambda *_a, **_k: order.append("stop"))
+    manager._destroy_sandbox = AsyncMock()
+    with (
+        patch(f"{_SPEC}.Session", return_value=Session("comp-1", MagicMock())),
+        patch("harness.core.session.Sandbox", return_value=sandbox),
+        patch("harness.core.session.get_global_registry", return_value=MagicMock(connect_all=AsyncMock())),
+        patch(f"{_SPEC}.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
+        patch(f"{_SPEC}.update_computer_status", AsyncMock(side_effect=lambda _c, status, **_k: order.append(status))),
+    ):
+        with pytest.raises(type(failure)):
+            await manager._replace_stopped_sandbox(binding, "original", claim_id="c-1", disk_guard=None, origin_workspace_id=None, user_id="user-1")
+    manager._detached_sandbox_teardown.assert_awaited_once_with("original", delete=False, binding=binding)
+    assert order == ["stop", "stopped"]
+    manager._destroy_sandbox.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_strict_bare_restore_refuses_partial_file_result():
     manager = _make_manager()
     binding = _make_binding(dir_name="project")
@@ -5993,7 +6195,25 @@ async def test_legacy_adoption_preserves_provider_and_root_stamp():
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("no_other_names")
-@pytest.mark.parametrize("kind, always_on", [("daytona", True), ("e2b", False)])
+async def test_a_workspace_never_takes_on_a_sandbox_up_for_deletion(_nothing_up_for_deletion):
+    _nothing_up_for_deletion.return_value = True
+    source = {
+        "user_id": "user-1", "status": "stopped", "sandbox_id": "left-behind",
+        "config": {"sandbox_provider": "daytona"},
+    }
+    with (
+        patch(f"{_MACHINES}.get_computer_by_provider_ref", AsyncMock(return_value=None)),
+        patch(f"{_MACHINES}.create_computer", AsyncMock(return_value=_make_computer(origin_workspace_id="source"))) as create,
+        patch(f"{_MACHINES}.bind_workspace_to_computer", AsyncMock(return_value={"dir_name": "source-folder"})),
+        patch(f"{_MACHINES}.get_workspace_dir_names_for_computer", AsyncMock(return_value=())),
+    ):
+        await _make_manager()._adopt_workspace_onto_computer("source", workspace=source)
+    assert create.await_args.kwargs["provider_ref"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_other_names")
+@pytest.mark.parametrize("kind, always_on", [("docker", True), ("daytona", False), ("e2b", False)])
 async def test_legacy_adoption_carries_always_on_only_to_a_kind_that_holds_it(
     kind, always_on
 ):

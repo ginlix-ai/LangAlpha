@@ -5,7 +5,7 @@
 
 import type { CreditPauseState } from '@/types/chat';
 import type { ActionRequest } from '@/types/sse';
-import { buildRateLimitError } from '@/utils/rateLimitError';
+import { denialLinks } from '@/utils/rateLimitError';
 
 export function buildCreditPauseState(
   request: ActionRequest,
@@ -19,9 +19,6 @@ export function buildCreditPauseState(
   // A pause is a quota denial the user resolves on the same two pages a 429
   // sends them to, so the links come from that builder rather than a second
   // copy — including its exclusion for denials no account page can fix.
-  const { links } = buildRateLimitError(
-    { type: request.type, message },
-    (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account',
-  );
+  const links = denialLinks(request.type);
   return { status: 'pending', message, links, interruptId };
 }

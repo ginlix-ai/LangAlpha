@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import { desktop } from '../lib/desktop';
 
 export type ThemePreference = 'light' | 'dark' | 'auto';
@@ -67,18 +67,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     desktop?.setTheme?.(theme, preference);
   }, [theme, preference]);
 
-  const setTheme = (value: ThemePreference) => setPreference(value);
+  const setTheme = useCallback((value: ThemePreference) => setPreference(value), []);
 
-  const toggleTheme = () =>
+  const toggleTheme = useCallback(() =>
     setPreference((prev) => {
       if (prev === 'dark') return 'light';
       if (prev === 'light') return 'auto';
       return 'dark';
-    });
+    }), []);
 
   const value = useMemo(
     () => ({ theme, preference, setTheme, toggleTheme }),
-    [theme, preference],
+    [theme, preference, setTheme, toggleTheme],
   );
 
   return (

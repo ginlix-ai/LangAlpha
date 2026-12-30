@@ -823,13 +823,13 @@ async def test_a_task_the_claude_plan_refuses_answers_in_the_refusals_own_words(
     ledger = FakeLedger(reject=M2, whole=True)
     mw = _middleware(
         FakeOwner(), ledger,
-        run_on={"general-purpose": RunOn(claude_code=Admitted(), claude_code_model="claude-sonnet-5-5")},
+        run_on={"general-purpose": RunOn(claude_code=Admitted(), claude_code_model="claude-sonnet-5-6")},
     )
 
     result = await mw.awrap_tool_call(_request({"description": "d", "prompt": "p"}), _ok_handler)
 
     assert (result.content, result.status) == (M2, "error")
-    assert ledger.started[0]["claude_code_model"] == "claude-sonnet-5-5"
+    assert ledger.started[0]["claude_code_model"] == "claude-sonnet-5-6"
     assert mw.registry._tasks["tc-1"].terminal_status == "never_started"
 
 
@@ -838,7 +838,7 @@ async def test_a_task_on_a_platform_model_names_no_claude_code_model():
     ledger = FakeLedger(reject="stop here")
     mw = _middleware(
         FakeOwner(), ledger,
-        run_on={"research": RunOn(claude_code=Admitted(), claude_code_model="claude-sonnet-5-5")},
+        run_on={"research": RunOn(claude_code=Admitted(), claude_code_model="claude-sonnet-5-6")},
     )
 
     await mw.awrap_tool_call(_request({"description": "d", "prompt": "p"}), _ok_handler)

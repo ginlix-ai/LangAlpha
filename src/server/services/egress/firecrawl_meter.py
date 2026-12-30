@@ -595,6 +595,9 @@ class FirecrawlMeter:
         ``estimate``."""
         return self._call(tool, arguments).refusal(arguments)
 
+    def listed_as(self, tool: str, arguments: Mapping[str, Any]) -> str:
+        return tool
+
     async def load_catalog(
         self, tool: str, arguments: Mapping[str, Any], *, url: str, headers: Mapping[str, str]
     ) -> dict[str, Provider]:

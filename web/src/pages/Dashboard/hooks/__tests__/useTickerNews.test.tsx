@@ -3,10 +3,13 @@ import type { Mock } from 'vitest';
 import type { ReactNode } from 'react';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useTickerNews } from '../useTickerNews';
+import { useListNews, useTickerNews } from '../useTickerNews';
 
 vi.mock('../../utils/api', () => ({ getNews: vi.fn() }));
 import { getNews } from '../../utils/api';
+
+let cnEligible: boolean | null = false;
+vi.mock('../useCnNewsEligibility', () => ({ useCnNewsEligibility: () => cnEligible }));
 
 const mockGetNews = getNews as Mock;
 
@@ -154,5 +157,66 @@ describe('useTickerNews (React Query)', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(mockGetNews).toHaveBeenCalledTimes(2);
     expect(result.current.items.map((i) => i.id)).toEqual(['good']);
+  });
+});
+
+describe('useListNews', () => {
+  const list = (...syms: string[]) => ({ rows: rowsFor(...syms), loaded: true, loading: false });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    cnEligible = false;
+    mockGetNews.mockResolvedValue({ results: [] });
+  });
+
+  it('merges the Chinese feed by time for an eligible reader', async () => {
+    cnEligible = true;
+    mockGetNews.mockImplementation(({ provider }: { provider: string }) => Promise.resolve({
+      results: provider === 'tushare'
+        // 09:00 in Shanghai is 01:00Z.
+        ? [{ id: 'cn', title: 'cn', published_at: '2026-12-28T09:00:00+08:00' }]
+        : [
+          { id: 'new', title: 'new', published_at: '2026-12-28T02:00:00Z' },
+          { id: 'old', title: 'old', published_at: '2026-12-28T00:00:00Z' },
+        ],
+    }));
+    const { result } = renderHook(() => useListNews(list('1810.HK'), 'watchlist'), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.items.map((i) => i.id)).toEqual(['new', 'cn', 'old']));
+  });
+
+  it('asks no Chinese feed for anyone else', async () => {
+    const { result } = renderHook(() => useListNews(list('1810.HK'), 'watchlist'), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(mockGetNews.mock.calls.map(([p]) => p.provider)).toEqual(['tickertick']);
+    expect(result.current).toMatchObject({ items: [], noSymbols: false, failed: false });
+  });
+
+  it('a list still being read is loading, not empty', () => {
+    const { result } = renderHook(
+      () => useListNews({ rows: [], loaded: false, loading: true }, 'watchlist'),
+      { wrapper: makeWrapper() },
+    );
+    expect(result.current).toMatchObject({ loading: true, noSymbols: false, failed: false });
+  });
+
+  it('a failed poll after an empty answer is a failure, not a quiet day', async () => {
+    vi.useFakeTimers();
+    try {
+      mockGetNews.mockResolvedValueOnce({ results: [] }).mockRejectedValue(new Error('boom'));
+      const { result } = renderHook(() => useListNews(list('AAPL'), 'watchlist'), { wrapper: makeWrapper() });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current.failed).toBe(false);
+      // The poll, then the tick its rejection is delivered on.
+      await act(async () => { await vi.advanceTimersByTimeAsync(60001); });
+      expect(result.current.failed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a feed that could not be read', async () => {
+    mockGetNews.mockRejectedValue(new Error('boom'));
+    const { result } = renderHook(() => useListNews(list('AAPL'), 'watchlist'), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.failed).toBe(true));
   });
 });

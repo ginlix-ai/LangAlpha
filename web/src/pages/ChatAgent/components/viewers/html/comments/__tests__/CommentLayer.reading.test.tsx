@@ -54,7 +54,7 @@ afterEach(() => {
 function setup({ surface = {} as CommentSurface, modeTab = 't', listTab = null as string | null, pagePath = 'e1' } = {}) {
   let send: (message: PageToViewer) => void = () => {};
   const post = vi.fn();
-  const ui = { modeTab, listTab, showDoc: () => () => {}, setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
+  const ui = { modeTab, listTab, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
   const bridge = {
     session: 's',
     path: pagePath,

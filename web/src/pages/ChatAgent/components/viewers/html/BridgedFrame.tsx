@@ -102,6 +102,8 @@ interface BridgedFrameProps {
    * bridge's: false while the frame is mounted out of sight.
    */
   kit?: Pick<BridgeOptions, 'grantKey' | 'active'>;
+  /** The longest a first load stays covered: past it the page shows as it draws, for one waiting on a slow script or image. Without it the cover waits for the load. */
+  coverCapMs?: number;
 }
 
 /**
@@ -117,7 +119,7 @@ interface BridgedFrameProps {
  * address would reload it under the reader.
  */
 export function BridgedFrame({
-  source, title, groundKey, notice, overlay, onBridge, onUnbridged, onLoad, kit,
+  source, title, groundKey, notice, overlay, onBridge, onUnbridged, onLoad, kit, coverCapMs,
 }: BridgedFrameProps): React.ReactElement {
   const { t } = useTranslation();
   const frameKey = source?.key ?? null;
@@ -271,7 +273,13 @@ export function BridgedFrame({
 
   // A first load has nothing to hold on screen, so it waits under a cover,
   // which fades once the document is in.
-  const loading = !notice && !behind && (!frame || !loaded);
+  const [uncovered, setUncovered] = useState<string | null>(null);
+  useEffect(() => {
+    if (!coverCapMs || !current || loaded) return;
+    const timer = setTimeout(() => setUncovered(current), coverCapMs);
+    return () => clearTimeout(timer);
+  }, [coverCapMs, current, loaded]);
+  const loading = !notice && !behind && (!frame || (!loaded && uncovered !== current));
   const [coverHeld, setCoverHeld] = useState(loading);
   if (loading && !coverHeld) setCoverHeld(true);
   useEffect(() => {

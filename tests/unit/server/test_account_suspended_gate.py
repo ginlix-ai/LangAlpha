@@ -76,6 +76,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
     ("GET", "/api/v1/shared-workspaces/service/{workspace_id}"),
     ("GET", "/api/v1/shared-workspaces/service/teams/{team_id}"),
     ("PUT", "/api/v1/shared-workspaces/service/{workspace_id}/managers/{user_id}"),
+    ("PATCH", "/api/v1/shared-workspaces/service/{workspace_id}/settings"),
     ("DELETE", "/api/v1/shared-workspaces/service/{workspace_id}"),
 }
 
@@ -109,6 +110,10 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/wsfiles/g/{grant}/{path:path}"),
     ("GET", "/api/v1/artifacts/g/{grant}/v/{seq}/{path:path}"),
     ("HEAD", "/api/v1/artifacts/g/{grant}/v/{seq}/{path:path}"),
+    # A Drive page's files, by a token that ends with its holder's account
+    # where they are served.
+    ("GET", "/api/v1/drive-pages/{grant}/{path:path}"),
+    ("HEAD", "/api/v1/drive-pages/{grant}/{path:path}"),
     # The relay refuses every frame for a suspended account itself.
     ("POST", "/v1/egress/{grant_id}"),
     # A connector sign-in's return, bound to a state its start minted.
@@ -124,6 +129,7 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/computers/ssh/pairings/{token}/script"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper/download"),
+    ("GET", "/api/v1/computers/ssh/pairings/{token}/windows"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/key"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/report"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/tunnel"),
@@ -529,8 +535,8 @@ async def _call(path):
 @pytest.mark.asyncio
 async def test_with_teams_on_a_request_pays_one_cached_read_at_most():
     keys = [
-        "platform_membership:v6:u",
-        "platform_membership:last_known:v6:u",
+        "platform_membership:v7:u",
+        "platform_membership:last_known:v7:u",
         "platform_membership:unreachable:u",
         "platform_membership:epoch:u",
         "platform_membership:suspended:u",

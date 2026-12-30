@@ -106,6 +106,13 @@ describe('history replay: query types', () => {
     expect(drawn).toEqual(cases.map(([type, , shape]) => [type, shape]));
   });
 
+  it('draws a message that was its card alone, and none that was nothing', async () => {
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'w1', label: 'Draw', text: 'note' };
+    const [row] = await openerOf(undefined, '', { widget_contexts: [card] });
+    expect(row).toMatchObject({ role: 'user', content: '', widgetSnapshots: [card] });
+    expect(shapeOf(await openerOf(undefined, '', { widget_contexts: [] }))).toBe('none');
+  });
+
   it('labels an unknown type as an automated notice, its whole text behind the expander', async () => {
     const stored = '<digest kind="earnings">\nThree holdings report this week.\n</digest>';
     const rows = await openerOf('earnings_digest', stored);

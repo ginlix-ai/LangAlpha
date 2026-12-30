@@ -48,7 +48,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
         widget_type: 'portfolio.holdings',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.portfolio.title')} · ${rows.length}`,
-        description: rows.length ? `${rows.length} holding${rows.length === 1 ? '' : 's'}` : 'empty',
+        description: rows.length ? t('dashboard:widgets.context.holdings', { count: rows.length }) : t('dashboard:widgets.context.empty'),
         captured_at: new Date().toISOString(),
         text,
         data: { rows, summary },

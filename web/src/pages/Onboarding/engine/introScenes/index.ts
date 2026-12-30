@@ -20,7 +20,7 @@ const chat = withCopy(() => import('./chat').then((m): SceneMap => m.chatScenes)
 const share = withCopy(() => import('./share').then((m): SceneMap => m.shareScenes), [
   'chatView', 'filePanel', 'publish', 'toolArtifact',
 ]);
-const workspaces = () => import('./workspaces').then((m): SceneMap => m.workspaceScenes);
+const workspaces = withCopy(() => import('./workspaces').then((m): SceneMap => m.workspaceScenes), ['computers']);
 const threadFiles = withCopy(() => import('./threadFiles').then((m): SceneMap => m.threadFileScenes), [
   'filePanel', 'toolArtifact',
 ]);

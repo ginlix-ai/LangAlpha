@@ -15,6 +15,7 @@ import contextlib
 import os
 import shlex
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -57,6 +58,7 @@ async def computer(tmp_path):
         bootstrap_timeout=60,
     )
     runtime._link = runtime.link = AsyncMock(return_value=link)
+    Path(runtime._dir(link)).mkdir(parents=True)
     await runtime._run(link, layout_script(runtime._dir(link)))
     await runtime._mark_running(link)
     return _Computer(runtime=runtime, link=link, root=str(root))

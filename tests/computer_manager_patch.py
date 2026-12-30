@@ -16,7 +16,7 @@ _PKG = "src.server.services.computer_manager"
 
 # Every name that more than one mixin module imports, with its modules.
 CM_PATCH_TARGETS = {
-    "SessionManager": ("_machines", "_provisioning", "_sessions", "_spec"),
+    "SessionManager": ("_provisioning", "_sessions", "_spec"),
     "db_get_workspace": (
         "_lifecycle", "_machines", "_mcp", "_provisioning", "_sessions", "_spec"
     ),

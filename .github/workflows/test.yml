@@ -39,6 +39,7 @@ jobs:
       chartkit: ${{ steps.filter.outputs.chartkit }}
       edgar_engine: ${{ steps.filter.outputs.edgar_engine }}
       claude_code_scripts: ${{ steps.filter.outputs.claude_code_scripts }}
+      packs: ${{ steps.filter.outputs.packs }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -54,6 +55,8 @@ jobs:
               - web/**
               - src/server/preview_proxy/bridge/**
               - src/server/preview_proxy/page_bridge.py
+              - plugins/langalpha_deliverables/skills/dashboard-page/references/kit.js
+              - tests/unit/plugins/dashboard_kit.test.js
               - Makefile
             cli:
               - *workflow
@@ -84,6 +87,24 @@ jobs:
               - src/harness/core/sandbox/providers/ssh.py
               - src/llms/claude_code*
               - tests/unit/harness/agent/claude_code/**
+              - pyproject.toml
+              - uv.lock
+            # The packs, the contract they rely on, and what picks and loads
+            # them for the suite.
+            packs:
+              - *workflow
+              - src/packs/**
+              - examples/packs/**
+              - src/harness/agent/parts.py
+              - src/harness/agent/host.py
+              - src/config/pack_roots.py
+              - src/server/pack_api/**
+              - src/server/contracts/pack_schema.py
+              - src/server/agent_runtime/**
+              - config.yaml
+              - tests/conftest.py
+              - tests/unit/conftest.py
+              - tests/unit/packs/**
               - pyproject.toml
               - uv.lock
 
@@ -124,8 +145,12 @@ jobs:
 
   # The unit suite as a deployment with no pack runs it; tests about a pack
   # skip. A job of its own, beside backend-unit: as a second pass in that job
-  # it doubled the longest job of the workflow.
+  # it doubled the longest job of the workflow. It repeats nearly all of
+  # backend-unit, so a PR runs it only when it touches the packs; every push
+  # to main runs it.
   backend-unit-no-packs:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.packs != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -279,6 +304,9 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: langalpha_test
+          # The database lives as long as the job, so nothing waits for the
+          # disk: the tests truncate every table a couple of thousand times.
+          POSTGRES_INITDB_ARGS: "-c fsync=off -c synchronous_commit=off -c full_page_writes=off"
         ports:
           - 5432:5432
         options: >-
@@ -438,6 +466,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: web
       - run: make test-bridge
+      # The dashboard kit is plain script outside web/ too, on the same install.
+      - run: make test-kit
 
   # The desktop shell is ~2000 lines of URL policy whose whole job is REFUSING
   # things: a blob that is not really our origin, a scheme that is not a browser
@@ -478,6 +508,13 @@ jobs:
     runs-on: ubuntu-latest
     # Bound a hung run instead of riding GitHub's 6h default timeout.
     timeout-minutes: 20
+    # Each shard builds the apps and runs a third of the suite. One machine
+    # took 13 minutes for all of it, and more workers on it miss the tests'
+    # frame budgets.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Official Playwright image ships the browser + system deps pre-installed,
     # pulled from MCR. This removes the `playwright install` download step,
     # whose post-download hang (Chromium fetch reaches 100% then stalls during
@@ -487,7 +524,7 @@ jobs:
     # source of truth). A mismatch makes playwright test fail on a browser/
     # library version error.
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
     defaults:
       run:
         working-directory: web
@@ -506,20 +543,20 @@ jobs:
           # was written by without a second copy of the version to keep in sync.
           package_json_file: web/package.json
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright test
+      - run: pnpm exec playwright test --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: web/playwright-report/
       # The app built with no pack, served on its own, against e2e/no-packs.spec.js.
       - run: pnpm exec playwright test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         env:
           E2E_PACKS: none
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-no-packs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: ${{ always() && matrix.shard == 1 }}
         with:
           name: playwright-report-no-packs
           path: web/playwright-report-no-packs/

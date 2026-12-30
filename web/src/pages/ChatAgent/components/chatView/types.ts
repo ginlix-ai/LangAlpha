@@ -1,5 +1,6 @@
 /** ChatView's local type contracts, carved out of ChatView.tsx (5.9b). */
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
+import type { Speed } from '@/types/api';
 import type { AttachmentMeta } from '../../utils/fileUpload';
 import type { SubagentTokenUsage } from '../../utils/tokenUsage';
 
@@ -13,14 +14,14 @@ export interface LocationState {
   model?: string;
   /** The level `initialMessage` runs at, as the sending composer showed it. */
   reasoningEffort?: string;
-  fastMode?: boolean;
+  speed?: Speed;
   /**
-   * The effort and fast-mode picks of the composer that sent `initialMessage`,
+   * The effort and speed picks of the composer that sent `initialMessage`,
    * which the thread that send starts keeps as its own. Absent follows
    * Settings.
    */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
   /**
    * The Subagents toggle of the composer that sent `initialMessage`, for
    * the thread that send starts. Absent leaves it to the user's default.
@@ -66,10 +67,13 @@ export interface LocationState {
   /**
    * The backend turn index to open the thread at: its opening bubble is
    * brought under the viewport top and tinted, with older pages loaded back
-   * to it (useFocusTurn). The command palette's "In conversations" hit. A
-   * turn the thread does not have leaves the reader at the newest one.
+   * to it (useFocusTurn), where a linked thread opens. A missing turn or an
+   * explicit 'latest' opens at the newest message instead of restoring the
+   * saved position. A search's find is in the address (utils/findRoute.ts).
    */
-  focusTurn?: number;
+  focusTurn?: number | 'latest';
+  /** When a link names the original run, ignore a replacement at this index. */
+  focusRunId?: string;
   fromThreadId?: string;
   fromWorkspaceId?: string;
   /** Whether `fromThreadId` is a Home thread, which the back button names as
@@ -122,6 +126,8 @@ export interface AgentInfo {
   currentTool: string;
   messages: SubagentMessage[];
   isActive: boolean;
+  /** Whether earlier runs are still to be read (`useDeferredRuns`). */
+  deferred: boolean;
   /** Owning workflow run's agent id (`task:<id>`) for workflow-owned children. */
   ownerTaskId?: string;
   /** Reduced workflow-run progress, present only on a workflow run task. */
@@ -168,7 +174,7 @@ export interface SlashCommand {
 export interface ModelOptions {
   model?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   /**
    * Per-message Watch-toggle state. When on, `handleSendWithAttachments`
    * appends a `market-watch` skills item to `additional_context`.
@@ -185,10 +191,10 @@ export interface ModelOptions {
    * thread (`useThreadSubagents`).
    */
   subagentsAllowed?: boolean;
-  /** The thread's own effort and fast mode, carried only by the send that
+  /** The thread's own effort and speed, carried only by the send that
    *  creates the thread (`useThreadTuning`). */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
 }
 
 export interface ActionCommand {

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Building2, Check, ChevronDown, LibraryBig, User, Users } from 'lucide-react';
+import { Check, ChevronDown, LibraryBig } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,9 +12,7 @@ import {
 import { spaceLink } from '@/hooks/useDrive';
 import { isKnowledgeBase, type DriveSpace } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
-import { spaceLabel, spaceName } from '../driveSpaces';
-
-const SPACE_GLYPHS = { personal: User, org: Building2, team: Users } satisfies Record<DriveSpace['kind'], unknown>;
+import { SPACE_GLYPHS, spaceLabel, spaceName } from '../driveSpaces';
 
 /** The chosen row's check. Off, it keeps its place, so the rows' names line up. */
 function Mark({ on }: { on: boolean }) {

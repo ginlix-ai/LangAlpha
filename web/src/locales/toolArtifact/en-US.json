@@ -39,6 +39,14 @@
   "instructions": "Instructions",
   "goToSubagentTab": "Go to subagent tab",
   "noResultContent": "No result content",
+  "callRunning": "Running",
+  "callPaused": "Waiting for you",
+  "lookingFor": "Looking for",
+  "noOutputYet": "Nothing printed yet. Output shows here as it runs.",
+  "outputWhenDone": "Output shows here when it finishes.",
+  "latestOutputOnly": "Showing the latest output only.",
+  "endedWithoutResult": "No result came back.",
+  "stoppedBeforeDone": "Stopped before it finished.",
   "input": "Input",
   "output": "Output",
   "resultTooLarge": "Result too large to display inline",
@@ -49,6 +57,7 @@
   "nReasoning": "{{count}} reasoning",
   "thoughtFor": "thought for {{duration}}",
   "thinkingFor": "thinking for {{duration}}",
+  "thinkingTokens": "{{label}} · ~{{tokens}} tokens",
   "andMore": "and more …",
   "nStepsCompleted": "completed {{count}} step",
   "nStepsCompleted_other": "completed {{count}} steps",
@@ -137,6 +146,7 @@
       "listGroupChats": "Listed group chats",
       "listMessageTargets": "Listed message targets",
       "readGroupChat": "Read group chat",
+      "listGroupChatMembers": "Listed group chat members",
       "getGroupChatFiles": "Downloaded group chat files"
     }
   },
@@ -220,6 +230,7 @@
       "listGroupChats": "listing group chats...",
       "listMessageTargets": "listing message targets...",
       "readGroupChat": "reading group chat...",
+      "listGroupChatMembers": "listing group chat members...",
       "getGroupChatFiles": "downloading group chat files..."
     }
   },

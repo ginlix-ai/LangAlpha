@@ -90,9 +90,10 @@ describe("sshTarget", () => {
 });
 
 describe("the name hints use", () => {
-  const load = async (name: string | undefined) => {
+  const load = async (name: string | undefined, npm = "") => {
     vi.resetModules();
     vi.stubEnv("LANGALPHA_CLI_NAME", name ?? "");
+    vi.stubEnv("npm_command", npm);
     return (await import("../src/name.js")).CLI_NAME;
   };
 
@@ -100,6 +101,46 @@ describe("the name hints use", () => {
     expect(await load("la")).toBe("la");
     expect(await load("langalpha")).toBe("langalpha");
     expect(await load(undefined)).toBe("langalpha");
+    // npx leaves neither name on the PATH.
+    expect(await load(undefined, "exec")).toBe("npx langalpha");
+    vi.unstubAllEnvs();
+  });
+
+  it("heads the help, which says what la is only to who did not type it", async () => {
+    const help = async (name: string) => {
+      await load(name);
+      return (await import("../src/help.js")).help();
+    };
+    const short = await help("la");
+    expect(short).toMatch(/^la \S+: LangAlpha from the command line\n/);
+    expect(short).not.toContain("short name");
+    const long = await help("langalpha");
+    expect(long).toMatch(/^langalpha \S+: LangAlpha from the command line\n/);
+    expect(long).toContain("la is the short name");
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("the product a job names", () => {
+  const load = async (product: string) => {
+    vi.resetModules();
+    vi.stubEnv("LANGALPHA_PRODUCT_NAME", product);
+    return import("../src/name.js");
+  };
+
+  it("is the name shown, unless it is blank or holds a control character", async () => {
+    expect((await load(" Acme's Lab é ")).displayName).toBe("Acme's Lab é");
+    for (const unusable of ["", "  ", "Acme\u001b[2J", "Acme\nLab"]) {
+      expect((await load(unusable)).displayName).toBe("LangAlpha");
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it("changes no program, variable or server", async () => {
+    const { displayName: _, ...stock } = await load("");
+    const { displayName, ...named } = await load("Acme");
+    expect(displayName).toBe("Acme");
+    expect(named).toEqual(stock);
     vi.unstubAllEnvs();
   });
 });

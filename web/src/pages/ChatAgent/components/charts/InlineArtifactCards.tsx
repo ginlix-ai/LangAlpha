@@ -10,6 +10,7 @@ import { InlinePreviewCard } from './InlinePreviewCard';
 import { ArtifactCommentReplyCard } from '../artifactComments/ArtifactCommentReplyLine';
 import { InlineWebSearchCard } from './InlineWebSearchCard';
 import { MessageDeliveryCard } from '../messaging/MessageDeliveryCard';
+import { McpAppCard } from '../mcpApp/McpAppCard';
 import { ThreadPostNote } from '../threadPosts/ThreadPostNote';
 
 /**
@@ -31,6 +32,8 @@ const BASE_CARDS = {
   message_delivery: { Inline: MessageDeliveryCard, retained: true },
   // A bot's message posted into a shared thread: it has left, as a delivery has.
   thread_post: { Inline: ThreadPostNote, retained: true },
+  // A connector's page: what the turn made, and worked in after it.
+  mcp_app: { Inline: McpAppCard, retained: true },
 } satisfies Record<string, CardEntry>;
 
 /** Base's cards and each selected pack's; a type or a tool two of them claim fails at load. */

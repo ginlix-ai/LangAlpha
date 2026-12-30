@@ -588,6 +588,18 @@ describe('useChatMessages — stopWorkflow gives the user\'s steers back', () =>
   const userTexts = (result: { current: ReturnType<typeof useChatMessages> }) =>
     result.current.messages.filter((m) => m.role === 'user').map((m) => m.content);
 
+  it('gives a steer back with the cards it was sent with', async () => {
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'w1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    const { result, keys } = await runningTurnWithSteers(['Which year?']);
+    mockCancel.mockResolvedValue({ cancelled: true, returned_steers: [
+      { content: 'Which year?', request_key: keys[0], widget_contexts: [card] },
+    ] });
+    await act(async () => { await result.current.stopWorkflow(); });
+    expect(result.current.returnedSteering).toBe('Which year?');
+    expect(result.current.returnedDraft?.widgetSnapshots).toEqual([card]);
+    expect(userTexts(result)).toEqual(['analyze AAPL']);
+  });
+
   it('records a side chat receipt when the primary stream confirms a disconnected steer', async () => {
     const { result, feed } = await runningTurnWithSteers([]);
     mockSendStream.mockResolvedValueOnce({ disconnected: true });
@@ -665,7 +677,8 @@ describe('useChatMessages — stopWorkflow gives the user\'s steers back', () =>
         blocked.mockRestore();
       }
       expect(lastShared('th-stop', 'aside')).toBe(after);
-      const draft = result.current.returnedDraft!;
+      // What the box sends again: its files are staged once more by then.
+      const draft = { ...result.current.returnedDraft!, files: [] };
       expect(draft.text).toBe('First\nMore\nLast');
       expect(result.current.returnedSteering).toBeNull();
       expect(draft.mentions).toMatchObject([{ source: 'side-chat', snippet: 'Private exchange' }]);

@@ -1,6 +1,7 @@
 /**
- * The desktop app's first run on a Mac: where should the user's agents work,
- * this Mac or the cloud.
+ * The desktop app's first run on a Mac or PC: where should the user's agents
+ * work, this machine or the cloud. The words are a Mac's or a PC's by
+ * `useHereT`.
  *
  * Asked once per account and Mac, and only while no computer of the account
  * is this Mac; with nothing to ask (this Mac is one already, or the server
@@ -17,15 +18,20 @@
  * is elsewhere (a cloud computer, or another machine of theirs) the create
  * asks the server to move Home to it once the Mac's first start is through,
  * which the question says up front.
+ *
+ * A PC's setup that waited for a restart of Windows (`setupUnderWay`) opens
+ * here at the setup step and starts by itself. One begun as a new computer
+ * only adds it: Home was never asked about, so it stays.
  */
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useTranslation } from 'react-i18next';
+import type { useTranslation } from 'react-i18next';
 import { CheckCircle2 } from 'lucide-react';
 
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { Loader } from '@/components/ui/loader';
 import { WizardFooter, WizardShell, WizardStepHeader, type WizardFooterProps } from '@/components/ui/wizard';
+import { useHereT } from '@/lib/hereT';
 import { queryKeys } from '@/lib/queryKeys';
 import type { Computer, ComputerChoice } from '@/types/api';
 
@@ -41,6 +47,7 @@ import { useThisMacAvailability } from '@/pages/ChatAgent/hooks/useRemoteControl
 import { folderMarkedOwner } from '@/pages/ChatAgent/utils/sshLimit';
 
 import { markAskedOnThisMac } from './computerChoiceGate';
+import { forgetSetup, setupUnderWay } from './setupUnderWay';
 
 type Step = 'ask' | 'setup' | 'finishing' | 'done';
 const ORDER: Step[] = ['ask', 'setup', 'finishing', 'done'];
@@ -51,19 +58,19 @@ type HomeNow = { kind: 'none' } | { kind: 'cloud' } | { kind: 'machine'; name: s
 /**
  * Where Home is going: it is on this Mac, moving here (the server moves it
  * once the Mac's first start is through), or staying where it is, since a
- * Mac without backup can't hold it.
+ * Mac without backup can't hold it or nothing asked for it to move (`added`).
  */
-type Outcome = 'primary' | 'moving' | 'notPrimary';
+type Outcome = 'primary' | 'moving' | 'notPrimary' | 'added';
 
 const secondaryStyle = { color: 'var(--color-text-secondary)' } as const;
 const warningStyle = { color: 'var(--color-warning)' } as const;
 const dangerStyle = { color: 'var(--color-icon-danger)' } as const;
 
 export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
-  const { t } = useTranslation();
+  const t = useHereT();
   // The page's own copy is a namespace of its own, fetched with its chunk
   // rather than riding the first-load catalog.
-  const { t: tRun } = useTranslation('thisMacFirstRun');
+  const tRun = useHereT('thisMacFirstRun');
   const queryClient = useQueryClient();
   const headingId = useId();
 
@@ -80,7 +87,10 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
   const unchecked = nothingToAsk && availability.serverFailed && !goOn;
   useEffect(() => {
     if (!nothingToAsk || unchecked) return;
-    if (answeredNothing) markAskedOnThisMac();
+    if (answeredNothing) {
+      markAskedOnThisMac();
+      forgetSetup();
+    }
     onDone();
   }, [nothingToAsk, unchecked, answeredNothing, onDone]);
 
@@ -92,7 +102,9 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
     : providerIsOwnMachine(primary.kind) ? { kind: 'machine', name: primary.name } : { kind: 'cloud' };
 
   const [step, setStep] = useState<Step>('ask');
-  const addThisMac = useAddThisMac(step === 'setup');
+  const [resume] = useState(setupUnderWay);
+  const adding = !!resume?.adding;
+  const addThisMac = useAddThisMac(step === 'setup', { adding, resume });
   const mac = addThisMac.setup;
   const { create } = useComputerActions();
   const [saveError, setSaveError] = useState(false);
@@ -101,6 +113,14 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
   const [homeFrom, setHomeFrom] = useState<HomeNow>({ kind: 'none' });
   const [added, setAdded] = useState<Computer | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+
+  // Straight to the setup step, once where Home is has been read.
+  const [resumed, setResumed] = useState(false);
+  if (resume && !resumed && asking && list) {
+    setResumed(true);
+    setHomeFrom(homeNow);
+    setStep('setup');
+  }
 
   const saveChoice = async (choice: ComputerChoice) => {
     await updateCurrentUser({ computer_choice: choice });
@@ -130,6 +150,9 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
     setStep('setup');
   };
 
+  // Begun as a new computer beside the others, it leaves Home and the saved answer alone.
+  const homeStays = adding && homeFrom.kind !== 'none';
+
   // Backed up, this Mac is where the user said they work, and Home goes to
   // it: the first computer is primary as it is created, and Home elsewhere
   // moves here once the Mac's first start is through, which the create asked
@@ -141,6 +164,11 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
     setAdded(row);
     setStep('finishing');
     markAskedOnThisMac();
+    if (homeStays) {
+      setOutcome('added');
+      setStep('done');
+      return;
+    }
     const backedUp = row.files_backup !== false;
     await saveChoice(backedUp || homeFrom.kind === 'machine' ? 'own_machine' : 'cloud').catch(() => {});
     setOutcome(!backedUp ? 'notPrimary' : homeFrom.kind === 'none' ? 'primary' : 'moving');
@@ -150,7 +178,7 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
   const submitCreate = (takeOver: string | null = null) => {
     const body = addThisMac.body({ takeOver });
     if (!body || create.isPending) return;
-    const movesHome = body.files_backup !== false && homeFrom.kind !== 'none';
+    const movesHome = !homeStays && body.files_backup !== false && homeFrom.kind !== 'none';
     create.mutate(movesHome ? { ...body, make_primary: true } : body, { onSuccess: (row) => void finish(row) });
   };
 
@@ -206,8 +234,13 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
       body = (
         <>
           <WizardStepHeader titleId={headingId} title={tRun('setupTitle')} helper={tRun('setupHelper')} />
-          <RemoteControlSetup state={mac} account={availability.status?.account ?? ''} busy={busy} />
-          {mac.ready && (
+          <RemoteControlSetup
+            state={mac}
+            account={availability.status?.account ?? ''}
+            linux={availability.status?.supported ? availability.status.linux : undefined}
+            busy={busy}
+          />
+          {mac.ready && !homeStays && (
             <div className="mt-4 flex flex-col gap-2 text-sm" data-testid="this-mac-backup-notice">
               <p style={secondaryStyle}>{tRun('backupNotice')}</p>
               {backupOff && (
@@ -227,7 +260,7 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
         </>
       );
       footer = {
-        back: busy ? null : { label: tRun('back'), onClick: () => setStep('ask') },
+        back: busy ? null : { label: tRun('back'), onClick: adding ? onDone : () => setStep('ask') },
         primary: mac.action
           ? { label: remoteControlActionLabel(t, mac.action), onClick: mac.start, disabled: !mac.acknowledged }
           : mac.ready
@@ -306,6 +339,8 @@ function outcomeText(t: Translate, outcome: Outcome | null, home: HomeNow): stri
       return home.kind === 'machine'
         ? t('doneMovingFromMachine', { name: home.name })
         : t('doneMoving');
+    case 'added':
+      return t('doneAdded');
     case 'notPrimary':
       if (home.kind === 'cloud') return t('doneNotPrimaryCloud');
       if (home.kind === 'machine') return t('doneNotPrimaryMachine', { name: home.name });

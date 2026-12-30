@@ -56,18 +56,21 @@ export interface MoveWorkspaceTarget {
 
 interface MoveWorkspaceDialogProps {
   target: MoveWorkspaceTarget | null;
+  /** Opens on the question whether to restore the workspace from its backup
+   *  on this computer, for a machine already known not to answer. */
+  restoreOn?: string | null;
   onClose: () => void;
 }
 
-function MoveWorkspaceDialog({ target, onClose }: MoveWorkspaceDialogProps) {
+function MoveWorkspaceDialog({ target, restoreOn = null, onClose }: MoveWorkspaceDialogProps) {
   return (
     <AnimatePresence>
-      {target && <MovePanel key={target.workspace_id} workspace={target} onClose={onClose} />}
+      {target && <MovePanel key={target.workspace_id} workspace={target} restoreOn={restoreOn} onClose={onClose} />}
     </AnimatePresence>
   );
 }
 
-function MovePanel({ workspace, onClose }: { workspace: MoveWorkspaceTarget; onClose: () => void }) {
+function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspaceTarget; restoreOn: string | null; onClose: () => void }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const titleId = useId();
@@ -147,7 +150,7 @@ function MovePanel({ workspace, onClose }: { workspace: MoveWorkspaceTarget; onC
   const restoreOffer = backupRestoreOffer(attempt, computers, currentId);
   // The restore the user is confirming, held until its request settles so the
   // confirmation stays up while it is sent.
-  const [restoreTargetId, setRestoreTargetId] = useState<string | null>(null);
+  const [restoreTargetId, setRestoreTargetId] = useState<string | null>(restoreOn);
   const restoring = restoreTargetId ?? restoreOffer?.targetId ?? null;
   // Read only to say how old the backup is, so only while a restore is offered.
   const { data: workspaceRow } = useWorkspace(restoring ? workspaceId : null);

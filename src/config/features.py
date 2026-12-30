@@ -350,6 +350,54 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    # A completed turn's next message, predicted for the composer
+    # (``services.prompt_suggestion``). What it is predicted from is the
+    # account's ``Tuning.suggestion_context``.
+    "prompt_suggestions": FeatureSpec(
+        key="prompt_suggestions",
+        label="Suggested next message",
+        description=(
+            "After each reply, the empty message box shows a message you might "
+            "send next. Press Tab to use it (on a phone, tap its arrow), or just "
+            "type your own."
+        ),
+        enabled=True,
+        gate=FeatureGate.OPT_OUT,
+        category=FeatureCategory.CHAT,
+        guide=FeatureGuide(
+            on_if="you often continue a conversation with a follow-up.",
+            off_if="you find the suggestions distracting or want no extra model calls.",
+            cost="One short model call per reply",
+            good_to_know=(
+                "Nothing is sent until you send it. On your own API key or "
+                "subscription the whole conversation is read, right after a reply "
+                "while that is cheap, and the call is on your account. Choose what "
+                "is read in Settings under Models."
+            ),
+        ),
+    ),
+    # What the composer's ``@`` lists, read by the web app alone. A message
+    # sent under either setting reads the same to the agent.
+    "file_mentions": FeatureSpec(
+        key="file_mentions",
+        label="Mention files with @",
+        description=(
+            "Typing @ in the message box lists the workspace's files instead of "
+            "your threads and bots. Type a thread's or bot's handle to find it too."
+        ),
+        enabled=True,
+        gate=FeatureGate.OPT_IN,
+        category=FeatureCategory.CHAT,
+        guide=FeatureGuide(
+            on_if="you often point the agent at a particular file as you type.",
+            off_if="you refer to your threads and bots more than to files.",
+            cost="No extra cost",
+            good_to_know=(
+                "Either way, you can add a file to a message from the file panel. "
+                "In a group chat, @ still calls bots."
+            ),
+        ),
+    ),
     "page_tabs": FeatureSpec(
         key="page_tabs",
         label="Page tabs",
@@ -403,8 +451,8 @@ _OWN: dict[str, FeatureSpec] = {
     ),
     # Each user opts in. For one who has, a completed turn arms its thread's
     # summary while the thread is idle on a warm cache
-    # (``services.idle_compaction``), on routes whose cache entries live an
-    # hour only, Claude Code's among them, whose CLI compacts the session;
+    # (``services.idle_compaction``), only where cache entries live an hour,
+    # which today is Claude Code, whose CLI compacts the session;
     # "Summarize long threads after a break" (``Tuning.cold_compaction``)
     # turned off still keeps it from summarizing.
     "idle_compaction": FeatureSpec(
@@ -414,16 +462,15 @@ _OWN: dict[str, FeatureSpec] = {
             "Summarizes a long Claude thread while it sits idle, before its "
             "hour-long prompt cache expires, so the next message neither waits "
             "for a summary nor sends the whole conversation again. Applies "
-            "where the cache lasts an hour: Claude Code mode, and the Claude "
-            "sign-in (legacy)."
+            "in Claude Code mode, where the cache lasts an hour."
         ),
         enabled=True,
         gate=FeatureGate.OPT_IN,
         category=FeatureCategory.LONG_THREADS,
         guide=FeatureGuide(
             on_if=(
-                "you use Claude Code mode or the Claude sign-in and come back to "
-                "long threads after a break."
+                "you use Claude Code mode and come back to long threads "
+                "after a break."
             ),
             off_if=(
                 "you often leave long threads for good: the summary runs whether "
@@ -454,22 +501,6 @@ _OWN: dict[str, FeatureSpec] = {
         enabled=True,
         gate=FeatureGate.NONE,
         home="model_access",
-    ),
-    # Who may start a new Claude sign-in (the ``claude-oauth`` provider),
-    # which Claude Code replaces: only the users migration 121 granted it to,
-    # every one with a Claude sign-in stored, who keep reconnecting it. A
-    # sign-in already stored keeps working either way. A deployment still
-    # offering it to everyone sets the gate to ``none``.
-    "claude_oauth": FeatureSpec(
-        key="claude_oauth",
-        label="Claude sign-in (legacy)",
-        description=(
-            "Uses a Claude Pro or Max plan through a sign-in to your Claude "
-            "account, with {product} calling Claude directly. Claude Code mode "
-            "replaces it."
-        ),
-        enabled=True,
-        gate=FeatureGate.GRANT,
     ),
     # Off in every deployment until one turns it on. Even then it resolves on
     # only for an account the auth service places in an organization that
@@ -557,6 +588,22 @@ _OWN: dict[str, FeatureSpec] = {
         enabled=False,
         gate=FeatureGate.NONE,
         requires=("bots", "shared_workspaces"),
+    ),
+    # Off in every deployment until one turns it on; then on for whoever has
+    # bots in shared workspaces, with nothing to choose or grant of its own.
+    # Off, every ``/workspace-bots`` route answers 404 and no workspace bot is
+    # listed or called; the bots made stay until it is on again.
+    "workspace_bots": FeatureSpec(
+        key="workspace_bots",
+        label="Workspace bots",
+        description=(
+            "Make a bot inside a shared workspace for its people: each talks to it "
+            "in a private chat of their own, anyone in the workspace calls it in "
+            "group chats, and it keeps the workspace's memory."
+        ),
+        enabled=False,
+        gate=FeatureGate.NONE,
+        requires=("shared_workspaces", "bots_in_shared_workspaces"),
     ),
 }
 

@@ -38,6 +38,9 @@ import { recordPrepareFailure, recordPrepareStage, recordRuntimeProgress } from 
 /** How often the list is re-read while a spec change runs. */
 export const SPEC_CHANGE_POLL_MS = 3000;
 
+/** How often the list is read again while a machine on it reads as slow. */
+export const SLOW_POLL_MS = 60_000;
+
 /**
  * Reconnect pacing for a status stream that closed mid-transition. The first
  * retry is quick because the common cause is the server's own stream cap; the
@@ -79,17 +82,22 @@ export function cachedComputer(queryClient: QueryClient, computerId: string | nu
  *
  * A spec change runs on the server after its request has answered and no
  * status frame names its outcome, so the list re-reads itself while any row
- * has one in progress. Observers share the timer: every fetch resets them all.
+ * has one in progress. Nor does one say that a slow machine is quick again,
+ * which the server works out from the time passed. Observers share the timer:
+ * every fetch resets them all.
  */
 export function computersList() {
   return queryOptions({
     queryKey: queryKeys.computers.lists(),
     queryFn: () => getComputers(),
     staleTime: 30_000,
-    refetchInterval: (query) =>
-      query.state.data?.computers.some((c) =>
-        activeSpecChange(c) || (c.ssh?.runtime_upgrade && c.ssh.runtime_upgrade !== 'failed'),
-      ) ? SPEC_CHANGE_POLL_MS : false,
+    refetchInterval: (query) => {
+      const computers = query.state.data?.computers ?? [];
+      const changing = computers.some((c) =>
+        activeSpecChange(c) || (c.ssh?.runtime_upgrade && c.ssh.runtime_upgrade !== 'failed'));
+      if (changing) return SPEC_CHANGE_POLL_MS;
+      return computers.some((c) => c.ssh?.health?.slow) && SLOW_POLL_MS;
+    },
   });
 }
 
@@ -122,6 +130,11 @@ export function fetchComputerList(queryClient: QueryClient): Promise<ComputersRe
   return queryClient.fetchQuery({ ...computersList(), staleTime: 0 });
 }
 
+/** The list as last read, for when a fresh one can't be had. */
+export function cachedComputerList(queryClient: QueryClient): ComputersResponse | undefined {
+  return queryClient.getQueryData<ComputersResponse>(computersList().queryKey);
+}
+
 /** Home's computer: the primary on the list, unless it is being removed. */
 export const primaryComputer = (computers: readonly Computer[] | undefined): Computer | null =>
   computers?.find((c) => c.is_primary && c.status !== 'deleted') ?? null;
@@ -148,7 +161,7 @@ export function useComputerRoots(options: { enabled: boolean }): readonly Comput
   const { data } = useQuery({
     ...computersList(),
     enabled: options.enabled,
-    select: (list) => list.computers.map((c) => ({ computer_id: c.computer_id, root_dir: c.root_dir })),
+    select: (list) => list.computers.map((c) => ({ computer_id: c.computer_id, name: c.name, root_dir: c.root_dir })),
   });
   return data;
 }
@@ -575,12 +588,11 @@ export const SSH_PAIRING_POLL_MS = 2000;
  * own: a new command replaces the one the user may already have pasted, so
  * only an expiry or "use a different machine" asks for one. Dropped on unmount,
  * so the next opening starts a fresh pairing. With `computerId` it is a
- * pairing that reconnects that computer, cached apart from a new machine's.
+ * pairing that reconnects that computer. `of` is what it is cached by.
  */
-export function useSshPairingMint(options: { enabled: boolean; computerId?: string | null }) {
-  const computerId = options.computerId ?? null;
+export function useSshPairingMint({ of, computerId, ...options }: { of: string; enabled: boolean; computerId: string | null }) {
   return useQuery({
-    queryKey: queryKeys.sshPairings.mint(computerId),
+    queryKey: queryKeys.sshPairings.mint(of),
     queryFn: () => createSshPairing({ computerId }),
     enabled: options.enabled,
     staleTime: Infinity,

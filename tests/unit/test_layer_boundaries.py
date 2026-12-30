@@ -89,7 +89,7 @@ HARNESS_INTERNAL_IMPORTS: Counter[tuple[str, str]] = Counter({
     ("packs", "agent.turn"): 1,
     ("packs", "core.sandbox"): 1,
     ("server", "agent.agent"): 2,
-    ("server", "agent.backends"): 21,
+    ("server", "agent.backends"): 20,
     ("server", "agent.claude_code"): 40,
     ("server", "agent.filesystem_routes"): 1,
     ("server", "agent.limits"): 1,
@@ -251,7 +251,7 @@ DATABASE_UPWARD: Counter[str] = Counter({
     "src/server/database/runs/lifecycle.py": 1,
     "src/server/database/user.py": 2,
     "src/server/database/wakeups/arm.py": 1,
-    "src/server/database/wakeups/contract.py": 2,
+    "src/server/database/wakeups/contract.py": 1,
     "src/server/database/workspace.py": 2,
     "src/server/database/workspace_file_uploads.py": 1,
 })

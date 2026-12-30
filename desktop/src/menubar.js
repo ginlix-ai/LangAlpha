@@ -2,6 +2,7 @@
 
 const { BrowserWindow, screen } = require('electron')
 
+const { t } = require('./language')
 const origins = require('./origins')
 const { navigate } = require('./navigate')
 const { panelPosition, panelSize, WIDTH, DEFAULT_HEIGHT } = require('./panelGeometry')
@@ -116,7 +117,7 @@ function createMenubar({
       },
     }
     if (!panel) {
-      return { ...base, title: 'Market Glance', minWidth: 320, minHeight: 360, autoHideMenuBar: true }
+      return { ...base, title: t('menu.marketGlance'), minWidth: 320, minHeight: 360, autoHideMenuBar: true }
     }
     return {
       ...base,

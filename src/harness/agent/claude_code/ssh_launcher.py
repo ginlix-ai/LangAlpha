@@ -111,11 +111,16 @@ _NOISE_MAX = 64 * 1024
 #: seconds, then 5 to 15 more, so a gateway restart that misses its first
 #: try still lands inside the wait. A turn's first dial waits as long.
 RECONNECT_WAIT_S = 30
-#: How long the CLI runs on with no channel attached before its supervisor
-#: ends it: past the 45 seconds a dead connection's keepalive may take to be
-#: noticed here plus the reattach's wait, so only a run whose worker is gone
-#: or that gave up leaves it.
-DETACHED_GRACE_S = 120
+#: The same wait for a run that fails for good past it (``resumes`` False): giving
+#: up costs the whole turn, so it outlasts a gateway that starts on another
+#: host, its image pulled there first, and the machines' tries after it.
+UNRESUMED_WAIT_S = 90
+#: How much longer than its run's reattach the CLI runs on with no channel
+#: attached before its supervisor ends it: past the 45 seconds a dead
+#: connection's keepalive takes to be noticed here by default, with room for
+#: a longer one configured, so only a run whose worker is gone or that gave
+#: up leaves it.
+DETACHED_MARGIN_S = 90
 
 
 def slots_full(e: SlotWaitTimeout) -> ClaudeTurnFailed:
@@ -182,7 +187,7 @@ class SSHLauncher:
     does not answer; a check passes 0. ``resumes`` stops a turn whose machine
     does not answer again within ``RECONNECT_WAIT_S`` to be resumed
     (``COMPUTER_LOST``), for a computer whose return the backend sees; else
-    it fails as a lost connection.
+    it fails as a lost connection, after ``UNRESUMED_WAIT_S``.
     ``plan`` keeps what the CLI reports of the Claude plan behind that
     credential: the token file, given only where it is the computer's own,
     or a relayed setup token, the saved one.
@@ -217,6 +222,11 @@ class SSHLauncher:
     def __post_init__(self) -> None:
         if self.token_file is not None:
             checked_name(self.token_file)
+
+    @property
+    def reattach_wait_s(self) -> int:
+        """How long a run whose connection dropped waits for its machine."""
+        return RECONNECT_WAIT_S if self.resumes else UNRESUMED_WAIT_S
 
     @property
     def signed_in(self) -> SignedIn | None:
@@ -432,7 +442,7 @@ class SSHLauncher:
         return (
             f"umask 077; {FIND_PERL}{TOKEN_DIR_SH}cd {word(str(options.cwd))} || exit 1; "
             f'a=(); for k in {" ".join(_INHERITED)}; do [ "${{!k+x}}" ] && a+=("$k=${{!k}}"); done; '
-            + detach.start_command(str(options.env["CLAUDE_CONFIG_DIR"]), DETACHED_GRACE_S, cli)
+            + detach.start_command(str(options.env["CLAUDE_CONFIG_DIR"]), self.reattach_wait_s + DETACHED_MARGIN_S, cli)
         )
 
     async def started(self, source: TokenOrigin, relayed: bool = False) -> None:
@@ -453,14 +463,14 @@ class SSHTransport(Transport):
     The command line is the SDK's own (``_build_command``) under the shim,
     started by a supervisor on the machine (``detach``) that holds the CLI
     apart from the channel. A connection lost mid-turn leaves the CLI running;
-    the transport dials the machine again within ``RECONNECT_WAIT_S``,
+    the transport dials the machine again within the launcher's ``reattach_wait_s``,
     attaches a new channel at the byte of stdout and the line of stderr it
     had read, and sends again the input the supervisor had not taken, so
     neither the SDK nor the CLI sees the gap. The CLI has ended only once a
     channel says so in its last line; one that closes without it lost its
     connection. A machine that does not answer again, or no longer runs the
     CLI, ends the read as the launcher says (``resumes``), and the supervisor
-    ends the CLI once no channel has been attached for ``DETACHED_GRACE_S``.
+    ends the CLI once no channel has been attached for that wait and ``DETACHED_MARGIN_S``.
     While it reattaches the run's waits for what the CLI reports wait with it
     (``Reach``), and a wait that runs out with the channel up first asks
     the machine whether it still answers, since a connection gone silent is
@@ -731,7 +741,7 @@ class SSHTransport(Transport):
 
     async def _reattach(self, cause: BaseException | None) -> None:
         """Attach a new channel to the CLI once its connection is lost, within
-        ``RECONNECT_WAIT_S``; past it, or once the CLI is gone from the
+        the launcher's ``reattach_wait_s``; past it, or once the CLI is gone from the
         machine, the run ends (``_gave_up``), and so do the waits that
         paused for it (``Reach.gone``)."""
         try:
@@ -748,7 +758,8 @@ class SSHTransport(Transport):
         self._reach.lost()
         loop = asyncio.get_running_loop()
         started = loop.time()
-        deadline = started + RECONNECT_WAIT_S
+        wait_s = self._launcher.reattach_wait_s
+        deadline = started + wait_s
         last: BaseException | None = cause
         while True:
             await self._detach()
@@ -758,7 +769,7 @@ class SSHTransport(Transport):
             if remaining <= 0:
                 if isinstance(last, SlotWaitTimeout):
                     raise slots_full(last) from last
-                logger.warning("[ClaudeCode] %s did not answer again within %ss: %s", self._link.host, RECONNECT_WAIT_S, last)
+                logger.warning("[ClaudeCode] %s did not answer again within %ss: %s", self._link.host, wait_s, last)
                 raise self._gave_up(lost) from last
             try:
                 async with asyncio.timeout(remaining):

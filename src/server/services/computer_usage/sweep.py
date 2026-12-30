@@ -60,8 +60,8 @@ REFUSAL_BACKOFF_INTERVALS = 2
 MAX_REFUSALS = 3
 CONCURRENCY = 8
 _COLLECTOR_LOCK = "computer_usage:metrics_collector"
-# A closed run whose last fold keeps failing is given up a day after it
-# ended, well inside Daytona's three days of history.
+# A closed run whose last fold keeps failing is given up a day after that
+# fold was due, well inside Daytona's three days of history.
 FINAL_GIVE_UP = timedelta(days=1)
 # One provider read. History is the provider's, so a slow read loses
 # nothing: the cursor stays put and the next cycle asks again.
@@ -77,8 +77,9 @@ DELETE_FOLD_TIMEOUT_SECONDS = FETCH_TIMEOUT_SECONDS + 5.0
 ERROR_TEXT_MAX = 300
 # Asking a provider what it holds for a sandbox is a control-plane lookup,
 # which no provider has refused at this pace. A run with no reported size is
-# asked about every cycle until one answers; a stopped sandbox whose disk a
-# run may still hold, hourly, so a hold the ledger saw no event end (a
+# asked about every cycle until one answers, and one still open every cycle, so
+# a sandbox the provider stopped itself is noticed; a stopped sandbox whose disk
+# a run may still hold, hourly, so a hold the ledger saw no event end (a
 # delete outside the server, an error) is over-counted by at most that.
 ALLOCATION_SIZE_EVERY_SECONDS = 240
 ALLOCATION_HELD_EVERY_SECONDS = 3600
@@ -112,20 +113,32 @@ class _NoSandboxError(ValueError):
     """Its own type, since a provider's parse errors are ValueErrors too."""
 
 
+def _last_read_to(run: Dict[str, Any]) -> Optional[datetime]:
+    """How far a closed run's last read goes; None while it is open.
+
+    To its end, or, when the provider stopped it, to the answer that found it
+    down: that end is when it was last known up, which its samples may move on.
+    """
+    ended_at = run.get("ended_at")
+    if ended_at is None or run.get("end_reason") != runs_db.PROVIDER_STOPPED:
+        return ended_at
+    return max(ended_at, run.get("first_down_at") or ended_at)
+
+
 def _gives_up(
     run: Dict[str, Any], provider: Optional[SandboxProvider], error: Exception
 ) -> bool:
     """Whether a closed run's failed last fold is its last attempt.
 
     Only when the provider says the sandbox, and with it the history, is
-    gone, or the run ended long enough ago that it never will answer: a
+    gone, or its last read is long enough overdue that it never will answer: a
     refused or timed-out read is asked again next cycle, since marking the
     run final there would lose every sample since its cursor.
     """
-    ended_at = run.get("ended_at")
-    if ended_at is None:
+    until = _last_read_to(run)
+    if until is None:
         return False
-    if datetime.now(UTC) - ended_at > FINAL_GIVE_UP:
+    if datetime.now(UTC) - until > FINAL_GIVE_UP:
         return True
     if isinstance(error, _NoSandboxError):
         return True
@@ -170,8 +183,8 @@ async def fold_run(
     """Read the run's new samples and fold them in; False when the read failed.
 
     An open run is read up to *settle* before now, or to now without one. A
-    run closed when it was claimed gets its last fold here, up to the
-    moment it ended, and is marked final once that read succeeds or
+    run closed when it was claimed gets its last fold here, up to
+    ``_last_read_to``, and is marked final once that read succeeds or
     ``_gives_up`` says no read will. A rate-limit refusal is re-raised after
     it is recorded, so the caller stops asking that provider this cycle.
 
@@ -185,7 +198,7 @@ async def fold_run(
         if fresh is not None and not fresh["metrics_final"]:
             outcome = await _fold_once({**run, **fresh}, provider, settle)
     if outcome is None:
-        logger.debug(f"Metrics for run {run['run_id']} were folded by another worker")
+        logger.debug(f"Metrics for run {run['run_id']} changed hands; left for its next read")
         return True
     return outcome
 
@@ -193,14 +206,16 @@ async def fold_run(
 async def _fold_once(
     run: Dict[str, Any], provider: SandboxProvider, settle: Optional[timedelta]
 ) -> Optional[bool]:
-    """One read and fold; None when another fold moved the cursor first."""
+    """One read and fold; None when another fold moved the cursor first, or the
+    run ended before what was read."""
     run_id = str(run["run_id"])
     ended_at = run.get("ended_at")
     closed = ended_at is not None
     current = RunMetrics.from_row(run)
     since: datetime = current.metrics_through or run["started_at"]
     sandbox_id = run.get("provider_sandbox_id")
-    if closed and since >= ended_at:
+    until = _last_read_to(run)
+    if closed and since >= until:
         # Read through its end already: a window would be empty or reversed.
         await runs_db.store_run_metrics(
             run_id,
@@ -210,7 +225,6 @@ async def _fold_once(
             ended_at=ended_at,
         )
         return True
-    until = ended_at
     if until is None and settle is not None:
         until = datetime.now(UTC) - settle
         if until <= since:
@@ -406,7 +420,8 @@ async def _check_allocation(row: Dict[str, Any], provider_for: ProviderFor) -> b
 async def check_allocations(provider_for: ProviderFor) -> int:
     """Ask the providers about every sandbox due; returns how many answered.
 
-    What makes each run's size the sandbox's own rather than its tier's, and
+    What makes each run's size the sandbox's own rather than its tier's,
+    ends an open run whose sandbox the provider stopped, and
     ends a disk hold that no event the server saw did. No lookup starts past
     the cycle's budget, so lookups that hang in an outage hold the
     collector lock no longer than the metrics reads beside them; what is
@@ -437,6 +452,20 @@ async def check_allocations(provider_for: ProviderFor) -> int:
     return sum(await asyncio.gather(*(one(row) for row in due)))
 
 
+async def _reconcile_quietly() -> None:
+    try:
+        await reconcile_runs()
+    except Exception as e:
+        logger.warning(f"Usage ledger not reconciled: {type(e).__name__}: {e}")
+
+
+async def _check_and_reopen(provider_for: ProviderFor) -> None:
+    """Reconciles again after the checks: a sandbox one found back up has its
+    next run from now, not from the next cycle."""
+    await check_allocations(provider_for)
+    await _reconcile_quietly()
+
+
 async def run_usage_sweep(provider_for: ProviderFor) -> None:
     """One cycle: reconcile first, so a run opened here is read in the same pass.
 
@@ -446,10 +475,7 @@ async def run_usage_sweep(provider_for: ProviderFor) -> None:
     allocation lookups beside them, on a session of its own so the hold takes
     no pool slot.
     """
-    try:
-        await reconcile_runs()
-    except Exception as e:
-        logger.warning(f"Usage ledger not reconciled: {type(e).__name__}: {e}")
+    await _reconcile_quietly()
     try:
         await runs_db.settle_holds()
     except Exception as e:
@@ -458,7 +484,7 @@ async def run_usage_sweep(provider_for: ProviderFor) -> None:
         async with try_own_session_lock(_COLLECTOR_LOCK) as held:
             if held:
                 await asyncio.gather(
-                    collect_metrics(provider_for), check_allocations(provider_for)
+                    collect_metrics(provider_for), _check_and_reopen(provider_for)
                 )
     except Exception as e:
         logger.warning(f"Usage metrics not collected: {type(e).__name__}: {e}")

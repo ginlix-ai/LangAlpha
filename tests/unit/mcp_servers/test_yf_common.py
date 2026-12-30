@@ -33,7 +33,7 @@ class TestCleanValue:
     def test_datetime_with_time_keeps_time_component(self):
         assert (
             clean_value(datetime.datetime(2024, 1, 2, 9, 30, 15))
-            == "2024-01-02 09:30:15"
+            == "2024-01-02T09:30:15"
         )
 
     def test_nested_containers_are_cleaned_recursively(self):
@@ -51,7 +51,7 @@ class TestFormatDatetime:
         assert format_datetime(pd.Timestamp("2024-01-02")) == "2024-01-02"
         assert (
             format_datetime(datetime.datetime(2024, 1, 2, 9, 30, 15))
-            == "2024-01-02 09:30:15"
+            == "2024-01-02T09:30:15"
         )
 
 

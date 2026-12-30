@@ -2,13 +2,12 @@ import { Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router';
 import type { QueryClient } from '@tanstack/react-query';
 import PageLoading from '@/components/PageLoading/PageLoading';
-import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
+import { isFeatureEnabled, useFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
-import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { ContextOverflowPill } from '@/components/ui/ContextOverflowPill';
 import NetworkBanner from '@/components/NetworkBanner/NetworkBanner';
 import RulesUnknownBanner from '@/components/organization/RulesUnknownBanner';
-import ClaudeCodeAnnouncement from '@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement';
+import ClaudeSignInRetired from '@/components/ClaudeSignInRetired/ClaudeSignInRetired';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { lazyWithMotion, preloadableLazy } from '@/lib/lazyWithMotion';
 import { OPENING_SECTION, PACK_ROUTES, turnAwayPathFor, warmOrderFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
@@ -18,9 +17,10 @@ import { withCopy } from '@/i18n';
 import { preloadChatRoute } from '@/pages/ChatAgent/routePrefetch';
 
 const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['chatView', 'mcp', 'models', 'org', 'plugins', 'settings', 'vault']);
-// The knowledge bases are read in the Drive, so its page carries their copy.
+// The knowledge bases and the files shared with the person are read in the
+// Drive, so its page carries their copy.
 const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
-  'chatView', 'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact',
+  'chatView', 'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact', ...__PACK_COPY_SHARE_PAGE__,
 ]);
 
 // Chunk thunks shared by the lazy components and preloadRouteChunk — import()
@@ -44,6 +44,7 @@ const routeChunks = {
   ]),
   // Alias so preloading /connectors (the legacy path) warms the right chunk.
   connectors: pluginsChunk,
+  shared: withCopy(() => import('../../pages/SharedChat/SharedInApp'), [...__PACK_COPY_SHARE_PAGE__]),
 } satisfies Record<BaseSection, () => Promise<unknown>>;
 
 const ChatAgent = lazyWithMotion(routeChunks.chat);
@@ -74,7 +75,10 @@ const Plugins = lazyWithMotion(routeChunks.plugins);
 // A bot's settings, under /chat so the sidebar keeps its place and the pane
 // does not re-animate between a bot's chat and its settings.
 const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
+const SharedBotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/SharedBotSettings'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
+const BotCalls = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotCalls'), ['bots', 'chatView', 'computers', 'filePanel', 'models', 'org', 'workspaces']));
 const Settings = lazyWithMotion(routeChunks.settings);
+const SharedInApp = lazyWithMotion(routeChunks.shared);
 
 /** Each pack route's page, made once here as the base pages are above. */
 const packPages = PACK_ROUTES.map((route) => ({
@@ -98,6 +102,7 @@ const basePreloads = {
   plugins: Plugins.preload,
   settings: Settings.preload,
   connectors: Plugins.preload,
+  shared: SharedInApp.preload,
 } satisfies Record<BaseSection, () => Promise<unknown>>;
 
 const routePreloads: Readonly<Record<AppSection, () => Promise<boolean>>> = {
@@ -118,25 +123,32 @@ export function preloadRouteChunk(pathname: string, queryClient: QueryClient): v
 const WARM_IDLE_TIMEOUT_MS = 2000;
 
 /** Warms every section's chunk once the shell is idle, one at a time so none
- * competes with what the page in view is still loading. */
+ * competes with what the page in view is still loading. A bot's settings and
+ * calls come last, where there are bots: they open inside the chat's section, so cold
+ * they would put the pane's loader over a chat already on screen. */
 function useWarmSections(): void {
   const order = warmOrderFor(useServerPacks());
+  const bots = useFeatureEnabled('bots');
+  const workspaceBots = useFeatureEnabled('workspace_bots');
   useEffect(() => {
     let cancelled = false;
     let cancelWait = () => {};
     const idle = (run: () => void) => {
       cancelWait = whenIdle(run, { timeout: WARM_IDLE_TIMEOUT_MS, fallbackMs: WARM_IDLE_TIMEOUT_MS });
     };
+    const preloads = order.map((section) => routePreloads[section]);
+    if (bots) preloads.push(BotSettings.preload);
+    if (bots && workspaceBots) preloads.push(SharedBotSettings.preload, BotCalls.preload);
     const warm = (i: number) => {
-      if (cancelled || i >= order.length) return;
-      void routePreloads[order[i]]().then(() => idle(() => warm(i + 1)));
+      if (cancelled || i >= preloads.length) return;
+      void preloads[i]().then(() => idle(() => warm(i + 1)));
     };
     idle(() => warm(0));
     return () => {
       cancelled = true;
       cancelWait();
     };
-  }, [order]);
+  }, [order, bots, workspaceBots]);
 }
 
 /** Permanent alias for the pre-rename Connectors page. Keeps search + hash:
@@ -150,7 +162,6 @@ export function LegacyConnectorsRedirect() {
 
 function Main() {
   const location = useLocation();
-  useSyncUserLocale();
   usePreferencesSync();
   useWarmSections();
   // A pack the server does not run has no pages here: its addresses go where unknown ones go.
@@ -168,6 +179,8 @@ function Main() {
           <Route path="/chat/t/:threadId" element={<ChatAgent />} />
           <Route path="/chat/:workspaceId" element={<ChatAgent />} />
           <Route path="/chat/bots/:botId" element={<FeatureRoute features={['bots']}><BotSettings /></FeatureRoute>} />
+          <Route path="/chat/bots/:botId/calls" element={<FeatureRoute features={['bots', 'workspace_bots']}><BotCalls /></FeatureRoute>} />
+          <Route path="/chat/workspace-bots/:botId" element={<FeatureRoute features={['bots', 'workspace_bots']}><SharedBotSettings /></FeatureRoute>} />
           <Route path="/automations" element={<Automations />} />
           {/* The knowledge bases are kept in the Drive: neither is reachable without both. */}
           <Route path="/knowledge" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />
@@ -176,6 +189,7 @@ function Main() {
           <Route path="/plugins" element={<Plugins />} />
           <Route path="/connectors" element={<LegacyConnectorsRedirect />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/shared/:shareToken" element={<SharedInApp />} />
           {packPages.flatMap(({ pack, paths, feature, Page }) =>
             !offered.has(pack) ? [] : paths.map((path) => (
               <Route
@@ -195,7 +209,7 @@ function Main() {
     <div className="main">
       <NetworkBanner />
       <RulesUnknownBanner />
-      <ClaudeCodeAnnouncement />
+      <ClaudeSignInRetired />
       {/* Keep the route mounted across resizes. It must shrink under banners,
           and the mobile dashboard needs a flex column to constrain its height. */}
       <div className="h-full min-h-0 max-md:flex max-md:flex-col">

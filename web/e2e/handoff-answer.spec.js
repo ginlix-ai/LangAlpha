@@ -114,7 +114,7 @@ function travel(frames) {
   // before the tween's and read the height it drew a frame earlier, so a step
   // took the longer of its own interval and the one before. Sampling starts
   // at 0, which bounds the first sample's.
-  const times = [0, ...frames.map((f) => f.t)];
+  const times = [0, ...frames.map((f) => f.wall)];
   const took = steps.map((_, i) => Math.max(times[i + 2] - times[i + 1], times[i + 1] - times[i]));
   return {
     total,

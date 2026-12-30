@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from itertools import takewhile
 from typing import Any
 
 from psycopg.rows import dict_row, tuple_row
 
-from src.server.database.drive.keys import path_key
+from src.server.database.drive.keys import at_or_below, path_key, split_path
 from src.server.database.drive.policy import CLEARED, HISTORY_SQL
 from src.server.database.drive.records import (
     COUNTS_SQL,
@@ -94,6 +95,34 @@ async def live_file(space_id: str, entry_id: str, conn=None) -> Entry:
     return a_file(found)
 
 
+async def live_files_at(space_id: str, keys: list[str]) -> list[Entry]:
+    """The live files whose paths' keys (``path_key``) are among ``keys``."""
+    if not keys:
+        return []
+    rows = await fetch(
+        f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
+        " WHERE e.space_id = %(space)s AND e.deleted_at IS NULL"
+        " AND e.kind = 'file' AND e.path_key = ANY(%(keys)s::text[])",
+        {"space": space_id, "keys": keys},
+    )
+    return [entry_from_row(r) for r in rows]
+
+
+async def writers_of(entry_ids: list[str]) -> set[str]:
+    """Everyone who saved the files: their versions' savers, and those of the
+    versions they dropped or of the file they were copied from. ``not_found``
+    when one was purged, since who saved it went with it."""
+    rows = await fetch(
+        "SELECT e.entry_id::text AS id, e.past_savers || ARRAY("
+        "SELECT v.actor_user_id::text FROM drive_versions v WHERE v.entry_id = e.entry_id"
+        ") AS savers FROM drive_entries e WHERE e.entry_id = ANY(%(ids)s::uuid[])",
+        {"ids": entry_ids},
+    )
+    if {r["id"] for r in rows} != set(entry_ids):
+        raise DriveError("not_found", "A file was deleted for good")
+    return {saver for r in rows for saver in r["savers"]}
+
+
 async def children(space_id: str, parent: str, *, conn=None) -> list[Entry]:
     rows = await fetch(
         f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
@@ -123,6 +152,42 @@ async def subtree(space_id: str, under: str) -> list[Entry]:
         {"space": space_id, "under_key": path_key(under)},
     )
     return [entry_from_row(r) for r in rows]
+
+
+async def page_reads(space_id: str, page_id: str, file_id: str) -> bool:
+    """Whether a live page's view reads the file: any in its space, unless the
+    page came in a copy saved from someone's link. Then it reads at and below
+    the top of that copy, the page itself or the highest folder above it with
+    every step between of the same copy. A copy saved inside another is one
+    of its own."""
+    # One committed tree, so a move never parts the page from the folders
+    # above it, nor puts another file where one of the copy's was.
+    async with snapshot() as conn:
+        found = await fetch(
+            "SELECT entry_id::text AS id, path, from_link FROM drive_entries"
+            " WHERE space_id = %(space)s AND entry_id = ANY(%(ids)s::uuid[])"
+            " AND deleted_at IS NULL",
+            {"space": space_id, "ids": [page_id, file_id]},
+            conn,
+        )
+        live = {r["id"]: r for r in found}
+        if page_id not in live or file_id not in live:
+            return False
+        page = live[page_id]
+        if page["from_link"] is None:
+            return True
+        steps = [path_key(page["path"])]
+        while "/" in steps[-1]:
+            steps.append(split_path(steps[-1])[0])
+        marked = await fetch(
+            "SELECT path_key FROM drive_entries WHERE space_id = %(space)s"
+            " AND deleted_at IS NULL AND from_link = %(copy)s AND path_key = ANY(%(steps)s)",
+            {"space": space_id, "steps": steps, "copy": page["from_link"]},
+            conn,
+        )
+    keys = {r["path_key"] for r in marked}
+    top = list(takewhile(keys.__contains__, steps))[-1]
+    return at_or_below(live[file_id]["path"], top)
 
 
 async def versions(

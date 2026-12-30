@@ -61,8 +61,8 @@ _WITH_BETA = {"additional_betas": ["some-other-beta", COMPACTION_BETA]}
 
 class TestNativeCompactionKind:
     """What the settings offer per manifest model: Claude's where the entry
-    sends the beta, on its key or its subscription, OpenAI's on the official
-    Responses endpoint and on Codex, and nothing on a repointed route."""
+    sends the beta, on its key, OpenAI's on the official Responses endpoint
+    and on Codex, and nothing on a repointed route."""
 
     @pytest.mark.parametrize(
         ("entry", "provider", "expected"),
@@ -72,13 +72,7 @@ class TestNativeCompactionKind:
             ({}, _ANTHROPIC, None),
             (_WITH_BETA, {**_ANTHROPIC, "base_url": "https://api.anthropic.com"}, "anthropic"),
             (_WITH_BETA, {**_ANTHROPIC, "base_url": "https://proxy.example"}, None),
-            (_WITH_BETA, {**_ANTHROPIC, "access_type": "oauth"}, "anthropic"),
-            (
-                _WITH_BETA,
-                {**_ANTHROPIC, "access_type": "oauth", "base_url": "https://api.anthropic.com"},
-                "anthropic",
-            ),
-            ({}, {**_ANTHROPIC, "access_type": "oauth"}, None),
+            (_WITH_BETA, {**_ANTHROPIC, "access_type": "oauth"}, None),
             ({"model_id": "gpt-test"}, _OPENAI, "openai"),
             ({"model_id": "gpt-test"}, {**_OPENAI, "base_url": "https://api.openai.com/v1"}, "openai"),
             ({"model_id": "gpt-test"}, {**_OPENAI, "base_url": "https://proxy.example/v1"}, None),
@@ -326,7 +320,7 @@ class TestAdopt:
         assert adopt([summary], _claude(), "anthropic")[0].content == [_BLOCK]
 
     def test_claude_block_written_on_another_route_of_the_lineage(self):
-        summary = _summary({"block": _BLOCK, "origin": "claude-oauth", "text": ""})
+        summary = _summary({"block": _BLOCK, "origin": "claude-code", "text": ""})
         assert adopt([summary], _claude(), "anthropic")[0].content == [_BLOCK]
 
     @pytest.mark.parametrize(

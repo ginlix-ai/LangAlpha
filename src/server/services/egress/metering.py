@@ -138,6 +138,11 @@ class Meter(Protocol):
 
     def refusal(self, tool: str, arguments: Mapping[str, Any]) -> RelayRejection | None: ...
 
+    #: What the call's ledger row names it, which is what a thread's usage and
+    #: a command's report list it as: the tool, unless one tool fronts many.
+    #: Never an argument as sent: a caller's own text must not land there.
+    def listed_as(self, tool: str, arguments: Mapping[str, Any]) -> str: ...
+
     async def load_catalog(
         self, tool: str, arguments: Mapping[str, Any], *, url: str, headers: Mapping[str, str]
     ) -> Mapping[str, Any]: ...
@@ -167,10 +172,9 @@ class Meter(Protocol):
 
 async def _thread_of(computer_id: str | None, call_id: str | None) -> str | None:
     """The thread a paid call is charged to: the one the host filed its call
-    id under when the command started, kept for a day, which outlasts a
-    handed-off command on any computer the idle sweep stops. Unknown, it is
-    charged to the user's next turn, so a failed read costs only where the
-    charge lands."""
+    id under when the command started, kept while the command goes on using
+    it. Unknown, it is charged to the user's next turn, so a failed read costs
+    only where the charge lands."""
     if not call_id or not computer_id:
         return None
     try:
@@ -637,7 +641,7 @@ async def admit(
             call_id=call_id,
             thread_id=thread_id,
             vendor=meter.vendor,
-            tool=tool,
+            tool=meter.listed_as(tool, arguments),
             estimate=estimate,
             owed_cap=meter.owed_cap,
             allowed=allowed,

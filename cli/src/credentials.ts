@@ -396,7 +396,11 @@ export async function exchange(
     if (e instanceof CliError) throw e;
     throw unreachable(new URL(tokenEndpoint).origin, e);
   }
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = (await res.json().catch((e: unknown) => {
+    // An answer that is not JSON is the issuer's; one cut off is the network's.
+    if (e instanceof SyntaxError) return {};
+    throw unreachable(new URL(tokenEndpoint).origin, e);
+  })) as Record<string, unknown>;
   if (!res.ok || typeof body.access_token !== "string") {
     const why = String(body.error_description ?? body.error ?? res.status);
     const reason = typeof body.error === "string" ? body.error : undefined;

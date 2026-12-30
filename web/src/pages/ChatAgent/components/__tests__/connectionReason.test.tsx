@@ -12,6 +12,7 @@ import { renderWithProviders } from '@/test/utils';
 import type { Computer, ComputerSshHealth } from '@/types/api';
 
 import { ComputerStatusIndicator } from '../computerStatusUi';
+import { computerStatusUi } from '../../utils/computerStatus';
 import { ConnectionNotes } from '../connectionNote';
 
 function health(reason: string, over: Partial<ComputerSshHealth> = {}): ComputerSshHealth {
@@ -50,11 +51,9 @@ describe('a reason from the helper', () => {
     expect(shownLine()).not.toMatch(/Disconnected/);
   });
 
-  it('names the helper command on Linux, where the person paired it by hand', () => {
-    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('blocked'), 'Linux')} />);
-    expect(shownLine()).toBe(
-      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor --dir <folder> there.",
-    );
+  it('says to reconnect a Linux machine, whose helper may be gone', () => {
+    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('silent'), 'Linux')} />);
+    expect(shownLine()).toMatch(/If it's on, reconnect it\.$/);
   });
 
   it('says since when, from what the helper said', () => {
@@ -122,6 +121,39 @@ describe('a helper that keeps restarting', () => {
     expect(screen.queryByTestId('computer-helper-crashes')).toBeNull();
     rerender(<ConnectionNotes computer={machine('running', health('connected', { crashes_24h: 2 }))} />);
     expect(screen.queryByTestId('computer-helper-crashes')).toBeNull();
+  });
+});
+
+describe('a poor network', () => {
+  const said = (over: object, status = 'running') => {
+    const { unmount } = renderWithProviders(<ConnectionNotes computer={machine(status, health('connected', over))} />);
+    const text = screen.queryByTestId('computer-network')?.textContent ?? null;
+    unmount();
+    return text;
+  };
+
+  it('says how often it dropped, once that is more than any laptop does', () => {
+    expect(said({ drops_24h: 4 })).toBeNull();
+    expect(said({ drops_24h: 29 })).toMatch('lost its connection 29 times in the last day');
+    expect(said({ drops_24h: 50 })).toMatch('50 or more times');
+  });
+
+  it('says a slow connection first, as that is what is felt now', () => {
+    expect(said({ drops_24h: 29, slow: true })).toMatch('answering slowly right now');
+  });
+
+  it('is the status, and in a brief panel the only line, so connected is not said beside it', () => {
+    const poor = machine('running', health('connected', { drops_24h: 29 }));
+    expect(computerStatusUi(poor).fallback).toBe('Unstable connection');
+    const { rerender } = renderWithProviders(<ConnectionNotes computer={poor} brief />);
+    expect(screen.queryByTestId('computer-connection')).toBeNull();
+    rerender(<ConnectionNotes computer={machine('running', health('connected'))} brief />);
+    expect(screen.getByTestId('computer-connection')).not.toHaveTextContent('Connected.');
+  });
+
+  it('says nothing while disconnected, where the line says why, or from a server that does not count', () => {
+    expect(said({ drops_24h: 29, slow: true }, 'stopped')).toBeNull();
+    expect(said({})).toBeNull();
   });
 });
 

@@ -8,6 +8,7 @@ import type {
   OrderSummary,
 } from './orders';
 import type { ArtifactCommentsShown, ReportSource, ThreadOrigin } from './api';
+import type { SentCard } from '@/lib/chatContext/contextSnapshot';
 import type { MarketTargetNotice } from '@/pages/ChatAgent/session/wakeupEvents';
 import type { WakeNotice } from './wakeups';
 
@@ -259,6 +260,11 @@ export interface ModelFallbackEvent extends BaseSSEEvent {
   error?: string;
   status_code?: number | null;
   attempts_on_from?: number;
+  /** Set where only the speed changed: `to_model` is `from_model`. */
+  to_speed?: 'standard';
+  /** The speed that had no room for the call, beside `to_speed`. Absent on
+   *  events saved before Flex, which all left Fast. */
+  from_speed?: 'fast' | 'flex';
 }
 
 /**
@@ -301,6 +307,8 @@ export interface DeliveredSteer {
   origin?: ThreadOrigin;
   /** On a steer that sent file comments, what the chat shows for it. */
   artifact_comments?: ArtifactCommentsShown;
+  /** The cards sent with it. */
+  widget_contexts?: SentCard[];
   report_source?: never;
   market_alert?: never;
   wakeup?: never;

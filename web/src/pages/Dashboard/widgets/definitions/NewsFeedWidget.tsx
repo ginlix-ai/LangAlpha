@@ -9,7 +9,7 @@ import { useNow } from '@/hooks/useNow';
 import { useLocale } from '@/hooks/useLocale';
 import { clockTime, relativeTime, shortMonthDay } from '@/lib/format';
 import { useDashboardNews } from '../../hooks/useDashboardData';
-import { useTickerNews } from '../../hooks/useTickerNews';
+import { useListNews } from '../../hooks/useTickerNews';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { NewsFeedConfigSchema } from '../framework/configSchemas';
@@ -104,8 +104,8 @@ function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedCo
   const { portfolio, watchlist, modals } = useDashboardContext();
   // Keep all four tabs warm, but only while a News widget is mounted.
   const { market, top } = useDashboardNews();
-  const portfolioNews = useTickerNews(portfolio.rows, 'portfolio', 'tickertick');
-  const watchlistNews = useTickerNews(watchlist.rows, 'watchlist', 'tickertick');
+  const portfolioNews = useListNews(portfolio, 'portfolio');
+  const watchlistNews = useListNews(watchlist, 'watchlist');
   const initialSource: NewsFeedSource = instance.config.source ?? 'market';
   const [activeTab, setActiveTab] = useState<NewsFeedSource>(initialSource);
   const [tickerFilter, setTickerFilter] = useState('');
@@ -172,6 +172,16 @@ function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedCo
     }
     return result;
   }, [items, tickerFilter, sourceFilter, dateRange, now]);
+  const emptyText = () => {
+    if (hasFilters) return t('dashboard:widgets.newsFeed.emptyFiltered');
+    if (activeTab === 'market') return t('dashboard:widgets.newsFeed.emptyMarket');
+    if (activeTab === 'top') return t('dashboard:widgets.newsFeed.emptyTop');
+    const label = t(SOURCE_KEY[activeTab]).toLowerCase();
+    const list = sources[activeTab];
+    if (list.noSymbols) return t('dashboard:widgets.newsFeed.emptyAddTo', { label });
+    if (list.failed) return t('dashboard:widgets.newsFeed.emptyFailed');
+    return t('dashboard:widgets.newsFeed.emptyList', { label });
+  };
   const showSkeleton = loading && filteredItems.length === 0;
 
   // Snapshot exporter: full = visible filtered list, rows = single headline.
@@ -200,7 +210,7 @@ function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedCo
         widget_type: 'news.feed',
         widget_id: instance.id,
         label: t('dashboard:widgets.newsFeed.title') + ` · ${t(SOURCE_KEY[activeTab])}`,
-        description: `${newsItems.length} headline${newsItems.length === 1 ? '' : 's'}`,
+        description: t('dashboard:widgets.context.headlines', { count: newsItems.length }),
         captured_at: new Date().toISOString(),
         text,
         data: { items: newsItems, tab: activeTab, dateRange, tickerFilter, sourceFilter },
@@ -339,15 +349,7 @@ function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedCo
             </table>
           ) : filteredItems.length === 0 ? (
             <div className="dash-empty">
-              <span>
-                {hasFilters
-                  ? t('dashboard:widgets.newsFeed.emptyFiltered')
-                  : activeTab === 'market'
-                    ? t('dashboard:widgets.newsFeed.emptyMarket')
-                    : activeTab === 'top'
-                      ? t('dashboard:widgets.newsFeed.emptyTop')
-                      : t('dashboard:widgets.newsFeed.emptyAddTo', { label: t(SOURCE_KEY[activeTab]).toLowerCase() })}
-              </span>
+              <span>{emptyText()}</span>
             </div>
           ) : (
             <table className="term-table dash-table">

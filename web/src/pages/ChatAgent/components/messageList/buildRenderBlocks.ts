@@ -12,12 +12,10 @@ import type { AnalystProposalState, CallDraft, ConversationQuote, WidgetDraft } 
 import { conversationMessageKey, readPosts } from './conversationMessage';
 import { placeWidgets, widgetSegmentBlock } from './widgetBlocks';
 import { planPackBlocks, type LeftToReports } from './blockKinds';
+import { isCallRunning } from '../callState';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from './types';
 import type { ActivityItem, ToolActivityItem, LiveState, ToolCallData, ToolCallResultData } from './activityTypes';
 
-export const MAX_IN_PROGRESS_MS = 15000; // max time a tool call can stay in-progress in live view before archiving (independent of MIN_LIVE_EXPOSURE_MS)
-/** Tools that should stay in the live zone for their entire duration (no MAX_IN_PROGRESS_MS cap) */
-export const ALWAYS_LIVE_TOOLS = new Set(['TaskOutput', 'WebFetch']);
 /** Tools the transcript never draws a card for; the spinner gate skips them too. */
 export const HIDDEN_TOOL_CALL_NAMES = new Set(['TodoWrite', 'UpdatePlan', 'task', 'Task', 'AskUserQuestion', 'manage_workspaces', 'ptc_agent', 'agent_output', 'manage_threads', 'ShowWidget', 'delegate_to_analyst']);
 
@@ -285,7 +283,7 @@ export function buildRenderBlocks(
      *  send_message is a message from its first argument on. */
     conversation?: boolean;
   },
-): { blocks: RenderBlock[]; nextExpiry: number | null; pinnedLive: boolean; pinnedSettledAt: number | null } {
+): { blocks: RenderBlock[]; nextExpiry: number | null } {
     // A hidden secretary call the user approved in advance has no proposal
     // segment, so it draws its card where the call sits, as does a workspace
     // `la` created, which leaves its Bash row for that card.
@@ -333,18 +331,12 @@ export function buildRenderBlocks(
       let pendingItems: ActivityItem[] = [];
       let activityCounter = 0;
       let computedNextExpiry: number | null = null;
-      // An always-live tool still in flight, which is the one kind of work that
-      // outlives the stream that started it. The turn it belongs to is still
-      // working, so the fold has to keep its row on screen.
-      let pinnedLive = false;
-      let pinnedSettledAt: number | null = null;
 
       // Stream end folds just-COMPLETED items into the accordion immediately
-      // instead of waiting out the cooldown. It does NOT evict in-progress work:
-      // always-live tools (TaskOutput) are kept live by the active branch below
-      // regardless of isStreaming, so a running subagent stays visible after the
-      // main stream ends. History/replay items (isStreaming always false) land
-      // directly in the accordion regardless of timestamps.
+      // instead of waiting out the cooldown. It does NOT evict in-progress
+      // work: a call is live until its record says otherwise, whichever bubble
+      // the stream is on by then. History/replay items (isStreaming always
+      // false) land directly in the accordion regardless of timestamps.
       const streamEnded = !isStreaming;
 
       const flushActivity = () => {
@@ -382,9 +374,12 @@ export function buildRenderBlocks(
               id: seg.reasoningId!,
               content: reasoningContent,
               reasoningStartedAt: proc._startedAt as number | undefined,
+              reasoningTokens: proc.tokens as number | undefined,
               _liveState: 'active',
             });
-          } else {
+          } else if (reasoningContent.trim()) {
+            // A thought that closed with nothing to read leaves no row, as its
+            // replay has none.
             const completedAt = proc._completedAt as number | undefined;
             const completedAge = completedAt ? now - completedAt : Infinity;
 
@@ -456,33 +451,12 @@ export function buildRenderBlocks(
           const artifactResult = proc.toolCallResult?.artifact;
           const isArtifactReady = isInlineArtifactReady(proc.toolName, artifactResult);
 
-          const isAlwaysLive = ALWAYS_LIVE_TOOLS.has(proc.toolName as string);
-
-          // Always-live tools (TaskOutput / WebFetch) stay pinned in the live zone
-          // for their entire in-progress duration — including after the main stream
-          // ends (isStreaming false) while a background subagent keeps running, so
-          // the "waiting on a subagent" indicator never disappears. Safe on history/
-          // replay: reconstructed tool calls are always isInProgress=false, so this
-          // branch can't fire there. Regular in-progress tools still require a live
-          // stream and fold once age passes MAX_IN_PROGRESS_MS.
-          // The instant the last pinned call stopped, which is the instant the
-          // turn stopped: an always-live call outlives the stream, so the
-          // stream-close stamp is from before this work was done.
-          if (isAlwaysLive && !(proc.isInProgress as boolean)) {
-            const settled = proc._settledAt as number | undefined;
-            if (settled && (pinnedSettledAt === null || settled > pinnedSettledAt)) pinnedSettledAt = settled;
-          }
-
-          const running = (proc.isInProgress as boolean) && (isAlwaysLive || (isStreaming && age < MAX_IN_PROGRESS_MS));
+          // A call reads as running until it returns, however long that takes:
+          // one drawn as finished while it is still out is a wrong answer to
+          // whether anything is happening.
+          const running = isCallRunning(proc);
           if (running) {
             pendingItems.push(toolActivity(proc, seg.toolCallId!, 'active', root));
-            if (isAlwaysLive) pinnedLive = true;
-            if (!isAlwaysLive) {
-              const expiry = createdAt! + MAX_IN_PROGRESS_MS;
-              if (computedNextExpiry === null || expiry < computedNextExpiry) {
-                computedNextExpiry = expiry;
-              }
-            }
           } else if (artifactResult && isArtifactReady) {
             flushActivity();
             blocks.push({
@@ -550,5 +524,5 @@ export function buildRenderBlocks(
       if (preparing && blocks[blocks.length - 1]?.type !== 'activity') {
         blocks.push({ type: 'activity', key: `activity-${activityCounter++}`, items: [] });
       }
-      return { blocks, nextExpiry: computedNextExpiry, pinnedLive, pinnedSettledAt };
+      return { blocks, nextExpiry: computedNextExpiry };
 }

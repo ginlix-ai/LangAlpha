@@ -33,7 +33,10 @@ vi.mock('../../utils/api', () => ({
   getSshKey: vi.fn(() => new Promise(() => {})),
 }));
 
-import { getComputerProviders, getComputers, getWorkspaceQuota } from '../../utils/api';
+vi.mock('@/lib/clientOs', () => ({ clientOs: vi.fn(() => 'other') }));
+
+import { clientOs } from '@/lib/clientOs';
+import { createSshPairing, getComputerProviders, getComputers, getSshPairing, getWorkspaceQuota } from '../../utils/api';
 import CreateComputerDialog from '../CreateComputerDialog';
 
 const mockProviders = getComputerProviders as Mock;
@@ -82,6 +85,7 @@ beforeEach(() => {
   mockProviders.mockResolvedValue({ providers: [DAYTONA, E2B] });
   mockQuota.mockResolvedValue(OPEN_QUOTA);
   mockComputers.mockReset();
+  vi.mocked(clientOs).mockReturnValue('other');
 });
 
 describe('CreateComputerDialog, a first computer', () => {
@@ -249,6 +253,99 @@ describe('CreateComputerDialog, the providers', () => {
     expect(radio('Daytona')).toHaveAccessibleDescription('Container-based sandbox');
     expect(radio('E2B')).toHaveAccessibleDescription('MicroVM');
     expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/^Preview\s*Any Linux server or Mac$/);
+  });
+
+  it('offers the Windows PC it is open on, by its own command alone', async () => {
+    vi.mocked(clientOs).mockReturnValue('windows');
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    const minted = { token: 't', command: 'ssh', linux_helper_command: 'on-linux', windows_command: 'on-windows', script_url: 'https://x/t/script', expires_at: '', local_only: false };
+    (createSshPairing as Mock).mockResolvedValueOnce(minted);
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
+    await screen.findByText('on-windows');
+    for (const name of ['Windows', 'Linux', 'Use SSH instead', 'Set it up by hand']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/Any Windows, Linux or Mac machine/);
+  });
+
+  it('asks again rather than for an address where the command could not be had', async () => {
+    vi.mocked(clientOs).mockReturnValue('windows');
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    (createSshPairing as Mock).mockRejectedValueOnce(new Error('down'));
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByRole('textbox', { name: /Host/ })).toBeNull();
+  });
+
+  it('keeps to the PC command after another way in was picked for a machine over SSH', async () => {
+    vi.mocked(clientOs).mockReturnValue('windows');
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    const minted = { token: 't', command: 'ssh-here', linux_helper_command: 'on-linux', windows_command: 'on-windows', script_url: 'https://x/t/script', expires_at: '', local_only: false };
+    (createSshPairing as Mock).mockResolvedValue(minted);
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('radio', { name: /^Your machine/ }));
+    await user.click(await screen.findByRole('button', { name: 'Use SSH instead' }));
+    expect(screen.getByText('ssh-here')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Set it up by hand' }));
+    await user.click(screen.getByRole('radio', { name: /^This PC/ }));
+    expect(await screen.findByText('on-windows')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: /Host/ })).toBeNull();
+  });
+
+  it('gives the PC a pairing of its own, not the one another machine failed on', async () => {
+    vi.mocked(clientOs).mockReturnValue('windows');
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    let made = 0;
+    (createSshPairing as Mock).mockImplementation(async () => {
+      made += 1;
+      return { token: `t${made}`, command: `ssh-${made}`, linux_helper_command: `linux-${made}`, windows_command: `windows-${made}`, script_url: 'https://x/t/script', expires_at: '', local_only: false };
+    });
+    (getSshPairing as Mock).mockImplementation(async (token: string) => (
+      token === 't1' ? { status: 'failed', error: { code: 'bad_report', message: 'It failed there' } } : { status: 'waiting' }
+    ));
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('radio', { name: /^Your machine/ }));
+    expect(await screen.findByText('It failed there')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: /^This PC/ }));
+    expect(await screen.findByText('windows-2')).toBeVisible();
+    expect(screen.queryByText('It failed there')).toBeNull();
+    // A pairing is held to the way it was run, so the card comes back to that one.
+    await user.click(screen.getByRole('radio', { name: /^Your machine/ }));
+    await user.click(await screen.findByRole('button', { name: 'Use SSH instead' }));
+    expect(await screen.findByText('ssh-3')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: /^This PC/ }));
+    await user.click(screen.getByRole('radio', { name: /^Your machine/ }));
+    expect(await screen.findByText('ssh-3')).toBeVisible();
+    expect(screen.queryByText('linux-3')).toBeNull();
+  });
+
+  it('shows no Linux command on a PC, neither while its own is on the way nor where it is missing', async () => {
+    vi.mocked(clientOs).mockReturnValue('windows');
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    let answer!: (minted: object) => void;
+    (createSshPairing as Mock).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
+    await screen.findByText('Getting your command...');
+    expect(screen.queryByText(/Linux computer or Mac/)).toBeNull();
+    answer({ token: 't', command: 'ssh-here', linux_helper_command: 'on-linux', script_url: 'https://x/t/script', expires_at: '', local_only: false });
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(screen.queryByText(/on-linux|ssh-here/)).toBeNull();
+  });
+
+  it('offers no PC where the server cannot set one up', async () => {
+    vi.mocked(clientOs).mockReturnValue('windows');
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true });
+    open();
+    await screen.findByRole('radio', { name: /^Daytona/ });
+    expect(screen.queryByRole('radio', { name: /^This PC/ })).toBeNull();
   });
 
   it('keeps two providers side by side', async () => {

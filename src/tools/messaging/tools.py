@@ -409,9 +409,9 @@ _SHARED_REFUSAL = "Messaging is not available in a shared workspace."
 
 
 async def _in_shared_workspace(turn: dict[str, Any]) -> bool:
-    """Whether the turn is in a shared workspace, where the tool must not act:
-    it reaches the sender's own chats, and other members write what steers
-    the agent. Unknown counts as shared."""
+    """Whether the turn is in a shared workspace or a workspace bot's, where the
+    tool must not act: it reaches the sender's own chats, and other members
+    write what steers the agent. Unknown counts as shared."""
     try:
         return await shared_org_of(turn["workspace_id"]) is not None
     except Exception:

@@ -45,6 +45,7 @@ function setup(extra: Array<Record<string, unknown>> = []) {
     setMessages,
     queueMessages: setMessages,
     flushMessages: vi.fn(),
+    setComputerWait: vi.fn(),
     currentMessageRef: { current: 'a1' as string | null },
     currentRunIdRef: { current: null as string | null },
     latestRunIdRef: { current: null },
@@ -102,6 +103,12 @@ describe('live: a wake turn attached to its run', () => {
 
     expect(read().map((m) => m.id)).toEqual(['u0', 'h0', 'history-market-alert-wake-1', 'a1']);
     expect(read()[2]).toBe(replayed);
+  });
+
+  it('identifies the live opener and reply from metadata even when the turn number was already correct', () => {
+    const { metadata, read } = setup([{ id: 'u1', role: 'user', content: 'again', turnIndex: 1 }]);
+    metadata();
+    expect(read().map((m) => m.replayRunId)).toEqual([undefined, undefined, 'run-wake', 'run-wake']);
   });
 
   it('keeps the announced model and effort on the attached reply alone', () => {

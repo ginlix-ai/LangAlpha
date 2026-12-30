@@ -703,15 +703,18 @@ async def test_a_host_refusing_the_connection_still_skips_the_browsers(public_te
     pytest.importorskip("curl_cffi")
     import socket
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        closed_port = probe.getsockname()[1]
     crawler = ScraplingCrawler()
     with (
+        # Held for the whole fetch, or another test's server could take the port
+        # and answer. Held by a connection: macOS drops a dial to a port that is
+        # only bound, where Linux refuses it, and both refuse this one.
+        socket.create_server(("127.0.0.1", 0)) as peer,
+        socket.create_connection(peer.getsockname()) as closed,
         patch("src.tools.web.inhouse.scrapling_crawler.pin_public_url", new_callable=AsyncMock),
         patch.object(crawler, "_tier2_fetch", new_callable=AsyncMock) as t2,
         patch.object(crawler, "_tier3_fetch", new_callable=AsyncMock) as t3,
     ):
+        closed_port = closed.getsockname()[1]
         output = await crawler.crawl_with_metadata(f"{scheme}://{_PUBLIC}:{closed_port}/")
     assert output.failure_kind == "infra_error"
     t2.assert_not_awaited()

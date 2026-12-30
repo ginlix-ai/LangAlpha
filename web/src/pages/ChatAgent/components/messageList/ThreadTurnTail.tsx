@@ -2,12 +2,15 @@ import React, { useContext, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileSearch } from 'lucide-react';
 import type { TurnStop } from '@/types/chat';
+import { NotSentChip } from './NotSentChip';
 import { StopChip } from './StopChip';
 import { CollapseClockContext, playEntrance, turnEndDelays } from './transcriptMotion';
 
 interface ThreadTurnTailProps {
   /** Why the turn stopped, if it did. */
   stopped?: TurnStop;
+  /** Sends a message its computer never came back for again. */
+  onSendAgain?: () => void;
   /** How many sources the turn drew on; 0 draws no pill. */
   sources: number;
   /** The turn still runs: the pill waits, faded. */
@@ -38,7 +41,7 @@ interface ThreadTurnTailProps {
  * While faded it is inert, so the invisible button takes neither a click nor
  * a tab stop. Clicking it opens the Sources tab in the right panel.
  */
-export function ThreadTurnTail({ stopped, sources, turnLive, belowFiles, actions, onOpenSources }: ThreadTurnTailProps): React.ReactElement {
+export function ThreadTurnTail({ stopped, onSendAgain, sources, turnLive, belowFiles, actions, onOpenSources }: ThreadTurnTailProps): React.ReactElement {
   const { t } = useTranslation();
   // The pill arrives in the turn's ending once the work above has folded
   // (see turnEndDelays). Played from the settle itself: a regenerate takes
@@ -57,7 +60,7 @@ export function ThreadTurnTail({ stopped, sources, turnLive, belowFiles, actions
     <>
       {/* Stopped by its user (live or replayed), by its account's
           suspension, or by its computer going offline. */}
-      {stopped && <StopChip stop={stopped} />}
+      {onSendAgain ? <NotSentChip onSendAgain={onSendAgain} /> : stopped && <StopChip stop={stopped} />}
       {(sources > 0 || actions) && (
         <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${belowFiles ? 'mt-3' : 'mt-1'}`}>
           {sources > 0 && (

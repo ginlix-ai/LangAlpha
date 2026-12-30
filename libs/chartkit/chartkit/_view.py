@@ -41,6 +41,8 @@ class UserView:
     #: The reader's language (``en-US``, ``zh-CN``), for the chart's own text.
     locale: str | None = None
     layout: dict | None = None
+    #: What they have the single chart draw: ``ma``, ``rsi``, ``candle``, ``volume``, ``scale``.
+    settings: dict | None = None
 
     @property
     def window(self) -> tuple[str, str] | None:
@@ -96,6 +98,7 @@ def user_views() -> list[UserView]:
             start=v.get("from") if isinstance(v.get("from"), str) and v.get("from") else None,
             end=v.get("to") if isinstance(v.get("to"), str) and v.get("to") else None,
             layout=v.get("layout") if isinstance(v.get("layout"), dict) else None,
+            settings=v.get("settings") if isinstance(v.get("settings"), dict) else None,
             locale=v.get("locale") if isinstance(v.get("locale"), str) and len(v["locale"]) <= 35 else None,
         ))
     return views
@@ -106,21 +109,29 @@ def user_locale() -> str | None:
     return next((v.locale for v in user_views() if v.locale), None)
 
 
+def user_settings(user: UserView | None) -> dict | None:
+    """What the user has the single chart draw: this chart's own, else any they sent, since a
+    chart they open takes up the last choice they made."""
+    return next((v.settings for v in [user, *user_views()] if v and v.settings), None)
+
+
 def _clamp(v, lo, hi) -> int | None:
     n = finite(v)
     return None if n is None or n <= 0 else int(round(min(max(n, lo), hi)))
 
 
-def user_view(symbol: str, tf: str) -> tuple[UserView | None, list[str]]:
+def user_view(symbol: str, tf: str, *, layout: bool = False) -> tuple[UserView | None, list[str]]:
     """The user's view of this chart, if they sent one, and the other charts they had on screen.
+
+    A single chart and a layout of one ticker can both be open: ``layout`` says which is preferred.
 
     Symbols compare in the server's stored spelling, so ``700.HK`` finds a view of ``0700.HK``.
     """
     views = user_views()
     want = display_spelling(symbol)
-    for v in views:
-        if v.symbol == want and v.timeframe == tf:
-            return v, []
+    same = [v for v in views if v.symbol == want and v.timeframe == tf]
+    if same:
+        return next((v for v in same if bool(v.layout) == layout), same[0]), []
     return None, [f"{v.symbol} {v.timeframe}" for v in views]
 
 

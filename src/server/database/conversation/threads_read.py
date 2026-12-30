@@ -347,7 +347,7 @@ async def get_threads_for_user(
                         LIMIT %s OFFSET %s
                     ) t
                     LEFT JOIN LATERAL (
-                        SELECT q.content
+                        SELECT {_sql.message_words()} AS content
                         FROM conversation_queries q
                         WHERE q.conversation_thread_id = t.conversation_thread_id
                         ORDER BY q.turn_index ASC
@@ -743,7 +743,9 @@ async def list_computer_threads(
 
 async def get_thread_by_id(conversation_thread_id: str) -> Optional[Dict[str, Any]]:
     """
-    Get thread by ID.
+    Get thread by ID, with its share fields, its handle, and what says a
+    workspace bot's conversation is for another workspace's chat
+    (``contracts.group_chat.is_outside_conversation``).
 
     Args:
         conversation_thread_id: Thread ID
@@ -762,6 +764,7 @@ async def get_thread_by_id(conversation_thread_id: str) -> Optional[Dict[str, An
                     f"""
                     SELECT {_sql._THREAD_COLUMNS},
                            share_token, share_permissions, shared_at,
+                           bot_chat_id::text AS bot_chat_id, workspace_shared_at,
                            {_sql.current_handle("conversation_threads")} AS handle
                     FROM conversation_threads
                     WHERE conversation_thread_id = %s
@@ -847,8 +850,12 @@ async def thread_person(thread_id: str) -> Optional[str]:
 
 async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
     """Owner ``user_id`` + ``is_shared`` + ``msg_type`` + ``workspace_id`` +
-    ``llm_model`` + ``reasoning_effort`` + ``fast_mode`` + ``title`` +
-    ``created_at`` + ``bot_id`` + ``bot_role`` + ``group_chat`` in one query.
+    ``llm_model`` + ``reasoning_effort`` + ``speed`` + ``title`` +
+    ``created_at`` + ``bot_id`` + ``bot_role`` + ``bot_member_id`` (the
+    person a workspace bot's private chat is for) + ``bot_chat_id`` (the
+    group chat a workspace bot's conversation is for) +
+    ``workspace_shared_at`` + ``group_chat`` + ``workspace_status`` (its
+    workspace's) in one query.
 
     Lets ``/status`` authorize the caller and read share state from a single
     round-trip, and lets a send authorize, find its workspace and read the
@@ -866,9 +873,13 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
                 await cur.execute(
                     """
                     SELECT w.user_id, t.is_shared, t.msg_type, t.workspace_id,
-                           t.llm_model, t.reasoning_effort, t.fast_mode, t.title,
-                           t.created_at, t.bot_id, t.bot_role, t.group_chat,
-                           t.metadata->'fork'->>'kind' = 'side_chat' AS is_side_chat
+                           t.llm_model, t.reasoning_effort, t.speed, t.title,
+                           t.created_at, t.bot_id, t.bot_role, t.bot_member_id,
+                           t.bot_chat_id::text AS bot_chat_id, t.workspace_shared_at,
+                           t.group_chat,
+                           t.metadata->'fork'->>'kind' = 'side_chat' AS is_side_chat,
+                           t.metadata->'origin'->>'type' AS started_by,
+                           w.status AS workspace_status
                     FROM conversation_threads t
                     JOIN workspaces w ON w.workspace_id = t.workspace_id
                     WHERE t.conversation_thread_id = %s
@@ -922,13 +933,14 @@ async def get_thread_by_share_token(share_token: str) -> Optional[Dict[str, Any]
 
     A thread in a deleted workspace is not found, as its file links are not:
     every route a thread token opens (metadata, replay, files, member
-    grants) resolves through here.
+    grants) resolves through here. Nor is a workspace bot's conversation,
+    which no link opens (``_sql.shareable_thread``).
     """
     try:
         async with pool.get_db_connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
-                    """
+                    f"""
                     SELECT
                         t.conversation_thread_id,
                         t.workspace_id,
@@ -951,6 +963,7 @@ async def get_thread_by_share_token(share_token: str) -> Optional[Dict[str, Any]
                     LEFT JOIN computers c ON c.computer_id = w.computer_id
                     WHERE t.share_token = %s AND t.is_shared = TRUE
                       AND w.status <> 'deleted'
+                      AND ({_sql.workspace_bot_conversation("t")}) IS NOT TRUE
                 """,
                     (share_token,),
                 )

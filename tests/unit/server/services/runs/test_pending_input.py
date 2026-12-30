@@ -9,6 +9,7 @@ which raised after committing still leaves its run to the turn to settle.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -33,6 +34,13 @@ IMAGE = {
     "data": "data:image/png;base64,iVBORw0KGgo=",
     "description": "chart.png",
 }
+
+
+@pytest.fixture(autouse=True)
+def no_wait_kept_anything():
+    """As for a turn that never waited for its computer."""
+    with patch("src.server.database.runs.resume_input.read", new=AsyncMock(return_value=None)):
+        yield
 
 
 def _failed_run(**metadata):
@@ -152,6 +160,26 @@ async def test_a_regenerated_system_turn_that_never_ran_stays_a_system_turn():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled_by_user", [False, True], ids=["ran_out", "cancelled"])
+async def test_a_regenerated_message_is_no_newer_than_it_was(cancelled_by_user):
+    """Its orders are put to the user by how long it waited (``WAITED_META``)."""
+    from src.server.models.chat import ChatRequest
+    from src.server.services.runs.pending_input import unstarted_regenerate_request
+
+    since = (datetime.now(timezone.utc) - timedelta(minutes=9)).isoformat()
+    latest = _failed_run(
+        pending_input={"checkpoint_id": None}, cancelled_by_user=cancelled_by_user, waited_s=180,
+        interrupted_by="computer_lost", computer_wait={"since": since, "tries": 1},
+    )
+    query = {"content": "buy 100 NVDA", "type": "initial", "metadata": {}}
+    with patch(GET_QUERY, new=AsyncMock(return_value=query)):
+        request = await unstarted_regenerate_request(
+            "t-1", ChatRequest(messages=[], checkpoint_id="cp-tip", fork_from_turn=4), 4, latest
+        )
+    assert 720 <= request.waited_s < 730
+
+
+@pytest.mark.asyncio
 async def test_a_market_target_wake_reruns_with_its_notice():
     """Without it the rerun replays as a generic alert row."""
     notice = {"target_id": "tg-1", "notice": "hit", "symbol": "AAPL"}
@@ -215,6 +243,50 @@ async def test_rerun_without_its_query_row_is_not_retryable():
 
     assert exc.value.status_code == 409
     assert exc.value.detail["code"] == "not_retryable"
+
+
+@pytest.mark.asyncio
+async def test_what_a_wait_kept_reruns_with_its_message():
+    """A message that waited a day for its computer is sent again by a client
+    that no longer holds its file; the choices the retry names win."""
+    kept = {"additional_context": [IMAGE], "llm_model": "m-sent", "keep_full_context": True}
+    with (
+        patch(GET_QUERY, new=AsyncMock(return_value={"content": "what is in this chart?"})),
+        patch(
+            "src.server.database.runs.resume_input.read",
+            new=AsyncMock(return_value=kept),
+        ) as read,
+    ):
+        request = await input_rerun_request(
+            "t-1",
+            _failed_run(),
+            PendingInput(None, context=True),
+            workspace_id="ws-1",
+            body=RetryRequest(workspace_id="ws-1", run_id="run-1", llm_model="m-now"),
+        )
+
+    read.assert_awaited_once_with("run-1")
+    assert [c.type for c in request.additional_context] == ["image"]
+    assert (request.llm_model, request.keep_full_context) == ("m-now", True)
+
+
+@pytest.mark.asyncio
+async def test_what_a_wait_kept_of_a_message_with_no_file_reruns_too():
+    view = {"symbol": "NVDA", "timeframe": "1day", "theme": "dark",
+            "from": "2026-01-02", "to": "2026-05-02",
+            "width": 800, "height": 400}
+    kept = {"chart_views": [view], "llm_model": "m-sent", "speed": "flex"}
+    with (
+        patch(GET_QUERY, new=AsyncMock(return_value={"content": "is this a breakout?"})),
+        patch("src.server.database.runs.resume_input.read", new=AsyncMock(return_value=kept)),
+    ):
+        request = await input_rerun_request(
+            "t-1", _failed_run(), PendingInput(None), workspace_id="ws-1",
+            body=RetryRequest(workspace_id="ws-1", run_id="run-1"),
+        )
+
+    assert [v.symbol for v in request.chart_views] == ["NVDA"]
+    assert (request.llm_model, request.speed) == ("m-sent", "flex")
 
 
 @pytest.mark.asyncio
@@ -551,6 +623,35 @@ async def test_a_retry_runs_as_whoever_sent_the_turn(pending, stored, origin):
     shown = request.origin.model_dump(exclude_none=True) if request.origin else None
     assert shown == origin
     assert agent_messages.written_by_user(request) is (origin is None and pending is not None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_server", [True, False], ids=["server", "client"])
+async def test_only_the_servers_retry_names_the_tasks_it_offers_back(by_server):
+    from src.server.app.threads import messaging
+    from src.server.dependencies.principal import Principal
+
+    failed = {**_failed_run(pending_input={"checkpoint_id": None}), "status": "cancelled"}
+    send = AsyncMock(return_value="stream")
+    auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
+
+    with as_owner("src.server.app.threads.messaging"), \
+         patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
+         patch.object(messaging, "_handle_send_message", new=send), \
+         patch.object(messaging, "is_server_request", return_value=by_server), \
+         patch(
+             "src.server.database.runs.lifecycle.get_latest_attempt",
+             new=AsyncMock(return_value=failed),
+         ), \
+         patch(GET_QUERY, new=AsyncMock(return_value={"content": "hi"})):
+        await messaging.retry_thread(
+            "t-1",
+            Principal("u-1", "session"),
+            AsyncMock(return_value=auth),
+            RetryRequest(workspace_id="ws-1", run_id="run-1", about_tasks=["k1"]),
+        )
+
+    assert send.await_args.args[0].about_tasks == (["k1"] if by_server else None)
 
 
 @pytest.mark.asyncio

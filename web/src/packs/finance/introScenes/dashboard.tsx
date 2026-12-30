@@ -324,7 +324,7 @@ function EditGrid() {
             style={{
               gridColumn: 2,
               gridRow: swapped ? 2 : 3,
-              background: 'var(--color-accent-soft)',
+              background: 'var(--color-graphite-soft)',
             }}
           />
         )}

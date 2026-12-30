@@ -242,7 +242,11 @@ class TestPerServerScoping:
         declared = {
             k
             for k in env
-            if k not in ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH")
+            if k not in (
+                "PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH",
+                # Which certificates to trust, no secret of the host's.
+                "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+            )
         }
         assert declared == {"TOKEN"}
 

@@ -35,6 +35,7 @@ cli/node_modules/
 cli/dist/
 *.log
 .pytest_cache/
+.check/
 *.egg-info/
 dist/
 build/

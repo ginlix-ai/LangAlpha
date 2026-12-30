@@ -8,6 +8,8 @@ returns, which the run's failure funnel stamps as ``computer_unreachable``.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,8 +19,12 @@ from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
 from harness.agent.middleware import SubAgentMiddleware, ToolErrorHandlingMiddleware
+from harness.agent.middleware.background_subagent.context import (
+    current_background_tool_call_id,
+)
 from harness.agent.middleware.runtime_context import TurnContext
 from harness.agent.middleware.tool.unreachable_stop import (
+    BACK_NOTE,
     OFFLINE_NOTE,
     ComputerUnreachableError,
     ComputerUnreachableStopMiddleware,
@@ -127,7 +133,7 @@ async def test_a_call_whose_machine_did_not_answer_ends_the_turn():
 async def test_the_stop_names_the_computer_that_did_not_answer():
     """Its error frame names that computer, so the card says which machine
     to wake rather than the one the thread's page shows."""
-    from harness.core.sandbox.unreachable import unreachable_computer_id
+    from harness.core.sandbox.providers.ssh_errors import unreachable_computer_id
 
     sandbox = _sandbox()
     middleware = ComputerUnreachableStopMiddleware(sandbox, computer_id="c-mac")
@@ -308,3 +314,122 @@ async def test_an_unrelated_error_gets_no_note():
             _request(), _swallowing_tool((sandbox, outcome))
         )
         assert OFFLINE_NOTE not in result.content
+
+
+# ─── A turn that waits for its machine ────────────────────────────────
+
+
+def _gateway_down() -> SandboxHostUnavailableError:
+    """What a call raises while the tunnel gateway itself is not answering."""
+    failure = SandboxHostUnavailableError("sb-1", "The tunnel is not answering.")
+    failure.__cause__ = SSHConnectError("gateway_unreachable", "The tunnel is not answering.")
+    return failure
+
+
+def _watch(*, back: bool = False, pauses: bool = True):
+    return SimpleNamespace(
+        pauses=lambda _failure: pauses,
+        back=AsyncMock(return_value=back),
+        pause=AsyncMock(return_value=False),
+    )
+
+
+async def _drop(sandbox, failure, **mounted):
+    middleware = ComputerUnreachableStopMiddleware(sandbox, computer_id="c-mac", stop=False, **mounted)
+    return await middleware.awrap_tool_call(_request(), _swallowing_tool((sandbox, failure)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [_asleep, _gateway_down])
+async def test_a_turn_whose_machine_stays_away_pauses(failure):
+    """The gateway's own restart takes every machine away with it."""
+    with pytest.raises(ComputerUnreachableError) as raised:
+        await _drop(_sandbox(), failure(), watch=_watch())
+    assert raised.value.resumes_with_computer is True
+
+
+@pytest.mark.asyncio
+async def test_a_machine_that_came_back_leaves_the_call_to_the_agent_to_check():
+    result = await _drop(_sandbox(), _asleep(), watch=_watch(back=True))
+    assert result.content.startswith("ERROR:") and result.content.endswith(BACK_NOTE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("watched", "told"),
+    [
+        ({"back": True}, ["waiting", "over"]),
+        ({"pauses": False}, ["waiting", "over"]),
+        # It pauses, so it waits still: "over" would take the page's notice away.
+        ({}, ["waiting"]),
+    ],
+)
+async def test_the_wait_is_told_over_only_where_the_turn_goes_on(watched, told):
+    signals: list[str] = []
+    with patch(
+        "harness.agent.middleware.tool.unreachable_stop.get_stream_writer",
+        return_value=lambda event: signals.append(event["signal"]),
+    ), contextlib.suppress(ComputerUnreachableError):
+        await _drop(_sandbox(), _asleep(), watch=_watch(**watched))
+    assert signals == told
+
+
+@pytest.mark.asyncio
+async def test_a_machine_back_in_vain_is_taken_as_away():
+    """It reads as back and answers no call, which would go on for ever."""
+    sandbox, watch = _sandbox(), _watch(back=True)
+    middleware = ComputerUnreachableStopMiddleware(sandbox, stop=False, watch=watch)
+    failing = _swallowing_tool((sandbox, _asleep()))
+    for _ in range(2):
+        await middleware.awrap_tool_call(_request(), failing)
+    with pytest.raises(ComputerUnreachableError):
+        await middleware.awrap_tool_call(_request(), failing)
+    assert watch.back.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_calls_of_one_drop_count_as_one_whenever_each_fails():
+    sandbox, watch = _sandbox(), _watch(back=True)
+    middleware = ComputerUnreachableStopMiddleware(sandbox, stop=False, watch=watch)
+    failing = _swallowing_tool((sandbox, _asleep()))
+    ends = [asyncio.Event() for _ in range(4)]
+
+    async def call(end):
+        async def tool(request):
+            await end.wait()
+            return await failing(request)
+
+        return await middleware.awrap_tool_call(_request(), tool)
+
+    calls = [asyncio.create_task(call(end)) for end in ends]
+    await asyncio.sleep(0)
+    for end, under_way in zip(ends, calls):
+        end.set()
+        assert (await under_way).content.endswith(BACK_NOTE)
+
+
+@pytest.mark.asyncio
+async def test_a_subagent_pauses_its_whole_turn():
+    """A raise of its own would end the subagent alone, as a failure its
+    parent reads."""
+    sandbox, watch = _sandbox(), _watch()
+    failure = _asleep()
+    token = current_background_tool_call_id.set("task-1")
+    try:
+        await _drop(sandbox, failure, watch=watch)
+    finally:
+        current_background_tool_call_id.reset(token)
+    watch.pause.assert_awaited_once_with(failure)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", [True, False])
+async def test_the_gateway_down_is_not_blamed_on_a_turn_that_cannot_pause(stop):
+    sandbox = _sandbox()
+    middleware = ComputerUnreachableStopMiddleware(
+        sandbox, stop=stop, watch=_watch(pauses=False)
+    )
+    result = await middleware.awrap_tool_call(
+        _request(), _swallowing_tool((sandbox, _gateway_down()))
+    )
+    assert result.content.startswith("ERROR:") and OFFLINE_NOTE not in result.content

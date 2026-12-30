@@ -7,11 +7,26 @@ A computer the user brings is one of four kinds, told apart by the `ssh` object 
 | `tunnel: false` | Dialed directly | The platform logs in to its SSH server at its address each time it is used. |
 | `tunnel: true`, `helper: false` | Pairing script's tunnel | A loop the pairing script installed holds a connection out to the platform, which reaches the machine's own SSH server through it. |
 | `helper: true`, `os: "Darwin"` | Mac with Remote control | `langalpha-helper`, inside the desktop app, holds the tunnel. |
-| `helper: true`, `os: "Linux"` | Linux helper | The same `langalpha-helper` binary, paired by hand and run by the person's own systemd user service. |
+| `helper: true`, `os: "Linux"` | Linux helper | The same `langalpha-helper` binary, run by a systemd user service that the app's command sets up, or the person's own. |
 
-The server treats a machine as a Mac under Remote control only when both `helper: true` and `os: "Darwin"` hold. A Windows machine runs any of the Linux kinds inside WSL; while a Linux helper is connected, `health.detail.wsl` true says it runs in WSL.
+The server treats a machine as a Mac under Remote control only when both `helper: true` and `os: "Darwin"` hold. A Windows PC is a Linux helper in WSL: `distro` starts with `Windows`, and "On a Windows PC" below says what the app's command set up there.
 
 You cannot run anything on a machine that is not connected. Read its state from where you run, tell the user what is wrong, and give them the commands to run on it one step at a time, asking what each printed.
+
+## On a Windows PC
+
+The app's PowerShell command runs the Linux helper in a Linux environment it adds, named after the product, or in a WSL distribution the user picked. As the agent there:
+
+- `/mnt/c`, `/mnt/d` and so on are the PC's drives, with the user's own access: `/mnt/c/Users/<name>` holds Documents, Desktop and Downloads. Work on many small files is much faster in the workspace than there.
+- Windows programs run by name from the product's own environment (`powershell.exe -NoProfile -Command '…'`), as the user's account and not as administrator. In a distribution of the user's own, give the full path, `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`; there it can run as administrator, if that is how the distribution was first started. `wslpath -w <path>` gives a path as Windows takes it.
+- In the product's own environment the account is `agent`, with `sudo` and no password.
+
+For the user:
+
+- On a PC without WSL the command offers to install it. After the restart that takes, they need a new command from the app.
+- Workspaces are in the environment, not on `C:`. In the product's own one, "<environment> workspaces" in the Start menu opens `\\wsl$\<environment>\home\agent\langalpha`, where they are unless the user picked another folder.
+- "Fix <product>" in the Start menu checks what the connection needs (WSL, the environment, the task that keeps it running, the helper) and starts again what stopped. It deletes nothing, and says when the PC needs a restart or a new command. The app opens it from Reconnect… in a browser on that PC, and Windows shows a notification that opens it when the product's own environment does not start.
+- To remove it: Settings, Apps, Installed apps, "<product> on this PC". It offers to copy the workspaces to the user's folder first, since deleting the product's environment deletes them. A distribution of the user's own stays, with its workspaces.
 
 ## Reading why
 
@@ -21,23 +36,41 @@ You cannot run anything on a machine that is not connected. Read its state from 
 
 A tunneled machine comes back by itself once its tunnel is up; nobody needs to start it. A machine dialed directly is tried again the next time it is used.
 
+A message the user sends in the app while its machine is away waits up to a day and runs by itself once the machine is back; a task cut off partway pauses and goes on the same way. Under the chat the user can instead have it answered without the machine, carry on from the backup on a cloud computer, or cancel. A message from a chat app is tried for a minute, then fails.
+
 ## Reasons
 
 | `health.reason` | The user sees | Heals by itself | The user's step |
 |---|---|---|---|
 | `asleep` | Asleep | Reconnects when it wakes. | Wake it. On a Mac, turn on "Keep awake on power" in the Connection section so it stays awake while plugged in; closing the lid still sleeps it unless a display is attached. |
 | `shut_down` | Shut down | Reconnects once it starts. | Turn it on. On WSL, WSL stopping while Windows stays on reads the same; see "After a restart". |
-| `stopped` | Helper stopped | A helper restarted by its service is back within seconds. | On a Mac: it restarted or shut down, or Remote control was paused or turned off in Login Items. On a Linux helper: its service was stopped (a system shutdown reads `shut_down` instead); `systemctl --user start <unit>` brings it back within seconds. See "After a restart", then "Commands on the machine". |
+| `stopped` | Helper stopped | A helper restarted by its service is back within seconds. | On a Mac: it restarted or shut down, or Remote control was paused or turned off in Login Items. On a Linux helper: its service was stopped (a system shutdown reads `shut_down` instead); `systemctl --user start <unit>` brings it back within seconds; if it does not, or the helper is broken or gone, Reconnect… installs it again ("Pairing again"). See "After a restart", then "Commands on the machine". |
 | `updating` | Updating | Back within seconds; after 5 minutes it reads `silent`. | Nothing. |
 | `removed` | Helper removed | No. | Pair the machine again ("Pairing again"). |
 | `blocked` | Blocked | Keeps trying, and reports every 10 minutes. | The machine is on but its network does not let it reach the connection server. Go through the failed `checks`. |
 | `failing` | Can't connect | Keeps trying, and reports every 10 minutes. | Go through the failed `checks` and `last_error`. With every check passing, have the user restart the helper (on a Mac, Pause then Resume Remote Control; on a Linux helper, restart its systemd unit) and update the app or, on Linux, the helper binary. |
-| `silent` | Offline | Reconnects once it is on and online. | No word for 15 minutes: it is off, asleep, offline, or its helper or tunnel is not running. Have the user check that it is on and online, then run `status` (Mac or Linux helper) or check the tunnel's service (script). A Linux helper says nothing before the system sleeps, so a sleeping machine reads `silent`. A machine whose network blocks the connection server and the API alike also reads `silent`: its `status` shows `Report failed`, and `doctor` fails `tcp_gateway` and `https_api`. |
+| `silent` | Offline | Reconnects once it is on and online. | No word for 15 minutes: it is off, asleep, offline, or its helper or tunnel is not running. Have the user check that it is on and online, then run `status` on a Mac, or use Reconnect… for a Linux helper or a script's tunnel ("Pairing again"). A Linux helper says nothing before the system sleeps, so a sleeping machine reads `silent`. A machine whose network blocks the connection server and the API alike also reads `silent`: its `status` shows `Report failed`, and `doctor` fails `tcp_gateway` and `https_api`. |
 
 - `paired_elsewhere` true: the machine was paired again, with another account or server. See "Pairing again".
-- `helper_outdated` true: the helper on that machine is out of date, and the computer says so. Its helper cannot say why it disconnects, keep the Mac awake or run diagnostics. On a Mac the user updates the app: the app's menu (named after the app, beside the Apple menu), Check for Updates…. On Linux they update the `langalpha-helper` binary on that machine and restart its service.
+- `helper_outdated` true: the helper on that machine is out of date, and the computer says so. Its helper cannot say why it disconnects, keep the Mac awake or run diagnostics. On a Mac the user updates the app: the app's menu (named after the app, beside the Apple menu), Check for Updates…. On Linux see "Updating a Linux helper".
 - `crashes_24h` above 0: the helper ended unexpectedly that many times in the last day and restarted itself; a machine losing power is not counted. The computer shows a note about it only above 3. If it keeps rising, have the user update the app (on Linux, the helper binary) and read you the end of the helper's log.
 - A tunnel from the pairing script reports nothing about itself, so it shows only `silent`, `connected` or `disconnected`.
+
+## Updating a Linux helper
+
+`helper_newer` under `ssh` names a version newer than the machine's; null means it is current or not known. `helper_install` says who updates it:
+
+- `standalone`: the platform does, while the machine is idle, unless the user turned automatic updates off in the Connection section (`helper_auto_update` false). It disconnects for a few seconds. `helper_update_failed` true: the new version did not run or connect, so the machine stays on the one before; tried again once a day. `journalctl --user -u 'langalpha-helper-*-update.service'` on the machine says more.
+- `package`: APT, on its own where the machine has unattended-upgrades on and the package is newer than 0.6.2-454.1. By hand: `sudo apt update && sudo apt install --only-upgrade langalpha-helper`.
+- null: not looked at yet, or run by hand; the user replaces the binary and restarts its service.
+
+## A Python update on hold
+
+`runtime_note` under `ssh` (Linux) says an update of the computer's Python environment did not install, so it runs on the one it had, with everything the user added. Nothing is broken. It is tried again at the first start a day later, at a new release, or at once when the user repairs the installation from the computer's details, which restarts every workspace on it.
+
+- `kind` `packages`: the `packages` the user added do not go with the new versions; `reason` names the conflict. Upgrade them to a version that does, or remove them if the user no longer needs them, then repair.
+- `space`: the disk needs the room `reason` names. Old archives in `~/.langalpha/downloads` can go; they download again if needed.
+- `other`: `reason` holds what is known. A repair shows whether it lasts.
 
 ## After a restart
 
@@ -45,7 +78,8 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 - **Linux helper**: runs at boot only if the person's systemd user service for `run --dir <folder>` is enabled and the account has lingering on (`loginctl show-user "$USER" -p Linger` must print `Linger=yes`; `sudo loginctl enable-linger "$USER"` turns it on). Otherwise it stays `stopped` or `silent` until someone logs in and starts it.
 - **Mac, pairing script**: the tunnel is a LaunchAgent, which also starts only at login.
 - **Linux, pairing script**: the tunnel is a systemd user service that starts at boot with no login when the account has lingering on. The script turns lingering on where it may; where it could not, it printed "The tunnel runs only while <user> is logged in". Without systemd it is an `@reboot` line in the account's crontab.
-- **Windows (WSL)**: lingering and an enabled service are not enough. WSL does not start at Windows boot or sign-in by itself; something has to launch it. It also stops a distribution about 15 seconds after its last WSL process ends, as when the last WSL terminal closes, and systemd services, the helper's or the script's, do not keep it running. So the machine stays away after a restart, and goes away again once the user closes WSL, until they keep WSL running:
+- **Windows, connected by the app's PowerShell command**: a scheduled task holds the environment open, so it is back within a minute of the user signing in to Windows, or of WSL stopping, and the product's own environment most often within seconds. Nobody signed in, or the PC asleep or off, and it is away. In PowerShell, `Get-ScheduledTask 'langalpha-tunnel-*' | Format-List TaskName, State, Description` should show one `Running`; "Fix <product>" in the Start menu starts it, or makes it again where it was turned off or deleted. While the PC is connected, Check installation in the computer's details shows this as Automatic start, and turns it back on.
+- **Windows, connected by the Linux command inside WSL**: Reconnect… with the Windows command sets up that task. Without it, lingering and an enabled service are not enough. WSL does not start at Windows boot or sign-in by itself; something has to launch it. It also stops a distribution about 15 seconds after its last WSL process ends, as when the last WSL terminal closes, and systemd services, the helper's or the script's, do not keep it running. So the machine stays away after a restart, and goes away again once the user closes WSL, until they keep WSL running:
   - Check in PowerShell: `wsl.exe -l -v` shows the distribution's STATE as `Running`, and `Get-ScheduledTask | Where-Object { $_.Actions.Execute -match 'wsl' }` lists any task that starts it.
   - Make one, in PowerShell run as administrator. It starts WSL at boot without a sign-in and keeps a process in it (add `-d <distro>` to the argument for a distribution other than the default):
 
@@ -64,19 +98,21 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 **Mac with Remote control**, pasted into Terminal:
 
 ```sh
-APP="<app name>"
-H="/Applications/$APP.app/Contents/MacOS/langalpha-helper"
-D="$HOME/Library/Application Support/$APP/helper"
-"$H" status --dir "$D"
-"$H" doctor --dir "$D"
+cd "/Applications/<app name>.app/Contents"
+D=$(plutil -extract ProgramArguments.3 raw Library/LaunchAgents/*.plist)
+L=$(plutil -extract ProgramArguments.5 raw Library/LaunchAgents/*.plist)
+MacOS/langalpha-helper status --dir "$D"
+MacOS/langalpha-helper doctor --dir "$D"
+tail -n 50 "$HOME${L#\~}"
 ```
 
-- `<app name>` is the desktop app's name as the Applications folder shows it, without `.app`; with the app outside Applications, use its path in `H`. The log is `~/Library/Logs/<app name>/helper.log`.
-- `status`, Helper line "not running": Remote control is paused or macOS does not allow it. The app's menu, Remote Control, Resume Remote Control; if macOS asks, System Settings, General, Login Items, allow the app in the background. Pause then Resume restarts a running helper.
+- `<app name>` is the desktop app's name as the Applications folder shows it, without `.app`; with the app outside Applications, `cd` to its own `Contents`. `D` is the helper's folder and `L` its log, which can be named differently from the app; both start with `~`, which `--dir` takes.
+- While the app is open it restarts a helper that is gone by itself, three times at most, and the user can restart it from Settings, Computers (Restart).
+- `status`, Helper line "not running": Remote control is paused, macOS does not allow it, or the helper stopped with the app closed. Open the app, then its menu, Remote Control, Resume Remote Control, or Restart as above; if macOS asks, System Settings, General, Login Items, allow the app in the background. Pause then Resume also restarts a running helper.
 - `status`, Tunnel line "refused by the gateway" or "removed by the deployment": see "Pairing again". "not paired": turn Remote control on again in the app.
 - `doctor` prints ✓ or ✗, the check's name and, for a failure, its kind (see "Checks").
 
-**Linux helper**: the helper installs no service itself; the person pairs it once and runs it under a systemd user service of their own, called `<unit>` here: `langalpha-helper` if they set it up as below, which the app's steps for pairing it again assume. The folder (`<folder>`) is the one they named with `--dir`, not the computer's FOLDER, where workspaces go. Find both first:
+**Linux helper**: it runs under a systemd user service, called `<unit>` here: `langalpha-helper-tunnel-<id>` from the app's command, whose folder is `~/.langalpha/helpers/tunnel-<id>/state` and whose program is `current/langalpha-helper` beside it, or whatever they named one set up by hand. The folder (`<folder>`) is the one after `--dir`, not the computer's FOLDER, where workspaces go. Find both first:
 
 ```sh
 ps -o uunit=,args= -C langalpha-helper                     # a running helper: its unit, its path and --dir
@@ -95,9 +131,8 @@ langalpha-helper run --dir "$D"          # what the service runs
 - `--dir` takes a leading `~`. With no terminal, `run` writes its log to `helper.log` in the folder, unless `--log` names another file.
 - `systemctl --user status <unit>`, `systemctl --user restart <unit>`, and `journalctl --user -u <unit>` for what the service manager saw. `loginctl` for lingering as in "After a restart".
 - `status`, Helper line "not running": `systemctl --user start <unit>`. Tunnel line "removed by the deployment" or "refused by the gateway": the computer was removed or replaced; see "Pairing again". "failing since", with the last error: go through `doctor`. Report line "failed": `http_401`, the deployment no longer knows this tunnel's key, so see "Pairing again"; `http_400`, most often the machine's clock more than 5 minutes off, which `doctor`'s `clock` check confirms; an `http_3xx`, something on the way (a proxy, a captive portal) redirected it, which the helper never follows; another `http_` status, the API answered but could not take it, which is the deployment's trouble, not the machine's; any other reason, the machine cannot reach the API either.
-- The app's `langalpha-helper doctor --dir <folder>` and `status --dir <folder>` are the lines above, `<folder>` being the helper's folder.
 - The `service` check fails `missing` when no helper serves the folder, and when one does but was started by hand, alike in `doctor`, the app's diagnostics and the helper's failure reports. It passes only for a helper that is its unit's own process (`ExecStart` runs it directly); one started from a shell inside another service (cron, a terminal server) reads as started by hand. A helper older than this check passes it: it writes no `supervised=` line to the folder's `state`, and its own diagnostics answer by its old rule; updating the helper makes the check exact. Keep awake does not apply: the setting is offered only on a Mac.
-- Pairing, first time or again: a helper serving the folder pairs when a `pairing` file appears in it, as the app on a Mac asks, and takes it within a second. On Reconnect the app shows these commands with the URL filled in; to add a machine, `<url>` is the URL in the command the app shows, inside the quotes after `url =`, ending in `/script`. A request counts its 80 seconds from when it was written, so a helper must already serve the folder: the service on a re-pairing, or for a first pairing the service set up below (it waits for a pairing) or `run` in another terminal, either of which creates the folder. Nothing is stopped meanwhile, and every helper version reads the file. `printf` is a shell builtin, so the URL, which holds the pairing's token, never sits in a process's arguments, where every account on the machine could read it; the folder is the helper's account's alone. `Paired` in the helper's log, and the app's dialog moving on, say it took.
+- Pairing, first time or again: a helper serving the folder pairs when a `pairing` file appears in it, as the app on a Mac asks, and takes it within a second. The app's own command does this and installs the helper first; by hand, `<url>` is `<server>/api/v1/computers/ssh/pairings/<code>/script`, with the server and code from the command the app shows. A request counts its 80 seconds from when it was written, so a helper must already serve the folder: the service on a re-pairing, or for a first pairing the service set up below (it waits for a pairing) or `run` in another terminal, either of which creates the folder. Nothing is stopped meanwhile, and every helper version reads the file. `printf` is a shell builtin, so the URL, which holds the pairing's token, never sits in a process's arguments, where every account on the machine could read it; the folder is the helper's account's alone. `Paired` in the helper's log, and the app's dialog moving on, say it took.
 
   ```sh
   systemctl --user start <unit>      # or: langalpha-helper run --dir "$D"
@@ -131,12 +166,15 @@ langalpha-helper run --dir "$D"          # what the service runs
 
 ## Checks
 
-The same checks appear in `health.detail.checks`, in Get diagnostics and in `doctor`. A check that needs an earlier one to pass is left out when it failed, so a blocked port shows as `tcp_gateway` alone.
+The same checks appear in `health.detail.checks`, in Get diagnostics and in `doctor`. A check that needs an earlier one to pass is left out when it failed, so a blocked port shows as `tcp_gateway`, with `wss_gateway` beside it where the machine also tried port 443.
 
 | Check | The user sees | Failure | The user's step |
 |---|---|---|---|
 | `dns_gateway` | Connection server's address | `dns`, `timed_out` | The network cannot look up the connection server. Check the machine is online, turn off any VPN, or try another network. |
 | `tcp_gateway` | Connection server | `timed_out`, `refused`, `reset` | The network blocks outgoing connections to the port `doctor` prints beside it, as office, school and hotel networks and some VPNs do. Try a phone hotspot to confirm, then use another network or ask its admin to allow that port. On WSL, Windows' firewall and VPN apply too: `Test-NetConnection <host> -Port <port>` in PowerShell, with what `doctor` printed, tells Windows' network from WSL's. |
+| `wss_gateway` | Connection over port 443 | `dns`, `timed_out`, `refused` | The way tried when direct SSH fails, shown only when it failed too. As for `tcp_gateway`, for port 443. |
+| | | `tls`, `http_NNN` | As for `https_api`. |
+| | | `reset`, `stalled` | The connection server answered but is busy or stuck, which is the platform's side: wait, and tell the user so. |
 | `https_api` | `<product>`'s server | `dns`, `timed_out`, `refused`, `reset` | As for `tcp_gateway`, for HTTPS. |
 | | | `tls` | Something on the network intercepts HTTPS, or the clock is wrong (see `clock`). Try another network. |
 | | | `http_NNN` | A 5xx is the platform's side: wait, and tell the user so. Any other code comes from the network, often a sign-in page: open a browser on the machine and sign in to the network. |
@@ -149,5 +187,12 @@ The same checks appear in `health.detail.checks`, in Get diagnostics and in `doc
 
 ## Pairing again
 
-- Paired elsewhere, `auth_failed` (our key is no longer authorized) and `host_key_mismatch` (the machine was reinstalled): the computer offers Reconnect… on its card in Computers and in its details. For a script or direct machine it shows a command the user runs on the machine as the named account. For a Linux helper it shows two steps, as the named account, with that pairing's URL filled in: `systemctl --user start langalpha-helper` (the person's `<unit>` where it differs), then a command that leaves a `pairing` request in `<folder>`, which the running helper takes, as in "Pairing, first time or again". `<folder>` is the helper's own `--dir`, as the dialog notes, not the computer's FOLDER: a request left anywhere else reaches no helper, and the dialog waits until the pairing expires. Once the helper pairs, the user confirms the reconnect in the dialog. For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there. Reconnecting a machine paired elsewhere takes it from the other account.
-- Reconnect… appears only for those failures, so for `removed`, a script tunnel whose folder is gone, or a Linux helper whose folder is gone (its service's `run` recreates it empty and unpaired, and the computer just reads `silent`), the user has no pairing command for this computer. Say so plainly. Removing the computer also deletes its workspaces, so offer it only if the user asks how to start over. Once a computer is removed it is gone from `la computers list`; a Linux helper keeps running, and its `status` says "removed by the deployment" once the deployment has taken its tunnel off. To use the machine again, the user adds a new computer in Settings' Computers section, choosing their own machine over SSH, and pairs the helper with the URL in the command it shows.
+- The computer offers Reconnect… on its card in Computers and in its details whenever it is offline (a Mac under Remote control excepted, which its own app brings back), and also when it is paired elsewhere, on `auth_failed` (our key is no longer authorized) and on `host_key_mismatch` (the machine was reinstalled). It keeps the computer, its folder and its workspaces.
+- For a Windows PC that went offline it first offers "Fix <product>" (see "On a Windows PC"). "Use a command" there shows one for PowerShell, which finds the environment that holds the computer and repairs it, or sets up a new one if it is gone or no longer starts, leaving that one and its files on the PC.
+- For a Linux helper it shows one command to run on the machine as the named account, `LANGALPHA_CODE=<code> npx langalpha@latest connect --server <url>`, or a script where the machine has no Node.js. It installs or repairs the helper and pairs it again, whether the helper is stopped, broken or deleted, needs no `sudo`, and works for 15 minutes. The user then confirms in the dialog. For a script or direct machine it shows the pairing script's command, run the same way.
+- For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there.
+- A server that offers no helper to install shows two steps instead, with that pairing's URL filled in: `systemctl --user start langalpha-helper`, then a command that leaves a `pairing` request in `<folder>`, as in "Pairing, first time or again".
+- On a machine that holds nothing of the computer, as after its system was reinstalled, the dialog asks before moving the computer there. With file backup on, workspace files come back from their last backup; anything never backed up is lost with the old system.
+- Reconnecting a machine paired elsewhere takes it from the other account, whose computer goes offline.
+- The Linux helper's command asks before replacing a pairing that is in use: any, when it came from New computer; that of another of the user's computers or of another account, when it came from Reconnect…. The Windows command asks too. The Linux script cannot ask: it leaves that pairing and prints how to replace it. A helper that is not running is repaired first and keeps that pairing.
+- If the command failed or was interrupted, the user runs the same one again; where that is refused, one copied anew from the app.

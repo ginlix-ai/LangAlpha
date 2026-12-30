@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import psycopg
@@ -578,6 +579,13 @@ async def test_user_message_run_id_stamped_only_when_terminal(monkeypatch):
     assert stamps == {0: "resp-0", 1: "resp-1", 2: "resp-2", 3: None}
 
 
+async def test_open_turn_can_be_identified_without_marking_it_rendered():
+    stub = await stub_page(thread_rows([_query(0)], {}, open_runs={0: "replacement"}))
+    (user,) = [line.item()["data"] for line in stub.lines if line.event == "user_message"]
+    assert user["open_run_id"] == "replacement"
+    assert "run_id" not in user
+
+
 async def test_report_back_names_its_run_before_it_ends(monkeypatch):
     # A reload mid report-back draws the row from history and again from the
     # live attach; the client keeps one by the run, which run_id withholds.
@@ -606,6 +614,17 @@ async def test_report_back_retried_names_the_run_going():
     )
     (user,) = [line.item()["data"] for line in stub.lines if line.event == "user_message"]
     assert user["report_run_id"] == "run-2"
+
+
+async def test_a_turn_retried_replays_nothing_of_the_attempt_it_replaces():
+    # The client names the reply by the run going, so a failed attempt's error
+    # and end would be taken for that run's.
+    at = datetime(2026, 9, 21, tzinfo=timezone.utc)
+    failed = {**_response(0, status="error"), "created_at": at, "usage_settled_at": at}
+    stub = await stub_page(thread_rows([_query(0)], {0: failed}, open_runs={0: "run-2"}))
+    (user,) = [line.item() for line in stub.lines]
+    assert user["data"]["open_run_id"] == "run-2"
+    assert not {"run_id", "run_started_at", "run_completed_at"} & user["data"].keys()
 
 
 async def test_inflight_windowed_keeps_absolute_pairing(monkeypatch):
@@ -1716,13 +1735,13 @@ async def test_a_turn_that_opened_on_a_brief_replays_its_mark_ahead_of_the_reply
     turn = _turn(
         0,
         [AIMessage(content="picking up", id="ai-1")],
-        new_ui_records=[handoff_mark(brief, to="claude-sonnet-5-5-code")],
+        new_ui_records=[handoff_mark(brief, to="claude-sonnet-5-6-code")],
     )
     _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[turn]))
     items = await build_checkpoint_replay_items(thread_rows([_query(0)], {0: _response(0)}))
     assert [i["event"] for i in items] == ["user_message", "context_window", "message_chunk"]
     data = items[1]["data"]
-    assert (data["action"], data["from_model"], data["to_model"]) == ("brief", "deepseek-flash", "claude-sonnet-5-5-code")
+    assert (data["action"], data["from_model"], data["to_model"]) == ("brief", "deepseek-flash", "claude-sonnet-5-6-code")
     assert data["summary_text"] == "BRIEF BODY" and data["turn_index"] == 0
 
 
@@ -1739,7 +1758,7 @@ async def test_a_turn_that_waited_for_a_claude_code_cli_replays_each_wait_where_
     turn = _turn(
         0,
         [AIMessage(content="first", id="ai-1"), AIMessage(content="done", id="ai-2")],
-        new_ui_records=[handoff_mark(brief, to="claude-opus-5-5-code"), opening.mark(329, "human-0"),
+        new_ui_records=[handoff_mark(brief, to="claude-opus-5-6-code"), opening.mark(329, "human-0"),
                         later.mark(12, "ai-1")],
     )
     _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[turn]))

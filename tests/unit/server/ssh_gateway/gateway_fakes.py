@@ -33,6 +33,9 @@ class _TunnelsDb:
         self.lock_session = "alive"
         self.tunnel_rows: dict[str, dict] = {}
         self.supersede_fails = False
+        self.dropped: list[str] = []
+        self.slow: list[str] = []
+        self.released: list[str] = []
 
     async def try_gateway_lock(self, conn: object) -> bool:
         return not self.locked_elsewhere
@@ -57,10 +60,19 @@ class _TunnelsDb:
         self.writes.append(("up", tunnel_id))
         return True
 
-    async def mark_disconnected(self, tunnel_id: str) -> None:
+    async def release_waiting_turns(self, tunnel_id: str) -> int:
+        self.released.append(tunnel_id)
+        return 0
+
+    async def mark_disconnected(self, tunnel_id: str, *, dropped: bool = False) -> None:
         if self.disconnect_gate is not None:
             await self.disconnect_gate.wait()
         self.writes.append(("down", tunnel_id))
+        if dropped:
+            self.dropped.append(tunnel_id)
+
+    async def mark_slow(self, tunnel_id: str) -> None:
+        self.slow.append(tunnel_id)
 
     async def gateway_beat(self, tunnel_ids) -> set[str]:
         return set(tunnel_ids)
@@ -119,6 +131,9 @@ async def _settled(gateway: Gateway) -> None:
     """Let the liveness writes the gateway started land."""
     while gateway._writes:
         await asyncio.gather(*gateway._writes)
+        # A write already done leaves the set at the loop's next turn, which
+        # gathering only such writes never gives it.
+        await asyncio.sleep(0)
 
 
 def _serve(gateway: Gateway, stop: asyncio.Event) -> asyncio.Task[bool]:

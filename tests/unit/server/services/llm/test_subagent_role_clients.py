@@ -100,7 +100,7 @@ def ladder(monkeypatch):
     state = SimpleNamespace(own={}, no_platform=set(), calls=[])
 
     async def _resolve(user_id, model_name, *, is_byok, cache_key=None, reasoning_effort=None,
-                       service_tier=None, allow_platform_fallback=False, _pref_cache=None,
+                       speed="standard", allow_platform_fallback=False, _pref_cache=None,
                        _byok_cache=None, policy=None):
         state.calls.append((model_name, reasoning_effort, allow_platform_fallback))
         credential = state.own.get(model_name)
@@ -233,7 +233,7 @@ async def test_a_set_effort_follows_the_subagent_onto_the_main_model(ladder, cre
 
 _ENTRIES = {
     MAIN: {"model_id": "main-v1", "provider": "deepseek"},
-    "main-model-oauth": {"model_id": "main-v1", "provider": "claude-oauth"},
+    "main-model-oauth": {"model_id": "main-v1", "provider": "codex-oauth"},
     "sub-model": {"model_id": "sub-v1", "provider": "z-ai-cn"},
     "my-proxy-model": {"model_id": "sub-v1", "provider": "my-proxy"},
 }
@@ -267,7 +267,7 @@ def entries(monkeypatch):
         # An effort alone is the turn's model at that effort.
         (None, _client(MAIN, "low"), {"id": MAIN, "provider": "deepseek", "effort": "low"}),
         # The turn's model on another route, named as the route it runs.
-        ("main-model-oauth", _client("main-model-oauth"), {"id": "main-model-oauth", "provider": "claude-oauth"}),
+        ("main-model-oauth", _client("main-model-oauth"), {"id": "main-model-oauth", "provider": "codex-oauth"}),
         # Inherit: the turn's own, as its card names it.
         (None, None, _TURN),
         # A model no catalog provider serves has no mark to show.

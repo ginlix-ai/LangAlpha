@@ -226,13 +226,16 @@ _MAX_ROOT_REFS = 20
 _MAX_REF_LENGTH = 1024
 
 
-def _referrers(kind: str, path: str, page: str) -> tuple[str, ...]:
+def _referrers(
+    kind: str, path: str, page: str, markdown_beside: bool = False
+) -> tuple[str, ...]:
     """Where a file's references resolve from. The viewer reads a Markdown image
     path from the workspace root, the way the owner's panel does, so the list
-    has to as well. A script's string is a URL its page resolves (an image, a
-    fetch) or one it resolves itself (an import), so both are tried; only files
-    that exist are listed."""
-    if kind == "markdown":
+    has to as well; in the Drive it reads one from the file's own folder. A
+    script's string is a URL its page resolves (an image, a fetch) or one it
+    resolves itself (an import), so both are tried; only files that exist are
+    listed."""
+    if kind == "markdown" and not markdown_beside:
         return ("",)
     if kind == "script":
         return tuple(dict.fromkeys((path, page)))
@@ -469,7 +472,7 @@ class _Walk:
             _resolved_references,
             kind,
             content,
-            _referrers(kind, file.path, page),
+            _referrers(kind, file.path, page, self._reader.markdown_beside),
             self._reader,
             file.depth <= _HTML_PARSE_DEPTH,
         )

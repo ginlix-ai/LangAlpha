@@ -26,8 +26,8 @@ from harness.agent.middleware.compaction.types import IdleClock
 from harness.agent.middleware.model_resilience import FALLBACK_KEY
 
 #: The feature (``src.config.features``), which each user opts in to. Off for
-#: the deployment, nothing arms or fires; off for a user, their answers are
-#: not stamped and leave no clock (``TurnStartRebuilds.idle_compaction``).
+#: the deployment, nothing arms or fires; off for a user, their answers keep
+#: no stamp and leave no clock (``TurnStartRebuilds.idle_compaction``).
 FEATURE = "idle_compaction"
 
 
@@ -43,6 +43,14 @@ REQUEST_STARTED_KEY = "request_started_at"
 
 def stamp_request_start(message: AIMessage, started: float) -> None:
     message.response_metadata = {**(message.response_metadata or {}), REQUEST_STARTED_KEY: started}
+
+
+def unstamp(message: AIMessage) -> None:
+    """Take the stamp off an answer no idle compaction may cut at: one from a
+    user not opted in, whose cache need not live the hour a cut counts on."""
+    message.response_metadata = {
+        key: value for key, value in (message.response_metadata or {}).items() if key != REQUEST_STARTED_KEY
+    }
 
 
 def request_started_at(message: Any) -> float | None:
@@ -84,20 +92,28 @@ _CACHE_KEYED_FIELDS = (
     "context_management",
     "inference_geo",
 )
+#: Where a client keeps the address it calls, by the names they use.
+_ADDRESS_FIELDS = ("anthropic_api_url", "openai_api_base", "base_url")
 
 
 def request_digest(request: ModelRequest) -> str:
     """sha256 of what keys a request's prompt cache besides its system and
-    messages: its tools, which the API caches ahead of the system, and the
-    model and settings it is sent with (thinking, effort, fast mode, betas).
-    A call between turns that differs from the turn's in any of them reads
-    none of the prefix the turn cached."""
+    messages: its tools, which the API caches ahead of the system, the model
+    and settings it is sent with (thinking, effort, speed, betas), and the
+    account it is sent on, as far as its client says. A call between turns
+    that differs from the turn's in any of them reads none of the prefix the
+    turn cached."""
     model = getattr(request.model, "bound", request.model)
     keyed = {
         "tools": [tool if isinstance(tool, dict) else convert_to_openai_tool(tool) for tool in request.tools],
         "settings": request.model_settings,
         "model": {name: getattr(model, name, None) for name in _CACHE_KEYED_FIELDS},
         "bound": getattr(request.model, "kwargs", None),
+        "account": [
+            type(model).__name__,
+            *(str(getattr(model, name, None)) for name in _ADDRESS_FIELDS),
+            (getattr(model, "metadata", None) or {}).get("billing_type"),
+        ],
     }
     return hashlib.sha256(json.dumps(keyed, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -113,8 +129,8 @@ def idle_clock(
     tail_cut: Callable[[list[AnyMessage]], int],
 ) -> IdleClock | None:
     """What a turn's final answer leaves for an idle compaction after it, or
-    None: only the main agent's, from Claude on an hour's cache, where its
-    provider compacts natively. The entry a summary keeping the tail would
+    None: only the main agent's, for a user with the feature on, from Claude on
+    an hour's cache, where its provider compacts natively. The entry a summary keeping the tail would
     read (the one at ``tail_cut``) is placed only from ``idle_tokens``, where such
     a summary is due by ``tokens``, the context the answer leaves, and only
     for a call sent the view as it was (``view``). A turn whose send asked to
@@ -123,7 +139,8 @@ def idle_clock(
     choose again. A deploy's rebuild, which a send never skips, still arms."""
     requested_at = request_started_at(answer)
     if (
-        not native
+        not rebuilds.idle_compaction
+        or not native
         or requested_at is None
         or answer.tool_calls
         or native_kind(request.model) != "anthropic"

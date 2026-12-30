@@ -80,10 +80,10 @@ const CHART = {
 const SCALE = chartScale(NVDA, CHART.w, CHART.h);
 const toPage = (x: number, y: number) => ({ x: CHART.x + x, y: CHART.y + y });
 
-/** The toolbar from its right end: the trail's two buttons, then the menu,
-    the comment list and Comment. */
+/** The toolbar from its right end: the trail's two buttons, then the menu
+    and Comment, before it has a count to its right. */
 const COMMENT_BTN = {
-  x: CARD.x + CARD.w - 1 - 5 - (11 + 2 + 11) - 4 - (11 + 2) - (11 + 2) - 5.5,
+  x: CARD.x + CARD.w - 1 - 5 - (11 + 2 + 11) - 4 - (11 + 2) - 5.5,
   y: CARD.y + 1 + TOOLBAR_H / 2,
 };
 /** The thread composer's send button. */

@@ -98,7 +98,7 @@ export function usePinPageAsDashboard(
       const record = await ensure(workspaceId, targetFor('file', key));
       artifactId = record.artifact_id;
       keepCopy(artifactId);
-      const kept = await setKept(qc, artifactId, true, pageLoadsOf(record.workspace_id, record.path));
+      const kept = await setKept(qc, artifactId, true, pageLoadsOf(workspaceId, record.path));
       // Named as the page names itself; the file's name is often `index`.
       const latest = (await listArtifactVersions(kept.artifact_id).catch(() => []))[0];
       const title = latest?.title || kept.name.replace(/\.html?$/i, '');

@@ -9,7 +9,7 @@ be declared there (enforced by `web/src/styles/__tests__/tokenRefs.test.ts`).
 ## Identity
 
 - **Temperature**: dark charcoal layers / light plain gray, no tint. No decorative
-  gradients anywhere (`--color-accent-gradient` is intentionally flat).
+  gradients anywhere.
 - **Accent**: burnished amber — `#E9954A` (dark) / `#D07D33` (light). It is an
   **annotation color, not a brand fill** (see Accent discipline).
 - **Radius**: soft, growing with the element. Pick from the scale, never a new value:
@@ -41,6 +41,8 @@ be declared there (enforced by `web/src/styles/__tests__/tokenRefs.test.ts`).
 | Primary text | `#E6E6E4` | `#1F1F1E` |
 | Secondary, tertiary, quaternary text (each holds 4.5:1) | `#9B9FA6`, 62%, 55% of primary | `#5F5E5A`, `#716F6B`, `#767571` |
 | Focus ring | = primary text | = primary text |
+| Bright amber (update icon, navigation markers) | `#FFAA21` | `#FFAA21` |
+| Progress fill | `#FFAA21` | `#BF6E00` |
 | Accent (annotation) | `#E9954A` | `#D07D33` |
 | Primary button | `#ECECEA` bg / `#1A1B1D` text | `#1F1D1A` bg / `#FAF9F7` text |
 | Profit / loss | `#3FB950` / `#F85149` | `#1A7F37` / `#CF222E` |
@@ -65,14 +67,31 @@ Tabular numerals (`font-variant-numeric: tabular-nums`) wherever digits align.
 
 ## Accent discipline (the rule that makes the system)
 
-Amber is **annotation-only**: small icons, dots, chips, thin indicators, the
-ascii liveness glyph. Never:
+Use graphite for controls, selected rows, avatar placeholders and chips.
+Pair `--color-graphite-soft` with `--color-graphite` for text and icons. The
+light pair is `#EEEEEE` and `#363635`, the dark pair `#303134` and `#E6E6E4`.
+Widgets retain `--color-accent-soft` as a translucent neutral overlay.
+Focused fields take a graphite edge. A mark over text needs a translucent
+background so the words remain visible.
 
-- a button or CTA fill, wash, ring, or glow;
-- a **one-sided accent bar** on a card, panel, or blockquote — liveness and
-  state are carried by glyphs + text, and borders stay uniform neutral. The
-  only sanctioned edge markers are **nav selection** (sidebar rail edge,
-  bottom-bar underline, watchlist active row).
+Use bright amber (`--color-accent-bright`) behind an ink glyph or beside a
+label that already conveys the state. The update arrow and navigation
+markers use this shade. Pair `--color-progress-fill` with a
+`--color-border-default` track so the bar clears 3:1 in both themes. Keep
+`--color-accent-primary` for annotation strokes and standalone marks.
+
+Keep button fills, focus rings and card borders neutral. Navigation can
+mark selection at the edge of the sidebar, bottom bar or watchlist.
+
+Menus, pickers and autocomplete lists use `--color-bg-hover` for the row
+under the pointer or highlighted by the keyboard. Keep the inset focus
+outline on menu items and options for keyboard navigation.
+
+The composer's suggestion lists (bots, files, commands) differ, because focus
+stays in the text field and the row Enter will choose has no focus outline.
+Its fill is the only mark, and `--color-bg-hover` barely shows on the raised
+menu, so it takes 10% of `--color-text-primary`. It never takes an edge
+stripe: those are for navigation.
 
 The rule governs the product's own surfaces. Illustrations that *depict* the
 product are not one of them: the onboarding intro panels draw a miniature of the
@@ -81,7 +100,7 @@ washes, glows and fills. A picture of a branded thing reads as brand, not as
 state. The alternative is a picture whose color has to be kept in step with the
 brand by hand, which is how that panel spent a rebrand still showing the old one.
 
-**The sign-in page is the one product surface that is exempt**, and the reason
+**The sign-in page is exempt**, and the reason
 is that the rule has nothing to bite on there. It carries no chrome, no
 navigation and no data, so there is nothing for the accent to annotate. Amber
 is its whole interaction vocabulary instead: the submit button has always taken the
@@ -130,6 +149,13 @@ page's own borders in either.
   bar) may keep a celebratory check.
 - Exceptional terminal states keep informative glyphs (error = alert,
   cancelled = stop, spawned-idle = hollow circle).
+- A notice in a chat or in settings (a failure, a limit, a rule, a machine that
+  is away) is one neutral panel, `NoticePanel`: its glyph alone carries the
+  tone, red for a failure, amber for something the reader can put right, and
+  the button that does it sits beside the words. The panel is
+  never filled with the tone. A turn waiting for its computer is the exception: one
+  hairline row in the reply's place (`ComputerWaitNotice`), since it goes on by
+  itself and keeps its height from the first try on.
 - A running turn shows its tool calls on the status line: one line naming the
   current step under the counts of the finished ones, in the same glyphs and
   shimmer. Settings can switch it to a row per call
@@ -210,14 +236,21 @@ critical, so nothing overshoots. Tailwind's bare `transition` and
   the one fold, `Disclosure` (`web/src/components/ui/Disclosure.tsx`). Inside
   the chat scroller nothing hands framer `auto` or a `layout` prop: resolving
   one forces a layout that clamps the scroll offset.
+- **Opacity and transform run on the browser's engine.** Give them to framer
+  (a `motion` element, or `animate(el, …)`) or to `el.animate`, never paint them
+  from an `onUpdate`: the page is often busy while a reply streams, and what a
+  script paints freezes with it. A height the scroll follows is the exception.
 - **Live rows open, then rise in.** A row of a running turn opens its space
   first, and its content rises a few px into it as it fades in once the space
-  is nearly open; leaving, the content fades and lifts first and the space
+  is open; leaving, the content fades and lifts first and the space
   closes after (`LiveRow`). A step that replaces another on the status line
   rises in as the old one lifts out (`SwapCell`'s `riseKey`). A box opening
   over content already showing drew every glyph top first, cut off at the
-  bottom. A row opening from rest is launched at its spring's own rate, so the
-  space is nearly open in 160ms and the content comes in that much sooner.
+  bottom. The space opens over `fold` and is done before the content comes in,
+  so what sits below never moves under text already on screen.
+  When finished rows fold into their count, the count comes in over them as
+  they fade and the two trade height on one clock: what sits below glides up
+  once, never down and back.
 - **A count the reader opens is one fold.** The rows a toggle of the count
   brings or sends away move together as one panel, the way `Disclosure` does:
   open on `SPRING_FOLD` with the content standing where it will rest and the
@@ -253,6 +286,23 @@ glides after the reply's tail. One setting holds the three ways a view can
 go, staying put, following, and following then returning to the start of the
 finished reply
 (`web/src/pages/ChatAgent/components/chatView/useChatScroll.ts`).
+
+## Scrollbars
+
+Use `overflow: auto` on the pane that scrolls. The app shows its thumb while
+the pointer is over the pane, the pane has visible keyboard focus, or the
+pane is moving, and for 900ms after its last scroll. With increased contrast
+the thumb stays visible. In Chromium and WebKit, hovering or dragging the
+thumb increases its contrast. Only its color changes. The 4px thumb keeps its
+10px lane, with the browser choosing the geometry in Firefox and taking over
+in forced colors.
+
+`styles/tokens.css` owns the paint and `lib/trackScrollbars.ts` marks movement.
+Use `scrollbar-gutter: stable` where alignment depends on the lane. Reserve
+`scrollbar-none` for surfaces with another cue, such as a strip of tabs or
+the transcript with its minimap. The editor draws its own slider. Widgets,
+served HTML and filings have separate documents, so their default styles
+mirror the inset and keep the thumb visible without the app's listener.
 
 ## Illustrations
 

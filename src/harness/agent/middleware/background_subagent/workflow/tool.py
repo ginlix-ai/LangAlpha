@@ -49,6 +49,7 @@ from harness.agent.tools.turn_tool import turn_tool
 from harness.core.paths import (
     HIDDEN_DIR_NAMES,
     MEMORY_USER_DIR,
+    SandboxLayout,
     WorkspaceLayout,
 )
 from harness.core.project_context import current_project
@@ -64,6 +65,7 @@ logger = structlog.get_logger(__name__)
 _UNREADABLE_SCRIPT_PREFIXES: tuple[str, ...] = (
     f"{MEMORY_USER_DIR}/",
     f"{WorkspaceLayout.MEMORY_DIR}/",
+    f"{SandboxLayout.BOTS_DIR}/",
     f"{WorkspaceLayout.MEMBERS_DIR}/",
 )
 

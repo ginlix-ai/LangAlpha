@@ -40,11 +40,8 @@ export interface ExchangeInfo {
    *  without leading zeros (700, 00700) and all name one listing, so they
    *  collapse to this width (the backend's `_venue_code`). */
   codeWidth?: number;
-  /** A code range that trades in another currency than the venue's (the
-   *  backend's `_CODE_CURRENCY`): codes of `width` digits, leading zeros
-   *  dropped, that start with `prefix`. HKEX's 80000 to 89999 are its RMB
-   *  counters; a four-digit 8xxx GEM stock stays in HKD. */
-  codeCurrency?: { prefix: string; width: number; currency: string };
+  /** Its row of {@link CODE_CURRENCY}. */
+  codeCurrency?: CodeCurrency;
 }
 
 /**
@@ -70,9 +67,26 @@ const KOREA_HOURS: SessionHours = [[540, 930]];
 const TAIWAN_HOURS: SessionHours = [[540, 810]];
 const INDIA_HOURS: SessionHours = [[555, 930]];
 
+type CodeCurrency = readonly (readonly [first: number, last: number, currency: string])[];
+
+/** Code ranges, both ends included, that trade in another currency than their
+ *  venue's (the backend's `_CODE_CURRENCY`): B-shares, and HKEX's US dollar
+ *  and renminbi counters. */
+export const CODE_CURRENCY = {
+  SH: [[900000, 900999, 'USD']],
+  SZ: [[200000, 200999, 'HKD']],
+  HK: [
+    [9000, 9599, 'USD'],
+    [9700, 9849, 'USD'],
+    [10900, 10999, 'USD'],
+    [41500, 41599, 'USD'],
+    [80000, 89999, 'CNY'],
+  ],
+} satisfies Record<string, CodeCurrency>;
+
 const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
   L: { currency: 'GBP', foreign: true, tz: 'Europe/London', hours: LONDON_HOURS, label: 'LON', minorUnitPlaces: 2 }, // London
-  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeWidth: 4, codeCurrency: { prefix: '8', width: 5, currency: 'CNY' } }, // Hong Kong
+  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeWidth: 4, codeCurrency: CODE_CURRENCY.HK }, // Hong Kong
   T: { currency: 'JPY', foreign: true, tz: 'Asia/Tokyo', hours: TOKYO_HOURS, label: 'TYO' }, // Tokyo
   TO: { currency: 'CAD', foreign: true, tz: 'America/Toronto', hours: TORONTO_HOURS, label: 'TSX' }, // Toronto
   PA: { currency: 'EUR', foreign: true, tz: 'Europe/Paris', hours: EU_HOURS, label: 'PAR' }, // Paris
@@ -81,9 +95,9 @@ const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
   MI: { currency: 'EUR', foreign: true, tz: 'Europe/Rome', hours: EU_HOURS, label: 'MIL' }, // Milan
   MC: { currency: 'EUR', foreign: true, tz: 'Europe/Madrid', hours: EU_HOURS, label: 'BME' }, // Madrid
   SW: { currency: 'CHF', foreign: true, tz: 'Europe/Zurich', label: 'SIX' }, // Switzerland (SIX)
-  SS: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', displayAs: 'SH', indexCodePrefix: '000' }, // Shanghai (vendor spelling, still accepted)
-  SH: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000' }, // Shanghai
-  SZ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SZ', indexCodePrefix: '399' }, // Shenzhen
+  SS: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', displayAs: 'SH', indexCodePrefix: '000', codeCurrency: CODE_CURRENCY.SH }, // Shanghai (vendor spelling, still accepted)
+  SH: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000', codeCurrency: CODE_CURRENCY.SH }, // Shanghai
+  SZ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SZ', indexCodePrefix: '399', codeCurrency: CODE_CURRENCY.SZ }, // Shenzhen
   BJ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'BJ', indexCodePrefix: '899' }, // Beijing (BSE)
   KS: { currency: 'KRW', foreign: true, tz: 'Asia/Seoul', hours: KOREA_HOURS, label: 'KRX' }, // Korea (KOSPI)
   KQ: { currency: 'KRW', foreign: true, tz: 'Asia/Seoul', hours: KOREA_HOURS, label: 'KOSDAQ' }, // Korea (KOSDAQ)
@@ -117,6 +131,30 @@ const INDEX_FAMILIES: Record<string, ExchangeInfo> = {
 };
 
 /**
+ * FMP's commodity codes: futures spelled like US tickers, clocked in New York
+ * and trading hours of their own, so every bar counts and none is pre-market
+ * or after-hours. A code ending in USX is quoted in US cents, which the
+ * backend serves in dollars. Mirrors the futures rows of
+ * `libs/market-protocol/market_protocol/instruments.yaml`.
+ */
+export const COMMODITY_CODES: readonly string[] = `
+    CLUSD BZUSD NGUSD RBUSD HOUSD GCUSD MGCUSD SIUSD SILUSD HGUSD ALIUSD PLUSD PAUSD
+    ZCUSX ZSUSX ZMUSD ZLUSX KEUSX ZOUSX ZRUSD KCUSX SBUSX CCUSD CTUSX OJUSX LBUSD DCUSD
+    LEUSX GFUSX HEUSX ESUSD NQUSD YMUSD RTYUSD ZBUSD ZNUSD ZFUSD ZTUSD ZQUSD DXUSD
+  `.trim().split(/\s+/);
+const COMMODITIES: Record<string, ExchangeInfo> = Object.fromEntries(
+  COMMODITY_CODES.map((code) => [
+    code,
+    { currency: 'USD', foreign: true, tz: US_MARKET_TZ, ...(code.endsWith('USX') ? { minorUnitPlaces: 2 } : {}) },
+  ]),
+);
+
+/** Whether a symbol is one of {@link COMMODITY_CODES}. */
+export function isCommodity(symbol: string | null | undefined): boolean {
+  return !!symbol && Object.hasOwn(COMMODITIES, symbol.trim().toUpperCase());
+}
+
+/**
  * A venue-less index family spelled with a caret (`^GSPC`). This is a spelling
  * question, not an asset-class one: it picks the index endpoints, which read
  * the bare family name, while a venue-listed index (`000300.SH`) is served by
@@ -139,7 +177,7 @@ function splitVenueSuffix(symbol: string): { stem: string; info: ExchangeInfo } 
 /** Look up the exchange info for a ticker's suffix, or null when it has none. */
 function exchangeInfoForSymbol(symbol: string): ExchangeInfo | null {
   if (isIndexFamilySpelling(symbol)) return INDEX_FAMILIES[symbol.trim().slice(1).toUpperCase()] ?? null;
-  return splitVenueSuffix(symbol)?.info ?? null;
+  return splitVenueSuffix(symbol)?.info ?? COMMODITIES[symbol.trim().toUpperCase()] ?? null;
 }
 
 /**
@@ -194,10 +232,9 @@ export function isIndexListing(symbol: string | null | undefined, assetClass?: s
 function codeRangeCurrency(symbol: string): string | null {
   if (isIndexFamilySpelling(symbol)) return null;
   const venue = splitVenueSuffix(symbol);
-  const rule = venue?.info.codeCurrency;
-  if (!venue || !rule || !/^\d+$/.test(venue.stem)) return null;
-  const code = venue.stem.replace(/^0+/, '');
-  return code.length === rule.width && code.startsWith(rule.prefix) ? rule.currency : null;
+  if (!venue || !/^\d+$/.test(venue.stem)) return null;
+  const code = Number(venue.stem);
+  return venue.info.codeCurrency?.find(([first, last]) => code >= first && code <= last)?.[2] ?? null;
 }
 
 /**
@@ -215,7 +252,8 @@ export function currencyForSymbol(symbol?: string | null): string | null {
   return s.includes('.') && !isIndexFamilySpelling(s) && !usClassShare(s) ? null : 'USD';
 }
 
-/** Places a GBP price from a pence-quoted venue carries past the penny. */
+/** Places a price carries past its currency's minor unit where the listing is
+ *  quoted in that unit: pence on London, cents for corn (`ZCUSX`). */
 export function minorUnitPlacesForSymbol(symbol?: string | null): number {
   if (!symbol) return 0;
   return exchangeInfoForSymbol(symbol)?.minorUnitPlaces ?? 0;
@@ -267,7 +305,7 @@ export function quoteCurrency(
   return isIndexListing(symbol, assetClass) ? null : resolveCurrency(code, symbol);
 }
 
-/** Returns true for US-listed equities (not indexes, not foreign stocks). */
+/** Returns true for US-listed equities (not indexes, foreign stocks or commodities). */
 export function isUSEquity(sym: string | null | undefined): boolean {
   if (!sym) return true;
   if (isIndexListing(sym)) return false;

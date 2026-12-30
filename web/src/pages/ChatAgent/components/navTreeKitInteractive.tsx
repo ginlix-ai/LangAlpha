@@ -41,34 +41,30 @@ const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: DRAG_ACTIVATI
 function TreeRoot({ ids, onDragStart, onDragEnd, onDragCancel, clampOverlay, overlay, children }: TreeRootProps) {
   const sensors = useSensors(useSensor(PointerSensor, POINTER_SENSOR_OPTIONS));
   return (
-    // The desktop sidebar sits outside every lazy route's MotionConfig, so the
-    // tree brings its own.
-    <MotionConfig reducedMotion="user">
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        measuring={DND_MEASURING}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
-        onDragCancel={onDragCancel}
-      >
-        <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-          {children}
-        </SortableContext>
-        {/* Compact lift preview: a content-hugging header pill that follows
-            the cursor, so the dragged section's real size never distorts.
-            Portaled to <body>: the overlay is position:fixed, and any sidebar
-            ancestor gaining a transform/filter/will-change would become its
-            containing block and drift the chip off the cursor (the mount
-            animation's fill mode did exactly that once). zIndex must clear
-            the sidebar's 1000. */}
-        <OverlayPortal>
-          <DragOverlay dropAnimation={null} zIndex={1100} modifiers={[clampOverlay]}>
-            {overlay}
-          </DragOverlay>
-        </OverlayPortal>
-      </DndContext>
-    </MotionConfig>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      measuring={DND_MEASURING}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragCancel={onDragCancel}
+    >
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        {children}
+      </SortableContext>
+      {/* Compact lift preview: a content-hugging header pill that follows
+          the cursor, so the dragged section's real size never distorts.
+          Portaled to <body>: the overlay is position:fixed, and any sidebar
+          ancestor gaining a transform/filter/will-change would become its
+          containing block and drift the chip off the cursor (the mount
+          animation's fill mode did exactly that once). zIndex must clear
+          the sidebar's 1000. */}
+      <OverlayPortal>
+        <DragOverlay dropAnimation={null} zIndex={1100} modifiers={[clampOverlay]}>
+          {overlay}
+        </DragOverlay>
+      </OverlayPortal>
+    </DndContext>
   );
 }
 
@@ -112,9 +108,15 @@ function Collapse({ show, children }: { show: boolean; children: React.ReactNode
   return <Disclosure open={show}>{children}</Disclosure>;
 }
 
-// initial={false} keeps the first paint of an expanded workspace static.
+// initial={false} keeps the first paint of an expanded workspace static. The
+// desktop sidebar sits outside every lazy route's MotionConfig, so the lists
+// bring their own.
 function ThreadList({ children }: { children: React.ReactNode }) {
-  return <AnimatePresence initial={false}>{children}</AnimatePresence>;
+  return (
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence initial={false}>{children}</AnimatePresence>
+    </MotionConfig>
+  );
 }
 
 const THREAD_GLIDE: Transition = { layout: TWEEN.fold };

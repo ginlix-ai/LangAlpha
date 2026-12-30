@@ -214,6 +214,14 @@ class ChangesOut(_Read):
     resync: bool
 
 
+class PageGrantOut(BaseModel):
+    """Where the app frames an HTML page, and its files, for ``expires_in``
+    seconds more: the prefix its path in the space goes under."""
+
+    prefix: str
+    expires_in: int
+
+
 class PathIn(BaseModel):
     path: str = Field(min_length=1, max_length=2048)
 

@@ -12,8 +12,7 @@ use tracing::{info, warn};
 
 use super::Run;
 use crate::account::Account;
-use crate::control::Settings;
-use crate::folder::{Identity, Paired, ReportOutcome, Wait};
+use crate::folder::{Identity, Paired, ReportOutcome, Settings, Wait};
 use crate::pair::{self, PairError};
 use crate::report;
 use crate::server::Machine;
@@ -22,11 +21,14 @@ use crate::update::Hold;
 
 /// A pairing held: the tunnel it was made for, and how that stands.
 pub(super) struct Held {
+    // As the folder has it: what the gateway told is taken in once written.
     pub(super) paired: Paired,
     pub(super) identity: Arc<Identity>,
     pub(super) link: watch::Receiver<Link>,
     // How the latest failure report went.
     pub(super) report: watch::Receiver<Option<ReportOutcome>>,
+    // As the gateway last told them, the last ones once it is let go.
+    pub(super) settings: watch::Receiver<Settings>,
     // None once the deployment removed this machine, for which nothing runs.
     pub(super) live: Option<Live>,
 }
@@ -34,7 +36,6 @@ pub(super) struct Held {
 /// The tunnel and its reports, which stop when this is dropped.
 pub(super) struct Live {
     pub(super) gateway: Arc<Gateway>,
-    pub(super) settings: watch::Receiver<Settings>,
     _tunnel: AbortOnDrop,
     _reports: AbortOnDrop,
 }
@@ -65,11 +66,13 @@ impl Held {
                 },
                 ..Link::default()
             };
+            let settings = watch::channel(paired.settings.clone()).1;
             return Ok(Self {
                 paired,
                 identity,
                 link: watch::channel(removed).1,
                 report: watch::channel(None).1,
+                settings,
                 live: None,
             });
         }
@@ -92,8 +95,8 @@ impl Held {
             identity,
             link,
             report,
+            settings: gateway.settings(),
             live: Some(Live {
-                settings: gateway.settings(),
                 gateway,
                 _tunnel: AbortOnDrop(tokio::spawn(tunnel)),
                 _reports: AbortOnDrop(tokio::spawn(reports)),

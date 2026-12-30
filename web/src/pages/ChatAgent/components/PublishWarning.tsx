@@ -10,7 +10,7 @@ import type { PublishIssue } from './filePanel/usePublish';
 
 type Repair = Extract<PublishIssue, { kind: 'root' | 'cap' }>;
 
-function warningText(t: TFunction, issue: PublishIssue, locale: string) {
+function warningText(t: TFunction, issue: PublishIssue, locale: string, inDrive: boolean) {
   switch (issue.kind) {
     case 'root': return (
       <Trans
@@ -21,7 +21,7 @@ function warningText(t: TFunction, issue: PublishIssue, locale: string) {
     case 'cap': return issue.cap.code === 'too_many_bytes'
       ? t('publish:tooManyBytes', { size: formatBytes(issue.cap.limit, locale) })
       : t('publish:tooManyFiles', { limit: issue.cap.limit });
-    case 'missing': return t('publish:missing');
+    case 'missing': return t(inDrive ? 'publish:drive.missing' : 'publish:missing');
     case 'unavailable': return t('publish:unavailable');
     case 'needsComputer': return t('publish:needsComputer');
   }
@@ -54,7 +54,7 @@ export function PublishWarning({ issue, artifact, otherLink, canLeaveOut, canAsk
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const send = useThreadMessage(canAsk ? artifact.workspace_id : undefined);
+  const send = useThreadMessage(canAsk ? artifact.workspace_id ?? undefined : undefined);
   const updateNotice = [
     artifact.shared && artifact.keep_updated && t('publish:fixAutomatic'),
     otherLink && t('publish:fixOtherLink'),
@@ -63,7 +63,7 @@ export function PublishWarning({ issue, artifact, otherLink, canLeaveOut, canAsk
   return (
     <div className="flex flex-col items-start gap-2 rounded-lg border border-(--color-border-muted) bg-(--color-warning-soft) px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
       <p className="min-w-0 flex-1 text-xs text-(--color-warning)" role="status">
-        {warningText(t, issue, locale)}
+        {warningText(t, issue, locale, artifact.kind === 'drive_link')}
         {issue.kind === 'cap' && canLeaveOut && ` ${t('publish:overCapLeaveOut')}`}
         {repair && send && updateNotice && ` ${updateNotice}`}
       </p>

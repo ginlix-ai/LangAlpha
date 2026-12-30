@@ -216,7 +216,7 @@ export function McpServers() {
     builtins: shownBuiltins,
     catalog: shownServers,
     surface: list,
-    workspaces: wsOptions,
+    workspaces: wsLoading ? null : wsOptions,
     signIn: (needed) => {
       const row = servers.find((s) => s.name === needed[0]?.server);
       if (row) oauth.connect(connectRequestFor(row));

@@ -4,7 +4,7 @@ import { act, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ViewerCommentsTarget } from '@/pages/ChatAgent/components/viewers/comments/ViewerComments';
 import type { PageBridge } from '@/pages/ChatAgent/components/viewers/html/usePageBridge';
-import { DriveFrame } from '../components/DriveHtml';
+import { DriveFrame } from '../components/DriveFrame';
 
 interface LayerProps {
   target: { kind: string; path: string };

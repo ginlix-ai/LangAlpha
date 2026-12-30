@@ -19,11 +19,15 @@ dependencies = [
     "langchain[mcp]>=1.4.0",
     # >=1.6.11: src/observability/langsmith_tracer.py builds its tracer from
     # tracers.context._get_tracer_kwargs, which replaced _get_tracer_project there.
-    "langchain-core>=1.6.11",
-    "langchain-openai>=1.8.1",
+    # 1.9 sends a chain's inputs again at its close only if it got them there.
+    "langchain-core>=1.9.6",
+    "langchain-openai>=1.8.11",
     # Declared directly because src/llms/vendor/langchain_zai imports it; the 3.x floor is the HTTPX2 client migration.
-    "openai>=3.8.0",
-    "langchain-anthropic>=1.0.0",
+    "openai>=3.74.1",
+    "langchain-anthropic>=1.9.3",
+    # Ceiling: src/llms/patches.py keeps the API key in ``X-Api-Key`` through a
+    # private property of the SDK's client.
+    "anthropic>=2.25.0,<3",
     "langchain_google_genai>=4.5.1",
     "langchain-deepseek>=0.1.4",
     "langchain-openrouter>=0.2.9",
@@ -75,11 +79,11 @@ dependencies = [
     "numpy>=1.24,<3.0",
     "json-repair>=0.7.0",
     "jinja2>=3.1.3",
-    "mcp==2.0.0",
+    "mcp==2.4.0",
     "psycopg[binary,pool]>=3.2.9",
     "alembic>=1.15.0",
     "sqlalchemy>=2.0.0",
-    "yfinance>=1.8.0",
+    "yfinance>=1.9.0",
     "matplotlib",
     "mplfinance==0.12.10b0",
     "tabulate",
@@ -107,7 +111,9 @@ dependencies = [
     # __all__, so a 0.x minor is free to delete them without notice — 0.7.0
     # dropped WriteResult.files_update exactly that way. Bump deliberately.
     "deepagents>=0.6.11,<0.8",
-    "daytona>=0.210.0",
+    # The v0 client ships as an extra from 2.x on. Ceiling at the next minor: the
+    # v0 provider reaches into SDK privates, named in _daytona_exec.py and daytona.py.
+    "daytona[v0-sdk]>=2.22.0,<2.23",
     "boto3>=1.42.28",
     "PyJWT[crypto]>=2.13",
     "langalpha-market-protocol",
@@ -173,7 +179,7 @@ observability = [
     "opentelemetry-sdk>=1.41.1",
     "opentelemetry-exporter-otlp>=1.41.1",
     "opentelemetry-instrumentation-fastapi>=0.62b1",
-    "opentelemetry-instrumentation-httpx>=0.62b1",
+    "opentelemetry-instrumentation-httpx>=0.66b3",
     "opentelemetry-instrumentation-psycopg>=0.62b1",
     "opentelemetry-instrumentation-redis>=0.62b1",
     "opentelemetry-instrumentation-logging>=0.62b1",
@@ -187,7 +193,7 @@ pdf = ["playwright>=1.49"]
 # never run a Claude Code turn do not carry the CLI; the package is imported
 # only by that runtime. Pinned exactly: the runtime subclasses the SDK's
 # subprocess transport, which is internal API.
-claude-code = ["claude-agent-sdk==0.2.180"]
+claude-code = ["claude-agent-sdk==0.2.201"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/harness", "src/ptc_agent"]
@@ -236,6 +242,7 @@ markers = [
     "yahoo: hits live Yahoo Finance, no secrets needed; run by yahoo-live.yml when yfinance code or its version changes, not by the general integration job",
     "provider_docker: tests requiring Docker daemon",
     "provider_daytona: tests requiring Daytona API key",
+    "provider_daytona_v2: tests requiring a key for Daytona's second platform",
     "provider_e2b: tests requiring E2B API key",
     "provider_ssh: tests requiring an SSH machine (see tests/integration/sandbox/ssh_target)",
     "provider_local: tests requiring bash on this machine (a computer in a temporary home)",
@@ -254,4 +261,6 @@ dev = [
     "langalpha-core[test,claude-code]",
     # In the group the tests install, so the unit job and `make lint` find it.
     "ruff",
+    # Picks the tests a change can affect for `make check` (scripts/check).
+    "pytest-testmon>=2.4.2",
 ]

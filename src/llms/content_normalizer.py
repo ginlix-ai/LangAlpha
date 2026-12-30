@@ -12,7 +12,7 @@ SSE-specific features:
 Core extraction logic is provided by src.llms.content_utils.extract_content_with_type
 """
 
-from typing import TYPE_CHECKING, Any, Optional, Tuple, Dict
+from typing import Any, Dict, NamedTuple, Optional, TYPE_CHECKING, Tuple
 import logging
 from src.llms.content_utils import extract_content_with_type
 
@@ -110,6 +110,32 @@ def normalize_reasoning_content(reasoning_content: Any) -> Optional[str]:
     # Use text normalization but only return text (ignore content_type)
     text, _ = normalize_text_content(reasoning_content)
     return text
+
+
+class ThoughtProgress(NamedTuple):
+    """What a chunk says of a thought beside its text."""
+
+    #: The block opened, or the model is still thinking, with no text to show.
+    silent: bool
+    #: Tokens thought since the last estimate; 0 when the chunk has none.
+    tokens: int
+
+
+def thought_progress(content: Any) -> Optional[ThoughtProgress]:
+    """How far a Claude thinking block has come, for the chunks that say so.
+
+    From Claude 5.6 a summary arrives whole once the thinking is over. Until
+    then the stream carries only the block's empty start and, under the
+    ``thinking-token-count`` beta, empty deltas with an estimate, so these are
+    all there is to show the model thinking by. None for every other chunk, a
+    block's closing signature included.
+    """
+    if not (isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict)):
+        return None
+    block = content[0]
+    if block.get("type") != "thinking" or "thinking" not in block or block.get("signature"):
+        return None
+    return ThoughtProgress(silent=not block["thinking"], tokens=block.get("estimated_tokens") or 0)
 
 
 def is_thinking_status_signal(content: Any) -> Optional[dict]:

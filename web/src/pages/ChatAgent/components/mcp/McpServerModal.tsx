@@ -23,25 +23,25 @@ import {
   draftArgv,
   draftBlankKeyPath,
   draftDuplicateKeyPath,
+  configWithEdits,
   draftPayload,
   draftStandIns,
   draftSuggestedName,
   draftTransport,
-  draftUrl,
   envChanged,
+  type FilledFrom,
   formReducer,
   freeName,
   hasStandIns,
   initialDraft,
   initialForm,
   placeRefusal,
-  remoteUrlProblem,
   transportPinned,
   type DraftMeta,
   type RefusalSpot,
-  type RemoteUrlProblem,
 } from './mcpServerDraft';
-import { serverNameError, validateMcpServer, type ServerNameError } from './mcpSchemas';
+import { STACKED_FORM_LAYER } from './mcpState';
+import { NAME_ERROR_KEY, serverNameError, validateMcpServer, type FieldProblem } from './mcpSchemas';
 import {
   formatApiErrorDetail,
   type McpDiscoveryResult,
@@ -103,26 +103,13 @@ export interface McpServerModalProps {
   /** The save turned out to need a sign-in, which is starting; the form holds
    *  until the page leaves for the vendor. */
   signingIn?: boolean;
+  /** Takes a pasted config that holds more than one server to the import. */
+  onImportAll?: (text: string) => void;
+  /** Opened over another dialog, which dims the page for both. */
+  stacked?: boolean;
 }
 
 const NOOP = () => {};
-
-const NAME_ERROR_KEY: Record<ServerNameError, string> = {
-  shape: 'mcp:modal.nameShape',
-  runtimeModule: 'mcp:modal.nameReservedRuntime',
-  dunder: 'mcp:modal.nameReservedDunder',
-  keyword: 'mcp:modal.nameReservedKeyword',
-};
-
-// The address policy's own words name the rule, in English; the field says the
-// fix. Explicit so the i18n parity test sees each key as a literal.
-const URL_PROBLEM_KEY: Record<RemoteUrlProblem, string> = {
-  scheme: 'mcp:modal.urlScheme',
-  local: 'mcp:modal.urlLocal',
-  userinfo: 'mcp:modal.urlUserinfo',
-  secret: 'mcp:modal.urlSecret',
-  malformed: 'mcp:modal.urlMalformed',
-};
 
 export function McpServerModal({
   initial,
@@ -137,6 +124,8 @@ export function McpServerModal({
   editLabels,
   saving: savingProp = false,
   signingIn = false,
+  onImportAll,
+  stacked = false,
 }: McpServerModalProps) {
   const { t } = useTranslation();
   const saving = savingProp || signingIn;
@@ -151,13 +140,13 @@ export function McpServerModal({
   const keepName = initial?.name ?? null;
 
   const [form, dispatch] = useReducer(formReducer, null, () => initialForm(initial, prefill));
-  const { draft, meta } = form;
+  const { draft, meta, paste } = form;
   // The edited connector as it opened: what it already holds is never read as
   // a stand-in that blocks the save.
   const [saved] = useState(() => (initial ? initialDraft(initial) : null));
   // Null until the user types one: the name follows the field until then.
   const [typedName, setTypedName] = useState<string | null>(initial?.name ?? null);
-  const [errors, setErrors] = useState<Array<{ path: string; message: string }>>([]);
+  const [errors, setErrors] = useState<FieldProblem[]>([]);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<McpDiscoveryResult | null>(null);
   const takenNames = useTakenNames();
@@ -224,29 +213,33 @@ export function McpServerModal({
     standInHeaders: standIns.headers.size > 0,
   });
 
-  async function handleSubmit() {
-    const body = draftPayload(draft, fullMeta);
-    if (!body) return;
-    const result = validateMcpServer(body, { keepName });
+  function findRowErrors() {
     // Two rows the schema never gets to see: one map drops a blank key, both
     // maps are last-wins on a repeated one, so the payload is already short an
     // entry by the time it is validated.
     const blankPath = draftBlankKeyPath(draft);
     const duplicatePath = draftDuplicateKeyPath(draft);
-    const rowErrors = [
-      ...(blankPath ? [{ path: blankPath, message: t('mcp:modal.blankKey') }] : []),
+    return [
+      ...(blankPath ? [{ path: blankPath, key: 'mcp:modal.blankKey' }] : []),
       ...(duplicatePath
         ? [
             {
               path: duplicatePath,
-              message:
+              key:
                 duplicatePath === 'headers'
-                  ? t('mcp:modal.duplicateHeader')
-                  : t('mcp:modal.duplicateEnvKey'),
+                  ? 'mcp:modal.duplicateHeader'
+                  : 'mcp:modal.duplicateEnvKey',
             },
           ]
         : []),
     ];
+  }
+
+  async function handleSubmit() {
+    const body = draftPayload(draft, fullMeta);
+    if (!body) return;
+    const result = validateMcpServer(body, { keepName });
+    const rowErrors = findRowErrors();
     if (!result.ok || rowErrors.length > 0) {
       setErrors([...(result.ok ? [] : result.errors), ...rowErrors]);
       return;
@@ -254,6 +247,14 @@ export function McpServerModal({
     setErrors([]);
     setSentPayload(JSON.stringify(body));
     await onSubmit(body, { toolCount: probe.toolCount });
+  }
+
+  function handleImportAll(from: FilledFrom) {
+    // The import reads the same maps a save sends, so a row they would drop is
+    // said here, while the form that holds it is still open.
+    const rowErrors = findRowErrors();
+    setErrors(rowErrors);
+    if (rowErrors.length === 0) onImportAll?.(configWithEdits(from, payload));
   }
 
   async function handleTest() {
@@ -279,8 +280,9 @@ export function McpServerModal({
   // What a submit found first, then what the form as it stands would be
   // refused for.
   const errorFor = (path: string) => {
-    const at = (e: { path: string }) => e.path === path || e.path.startsWith(`${path}.`);
-    return errors.find(at) ?? liveErrors.find(at);
+    const at = (e: FieldProblem) => e.path === path || e.path.startsWith(`${path}.`);
+    const problem = errors.find(at) ?? liveErrors.find(at);
+    return problem && { message: t(problem.key, problem.values) };
   };
   // Checked as the name is typed: a refused name disables Save, so waiting
   // for a submit to explain it would leave the button disabled with no reason.
@@ -303,11 +305,8 @@ export function McpServerModal({
     : null;
   // Only the edited command is started again by its save.
   const stdioChecks = draft.kind === 'stdio' && (!isEdit || commandChanged(payload, initial));
-  const entryFault =
-    errorFor('url') ?? errorFor('command') ?? errorFor('args') ?? errorFor('transport');
-  const urlProblem = remoteUrlProblem(draftUrl(draft));
   const entryError =
-    entryFault?.path === 'url' && urlProblem ? { message: t(URL_PROBLEM_KEY[urlProblem]) } : entryFault;
+    errorFor('url') ?? errorFor('command') ?? errorFor('args') ?? errorFor('transport');
 
   // --- A refusal, said once, where it is fixed ---------------------------
   // The save's check is about this server; an API error is about the request
@@ -338,7 +337,7 @@ export function McpServerModal({
   const filled = draft.kind === 'remote' || draft.kind === 'stdio' ? draft.filled : undefined;
   const entryNote =
     draft.kind === 'invalid'
-      ? draft.note || t('mcp:modal.pasteNoServer')
+      ? t(draft.problem.key, draft.problem.values)
       : filled
         ? filled.more > 0
           ? t('mcp:modal.filledFromMore', { name: filled.from, count: filled.more })
@@ -416,6 +415,8 @@ export function McpServerModal({
       title={isEdit ? (editLabels?.title ?? t('mcp:modal.editTitle')) : t('mcp:modal.addTitle')}
       onClose={onClose}
       closeDisabled={saving}
+      stacked={stacked}
+      zIndex={stacked ? STACKED_FORM_LAYER : undefined}
       footer={footer}
     >
       {(said?.note || note) && (
@@ -487,6 +488,17 @@ export function McpServerModal({
         )}
         {entryNote && (
           <p className="text-[0.6875rem]" style={{ color: 'var(--color-text-tertiary)' }}>{entryNote}</p>
+        )}
+        {paste && paste.more > 0 && draft.kind !== 'invalid' && onImportAll && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => handleImportAll(paste)}
+            className="tap-target self-start text-[0.6875rem] underline underline-offset-2 disabled:opacity-50"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            {t('mcp:modal.importAll', { count: paste.more + 1 })}
+          </button>
         )}
         <FieldError error={entryError} />
         {refusalDetail('entry')}

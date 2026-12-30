@@ -9,7 +9,7 @@ from building its own, and the runs still land where they did.
 
 Since every run passes through it, it also writes the stamps LangSmith is
 filtered on (the build, a model call's billed cost, a tool run's outcome;
-keys in ``langsmith_run``) and stops a run resending its inputs when it closes.
+keys in ``langsmith_run``).
 
 It also keeps the stored conversation out of runs that only carry it along.
 Every middleware hook and graph node receives the whole agent state, and
@@ -131,10 +131,6 @@ class NonRetainingTracer(LangChainTracer):
         # pricing card logs its miss once per turn, as billing does.
         self._pricer = PricingResolver()
         self._slim = not _full_payloads()
-        # Each open chain run's inputs as posted, by run id, so its close can
-        # tell whether they changed since. Shared with copies, which may close
-        # a run another opened.
-        self._posted_inputs: dict[UUID, Any] = {}
 
     def copy_with_metadata_defaults(
         self,
@@ -148,7 +144,6 @@ class NonRetainingTracer(LangChainTracer):
             super().copy_with_metadata_defaults(metadata=metadata, tags=tags),
         )
         copy._pricer = self._pricer
-        copy._posted_inputs = self._posted_inputs
         return copy
 
     def _start_trace(self, run: Run) -> None:
@@ -158,46 +153,23 @@ class NonRetainingTracer(LangChainTracer):
         sha = build_sha()
         if sha and APP_VERSION not in run.metadata:
             merge_run_metadata(run, {APP_VERSION: sha})
-        if run.run_type in ("llm", "tool"):
-            # A model's prompt and a tool's arguments are fixed when the run
-            # starts and are posted then, but langchain_core resends them with
-            # every update unless this flag is set, and nothing sets it; for a
-            # model call that doubles the largest upload a turn makes.
-            # LangSmith clears it if the inputs change after the post. Chains
-            # are settled when they close (_settle_chain_inputs): one can
-            # receive its inputs at its end.
-            run.extra["inputs_is_truthy"] = True
 
     def _on_chain_start(self, run: Run) -> None:
-        if self._slim:
-            if _is_graph_node(run):
-                run.inputs = _without_messages(run.inputs)
-            if not run.extra.get("defers_inputs"):
-                self._posted_inputs[run.id] = run.inputs
+        self._slim_node_inputs(run)
         super()._on_chain_start(run)
 
+    # Again at its close: a node given its inputs only then sends them with it.
+
     def _on_chain_end(self, run: Run) -> None:
-        self._settle_chain_inputs(run)
+        self._slim_node_inputs(run)
         super()._on_chain_end(run)
 
     def _on_chain_error(self, run: Run) -> None:
-        self._settle_chain_inputs(run)
+        self._slim_node_inputs(run)
         super()._on_chain_error(run)
 
-    def _settle_chain_inputs(self, run: Run) -> None:
-        """Send a chain's inputs again at its close only if they changed.
-
-        langchain_core resends them with every update, and a graph node's
-        inputs are the whole state. A chain given its inputs at its end gets
-        a new dict without the flag being cleared, so the dict itself, not the
-        flag, says whether the post already holds them.
-        """
-        if not self._slim:
-            return
-        posted = self._posted_inputs.pop(run.id, None)
-        if posted is not None and posted is run.inputs:
-            run.extra["inputs_is_truthy"] = True
-        elif _is_graph_node(run):
+    def _slim_node_inputs(self, run: Run) -> None:
+        if self._slim and _is_graph_node(run):
             run.inputs = _without_messages(run.inputs)
 
     @staticmethod

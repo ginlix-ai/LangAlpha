@@ -119,5 +119,5 @@ function ViewFrame({ fileName, workspaceId, filePath, servePrefix, anchor, ancho
 }): React.ReactElement {
   const live = useLiveFrame({ workspaceId, filePath, prefix: servePrefix, inject: 'view', anchor, anchorSeq, onOpenLink });
   if (live.failed) return <ServeFailed onRetry={live.retry} />;
-  return <BridgedFrame source={live.source} title={fileName || 'HTML Preview'} groundKey={filePath} onBridge={live.onBridge} />;
+  return <BridgedFrame source={live.source} title={fileName} groundKey={filePath} onBridge={live.onBridge} />;
 }

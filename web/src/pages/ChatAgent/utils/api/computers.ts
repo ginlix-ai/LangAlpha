@@ -193,11 +193,23 @@ export async function getSystemDependencies(id: string) {
   return data;
 }
 
-type RuntimeHealth = Record<'python' | 'packages' | 'tools' | 'files' | 'browser', boolean>;
+export interface AutomaticStart {
+  /** Whether Windows keeps the PC's Linux environment running; null when it did not say, and on any other machine. */
+  automatic_start?: boolean | null;
+}
+
+export type RuntimeHealth = Record<'python' | 'packages' | 'tools' | 'files' | 'browser', boolean> & AutomaticStart;
 
 export async function checkComputerRuntime(computerId: string): Promise<RuntimeHealth> {
   const { data } = await api.post<RuntimeHealth>(
     `/api/v1/computers/${computerId}/ssh/runtime/check`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function turnOnAutomaticStart(computerId: string): Promise<AutomaticStart> {
+  const { data } = await api.post<AutomaticStart>(
+    `/api/v1/computers/${computerId}/ssh/automatic-start`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
   return data;
 }
@@ -267,6 +279,12 @@ export async function setComputerKeepAwake(computerId: string, keepAwake: boolea
   await api.put(`/api/v1/computers/${computerId}/ssh/keep-awake`, { keep_awake: keepAwake });
 }
 
+/** Whether the server updates a Linux machine's standalone helper on its own; every computer on the machine shares it. */
+export async function setHelperAutoUpdate(computerId: string, autoUpdate: boolean): Promise<void> {
+  if (!computerId) throw new Error('Computer ID is required');
+  await api.put(`/api/v1/computers/${computerId}/ssh/helper-updates`, { auto_update: autoUpdate });
+}
+
 /**
  * Ask a connected machine's helper to run its checks, and with `logs` to send
  * its recent log lines too. The answer arrives later on
@@ -325,6 +343,18 @@ export async function setComputerSpec(computerId: string, tier: ResourceTier, pl
   return data;
 }
 
+/** The workspaces a removal takes elsewhere first. */
+export interface RemovalMove {
+  /** The computer they move to. */
+  to: string;
+  workspaceIds: readonly string[];
+  /** The user was told the computer can't be reached, so they and Home may come from their last backups. */
+  fromBackup: boolean;
+}
+
+/** As many ids as a request line keeps well under the 8 KB proxies allow. */
+const QUERY_WORKSPACES_MAX = 30;
+
 /**
  * Remove a computer: its sandbox and everything on its disk go with it. The
  * server keeps a tombstone, which the list no longer returns, and answers what
@@ -349,10 +379,11 @@ export async function setComputerSpec(computerId: string, tier: ResourceTier, pl
  * primary moves it, refused with Make primary's codes, and a 202 carries
  * that move's `move_id`; the computer goes once the move is done, and its
  * `removal` says how a removal that did not happen ended.
+ * `move` takes workspaces elsewhere first, one after another and ahead of
+ * Home, also on a 202. `getComputerRemoval` says how far either is.
+ * A refusal for work running on the computer names its threads in
+ * `detail.running` (`runningOnComputer`); `stopRunning` stops them first.
  */
-/** As many ids as a request line keeps well under the 8 KB proxies allow. */
-const QUERY_WORKSPACES_MAX = 30;
-
 export async function deleteComputer(
   computerId: string,
   {
@@ -360,25 +391,38 @@ export async function deleteComputer(
     deleteWorkspaces = [],
     deleteFiles = false,
     homeTo = null,
-  }: { removeKey: boolean; deleteWorkspaces?: readonly string[]; deleteFiles?: boolean; homeTo?: string | null },
+    move = null,
+    stopRunning = false,
+  }: {
+    removeKey: boolean;
+    deleteWorkspaces?: readonly string[];
+    deleteFiles?: boolean;
+    homeTo?: string | null;
+    move?: RemovalMove | null;
+    stopRunning?: boolean;
+  },
 ): Promise<ComputerRemoveResponse> {
   if (!computerId) throw new Error('Computer ID is required');
   const params = new URLSearchParams({ remove_key: String(removeKey) });
   if (deleteFiles) params.set('delete_files', 'true');
   if (homeTo) params.set('home_to', homeTo);
+  if (stopRunning) params.set('stop_running', 'true');
   if (deleteWorkspaces.length <= QUERY_WORKSPACES_MAX) {
     for (const id of deleteWorkspaces) params.append('delete_workspaces', id);
   }
   const { data } = await api.delete<ComputerRemoveResponse>(`/api/v1/computers/${computerId}`, {
     params,
-    data: { delete_workspaces: deleteWorkspaces },
+    data: {
+      delete_workspaces: deleteWorkspaces,
+      ...(move && { move: { to: move.to, workspaces: move.workspaceIds, from_backup: move.fromBackup } }),
+    },
     // Each workspace takes a last backup on its way out.
     timeout: deleteWorkspaces.length ? WORKSPACES_REMOVAL_TIMEOUT_MS : COMPUTER_MUTATION_TIMEOUT_MS,
   });
   return data;
 }
 
-/** How a remove that waited on Home's move off the computer ended, read even once it is gone. */
+/** How a remove that waits on moves off the computer goes, or ended, read even once it is gone. */
 export async function getComputerRemoval(computerId: string): Promise<ComputerRemoval> {
   const { data } = await api.get<ComputerRemoval>(`/api/v1/computers/${computerId}/removal`);
   return data;

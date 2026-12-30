@@ -158,6 +158,102 @@ describe('parseWorkbook on a workbook with charts and pictures', () => {
 });
 
 /**
+ * The same workbook with other namespace prefixes, which mean the same XML.
+ * `main` stands in for each part's default namespace, `rels` for `r`. .NET's
+ * Open XML SDK writes `x:`; Python's ElementTree numbers them, `ns0:`, `ns1:`.
+ */
+async function withPrefixes(buffer: ArrayBuffer, main: string, rels = 'r'): Promise<ArrayBuffer> {
+  const zip = await JSZip.loadAsync(buffer);
+  for (const path of Object.keys(zip.files)) {
+    if (!/\.(xml|rels)$/.test(path) || path === '[Content_Types].xml') continue;
+    const xml = await zip.file(path)!.async('string');
+    if (!/\sxmlns="/.test(xml)) continue;
+    zip.file(path, xml
+      .replace(/<(\/?)(\w+)(?=[\s/>])/g, `<$1${main}:$2`)
+      .replace(/\sxmlns="/g, ` xmlns:${main}="`)
+      .replace(/\sxmlns:r="/g, ` xmlns:${rels}="`)
+      .replace(/\sr:(\w+)="/g, ` ${rels}:$1="`));
+  }
+  return zip.generateAsync({ type: 'arraybuffer' });
+}
+
+describe('parseWorkbook on a workbook that prefixes its namespaces', () => {
+  async function styledWorkbook(): Promise<ArrayBuffer> {
+    const wb = await new ExcelJS.Workbook().xlsx.load(await buildWorkbook());
+    const link = wb.getWorksheet('Inputs')!.getCell('A1');
+    link.value = { text: 'Source', hyperlink: 'https://example.com/filing' };
+    link.font = { bold: true };
+    link.note = 'Checked';
+    return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+  }
+
+  it.each([
+    ['x', 'r'],
+    ['ns0', 'ns1'],
+  ])('reads %s: and %s: names as it reads the usual ones', async (main, rels) => {
+    const plain = await styledWorkbook();
+    const prefixed = await withPrefixes(plain, main, rels);
+    const book = await (await JSZip.loadAsync(prefixed)).file('xl/workbook.xml')!.async('string');
+    expect(book).toContain(`<${main}:workbook `);
+    expect(book).toContain(`${rels}:id="`);
+
+    const sheets = await parseWorkbook(prefixed, 'en-US');
+    expect(sheets).toEqual(await parseWorkbook(plain, 'en-US'));
+    expect(sheets.map((s) => s.name)).toEqual(['Model', 'Inputs']);
+    expect(sheets[1].rows[0][0]).toMatchObject({
+      text: 'Source',
+      hyperlink: 'https://example.com/filing',
+      style: { fontWeight: 'bold' },
+    });
+  });
+
+  it('skips the drawings of a prefixed sheet and still counts them', async () => {
+    const sheets = await parseWorkbook(await withPrefixes(openpyxlWorkbook(), 'ns0', 'ns1'), 'en-US');
+    expect(drawingsOf(sheets)[0]).toEqual({ name: 'Model', charts: 1, pictures: 1 });
+    expect(sheets[0].rows[3][1].text).toBe('150');
+  });
+
+  const RELS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+  /** Three sheets, each holding its own name, with the workbook part rewritten. */
+  async function withSheetTags(root: string, tag: (name: string, id: string, otherId: string) => string): Promise<ArrayBuffer> {
+    const wb = new ExcelJS.Workbook();
+    const names = ['One', 'Two', 'Three'];
+    for (const name of names) wb.addWorksheet(name).getCell('A1').value = name;
+    const zip = await JSZip.loadAsync((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+    const xml = await zip.file('xl/workbook.xml')!.async('string');
+    const ids = Array.from(xml.matchAll(/<sheet [^>]*r:id="([^"]+)"/g), (m) => m[1]);
+    expect(ids).toHaveLength(3);
+    let n = 0;
+    zip.file('xl/workbook.xml', xml
+      .replace(/\sxmlns:r="[^"]*"/, ` ${root}`)
+      .replace(/<sheet [^>]*>/g, () => {
+        const i = n++;
+        return tag(names[i], ids[i], ids[(i + 1) % 3]).replace('<sheet ', `<sheet name="${names[i]}" sheetId="${i + 1}" `);
+      }));
+    return zip.generateAsync({ type: 'arraybuffer' });
+  }
+  const namesAndCells = (sheets: SheetData[]) => sheets.map((s) => [s.name, s.rows[0]?.[0]?.text]);
+  const MATCHED = [['One', 'One'], ['Two', 'Two'], ['Three', 'Three']];
+
+  it('follows a prefix only as far as the element that declares it', async () => {
+    // `q` is the relationships prefix for the book, but another vendor's inside Two.
+    const buffer = await withSheetTags(`xmlns:q="${RELS}"`, (name, id, other) => (name === 'Two'
+      ? `<sheet xmlns:q="urn:example:vendor" xmlns:p="${RELS}" p:id="${id}" q:id="${other}"/>`
+      : `<sheet q:id="${id}"/>`));
+    expect(namesAndCells(await parseWorkbook(buffer, 'en-US'))).toEqual(MATCHED);
+  });
+
+  it.each([
+    ['before', (id: string, other: string) => `<sheet r:id="${other}" q:id="${id}"/>`],
+    ['after', (id: string, other: string) => `<sheet q:id="${id}" r:id="${other}"/>`],
+  ])('keeps each sheet under its own name when a vendor\'s r:id comes %s the real one', async (_, tag) => {
+    const buffer = await withSheetTags(`xmlns:q="${RELS}" xmlns:r="urn:example:vendor"`, (__, id, other) => tag(id, other));
+    expect(namesAndCells(await parseWorkbook(buffer, 'en-US'))).toEqual(MATCHED);
+  });
+});
+
+/**
  * Writes the cached results a calculating writer leaves beside each formula.
  * ExcelJS drops a 0, FALSE or "" result on write just as it does on read, so
  * those only reach the parser from a file another writer made.

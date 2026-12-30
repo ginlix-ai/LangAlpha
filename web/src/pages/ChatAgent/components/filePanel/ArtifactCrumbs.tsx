@@ -126,7 +126,7 @@ function UpdateReview({ artifact, onReviewed }: {
   artifact: Artifact;
   onReviewed: (artifact: Artifact, status: ArtifactStatus | null) => void;
 }): React.ReactNode {
-  const scout = usePageScout(artifact.workspace_id, artifact.path);
+  const scout = usePageScout(artifact.workspace_id ?? '', artifact.path);
   const { data, isFetching, isError } = useArtifactStatus(artifact, { always: true, report: true, enabled: scout.reads });
   scout.follow(data?.page_sha256);
   // A page that could not run goes to the dialog, which says so and retries.

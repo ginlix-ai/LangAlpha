@@ -4,6 +4,7 @@
     "memory": "Memory",
     "drive": "Drive",
     "driveMemos": "Memos",
+    "driveShared": "Shared with me",
     "driveTrash": "Trash",
     "status": "Status",
     "post": "{{name}}'s message",
@@ -355,7 +356,17 @@
     "commentsGoHere": "Comments go to this thread",
     "commentsGoNew": "Comments go to a new thread",
     "unbind": "Unbind",
-    "unbindFailed": "Couldn't unbind the file."
+    "unbindFailed": "Couldn't unbind the file.",
+    "assign": "Assign",
+    "assignTitle": "Assign this file to a bot",
+    "assignedTo": "Comments go to {{bot}}. Assign the file to someone else",
+    "commentsGoToWhom": "Comments on this file go to",
+    "botSent": "sent out this work",
+    "botMade": "made this file",
+    "toCreator": "The thread that made it",
+    "toBeside": "The chat beside the file",
+    "toNew": "A new thread",
+    "assignFailed": "Couldn't change who has the file."
   },
   "memoryPanel": {
     "backToList": "Back to memory list",
@@ -375,7 +386,41 @@
   "linkMenu": {
     "openInBrowser": "Open in agent browser",
     "openInDrive": "Open in Drive",
+    "openInWorkspace": "Open in workspace",
     "openInNewTab": "Open in new tab",
     "copyLink": "Copy link"
-  }
+  },
+  "sort": {
+    "nameAsc": "Name A-Z",
+    "nameDesc": "Name Z-A",
+    "type": "Type"
+  },
+  "fileType": {
+    "Docs": "Docs",
+    "Code": "Code",
+    "Data": "Data",
+    "Image": "Image",
+    "Other": "Other"
+  },
+  "backedUp": "Backed up",
+  "modifiedSinceBackup": "Modified since last backup",
+  "backupFailed": "Backup failed",
+  "uploadFailed": "Upload failed",
+  "uploadTooLarge": "File is too large to upload ({{size}} MB).",
+  "listFailed": "Failed to load files",
+  "listUnavailable": "Sandbox not available",
+  "csvEmpty": "No data",
+  "csvTruncated": "Showing first {{shown}} of {{total}} rows",
+  "exportPreset": {
+    "equityResearch": "Equity Research",
+    "academic": "Academic",
+    "technical": "Technical",
+    "general": "General"
+  },
+  "fontGroup": {
+    "sans": "Sans-serif",
+    "serif": "Serif",
+    "mono": "Mono"
+  },
+  "fontSystem": "System Sans"
 }

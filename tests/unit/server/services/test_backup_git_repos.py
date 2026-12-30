@@ -21,10 +21,16 @@ import pytest
 
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox import wsfiles_transfer_runtime as rt
+from src.server.database.blob_keys import INLINE_MAX_BYTES
 from src.server.services.persistence import backup, repos, transfer
 from src.server.services.persistence.repos import hold_repos, repo_of
 from src.server.services.persistence.sync_result import SyncResult, UnsavedFile
-from src.server.services.persistence.transfer import ScanEntry, ScanResult
+from src.server.services.persistence.transfer import (
+    GIT_HISTORY_MAX_BYTES,
+    ScanEntry,
+    ScanResult,
+    history_cap_bytes,
+)
 from tests.unit.server.services._no_db import NoDbConn
 
 WS = "ws-git"
@@ -161,7 +167,7 @@ async def test_a_repository_in_a_scratchpad_waits_for_the_deferred_restore():
         hashed=0,
         reused=0,
     )
-    _, inline, _, prune = await _sync(listing, {f"{repo}/refs/heads/main": _row()})
+    _, inline, _, prune, _ = await _sync(listing, {f"{repo}/refs/heads/main": _row()})
     assert [e.path for e in inline.await_args.args[2]] == ["a.csv"]
     assert f"{repo}/refs/heads/main" in prune.await_args.args[1]
 
@@ -227,13 +233,15 @@ def _no_db():
         yield
 
 
-async def _sync(listing: ScanResult, existing: dict, *, incomplete: bool = False):
+async def _sync(
+    listing: ScanResult, existing: dict, *, incomplete: bool = False, last_copy: bool = False
+):
     sandbox = MagicMock()
     sandbox.working_dir = "/workspace"
     with (
         patch.object(backup, "PACK_CUTOFF", -1),
         patch.object(backup, "is_storage_enabled", return_value=False),
-        patch.object(backup, "scan_workspace", new=AsyncMock(return_value=listing)),
+        patch.object(backup, "scan_workspace", new=AsyncMock(return_value=listing)) as scan,
         patch.object(backup, "get_file_metadata_for_sync", new=AsyncMock(return_value=existing)),
         patch.object(backup, "files_restore_incomplete", new=AsyncMock(return_value=incomplete)),
         patch.object(backup, "get_workspace_total_size", new=AsyncMock(return_value=0)),
@@ -244,8 +252,8 @@ async def _sync(listing: ScanResult, existing: dict, *, incomplete: bool = False
         patch.object(backup, "delete_gone_rows", new=AsyncMock(side_effect=lambda ws, paths, **_: len(paths))),
         patch.object(backup, "delete_removed_files", new=AsyncMock(return_value=0)) as prune,
     ):
-        result = await backup.sync_to_db(WS, sandbox, layout=LAYOUT)
-    return result, inline, upsert, prune
+        result = await backup.sync_to_db(WS, sandbox, layout=LAYOUT, last_copy=last_copy)
+    return result, inline, upsert, prune, scan
 
 
 @pytest.mark.asyncio
@@ -267,7 +275,7 @@ async def test_a_held_repository_keeps_its_last_complete_rows():
     )
     existing = {"t/.git/HEAD": _row(), "t/.git/objects/ab/gone": _row(), "t/ch1.md": _row()}
 
-    result, inline, upsert, prune = await _sync(listing, existing)
+    result, inline, upsert, prune, _ = await _sync(listing, existing)
 
     sent = [e.path for call in inline.await_args_list for e in call.args[2]]
     assert sent == ["t/ch1.md"]
@@ -290,11 +298,64 @@ async def test_a_history_too_large_is_left_to_the_prune():
     )
     existing = {"t/.git": {"kind": "dir"}, "t/.git/HEAD": _row(), "t/ch1.md": _row()}
 
-    result, _, _, prune = await _sync(listing, existing)
+    result, _, _, prune, _ = await _sync(listing, existing)
 
     assert not {"t/.git", "t/.git/HEAD"} & prune.await_args.args[1]
     assert result.unsaved == [UnsavedFile("t/.git", "history_too_large", 2000)]
     assert result.at_risk == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("last_copy", "told"), [(False, []), (True, ["t/.git", "v/.git", "x/.git"])])
+async def test_the_last_copy_reports_a_history_an_unfinished_restore_holds(last_copy, told):
+    """Its last complete rows stand and the next pass takes it, so a routine
+    pass says nothing. A removal has no next pass: it went ahead, and the
+    commits made since went with the computer, or a hook linked elsewhere, or
+    one made executable, which git skips without. A repository as it was backed
+    up has nothing to lose."""
+    hook = ScanEntry("v/.git/hooks/pre-push", "symlink", 0, MTIME_NS, 0, None, "new.sh", None)
+    enabled = ScanEntry("x/.git/hooks/pre-commit", "file", 10, MTIME_NS, 0o755, "old", None, False)
+    listing = ScanResult(
+        entries=[
+            _dir("t/.git"), _file("t/.git/HEAD", sha="old"), _file("t/.git/objects/ab/new"),
+            _dir("u/.git"), _file("u/.git/HEAD", sha="old"),
+            _dir("v/.git"), hook,
+            _dir("x/.git"), enabled,
+        ],
+        oversized=[], errors=[], hashed=0, reused=0,
+    )
+    existing = {
+        "t/.git": {"kind": "dir"}, "u/.git": {"kind": "dir"}, "v/.git": {"kind": "dir"},
+        "x/.git": {"kind": "dir"},
+        "t/.git/HEAD": _row(), "u/.git/HEAD": _row(), enabled.path: _row(),
+        hook.path: {"kind": "symlink", "symlink_target": "old.sh"},
+    }
+
+    result, _, _, _, _ = await _sync(listing, existing, incomplete=True, last_copy=last_copy)
+
+    assert [f.path for f in result.unsaved] == told
+    assert result.at_risk == result.unsaved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last_copy", [False, True])
+async def test_only_the_last_copy_reads_files_that_look_unchanged(last_copy):
+    """An edit that keeps a file's size and time (``cp -p``, an archive
+    unpacked over it) passes for the backed-up bytes until the file is read."""
+    listing = ScanResult(entries=[_file("a.csv")], oversized=[], errors=[], hashed=0, reused=0)
+    with patch.object(backup, "prior_from_meta", return_value={"a.csv": (10, MTIME_NS, "old")}):
+        *_, scan = await _sync(listing, {"a.csv": _row()}, last_copy=last_copy)
+    assert scan.await_args.args[1] == ({} if last_copy else {"a.csv": (10, MTIME_NS, "old")})
+
+
+def test_only_the_last_copy_takes_a_history_of_any_size():
+    """Without object storage it is one Postgres transaction, still capped."""
+    assert history_cap_bytes(blobs_on=True) == GIT_HISTORY_MAX_BYTES
+    assert history_cap_bytes(blobs_on=True, last_copy=True) is None
+    assert history_cap_bytes(blobs_on=False, last_copy=True) == INLINE_MAX_BYTES
+    huge = _file("t/.git/objects/pack/a.pack", size=GIT_HISTORY_MAX_BYTES + 1)
+    assert hold_repos([], [_dir("t/.git"), huge]).repos == {"t/.git"}
+    assert not hold_repos([], [_dir("t/.git"), huge], max_bytes=None).repos
 
 
 @pytest.mark.asyncio
@@ -310,7 +371,7 @@ async def test_a_file_vanishing_inside_a_repository_holds_it_for_a_retry():
     )
     existing = {"t/.git/refs/heads/main": _row(), "t/ch1.md": _row()}
 
-    result, _, _, prune = await _sync(listing, existing)
+    result, _, _, prune, _ = await _sync(listing, existing)
 
     assert "t/.git/refs/heads/main" in prune.await_args.args[1]
     assert result.errors > 0
@@ -325,7 +386,7 @@ async def test_a_restore_still_incomplete_stores_no_repository():
         hashed=0,
         reused=0,
     )
-    _, inline, upsert, _ = await _sync(listing, {}, incomplete=True)
+    _, inline, upsert, _, _ = await _sync(listing, {}, incomplete=True)
     sent = [e.path for call in inline.await_args_list for e in call.args[2]]
     upserted = [r["file_path"] for call in upsert.await_args_list for r in call.args[1]]
     assert sent == ["t/ch1.md"]
@@ -400,7 +461,7 @@ async def test_a_link_whose_target_is_not_utf8_keeps_its_last_row():
         hashed=0,
         reused=0,
     )
-    result, _, _, prune = await _sync(listing, {"link": {**_row(), "kind": "symlink"}, "bad\ufffd": _row()})
+    result, _, _, prune, _ = await _sync(listing, {"link": {**_row(), "kind": "symlink"}, "bad\ufffd": _row()})
     keep = prune.await_args.args[1]
     assert "link" in keep and "bad\ufffd" not in keep
     assert result.unsaved == [UnsavedFile("link", "bad_name"), UnsavedFile("bad\ufffd", "bad_name")]
@@ -418,7 +479,7 @@ async def test_a_name_that_is_not_utf8_is_reported_and_the_pass_goes_on():
         hashed=0,
         reused=0,
     )
-    result, inline, _, _ = await _sync(listing, {})
+    result, inline, _, _, _ = await _sync(listing, {})
     assert [e.path for e in inline.await_args.args[2]] == ["a.csv"]
     assert result.unsaved == [UnsavedFile("�걨.txt", "bad_name", 3)]
     assert result.at_risk == result.unsaved

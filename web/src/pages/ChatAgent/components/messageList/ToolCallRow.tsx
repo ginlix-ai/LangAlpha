@@ -29,15 +29,16 @@ function runningLine(item: ToolActivityItem, t: (key: string) => string): { verb
   return { verb: liveToolLabel(item, t), pill: null };
 }
 
-export function RunningLine({ item, onOpenPill }: { item: ToolActivityItem; onOpenPill?: () => void }): React.ReactElement {
+export function RunningLine({ item, onOpen }: { item: ToolActivityItem; onOpen?: () => void }): React.ReactElement {
   const { t } = useTranslation();
   const { verb, pill } = runningLine(item, t);
   return (
     <>
-      <RunningTitle label={verb} />
+      {/* With no pill the phrase itself opens the call, as a settled row's title does. */}
+      <RunningTitle label={verb} onOpen={pill ? undefined : onOpen} />
       {pill && (
         <span className="titem-pill-wrap">
-          <button type="button" onClick={onOpenPill} className="obj">{pill}</button>
+          <button type="button" onClick={onOpen} className="obj">{pill}</button>
         </span>
       )}
     </>
@@ -125,7 +126,7 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
         <SwapCell swapKey={running ? 'running' : 'settled'} layerClassName="titem-line">
           {running ? (
             <>
-              <RunningLine item={item} onOpenPill={onClick} />
+              <RunningLine item={item} onOpen={onClick} />
               <MoreInFlight />
             </>
           ) : (

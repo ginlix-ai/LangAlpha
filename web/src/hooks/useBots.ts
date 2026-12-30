@@ -9,7 +9,9 @@ import {
 } from '@tanstack/react-query';
 import {
   createBot, deleteBot, getBotOptions, listBotThreads, listBots, updateBot, uploadBotPhoto,
+  type BotThreadsSort,
 } from '@/api/bots';
+import { refreshBots } from '@/lib/artifactCache';
 import { applyBotPatch, revertBotPatch } from '@/lib/bots';
 import { queryKeys } from '@/lib/queryKeys';
 import { isLiveRunStatus, useThreadRunStates } from '@/lib/threadLifecycle/store';
@@ -135,6 +137,14 @@ export function useBots({ fresh = false, read = true }: { fresh?: boolean; read?
   return { data, isPending, isError, refetch, enabled };
 }
 
+const NO_BOTS: Bot[] = [];
+
+/** The person's own bots, none while the feature is off, though the list stays cached. */
+export function useOwnBots(): Bot[] {
+  const { data, enabled } = useBots();
+  return useMemo(() => (enabled && data ? data.filter((bot) => !bot.shared) : NO_BOTS), [enabled, data]);
+}
+
 /** The conversations of `bots` the sidebar follows, by thread id. */
 export interface BotsAtWork {
   /** At work or waiting on their person, as the run states have it. */
@@ -183,14 +193,15 @@ export function useBotConversation(threadId: string | null | undefined): Thread 
   return data;
 }
 
-/** The threads a bot handed work to, newest `limit` first. */
-export function useBotThreads(botId: string, limit: number, enabled = true) {
+/** The first `limit` threads a bot handed work to, latest by `sortBy` first. */
+export function useBotThreads(botId: string, limit: number, sortBy: BotThreadsSort, enabled = true) {
   return useQuery({
-    queryKey: queryKeys.threads.botPage(botId, limit),
-    queryFn: () => listBotThreads(botId, limit),
+    queryKey: queryKeys.threads.botPage(botId, limit, sortBy),
+    queryFn: () => listBotThreads(botId, limit, sortBy),
     enabled,
     staleTime: 30_000,
-    // "Show more" asks for a longer page; the rows already shown stay while it comes.
+    // "Show more" asks for a longer page, and the display options for another
+    // order; the rows already shown stay while it comes.
     placeholderData: keepPreviousData,
   });
 }
@@ -205,7 +216,7 @@ export function useCreateBot() {
     mutationFn: (body: BotCreate) => createBot(body),
     onMutate: () => ({ mark: cacheMark(queryClient) }),
     onSuccess: (bot, _body, context) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      refreshBots(queryClient);
       if (!sameCache(queryClient, context.mark)) return;
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) =>
         list && !list.some((b) => b.bot_id === bot.bot_id) ? [bot, ...list] : list);
@@ -259,7 +270,7 @@ export function useUpdateBot(botId: string) {
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
     },
     onSettled: () => {
-      if (!laterSave(queryClient, botId)) void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      if (!laterSave(queryClient, botId)) refreshBots(queryClient);
     },
   });
 }
@@ -299,7 +310,7 @@ export function useUploadBotPhoto(botId: string) {
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
     },
     onSettled: () => {
-      if (!laterSave(queryClient, botId)) void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      if (!laterSave(queryClient, botId)) refreshBots(queryClient);
     },
   });
 }
@@ -316,7 +327,8 @@ export function useDeleteBot() {
         threads: data.threads.filter((t) => t.thread_id !== bot.thread_id),
       });
       queryClient.removeQueries({ queryKey: queryKeys.threads.byBot(bot.bot_id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      queryClient.removeQueries({ queryKey: queryKeys.botMemory.one(bot.bot_id) });
+      refreshBots(queryClient);
       if (bot.thread_id) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(bot.thread_id) });
     },
   });

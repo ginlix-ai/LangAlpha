@@ -28,11 +28,14 @@ export function legendLeadShapeKey(symbol: string, q: StockQuoteModel, locale: s
  * to nothing, plus whatever the quote, cut at its end, is holding back. So the
  * demand is the width of what the lead will not give up, however much of the
  * name shows, and a name filling spare room never reads to the toolbar as
- * room taken.
+ * room taken. The second half of a split status sits at that end and is not
+ * counted either: the half that names what is behind stays, and the controls
+ * keep their room.
  */
 export function legendLeadDemand(lead: HTMLElement): number {
   let w = lead.scrollWidth;
   for (const el of lead.querySelectorAll<HTMLElement>('.legend-lead-name')) w -= el.getBoundingClientRect().width;
+  for (const el of lead.querySelectorAll<HTMLElement>('.legend-lead-status-rest')) w -= el.getBoundingClientRect().width;
   for (const el of lead.querySelectorAll<HTMLElement>('.legend-lead-quote')) w += el.scrollWidth - el.clientWidth;
   return w;
 }

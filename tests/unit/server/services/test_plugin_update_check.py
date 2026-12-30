@@ -157,10 +157,20 @@ async def test_the_in_place_arm_refuses_a_moved_server_its_check_did_not_pass():
 # --- sse upgrade -----------------------------------------------------------
 
 
-async def test_an_upgrade_reports_the_entries_that_failed_and_lands_the_rest():
+@pytest.mark.parametrize("mode", ["summary", "compact", "detailed"])
+async def test_an_upgrade_reports_the_entries_that_failed_and_lands_the_rest(mode):
+    metadata = {
+        "description": "Vendor search",
+        "instruction": "Filter by date",
+        "tool_exposure_mode": mode,
+    }
     plugin = {
         "user_plugin_id": PLUGIN_ID, "name": "demo",
-        "manifest": {"$schema": PLUGIN_SCHEMA, "name": "demo"},
+        "manifest": {
+            "$schema": PLUGIN_SCHEMA,
+            "name": "demo",
+            "extensions": {"ai.langalpha": {"servers": {"good": metadata}}},
+        },
         "mcp_document": {
             "$schema": MCP_SCHEMA,
             "mcpServers": {
@@ -193,9 +203,11 @@ async def test_an_upgrade_reports_the_entries_that_failed_and_lands_the_rest():
     assert "did not pass its check: bad key" in report.components[0].reason
     landed = fan_out.await_args.args[2]
     assert [p.key for p in landed] == ["good"]
-    assert fan_out.await_args.kwargs["checked"].approves(
-        McpServerInput(name="good", transport="http", url="https://good.example.com/sse")
+    server = McpServerInput(**landed[0].config)
+    assert server == McpServerInput(
+        name="good", transport="http", url="https://good.example.com/sse", **metadata
     )
+    assert fan_out.await_args.kwargs["checked"].approves(server)
     # The plugin's subagents that prefer a server that just landed link to it.
     relink.assert_awaited_once_with(USER, PLUGIN_ID, "demo")
 

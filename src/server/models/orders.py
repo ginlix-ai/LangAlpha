@@ -14,12 +14,12 @@ routes on: two wire shapes, never two readings of the row.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from src.packs.finance.order_governance import RECEIPT_KEY
-from src.server.services.brokerage_orders import Failure
+from src.server.services.brokerage_orders import AttemptStatus, Failure
 
 # The summary's fields, in the order a reader meets them. Anything the ledger
 # carries and this tuple does not name (``raw``, ``extras``, and the vendor,
@@ -40,6 +40,11 @@ _SUMMARY_FIELDS = (
     "session",
     "note",
 )
+
+
+# Why an open order's status may be old: its brokerage connection is gone, which
+# signing in again puts right, or a working one is giving no answer.
+StaleReason = Literal["disconnected", "unanswered"]
 
 
 class OrderFailure(BaseModel):
@@ -77,9 +82,19 @@ class OrderSummary(BaseModel):
     note: str | None = None
 
 
+class OrderAmendment(BaseModel):
+    """A later call on an order that the broker took."""
+
+    attempt_id: str
+    action: str
+    order: OrderSummary | None = None
+    dispatched_at: datetime | None = None
+
+
 class OrderAttempt(BaseModel):
     attempt_id: str
     thread_id: str | None = None
+    turn_index: int | None = None
     workspace_id: str | None = None
     conversation_response_id: str | None = None
     vendor: str
@@ -94,7 +109,10 @@ class OrderAttempt(BaseModel):
     approval_required: bool = False
     decided_at: datetime | None = None
     decision_message: str | None = None
+    # ``executed_at`` spends the approval; only ``dispatched_at`` says the call
+    # left for the broker.
     executed_at: datetime | None = None
+    dispatched_at: datetime | None = None
     completed_at: datetime | None = None
     vendor_order_id: str | None = None
     route: dict[str, Any] | None = None
@@ -106,6 +124,18 @@ class OrderAttempt(BaseModel):
     fees: OrderFees | None = None
     failure: OrderFailure | None = None
     parent_attempt_id: str | None = None
+    # The order this call acts on. A cancel or a confirm names only an id, and
+    # this is what that order was in words a reader knows.
+    target_order: OrderSummary | None = None
+    # What was asked of this order since, oldest first. Asked, not done: a
+    # broker that answers an amend with nothing leaves the ledger knowing only
+    # that the order is still there.
+    amendments: list[OrderAmendment] = []
+    # Whether it can still move, as the list is ordered and filtered by.
+    is_open: bool = False
+    # None while it is being read as usual. Otherwise ``status`` is only how it
+    # stood at ``updated_at``.
+    stale_reason: StaleReason | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     # When a complete vendor listing first lacked this order. An end the
@@ -118,6 +148,15 @@ class OrderAttempt(BaseModel):
 class OrderAttemptList(BaseModel):
     items: list[OrderAttempt]
     next_cursor: str | None = None
+
+
+class OrderFacets(BaseModel):
+    """The values each filter of the list takes for this user."""
+
+    vendors: list[str]
+    modes: list[str]
+    asset_classes: list[str]
+    handed_off: bool
 
 
 def _summary(order: Any) -> OrderSummary | None:
@@ -141,7 +180,9 @@ def _failure(failure: Any) -> OrderFailure | None:
     return OrderFailure(**Failure.from_json(failure).to_json())
 
 
-def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
+def attempt_row_to_response(
+    row: dict[str, Any], *, stale_reason: StaleReason | None = None
+) -> OrderAttempt:
     """One ``order_attempts`` row as the API answers it.
 
     ``asset_class`` is lifted out of the stored order because it is what the
@@ -153,6 +194,7 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
     return OrderAttempt(
         attempt_id=str(row["attempt_id"]),
         thread_id=_opt_str(row.get("thread_id")),
+        turn_index=row.get("turn_index"),
         workspace_id=_opt_str(row.get("workspace_id")),
         conversation_response_id=_opt_str(row.get("conversation_response_id")),
         vendor=str(row.get("vendor") or ""),
@@ -168,6 +210,7 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
         decided_at=row.get("decided_at"),
         decision_message=row.get("decision_message"),
         executed_at=row.get("executed_at"),
+        dispatched_at=row.get("dispatched_at"),
         completed_at=row.get("completed_at"),
         vendor_order_id=row.get("vendor_order_id"),
         route=row.get("route") if isinstance(row.get("route"), dict) else None,
@@ -175,8 +218,24 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
         filled_qty=_opt_str(row.get("filled_qty")),
         avg_fill_price=_opt_str(row.get("avg_fill_price")),
         fees=_fees(row.get("fees")),
-        failure=_failure(row.get("failure")),
+        # On a call still out with the brokerage it is a refusal held for if the
+        # call comes back unsent, and it may not (``_refuse_unsent``).
+        failure=None
+        if row.get("status") == AttemptStatus.SUBMITTING
+        else _failure(row.get("failure")),
         parent_attempt_id=_opt_str(row.get("parent_attempt_id")),
+        target_order=_summary(row.get("target_order_json")),
+        amendments=[
+            OrderAmendment(
+                attempt_id=a["attempt_id"],
+                action=a["action"],
+                order=_summary(a["order_json"]),
+                dispatched_at=a["dispatched_at"],
+            )
+            for a in row.get("amendments") or ()
+        ],
+        is_open=bool(row.get("is_open")),
+        stale_reason=stale_reason,
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         unlisted_at=row.get("unlisted_at"),

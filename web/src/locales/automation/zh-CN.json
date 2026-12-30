@@ -18,6 +18,19 @@
   "threadStrategy": "对话",
   "newThreadEachRun": "每次新建对话",
   "continueExisting": "继续现有对话",
+  "speed": "速度",
+  "speedFromSettings": "跟随设置",
+  "speedSummary": "速度：{{speed}}",
+  "speedSetting": "你为自动化设置的速度：{{speed}}。",
+  "speedSettingAsChat": "你为自动化设置的速度：与对话相同（{{speed}}）。",
+  "speedAlwaysStandard": "始终使用标准速度，不受设置影响。",
+  "speedFlex": "更便宜，但可能慢几分钟。",
+  "speedFlexSlower": "可能慢几分钟。",
+  "speedFlexCost": "在 {{model}} 上：{{cost}}。可能慢几分钟。",
+  "speedFast": "响应更快，费用也更高。",
+  "speedFastCost": "在 {{model}} 上：{{cost}}。",
+  "speedLacks": "{{model}} 不支持“{{speed}}”，会以标准速度运行。",
+  "speedNeedsPlan": "在 {{model}} 上使用“{{speed}}”需要更高级的套餐，会以标准速度运行。",
   "maxFailures": "最大失败次数",
   "saveChanges": "保存更改",
   "namePlaceholder": "例如：每日摘要",
@@ -217,5 +230,7 @@
   "freqDays": "按星期",
   "monthDay": "{{day}} 日",
   "lastDay": "最后一天",
-  "skipsShortMonths": "不足 {{day}} 天的月份会被跳过。选择“最后一天”可在每月月底运行。"
+  "skipsShortMonths": "不足 {{day}} 天的月份会被跳过。选择“最后一天”可在每月月底运行。",
+  "censusFinished_one": "{{count}} 个已结束",
+  "censusFinished_other": "{{count}} 个已结束"
 }

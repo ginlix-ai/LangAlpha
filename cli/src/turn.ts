@@ -32,6 +32,9 @@ export interface TurnResult {
    *  which it does on every end it reaches, so the run may still be going. */
   status: "completed" | "interrupted" | "failed" | "cancelled" | "disconnected";
   text: string;
+  /** How the last reply stopped short, if it did: cut off at the model's
+   *  output limit, or declined by the model. */
+  reply_end?: "length" | "refusal";
   interrupt?: Interrupt;
   error?: string;
   /** How a failed turn is tried again: ``retry`` when the server kept the
@@ -121,6 +124,7 @@ export async function turn(ctx: Ctx, req: TurnRequest): Promise<number> {
   const thread = result.handle ?? result.thread_id ?? "<thread>";
   if (result.interrupt) process.stderr.write(printable(describeInterrupt(thread, result.interrupt)));
   if (result.status === "failed") process.stderr.write(printable(`Turn failed: ${result.error}\n${recoveryHint(thread, result.recovery)}`));
+  if (result.status === "completed" && result.reply_end) process.stderr.write(`${REPLY_ENDS[result.reply_end]}\n`);
   if (result.status === "cancelled") process.stderr.write("Turn cancelled.\n");
   if (result.status === "disconnected") {
     const follow = result.thread_id ? ` Follow it with: ${CLI_NAME} threads follow ${thread}` : "";
@@ -221,8 +225,25 @@ class Posts {
 /** The frames a turn's stream ends on, one of which it always sends. */
 const TERMINAL = new Set(["interrupt", "error", "retry", "run_end"]);
 
+const REPLY_ENDS = {
+  length: "The reply was cut off at the model's output limit.",
+  refusal: "The model declined to finish its reply.",
+};
+
+/** How a frame says the main agent's model call ended; undefined when it says nothing. */
+function callEnd(frame: SseFrame): string | undefined {
+  const d = frame.data;
+  if (typeof d.agent === "string" && d.agent.startsWith("task:")) return undefined;
+  if (frame.event === "tool_calls") return typeof d.early_end === "string" ? d.early_end : "tool_calls";
+  return frame.event === "message_chunk" && typeof d.finish_reason === "string" ? d.finish_reason : undefined;
+}
+
 function apply(result: TurnResult, frame: SseFrame): void {
   const d = frame.data;
+  const end = callEnd(frame);
+  if (end === "length" || end === "refusal") result.reply_end = end;
+  // Calls finish with one frame more, which says nothing of how they stopped.
+  else if (end && !(frame.event === "message_chunk" && end === "tool_calls")) delete result.reply_end;
   switch (frame.event) {
     case "metadata":
     case "thread_created":

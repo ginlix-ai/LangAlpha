@@ -132,7 +132,7 @@ def test_remove_all_across_separate_writes():
 
 
 def test_idless_messages_are_not_minted():
-    """Non-minting contract: id-less messages reconstruct with id=None.
+    """Non-minting contract: messages saved without an id reconstruct with id=None.
 
     Minting in the reducer would re-roll a different id on every replay under
     DeltaChannel; langgraph's `ensure_message_ids` stamps ids upstream instead, so
@@ -140,7 +140,7 @@ def test_idless_messages_are_not_minted():
     mints — the one intended divergence; we do NOT compare against it here because
     folding through add_messages would mutate these shared objects' ids in place.)
     """
-    writes = [[HumanMessage(content="hi")], [AIMessage(content="hello")]]
+    writes = [[HumanMessage(content="hi", id=None)], [AIMessage(content="hello", id=None)]]
     actual = messages_delta_reducer([], writes)
 
     assert [m.content for m in actual] == ["hi", "hello"]

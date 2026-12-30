@@ -144,16 +144,15 @@ export function settledGrant(
 /**
  * The groups a connect starts with ticked.
  *
- * Everything the vendor offers except the ones that place real orders. A
+ * Everything the vendor offers except what the backend marks as off until
+ * chosen (`default_on`): real orders, and the user's bank and card activity. A
  * brokerage connected with nothing ticked is a broker that does nothing, which
- * reads as broken rather than careful; ticking everything is what this change
- * exists to stop being the only option. The line is drawn at `danger` because
- * that is the tone's whole meaning, so a group added later lands on the right
- * side of it without anyone remembering to come back here.
+ * reads as broken rather than careful. A backend that predates the flag is read
+ * by tone, so real orders never open ticked.
  */
 export function defaultGrant(vendor: Brokerage | null | undefined): string[] {
   return (vendor?.capabilities ?? [])
-    .filter((group) => group.tone !== 'danger')
+    .filter((group) => group.default_on ?? group.tone !== 'danger')
     .map((group) => group.key);
 }
 

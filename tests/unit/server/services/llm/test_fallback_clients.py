@@ -26,7 +26,7 @@ def ladder(monkeypatch):
     state = SimpleNamespace(own={})
 
     async def _resolve(user_id, model_name, *, is_byok, cache_key=None, reasoning_effort=None,
-                       service_tier=None, allow_platform_fallback=False, _pref_cache=None,
+                       speed="standard", allow_platform_fallback=False, _pref_cache=None,
                        _byok_cache=None, policy=None):
         credential = state.own.get(model_name)
         if credential is None and allow_platform_fallback:

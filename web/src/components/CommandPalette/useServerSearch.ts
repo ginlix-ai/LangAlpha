@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { getSearchPreview, searchConversations, type SearchKind, type SearchResponse } from '@/api/search';
+import { getSearchPreview, searchConversations, type SearchKind, type SearchPreviewTarget, type SearchResponse } from '@/api/search';
 import { apiErrorStatus, retryUnlessClientError } from '@/api/errors';
 import { queryKeys } from '@/lib/queryKeys';
 import { queryWords } from '@/lib/textMatch';
@@ -22,7 +22,7 @@ const PAGE = 20;
 /** An answer, with the query and the scope it answered, so one is never kept on screen for another scope. */
 type Answered = SearchResponse & { q: string; within: string };
 
-const withinKey = ({ workspaceId, threadId }: SearchWithin) => `${workspaceId ?? ''}/${threadId ?? ''}`;
+const withinKey = ({ workspaceId, threadId, since, until }: SearchWithin) => [workspaceId, threadId, since, until].join('/');
 const keeps = (previous: Answered | undefined, q: string, within: string) =>
   !!previous && previous.within === within && extendsQuery(q, previous.q);
 
@@ -79,6 +79,8 @@ export function useConversationSearch(query: string, limit: number, enabled: boo
     settling: live !== '' && !current && (live !== rested || isFetching),
     failure,
     failedKinds: current ? data.failed : [],
+    /** The query answered in place of the one typed, which found nothing. */
+    corrected: current ? (data.corrected ?? null) : null,
   };
 }
 
@@ -107,14 +109,18 @@ export function useSearchPages(
     queryKey: queryKeys.threads.search({ q: rested, kinds: firstKinds, limit: PAGE, paged: true, ...within }),
     queryFn: async ({ signal, pageParam }): Promise<Answered> => ({
       ...(await searchConversations(
-        { q: rested, kinds: pageParam ? kind : firstKinds, limit: PAGE, cursor: pageParam, ...within },
+        { q: pageParam?.q ?? rested, kinds: pageParam ? kind : firstKinds, limit: PAGE, cursor: pageParam?.cursor, ...within },
         { signal },
       )),
       q: rested,
       within: scope,
     }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.next_cursor[kind],
+    // A corrected search goes on as the query it became.
+    initialPageParam: null as { cursor: string; q: string } | null,
+    getNextPageParam: (last, pages) => {
+      const cursor = last.next_cursor[kind];
+      return cursor ? { cursor, q: pages[0].corrected ?? rested } : null;
+    },
     enabled: rested !== '',
     staleTime: 30_000,
     retry: retrySearch,
@@ -142,24 +148,31 @@ export function useSearchPages(
     settling: live !== '' && !current && (live !== rested || result.isFetching),
     failure,
     failedKinds: current ? [...new Set(pages.flatMap((page) => page.failed))] : NONE,
+    corrected: current ? (first.corrected ?? null) : null,
   };
 }
 
-const previewKey = (target: PreviewTarget | undefined) =>
-  !target || target.kind === 'pack' ? '' : target.kind === 'turn' ? `${target.threadId}#${target.turnIndex}` : target.threadId;
+/** What a row's preview asks for, as text the rested value compares by. */
+function previewKey(target: PreviewTarget | undefined, words: readonly string[]): string {
+  if (!target || target.kind === 'pack') return '';
+  const asked: SearchPreviewTarget =
+    target.kind === 'turn'
+      ? { threadId: target.threadId, turnIndex: target.turnIndex, messageId: target.messageId, taskId: target.taskId, postId: target.postId, q: words.join(' ') }
+      : { threadId: target.threadId, turnIndex: null };
+  return JSON.stringify(asked);
+}
 
-/** The turn (or a thread's latest exchange) behind the selected row, read once the selection rests. */
-export function useSearchPreview(target: PreviewTarget | undefined) {
-  const key = previewKey(target);
+/** What the selected row stands for (a thread's latest exchange), read once the selection rests, a long side cut around `words`. */
+export function useSearchPreview(target: PreviewTarget | undefined, words: readonly string[]) {
+  const key = previewKey(target, words);
   const rested = useDebouncedValue(key, PREVIEW_DEBOUNCE_MS);
-  const [threadId, turn] = rested.split('#');
-  const turnIndex = turn === undefined ? null : Number(turn);
+  const asked: SearchPreviewTarget = rested ? JSON.parse(rested) : { threadId: '', turnIndex: null };
   const result = useQuery({
-    queryKey: queryKeys.threads.searchPreview(threadId, turnIndex),
-    queryFn: ({ signal }) => getSearchPreview(threadId, turnIndex, { signal }),
+    queryKey: queryKeys.threads.searchPreview(asked),
+    queryFn: ({ signal }) => getSearchPreview(asked, { signal }),
     enabled: rested !== '' && rested === key,
     // A turn's words do not change once it ended; a thread's newest turn can.
-    staleTime: turnIndex === null ? 30_000 : 5 * 60_000,
+    staleTime: asked.turnIndex === null ? 30_000 : 5 * 60_000,
     retry: retrySearch,
   });
   const failure: SearchFailure | 'missing' | null =

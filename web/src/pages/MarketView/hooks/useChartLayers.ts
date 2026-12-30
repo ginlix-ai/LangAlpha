@@ -20,7 +20,7 @@
  * price share one axis label (`mergeAxisLines`). Each such call is a note in the
  * render report, which is built only when the host passes `onFrame`.
  *
- * Disabled (the Advanced chart), or with no layers, everything is torn down.
+ * Disabled (the TradingView chart), or with no layers, everything is torn down.
  */
 
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
@@ -77,7 +77,7 @@ export interface UseChartLayersArgs {
   chartRef: RefObject<IChartApi | null>;
   seriesRef: RefObject<ISeriesApi<'Candlestick'> | null>;
   chartData: readonly BarLike[] | null;
-  /** Off on the Advanced chart: nothing is drawn and every object is removed. */
+  /** Off on the TradingView chart: nothing is drawn and every object is removed. */
   enabled: boolean;
   interval: string;
   theme: 'light' | 'dark';

@@ -31,7 +31,8 @@ registerAuthReset(() => {
   copies.clear();
 });
 
-function progressLine(text: string) {
+/** A toast's second line while something runs. */
+export function progressLine(text: string) {
   return (
     <span className="inline-flex items-center gap-2 text-xs">
       <span aria-hidden="true" className="shrink-0">

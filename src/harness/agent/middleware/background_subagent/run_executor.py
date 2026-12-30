@@ -319,24 +319,28 @@ async def _run_background_task(
         # possibly-live writer. A live handler is also still appending to the
         # tracker, so the merge below waits for the same condition.
         if handler_task.done():
-            await _settle_terminal_run(
-                task,
-                ledger_status=ledger_status,
-                ledger_failure=ledger_failure,
-                registry=registry,
-                namespace_owner=None,
-            )
             try:
-                while stragglers := [w for w in task.stragglers if not w.done()]:
-                    await asyncio.wait(stragglers)
-            except asyncio.CancelledError:
-                # The outcome is settled, so a stop here only ends the wait.
-                asyncio.current_task().uncancel()
-            # The one merge for every settle path. Doing it per-branch instead
-            # enumerates the ways a run can succeed, and a run force-cancelled
-            # mid-flight ends via a CancelledError that reaches none of them —
-            # its tokens were spent upstream and would go unbilled.
-            _merge_subagent_usage(task, tracker, tool_tracker)
+                await _settle_terminal_run(
+                    task,
+                    ledger_status=ledger_status,
+                    ledger_failure=ledger_failure,
+                    registry=registry,
+                    namespace_owner=None,
+                )
+            finally:
+                try:
+                    while stragglers := [w for w in task.stragglers if not w.done()]:
+                        await asyncio.wait(stragglers)
+                except asyncio.CancelledError:
+                    # The outcome is settled, so a stop here only ends the wait.
+                    asyncio.current_task().uncancel()
+                # The one merge for every settle path. Doing it per-branch
+                # instead enumerates the ways a run can succeed, and a run
+                # force-cancelled mid-flight ends via a CancelledError that
+                # reaches none of them, nor does a restart that lands while
+                # the outcome is being settled: its tokens were spent upstream
+                # and would go unbilled.
+                _merge_subagent_usage(task, tracker, tool_tracker)
             if all(w.done() for w in task.stragglers):
                 await _release_task_ns(task, namespace_owner)
 

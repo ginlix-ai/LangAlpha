@@ -9,19 +9,17 @@ table, no locks.
 
 import asyncio
 import logging
-from dataclasses import dataclass, replace
-from typing import Literal, Optional
+from dataclasses import dataclass, field, replace
+from typing import Literal, Mapping, Optional
 
 from harness.agent.middleware.image_capture import CAPTURE_TIMEOUT_SECONDS
 from harness.core.sandbox.unreachable import unanswered_code
 from src.config.settings import get_checkpoint_flush_timeout
-from src.llms.claude_code import computer_lost
 from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+from src.server.contracts.run_times import run_times
 from src.server.contracts.status import (
-    COMPUTER_LOST_REASON,
     GATEWAY_OUTAGE_META,
     RESTART_INTERRUPTED_META,
-    RESTART_REASON_META,
     bills_subagents,
     classify_interrupts,
     drew_nothing,
@@ -30,6 +28,8 @@ from src.server.contracts.status import (
 from src.server.database.runs.hook_jobs import (
     IDLE_COMPACTION_META,
     POSTED_NOTHING_META,
+    PROMPT_SUGGESTION_META,
+    REPLY_PAYER_META,
     WAKEUP_QUIET_META,
 )
 from src.server.database.runs.lifecycle import (
@@ -37,6 +37,8 @@ from src.server.database.runs.lifecycle import (
     RunOutcome,
     get_run_settled,
 )
+from src.server.services.computer_wait import lost_computer_metadata
+from src.server.services.prompt_suggestion.context import context_for
 from src.server.services.answer_model import AnswerModel, ReplyModel, reply_model_fields
 from src.server.services.thread_status import UNREAD
 from src.server.services.runs.stream_errors import (
@@ -183,8 +185,8 @@ async def assemble_finalize_artifacts(
         persist_metadata["cancelled_by_user"] = cancelled_by_user
         if restart:
             persist_metadata[RESTART_INTERRUPTED_META] = True
-            if computer_lost(exc) is not None:
-                persist_metadata[RESTART_REASON_META] = COMPUTER_LOST_REASON
+            if exc is not None:
+                persist_metadata.update(lost_computer_metadata(exc))
     if exc is not None:
         config = getattr(handler, "agent_config", None)
         persist_metadata.update(model_call_failure(exc, config))
@@ -218,6 +220,11 @@ async def assemble_finalize_artifacts(
     agent_config = getattr(handler, "agent_config", None)
     if agent_config is not None and agent_config.feature_enabled("idle_compaction"):
         persist_metadata[IDLE_COMPACTION_META] = True
+    if payer := getattr(agent_config, "credential_payer", None):
+        persist_metadata[REPLY_PAYER_META] = payer.payer
+    if status == "completed" and agent_config is not None:
+        if (context := context_for(agent_config)) is not None:
+            persist_metadata[PROMPT_SUGGESTION_META] = context
     # Steering inputs archive on the owning response (v4 identity model:
     # steering = no run, no turn), from the steer rows this run confirmed
     # delivered.
@@ -300,6 +307,7 @@ class SettledRun:
     images: dict[str, str] | None = None
     posted_nothing: bool | None = None
     model: ReplyModel | None | object = UNREAD
+    times: Mapping[str, int] = field(default_factory=dict)
 
 
 async def settled_run(run_id: str) -> SettledRun:
@@ -317,6 +325,7 @@ async def settled_run(run_id: str) -> SettledRun:
     return SettledRun(
         images_of(row.get("replay_facts")), drew_nothing(row),
         reply_model_fields(row).get("reply_model", UNREAD),
+        run_times(row),
     )
 
 

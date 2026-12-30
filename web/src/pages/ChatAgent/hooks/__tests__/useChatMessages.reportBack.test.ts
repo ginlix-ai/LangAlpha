@@ -33,6 +33,7 @@ vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMo
 
 import { getWorkflowStatus, getReportBackStatus, replayThreadHistory, reconnectToWorkflowStream, watchThread, sendChatMessageStream, openThreadMuxStream } from '../../utils/api';
 import { useChatMessages } from '../useChatMessages';
+import type { AssistantMessage } from '@/types/chat';
 import { REPORT_BACK_IDLE_MAX_REARMS } from '../useReportBackWatch';
 import { queryKeys } from '@/lib/queryKeys';
 
@@ -252,6 +253,81 @@ describe('useChatMessages: report-back watch (hand-off → report-back)', () => 
     expect(serialized.filter((s) => s.includes('dispatch instruction'))).toHaveLength(1);
     expect(serialized.filter((s) => s.includes('dispatched both analyses'))).toHaveLength(1);
     expect(serialized.filter((s) => s.includes('summary…'))).toHaveLength(1);
+  });
+
+  it('reloads for a reply another tab regenerated, which leaves the turn count alone', async () => {
+    mockStatus.mockResolvedValue(threadStatus({ latest_turn_index: 0, latest_run_id: 'run-1' }));
+    let newest = 'run-1';
+    mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
+      onEvent({ event: 'user_message', turn_index: 0, content: 'question', role: 'user', run_id: newest });
+      onEvent({ event: 'message_chunk', turn_index: 0, role: 'assistant', agent: 'main', content_type: 'text', content: `answer of ${newest}` });
+      onEvent({ event: 'replay_done', latest_run_id: newest });
+      return Promise.resolve();
+    });
+    const { result } = renderHookWithProviders(() => useChatMessages('ws-rb', 'th-rb'));
+    await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(1));
+    await settleMountEffect();
+    await act(async () => { await result.current.reconnectIfStaleRun(); });
+    expect(mockReplay).toHaveBeenCalledTimes(1);
+
+    newest = 'run-2';
+    mockStatus.mockResolvedValue(threadStatus({ latest_turn_index: 0, latest_run_id: 'run-2' }));
+    await act(async () => { await result.current.reconnectIfStaleRun(); });
+    await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
+    await settleMountEffect();
+    expect(JSON.stringify(result.current.messages)).toContain('answer of run-2');
+    await act(async () => { await result.current.reconnectIfStaleRun(); });
+    expect(mockReplay).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads for a retry its load caught running, and only so often if the reply never comes', async () => {
+    // The status was read before the retry started, the replay after.
+    mockStatus.mockResolvedValue(threadStatus({ latest_turn_index: 0, latest_run_id: 'run-1' }));
+    mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
+      onEvent({ event: 'user_message', turn_index: 0, content: 'question', role: 'user', open_run_id: 'run-2' });
+      onEvent({ event: 'replay_done', latest_run_id: 'run-2' });
+      return Promise.resolve();
+    });
+    const { result } = renderHookWithProviders(() => useChatMessages('ws-rb', 'th-rb'));
+    await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(1));
+    await settleMountEffect();
+
+    mockStatus.mockResolvedValue(threadStatus({ latest_turn_index: 0, latest_run_id: 'run-2' }));
+    for (let check = 0; check < 6; check++) {
+      await act(async () => { await result.current.reconnectIfStaleRun(); });
+      await settleMountEffect();
+    }
+    expect(mockReplay).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not reload over a turn sent and finished while the status was being read', async () => {
+    mockStatus.mockResolvedValue(threadStatus({ latest_turn_index: 0, latest_run_id: 'run-1' }));
+    mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
+      onEvent({ event: 'user_message', turn_index: 0, content: 'question', role: 'user', run_id: 'run-1' });
+      onEvent({ event: 'message_chunk', turn_index: 0, role: 'assistant', agent: 'main', content_type: 'text', content: 'answer' });
+      return Promise.resolve();
+    });
+    const { result } = renderHookWithProviders(() => useChatMessages('ws-rb', 'th-rb'));
+    await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(1));
+    await settleMountEffect();
+
+    let answer: (s: unknown) => void = () => {};
+    mockStatus.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    let check: Promise<boolean> = Promise.resolve(true);
+    act(() => { check = result.current.reconnectIfStaleRun(); });
+    mockSend.mockImplementation(async (...args: unknown[]) => {
+      const { onEvent } = args[3] as { onEvent: (e: Record<string, unknown>) => void };
+      onEvent({ event: 'metadata', run_id: 'run-2', turn_index: 1 });
+      onEvent({ event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'text', content: 'second answer' });
+      return { disconnected: false };
+    });
+    await act(async () => { await result.current.handleSendMessage('again'); });
+    await act(async () => {
+      answer(threadStatus({ latest_turn_index: 0, latest_run_id: 'run-1' }));
+      expect(await check).toBe(false);
+    });
+    await settleMountEffect();
+    expect(mockReplay).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the SENT user bubble when a staleness reload replays a turn the user typed', async () => {
@@ -1359,6 +1435,16 @@ describe('useChatMessages: report-back watch (hand-off → report-back)', () => 
     });
     await waitFor(() => expect(closers.has('rb-1')).toBe(true));
     expect(result.current.isLoading).toBe(true); // the chained stream owns loading
+    // It attached while the ended turn's reader was still registered, and a
+    // call it puts out is its own, still running.
+    const onEvent = mockReconnect.mock.calls.find((c) => c[1] === 'rb-1')![3] as (e: Record<string, unknown>) => void;
+    await act(async () => {
+      onEvent({ event: 'tool_calls', agent: 'model', id: 'm1', role: 'assistant', tool_calls: [{ id: 'c1', name: 'Bash', args: {}, type: 'tool_call' }] });
+      onEvent({ event: 'caught_up' });
+    });
+    const call = () => result.current.messages.map((m) => (m as AssistantMessage).toolCallProcesses?.c1).find(Boolean);
+    await waitFor(() => expect(call()).toBeTruthy());
+    expect(call()).toMatchObject({ isInProgress: true });
 
     // rb-1 drains the queue; its stream ends. Pre-fix its finally saw the
     // nulled abort ref, skipped cleanup, and isLoading stayed true forever.

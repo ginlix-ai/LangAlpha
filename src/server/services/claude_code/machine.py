@@ -37,7 +37,7 @@ from harness.core.sandbox.providers.ssh_errors import connect_failure
 from harness.core.sandbox.runtime import SandboxTransientError
 from src.config.product import get_product
 from src.llms.claude_code import ClaudeTurnFailed
-from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
+from src.server.services.oauth_signin import OAuthRefusal
 from src.server.database import claude_code_plan
 from src.server.database.claude_code_plan import computer_credential, plan_credential
 from src.server.database.computer import get_computer, get_computer_roster, set_computer_setting
@@ -54,6 +54,7 @@ from .flow import MACHINE_IO_S, POLICY_BLOCKED, busy, changing, require, rows_on
 from .hosted import CLIS_KEY, automatic_clis, chosen_clis, own_clis, saved_token_runs
 from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
 from .saved import refusal_stamp, refuse, stored_row, token_hash, token_state, usable
+from .setup_token import PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Credential

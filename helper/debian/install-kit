@@ -1,0 +1,99 @@
+#!/bin/bash
+# Run as the user who will pair. Only APT needs elevation.
+set -euo pipefail
+umask 077
+fail() { echo "$*" >&2; exit 1; }
+[[ $EUID != 0 ]] || fail 'Run as the pairing user, without sudo.'
+[[ $# = 2 && $2 =~ ^[0-9a-f]{64}$ ]] || fail 'Usage: install-kit HTTPS-URL-or-file SHA256'
+# shellcheck source=/dev/null
+. /etc/os-release
+[[ $ID = ubuntu && $VERSION_ID = 22.04 ]] || fail 'This kit requires Ubuntu 22.04.'
+arch=$(dpkg --print-architecture)
+mkdir -p "$HOME/.cache"
+work=$(mktemp -d "$HOME/.cache/kit.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+case $1 in
+    https://*) /usr/lib/apt/apt-helper -o Acquire::https::AllowRedirect=false \
+        download-file "$1" "$work/kit" "SHA256:$2" ;;
+    *) cp -- "$1" "$work/kit" ;;
+esac
+cd "$work"
+echo "$2  kit" | sha256sum -c -
+tar -xf kit helper.deb
+[[ $(dpkg-deb -f helper.deb Package) = langalpha-helper &&
+   $(dpkg-deb -f helper.deb Architecture) = "$arch" ]] || fail "Expected a helper for $arch."
+helper_version=$(dpkg-deb -f helper.deb Version)
+mkdir packages lists
+tar -xOf kit packages.tar | tar -C packages -xf -
+# Do not offer a downgrade when the host has newer distribution updates.
+packages=()
+for file in "$work/helper.deb" "$work"/packages/*.deb; do
+    name=$(dpkg-deb -f "$file" Package)
+    package_arch=$(dpkg-deb -f "$file" Architecture)
+    [[ $package_arch = "$arch" || $package_arch = all ]] || fail "Unexpected architecture for $name."
+    if installed=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$name:$package_arch" 2>/dev/null) &&
+       [[ $installed != config-files\ * && $installed != not-installed\ * ]]; then
+        # A newer version can be unpacked but still waiting for configuration.
+        if [[ $name = langalpha-helper ]] &&
+           dpkg --compare-versions "${installed#* }" gt "$helper_version"; then
+            fail 'A newer helper is installed. Use an updated kit.'
+        fi
+        if [[ $installed = installed\ * ]] &&
+           dpkg --compare-versions "${installed#* }" ge "$(dpkg-deb -f "$file" Version)"; then
+            continue
+        fi
+    fi
+    packages+=("$file")
+done
+if (( ${#packages[@]} )); then
+    (umask 022
+     # Another update may have finished before APT took the lock.
+     sudo apt-get --no-install-recommends --no-remove -o Dpkg::Options::=--refuse-downgrade \
+         -o Dir::State::lists="$work/lists" install "${packages[@]}")
+fi
+# dpkg can skip a downgrade and still return success.
+[[ $(dpkg-query -W -f='${db:Status-Status} ${Version}' "langalpha-helper:$arch") = "installed $helper_version" ]] ||
+    fail 'The installed helper does not match the kit. Check the package state and kit version.'
+
+cache="$HOME/.cache/ms-playwright"
+downloads="$HOME/.langalpha/downloads"
+mkdir -p "$cache" "$downloads"
+stage=$(mktemp -d "$cache/.install.XXXXXXXX")
+trap 'rm -rf "$work" "$stage"' EXIT
+tar -xf kit -C "$stage" --exclude=packages.tar --exclude=helper.deb
+for file in "$stage"/downloads/*; do
+    name=${file##*/}
+    echo "${name%.*}  $file" | sha256sum -c -
+    tmp=$(mktemp "$downloads/.install.XXXXXXXX")
+    if ! cp "$file" "$tmp" || ! mv -fT "$tmp" "$downloads/$name"; then
+        rm -f "$tmp"
+        exit 1
+    fi
+done
+# A shared home may have the same Playwright revision for another CPU.
+usable_browser() {
+    local root=$1 layout=chrome-linux64 machine=62 chrome header candidate
+    if [[ $arch = arm64 ]]; then layout="chrome-linux-arm64"; machine=183; fi
+    [[ -d $root && ! -L $root && -f $root/INSTALLATION_COMPLETE &&
+       ! -e $root/.langalpha-launcher && ! -L $root/.langalpha-launcher ]] || return 1
+    # Built-in setup and Playwright search layouts in different orders.
+    # A revision with two executables has no single browser we can verify.
+    chrome=
+    for candidate in "$root"/{chrome-linux64,chrome-linux,chrome-linux-arm64}/chrome; do
+        [[ -x $candidate ]] || continue
+        [[ -z $chrome && -f $candidate && ! -L $candidate ]] || return 1
+        chrome=$candidate
+    done
+    [[ $chrome = "$root/$layout/chrome" || $chrome = "$root/chrome-linux/chrome" ]] || return 1
+    # ELF64 little endian, e_machine at byte offset 18.
+    [[ $(head -c 6 "$chrome") = $'\x7fELF\x02\x01' ]] || return 1
+    header=$(od -An -tu2 -j18 -N2 "$chrome") || return 1
+    [[ ${header// /} = "$machine" ]] || return 1
+    timeout -k 1 3 "$chrome" --version </dev/null >/dev/null 2>&1
+}
+for build in "$stage"/chromium-*; do
+    dest="$cache/${build##*/}"
+    if [[ ! -e $dest && ! -L $dest ]]; then mv -Tn "$build" "$dest"; fi
+    usable_browser "$dest" || fail "Unusable browser at $dest. Move it aside and retry."
+done
+echo 'Kit installed. Run langalpha-helper connect as this user.'

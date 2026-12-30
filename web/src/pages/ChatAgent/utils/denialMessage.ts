@@ -20,9 +20,7 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 export function denialMessage(err: unknown, t: Translate): string {
   const e = err as { status?: number; rateLimitInfo?: RateLimitErrorInfo };
   if (e?.status === 429 && e.rateLimitInfo) {
-    const platformUrl =
-      (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
-    return buildRateLimitError(e.rateLimitInfo, platformUrl).message;
+    return buildRateLimitError(e.rateLimitInfo, t).message;
   }
   const nameRefusal = workspaceNameErrorMessage(err, t);
   if (nameRefusal) return nameRefusal;

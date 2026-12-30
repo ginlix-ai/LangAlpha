@@ -5,6 +5,7 @@ from typing import Any, List, Literal, Optional, get_args
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from harness.core.sandbox.runtime import RuntimeHealth
 from src.config.product import get_product
 from src.config.ssh_release import RuntimeOption
 from src.server.contracts.tunnel_health import Health
@@ -191,6 +192,27 @@ class ComputerSSHPairingResponse(BaseModel):
         description="One line to run on the machine as the account the agent will use"
     )
     linux_helper_command: str | None = None
+    cli_command: str | None = Field(
+        None,
+        description=(
+            "The same install as linux_helper_command through the CLI on npm, "
+            "for a machine with Node.js"
+        ),
+    )
+    windows_command: str | None = Field(
+        None,
+        description=(
+            "One line for PowerShell on a Windows PC: it runs the "
+            "helper in a Linux environment there and keeps it running"
+        ),
+    )
+    windows_fix_link: str | None = Field(
+        None,
+        description=(
+            "Opens the program windows_command leaves on a PC, which checks its "
+            "connection and puts it right; it does nothing on any other machine"
+        ),
+    )
     linux_helper_pairing_code: str | None = None
     script_url: str = Field(
         description="The script the command runs, for reading first"
@@ -302,6 +324,7 @@ class ComputerSSHPairingReport(_ScriptForm):
     # "1" from a machine with no SSH server to dial, such as one LangAlpha's
     # helper answers for: it is reached through a tunnel or not at all.
     tunnel_only: str = ""
+    gateway_wss: str = ""
     tunnel_id: str = ""
     # The run of the command that sent this, a report or a stop.
     run: str = ""
@@ -397,8 +420,49 @@ class ComputerSSHHealth(BaseModel):
     crashes_24h: int = Field(
         0, description="Runs of the helper that followed an unclean end in the last 24 hours"
     )
+    drops_24h: int = Field(
+        0, description="Times its network lost the connection in the last 24 hours, up to 50"
+    )
+    slow: bool = Field(
+        False, description="Whether it answered too late to be used in the last 15 minutes"
+    )
     reported_at: Optional[datetime] = Field(
         None, description="When the machine last sent a signed failure report"
+    )
+
+
+class ComputerSSHAutomaticStart(BaseModel):
+    automatic_start: Optional[bool] = Field(
+        None,
+        description=(
+            "On a Windows PC, whether Windows keeps the computer's Linux "
+            "environment running by itself; null when the PC did not say, and on "
+            "any other machine"
+        ),
+    )
+
+
+class ComputerSSHInstallation(RuntimeHealth):
+    """What a check of the machine found, with ``ComputerSSHAutomaticStart``'s answer."""
+
+    automatic_start: bool | None
+
+
+class ComputerSSHRuntimeNote(BaseModel):
+    """A Python update the machine could not take, so the computer runs on
+    the environment it had."""
+
+    # A string, so a kind only a newer build knows, rolled back past, reads as other.
+    kind: str = Field(
+        description=(
+            "packages (some the user added could not move along), space (too "
+            "little free on the disk), or other, as one not known here reads"
+        )
+    )
+    packages: List[str] = Field(default_factory=list, description="With packages: which")
+    reason: str = Field("", description="What stood in the way, as far as known")
+    at: datetime = Field(
+        description="When it was last tried; a start tries again once a day has passed"
     )
 
 
@@ -460,6 +524,31 @@ class ComputerSSHInfo(BaseModel):
             "those (on a Mac, the desktop app)"
         ),
     )
+    helper_install: Optional[Literal["standalone", "package"]] = Field(
+        None,
+        description=(
+            "How a Linux machine's helper was installed: by the standalone installer "
+            "or as an APT package; null elsewhere, and until it was looked at"
+        ),
+    )
+    helper_auto_update: Optional[bool] = Field(
+        None,
+        description=(
+            "Whether a standalone helper is updated by this server on its own; null for "
+            "any other, which its app or package manager updates"
+        ),
+    )
+    helper_newer: Optional[str] = Field(
+        None,
+        description="The Linux helper version this server has, when newer than the machine's",
+    )
+    helper_update_failed: bool = Field(
+        False,
+        description=(
+            "The last update of a standalone helper did not work, so it stays on the "
+            "version before; tried again once a day"
+        ),
+    )
     helper: bool = Field(
         False,
         description=(
@@ -478,7 +567,7 @@ class ComputerSSHInfo(BaseModel):
     )
     distro: Optional[str] = Field(
         None,
-        description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS")',
+        description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS", "Windows (Ubuntu 24.04 LTS)" in WSL)',
     )
     arch: Optional[str] = Field(
         None, description="The processor architecture, as uname -m names it"
@@ -486,6 +575,9 @@ class ComputerSSHInfo(BaseModel):
     cpu: Optional[str] = Field(None, description="The processor as the system names it")
     cores: Optional[int] = None
     memory_bytes: Optional[int] = None
+    runtime_note: Optional[ComputerSSHRuntimeNote] = Field(
+        None, description="A Python update that did not install; null when there is none"
+    )
     key_line_note: Optional[str] = Field(
         None,
         description=(
@@ -501,6 +593,15 @@ class ComputerSSHKeepAwakeRequest(BaseModel):
         description=(
             "Whether the machine is kept awake while plugged in, so the agent can reach it; "
             "a machine's choice, shared by every computer on it, and sent to its helper at once"
+        )
+    )
+
+
+class ComputerSSHHelperUpdatesRequest(BaseModel):
+    auto_update: bool = Field(
+        description=(
+            "Whether this server updates the machine's standalone Linux helper on its "
+            "own; a machine's choice, shared by every computer on it"
         )
     )
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Dict, Optional
+from typing import TYPE_CHECKING, Dict, Optional
 
 from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
@@ -17,23 +17,12 @@ from harness.agent.middleware.background_subagent.registry import (
 from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
     read_task_result,
 )
+from src.llms.reply_end import last_words
+
+if TYPE_CHECKING:
+    from src.server.services.history.slices import SpanDelta
 
 logger = logging.getLogger(__name__)
-
-
-def _message_text(msg) -> str:
-    """Plain text of a LangChain message (string or block-list content)."""
-    content = getattr(msg, "content", "")
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):
-        parts = [
-            block.get("text", "")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
-        ]
-        return "\n".join(p for p in parts if p).strip()
-    return ""
 
 
 async def _task_history(thread_id: str, task_id: str):
@@ -75,18 +64,21 @@ async def resolve_task_result_text(
     Only sound once the run is known to have finished — a caller holding a
     failed/unknown verdict wants ``resolve_archived_result_text`` instead.
     """
-    history = await _task_history(thread_id, task_id)
+    return task_result_text(await _task_history(thread_id, task_id), task_run_id)
+
+
+def task_result_text(
+    history: SpanDelta, task_run_id: str | None, *, archived_only: bool = False
+) -> str | None:
+    """The answer a task's ``history`` holds, as ``resolve_task_result_text``
+    derives it; ``archived_only`` for a history that may run past the run."""
     if task_run_id:
         archived = read_task_result(history.new_ui_records, task_run_id)
         if archived:
             return archived
-    for msg in reversed(history.messages):
-        if getattr(msg, "type", None) != "ai":
-            continue
-        text = _message_text(msg)
-        if text:
-            return text
-    return None
+    if archived_only:
+        return None
+    return last_words(history.messages) or None
 
 
 class BackgroundRegistryStore:
@@ -233,6 +225,11 @@ class BackgroundRegistryStore:
             extra={"thread_id": thread_id, "cancelled": cancelled, "force": force},
         )
         return cancelled
+
+    @staticmethod
+    def unfinished_bills() -> set[asyncio.Task]:
+        """The bills of resumed subagents' earlier rounds still being written."""
+        return BackgroundTaskRegistry.unfinished_bills()
 
     async def cancel_all(self, *, force: bool = False) -> int:
         async with self._lock:

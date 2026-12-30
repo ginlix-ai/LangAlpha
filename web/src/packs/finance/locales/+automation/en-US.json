@@ -26,7 +26,15 @@
     "moveFromOpen": "{{symbol}} {{arrow}}{{pct}}% from open",
     "moveFromClose": "{{symbol}} {{arrow}}{{pct}}% from close",
     "recurringEvery": "Recurring ({{hours}}h)",
-    "recurringDaily": "Recurring (daily)"
+    "recurringDaily": "Recurring (daily)",
+    "index": {
+      "SPX": "S&P 500",
+      "DJI": "Dow Jones Industrial Average",
+      "COMP": "Nasdaq Composite",
+      "NDX": "Nasdaq 100",
+      "RUT": "Russell 2000",
+      "VIX": "CBOE Volatility Index"
+    }
   },
   "priceSymbolInvalid": "Enter a valid ticker, like AAPL or SPX.",
   "instructionSymbolUnfilled": "Replace {symbol} in the instruction with the company or ticker to cover.",

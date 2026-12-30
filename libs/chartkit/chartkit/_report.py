@@ -10,6 +10,8 @@ from ._util import fmt_time
 
 _LIST_MAX = 8
 
+_VOLUME = {"session": "volume", "profile": "volume profile", "bubbles": "volume bubbles"}
+
 _FRAMED = {
     "layer": "framed on the layer, as the user's chart frames it when the layer lands",
     "user": "the user's window",
@@ -23,6 +25,7 @@ def report(job: SnapshotJob, rendered: Rendered) -> str:
     w, h = rendered.size
     lines = [f"Snapshot of {job.symbol} {job.timeframe} ({job.theme}, {w}x{h} px): {job.path}", job.look_line]
     lines.append(_view_line(job, rendered, chart))
+    lines.extend(_drawn_line(job, rendered))
     lines.extend(_bars_lines(job, job.bars, chart))
     lines.extend(job.notes)
     if job.layer is not None:
@@ -77,6 +80,21 @@ def _view_line(job: SnapshotJob, rendered: Rendered, chart: pd.Series) -> str:
             seg += (f" The user's chart is on {ulo} to {uhi} now; publishing frames it as shown here. "
                     f'c.snapshot(view="user") shows their current window.')
     return seg + fallback
+
+
+def _drawn_line(job: SnapshotJob, rendered: Rendered) -> list[str]:
+    """What the chart draws by itself, as the page says it did, and whose choice that is."""
+    drawn = (rendered.view or {}).get("settings")
+    if not isinstance(drawn, dict):
+        return []
+    parts = [_VOLUME.get(v, str(v)) for v in drawn.get("volume") or []]
+    parts += [f"MA {p}" for p in drawn.get("ma") or []]
+    if drawn.get("rsi"):
+        parts.append(f"RSI {drawn['rsi']}")
+    looks = [f"{drawn['candle']} candles"] if drawn.get("candle", "standard") != "standard" else []
+    looks += [f"{drawn['scale']} scale"] if drawn.get("scale", "normal") != "normal" else []
+    whose = "as the user has it set" if job.settings else "the defaults; the user's chart may differ"
+    return [f"The chart itself draws {', '.join(parts + looks) or 'only candles'} ({whose})."]
 
 
 def _us_intraday(job: SnapshotJob) -> bool:

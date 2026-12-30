@@ -13,7 +13,7 @@
  * It is sized for a host that keeps its height for the chart: the ticker
  * legend and the host's actions ride the chart's toolbar row, the day's
  * figures a thin row beneath, the host frames the chart as a card, bars pack
- * across the width, light chart only, and no company overview, whose
+ * across the width, our chart only, and no company overview, whose
  * full-height sheet has no room beside a narrow chart.
  */
 
@@ -23,11 +23,13 @@ import type { Freshness } from '@/types/market';
 import { displayOverrideFromHit, type SymbolDisplayOverride } from '@/lib/displayName';
 import { displaySpelling } from '@/lib/bars/exchanges';
 
-import MarketChart from './MarketChart';
+import MarketChart, { type ChartSnapshot, type MarketChartHandle } from './MarketChart';
+import { captureLayout } from '@/packs/finance/chartCapture/captureChart';
 import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
 import { LayoutPicker } from '@/packs/finance/marketLayouts/LayoutPicker';
 import { useLayoutLibrary, type Library } from '@/packs/finance/marketLayouts/useMarketLayouts';
 import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
+import type { ReplayRequest } from '@/packs/finance/replay/useChartReplay';
 import { MarketDataWSProvider, useMarketDataWSContext } from '../contexts/MarketDataWSContext';
 import { useStockData } from '../hooks/useStockData';
 import { useStockQuoteModel } from '../hooks/useStockQuoteModel';
@@ -36,10 +38,19 @@ import { useChartLegendSlots } from '../hooks/useChartLegendSlots';
 interface LayoutTab {
   spec: { layoutId?: string };
   select: (id?: string) => void;
-  contextRef: React.RefObject<(() => string) | null>;
+}
+
+/** What is on screen on a surface: the picture, and what it shows in words. */
+export interface SurfaceSnapshot extends ChartSnapshot {
+  /** The layout's name, on one. It has no span: each of its panes has its own. */
+  layout?: string;
+  /** Its panes' intervals. */
+  timeframes?: string[];
 }
 
 interface MarketChartSurfaceProps {
+  /** Takes a picture of the surface as it is; null while it shows no chart, and it rejects where one cannot be drawn. */
+  snapshotRef?: React.Ref<() => Promise<SurfaceSnapshot | null>>;
   layoutTab?: LayoutTab;
   symbol: string;
   /** Initial chart interval (e.g. '1day'); switchable in place via the toolbar. */
@@ -55,6 +66,12 @@ interface MarketChartSurfaceProps {
   headerActions?: React.ReactNode;
   /** The owner's comments on the chart, for a host that keeps and sends them. */
   comments?: ChartCommentsHost | null;
+  /** An account to replay on the chart (`MarketChart`'s `replay`). A layout draws no replay, so one asked for shows the chart. */
+  replay?: ReplayRequest | null;
+  /** The host shows the surface (`MarketChart`'s `active`); false while it is kept mounted out of sight. */
+  active?: boolean;
+  /** Drawn among a page's own content (`MarketChart`'s `embedded`). */
+  embedded?: boolean;
 }
 
 /** The chart sits as a card inset on the panel's own page ground, not a
@@ -70,8 +87,12 @@ function MarketChartSurfaceInner({
   onSwitchSymbol,
   headerActions,
   comments = null,
+  replay = null,
+  active = true,
+  embedded = false,
   library,
   layoutTab,
+  snapshotRef,
 }: MarketChartSurfaceProps & { library?: Library }): React.ReactElement {
   const {
     prices: wsPrices,
@@ -82,6 +103,15 @@ function MarketChartSurfaceInner({
   } = useMarketDataWSContext();
 
   const captureRef = React.useRef<HTMLDivElement>(null);
+  const contextRef = React.useRef<(() => string) | null>(null);
+  const chartRef = React.useRef<MarketChartHandle>(null);
+  const onLayout = !!library?.keyId && !!layoutTab && !replay;
+  const layoutName = library?.layout?.name;
+  React.useImperativeHandle(snapshotRef, () => async () => {
+    if (!onLayout) return await chartRef.current?.snapshot() ?? null;
+    if (!captureRef.current) return null;
+    return { ...await captureLayout(captureRef.current, () => contextRef.current?.()), layout: layoutName };
+  }, [onLayout, layoutName]);
   const trail = library ? <><LayoutPicker library={library} />{headerActions}</> : headerActions;
   const [selectedInterval, setSelectedInterval] = useState<string>(timeframe);
   // The tab owns the timeframe: a card opened at 1min onto a tab showing 1day
@@ -95,7 +125,6 @@ function MarketChartSurfaceInner({
   // reads it; the chart resets it to null on a symbol switch.
   const [marketPhase, setMarketPhase] = useState<string | null>(null);
   const wsHasData = wsPrices.has(symbol);
-  const streamsLive = wsStatus === 'connected' && wsHasData;
 
   const {
     stockInfo,
@@ -104,7 +133,7 @@ function MarketChartSurfaceInner({
     overviewData,
     overlayData,
     marketStatus,
-  } = useStockData({ selectedStock: symbol, streamsLive });
+  } = useStockData(symbol);
 
   // Subscribe to the live feed for this symbol.
   useEffect(() => {
@@ -172,10 +201,11 @@ function MarketChartSurfaceInner({
       }}
     >
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', padding: PADDING }}>
-        {library?.keyId && layoutTab ? (
-          <LayoutSurface library={library} symbol={symbol} contextRef={layoutTab.contextRef} captureRef={captureRef}
+        {library && onLayout ? (
+          <LayoutSurface library={library} symbol={symbol} contextRef={contextRef} captureRef={captureRef}
             lead={legend.toolbarLead} trail={trail} stats={legend.toolbarSubrow} />
         ) : <MarketChart
+          ref={chartRef}
           symbol={symbol}
           interval={selectedInterval}
           workspaceId={workspaceId ?? null}
@@ -192,13 +222,15 @@ function MarketChartSurfaceInner({
           wsStatus={wsStatus}
           marketStatus={marketStatus}
           defaultView="fill"
-          modeSwitcher={false}
           comments={comments}
           toolbarLead={legend.toolbarLead}
           toolbarLeadKey={legend.toolbarLeadKey}
           measureToolbarLead={legend.measureToolbarLead}
           toolbarTrail={trail}
           toolbarSubrow={legend.toolbarSubrow}
+          replay={replay}
+          active={active}
+          embedded={embedded}
         />}
       </div>
     </div>

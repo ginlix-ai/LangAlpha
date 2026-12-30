@@ -1,6 +1,11 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
+import commodityCodes from '../../__tests__/__fixtures__/commodity_codes.json';
+import { quotePlaces } from '../currencyDisplay';
 import {
+  CODE_CURRENCY,
+  COMMODITY_CODES,
   FOREIGN_EXCHANGES,
   US_MARKET_TZ,
   currencyForSymbol,
@@ -8,6 +13,7 @@ import {
   isIndexFamilySpelling,
   isIndexListing,
   isUSEquity,
+  minorUnitPlacesForSymbol,
   quoteCurrency,
   regularHoursForSymbol,
   timezoneForSymbol,
@@ -41,6 +47,23 @@ describe('exchange suffix table', () => {
     expect(currencyForSymbol('800000.HK')).toBe('HKD');
     expect(currencyForSymbol('90000.HK')).toBe('HKD');
     expect(timezoneForSymbol('80700.HK')).toBe('Asia/Hong_Kong');
+  });
+
+  it('holds the code ranges the server does, and only those', () => {
+    // Held to the server's registry by tests/unit/test_code_currency_contract.py.
+    const contract = readFileSync(new URL('../../__tests__/__fixtures__/code_currency.json', import.meta.url), 'utf8');
+    expect(CODE_CURRENCY).toEqual(JSON.parse(contract));
+  });
+
+  it('prices HKEX dollar counters and B-shares in the currency they trade in', () => {
+    for (const symbol of ['9000.HK', '9599.HK', '09074.HK', '900901.SH', '900901.SS']) {
+      expect(currencyForSymbol(symbol), symbol).toBe('USD');
+    }
+    for (const symbol of ['8999.HK', '9600.HK', '9988.HK', '200002.SZ']) {
+      expect(currencyForSymbol(symbol), symbol).toBe('HKD');
+    }
+    expect(currencyForSymbol('900901.SZ')).toBe('CNY');
+    expect(currencyForSymbol('600519.SH')).toBe('CNY');
   });
 
   it('defaults unmapped / US symbols to USD', () => {
@@ -216,5 +239,26 @@ describe('index-ness', () => {
     expect(quoteCurrency(null, '^GSPC')).toBeNull();
     expect(quoteCurrency(null, '600519.SH')).toBe('CNY');
     expect(quoteCurrency('USD', 'AAPL')).toBe('USD');
+  });
+});
+
+describe('commodity codes', () => {
+  it('reads a commodity as no stock, with every bar counted', () => {
+    for (const code of ['GCUSD', 'ZCUSX', 'zcusx']) {
+      expect(isUSEquity(code)).toBe(false);
+      expect(regularHoursForSymbol(code)).toBeNull();
+      expect(timezoneForSymbol(code)).toBe('America/New_York');
+      expect(currencyForSymbol(code)).toBe('USD');
+    }
+    expect(isUSEquity('DFUSX')).toBe(true);
+  });
+
+  it('holds the codes the server does, and only those', () => {
+    expect(Object.fromEntries(COMMODITY_CODES.map((code) => [code, minorUnitPlacesForSymbol(code)]))).toEqual(commodityCodes);
+  });
+
+  it('keeps the quarter cent of a price quoted in cents', () => {
+    expect(quotePlaces('ZCUSX', { currency: 'USD', price: 4.4575 })).toBe(4);
+    expect(quotePlaces('GCUSD', { currency: 'USD', price: 3646.7 })).toBe(2);
   });
 });

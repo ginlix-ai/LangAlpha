@@ -58,6 +58,15 @@ export interface ComputerSsh {
    *  machine awake or run diagnostics; updating the app on that machine
    *  brings them. Absent from an older server. */
   helper_outdated?: boolean;
+  /** How a Linux machine's helper was installed; null elsewhere and until the
+   *  server looked. Absent, with the three below, from an older server. */
+  helper_install?: 'standalone' | 'package' | null;
+  /** Whether the server updates a standalone helper on its own; null for any other. */
+  helper_auto_update?: boolean | null;
+  /** The Linux helper version the server has, when newer than the machine's. */
+  helper_newer?: string | null;
+  /** The last update of a standalone helper did not work, so it stays on the version before. */
+  helper_update_failed?: boolean;
   /** The tunnel is down because its machine paired again, as with another account or server. Reconnecting brings it back. */
   paired_elsewhere?: boolean;
   /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */
@@ -81,6 +90,19 @@ export interface ComputerSsh {
    *  server words it: that it cannot carry a restriction the service asks of
    *  it. Null when there is nothing to say, and from an older server. */
   key_line_note?: string | null;
+  /** A Python update the machine could not take, so it runs on the
+   *  environment it had. Null when there is none, and from an older server. */
+  runtime_note?: ComputerRuntimeNote | null;
+}
+
+export interface ComputerRuntimeNote {
+  /** A kind this build does not know reads as `other`. */
+  kind: 'packages' | 'space' | 'other' | (string & {});
+  packages: string[];
+  /** What stood in the way, in the server's words; empty when not known. */
+  reason: string;
+  /** When it was last tried. */
+  at: string;
 }
 
 /**
@@ -112,6 +134,10 @@ export interface ComputerSshHealth {
   helper_version: string | null;
   /** Unclean ends of the helper in the last 24 hours. */
   crashes_24h: number;
+  /** Times its network lost the connection in the last 24 hours. Absent from an older server. */
+  drops_24h?: number;
+  /** It answered too late to be used in the last few minutes. Absent from an older server. */
+  slow?: boolean;
   /** When the helper last sent a failure report. */
   reported_at: string | null;
 }
@@ -241,15 +267,23 @@ export interface ComputerMakePrimaryIntent {
 }
 
 /**
- * `waiting_for_home` while Home's move `move_id` runs; `home_did_not_move`
+ * `moving_workspaces` while the ones the user keeps go, one at a time;
+ * `workspaces_not_moved` when `workspace_name` could not, so it and the
+ * computer stay; `waiting_for_home` while Home's move `move_id` runs; `home_did_not_move`
  * when it failed or was cancelled, and the computer stays primary;
- * `not_removed` when Home moved but the remove was then refused; `removed`
+ * `not_removed` when all moved but the remove was then refused; `removed`
  * once the computer is gone, `removed` saying what it left behind (null when
  * that was not recorded).
  */
 export interface ComputerRemoval {
-  state: 'waiting_for_home' | 'home_did_not_move' | 'not_removed' | 'removed';
+  state: 'moving_workspaces' | 'workspaces_not_moved' | 'waiting_for_home' | 'home_did_not_move' | 'not_removed' | 'removed';
   move_id: string;
+  /** Workspaces moved off it so far, out of `to_move`. Absent from an older server. */
+  moved?: number;
+  to_move?: number;
+  /** The workspace moving, or the one that could not. */
+  workspace_id?: string | null;
+  workspace_name?: string | null;
   error: ComputerIntentError | null;
   removed?: ComputerRemoveResponse | null;
 }
@@ -266,6 +300,9 @@ export interface ComputerStartFailure {
   /** On `folder_marked`: the computer whose folder it is, one this account
    *  does not have. */
   owner?: string | null;
+  /** On `folder_marked`: whether that computer's setup never finished, so
+   *  nothing has run there. Null or absent where the server doesn't know. */
+  owner_unfinished?: boolean | null;
   remedy: StartFailureRemedy;
   at: string;
 }
@@ -276,6 +313,8 @@ export type ComputerReinstall =
       folder: 'take_back';
       /** The computer the user was shown holding the folder (`start_failure.owner`). */
       take_over?: string;
+      /** The user was told that computer never finished its setup, so one that has since is refused. */
+      take_over_unfinished?: boolean;
     }
   | {
       folder: 'new';
@@ -433,6 +472,8 @@ export interface ComputerProvidersResponse {
   providers: ComputerProviderOption[];
   /** Whether this server runs a tunnel gateway, which a machine that cannot be dialed connects out to. */
   tunnels: boolean;
+  /** Whether a pairing here gives a command that adds a Windows PC. */
+  windows?: boolean;
 }
 
 // --- Workspace move ---
@@ -588,6 +629,12 @@ export interface SshPairing {
   /** `echo 'url = "<script_url>"' | curl -fsSL -K - | sh`, run on the machine as the login to use. */
   command: string;
   linux_helper_command?: string | null;
+  /** The same install through the CLI on npm, for a machine with Node.js. */
+  cli_command?: string | null;
+  /** One line for PowerShell on a Windows PC. */
+  windows_command?: string | null;
+  /** Opens, on a Windows PC that command connected, the program there that puts its connection right. */
+  windows_fix_link?: string | null;
   linux_helper_pairing_code?: string | null;
   script_url: string;
   expires_at: string;

@@ -51,11 +51,6 @@ export interface ContentProjection {
   /** Every text is work, none a reply: the reply posted a message, or its
    *  turn's prose is work (`ContentInput.proseIsWork`). */
   proseIsWork: boolean;
-  /** A background task is still running under a turn whose stream has ended. */
-  hasPinnedLive: boolean;
-  /** When the last such task stopped, once none is running. The turn was live
-   *  until then, so this is what its fold measures to. */
-  pinnedSettledAt: number | null;
   /** What it was built from, its scope included, so a rebuild for the clock
    *  (`refreshProjection`) builds from the same. A projection
    *  `shareProjection` hands back keeps the input it was first built from,
@@ -162,7 +157,6 @@ function shareProjection(next: ContentProjection, prev: ContentProjection | unde
   const preparingToolCall = next.preparingToolCall && prev.preparingToolCall
     && samePreparing(next.preparingToolCall, prev.preparingToolCall) ? prev.preparingToolCall : next.preparingToolCall;
   if (unchanged && preparingToolCall === prev.preparingToolCall && next.nextExpiry === prev.nextExpiry
-    && next.hasPinnedLive === prev.hasPinnedLive && next.pinnedSettledAt === prev.pinnedSettledAt
     && sameLeft(next.input.leftToReports, prev.input.leftToReports)
     // Turns every text's role with no block changing.
     && next.proseIsWork === prev.proseIsWork
@@ -236,7 +230,7 @@ export function projectContent(input: ContentInput, prev?: ContentProjection): C
   const preparingToolCall = preparingCallsOf(input.pendingToolCallChunks, input.toolCallProcesses,
     input.conversation ? HIDDEN_IN_CONVERSATION : HIDDEN_TOOL_CALL_NAMES);
   const groups = groupSegments(input.segments);
-  const { blocks, nextExpiry, pinnedLive, pinnedSettledAt } = buildRenderBlocks(groups, {
+  const { blocks, nextExpiry } = buildRenderBlocks(groups, {
     ...input, preparing: preparingToolCall !== null,
   });
   const roles = new Map<string, FoldRole>();
@@ -262,7 +256,7 @@ export function projectContent(input: ContentInput, prev?: ContentProjection): C
   }
   return shareProjection({
     blocks, roles, nextExpiry, preparingToolCall, lastTextKey, textCount, textsFollowed: readFollows(groups, input.toolCallProcesses),
-    hasRetained, hasProcess, proseIsWork, hasPinnedLive: pinnedLive, pinnedSettledAt, input,
+    hasRetained, hasProcess, proseIsWork, input,
   }, prev);
 }
 
@@ -503,8 +497,8 @@ const CALL_CARDS = new Set<RenderBlock['type']>(['agent_message', 'conversation_
 
 /**
  * The text block still being written, or -1. Only the last one is, and only
- * with no activity after it and no tool call running: prose the model turned
- * away from is finished and shows whole. The renderer gates this block alone,
+ * with no activity after it: prose the model turned away from is finished and
+ * shows whole. The renderer gates this block alone,
  * and the streaming indicator waits on it alone, so both read it from here.
  */
 export function streamingTextBlockIndex(blocks: RenderBlock[]): number {
@@ -513,11 +507,7 @@ export function streamingTextBlockIndex(blocks: RenderBlock[]): number {
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     if (b.type === 'text') text = i;
-    if (CALL_CARDS.has(b.type)) activity = i;
-    if (b.type === 'activity') {
-      if (b.items.some((item) => item._liveState === 'active' && item.type === 'tool_call')) return -1;
-      activity = i;
-    }
+    if (b.type === 'activity' || CALL_CARDS.has(b.type)) activity = i;
   }
   return activity < text ? text : -1;
 }

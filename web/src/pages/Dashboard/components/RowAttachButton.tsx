@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Paperclip } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
+import { authSessionCheck } from '@/lib/authResets';
 import { ContextBus } from '@/lib/contextBus';
 import { getWidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import { useToast } from '@/components/ui/use-toast';
@@ -38,8 +39,12 @@ export function RowAttachButton({ instanceId, rowId, className }: RowAttachButto
     e.preventDefault();
     if (busy) return;
     setBusy(true);
+    const sameSession = authSessionCheck();
     try {
       const snapshot = await getWidgetContextSnapshot(instanceId, rowId);
+      // A row can take a fetch to load: one that lands after a sign-out or
+      // account switch must not reach the next account's chat box.
+      if (!sameSession()) return;
       if (!snapshot) {
         toast({
           variant: 'destructive',

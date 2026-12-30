@@ -347,13 +347,13 @@ async def test_a_pin_on_a_claude_code_row_runs_only_where_claude_code_runs(rows,
     Code has no runtime for it, so it runs as inherit, whichever writer
     pinned it."""
     on_plan.return_value = True
-    rows += [_custom("macro-desk", model="claude-sonnet-5-5-code")]
+    rows += [_custom("macro-desk", model="claude-sonnet-5-6-code")]
     plugin_rows += [_plugin_row("desk", model="claude-haiku-5-5-code")]
 
     resolved = await _resolve(claude_code=claude_code)
 
     pins = (resolved.definitions["macro-desk"].model, resolved.definitions["desk"].model)
-    assert pins == (("claude-sonnet-5-5-code", "claude-haiku-5-5-code") if claude_code else (None, None))
+    assert pins == (("claude-sonnet-5-6-code", "claude-haiku-5-5-code") if claude_code else (None, None))
 
 
 def _system(tier=None, provider="p-1") -> tuple[str, dict]:

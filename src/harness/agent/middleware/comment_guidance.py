@@ -284,7 +284,6 @@ class CommentGuidanceMiddleware(AgentMiddleware):
         row = guidance_row(sends, drawing=self.drawing, stated=stated_in_view(state))
         if row is None:
             return None
-        # No ids: the Pregel path mints them for a row a hook returns.
         return {"messages": [build_update_message(row)]}
 
 

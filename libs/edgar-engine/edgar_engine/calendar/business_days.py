@@ -38,6 +38,7 @@ CLOSURES: dict[date, str] = {
     date(2025, 1, 9): "National day of mourning (President Carter)",
     date(2025, 12, 24): "Executive order closing federal agencies",
     date(2025, 12, 26): "Executive order closing federal agencies",
+    date(2026, 12, 24): "Executive order closing federal agencies",
 }
 
 

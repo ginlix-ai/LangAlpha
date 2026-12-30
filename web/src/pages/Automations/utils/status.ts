@@ -12,7 +12,7 @@ import { AlertCircle, Clock, Pause, type LucideIcon } from 'lucide-react';
 import type {
   Automation, AutomationExecution, ExecutionStatus, FailureReason, SkipReason, WaitReason,
 } from '@/types/automation';
-import { buildRateLimitError, type PageLinkSpec } from '@/utils/rateLimitError';
+import { denialLinks, type PageLinkSpec } from '@/utils/rateLimitError';
 import { listens } from './triggerKinds';
 
 export function isRunLive(status: ExecutionStatus): boolean {
@@ -234,15 +234,12 @@ export function automationActions(a: Automation): AutomationActions {
   };
 }
 
-/** The same fallback every caller of the quota denial builder uses. */
-const PLATFORM_URL = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
-
 /** Where a run a usage limit stopped sends the reader: the plan and usage
  *  pages every quota denial offers, from the builder that words them, so an
  *  automation never links somewhere a chat would not. */
 export function usageLimitLinks(run: AutomationExecution): PageLinkSpec[] {
   if (!isRunFailed(run.status) || run.failure_reason !== 'usage_limit') return [];
-  return buildRateLimitError({ message: run.error_message ?? undefined }, PLATFORM_URL).links ?? [];
+  return denialLinks() ?? [];
 }
 
 /** Where the chat sends a reader to manage their models and the keys behind

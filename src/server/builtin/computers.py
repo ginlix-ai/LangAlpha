@@ -44,6 +44,9 @@ PACK = Pack(
             # claim on each row in Postgres dedups it across workers.
             singleton("AbandonedSandboxSweeper", "src.server.services.abandoned_sandbox_sweep"),
             singleton("RuntimeUpgradeScanner", "src.server.services.runtime_upgrade"),
+            # Moves Linux machines' own helpers to the release served here; a
+            # claim on each tunnel's row in Postgres dedups it across workers.
+            singleton("HelperUpdateSweeper", "src.server.services.ssh_helper_updates"),
         ),
     ),
 )

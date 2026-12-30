@@ -65,10 +65,10 @@ def _refresh_launching_turn(thread_id: Any, parent_run_id: Any) -> None:
 
 async def record_lane_images(
     thread_id: str, response_id: str, task_id: str, images: Dict[str, str]
-) -> None:
+) -> bool:
     """Record a lane's captured images on the runs the turn launched for it,
     then re-project that turn, whose stored lines were keyed on the facts
-    before these.
+    before these. False when it launched none, as for a workflow's child.
 
     Raises on a failed write: once the archive retires the lane's capture
     stream, this map is the only record of where its images went.
@@ -78,6 +78,7 @@ async def record_lane_images(
     )
     if recorded:
         _refresh_launching_turn(thread_id, response_id)
+    return recorded
 
 
 class SubagentRunCoordinator:
@@ -354,6 +355,13 @@ class SubagentRunCoordinator:
             # The launching turn's replay could not be stored while this run
             # still wrote; now it can.
             _refresh_launching_turn(self.thread_id, run.get("parent_run_id"))
+            # Search finds what a task reported after its turn ended.
+            try:
+                from src.server.services.search.tasks import schedule_task_search_index
+
+                schedule_task_search_index(self.thread_id)
+            except Exception:
+                pass
             if not defer_run_end:
                 await self._append_v2_frame(
                     task_run_id,

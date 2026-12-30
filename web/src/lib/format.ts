@@ -137,6 +137,7 @@ export const compactNumber = createFormatter({ notation: 'compact', maximumFract
 export const grouped = createFormatter({ maximumFractionDigits: 3 });
 export const grouped2 = createFormatter({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const integer = createFormatter({ maximumFractionDigits: 0 });
+export const oneDecimal = createFormatter({ maximumFractionDigits: 1 });
 // A share as a whole percent, from a ratio: `0.284 → "28%"`.
 export const percent = createFormatter({ style: 'percent', maximumFractionDigits: 0 });
 
@@ -199,14 +200,13 @@ export function formatWallClockRange(fromSecs: number, toSecs: number, locale: s
   return wallClockRange(locale).formatRange(new Date(a * 1000), new Date(b * 1000));
 }
 
-const byteAmount = createFormatter({ maximumFractionDigits: 1 });
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
 // A byte count in the largest binary unit it reaches, one decimal under ten
 // (`40960 → "40 KB"`, `1536 → "1.5 KB"`). The number follows the locale; the
 // unit symbols are the same everywhere, spaced so zh-CN reads `256 MB` too.
 export function formatBytes(bytes: number, locale: string): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return `${byteAmount(0, locale)} B`;
+  if (!Number.isFinite(bytes) || bytes < 0) return `${oneDecimal(0, locale)} B`;
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
@@ -219,7 +219,7 @@ export function formatBytes(bytes: number, locale: string): string {
     unit += 1;
   }
   const shown = unit === 0 || value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
-  return `${byteAmount(shown, locale)} ${BYTE_UNITS[unit]}`;
+  return `${oneDecimal(shown, locale)} ${BYTE_UNITS[unit]}`;
 }
 
 const _RELATIVE_STEPS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
@@ -270,7 +270,7 @@ export function relativeTime(
 }
 
 const weekdayClockTime = createDateFormatter({ weekday: 'long', hour: 'numeric', minute: '2-digit' });
-const monthDayClockTime = createDateFormatter({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const monthDayClockTime = createDateFormatter({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const fullDateTime = createDateFormatter({ dateStyle: 'full', timeStyle: 'long' });
 

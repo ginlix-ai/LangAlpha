@@ -21,7 +21,7 @@ _THREAD_COLUMN_NAMES = (
     "conversation_thread_id", "workspace_id", "current_status", "msg_type",
     "thread_index", "title", "platform", "metadata", "is_shared", "is_pinned",
     "archived_at", "llm_model", "subagents_allowed", "reasoning_effort",
-    "fast_mode", "bot_id", "bot_role", "group_chat", "created_at", "updated_at",
+    "speed", "bot_id", "bot_role", "group_chat", "created_at", "updated_at",
 )
 _THREAD_COLUMNS = ", ".join(_THREAD_COLUMN_NAMES)
 # For a query that joins another table under the ``t`` alias.
@@ -35,14 +35,76 @@ BOT_WORK = "work"
 
 
 def bot_conversation(alias: str = "t") -> str:
-    """Whether thread ``alias`` is a bot's own conversation. Spelled as
-    ``uq_threads_bot_conversation``'s predicate, so that index serves it."""
+    """Whether thread ``alias`` is a bot's own conversation: a person's
+    bot's one, or a workspace bot's: a private chat with one person, or a
+    chat conversation, where one group chat's calls run (migration 190)."""
     return f"{alias}.bot_role = '{BOT_CONVERSATION}'"
 
 
 def conversation_of(bot_id_sql: str, alias: str = "t") -> str:
-    """Whether thread ``alias`` is the conversation of the bot
-    ``bot_id_sql`` names: one thread at most."""
+    """Whether thread ``alias`` is the one conversation of the person's bot
+    ``bot_id_sql`` names. A workspace bot has none that is the bot's alone
+    (:func:`member_chat_of`, :func:`chat_conversation_of`), so this finds
+    nothing for one. Spelled as ``uq_threads_bot_calls``' predicate, so that
+    index serves it."""
+    return (
+        f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
+        f" AND {alias}.bot_member_id IS NULL AND {alias}.bot_chat_id IS NULL"
+    )
+
+
+def chat_conversation_of(bot_id_sql: str, chat_id_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is the conversation where the workspace bot
+    ``bot_id_sql`` answers the group chat ``chat_id_sql``: one thread at
+    most. Spelled as ``uq_threads_bot_chat``'s predicate, so that index
+    serves it."""
+    return (
+        f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
+        f" AND {alias}.bot_chat_id = {chat_id_sql}"
+    )
+
+
+def calls_conversation_of(bot_id_sql: str, chat_id_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is where the bot ``bot_id_sql`` answers the
+    group chat ``chat_id_sql``: a person's bot's one conversation, or a
+    workspace bot's for that chat. A bot has one kind or the other, so one
+    thread at most."""
+    return (
+        f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
+        f" AND {alias}.bot_member_id IS NULL"
+        f" AND ({alias}.bot_chat_id IS NULL OR {alias}.bot_chat_id = {chat_id_sql})"
+    )
+
+
+def for_group_chat(alias: str = "t") -> str:
+    """Whether thread ``alias`` is a workspace bot's conversation for one
+    group chat, whichever: only that chat's calls run there, so nothing a
+    person sends may go to one (``contracts.group_chat.is_chat_conversation``
+    in Python)."""
+    return f"({bot_conversation(alias)} AND {alias}.bot_chat_id IS NOT NULL)"
+
+
+def member_chat_of(bot_id_sql: str, member_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is the private chat of the workspace bot
+    ``bot_id_sql`` with the person ``member_sql``: one thread at most.
+    Spelled as ``uq_threads_bot_member_chat``'s predicate, so that index
+    serves it."""
+    return (
+        f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
+        f" AND {alias}.bot_member_id = {member_sql}"
+    )
+
+
+def outside_conversation(alias: str = "t") -> str:
+    """Whether thread ``alias`` is where a workspace bot answers another
+    workspace's group chat: never shared with the bot's workspace, so the
+    ordinary rule opens it to nobody (``access.thread_access``)."""
+    return f"({for_group_chat(alias)} AND {alias}.workspace_shared_at IS NULL)"
+
+
+def any_conversation_of(bot_id_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is any conversation of the bot, for a write
+    that applies to them all (its name, its model)."""
     return f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
 
 
@@ -102,11 +164,23 @@ def current_handle(thread: str) -> str:
     )
 
 
+def workspace_bot_conversation(alias: str = "t") -> str:
+    """Whether thread ``alias`` is a workspace bot's conversation: one with
+    a person or one for a group chat. A person's bot's is neither."""
+    return (
+        f"({bot_conversation(alias)} AND ({alias}.bot_member_id IS NOT NULL"
+        f" OR {alias}.bot_chat_id IS NOT NULL))"
+    )
+
+
 def shareable_thread(alias: str = "t") -> str:
-    """Listed forks still carry private context copied from a side chat."""
+    """Whether thread ``alias`` may open beyond its workspace. Listed forks
+    still carry private context copied from a side chat, and a workspace
+    bot's conversation is for the people its workspace reaches alone."""
     return (
         f"({alias}.metadata->'fork'->>'kind') IS DISTINCT FROM 'side_chat' AND "
-        f"({alias}.metadata->'fork'->>'private_context') IS DISTINCT FROM 'true'"
+        f"({alias}.metadata->'fork'->>'private_context') IS DISTINCT FROM 'true' AND "
+        f"({workspace_bot_conversation(alias)}) IS NOT TRUE"
     )
 
 
@@ -122,6 +196,21 @@ def not_side_chat(alias: str = "t") -> str:
         )))"""
 
 
+def message_words(alias: str = "q") -> str:
+    """What the person wrote in the message of query row ``alias``, as a list
+    or a title shows it. One sent with comments is stored as the block written
+    for the agent, so its words are the note and each comment's, from the
+    ``ShownSend`` beside it, which clips a long comment (``sent_words`` reads
+    them whole)."""
+    shown = f"{alias}.metadata->'artifact_comments'"
+    return f"""CASE WHEN jsonb_typeof({shown}) = 'object' THEN concat_ws(E'\\n\\n',
+            NULLIF(btrim({shown}->>'note', E' \\n\\t'), ''),
+            (SELECT string_agg(c.words #>> '{{}}', E'\\n\\n' ORDER BY c.place)
+             FROM jsonb_path_query({shown}, 'lax $.comments[*].text')
+                  WITH ORDINALITY AS c(words, place)))
+        ELSE {alias}.content END"""
+
+
 def first_query(*, untitled_only: bool = False) -> str:
     """The first message of thread ``t``, which an untitled thread shows as
     its title: a query for one row of one column, ``content``.
@@ -129,7 +218,7 @@ def first_query(*, untitled_only: bool = False) -> str:
     whose ``ON`` would read it for every thread first."""
     gate = "NULLIF(t.title, '') IS NULL AND " if untitled_only else ""
     return f"""
-        SELECT left(q.content, 120) AS content FROM conversation_queries q
+        SELECT left({message_words()}, 120) AS content FROM conversation_queries q
         WHERE {gate}q.conversation_thread_id = t.conversation_thread_id
         ORDER BY q.turn_index ASC LIMIT 1"""
 

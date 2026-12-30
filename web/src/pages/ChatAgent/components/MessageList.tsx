@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { CardColumn } from './charts/TermCard';
 import { useStableArray } from '@/hooks/useStableArray';
@@ -33,7 +34,7 @@ import { planReportBlocks } from './messageList/blockKinds';
 import { conversationVoice, postedTurns, threadVoice } from './messageList/conversationMessage';
 import { HandoffPlacesContext, placeHandoffs, samePlaces } from './analystHandoff/reportLinks';
 import {
-  computeReplyEnds, computeTurnTails, hasTurn, hiddenOpenerTurns, liveTurns, messageTimeMs, projectTurns, turnSpans, turnStartTimes, type ProjectedMessage,
+  computeReplyEnds, computeTurnTails, hasTurn, hiddenOpenerTurns, liveTurns, messageTimeMs, projectTurns, turnSpans, turnTimes, type ProjectedMessage,
 } from './messageList/turnProjection';
 import { planQuietChecks, planStoppedTurns, quietEndsByTurn } from './messageList/quietChecks';
 import type { QuietEnd } from '../session/wakeupEvents';
@@ -145,9 +146,12 @@ interface MessageListProps {
    *  message id (`threadPlans`): the host leaves out the one its tray shows. */
   plans?: ReadonlyMap<string, ShownPlan>;
   /** The thread holds its newest turn before the model can take it up: a
-   *  compaction running, or a send waiting behind one, with nothing done yet
-   *  (see `heldTurn`). */
+   *  compaction running, a send waiting behind one, or a computer that is
+   *  away, with nothing done yet (see `heldTurn`). */
   holding?: boolean;
+  /** The newest turn stopped for a computer that is away, and goes on by
+   *  itself once it is back: the thread's status line says so. */
+  awaitsComputer?: boolean;
   /** What holds it, drawn above its message: a compaction's line, where the
    *  divider its end leaves goes. */
   holdLine?: React.ReactNode;
@@ -168,15 +172,21 @@ interface MessageListProps {
    *  a bot's chat, those it draws once every turn has settled; null where
    *  every message counts. */
   onCountedRows?: (ids: ReadonlySet<string> | null) => void;
+  /** A turn whose folded work a jump asks to see open, as its row's press
+   *  would. A new object asks again. */
+  openWork?: { turn: number } | null;
 }
 
 interface HeldTranscript {
   messages: MessageRecord[];
   plans?: ReadonlyMap<string, ShownPlan>;
   forkDivider?: ForkDividerEvent | null;
+  holding?: boolean;
+  awaitsComputer: boolean;
 }
 
-function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows }: MessageListProps): React.ReactElement | null {
+function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding: latestHolding, awaitsComputer: latestAwaits = false, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null }: MessageListProps): React.ReactElement | null {
+  const { t } = useTranslation();
   // A history load writes the transcript an event at a time as its response
   // arrives. Drawn as it went, a finished turn showed its work open above no
   // answer and then folded it away once the answer and its end landed. The
@@ -186,13 +196,16 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // nothing before it, and what the load has written so far is the half it
   // must not show, so it holds nothing, which draws the skeleton. The plans
   // and a fork's divider are held with it, since they are read off the
-  // replay that is rewriting the messages.
-  const [held, setHeld] = React.useState<HeldTranscript | null>(() => (isLoadingHistory ? { messages: [] } : null));
-  if (isLoadingHistory && held === null) setHeld({ messages: latest, plans: latestPlans, forkDivider: latestForkDivider });
+  // replay that is rewriting the messages, and so is what the newest turn
+  // waits for, which the load settles first.
+  const [held, setHeld] = React.useState<HeldTranscript | null>(() => (isLoadingHistory ? { messages: [], awaitsComputer: false } : null));
+  if (isLoadingHistory && held === null) setHeld({ messages: latest, plans: latestPlans, forkDivider: latestForkDivider, holding: latestHolding, awaitsComputer: latestAwaits });
   if (!isLoadingHistory && held !== null) setHeld(null);
   const messages = isLoadingHistory ? held?.messages ?? latest : latest;
   const plans = isLoadingHistory && held ? held.plans : latestPlans;
   const forkDivider = isLoadingHistory && held ? held.forkDivider ?? null : latestForkDivider;
+  const holding = isLoadingHistory && held ? held.holding : latestHolding;
+  const awaitsComputer = isLoadingHistory && held ? held.awaitsComputer : latestAwaits;
   const { onOpenFile } = useMessageActions();
   // The deck keeps the workspace's own notes file out on every surface; its
   // folders, when the host knows them, let it read a path that names the
@@ -211,6 +224,11 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       return next;
     });
   }, []);
+  const [openedWork, setOpenedWork] = React.useState(openWork);
+  if (openWork !== openedWork) {
+    setOpenedWork(openWork);
+    if (openWork) setExpandedTurns((prev) => new Set(prev).add(openWork.turn));
+  }
 
   // ONE raw projection pass carries the turn semantics (edit/regenerate/
   // feedback all address backend turns); orphan filtering and the regenerate
@@ -286,9 +304,10 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // A turn that opened hidden has no message a regenerate could run again.
   const hiddenTurns = React.useMemo(() => hiddenOpenerTurns(turned), [turned]);
   // Retry re-runs the thread's latest attempt and replaces everything from
-  // its reply on, so only a reply nothing was sent after offers it.
+  // its reply on, so only a reply nothing was sent after offers it. Messages
+  // no turn has read yet wait for that very attempt, which takes them in.
   const latestReplyId = React.useMemo(() => {
-    const last = visible.findLast(({ message }) => message.role !== 'notification')?.message;
+    const last = visible.findLast(({ message }) => message.role !== 'notification' && !message.steering)?.message;
     return last?.role === 'assistant' ? last.id : undefined;
   }, [visible]);
   // Each hand-off on screen with the report that answers it, so its slip can
@@ -324,17 +343,17 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   }, [turned]);
 
   const live = React.useMemo(
-    () => liveTurns(turned, newestTurn, !!isLoading, (message) => project(message).hasPinnedLive),
-    [turned, newestTurn, isLoading, project],
+    () => liveTurns(turned, newestTurn, !!isLoading),
+    [turned, newestTurn, isLoading],
   );
 
 
-  // The running turn while the thread holds it ahead of any work: a
-  // compaction before its first call, or a send waiting behind one. Its
-  // message has not reached the model yet, so it draws as a steer not yet
-  // taken up does, and the turn draws no row or dots: the hold's own line,
-  // above the message, is all that is happening.
-  const heldTurn = holding && live.has(newestTurn) ? newestTurn : null;
+  // The newest turn while the thread holds it ahead of any work: a compaction
+  // before its first call, a send waiting behind one, or its computer away,
+  // which it may wait for with nothing running. Its message has not reached
+  // the model yet, so it draws as a steer not yet taken up does, and the turn
+  // draws no row or dots: the hold's own line is all that is happening.
+  const heldTurn = holding ? newestTurn : null;
   // The turns this list drew held, whose row arrives once the hold ends
   // rather than with the send, and fades in as it would have then.
   const [wasHeld, setWasHeld] = React.useState<ReadonlySet<number>>(() => new Set());
@@ -390,24 +409,15 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     const ends = new Map<number, number>();
     const turnModels = new Map<number, TurnModel>();
 
-    const startedAt = turnStartTimes(visible);
-
-    // The turn's end is stamped on its tail bubble, and that bubble is not
-    // always painted: a steering continuation that settled empty is dropped
-    // from `visible` by `isOrphanAssistantMessage` while still carrying the
-    // stamp stream finalization and both replay paths wrote to it. Read from
-    // the raw list, so a turn that ended on one is still timed. Last write
-    // wins, which is the latest stamped bubble of the turn.
-    const endStamps = new Map<number, MessageRecord>();
+    // Read from the raw list, not `visible`: the bubble that closes a turn is
+    // not always painted (a steering continuation that settled empty is
+    // dropped by `isOrphanAssistantMessage`), and it carries the turn's times.
     for (const { message, turnIndex } of turned) {
-      if ((message.role as string) !== 'assistant') continue;
       // The run announces its model on the first bubble. A steer can
       // leave the footer on a different one, even hiding the first.
-      if (isTurnModel(message.turnModel)) turnModels.set(turnIndex, message.turnModel);
-      if (message.completedAt !== undefined || message.completionObservedAt !== undefined) {
-        endStamps.set(turnIndex, message);
-      }
+      if ((message.role as string) === 'assistant' && isTurnModel(message.turnModel)) turnModels.set(turnIndex, message.turnModel);
     }
+    const times = turnTimes(turned, running);
 
     for (let i = 0; i < visible.length; i++) {
       // The turn's end is stamped on its tail bubble, which is also the only
@@ -418,31 +428,20 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       const { opener = null, replies: bubbles = [] } = spans.get(turnIndex) ?? {};
       const contents = bubbles.map((b) => project(visible[b].message));
       const isLive = running.has(turnIndex);
-      // A pinned call outlives the stream that launched it, so the stream-close
-      // stamp was taken before the turn's work was done and a fold reading it
-      // counts backwards, from `Working for 2m` to `Worked for 5s`. The server's
-      // own stamp still wins outright; this only sharpens the local fallback.
-      const endStamp = endStamps.get(turnIndex) ?? message;
-      const observedEnd = messageTimeMs(endStamp.completionObservedAt);
-      const localEnd = contents.reduce<number | undefined>(
-        (end, content) => (content.pinnedSettledAt !== null && (end === undefined || content.pinnedSettledAt > end)
-          ? content.pinnedSettledAt
-          : end),
-        observedEnd,
-      );
-      const completedAt = live.has(turnIndex) ? undefined : messageTimeMs(endStamp.completedAt) ?? localEnd;
+      const { startedAt: start, endedAt } = times.get(turnIndex) ?? {};
+      const completedAt = live.has(turnIndex) ? undefined : endedAt;
       if (completedAt !== undefined) ends.set(turnIndex, completedAt);
-      const start = startedAt.get(turnIndex);
       const pos = bubbles[0];
       if (start === undefined || pos === undefined) continue;
       // A running turn has its row from the first frame, whatever it has done
       // so far: a row that waited for something foldable arrived above prose
       // already typing and pushed it down a line. A settled turn with nothing
-      // to fold has no row, unless it ran here and the row is already there.
+      // to fold has no row, unless it ran here and the row is already there,
+      // which a turn that only waited for its computer never had.
       // A bot's chat draws no row and reads every turn's time from here, so
       // its turns all keep theirs: a reload then draws the foot the run did.
       const foldable = contents.some((content) => content.hasProcess) || contents.reduce((sum, content) => sum + content.textCount, 0) >= 2;
-      if (!foldable && !isLive && !bot && !ranHere.has(turnIndex)) continue;
+      if (!foldable && !isLive && !bot && (message.stopped === 'not_sent' || message.stopped === 'computer_lost' || !ranHere.has(turnIndex))) continue;
       const hasFiles = !!onOpenFile && (!readOnly || allowFiles) && (filesByTurn.get(turnIndex)?.length ?? 0) > 0;
       const quietEnd = isLive ? null : quietEnds.get(turnIndex) ?? null;
       folds.set(turnIndex, {
@@ -599,7 +598,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       <div className="flex flex-col items-center justify-center min-h-full py-12">
         {emptyState ?? (
           <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-            Start a conversation by typing a message below
+            {t('chatView:chat.emptyConversation')}
           </p>
         )}
       </div>
@@ -648,7 +647,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       {arrange(rows.map(({ entry }) => {
         const item = items[entry.item];
         if (item.kind === 'quiet') {
-          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} />;
+          const ids = item.checks.flatMap(({ turnIndex: turn }) => (spans.get(turn)?.replies ?? []).map((at) => visible[at].message.id as string));
+          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} messageIds={ids.join(' ')} />;
         }
         const i = item.index;
         const { message, turnIndex } = visible[i];
@@ -742,6 +742,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
           dispatcherContext,
           continuesSender: continuing.has(i),
           held: inHeldTurn,
+          awaitsComputer: awaitsComputer && turnIndex !== null && turnIndex === newestTurn,
           borrowedFrom,
         };
         // Every bubble gets the wrapper from its first paint: a turn's row comes

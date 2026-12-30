@@ -5,8 +5,9 @@
  *
  * A send tried again unchanged after a failure keeps its request key, so the
  * server answers with the first post if it took it; any other send gets a new
- * one. A bot the writer calls that is not in the chat joins it with the post
- * (`join_bot`), in one request, so a refused post leaves no seat behind.
+ * one. The bots the writer calls that are not in the chat join it with the
+ * post (`join_bot`, which seats each of them that needs it), in one request,
+ * so a refused post leaves no seat behind.
  *
  * What a post sent from here draws with, the key of its stand-in and this
  * browser's copies of its files, is kept apart from the lists that hold it,
@@ -19,10 +20,12 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { createThreadPost } from '@/api/threadPosts';
 import { apiErrorDetailMessage, apiErrorObject } from '@/api/errors';
+import { useLocale } from '@/hooks/useLocale';
 import type { MentionBot } from '@/components/ui/chat-input.botMentions';
 import type { ReadyAttachment } from '@/components/ui/chat-input.types';
 import { toast } from '@/components/ui/use-toast';
 import type { DraftPostQuote } from '@/lib/composerDrafts';
+import { formatList } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import { randomUUID } from '@/lib/randomUUID';
 import { noteCall } from '@/lib/threadPostCalls';
@@ -31,8 +34,9 @@ import type { ThreadPost, ThreadPostCreate } from '@/types/bots';
 
 export interface PostDraft {
   text: string;
-  /** The bot it calls, or none. One that `joins` comes into the chat with it. */
-  bot: MentionBot | null;
+  /** The bots it calls, in the order its words name them; empty for none.
+   *  One that `joins` comes into the chat with it. */
+  bots: readonly MentionBot[];
   /** A post of the same place it quotes. */
   quote?: DraftPostQuote | null;
   /** Uploads the post takes over, in order. */
@@ -97,12 +101,13 @@ export function useSentPosts(sent: SentPosts): ReadonlyMap<string, SentPost> {
 }
 
 /** What a send asks of the server, but its request key. Only what it
- *  carries: a plain message sends what it always sent. */
-function askOf({ text, bot, quote, files, parentId, spot, workspaceFile }: PostDraft): ThreadPostCreate {
+ *  carries: a plain message sends what it always sent, and a call to one bot
+ *  names it as `bot_id`, which a server from before `bot_ids` takes too. */
+function askOf({ text, bots, quote, files, parentId, spot, workspaceFile }: PostDraft): ThreadPostCreate {
   return {
     text,
-    bot_id: bot?.bot_id ?? null,
-    ...(bot?.joins ? { join_bot: true } : {}),
+    ...(bots.length === 1 ? { bot_id: bots[0].bot_id } : bots.length > 1 ? { bot_ids: bots.map((b) => b.bot_id) } : {}),
+    ...(bots.some((b) => b.joins) ? { join_bot: true } : {}),
     ...(files?.length ? { attachment_ids: files.map((f) => f.attachmentId) } : {}),
     ...(parentId ? { parent_id: parentId } : {}),
     ...(quote ? { quote: quote.whole ? { post_id: quote.post_id } : { post_id: quote.post_id, text: quote.text } } : {}),
@@ -111,15 +116,34 @@ function askOf({ text, bot, quote, files, parentId, spot, workspaceFile }: PostD
   };
 }
 
+/** A called bot as the stand-in names it: with its own owner, as the chat's
+ *  list gave it, so a teammate's or a workspace's is not drawn as the
+ *  writer's. A bot of the writer's that joins with the post is theirs. */
+function calledBot(bot: MentionBot, me: { user_id: string; name: string | null }): ThreadPost['to_bots'][number] {
+  const yours = bot.yours ?? !bot.ownerId;
+  return {
+    bot_id: bot.bot_id,
+    name: bot.name,
+    handle: bot.handle,
+    owner: {
+      user_id: bot.ownerId ?? me.user_id,
+      name: bot.ownerName ?? (yours ? me.name : null),
+      ...(bot.kind ? { kind: bot.kind } : {}),
+      ...(bot.homeWorkspace ? { home_workspace: bot.homeWorkspace } : {}),
+    },
+    ...(bot.avatar !== undefined ? { avatar: bot.avatar } : {}),
+  };
+}
+
 /** A send on its way, drawn at once as the person's, under a local id. */
 function standInPost(threadId: string, me: { user_id: string; name: string | null }, draft: PostDraft, requestKey: string): ThreadPost {
-  const { bot, text, quote, files, parentId } = draft;
+  const { bots, text, quote, files, parentId } = draft;
   return {
     post_id: standInId(requestKey),
     thread_id: threadId,
     author: { kind: 'member', user_id: me.user_id, name: me.name },
     text,
-    to_bot: bot ? { bot_id: bot.bot_id, name: bot.name, handle: bot.handle, owner: { user_id: me.user_id, name: me.name } } : null,
+    to_bots: bots.map((bot) => calledBot(bot, me)),
     created_at: new Date().toISOString(),
     parent_id: parentId ?? null,
     quote: quote ? { post_id: quote.post_id, author: quote.author, text: quote.text, whole: quote.whole, file_names: quote.file_names ?? [] } : null,
@@ -137,11 +161,16 @@ function land(qc: QueryClient, post: ThreadPost): void {
   if (post.spot?.file) putSpotPost(qc, post.thread_id, post, { fileId: post.spot.file.file_id });
 }
 
+/** Refusals that say a bot the box offered may not be called by this
+ *  person now: another's whose owner stopped letting others call it, or an
+ *  organization's or a team's the person is no longer among. */
+const NOT_CALLABLE = new Set(['not_your_bot', 'bot_not_for_you']);
+
 /** A refusal said as the chat says it: to whom it did not go, and the server's reason. */
-function sayRefused(t: TFunction, bot: MentionBot | null, error: unknown): void {
+function sayRefused(t: TFunction, locale: string, bots: readonly MentionBot[], error: unknown): void {
   toast({
     variant: 'destructive',
-    title: bot ? t('bots:threadPost.failed', { name: bot.name }) : t('bots:groupChat.sendFailed'),
+    title: bots.length ? t('bots:threadPost.failed', { name: formatList(bots.map((b) => b.name), locale) }) : t('bots:groupChat.sendFailed'),
     description: apiErrorDetailMessage(error, t) || undefined,
   });
 }
@@ -156,6 +185,7 @@ export function usePostSender({ threadId, workspaceId, me }: {
 }): PostSender {
   const qc = useQueryClient();
   const { t } = useTranslation();
+  const locale = useLocale();
   // Kept for the chat, across the places it sends from.
   const [kept, setKept] = useState(() => keptFor(threadId));
   if (kept.threadId !== threadId) setKept(keptFor(threadId));
@@ -172,10 +202,13 @@ export function usePostSender({ threadId, workspaceId, me }: {
         post = await createThreadPost(threadId, { ...ask, request_key: requestKey });
       } catch (error) {
         takeAway?.(null);
-        const filesGone = apiErrorObject(error)?.type === 'attachment_unavailable';
+        const refusal = apiErrorObject(error)?.type;
+        const filesGone = refusal === 'attachment_unavailable';
+        // The box offered a bot it may no longer call: its list is read again.
+        if (typeof refusal === 'string' && NOT_CALLABLE.has(refusal)) void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
         // New uploads make it another send, under a key of its own.
         if (!filesGone) kept.keys.set(said, requestKey);
-        sayRefused(t, draft.bot, error);
+        sayRefused(t, locale, draft.bots, error);
         return { ok: false, filesGone, error };
       }
       kept.keys.delete(said);
@@ -183,12 +216,12 @@ export function usePostSender({ threadId, workspaceId, me }: {
       if (shown || localFiles) kept.sent.add({ post, key: shown?.post_id ?? post.post_id, ...(localFiles ? { localFiles } : {}) });
       land(qc, post);
       takeAway?.(post);
-      // A bot the post brought in: where the person's bots are, and the workspace's lists.
-      if (draft.bot?.joins) {
+      // Bots the post brought in: where the person's bots are, and the workspace's lists.
+      if (draft.bots.some((b) => b.joins)) {
         void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
         void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
       }
       return { ok: true, post };
     },
-  }), [kept, qc, t, threadId, workspaceId, me]);
+  }), [kept, qc, t, locale, threadId, workspaceId, me]);
 }

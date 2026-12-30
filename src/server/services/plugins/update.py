@@ -60,6 +60,7 @@ from src.server.services.mcp_dial import dial_moved
 from src.server.services.mcp_import import saved_server
 from src.server.services.mcp_oauth.lifecycle import oauth_fence
 from src.server.services.mcp_validation import McpCheckFailed
+from src.server.services.org_catalog.delivery import catalog_delivery
 from src.server.services.plugins.checks import (
     NOT_CHECKED_REASON,
     CheckedServers,
@@ -774,6 +775,7 @@ async def _update_skills(
         for s in await list_plugin_skill_names(user_id, plugin_id)
     }
     incoming = {p.dir: p for p in package.skill_plans}
+    catalog = await catalog_delivery(user_id)
 
     async def delete(directory: str, row_ref: dict[str, Any]) -> None:
         deleted = await delete_user_skill(
@@ -781,6 +783,7 @@ async def _update_skills(
             row_ref["name"],
             workspace_id=row_ref.get("workspace_id"),
             owned_by_plugin=plugin_id,
+            name_is_orgs=catalog.may_hold(row_ref["name"]),
         )
         if not deleted:
             # Detached or already gone since the enumeration; not ours to drop.

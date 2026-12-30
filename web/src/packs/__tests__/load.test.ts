@@ -70,6 +70,7 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/components/charts/InlineArtifactCards'),
         import('@/pages/ChatAgent/components/charts/panelArtifacts'),
         import('@/pages/ChatAgent/components/toolDisplayConfig'),
+        import('@/lib/packTabs'),
         import('@/pages/ChatAgent/components/filePanel/tabKinds'),
         import('@/pages/ChatAgent/components/filePanel/tabViews'),
         import('@/pages/ChatAgent/components/chatView/packProviders'),
@@ -108,7 +109,7 @@ describe('the selected packs', () => {
         import('@/api/refusals/words'),
         import('@/components/jobProgress/progressKinds'),
       ]),
-    ).resolves.toHaveLength(53);
+    ).resolves.toHaveLength(54);
   }, 30_000);
 
   it('register a scene for every intro step', async () => {
@@ -375,6 +376,14 @@ describe('a pack that clashes on the Plugins page', () => {
     await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('p draws a block at "nowhere", which the page does not have');
   });
 
+  it('fails the brokerage tabs on an id another holds, base’s own included', async () => {
+    const tab = (id: string) => ({ brokerageTabs: [{ id, labelKey: id, Body: Block }] });
+    packs(['p', tab('mine')], ['q', tab('mine')]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('brokerage tabs: "mine" is claimed by p and by q');
+    packs(['p', tab('connections')]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('brokerage tabs: "connections" is claimed by base and by p');
+  });
+
   it('fails the brokerage registry where two packs keep one', async () => {
     vi.resetModules();
     const registry: BrokeragesPart = { list: async () => [], setEnabled: async () => ({}) as never, iconPath: (name) => name };
@@ -539,6 +548,12 @@ describe('a pack that clashes in the file panel', () => {
     await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab bodies: p draws "mine", which no kind of its own names');
     packs([['p', tabs()], ['q', { tabs: {}, bodies: { mine: Body } }]]);
     await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab bodies: q draws "mine", which no kind of its own names');
+  });
+
+  it('fails the sources where two packs serve one kind under one name', async () => {
+    const source = { kind: 'chart' as const, name: 'paper', load: async () => { throw new Error('unused'); } };
+    packs([['p', { ...tabs(), sources: [source] }], ['q', { ...tabs('theirs'), sources: [source] }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel sources for "chart": "paper" is claimed by p and by q');
   });
 
   it('fails the launchers on a key base or another pack holds, naming both owners', async () => {

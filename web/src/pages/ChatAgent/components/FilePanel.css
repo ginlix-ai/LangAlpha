@@ -1,3 +1,5 @@
+@reference '../../../styles/tokens.css';
+
 .file-panel {
     display: flex;
     flex-direction: column;
@@ -48,11 +50,8 @@
     gap: 2px;
     padding: 0 0.5rem 0.25rem 0.75rem;
     overflow-x: auto;
-    scrollbar-width: none;
+    @apply scrollbar-none;
     flex-shrink: 0;
-  }
-  .browser-tab-strip::-webkit-scrollbar {
-    display: none;
   }
   .browser-tab {
     display: flex;
@@ -169,10 +168,6 @@
     inset: 0;
     overflow-y: auto;
   }
-  .file-panel-content::-webkit-scrollbar-thumb {
-    background-color: var(--color-border-muted);
-  }
-  
   /* ====== Resizable Split Layout ====== */
   .chat-split-container {
     display: flex;
@@ -219,12 +214,12 @@
   /* ====== Upload Progress ====== */
   .file-panel-upload-progress {
     height: 3px;
-    background-color: var(--color-border-muted);
+    background-color: var(--color-border-default);
     flex-shrink: 0;
   }
   .file-panel-upload-progress-bar {
     height: 100%;
-    background-color: var(--color-accent-primary);
+    background-color: var(--color-progress-fill);
     transition: width var(--motion-fold) var(--ease-out);
   }
 
@@ -265,7 +260,7 @@
   /* ====== Indeterminate Progress Bar (delete) ====== */
   .file-panel-progress-indeterminate {
     height: 3px;
-    background-color: var(--color-border-muted);
+    background-color: var(--color-border-default);
     flex-shrink: 0;
     overflow: hidden;
   }
@@ -274,7 +269,7 @@
     display: block;
     height: 100%;
     width: 40%;
-    background-color: var(--color-accent-primary);
+    background-color: var(--color-progress-fill);
     /* motion-exempt: the sweep's loop period, and a loop breathes on ease-in-out rather than the one-shot collapse curve */
     animation: indeterminate-slide 1.2s ease-in-out infinite;
   }
@@ -351,8 +346,8 @@
 
   /* ====== Active Icon Button (toggled on) ====== */
   .file-panel-icon-btn-active {
-    color: var(--color-accent-primary) !important;
-    background-color: var(--color-accent-soft) !important;
+    color: var(--color-graphite) !important;
+    background-color: var(--color-graphite-soft) !important;
   }
   /* The open card styles draw a toggled icon (the tree, select mode) as an
      open box rather than a wash, under the pointer too. */
@@ -365,8 +360,8 @@
     background-color: var(--color-shell-fill, var(--color-border-muted));
   }
   .file-panel-icon-btn[data-state=open] {
-    color: var(--color-accent-primary) !important;
-    background-color: var(--color-accent-soft) !important;
+    color: var(--color-graphite) !important;
+    background-color: var(--color-graphite-soft) !important;
   }
 
   /* ====== Edit Hint Banner ====== */
@@ -613,12 +608,12 @@
    stays flat amber on the target; arrival fades it in once from a stronger mix. */
 .file-focus-line {
   display: block;
-  background-color: var(--color-accent-soft);
+  background-color: var(--color-graphite-soft);
 }
 .file-focus-block {
   border-radius: 4px;
-  background-color: var(--color-accent-soft);
-  box-shadow: 0 0 0 4px var(--color-accent-soft);
+  background-color: var(--color-graphite-soft);
+  box-shadow: 0 0 0 4px var(--color-graphite-soft);
 }
 .file-focus-enter {
   animation: file-focus-in var(--motion-enter) var(--ease-out);
@@ -627,17 +622,17 @@
   animation-name: file-focus-in-block;
 }
 @keyframes file-focus-in {
-  from { background-color: color-mix(in srgb, var(--color-accent-primary) 34%, transparent); }
-  to { background-color: var(--color-accent-soft); }
+  from { background-color: color-mix(in srgb, var(--color-graphite) 24%, transparent); }
+  to { background-color: var(--color-graphite-soft); }
 }
 @keyframes file-focus-in-block {
   from {
-    background-color: color-mix(in srgb, var(--color-accent-primary) 34%, transparent);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-primary) 34%, transparent);
+    background-color: color-mix(in srgb, var(--color-graphite) 24%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-graphite) 24%, transparent);
   }
   to {
-    background-color: var(--color-accent-soft);
-    box-shadow: 0 0 0 4px var(--color-accent-soft);
+    background-color: var(--color-graphite-soft);
+    box-shadow: 0 0 0 4px var(--color-graphite-soft);
   }
 }
 @media (prefers-reduced-motion: reduce) {

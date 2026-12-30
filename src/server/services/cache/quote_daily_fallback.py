@@ -105,6 +105,7 @@ async def daily_fallback_snapshot(
         as_of = _print_time_ms(ref, int(as_of), now)
     return {
         "symbol": symbol,
+        **({"currency": last["currency"]} if last.get("currency") else {}),
         "price": price,
         "change": change,
         "change_percent": change_percent,

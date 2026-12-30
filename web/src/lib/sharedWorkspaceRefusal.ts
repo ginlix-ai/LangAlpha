@@ -46,6 +46,15 @@ export function sharedRefusal(err: unknown, email?: string): SharedRefusal {
       return { kind: 'text', key: 'sharedWorkspace.refusal.teamNotYours' };
     case 'team_not_found':
       return { kind: 'text', key: 'sharedWorkspace.refusal.teamNotFound' };
+    case 'workspace_has_bots': {
+      const listed: unknown = detail?.bot_names;
+      const names = Array.isArray(listed)
+        ? listed.filter((name): name is string => typeof name === 'string' && !!name)
+        : [];
+      return names.length
+        ? { kind: 'text', key: 'sharedWorkspace.refusal.hasBots', values: { bots: names.join(', ') } }
+        : { kind: 'text', key: 'sharedWorkspace.refusal.hasBotsUnnamed' };
+    }
   }
   if (status === 503) return { kind: 'text', key: 'sharedWorkspace.refusal.unavailable' };
   // Not listed any more, or the feature went off: the workspace is gone for them.

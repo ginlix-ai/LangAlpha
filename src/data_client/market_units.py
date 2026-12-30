@@ -144,7 +144,7 @@ _OWNERSHIP_USD = {
 
 
 @lru_cache(maxsize=2048)
-def _snake(name: str) -> str:
+def snake_case(name: str) -> str:
     name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
 
@@ -218,7 +218,7 @@ def _field(
 ) -> tuple[str, str | None]:
     if parent in {"revenue_by_geo", "revenue_by_product"}:
         return key, "currency"
-    field = _snake(key)
+    field = snake_case(key)
     if field == "regular_change" and tool in {"get_quote", "get_company_overview"}:
         field = "regular_trading_change"
     if (
@@ -288,7 +288,7 @@ def _unit(tool: str, field: str, row: dict, context: dict) -> str | None:
         "change",
     }:
         return _calendar_unit(row.get("unit"))
-    if tool == "get_technical_indicator" and field == _snake(
+    if tool == "get_technical_indicator" and field == snake_case(
         context.get("indicator", "")
     ):
         if field in {"rsi", "williams", "adx"} or context.get("asset_class") == "index":
@@ -386,32 +386,38 @@ def bar_output(tool: str, result: dict) -> dict:
     return result
 
 
-def market_output(tool: str, result: dict) -> dict:
+def normalize_records(tool: str, result: dict, field, *, keyed=frozenset()) -> dict:
     """Normalize once at the tool boundary. Paths omit array indexes."""
     if "data" not in result or "error" in result or "units" in result:
         return result
     units: dict[str, str] = {}
     warnings: set[str] = set()
 
-    def walk(value, prefix="", parent=""):
+    def walk(value, prefix="", parent="", *, keyed_here=True):
         if isinstance(value, list):
-            return [walk(item, prefix, parent) for item in value]
+            return [walk(item, prefix, parent, keyed_here=False) for item in value]
         if not isinstance(value, dict):
             return value
+        # Symbols and exchange codes are data. Omit them from unit paths.
+        if keyed_here and prefix in keyed:
+            return {key: walk(item, prefix, parent, keyed_here=False) for key, item in value.items()}
+        return record(value, prefix, parent)
+
+    def record(value, prefix, parent):
         out = {}
         conflicts = set()
         for key, item in value.items():
             # FMP's rounded percentage is redundant when the fraction is available.
             if (
                 tool == "get_financial_ratios"
-                and _snake(key) == "dividend_yield_percentage"
+                and snake_case(key) == "dividend_yield_percentage"
             ):
                 if (
                     value.get("dividendYield") is not None
                     or value.get("dividend_yield") is not None
                 ):
                     continue
-            name, unit = _field(tool, key, parent, result, value)
+            name, unit = field(tool, key, parent, result, value)
             path = f"{prefix}.{name}" if prefix else name
             if isinstance(item, (list, dict)):
                 item = walk(item, path, name)
@@ -465,9 +471,18 @@ def market_output(tool: str, result: dict) -> dict:
         response["unit_warnings"] = sorted(warnings)
     if "in_progress" in result:
         response["in_progress"] = _iso_time(result["in_progress"])
+    return response
+
+
+def market_output(tool: str, result: dict) -> dict:
+    """Apply LangAlpha's field and envelope rules to the provider result."""
+    response = normalize_records(tool, result, _field)
+    if response is result:
+        return result
     if tool == "get_technical_indicator" and result.get("indicator"):
-        response["indicator"] = _snake(result["indicator"])
+        response["indicator"] = snake_case(result["indicator"])
     if tool == "get_financial_statements":
+        data = response["data"]
         sections = data.values() if isinstance(data, dict) else [data]
         currencies = {
             c if isinstance(c := r.get("reported_currency"), str) else None

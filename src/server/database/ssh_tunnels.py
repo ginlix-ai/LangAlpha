@@ -33,6 +33,7 @@ from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.encryption import get_encryption_key
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
+from src.server.database.runs.hook_jobs import AWAITS_COMPUTER, RESTART_RESUME_HOOK
 from src.server.database.sql_fences import (
     FENCE_NOT_DELETED,
     START_FAILURES_SQL,
@@ -110,7 +111,9 @@ _COLUMNS = (
     "tunnel_id::text AS tunnel_id, user_id, public_key, fingerprint, hostname, "
     "username, host_key, port, created_at, paired_at, "
     "helper_version, helper_os, health, health_detail, health_since, unclean_runs, "
+    "drops, slow_at, "
     "reported_at, keep_awake, "
+    "helper_auto_update, helper_install, helper_update_failed, "
     f"connected_at, disconnected_at, seen_at, {LIVE_SQL} AS live, "
     f"CASE WHEN {_PAIRED_ELSEWHERE} THEN 'paired_elsewhere' "
     f"WHEN NOT {_GATEWAY_SETTLED} THEN 'unsettled' "
@@ -778,25 +781,74 @@ async def mark_connected(tunnel_id: str) -> bool:
 
     What its helper said before is cleared: the tunnel coming up proves an
     away reason stale, and a connected one belongs to the connection before,
-    so only what is said on this one stands. Crash history is kept apart.
+    so only what is said on this one stands, and a late answer on that one
+    says nothing of this one. Crash and drop history is kept apart.
     """
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 "UPDATE ssh_tunnels SET connected_at = NOW(), seen_at = NOW(), "
-                "health = NULL, health_detail = NULL, health_since = NULL "
+                "health = NULL, health_detail = NULL, health_since = NULL, "
+                "slow_at = NULL "
                 "WHERE tunnel_id = %s::uuid",
                 (tunnel_id,),
             )
             return cur.rowcount > 0
 
 
-async def mark_disconnected(tunnel_id: str) -> None:
+async def release_waiting_turns(tunnel_id: str) -> int:
+    """Make due the turns parked until this tunnel's machine is back, as it
+    connects; how many. The outbox drainer's sweep
+    (``notification_parking.release_for_reachable_computers``) finds whatever
+    this misses, and every other kind of parked work."""
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                "UPDATE ssh_tunnels SET disconnected_at = NOW() "
+                f"""
+                UPDATE hook_outbox o
+                SET next_retry_at = NOW(), payload = o.payload - '{AWAITS_COMPUTER}'
+                FROM computers c
+                WHERE c.provider_config->>'tunnel' = %s
+                  AND o.payload->>'{AWAITS_COMPUTER}' = c.computer_id::text
+                  AND o.hook_type = '{RESTART_RESUME_HOOK}'
+                  AND o.status = 'pending'
+                  AND o.next_retry_at = 'infinity'::timestamptz
+                """,
+                (tunnel_id,),
+            )
+            return cur.rowcount
+
+
+async def mark_disconnected(tunnel_id: str, *, dropped: bool = False) -> None:
+    """The tunnel's last connection ended; ``dropped`` when its network lost
+    it, with no word from the machine. The count is read, and its owner told
+    of it, once the machine is back and has said hello
+    (``ssh_tunnel_health``)."""
+    counted = (
+        ", drops = ARRAY(SELECT t FROM unnest(array_append(drops, NOW())) t"
+        f" WHERE t > NOW() - make_interval(secs => {tunnel_health.DROPS_WINDOW.total_seconds()})"
+        f" ORDER BY t DESC LIMIT {tunnel_health.DROPS_MAX})"
+        if dropped
+        else ""
+    )
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"UPDATE ssh_tunnels SET disconnected_at = NOW(){counted} "
                 "WHERE tunnel_id = %s::uuid",
+                (tunnel_id,),
+            )
+
+
+async def mark_slow(tunnel_id: str) -> None:
+    """The tunnel's machine answered too late to be used. A slow machine is
+    late to every dial, so at most one write a minute."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "UPDATE ssh_tunnels SET slow_at = NOW(), health_untold_at = NOW() "
+                "WHERE tunnel_id = %s::uuid "
+                "AND (slow_at IS NULL OR slow_at < NOW() - INTERVAL '1 minute')",
                 (tunnel_id,),
             )
 

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.server.database.runs.subagent_captures import ArchivedRun
 from src.server.services import stream_retention_sweep as sweep_mod
 from src.server.services.stream_retention_sweep import (
     StreamRetentionSweeper,
@@ -45,6 +46,7 @@ class FakeRedis:
         self.ttls: dict[str, int] = {}
         self.expire_calls: list[tuple[str, int, bool]] = []
         self.scan_calls: list[tuple[int, str]] = []
+        self.task_retirements: list[str] = []
         self.lease_hijacked_by: str | None = None
 
     async def set(self, key, value, nx=False, ex=None):
@@ -62,7 +64,11 @@ class FakeRedis:
         return sum(1 for k in keys if self.strings.pop(k, None) is not None)
 
     async def eval(self, script, numkeys, *args):
-        """Only the compare-and-delete the lease release uses."""
+        """The compare-and-delete of the lease release; a stream retirement
+        is only recorded, since its script is proven against a real Redis."""
+        if script != sweep_mod._RELEASE_LEASE_LUA:
+            self.task_retirements.append(args[0])
+            return 1
         key, expected = args[0], args[1]
         if await self.get(key) == expected:
             return await self.delete(key)
@@ -78,10 +84,17 @@ class FakeRedis:
             page = [k for k in page if fnmatch.fnmatchcase(k, match)]
         return nxt, page
 
-    async def expire(self, key, ttl, nx=False):
-        self.expire_calls.append((key, ttl, nx))
-        if nx and key in self.ttls:
-            return False
+    async def ttl(self, key):
+        return self.ttls.get(key, -1) if key in self.keys else -2
+
+    async def expire(self, key, ttl, nx=False, lt=False):
+        if lt:
+            if self.ttls.get(key, ttl + 1) <= ttl:
+                return False
+        else:
+            self.expire_calls.append((key, ttl, nx))
+            if nx and key in self.ttls:
+                return False
         self.ttls[key] = ttl
         return True
 
@@ -113,7 +126,18 @@ def _fresh_sweeper():
     StreamRetentionSweeper.reset_instance()
 
 
-async def run_sweep(client, *, root=_root_oracle, task=_task_oracle, enabled=True):
+async def _none_archived(_run_ids, _tasks):
+    return []
+
+
+async def run_sweep(
+    client,
+    *,
+    root=_root_oracle,
+    task=_task_oracle,
+    archived=_none_archived,
+    enabled=True,
+):
     attach_pipeline(client)
     with (
         patch(
@@ -126,6 +150,9 @@ async def run_sweep(client, *, root=_root_oracle, task=_task_oracle, enabled=Tru
         ),
         patch("src.server.database.runs.lifecycle.get_run_statuses", root),
         patch("src.server.database.runs.subagent_runs.get_task_run_statuses", task),
+        patch(
+            "src.server.database.runs.subagent_captures.list_archived_captures", archived
+        ),
     ):
         return await StreamRetentionSweeper().sweep_once()
 
@@ -225,6 +252,58 @@ async def test_failed_task_oracle_stamps_nothing_from_that_batch():
     client = FakeRedis([sub_key(DEAD_TASK), root_key(DEAD_RUN)])
     await run_sweep(client, task=_boom)
     assert set(client.ttls) == {root_key(DEAD_RUN)}
+
+
+# ------------------------------------------------ archived retirement
+
+
+@pytest.mark.asyncio
+async def test_only_streams_that_could_be_shortened_are_looked_up():
+    """Not one already inside the reconnect window. One with no expiry may have
+    ended and lost its stamp, so the ledger is asked."""
+    short_run, active_task, ended_task = GONE_RUN, "abc123", "def456"
+    client = FakeRedis(
+        [sub_key(k) for k in (DEAD_TASK, LIVE_TASK, short_run, active_task, ended_task)]
+    )
+    client.ttls = {
+        sub_key(DEAD_TASK): TTL, sub_key(short_run): 60, sub_key(ended_task): TTL,
+    }
+    asked = {}
+
+    async def archived(run_ids, tasks):
+        asked.update(runs=run_ids, tasks=tasks)
+        return []
+
+    await run_sweep(client, archived=archived)
+
+    assert asked == {"runs": [DEAD_TASK, LIVE_TASK], "tasks": [(TID, active_task), (TID, ended_task)]}
+
+
+@pytest.mark.asyncio
+async def test_an_archived_run_is_retired():
+    client = FakeRedis([sub_key(DEAD_TASK), sub_key("abc123")])
+    client.ttls = {sub_key(DEAD_TASK): TTL, sub_key("abc123"): TTL}
+
+    async def archived(_run_ids, _tasks):
+        return [ArchivedRun(TID, "abc123", DEAD_TASK)]
+
+    tally = await run_sweep(client, archived=archived)
+
+    assert client.ttls[sub_key(DEAD_TASK)] == 900
+    assert client.task_retirements == [sub_key("abc123")]
+    assert tally["retired"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_archive_read_still_stamps_the_orphans():
+    async def boom(_run_ids, _tasks):
+        raise RuntimeError("ledger unavailable")
+
+    client = FakeRedis([sub_key(DEAD_TASK)])
+    tally = await run_sweep(client, archived=boom)
+
+    assert client.ttls == {sub_key(DEAD_TASK): TTL}
+    assert tally["retired"] == 0
 
 
 # ------------------------------------------------------- lease + cursor

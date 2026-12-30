@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
+from psycopg.types.json import Json
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 RATE = 1000.0
+T0 = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
 
 
 def _call(model, billing, input_tokens, output_tokens, cached=0, cache_5m=0, cost=0.0):
@@ -74,18 +76,13 @@ async def _usage(thread, vendors=None, caller=None):
     when given."""
     thread_id, _, owner = thread
     caller = caller or owner
-    from src.server.database.conversation.usage import get_thread_usage_breakdown
-    from src.server.database.metered_vendor_calls import job_counts_of_thread
-    from src.server.services.metered_charges import PAID_DATA_CALLS
-    from src.server.services.thread_usage import shape_thread_usage, vendor_names
+    from src.server.services import thread_usage
 
-    return shape_thread_usage(
-        thread_id,
-        await get_thread_usage_breakdown(thread_id, caller=caller, paid_data_verb=PAID_DATA_CALLS),
-        await job_counts_of_thread(thread_id, caller),
-        RATE,
-        vendor_names() if vendors is None else vendors,
-    ).model_dump()
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(thread_usage, "USD_TO_CREDITS_RATE", RATE)
+        if vendors is not None:
+            patched.setattr(thread_usage, "vendor_names", lambda: vendors)
+        return (await thread_usage.read_thread_usage(thread_id, caller)).model_dump()
 
 
 @pytest_asyncio.fixture
@@ -99,6 +96,12 @@ async def thread(seed_workspace, patched_get_db_connection):
         current_status="completed",
         msg_type="agent",
     )
+    # Made before the work the tests below put in it.
+    async with patched_get_db_connection() as conn:
+        await conn.execute(
+            "UPDATE conversation_threads SET created_at = %s WHERE conversation_thread_id = %s",
+            (T0, thread_id),
+        )
     return thread_id, str(seed_workspace["workspace_id"]), seed_workspace["user_id"]
 
 
@@ -187,9 +190,9 @@ async def test_breakdown_splits_tokens_payers_and_agents(thread, patched_get_db_
     assert usage["tools"] == {
         "charged_credits": pytest.approx(4 + 2 + 2),
         "services": [
-            {"name": "exa_search", "count": 10},
-            {"name": "tavily_search", "count": 4},
-            {"name": "firecrawl_fetch", "count": 1},
+            {"name": "exa_search", "kind": "search", "count": 10},
+            {"name": "tavily_search", "kind": "search", "count": 4},
+            {"name": "firecrawl_fetch", "kind": "pages", "count": 1},
         ],
     }
 
@@ -286,7 +289,7 @@ async def test_paid_data_calls_read_apart_from_the_agents_tools(thread, patched_
     assert usage["model_credits"] == 0.0
     assert usage["tools"] == {
         "charged_credits": pytest.approx(4.0),
-        "services": [{"name": "tavily_search", "count": 2}],
+        "services": [{"name": "tavily_search", "kind": "search", "count": 2}],
     }
     (firecrawl,) = usage["data_calls"]
     assert (firecrawl["vendor"], firecrawl["label"], firecrawl["units"]) == (
@@ -294,8 +297,38 @@ async def test_paid_data_calls_read_apart_from_the_agents_tools(thread, patched_
     )
     assert firecrawl["charged_credits"] == pytest.approx(paid)
     # A crawl's polls count with the crawl, and a call still held is not listed.
-    assert sorted((c["tool"], c["count"]) for c in firecrawl["calls"]) == [
-        ("alexandria_library_read", 1), ("firecrawl_crawl", 1), ("firecrawl_scrape", 1),
+    assert sorted((c["tool"], c["site"], c["count"]) for c in firecrawl["calls"]) == [
+        ("alexandria_library_read", None, 1), ("firecrawl_crawl", None, 1),
+        ("firecrawl_scrape", None, 1),
+    ]
+
+
+async def test_monid_runs_read_as_their_channels(thread, patched_get_db_connection):
+    from src.server.services.egress.platform_accounts import meter_for_vendor
+    from src.server.services.metered_charges import _charge, user_credits
+
+    thread_id, ws_id, user_id = thread
+    meter = meter_for_vendor("monid")
+    async with patched_get_db_connection() as conn:
+        for channel, micro_usd in [("reddit.search", 800), ("reddit.search", 800), ("x.search", 5000)]:
+            credits = user_credits(meter, micro_usd)
+            await _charge(conn, user_id, thread_id, ws_id,
+                          [{"vendor": "monid", "vendor_credits": micro_usd, "credits": credits}])
+            await conn.execute(
+                "INSERT INTO metered_vendor_calls (user_id, thread_id, vendor, tool,"
+                " vendor_credits, credits, status) VALUES (%s, %s, 'monid', %s, %s, %s, 'settled')",
+                (user_id, thread_id, channel, micro_usd, credits),
+            )
+
+    usage = await _usage(thread)
+
+    (monid,) = usage["data_calls"]
+    assert (monid["vendor"], monid["label"]) == ("monid", "Monid")
+    assert monid["charged_credits"] == pytest.approx(user_credits(meter, 6600))
+    assert usage["charged_credits"] == monid["charged_credits"]
+    assert monid["calls"] == [
+        {"tool": "reddit.search", "site": "reddit", "count": 2},
+        {"tool": "x.search", "site": "x", "count": 1},
     ]
 
 
@@ -328,7 +361,7 @@ async def test_a_member_sees_every_members_tokens_and_only_their_own_costs(threa
         ("model-a", "platform"): (110, pytest.approx(10.0), pytest.approx(0.01)),
         ("model-b", "member"): (660, 0.0, 0.0),
     }
-    assert owner_view["tools"]["services"] == [{"name": "tavily_search", "count": 1}]
+    assert owner_view["tools"]["services"] == [{"name": "tavily_search", "kind": "search", "count": 1}]
     (t9,) = owner_view["subagents"]
     assert (t9["tokens"], t9["charged_credits"], t9["list_value_usd"], t9["billing_types"]) == (
         220, 0.0, 0.0, [],
@@ -352,3 +385,358 @@ async def test_a_thread_without_rows_reads_zero(thread):
     )
     assert usage["tools"] == {"charged_credits": 0.0, "services": []}
     assert usage["models"] == [] and usage["subagents"] == [] and usage["data_calls"] == []
+    assert usage["computers"] == []
+
+
+def _at(minutes):
+    return T0 + timedelta(minutes=minutes)
+
+
+async def _computer(user_id):
+    from src.server.database.computer import create_computer
+
+    computer = await create_computer(
+        user_id, kind="e2b", name=f"box {uuid.uuid4().hex[:8]}", status="stopped"
+    )
+    return str(computer["computer_id"])
+
+
+async def _up(db, computer_id, user_id, start, end, *, tier="standard", first_end=None):
+    """One run of the computer, in minutes past ``T0``; no ``end`` leaves it open."""
+    async with db() as conn:
+        await conn.execute(
+            "INSERT INTO computer_runs (computer_id, user_id, provider_kind, resource_tier,"
+            " started_at, ended_at, first_ended_at) VALUES (%s, %s, 'e2b', %s, %s, %s, %s)",
+            (computer_id, user_id, tier, _at(start), None if end is None else _at(end),
+             None if first_end is None else _at(first_end)),
+        )
+
+
+async def _turn(db, thread_id, index, start, end, *, metadata=None):
+    """One turn, in minutes past ``T0``; no ``end`` leaves it running."""
+    run_id = str(uuid.uuid4())
+    async with db() as conn:
+        await conn.execute(
+            "INSERT INTO conversation_responses (conversation_response_id,"
+            " conversation_thread_id, turn_index, status, created_at, metadata)"
+            " VALUES (%s, %s, %s, 'in_progress', %s, %s)",
+            (run_id, thread_id, index, _at(start), Json(metadata or {})),
+        )
+        if end is not None:
+            await conn.execute(
+                "UPDATE conversation_responses SET status = 'completed', usage_settled_at = %s"
+                " WHERE conversation_response_id = %s",
+                (_at(end), run_id),
+            )
+
+
+async def _on(db, workspace_id, computer_id):
+    async with db() as conn:
+        await conn.execute(
+            "UPDATE workspaces SET computer_id = %s WHERE workspace_id = %s",
+            (computer_id, workspace_id),
+        )
+
+
+def _minutes(usage):
+    return {c["resource_tier"]: pytest.approx(c["seconds"] / 60) for c in usage["computers"]}
+
+
+async def test_computer_time_is_the_runs_the_threads_work_filled(thread, patched_get_db_connection):
+    db = patched_get_db_connection
+    thread_id, ws_id, user_id = thread
+    computer = await _computer(user_id)
+    await _on(db, ws_id, computer)
+    # Resized between two runs; the first idles past the thread's work, and
+    # the second's provider took ten minutes more to stop.
+    await _up(db, computer, user_id, 1, 40, tier="standard")
+    await _up(db, computer, user_id, 60, 90, tier="xlarge", first_end=80)
+    # The turn waits a minute on the start. A subagent overlaps it and goes on
+    # after, and so does a background command, past the subagent's end.
+    await _turn(db, thread_id, 0, 0, 10)
+    async with db() as conn:
+        await conn.execute(
+            "INSERT INTO subagent_tasks (thread_id, task_id) VALUES (%s, 'k1')", (thread_id,)
+        )
+        await conn.execute(
+            "INSERT INTO subagent_runs (thread_id, task_id, started_at) VALUES (%s, 'k1', %s)",
+            (thread_id, _at(5)),
+        )
+        await conn.execute(
+            "UPDATE subagent_runs SET status = 'completed', finalized_at = %s"
+            " WHERE thread_id = %s",
+            (_at(15), thread_id),
+        )
+        await conn.execute(
+            "INSERT INTO command_runs (command_id, conversation_thread_id, user_id, workspace_id,"
+            " computer_id, tool, log_path, job_ref, status, started_at, ended_at)"
+            " VALUES ('bg-0123456789ab', %s, %s, %s, %s, 'Bash', '/l', '{}', 'completed', %s, %s)",
+            (thread_id, user_id, ws_id, computer, _at(14), _at(21)),
+        )
+    await _turn(db, thread_id, 1, 75, 85)
+    # Still going, so it is counted once it settles, as its tokens are.
+    await _turn(db, thread_id, 2, 86, None)
+
+    assert _minutes(await _usage(thread, vendors={})) == {"standard": 20, "xlarge": 5}
+
+
+async def test_computer_time_follows_the_computer_each_turn_ran_on(thread, patched_get_db_connection):
+    db = patched_get_db_connection
+    thread_id, ws_id, user_id = thread
+    before, now, stand_in = [await _computer(user_id) for _ in range(3)]
+    await _on(db, ws_id, now)
+    async with db() as conn:
+        await conn.execute(
+            "INSERT INTO workspace_moves (move_id, user_id, workspace_id, source_computer_id,"
+            " target_computer_id, phase, runner_id, committed_at)"
+            " VALUES (%s, %s, %s, %s, %s, 'done', %s, %s)",
+            (str(uuid.uuid4()), user_id, ws_id, before, now, str(uuid.uuid4()), _at(30)),
+        )
+    # All three are up throughout, so a turn put on the wrong one still counts.
+    await _up(db, before, user_id, 0, 100, tier="standard")
+    await _up(db, now, user_id, 0, None, tier="performance")
+    await _up(db, stand_in, user_id, 0, 100, tier="max")
+    await _turn(db, thread_id, 0, 0, 7)
+    await _turn(db, thread_id, 1, 40, 43)
+    await _turn(db, thread_id, 2, 50, 51, metadata={"stand_in_computer": stand_in})
+
+    assert _minutes(await _usage(thread, vendors={})) == {
+        "standard": 7, "performance": 3, "max": 1,
+    }
+
+
+async def test_a_fork_has_no_part_in_the_time_its_copied_subagents_took(
+    thread, patched_get_db_connection
+):
+    """A fork copies its source's finished subagent runs with the start they
+    had, so its agent can go on with their tasks."""
+    db = patched_get_db_connection
+    thread_id, ws_id, user_id = thread
+    computer = await _computer(user_id)
+    await _on(db, ws_id, computer)
+    await _up(db, computer, user_id, 0, 60)
+    async with db() as conn:
+        await conn.execute(
+            "UPDATE conversation_threads SET created_at = %s WHERE conversation_thread_id = %s",
+            (_at(30), thread_id),
+        )
+        await conn.execute(
+            "INSERT INTO subagent_tasks (thread_id, task_id) VALUES (%s, 'k1')", (thread_id,)
+        )
+        for start, end in ((5, 25), (40, 47)):
+            await conn.execute(
+                "INSERT INTO subagent_runs (task_run_id, thread_id, task_id, started_at)"
+                " VALUES (%s, %s, 'k1', %s)",
+                (run_id := str(uuid.uuid4()), thread_id, _at(start)),
+            )
+            await conn.execute(
+                "UPDATE subagent_runs SET status = 'completed', finalized_at = %s"
+                " WHERE task_run_id = %s",
+                (_at(end), run_id),
+            )
+
+    assert _minutes(await _usage(thread, vendors={})) == {"standard": 7}
+
+
+async def _bot_threads(db, ws_id, user_id):
+    """A bot's conversation, the thread it handed work to, and the one that
+    thread handed on, each as ``_row`` takes a thread."""
+    from src.server.database import bots as bots_db
+    from src.server.database.conversation.threads_write import (
+        BotConversation,
+        HandedOff,
+        create_thread,
+    )
+
+    bot_id = str(uuid.uuid4())
+    chat, work, further = [str(uuid.uuid4()) for _ in range(3)]
+    async with db() as conn, conn.transaction():
+        await bots_db.insert_bot(
+            conn, bot_id=bot_id, user_id=user_id, name="Mira", handle=f"mira-{bot_id[:6]}",
+            description="Watch semis.", reach="all", workspace_id=ws_id, settings={},
+            keeps_description=False,
+        )
+    for thread_id, title, bot in [
+        (chat, "Mira", BotConversation(bot_id)),
+        (work, "Chip capex", HandedOff(chat, user_id)),
+        (further, "Suppliers", HandedOff(work, user_id)),
+    ]:
+        await create_thread(
+            conversation_thread_id=thread_id, workspace_id=ws_id,
+            current_status="completed", title=title, bot=bot,
+        )
+    return bot_id, *[(t, ws_id, user_id) for t in (chat, work, further)]
+
+
+async def test_a_bots_usage_is_its_conversations_and_every_thread_it_led_to(
+    thread, patched_get_db_connection
+):
+    from src.server.services.thread_usage import read_bot_usage
+
+    db = patched_get_db_connection
+    _, ws_id, user_id = thread
+    bot_id, chat, work, further = await _bot_threads(db, ws_id, user_id)
+    await _row(chat, token_usage={"per_call_costs": [_call("model-a", "platform", 100, 10, cost=0.01)]},
+               token_credits=10.0)
+    await _row(work, token_usage={"per_call_costs": [_call("model-a", "platform", 1000, 100, cost=0.1)]},
+               token_credits=100.0, infra_credits=4.0, services={"tavily_search": {"count": 2}})
+    # Both ran a task of the same id, which are two tasks, on accounts of the
+    # person's own that differ.
+    for of, tokens, billing in ((work, 300, "byok"), (further, 5000, "oauth")):
+        await _row(of, msg_type="task", token_usage={
+            "per_call_costs": [_call("model-b", billing, tokens, 0, cost=0.2)], "task_id": "t1"})
+    # Not the bot's, though in the same workspace.
+    await _row(thread, token_usage={"per_call_costs": [_call("model-a", "platform", 9, 9, cost=1)]},
+               token_credits=999.0)
+    # Archiving a thread takes back none of what it used.
+    async with db() as conn:
+        await conn.execute(
+            "UPDATE conversation_threads SET archived_at = NOW() WHERE conversation_thread_id = %s",
+            (work[0],),
+        )
+
+    usage = await read_bot_usage(bot_id, user_id)
+
+    assert usage.name == "Mira"
+    assert usage.tokens.total == 110 + 1100 + 300 + 5000
+    assert usage.charged_credits == pytest.approx(114.0)
+    assert [(m.model, m.tokens) for m in usage.models] == [
+        ("model-b", 5000), ("model-a", 1210), ("model-b", 300)]
+    assert usage.conversation.model_dump() == {
+        "thread_id": chat[0], "tokens": 110, "charged_credits": pytest.approx(10.0),
+        "own_value_usd": 0.0, "billing_types": ["platform"],
+    }
+    # Each thread names its own payers, and the threads together all of them.
+    assert [t.billing_types for t in usage.handed_off.threads] == [["oauth"], ["byok", "platform"]]
+    assert usage.handed_off.billing_types == ["byok", "oauth", "platform"]
+    assert [(t.thread_id, t.title, t.tokens, t.charged_credits, t.own_value_usd, t.can_open)
+            for t in usage.handed_off.threads] == [
+        (further[0], "Suppliers", 5000, 0.0, pytest.approx(0.2), True),
+        (work[0], "Chip capex", 1400, pytest.approx(104.0), pytest.approx(0.2), True),
+    ]
+    assert (usage.handed_off.thread_count, usage.handed_off.tokens,
+            usage.handed_off.charged_credits, usage.handed_off.own_value_usd) == (
+        2, 6400, pytest.approx(104.0), pytest.approx(0.4))
+    # What each thread's own page says adds up to the bot's.
+    each = [await _usage(t) for t in (chat, work, further)]
+    assert sum(u["tokens"]["total"] for u in each) == usage.tokens.total
+    assert sum(u["charged_credits"] for u in each) == pytest.approx(usage.charged_credits)
+    assert await read_bot_usage(bot_id, "someone-else") is None
+
+
+async def test_a_bots_threads_are_named_in_the_order_and_up_to_the_limit_asked_for(
+    thread, patched_get_db_connection
+):
+    from src.server.services.thread_usage import read_bot_usage
+
+    db = patched_get_db_connection
+    _, ws_id, user_id = thread
+    bot_id, _chat, work, further = await _bot_threads(db, ws_id, user_id)
+    # The one made first used the fewest tokens and ran last.
+    await _row(further, token_usage={"per_call_costs": [
+        _call("model-a", "platform", 5000, 0, cost=0.01)]}, token_credits=1.0)
+    for _ in range(2):
+        between = datetime.now(timezone.utc)
+        await _row(work, token_usage={"per_call_costs": [
+            _call("model-a", "platform", 100, 0, cost=0.01)]}, token_credits=50.0)
+
+    async def read(**asked):
+        return await read_bot_usage(bot_id, user_id, **asked)
+
+    async def order(**asked):
+        return [t.thread_id for t in (await read(**asked)).handed_off.threads]
+
+    assert await order() == await order(sort="tokens") == [further[0], work[0]]
+    assert await order(sort="recent") == [work[0], further[0]]
+    assert await order(sort="recent", limit=1) == [work[0]]
+    # What the limit leaves out is still counted.
+    whole, first = await read(), await read(limit=1)
+    names = {"handed_off": {"threads"}}
+    assert first.model_dump(exclude=names) == whole.model_dump(exclude=names)
+    # When it last ran, not when it first did.
+    last_at = {t.thread_id: t.last_at for t in whole.handed_off.threads}
+    assert last_at[further[0]] < between <= last_at[work[0]]
+
+
+async def test_deleting_a_bots_thread_takes_nothing_off_what_the_bot_used(
+    thread, patched_get_db_connection
+):
+    from src.server.database.bots import delete_bot
+    from src.server.database.conversation.threads_write import create_thread, delete_thread
+    from src.server.services.thread_usage import read_bot_usage
+
+    db = patched_get_db_connection
+    _, ws_id, user_id = thread
+    bot_id, chat, work, further = await _bot_threads(db, ws_id, user_id)
+    for of, credits in ((chat, 1.0), (work, 20.0), (further, 300.0), (thread, 5000.0)):
+        await _row(of, token_usage={"per_call_costs": [
+            _call("model-a", "platform", 100, 10, cost=0.01)]},
+            token_credits=credits, infra_credits=1.0, services={"tavily_search": {"count": 2}})
+    before = await read_bot_usage(bot_id, user_id)
+
+    # The bot's, and one that never was.
+    await delete_thread(work[0])
+    await delete_thread(thread[0])
+    after = await read_bot_usage(bot_id, user_id)
+
+    kept = {"handed_off"}
+    assert after.model_dump(exclude=kept) == before.model_dump(exclude=kept)
+    assert after.charged_credits == pytest.approx(324.0)
+    assert [t.thread_id for t in after.handed_off.threads] == [further[0]]
+    assert after.handed_off.thread_count == before.handed_off.thread_count == 2
+    assert after.handed_off.charged_credits == pytest.approx(322.0)
+    assert after.handed_off.deleted.model_dump() == {
+        "thread_count": 1, "tokens": 110, "charged_credits": pytest.approx(21.0),
+        "own_value_usd": 0.0, "billing_types": ["platform"],
+    }
+
+    # Made again under its id, as a send to it does, the thread is its row's.
+    await create_thread(
+        conversation_thread_id=work[0], workspace_id=ws_id, current_status="completed",
+    )
+    again = await read_bot_usage(bot_id, user_id)
+    assert (again.handed_off.thread_count, again.handed_off.deleted.thread_count) == (1, 0)
+    assert again.charged_credits == pytest.approx(303.0)
+    # Deleting that one, which is no bot's, does not hand it back.
+    await delete_thread(work[0])
+    again = await read_bot_usage(bot_id, user_id)
+    assert again.handed_off.deleted.thread_count == 0
+    assert again.charged_credits == pytest.approx(303.0)
+
+    await delete_bot(bot_id, user_id)
+    async with db() as conn:
+        cur = await conn.execute("SELECT 1 FROM bot_deleted_threads")
+        assert await cur.fetchone() is None
+
+
+async def test_a_bots_threads_at_work_together_count_a_minute_once(
+    thread, patched_get_db_connection
+):
+    from src.server.services.thread_usage import read_bot_usage
+
+    db = patched_get_db_connection
+    _, ws_id, user_id = thread
+    bot_id, chat, work, _further = await _bot_threads(db, ws_id, user_id)
+    computer = await _computer(user_id)
+    await _on(db, ws_id, computer)
+    await _up(db, computer, user_id, 0, 60)
+    await _turn(db, chat[0], 0, 0, 10)
+    await _turn(db, work[0], 0, 5, 25)
+
+    usage = await read_bot_usage(bot_id, user_id)
+
+    assert [(c.resource_tier, c.seconds / 60) for c in usage.computers] == [
+        ("standard", pytest.approx(25))]
+
+
+async def test_a_new_bot_reads_zero(thread, patched_get_db_connection):
+    from src.server.services.thread_usage import read_bot_usage
+
+    _, ws_id, user_id = thread
+    bot_id, *_ = await _bot_threads(patched_get_db_connection, ws_id, user_id)
+
+    usage = await read_bot_usage(bot_id, user_id)
+
+    assert (usage.tokens.total, usage.charged_credits, usage.models) == (0, 0.0, [])
+    assert usage.handed_off.thread_count == 2
+    assert {(t.tokens, t.last_at) for t in usage.handed_off.threads} == {(0, None)}

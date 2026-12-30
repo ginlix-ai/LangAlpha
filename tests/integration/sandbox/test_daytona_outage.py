@@ -1,7 +1,7 @@
 """Which failures of a Daytona test read as a Daytona outage (tests/integration/conftest.py)."""
 
 import pytest
-from daytona import (
+from daytona.v0 import (
     DaytonaA11yUnavailableError,
     DaytonaBadGatewayError,
     DaytonaConnectionError,

@@ -123,7 +123,7 @@ export function useFrameLinks(bridge: PageBridge | null, onOpen: FrameLinkHandle
  * `src` nor the frame's location, so only the document can land it.
  * `anchorSeq` counts the asks.
  */
-function useFragmentScroll(bridge: PageBridge | null, anchor: string | null, anchorSeq: number | null): void {
+export function useFragmentScroll(bridge: PageBridge | null, anchor: string | null, anchorSeq: number | null): void {
   const request = anchor ? `${anchorSeq ?? ''}\u0000${anchor}` : null;
   const ask = useEffectEvent(() => {
     if (anchor && bridge?.ready) bridge.post({ type: 'page:scroll-to', fragment: anchor });

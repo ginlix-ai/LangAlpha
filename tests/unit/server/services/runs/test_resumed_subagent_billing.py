@@ -172,7 +172,6 @@ class _Thread:
                 side_effect=_usage_service(self.billed),
             )
         )
-        stack.enter_context(patch(f"{COLLECTION}.get_cache_client", return_value=cache))
         stack.enter_context(
             patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache)
         )
@@ -423,6 +422,11 @@ async def test_a_settled_orphan_is_billed_before_its_slower_sibling_settles():
             {"status": "cancelled", "metadata": {"cancelled_by_user": False}},
             False,
             id="shutdown",
+        ),
+        pytest.param(
+            {"status": "cancelled", "metadata": {"interrupted_by_restart": True}},
+            True,
+            id="restart",
         ),
         pytest.param({"status": "error", "metadata": {}}, False, id="error"),
         pytest.param({"status": "in_progress", "metadata": {}}, False, id="unsettled"),

@@ -4,6 +4,7 @@
     "memory": "记忆",
     "drive": "Drive",
     "driveMemos": "备忘录",
+    "driveShared": "与我共享",
     "driveTrash": "回收站",
     "status": "状态",
     "post": "{{name}} 的消息",
@@ -19,7 +20,7 @@
   "downloadCount": "下载 {{count}} 个文件",
   "dropToUpload": "拖放到此处上传",
   "editingHint": "编辑中 — 更改在按下保存前不会生效",
-  "discardUnsaved": "您有未保存的更改，确定要丢弃吗？",
+  "discardUnsaved": "你有未保存的更改，确定要丢弃吗？",
   "discardChanges": "丢弃未保存的更改？",
   "confirmSave": "保存更改？这将覆盖沙箱中的文件，且无法撤销。",
   "saveTitle": "保存更改",
@@ -42,7 +43,7 @@
   "back": "后退",
   "forward": "前进",
   "noFilesYet": "暂无文件",
-  "noTypeMatches": "没有 {{type}} 文件",
+  "noTypeMatches": "没有{{type}}类文件",
   "openFile": "打开文件",
   "driveUnavailable": "Drive 暂时无法使用。",
   "files": "文件",
@@ -346,7 +347,17 @@
     "commentsGoHere": "评论发送至当前对话",
     "commentsGoNew": "评论发送至新对话",
     "unbind": "解除绑定",
-    "unbindFailed": "无法解除绑定。"
+    "unbindFailed": "无法解除绑定。",
+    "assign": "指派",
+    "assignTitle": "将此文件指派给 Bot",
+    "assignedTo": "评论发送至 {{bot}}，可改为指派给其他 Bot",
+    "commentsGoToWhom": "此文件的评论发送至",
+    "botSent": "交办了这项工作",
+    "botMade": "生成了此文件",
+    "toCreator": "生成它的对话",
+    "toBeside": "文件旁的对话",
+    "toNew": "新对话",
+    "assignFailed": "无法更改此文件的指派。"
   },
   "memoryPanel": {
     "backToList": "返回记忆列表",
@@ -366,7 +377,41 @@
   "linkMenu": {
     "openInBrowser": "在 Agent 浏览器中打开",
     "openInDrive": "在 Drive 中打开",
+    "openInWorkspace": "在工作区中打开",
     "openInNewTab": "在新标签页中打开",
     "copyLink": "复制链接"
-  }
+  },
+  "sort": {
+    "nameAsc": "名称 A-Z",
+    "nameDesc": "名称 Z-A",
+    "type": "类型"
+  },
+  "fileType": {
+    "Docs": "文档",
+    "Code": "代码",
+    "Data": "数据",
+    "Image": "图片",
+    "Other": "其他"
+  },
+  "backedUp": "已备份",
+  "modifiedSinceBackup": "上次备份后有改动",
+  "backupFailed": "备份失败",
+  "uploadFailed": "上传失败",
+  "uploadTooLarge": "文件过大，无法上传（{{size}} MB）。",
+  "listFailed": "文件列表加载失败",
+  "listUnavailable": "沙箱不可用",
+  "csvEmpty": "没有数据",
+  "csvTruncated": "仅显示前 {{shown}} 行，共 {{total}} 行",
+  "exportPreset": {
+    "equityResearch": "股票研究",
+    "academic": "学术",
+    "technical": "技术",
+    "general": "通用"
+  },
+  "fontGroup": {
+    "sans": "无衬线",
+    "serif": "衬线",
+    "mono": "等宽"
+  },
+  "fontSystem": "系统字体"
 }

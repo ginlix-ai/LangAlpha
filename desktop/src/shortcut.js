@@ -2,12 +2,15 @@
 
 const { globalShortcut } = require('electron')
 
+const { t } = require('./language')
+
 // The global shortcut that toggles the menu bar panel. At most one is held, and
 // why the last one did not register is kept for the settings page to show.
 
 /** `supported` is `traits.globalShortcut`; `onPress` is what the key does. */
 function createShortcut({ supported, onPress }) {
   let registered = ''
+  // Worded when asked for, in the language the page is in by then.
   let error = null
 
   /** Hold `accelerator` instead of whatever was held; '' holds none. */
@@ -23,7 +26,7 @@ function createShortcut({ supported, onPress }) {
     error = null
     if (!accelerator) return
     if (!supported) {
-      error = 'This desktop does not let apps register a global shortcut.'
+      error = () => t('dialog.shortcutUnsupported')
       return
     }
     let ok = false
@@ -33,7 +36,7 @@ function createShortcut({ supported, onPress }) {
       ok = false
     }
     if (ok) registered = accelerator
-    else error = `${accelerator} could not be registered. Another app may be using it.`
+    else error = () => t('dialog.shortcutTaken', { shortcut: accelerator })
   }
 
   function dispose() {
@@ -45,7 +48,7 @@ function createShortcut({ supported, onPress }) {
     registered = ''
   }
 
-  return { apply, error: () => error, dispose }
+  return { apply, error: () => error && error(), dispose }
 }
 
 module.exports = { createShortcut }

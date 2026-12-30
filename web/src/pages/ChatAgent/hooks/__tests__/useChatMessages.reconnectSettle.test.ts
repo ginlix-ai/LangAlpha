@@ -16,6 +16,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
 
+vi.mock('@/config/supportLinks', async (original) => ({
+  ...(await original<typeof import('@/config/supportLinks')>()),
+  PLATFORM_URL: '/account',
+}));
+
 vi.mock('@/lib/supabase', () => ({ supabase: null }));
 
 vi.mock('../utils/threadStorage', () => ({
@@ -827,10 +832,10 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     // never stored it, so it stays, with its error, below the replayed turns.
     const steer = messages.filter((m) => m.role === 'user' && m.content === 'also this');
     expect(steer).toHaveLength(1);
-    expect(steer[0].queueError).toBe('Failed to send message');
+    expect(steer[0].queueError).toBe('chatView:chat.sendFailed');
     expect(messages.at(-1)).toBe(steer[0]);
     // The reload cleared the banner as it started; the refusal shows after it.
-    expect(hook.result.current.messageError).toBe('Failed to send message');
+    expect(hook.result.current.messageError).toBe('chatView:chat.sendFailed');
   });
 
   /** A give-up whose reload waits on a steer, which the server then refuses. */
@@ -872,7 +877,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(hook.result.current.isLoadingHistory).toBe(false));
 
-    expect(hook.result.current.messageError).toBe('Failed to send message');
+    expect(hook.result.current.messageError).toBe('chatView:chat.sendFailed');
   });
 
   it('a refusal whose waiting reload a new turn overtook stays down once that turn has gone through', async () => {
@@ -946,7 +951,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     const steer = (hook.result.current.liveMessages.get() as MessageRecord[]).find(
       (m) => m.role === 'user' && m.content === 'also this',
     );
-    expect(steer?.queueError).toBe('Failed to send message');
+    expect(steer?.queueError).toBe('chatView:chat.sendFailed');
     expect(steer?.isHistory).toBeFalsy();
     expect(bubbleShowing(hook, 'the answer').isHistory).toBe(true);
   });
@@ -1012,7 +1017,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     const hook = await mount();
     await steerRefusedMidTurn(hook, failure);
 
-    expect(hook.result.current.messageError).toBe('Failed to send message');
+    expect(hook.result.current.messageError).toBe('chatView:chat.sendFailed');
   });
 
   it('an attach that drops after a steer settles the bubble before the steer', async () => {
@@ -1295,7 +1300,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     expect(extra).toEqual([]);
     expect(older.steeringDelivered).toBe(true);
     expect(older.queueError).toBeUndefined();
-    expect(newer).toMatchObject({ queueError: 'Failed to send message' });
+    expect(newer).toMatchObject({ queueError: 'chatView:chat.sendFailed' });
   });
 
   it('a steer refused after the run delivered another keeps its refusal', async () => {
@@ -1412,7 +1417,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       expect(newer.queueError).toBeUndefined();
       expect(older.turnIndex).toBe(1);
       if (left === 'failed') {
-        expect(older).toMatchObject({ queueError: 'Failed to send message' });
+        expect(older).toMatchObject({ queueError: 'chatView:chat.sendFailed' });
         expect(older.steeringDelivered).toBeFalsy();
       }
     },
@@ -1450,7 +1455,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     // The view's own count, which nothing from the run has corrected.
     expect(steerCopies(hook)[0].turnIndex).toBe(1);
     await step(() => lose());
-    expect(steerCopies(hook)[0]).toMatchObject({ queueError: 'Failed to send message' });
+    expect(steerCopies(hook)[0]).toMatchObject({ queueError: 'chatView:chat.sendFailed' });
     // The drop sends the message again, and the server answers with the run the
     // first copy started. Its reader finds that run over with nothing heard, so
     // the client asks once more and learns it completed.
@@ -1724,8 +1729,8 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(hook.result.current.isLoadingHistory).toBe(false));
 
-    expect(steerCopies(hook)).toMatchObject([{ queueError: 'Failed to send message' }]);
-    expect(hook.result.current.messageError).toBe('Failed to send message');
+    expect(steerCopies(hook)).toMatchObject([{ queueError: 'chatView:chat.sendFailed' }]);
+    expect(hook.result.current.messageError).toBe('chatView:chat.sendFailed');
   });
 
   it.each([
@@ -1777,7 +1782,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
         }));
       await step(() => void hook.result.current.handleSendMessage('go on'));
       await step(() => void hook.result.current.handleSendMessage('also this'));
-      const held = outcome === 'queued' ? { steering: true } : { queueError: 'Failed to send message' };
+      const held = outcome === 'queued' ? { steering: true } : { queueError: 'chatView:chat.sendFailed' };
       // The view's own count, which nothing from the run has corrected.
       expect(steerCopies(hook)).toMatchObject([{ ...held, turnIndex: 1 }]);
       // The drop sends the message again, and the server answers with the run the first copy started.
@@ -1829,7 +1834,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     });
     await step(() => void hook.result.current.handleSendMessage('go on'));
     await step(() => void hook.result.current.handleSendMessage('also this'));
-    expect(steerCopies(hook)).toMatchObject([{ queueError: 'Failed to send message' }]);
+    expect(steerCopies(hook)).toMatchObject([{ queueError: 'chatView:chat.sendFailed' }]);
     await step(() => void hook.result.current.handleSendMessage('also this'));
 
     // The same send, under the key the server already took.
@@ -1978,7 +1983,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       if (when === 'after') await step(() => loseA());
       await step(() => void hook.result.current.handleSendMessage('and that'));
       if (when === 'before') await step(() => loseA());
-      expect(steerCopies(hook)).toMatchObject([{ queueError: 'Failed to send message' }]);
+      expect(steerCopies(hook)).toMatchObject([{ queueError: 'chatView:chat.sendFailed' }]);
       await step(() => void hook.result.current.handleSendMessage('also this'));
 
       // The same send, under the key the server queued it by, which the
@@ -2019,9 +2024,9 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     // The copies of the delivered send show it once; the new one is still failed.
     expect(steerCopies(hook)).toMatchObject([
       { steeringDelivered: true, requestKey: keyOf(1) },
-      { queueError: 'Failed to send message', requestKey: keyOf(3) },
+      { queueError: 'chatView:chat.sendFailed', requestKey: keyOf(3) },
     ]);
-    expect(hook.result.current.messageError).toBe('Failed to send message');
+    expect(hook.result.current.messageError).toBe('chatView:chat.sendFailed');
     // Sent again, it goes under its own key, which the server never took.
     mockSendStream.mockImplementationOnce(async (_msg: string, _ws: string, _tid: string | null, { onEvent, onRunIdResolved }: Accepting) => {
       onRunIdResolved('run-1');
@@ -2154,7 +2159,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     // The run ends without this view seeing it deliver the steer.
     await step(() => turn.finish());
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
-    expect(steerCopies(hook)).toMatchObject([{ queueError: 'Failed to send message' }]);
+    expect(steerCopies(hook)).toMatchObject([{ queueError: 'chatView:chat.sendFailed' }]);
 
     mockStatus.mockResolvedValue(threadStatus({ can_reconnect: false, status: 'completed', latest_turn_index: 2 }));
     mockReplay.mockImplementation(steeredTurnThenAnother);

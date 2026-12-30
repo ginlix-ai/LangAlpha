@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import PreviewMarkdown from '../PreviewMarkdown';
 import { PreviewPane } from '../PreviewPane';
@@ -96,6 +96,31 @@ describe('the preview pane', () => {
     scrolled.mockClear();
     rerender(pane(['margin']));
     expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it('marks each word where only a new paragraph brings them together', async () => {
+    const was = preview.answer_text;
+    preview.answer_text = 'Up on gross\n\nmargin fell';
+    const { container } = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'turn', threadId: 't1', turnIndex: 2, side: 'agent' }} words={['gross', 'margin']} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(container.querySelector('.command-palette-pane-plain')).toBeNull());
+    expect(marks(container.querySelector('[data-side="agent"]')!)).toEqual(['gross', 'margin']);
+    preview.answer_text = was;
+  });
+
+  it('keeps the words of the side that matched marked where only the other says them together', async () => {
+    vi.spyOn(preview, 'user_text', 'get').mockReturnValue('Is the gross or net margin up?');
+    vi.spyOn(preview, 'answer_text', 'get').mockReturnValue('The gross margin is.');
+    const { container } = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'turn', threadId: 't1', turnIndex: 2, side: 'user' }} words={['gross', 'margin']} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(container.querySelector('.command-palette-pane-plain')).toBeNull());
+    expect(marks(container.querySelector('[data-side="user"]')!)).toEqual(['gross', 'margin']);
   });
 
   it('scrolls to a code block when the words appear only in its code', async () => {

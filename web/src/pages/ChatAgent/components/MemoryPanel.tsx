@@ -212,7 +212,7 @@ export default function MemoryPanel({
           )}
           {read.error && (
             <div className="text-xs" style={{ color: 'var(--color-icon-danger)' }}>
-              {read.error || t('filePanel:memoryPanel.readError')}
+              {t('filePanel:memoryPanel.readError')}
             </div>
           )}
           {read.data && (
@@ -309,7 +309,7 @@ export default function MemoryPanel({
         {list.error && (
           <div className="px-3 py-3 text-xs"
                style={{ color: 'var(--color-icon-danger)' }}>
-            {list.error || t('filePanel:memoryPanel.loadError')}
+            {t('filePanel:memoryPanel.loadError')}
           </div>
         )}
         {!list.loading && !list.error && sorted.length === 0 && (

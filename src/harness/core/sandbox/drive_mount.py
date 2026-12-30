@@ -190,8 +190,12 @@ spaces_digest = drive_protocol.spaces_digest
 async def start(sandbox: Sandbox, *, base_url: str, spaces: str) -> MountOutcome:
     """Make the Drive mount serve ``base_url`` with current code, on the
     token the file mount installed, and on the spaces ``spaces`` digests
-    (``spaces_digest``)."""
-    return await _run(sandbox, "drive-start", ["--base-url", base_url, "--spaces", spaces])
+    (``spaces_digest``). A sandbox that runs on the server's own machine
+    shares its disk with everything else there, so its cache stays small."""
+    args = ["--base-url", base_url, "--spaces", spaces]
+    if not sandbox.provider.runs_remote:
+        args.append("--shared-disk")
+    return await _run(sandbox, "drive-start", args)
 
 
 async def link(sandbox: Sandbox, targets: Sequence[str]) -> MountOutcome:

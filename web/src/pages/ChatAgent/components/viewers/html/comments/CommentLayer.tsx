@@ -200,6 +200,13 @@ function Layer({
   const boxDraft = open?.kind === 'draft' ? open.draft : null;
   // The comment being written, in its box over the page or waiting in the list.
   const draft = boxDraft ?? box.listed?.draft ?? null;
+  // Shut, the list still holds words written there, and only it leads back to them.
+  const draftWaits = box.listed !== null && box.text.trim() !== '';
+  const { showDraft } = ui;
+  useEffect(() => {
+    showDraft(tabId, draftWaits);
+    return () => showDraft(tabId, false);
+  }, [showDraft, tabId, draftWaits]);
   useKeptDraft({ ...place, box, draft, dispatchBox, askedHere });
   // The live file's hash, stored with a new comment. Read only once one is
   // being written: each read copies the file's whole list off the computer.

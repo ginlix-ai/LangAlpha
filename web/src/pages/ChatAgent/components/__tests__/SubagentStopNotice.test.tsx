@@ -4,13 +4,18 @@
  * tested in messageList/__tests__/SubagentRun.test.tsx.
  */
 import React from 'react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router';
 import { SubagentStopNotices } from '../SubagentStopNotice';
 import { SubagentTelemetryContext } from '../SubagentTelemetryContext';
 import type { SubagentTelemetry } from '../../session/subagents/resolveSubagentTelemetry';
+
+vi.mock('@/config/supportLinks', async (original) => ({
+  ...(await original<typeof import('@/config/supportLinks')>()),
+  PLATFORM_URL: '/account',
+}));
 
 describe('SubagentStopNotices', () => {
   const ZERO = { input: 0, output: 0, total: 0 };

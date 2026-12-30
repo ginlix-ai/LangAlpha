@@ -59,7 +59,7 @@ def _layout(points: Sequence[MountPoint], code: str) -> str:
     targets and tiers, and the daemon code that lays them, never the folders
     or files a computer holds."""
     declared = [
-        (p.name, p.target, p.per_workspace, p.in_folders, p.only, p.tiers, bool(p.history))
+        (p.name, p.target, p.per_workspace, p.in_folders, p.only, p.tiers, bool(p.history), p.bots)
         for p in points
     ]
     return hashlib.sha256(json.dumps([MOUNT, code, declared]).encode()).hexdigest()[:16]

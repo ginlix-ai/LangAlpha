@@ -4,8 +4,10 @@ import {
   HISTORY_PAGE_TURNS,
   HISTORY_RELOAD_MARGIN_TURNS,
   JUMP_PAGE_TURNS,
+  fillPageBudget,
   jumpPageBudget,
   newestPageReach,
+  openingPageBudget,
   pageBudget,
   screenPageBudget,
 } from '../pageBudget';
@@ -38,6 +40,21 @@ describe('pageBudget', () => {
     expect(pageBudget(SCREEN, 12)).toEqual({ limit: HISTORY_PAGE_TURNS, minTurns: 12, maxBytes: 3_000_000 });
     expect(pageBudget(SCREEN, 46)).toEqual({ limit: 46, minTurns: 46, maxBytes: 3_000_000 });
     expect(pageBudget(SCREEN, 3)).toMatchObject({ limit: HISTORY_PAGE_TURNS, minTurns: 5 });
+  });
+});
+
+describe('openingPageBudget', () => {
+  it('asks for what fills the screen, or a return to the turns it had, and no more', () => {
+    expect(openingPageBudget(SCREEN)).toEqual({ limit: 5, minTurns: 5, maxBytes: 3_000_000 });
+    expect(openingPageBudget(SCREEN, 12)).toEqual({ limit: 12, minTurns: 12, maxBytes: 3_000_000 });
+    // Left on a smaller screen: turns above those would shift the saved offset.
+    expect(openingPageBudget(SCREEN, 3)).toEqual({ limit: 3, minTurns: 3, maxBytes: 3_000_000 });
+  });
+});
+
+describe('fillPageBudget', () => {
+  it('asks for one screen of turns', () => {
+    expect(fillPageBudget(SCREEN)).toEqual({ limit: 5, minTurns: 5, maxBytes: 3_000_000 });
   });
 });
 

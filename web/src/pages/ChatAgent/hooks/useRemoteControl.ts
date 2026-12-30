@@ -1,5 +1,5 @@
 /**
- * Remote control of this Mac, as the computer surfaces read it: whether the
+ * Remote control of this Mac or PC, as the computer surfaces read it: whether the
  * desktop app can offer it here, which computer row is this Mac, and turning
  * it off once no computer uses it.
  *
@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import {
+  appOnPc,
   canRemoteControl,
   disableRemoteControl,
   getRemoteControl,
@@ -28,6 +29,7 @@ import {
   useComputerProviders,
   useComputers,
 } from './useComputers';
+import { macTrouble, type MacTrouble } from '../utils/macTrouble';
 
 /**
  * How often the status is read again while a computer surface shows it.
@@ -56,6 +58,8 @@ export function useRemoteControl(options: RemoteControlReader) {
     enabled: options.enabled && canRemoteControl(),
     staleTime: 0,
     retry: false,
+    // The shell answers with no link too, which is when a Mac is in trouble.
+    networkMode: 'always',
     refetchOnMount: options.reread !== false,
     refetchInterval: options.poll === false ? false : REMOTE_CONTROL_POLL_MS,
   });
@@ -65,9 +69,9 @@ export function setRemoteControlStatus(queryClient: QueryClient, status: RemoteC
   if (status) queryClient.setQueryData(queryKeys.desktop.remoteControl(), status);
 }
 
-/** A row that is this Mac, and whether its remote control is paused from the app menu. */
+/** A row that is this Mac, and what keeps its remote control from working now, if anything does. */
 export interface ThisMac {
-  paused: boolean;
+  trouble: MacTrouble | null;
 }
 
 /** Whether a computer row is this Mac: its pinned host key is the helper's. */
@@ -83,27 +87,33 @@ export function isThisMac(computer: Pick<Computer, 'ssh'>, fingerprint: string |
 export function useThisMac(options: RemoteControlReader) {
   const { data: status } = useRemoteControl(options);
   const fingerprint = status?.fingerprint;
-  const paused = status?.service === 'off';
-  const of = (computer: Pick<Computer, 'ssh'>): ThisMac | null => (isThisMac(computer, fingerprint) ? { paused } : null);
+  const of = (computer: Pick<Computer, 'ssh'>): ThisMac | null =>
+    (isThisMac(computer, fingerprint) ? { trouble: macTrouble(status, computer.ssh?.health) } : null);
   return { status, of };
 }
 
 /**
  * Whether this Mac is offered as a computer: the helper can run here, and
  * this server takes SSH computers and runs the tunnel gateway the helper
- * connects out to, since it is never dialed.
+ * connects out to, since it is never dialed. A PC's setup is the server's
+ * own, so that has to be there too.
  */
 export function remoteControlOffered(
   status: RemoteControlStatus | null | undefined,
   providers: ComputerProvidersResponse | undefined,
 ): boolean {
-  return !!status?.supported && serverTakesRemoteControl(providers);
+  return !!status?.supported && (appOnPc() ? serverTakesWindows : serverTakesRemoteControl)(providers);
 }
 
 /** The server's half: it takes SSH computers, and runs the tunnel gateway a helper connects out to. */
 export function serverTakesRemoteControl(providers: ComputerProvidersResponse | undefined): boolean {
   const ssh = providers?.providers.find((p) => p.kind === 'ssh');
   return !!ssh && ssh.allowed !== false && providers?.tunnels === true;
+}
+
+/** Whether it takes SSH computers and can set a Windows PC up as one. */
+export function serverTakesWindows(providers: ComputerProvidersResponse | undefined): boolean {
+  return providers?.windows === true && serverTakesRemoteControl(providers);
 }
 
 /**

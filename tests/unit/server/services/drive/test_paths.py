@@ -5,7 +5,7 @@ import unicodedata
 import pytest
 
 from src.server.services.drive.service import DriveError
-from src.server.database.drive.keys import normalize, path_key
+from src.server.database.drive.keys import check_under, normalize, path_key
 
 
 @pytest.mark.parametrize(
@@ -52,6 +52,38 @@ def test_refused_paths(given):
     with pytest.raises(DriveError) as caught:
         normalize(given)
     assert caught.value.code == "invalid_path"
+
+
+@pytest.mark.parametrize(
+    ("given", "reason"),
+    [
+        ("文" * 86, "name_too_long"),
+        ("/".join(["d" * 200] * 6), "path_too_long"),
+        ("/".join(["d"] * 33), "too_deep"),
+        ("a/..", "dot_name"),
+        ("trail.md ", "edge_space"),
+        ("tab\there", "control_character"),
+    ],
+)
+def test_a_refusal_names_the_rule_a_name_breaks(given, reason):
+    with pytest.raises(DriveError) as caught:
+        normalize(given)
+    assert caught.value.details == {"reason": reason}
+
+
+@pytest.mark.parametrize(
+    ("below", "deeper", "reason"), [(1024, 1, "path_too_long"), (2, 32, "too_deep")]
+)
+def test_a_folder_names_the_rule_what_is_under_it_would_break(below, deeper, reason):
+    with pytest.raises(DriveError) as caught:
+        check_under("top", below, deeper)
+    assert (caught.value.code, caught.value.details) == ("invalid_path", {"reason": reason})
+
+
+def test_a_path_only_a_program_sends_names_no_rule():
+    with pytest.raises(DriveError) as caught:
+        normalize("a//b")
+    assert caught.value.details == {}
 
 
 def test_a_segment_is_counted_in_bytes():

@@ -16,7 +16,10 @@ describe('useSubagentHistory', () => {
     let flushes = 0;
     const { result } = renderHook(() => useSubagentHistory(
       () => { flushes += 1; },
-      { t, threadId: 'thread-1', subagentStateRefsRef },
+      {
+        t, threadId: 'thread-1', subagentStateRefsRef, subagentTokenUsageRef: { current: {} },
+        updateSubagentCard: null, isStreamed: () => false,
+      },
     ));
     act(() => result.current.store.putEntries({
       'task:ch1': {

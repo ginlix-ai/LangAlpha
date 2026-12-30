@@ -39,9 +39,11 @@ from src.config.settings import (
 )
 from src.server.contracts.status import (
     COLLECTED_ENDINGS,
+    COMPUTER_LOST_REASON,
     bills_subagents,
     run_end_stopper,
 )
+from src.server.services.computer_wait import turn_lost_computer
 from src.server.services.runs import (
     admission,
     finalization,
@@ -50,7 +52,6 @@ from src.server.services.runs import (
     subagent_collection,
     teardown,
 )
-from src.llms.claude_code import computer_lost
 from src.server.services.runs.finalization import FinalizeVerdict
 from src.server.services.runs.teardown import StopTeardown
 from src.server.dependencies.usage_limits import release_burst_slot
@@ -97,6 +98,9 @@ class LocalRunExecution:
     # True when a graceful restart cancelled it, so its finalize records it
     # for the next process to resume (``runs/restart_drain``).
     restart: bool = False
+    # What found its computer gone, when that cancelled it: stopped to be
+    # resumed as a restart's is, once the computer is back.
+    lost_computer: Optional[BaseException] = None
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
 
     active_connections: int = 0
@@ -182,6 +186,8 @@ class LocalRunExecutor:
         # A stopped run's shielded teardown and finalize, which outlive its
         # task when a second cancel lands mid-teardown (``_shielded``).
         self._shielded_tasks: set[asyncio.Task] = set()
+        # When a shutdown stops waiting, set by its first call.
+        self._shutdown_deadline: float | None = None
 
         # Compaction/mutation admission gating is owned by ThreadMutationRunner
         # (v4 Phase 2.4): exclusive T(thread) + a Redis op-liveness key replace
@@ -390,67 +396,84 @@ class LocalRunExecutor:
                 pass
             logger.info("[LocalRunExecutor] Stopped cleanup task")
 
+    def _unsettled(self) -> set[asyncio.Task]:
+        """Every task that may still write a run's ending or its usage. By
+        task, not status: a run reads terminal before its finalize has written
+        what follows, its subagents' usage among it."""
+        from src.server.services.background_registry_store import (
+            BackgroundRegistryStore,
+        )
+
+        return {
+            *(
+                info.task
+                for info in self.executions.values()
+                if info.task is not None and not info.task.done()
+            ),
+            *self._shielded_tasks,
+            *(t for bucket in self._orphan_collectors.values() for t in bucket),
+            *subagent_collection.unfinished_collectors(),
+            *BackgroundRegistryStore.unfinished_bills(),
+        }
+
     async def shutdown(self, timeout: float | None = None):
-        """Gracefully shutdown background task manager."""
+        """Settle what this process still runs and record what it used.
+
+        A second call catches what started after the first, by the deadline
+        the first one set: whoever kills this process allows for one."""
         if timeout is None:
             timeout = get_shutdown_timeout()
+        loop = asyncio.get_running_loop()
+        if self._shutdown_deadline is None:
+            self._shutdown_deadline = loop.time() + timeout
         logger.info("[LocalRunExecutor] Starting graceful shutdown...")
 
         await self.stop_cleanup_task()
 
         async with self.task_lock:
-            running_tasks = [
-                (key, info)
+            running = [
+                key
                 for key, info in self.executions.items()
                 if info.status is LocalRunStatus.RUNNING
             ]
-
-        if not running_tasks:
-            logger.info("[LocalRunExecutor] No running workflows to cancel")
-            return
-
-        logger.info(
-            f"[LocalRunExecutor] Cancelling {len(running_tasks)} running workflows"
-        )
-
-        for (thread_id, run_id), _info in running_tasks:
+        for thread_id, run_id in running:
             # System shutdown, NOT a user stop: flush + kill subagents, but do
             # not persist the interrupted turn as a user-cancelled "Stopped".
             await self.signal_cancel(thread_id, run_id, user_initiated=False)
 
-        try:
-            async with asyncio.timeout(timeout):
-                for _key, info in running_tasks:
-                    if info.task and not info.task.done():
-                        try:
-                            await info.task
-                        except (asyncio.CancelledError, Exception):
-                            pass
-        except asyncio.TimeoutError:
-            logger.warning(
-                f"[LocalRunExecutor] Shutdown timeout after {timeout}s, "
-                f"forcing cancellation of stuck tasks"
+        while unsettled := self._unsettled():
+            _, waiting = await asyncio.wait(
+                unsettled, timeout=max(0.0, self._shutdown_deadline - loop.time())
             )
-            stuck_tasks = []
-            for key, info in running_tasks:
-                if info.task and not info.task.done():
-                    logger.warning(
-                        f"[LocalRunExecutor] Force-cancelling stuck task: {key}"
-                    )
-                    info.task.cancel()
-                    stuck_tasks.append(info.task)
-            if stuck_tasks:
-                try:
-                    async with asyncio.timeout(5.0):
-                        await asyncio.gather(*stuck_tasks, return_exceptions=True)
-                    logger.info(
-                        f"[LocalRunExecutor] Force-cancelled {len(stuck_tasks)} stuck tasks"
-                    )
-                except asyncio.TimeoutError:
+            if not waiting:
+                continue
+            # Forced only where the run has not ended: past that, a cancel
+            # could only cut off what it is writing. Read now, not from the
+            # list above: a run may have been admitted since.
+            stuck = [
+                info.task
+                for info in self.executions.values()
+                if info.status is LocalRunStatus.RUNNING
+                and info.task is not None
+                and not info.task.done()
+            ]
+            logger.warning(
+                f"[LocalRunExecutor] {len(waiting)} task(s) not settled in "
+                f"time; forcing {len(stuck)} stuck run(s)"
+            )
+            for task in stuck:
+                task.cancel()
+            if stuck:
+                _, hung = await asyncio.wait(
+                    stuck,
+                    timeout=max(0.0, self._shutdown_deadline + 5.0 - loop.time()),
+                )
+                if hung:
                     logger.error(
-                        f"[LocalRunExecutor] {len(stuck_tasks)} tasks did not respond "
-                        f"to force cancellation after 5s"
+                        f"[LocalRunExecutor] {len(hung)} tasks did not respond "
+                        f"to force cancellation"
                     )
+            break
 
         logger.info("[LocalRunExecutor] Shutdown complete")
 
@@ -944,12 +967,12 @@ class LocalRunExecutor:
         except Exception as e:
             from src.server.services.runs.sse_producer import TurnTimeLimitError
 
-            if computer_lost(e) is not None:
+            if turn_lost_computer(e):
                 # Stopped where its checkpoint stands, to be resumed once
                 # the computer answers again, as a restart's stop is: its
                 # subagents too, so the resume offers them back.
                 logger.warning(
-                    f"[LocalRunExecutor] Workflow {key} lost its Claude Code computer; stopping it for a resume: {e}"
+                    f"[LocalRunExecutor] Workflow {key} lost its computer; stopping it for a resume: {e}"
                 )
                 stop = StopTeardown()
                 async with self.task_lock:
@@ -1128,6 +1151,14 @@ class LocalRunExecutor:
             returned = await stream_writer.steering_returned_frame(thread_id, run_id)
             if returned:
                 closing_frames.append(returned)
+        waiting = None
+        if stopped_by == COMPUTER_LOST_REASON:
+            from src.server.services.computer_wait_actions import read_wait
+
+            try:
+                waiting = await read_wait(thread_id)
+            except Exception:  # noqa: BLE001 - the client reads the status for it
+                logger.warning("Could not read the wait of thread %s", thread_id, exc_info=True)
         await stream_writer.append_run_end_event(
             thread_id, run_id, outcome,
             error_frame=error_frame,
@@ -1136,8 +1167,10 @@ class LocalRunExecutor:
             images=settled.images,
             posted_nothing=settled.posted_nothing,
             reply_model=settled.model,
+            times=settled.times,
             closing_frames=closing_frames,
             stopped_by=stopped_by,
+            waiting_for_computer=waiting,
             redis_event_ttl=self.redis_event_ttl,
             max_stored_messages=self.max_stored_messages,
         )
@@ -1183,6 +1216,7 @@ class LocalRunExecutor:
         info.metadata.pop("run_handle", None)
         info.metadata.pop("artifact_hook", None)
         info.stop_teardown = None
+        info.lost_computer = None
 
     @staticmethod
     def _drop_finished_task(info: LocalRunExecution, task: asyncio.Task) -> None:
@@ -1271,6 +1305,7 @@ class LocalRunExecutor:
             metadata = task_info.metadata
             cancelled_by_user = bool(task_info.user_stop)
             restart = task_info.restart
+            exc = exc or task_info.lost_computer
             completion_callback = task_info.completion_callback
             graph = task_info.graph
             stop = task_info.stop_teardown
@@ -1342,7 +1377,9 @@ class LocalRunExecutor:
             verdict = FinalizeVerdict(
                 applied=True,
                 status=status,
-                bills_subagents=status == "cancelled" and cancelled_by_user,
+                bills_subagents=bills_subagents(
+                    {"status": status, "metadata": outcome.metadata}
+                ),
             )
 
         # ---- local terminal mark (after the CAS: a losing finalize adopts
@@ -1539,12 +1576,10 @@ class LocalRunExecutor:
             # completed/interrupted gets a collector. Any other ending has
             # them killed, claimed and archived: a lane the finalize did not
             # carry (no teardown ran, or its drain withheld the lane while a
-            # writer unwound) is archived once its writers settle. Only a
-            # user stop bills them, finished ones included: the stop is the
-            # user's choice, and the subagents' output may already be in use.
-            # A failure, a timeout or a shutdown is not, so its subagents go
-            # unbilled. The kill is run-scoped, so prior turns' orphan
-            # collectors and claims survive.
+            # writer unwound) is archived once its writers settle. Which
+            # endings bill them, finished ones included, is
+            # ``bills_subagents``'s to say. The kill is run-scoped, so prior
+            # turns' orphan collectors and claims survive.
             if collected:
                 self._spawn_subagent_collector(
                     thread_id, run_id, turn_subagents, metadata,
@@ -1676,13 +1711,16 @@ class LocalRunExecutor:
     async def signal_cancel(
         self, thread_id: str, run_id: Optional[str] = None,
         *, user_initiated: bool = True, restart: bool = False,
+        lost_computer: Optional[BaseException] = None,
     ) -> bool:
         """Cancel a running workflow immediately.
 
         ``user_initiated`` distinguishes a user pressing Stop (HTTP /cancel,
         the default) from a system-driven cancel (graceful shutdown). Only
         user stops are persisted as cancelled-by-user "Stopped" turns.
-        ``restart`` marks a system cancel the next process resumes.
+        ``restart`` marks a system cancel the next process resumes, and
+        ``lost_computer``, what found the run's computer gone, one the
+        computer's return does.
 
         ``run_id`` may be omitted — falls back to the most recent active
         run on the thread.
@@ -1740,8 +1778,9 @@ class LocalRunExecutor:
             if user_initiated:
                 task_info.user_stop = True
                 task_info.restart = False
-            elif restart and not task_info.user_stop:
+            elif (restart or lost_computer is not None) and not task_info.user_stop:
                 task_info.restart = True
+                task_info.lost_computer = lost_computer
             if task_info.inner_task and not task_info.inner_task.done():
                 task_info.inner_task.cancel()
             logger.debug(
@@ -1762,7 +1801,7 @@ class LocalRunExecutor:
         stand-in is not the thread's own."""
         async with self.task_lock:
             task_info = self._find_active_for_thread(thread_id)
-            if not task_info:
+            if not task_info or task_info.metadata.get("own_session"):
                 return False
             runs_in = task_info.metadata.get("runs_in") or task_info.metadata.get(
                 "workspace_id"

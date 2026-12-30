@@ -12,6 +12,7 @@ import './index.css'
 import './lib/inputModality'
 import { applyCardStyle, getCardStyle } from './lib/cardStyle'
 import { trackVisualViewport } from './lib/visualViewport'
+import { trackScrollbars } from './lib/trackScrollbars'
 import { Toaster } from './components/ui/toaster'
 import { StaleBuildBoundary } from './components/StaleBuildBoundary'
 import { captureException, initSentry, reportAbsorbedDomError } from './lib/sentry'
@@ -32,6 +33,7 @@ const queryClient = new QueryClient({
 tolerateTranslatedDom(reportAbsorbedDomError)
 applyCardStyle(getCardStyle())
 trackVisualViewport()
+trackScrollbars()
 // This module is the entry chunk once built, so its URL names the release.
 initSentry(import.meta.url, isStaleBuildError)
 
@@ -50,7 +52,11 @@ void initI18n().then(() => ReactDOM.createRoot(document.getElementById('root')!,
   },
 }).render(
   <QueryClientProvider client={queryClient}>
-    <BrowserRouter>
+    {/* The router's default lands a navigation in a React transition, which any
+        other update interrupts and starts over. A streaming chat, on screen or
+        kept behind it, updates every frame, so a click in the sidebar did
+        nothing until React's five second limit forced it through. */}
+    <BrowserRouter useTransitions={false}>
       <ThemeProvider>
         <AuthProvider>
           {/* Wraps App only, deliberately not the providers: Toaster has to stay

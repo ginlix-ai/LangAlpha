@@ -414,6 +414,9 @@ _MARKUP = re.compile(r"<(script|style)\b.*?(?:</\1\s*>|$)|<[A-Za-z/!?][^>]*(?:>|
 _LONGER_TERM = re.compile(r"业(?![绩务])|保(?!持)|集(?!中)|[间化器]")
 # What follows a broker's name when the broker is the source of a view.
 _CITED = re.compile(r"\s*(?:[：:]|认为|表示|指出|称|.{0,4}研报|研究|分析师|首席|策略|预计|预测|看好|证券)")
+# The share class HKEX and the STAR board append to a listed name (小米集团-W, 京东集团-SW);
+# no headline prints it.
+_SHARE_CLASS = re.compile(r"-[A-Z]{1,3}$")
 _CN_SYMBOL = re.compile(r"(\d{6})\.(SH|SZ|BJ)")
 
 
@@ -422,15 +425,19 @@ def _mention_rule(symbol: str, entry: dict[str, Any] | None) -> Callable[[str, s
 
     A code counts in a listed form, tagged with its own exchange (600000.SH,
     SH600000) or bracketed right after the name; a bare number is as often a
-    share count or an index code (上证指数 000001). A name of four or more
+    share count or an index code (上证指数 000001). So does a name with its share
+    class (美团-W), which nothing else is called. A name of four or more
     characters counts anywhere unless it runs on into a longer term; a shorter
     one (机器人) is as often an ordinary word, so it counts in the title only. So
     does a broker's, since its research and data are cited everywhere, and not
     as the source of a view (中信证券：…, 中信证券认为).
     """
-    name = (entry or {}).get("name_local") or ""
+    full_name = (entry or {}).get("name_local") or ""
+    name = _SHARE_CLASS.sub("", full_name)
     broker = (entry or {}).get("industry") == "证券"
     forms = []
+    if name != full_name:
+        forms.append(rf"{re.escape(full_name)}(?![A-Za-z])")
     if listed := _CN_SYMBOL.fullmatch(symbol):
         code, exchange = listed.groups()
         forms.append(rf"(?<![0-9A-Za-z]){exchange}{code}(?!\d)|(?<!\d){code}\.{exchange}(?![A-Za-z])")
@@ -457,7 +464,8 @@ def _mention_rule(symbol: str, entry: dict[str, Any] | None) -> Callable[[str, s
 async def _naming(
     client: LangAlphaDataV2Routes, tickers: list[str], articles: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """The articles tagged with one of *tickers* or naming it (see ``_mention_rule``).
+    """The articles tagged with one of *tickers* or naming it (see ``_mention_rule``),
+    each tagged with the ones it names: the feed itself carries no tickers.
 
     A failed directory lookup raises: answered by code alone, the feed would be
     thin or empty and still look complete.
@@ -470,16 +478,16 @@ async def _naming(
         except ValueError:
             continue
     entries = await client.get_instruments_v2(list(keys.values())) if keys else {}
-    rules = [_mention_rule(s, entries.get(keys.get(s, ""))) for s in wanted]
+    rules = {s: _mention_rule(s, entries.get(keys.get(s, ""))) for s in sorted(wanted)}
 
-    def named(article: dict[str, Any]) -> bool:
-        if wanted.intersection(display_spelling(str(t)) for t in article.get("tickers") or ()):
-            return True
+    def tagged(article: dict[str, Any]) -> dict[str, Any] | None:
+        tags = [display_spelling(str(t)) for t in article.get("tickers") or ()]
         title = str(article.get("title") or "")
         text = f"{title}\n{html.unescape(_MARKUP.sub(' ', article.get('description') or ''))}"
-        return any(rule(title, text) for rule in rules)
+        tags += [s for s, rule in rules.items() if s not in tags and rule(title, text)]
+        return {**article, "tickers": tags} if wanted.intersection(tags) else None
 
-    return [a for a in articles if named(a)]
+    return [t for a in articles if (t := tagged(a))]
 
 
 class LangAlphaDataCnNewsSource:

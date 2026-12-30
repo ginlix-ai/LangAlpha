@@ -74,7 +74,7 @@
   "methodTitle": "How would you like to connect?",
   "methodSubtitle": "Choose how you'll access AI models. You can add more providers later.",
   "methodOAuth": "Use a subscription",
-  "methodOAuthDesc": "Use Claude Code, sign in to ChatGPT or Grok, or add a coding plan from Kimi, GLM, MiniMax or OpenCode.",
+  "methodOAuthDesc": "Use Claude Code, sign in to ChatGPT or Grok, or add a coding plan from Kimi, GLM, MiniMax, OpenCode or Fireworks Nexus.",
   "methodApiKey": "I have an API key",
   "methodApiKeyDesc": "Pay per token, from any provider.",
   "methodLocal": "I run models locally",
@@ -251,6 +251,7 @@
       "hostedApp": "Get the LangAlpha.ai app",
       "hostedCompare": "Hosted or self-hosted?",
       "homeStays": "Home stays on this Mac. Move it in Settings.",
+      "homeStays_pc": "Home stays on this PC. Move it in Settings.",
       "own": "On your own computer",
       "ownDesc": "Your Mac, or any Mac or Linux computer over SSH.",
       "saveFailed": "Your answers couldn't be saved. Try again."
@@ -260,8 +261,10 @@
       "leadClaudeCode": "Claude Code and your tasks run here. {{brand}} signs in as the account you choose.",
       "lead": "Your tasks run here. {{brand}} signs in as the account you choose.",
       "macDesktop": "Pair this Mac, and Home and new workspaces go on it.",
+      "macDesktop_pc": "Pair this PC, and Home and new workspaces go on it.",
       "continueOnMac": "Continue on your Mac",
       "pairThisMac": "Pair this Mac",
+      "pairThisMac_pc": "Pair this PC",
       "accountNote": "The agent can do anything the account you connect can do, so connect an account made for it rather than your own.",
       "onlineNote": "Home lives on the computer you connect, and your turns run there, so it needs to be on and online while they run.",
       "onlineNoteNamed": "Home lives on {{name}}, and your turns run there, so it needs to be on and online while they run.",
@@ -362,24 +365,34 @@
     "kicker": "After sign-in",
     "ask": {
       "title": "Use this Mac with {{brand}}?",
+      "title_pc": "Use this PC with {{brand}}?",
       "lead": "Pair it, and {{brand}} can run your tasks here.",
-      "leadHome": "Pair it, and Home and new workspaces go on this Mac."
+      "leadHome": "Pair it, and Home and new workspaces go on this Mac.",
+      "leadHome_pc": "Pair it, and Home and new workspaces go on this PC."
     },
     "art": {
       "thisMac": "This Mac",
+      "thisMac_pc": "This PC",
       "notPaired": "Not paired"
     },
     "point": {
       "run": "Your tasks and Claude Code can run on this Mac, with no size limit.",
+      "run_pc": "Your tasks and Claude Code can run in a Linux environment on this PC, with no size limit.",
       "closed": "It works whether or not the app is open, while the Mac is awake and online.",
-      "off": "Turn it off any time from the {{brand}} menu."
+      "closed_pc": "It works whether or not the app is open, while you are signed in to Windows and the PC is awake and online.",
+      "off": "Turn it off any time from the {{brand}} menu.",
+      "off_pc": "Pause it any time from the {{brand}} icon in the notification area."
     },
     "account": "The agent can run commands and change files as {{account}}, the macOS account you're using now.",
+    "account_pc": "The agent can run commands and read and change files as {{account}}, the Windows account you're using now.",
     "accountUnnamed": "The agent can run commands and change files as the macOS account you're using now.",
+    "accountUnnamed_pc": "The agent can run commands and read and change files as the Windows account you're using now.",
     "notNow": "Not now",
     "pairing": {
       "title": "Pairing this Mac",
-      "lead": "The app does each step itself. You only answer macOS."
+      "title_pc": "Pairing this PC",
+      "lead": "The app does each step itself. You only answer macOS.",
+      "lead_pc": "The app does each step itself. You only answer Windows."
     },
     "step": {
       "on": "Remote control turned on",
@@ -391,22 +404,33 @@
     },
     "openLoginItems": "Open Login Items",
     "timeout": "Pairing didn't finish in 80 seconds. Try again.",
+    "timeout_pc": "This PC didn't connect in time. Try again. Steps already finished are not repeated.",
     "paired": {
       "title": "This Mac is paired",
+      "title_pc": "This PC is paired",
       "home": "Home and new workspaces go on this Mac.",
+      "home_pc": "Home and new workspaces go on this PC.",
       "homeMoving": "Home is moving to this Mac. Your cloud computer stays, and steps in while the Mac is asleep.",
-      "homeMovingFromMachine": "Home is moving to this Mac from {{name}}."
+      "homeMoving_pc": "Home is moving to this PC. Your cloud computer stays, and steps in while the PC is asleep.",
+      "homeMovingFromMachine": "Home is moving to this Mac from {{name}}.",
+      "homeMovingFromMachine_pc": "Home is moving to this PC from {{name}}."
+    },
+    "restart": {
+      "title": "One restart to go"
     }
   },
   "continueMac": {
     "appTitle": "Continue setup in this app?",
     "kickerNotPaired": "This Mac isn't paired",
+    "kickerNotPaired_pc": "This PC isn't paired",
     "title": "Continue setup on this Mac?",
+    "title_pc": "Continue setup on this PC?",
     "leadPaired": "Pick up where you left off in the browser. Here's what's left:",
     "leadNotPaired": "You can pair it later from Computers. Pick up where you left off in the browser. Here's what's left:",
     "left": {
       "computer": "A computer for your tasks",
       "tokenThisMac": "Your Claude setup token for this Mac",
+      "tokenThisMac_pc": "Your Claude setup token for this PC",
       "token": "Your Claude setup token",
       "subscription": "Your subscription or key",
       "default": "Your default model",

@@ -1,4 +1,6 @@
 import type { TFunction } from 'i18next';
+import { fixedUpTo, formatMoney, quotePlaces } from '@/lib/bars/currencyDisplay';
+import { displaySpelling, quoteCurrency } from '@/lib/bars/exchanges';
 import { fixed2 } from '@/lib/format';
 import type { PriceTriggerConfig } from './types';
 
@@ -39,23 +41,72 @@ export function isPriceTriggerConfig(v: unknown): v is PriceTriggerConfig {
   );
 }
 
-export function formatPriceTrigger(triggerConfig: PriceTriggerConfig | null | undefined, t: TFunction): string {
+/** How the watched listing's prices print. */
+export interface ListedIn {
+  /** The listing's own currency, which is what the monitor compares a level in.
+   *  Null, so a bare figure, for an index and for a venue whose currency
+   *  nothing names. */
+  currency: string | null;
+  /** The most digits it is quoted to. */
+  places: number;
+}
+
+/** Read off the live quote where there is one, and off the ticker alone where
+ *  there is not: a list's line, a chat card, a field still being filled in. */
+export function listedIn(cfg: PriceTriggerConfig | null | undefined, quote?: QuoteLike): ListedIn {
+  const watched = watchedQuote(cfg);
+  if (!watched) return { currency: null, places: 2 };
+  const assetClass = watched.isIndex ? 'index' : quote?.asset_class;
+  const currency = quoteCurrency(quote?.currency, watched.symbol, assetClass);
+  return { currency, places: quotePlaces(watched.symbol, { currency, assetClass, price: quote?.price }) };
+}
+
+export function formatQuoted(price: number, { currency, places }: ListedIn, locale: string): string {
+  return formatMoney(price, currency, locale, { upTo: places });
+}
+
+/** More places than any listing trades in. */
+const LEVEL_PLACES = 8;
+
+/** The level that fires the run, with every digit it was set with: at two
+ *  places, 0.385 reads as 0.39. */
+export function formatLevel(value: number, { currency }: ListedIn, locale: string): string {
+  return formatMoney(value, currency, locale, { upTo: LEVEL_PLACES });
+}
+
+/** The places that keep a price on its own side of the level it prints beside:
+ *  at two, 1.004 reads as under a 1.003 it has already passed. Rounded by the
+ *  formatter that prints it, since `toFixed` rounds 1.005 the other way. */
+function placesBeside(level: number, price: number, places: number): number {
+  const side = Math.sign(price - level);
+  let p = places;
+  while (p < LEVEL_PLACES && Math.sign(Number(fixedUpTo(price, p, 'en-US')) - level) !== side) p += 1;
+  return p;
+}
+
+export function formatPriceTrigger(
+  triggerConfig: PriceTriggerConfig | null | undefined,
+  t: TFunction,
+  locale: string,
+): string {
   if (!triggerConfig || !isPriceTriggerConfig(triggerConfig)) return t('automation:price.alert');
   const symbol = triggerConfig.symbol || '???';
   const condition = triggerConfig.conditions?.[0];
   if (!condition) return t('automation:price.symbolAlert', { symbol });
-  const value = Number(condition.value).toFixed(2);
+  const value = Number(condition.value);
   switch (condition.type) {
     case 'price_above':
-      return t('automation:price.above', { symbol, price: `$${value}` });
     case 'price_below':
-      return t('automation:price.below', { symbol, price: `$${value}` });
+      return t(condition.type === 'price_above' ? 'automation:price.above' : 'automation:price.below', {
+        symbol,
+        price: formatLevel(value, listedIn(triggerConfig), locale),
+      });
     case 'pct_change_above':
     case 'pct_change_below':
       return t(condition.reference === 'day_open' ? 'automation:price.moveFromOpen' : 'automation:price.moveFromClose', {
         symbol,
         arrow: condition.type === 'pct_change_above' ? '\u2191' : '\u2193',
-        pct: value,
+        pct: fixed2(value, locale),
       });
     default:
       return t('automation:price.symbolAlert', { symbol });
@@ -73,7 +124,8 @@ export function formatRetriggerMode(triggerConfig: PriceTriggerConfig | null | u
 // ── Live distance to the trigger ───────────────────────────
 
 /** The indices a price trigger can watch, by the bare names the server
- *  stores (its `_INDEX_SYMBOLS`). */
+ *  stores (its `_INDEX_SYMBOLS`). `name` is matched against what is typed; the
+ *  picker shows `automation:price.index`. */
 export const INDEX_SYMBOLS: ReadonlyArray<{ symbol: string; name: string }> = [
   { symbol: 'SPX', name: 'S&P 500' },
   { symbol: 'DJI', name: 'Dow Jones Industrial Average' },
@@ -88,11 +140,12 @@ export const INDEX_SYMBOLS: ReadonlyArray<{ symbol: string; name: string }> = [
 const INDEX_QUOTE_SYMBOL: Record<string, string> = { SPX: 'GSPC', COMP: 'IXIC' };
 const INDEX_NAMES = new Set([...INDEX_SYMBOLS.map((i) => i.symbol), ...Object.values(INDEX_QUOTE_SYMBOL)]);
 
-/** A symbol as the server stores it: upper case, with no `^` or `I:` prefix.
+/** A symbol as the server stores it: in its display spelling (`700.hk` is
+ *  `0700.HK`), with no `^` or `I:` prefix.
  *  The server refuses either prefix rather than strip it, so the form strips
  *  it before sending. */
 export function normalizeSymbol(symbol: string): string {
-  return symbol.trim().toUpperCase().replace(/^(\^|I:)/, '');
+  return displaySpelling(symbol).replace(/^(\^|I:)/, '');
 }
 
 /** What `PriceTriggerConfig.symbol` accepts once normalized: one to ten
@@ -123,6 +176,8 @@ export interface QuoteLike {
   price?: number | null;
   previous_close?: number | null;
   open?: number | null;
+  currency?: string | null;
+  asset_class?: string | null;
 }
 
 /**
@@ -145,19 +200,20 @@ export function quoteMove(
 
 /**
  * Where the watched value stands against the first condition, in the
- * condition's own unit: dollars for a price level, percentage points for a
+ * condition's own unit: money for a price level, percentage points for a
  * move. `remaining` is how far it still has to travel; zero or less means the
  * condition holds now. Mirrors the monitor's comparison (a move-down threshold
  * is stored as a positive magnitude and compared against its negation).
  */
-export interface MeterReading {
-  unit: 'price' | 'pct';
+export type MeterReading = {
   current: number;
   threshold: number;
   remaining: number;
-  /** Remaining distance relative to the current price, for a price level. */
-  remainingPct: number | null;
-}
+} & (
+  /** `remainingPct` is the remaining distance relative to the current price. */
+  | { unit: 'price'; remainingPct: number; listed: ListedIn }
+  | { unit: 'pct' }
+);
 
 export function meterReading(
   cfg: PriceTriggerConfig | null | undefined,
@@ -166,7 +222,7 @@ export function meterReading(
   if (!isPriceTriggerConfig(cfg)) return null;
   const condition = cfg.conditions[0];
   const price = quote?.price;
-  if (!condition || price == null || !(price > 0)) return null;
+  if (!condition || !quote || price == null || !(price > 0)) return null;
   const value = Number(condition.value);
   if (!Number.isFinite(value)) return null;
 
@@ -174,7 +230,15 @@ export function meterReading(
     case 'price_above':
     case 'price_below': {
       const remaining = condition.type === 'price_above' ? value - price : price - value;
-      return { unit: 'price', current: price, threshold: value, remaining, remainingPct: (remaining / price) * 100 };
+      const listed = listedIn(cfg, quote);
+      return {
+        unit: 'price',
+        current: price,
+        threshold: value,
+        remaining,
+        remainingPct: (remaining / price) * 100,
+        listed: { ...listed, places: placesBeside(value, price, listed.places) },
+      };
     }
     case 'pct_change_above':
     case 'pct_change_below': {
@@ -182,7 +246,7 @@ export function meterReading(
       if (!move) return null;
       const threshold = condition.type === 'pct_change_above' ? value : -value;
       const remaining = condition.type === 'pct_change_above' ? threshold - move.pct : move.pct - threshold;
-      return { unit: 'pct', current: move.pct, threshold, remaining, remainingPct: null };
+      return { unit: 'pct', current: move.pct, threshold, remaining };
     }
     default:
       return null;
@@ -193,7 +257,7 @@ export function meterReading(
 export function distanceLabel(reading: MeterReading | null, t: TFunction, locale: string): string {
   if (!reading) return '';
   if (reading.remaining <= 0) return t('automation:conditionMet');
-  if (reading.unit === 'price' && reading.remainingPct != null) {
+  if (reading.unit === 'price') {
     return t('automation:awayPct', { value: fixed2(reading.remainingPct, locale) });
   }
   return t('automation:awayPts', { value: fixed2(reading.remaining, locale) });

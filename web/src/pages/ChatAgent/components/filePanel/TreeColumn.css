@@ -55,6 +55,8 @@
 }
 .file-panel-tree-tools .file-panel-icon-btn {
   padding: 0.3125rem;
+  /* Side by side, so each reaches up and down but not over the other. */
+  --tap-target-w: 100%;
 }
 .file-panel-tree-filter {
   padding: 0 8px 6px;
@@ -277,10 +279,6 @@
   overflow-y: auto;
   padding-bottom: 8px;
 }
-.file-panel-tree-list::-webkit-scrollbar-thumb {
-  background-color: var(--color-border-muted);
-}
-
 /* An open file reads as a first-class row; the one on screen carries the
    panel's focus tint. Neither gets an edge marker: a list entry is not a
    status, and the tint already says which is which. The open card styles

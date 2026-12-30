@@ -4,6 +4,7 @@ and the one deployment key every user's runs go out on."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -69,6 +70,25 @@ def test_a_run_the_card_refuses_reaches_the_adapter_for_its_free_error(arguments
 
 def test_a_channel_with_no_card_is_held_at_one_micro_dollar():
     assert MonidMeter().estimate("run_channel", _run("twitter.firehose"), {}) == 1.0
+
+
+def test_a_run_is_listed_as_its_channel_and_never_as_text_the_caller_made_up():
+    meter = MonidMeter()
+    assert meter.listed_as("run_channel", _run(query="NVDA")) == "reddit.search"
+    assert meter.listed_as("run_channel", _run("twitter.firehose")) == "run_channel"
+    assert meter.listed_as("run_channel", {}) == "run_channel"
+
+
+def test_every_channels_site_has_a_name_in_the_usage_panel():
+    """The panel lists a thread's channels by site, the id's first part, and
+    shows the bare id for one with no name."""
+    from src.server.services.monid.channels import channels
+
+    sites = {cid.split(".")[0] for cid in channels()}
+    locales = Path(__file__).parents[4] / "web/src/locales/chatView"
+    for locale in ("en-US", "zh-CN"):
+        copy = json.loads((locales / f"{locale}.json").read_text())
+        assert sites <= set(copy["chat"]["usagePanel"]["dataChannels"]), locale
 
 
 def test_a_run_the_card_takes_passes():

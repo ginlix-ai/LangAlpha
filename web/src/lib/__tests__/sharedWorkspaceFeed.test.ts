@@ -18,9 +18,9 @@ import {
   type SharedWorkspaceGone,
 } from '../sharedWorkspaceFeed';
 import { markThreadDeleted } from '../deletedThreads';
-import { getSharedStanding, type SharedStanding } from '@/api/sharedWorkspaces';
+import { getSharedStanding, listSharedWorkspaces, type SharedStanding } from '@/api/sharedWorkspaces';
 
-vi.mock('@/api/sharedWorkspaces', () => ({ getSharedStanding: vi.fn() }));
+vi.mock('@/api/sharedWorkspaces', () => ({ getSharedStanding: vi.fn(), listSharedWorkspaces: vi.fn() }));
 const standing = vi.mocked(getSharedStanding);
 import { applyFeedEvent, getEffectiveObservation, resetThreadLifecycle } from '../threadLifecycle/store';
 import type { SharedWorkspaceList } from '@/types/sharedWorkspaces';
@@ -242,6 +242,62 @@ describe('resyncSharedWorkspaces', () => {
     expect(qc.getQueryCache().getAll()).toEqual([]);
     expect(gone).toEqual([]);
   });
+
+  describe("calls held from a workspace lost while the feed was away", () => {
+    const calls = (botId: string) => queryKeys.workspaceBots.calls(botId);
+    const from = (post_id: string, workspace_id: string) => ({ post_id, chat: { thread_id: `t-${workspace_id}`, workspace_id } });
+    const held = (botId: string) => qc.getQueryData<{ calls: { post_id: string }[] }>(calls(botId))?.calls.map((c) => c.post_id);
+
+    beforeEach(() => {
+      standing.mockReset().mockResolvedValue('gone');
+      vi.mocked(listSharedWorkspaces).mockReset().mockResolvedValue(list(W2));
+      // Bots of the workspace kept and of the one lost, each called from both.
+      for (const [bot, workspaceId] of [['b-kept', W2], ['b-lost', W]]) {
+        qc.getQueryCache().build(qc, { queryKey: calls(bot), meta: { workspaceId } });
+        qc.setQueryData(calls(bot), { calls: [from('p3', W2), from('p2', W), from('p1', W2)], older: 'c1' });
+      }
+    });
+
+    it.each([
+      ['the list had already dropped it', () => qc.setQueryData(queryKeys.sharedWorkspaces.list(), list(W2))],
+      ['the list was never read', () => {}],
+      ["the list's own reading still named it", () => qc.setQueryData(queryKeys.sharedWorkspaces.list(), list(W, W2))],
+    ])('go, with every call of a bot that lived there (%s)', async (_when, before) => {
+      before();
+      await resyncSharedWorkspaces(qc);
+      expect(held('b-kept')).toEqual(['p3', 'p1']);
+      expect(held('b-lost')).toBeUndefined();
+      expect(gone).toEqual([{ workspaceId: W, reason: 'removed' }]);
+    });
+
+    it("go though the lost workspace's own members read is refused", async () => {
+      qc.setQueryData(queryKeys.sharedWorkspaces.list(), list(W2));
+      const members = new QueryObserver(qc, {
+        queryKey: queryKeys.sharedWorkspaces.members(W), queryFn: () => Promise.reject(new Error('404')),
+      }).subscribe(() => {});
+      await resyncSharedWorkspaces(qc);
+      members();
+      expect(held('b-kept')).toEqual(['p3', 'p1']);
+    });
+
+    it('are all let go where the list cannot be read', async () => {
+      qc.setQueryData(queryKeys.sharedWorkspaces.list(), list(W2));
+      vi.mocked(listSharedWorkspaces).mockRejectedValue(new Error('offline'));
+      const work = queryKeys.threads.detail('t-work');
+      qc.setQueryData(work, { thread_id: 't-work', bot_chat: { workspace_id: W } });
+      await resyncSharedWorkspaces(qc);
+      expect(invalidated(work)).toBe(true);
+      expect([held('b-kept'), held('b-lost')]).toEqual([undefined, undefined]);
+      expect(gone).toEqual([]);
+    });
+
+    it('stay where the list still names their workspaces', async () => {
+      vi.mocked(listSharedWorkspaces).mockResolvedValue(list(W, W2));
+      await resyncSharedWorkspaces(qc);
+      expect(held('b-kept')).toEqual(['p3', 'p2', 'p1']);
+      expect(standing).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('tellSharedThreadDeleted', () => {
@@ -285,6 +341,21 @@ describe('thread_visibility', () => {
     expect(rows()).toEqual([]);
     expect(heard).toEqual([{ threadId: T, workspaceId: W, reason: 'private' }]);
     expect(invalidated(queryKeys.sharedWorkspaces.list())).toBe(true);
+  });
+
+  it.each([
+    ['a thread made private', () => applySharedWorkspaceEvent(qc, { type: 'thread_visibility', workspace_id: W, thread_id: T, shared: false })],
+    ['a workspace lost', () => applySharedWorkspaceEvent(qc, { type: 'shared_access_ended', workspace_id: W })],
+  ])('%s leaves no search that could still say its words', (_, happens) => {
+    me('lee');
+    const answers = [
+      queryKeys.threads.search({ q: 'orchid', limit: 9 }),
+      queryKeys.threads.find('t-fork', 'orchid'),
+      queryKeys.threads.searchPreview({ threadId: T, turnIndex: 0 }),
+    ];
+    for (const key of answers) qc.setQueryData(key, { said: 'orchid' });
+    happens();
+    expect(answers.map((key) => qc.getQueryData(key))).toEqual([undefined, undefined, undefined]);
   });
 
   // A comment queued for the thread must leave the colleague's Send all: the

@@ -327,3 +327,53 @@ def test_layout_profile_detail_does_not_replace_main_bars(monkeypatch, tf, fine)
     assert job.sources["NVDA"].tf == tf
     assert job.sources[f"NVDA/{fine}"].tf == fine
     assert api(job, path, {"interval": ["1hour"]}, [])[0] == 404
+
+
+def test_the_report_names_what_the_chart_draws_and_whose_choice_it_is(tmp_path):
+    job = SnapshotJob(symbol="NVDA", timeframe="1day", tz="America/New_York", layer=None, path=str(tmp_path / "a.png"),
+                      theme="light", width=740, height=762, bars=ChartBars("NVDA", "1day", "America/New_York", None),
+                      frame=_view.Frame("default"))
+
+    def line(settings, theirs):
+        rendered = _renderer.Rendered(report=None, view={"settings": settings}, framed="default", size=(740, 762),
+                                      unanswered=[], page_errors=[])
+        return _report._drawn_line(dataclasses.replace(job, settings=theirs), rendered)
+
+    plain = {"ma": [20, 50], "rsi": None, "candle": "standard", "volume": ["session"], "scale": "normal"}
+    assert line(plain, None) == ["The chart itself draws volume, MA 20, MA 50 (the defaults; the user's chart may differ)."]
+    theirs = {"ma": [], "rsi": 7, "candle": "hollow", "volume": [], "scale": "log"}
+    assert line(theirs, theirs) == ["The chart itself draws RSI 7, hollow candles, log scale (as the user has it set)."]
+
+
+def test_a_chart_and_a_layout_of_one_ticker_are_told_apart(monkeypatch):
+    monkeypatch.setenv(protocol.CHART_VIEWS_ENV, json.dumps([
+        {"symbol": "SPY", "timeframe": "5min", "layout": {"id": "x"}}, {"symbol": "SPY", "timeframe": "5min"}]))
+    assert _view.user_view("SPY", "5min")[0].layout is None
+    assert _view.user_view("SPY", "5min", layout=True)[0].layout == {"id": "x"}
+
+
+def test_settings_are_the_users_on_every_chart(monkeypatch):
+    settings = {"ma": [], "candle": "standard", "volume": [], "scale": "normal"}
+    monkeypatch.setenv(protocol.CHART_VIEWS_ENV, json.dumps([
+        {"symbol": "AAPL", "timeframe": "1day", "layout": {"id": "x"}},
+        {"symbol": "NVDA", "timeframe": "1day", "settings": settings}]))
+    assert _view.user_settings(None) == settings
+    own = {**settings, "rsi": 7}
+    assert _view.user_settings(_view.UserView(symbol="AAPL", timeframe="1day", settings=own)) == own
+
+
+def test_profile_candles_get_the_finer_bars_they_are_built_from(tmp_path):
+    job = SnapshotJob(symbol="NVDA", timeframe="1day", tz="America/New_York", layer=None, path=str(tmp_path / "a.png"),
+                      theme="light", width=740, height=762, bars=ChartBars("NVDA", "1day", "America/New_York", None),
+                      frame=_view.Frame("default"))
+
+    class Fine:
+        symbol, currency = "NVDA", None
+        answer = staticmethod(lambda a, b: [{"time": 1}])
+        phase = staticmethod(lambda: "closed")
+
+    path, query = "/api/v1/market-data/intraday/stocks/NVDA", {"interval": ["5min"]}
+    assert api(job, path, query, [])[0] == 404
+    job = dataclasses.replace(job, settings={"candle": "volume-profile"}, sources={"NVDA/5min": Fine()})
+    status, body = api(job, path, query, [])
+    assert (status, body["interval"], body["data"]) == (200, "5min", [{"time": 1}])

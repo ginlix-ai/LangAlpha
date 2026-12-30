@@ -28,7 +28,7 @@ export function ConnectLandingHost() {
   const navigate = useNavigate();
   const land = () => {
     if (!mayHaveLanded()) return;
-    void withCopy(() => import('../connectLanding'), ['plugins'])().then(
+    void withCopy(() => import('../connectLanding'), ['mcp', 'plugins'])().then(
       (m) => m.landConnectReturn({ t, navigate }),
       // A chunk that fails here is the app's stale-build recovery's to take.
       () => {},

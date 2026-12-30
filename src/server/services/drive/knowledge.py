@@ -42,7 +42,7 @@ from src.server.database.drive import publications, publishing, reads
 from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.keys import normalize, path_key
 from src.server.database.drive.records import Actor, DriveError, Entry, Space
-from src.server.database.drive.writes import ContentRef, Tx
+from src.server.database.drive.writes import Tx
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import activity
 from src.server.services.activity import Action
@@ -58,7 +58,6 @@ from src.server.services.shared_workspaces.access import (
     team_now,
     thread_access,
 )
-from src.utils.storage import is_storage_enabled
 
 TITLE_MAX = publications.TITLE_MAX
 SUMMARY_MAX = publications.SUMMARY_MAX
@@ -615,16 +614,8 @@ async def _publish_thread(
     )
     path = normalize(thread_page.thread_file_name(title or page.title))
     data = page.markdown.encode()
-    is_text = _bytes.kept_as_text(path, data)
-    stored = is_storage_enabled() and not is_text
-    bounds.too_large(len(data), bounds.max_request_bytes)
-    ref = ContentRef(
-        sha256=await _bytes.digest(data),
-        size=len(data),
-        is_text=is_text,
-        content_type=_bytes.content_type(path.rsplit("/", 1)[-1], is_text, None),
-    )
-    owner = space.bytes_owner if stored else None
+    ref = await _bytes.described(path, data, bounds, None)
+    owner = space.bytes_owner if _bytes.for_store(ref) else None
     if owner is not None:
         allowed = await publications.publishable_threads([source.thread_id, *page.threads])
         if source.thread_id not in allowed:
@@ -648,7 +639,7 @@ async def _publish_thread(
                 raise refusal
             if last is not None:
                 await _as_read(tx, root_id, last["seq"], update=True)
-            await tx.retain(ref, data=None if stored else data, blob_user_id=owner)
+            await tx.retain(ref, data=None if owner else data, blob_user_id=owner)
             published = await publishing.publish_bytes(tx, path, ref, actor, root_id=root_id)
             row = await publications.record(
                 tx,

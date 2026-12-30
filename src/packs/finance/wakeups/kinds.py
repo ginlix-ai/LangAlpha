@@ -27,6 +27,12 @@ _LOG = "[WakeupSweeper]"
 _LAPSE_BATCH = 50
 
 
+def _price_in_dollars(row: dict[str, Any]) -> dict[str, Any]:
+    from src.packs.finance.wakeups.units import in_dollars
+
+    return in_dollars(row)
+
+
 async def price_changed(thread_id: str) -> None:
     """The price monitors re-read the thread's watched prices: one hint for
     its price wakeups and its old price targets alike. One function, so a
@@ -243,6 +249,7 @@ def handlers() -> Mapping[str, WakeupKind]:
             # A price's times read on its venue's clock.
             zone=_price_zone,
             fired_detail=_price_fired,
+            read_row=_price_in_dollars,
         ),
         # The order reconciler fires an order wakeup; the sweep catches what
         # it could not.

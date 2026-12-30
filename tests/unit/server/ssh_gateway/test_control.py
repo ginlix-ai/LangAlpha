@@ -299,7 +299,8 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
     # The machine stays to hear the rest after its farewells.
     monkeypatch.setattr(control, "_TOLD_WAIT_S", 60)
     async with _machine(machine) as (gateway, box):
-        # Settings: the API alone, the owner's choice alone, then both.
+        # Settings: the API alone, the owner's choice alone, both, then the
+        # WebSocket route on the gateway's own host and on another.
         monkeypatch.setattr(control, "helper_api", lambda: API)
         box.say(of("hello")[0])
         sent += await box.heard()
@@ -310,6 +311,16 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
         monkeypatch.setattr(control, "helper_api", lambda: API)
         _kick(gateway, "settings")
         sent += await box.heard()
+        health.keep_awake = None
+        monkeypatch.setattr(control, "helper_api", lambda: None)
+        monkeypatch.setenv("SSH_GATEWAY_WSS", "1")
+        _kick(gateway, "settings")
+        sent += await box.heard()
+        monkeypatch.setattr(control, "helper_api", lambda: API)
+        monkeypatch.setenv("SSH_GATEWAY_WSS_HOST", "api.example.com")
+        _kick(gateway, "settings")
+        sent += await box.heard()
+        monkeypatch.delenv("SSH_GATEWAY_WSS")
 
         box.say(*of("state"), *farewells)
         sent += await box.heard(len(farewells))  # an ack each
@@ -446,6 +457,23 @@ async def test_a_hello_is_told_the_api_before_the_owner_chose(
         box.say(FROM_HELPER[0])
 
         assert await box.heard() == [{"type": "settings", "api": API}]
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_a_hello_is_told_the_websocket_route_the_deployment_offers(
+    tunnels, machine, monkeypatch
+):
+    """A machine paired before the offer would otherwise have to pair again."""
+    monkeypatch.setenv("SSH_GATEWAY_WSS", "1")
+    monkeypatch.setenv("SSH_GATEWAY_WSS_HOST", "api.example.com")
+    async with _machine(machine) as (gateway, box):
+        box.say(FROM_HELPER[0])
+
+        assert await box.heard() == [
+            {"type": "settings", "gateway_wss_host": "api.example.com"}
+        ]
 
 
 @pytest.mark.needs_host("loopback")

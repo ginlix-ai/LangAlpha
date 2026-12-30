@@ -1,27 +1,30 @@
 /**
- * Pairing this Mac from setup: the existing remote-control flow
+ * Pairing this Mac or PC from setup: the existing remote-control flow
  * (`useAddThisMac`: a pairing minted for the helper, the shell's own
- * confirmation, Login Items, the helper's deadline), then the computer made
+ * confirmation, Login Items or a PC's Linux environment and restart, the
+ * helper's deadline), then the computer made
  * from what the helper found, with no form between, as the stage the page
  * shows. Home goes where the answers say (`useAddOwnComputer`).
  */
 import { useEffect, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import type { OnboardingRunsOn } from '@/api/onboarding';
 import { useNow } from '@/hooks/useNow';
+import { useHereT } from '@/lib/hereT';
 import { createRefusalMessage } from '@/pages/ChatAgent/components/addComputer';
 import { useAddThisMac } from '@/pages/ChatAgent/components/addThisMac';
 import { folderMarkedOwner } from '@/pages/ChatAgent/utils/sshLimit';
+import { setupUnderWay } from '@/pages/ThisMac/setupUnderWay';
 import type { Computer } from '@/types/api';
 import { useAddOwnComputer, type HomeOutcome } from '../answers/addOwnComputer';
 
 /**
  * `ask` before the user said yes; `confirm` while the shell's confirmation
  * (and then the helper's start) is up; `approval` while macOS holds the
- * helper back in Login Items; `pairing` until the computer is made;
- * `failed` with the reason; `paired` once this Mac is a computer.
+ * helper back in Login Items; `restart` while a PC waits for Windows to;
+ * `pairing` until the computer is made, which on a PC is the setup's steps
+ * from the shell's first on; `failed` with the reason; `paired` once this Mac is a computer.
  */
-export type PairStage = 'ask' | 'confirm' | 'approval' | 'pairing' | 'failed' | 'paired';
+export type PairStage = 'ask' | 'confirm' | 'approval' | 'restart' | 'pairing' | 'failed' | 'paired';
 
 export function useThisMacPairing({ runsOn, onPaired, held = false }: {
   runsOn: OnboardingRunsOn | null | undefined;
@@ -29,8 +32,10 @@ export function useThisMacPairing({ runsOn, onPaired, held = false }: {
   /** The user said no meanwhile: a machine the helper reaches makes no computer. */
   held?: boolean;
 }) {
-  const { t } = useTranslation();
-  const addThisMac = useAddThisMac(true);
+  const t = useHereT();
+  // Answered before a restart of Windows, it is not asked again.
+  const [resume] = useState(setupUnderWay);
+  const addThisMac = useAddThisMac(true, { resume });
   const mac = addThisMac.setup;
   const add = useAddOwnComputer(runsOn);
   const { phase, setAcknowledged, start } = mac;
@@ -65,8 +70,9 @@ export function useThisMacPairing({ runsOn, onPaired, held = false }: {
   if (add.isSuccess) stage = 'paired';
   else if (add.isError || unsupported) stage = 'failed';
   else if (phase.kind === 'disclosure') stage = 'ask';
-  else if (phase.kind === 'working') stage = phase.stage === 'turningOn' ? 'confirm' : 'pairing';
+  else if (phase.kind === 'working') stage = phase.stage === 'turningOn' && !(mac.inSteps && mac.progress) ? 'confirm' : 'pairing';
   else if (phase.kind === 'approval') stage = 'approval';
+  else if (phase.kind === 'restart') stage = 'restart';
   else if (phase.kind === 'ready') stage = 'pairing';
   else stage = 'failed';
 
@@ -79,7 +85,7 @@ export function useThisMacPairing({ runsOn, onPaired, held = false }: {
   } else if (phase.kind === 'failed') {
     error = phase.timedOut ? t('setup:thisMac.timeout') : phase.message ?? t('computer.remoteControl.failed');
   } else if (phase.kind === 'insecure') {
-    error = t('computer.remoteControl.insecure');
+    error = t('computers:computer.remoteControl.insecure');
   } else if (unsupported) {
     error = [t('computer.ssh.error.unsupported'), ...(mac.ready?.probe.problems ?? [])].join(' ');
   }
@@ -87,6 +93,8 @@ export function useThisMacPairing({ runsOn, onPaired, held = false }: {
   return {
     stage,
     error,
+    /** The setup itself, for a PC's steps and its own Linux environments. */
+    setup: mac,
     elapsedSeconds,
     /** The computer this Mac became. */
     computer: add.data?.computer ?? null,
@@ -104,8 +112,8 @@ export function useThisMacPairing({ runsOn, onPaired, held = false }: {
       start();
     },
     /** Login Items' Open (the shell opens System Settings again while macOS
-     *  still holds the helper back) and Try again: a new pairing, or the
-     *  computer made again where only that failed. */
+     *  still holds the helper back), Restart now and Try again: the setup's
+     *  own next step, or the computer made again where only that failed. */
     retry: () => {
       if (add.isError) {
         add.reset();
@@ -124,6 +132,7 @@ export type ThisMacPairing = ReturnType<typeof useThisMacPairing>;
 export function pairingTitleKey(stage: PairStage): string {
   if (stage === 'paired') return 'setup:thisMac.paired.title';
   if (stage === 'ask' || stage === 'confirm') return 'setup:thisMac.ask.title';
+  if (stage === 'restart') return 'setup:thisMac.restart.title';
   return 'setup:thisMac.pairing.title';
 }
 
@@ -146,5 +155,5 @@ export function pairingLead(
     return null;
   }
   if (stage === 'ask' || stage === 'confirm') return { key: runsOn === 'cloud' ? 'setup:thisMac.ask.lead' : 'setup:thisMac.ask.leadHome' };
-  return { key: 'setup:thisMac.pairing.lead' };
+  return stage === 'restart' ? null : { key: 'setup:thisMac.pairing.lead' };
 }

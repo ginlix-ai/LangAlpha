@@ -175,9 +175,11 @@ class _Rows:
         }
         return dict(self.row)
 
-    async def refuse_attempt(self, attempt_id: str, reason: str) -> dict[str, Any] | None:
+    async def refuse_attempt(
+        self, attempt_id: str, reason: str, *, code: str | None = None
+    ) -> dict[str, Any] | None:
         self.refused.append((attempt_id, reason))
-        self.row.update(status="refused", failure={"kind": "policy", "message": reason})
+        self.row.update(status="refused", failure={"kind": "policy", "code": code, "message": reason})
         return dict(self.row)
 
     async def consume_attempt(self, attempt_id: str) -> dict[str, Any] | None:
@@ -240,6 +242,7 @@ async def test_a_key_the_binder_did_not_declare_is_refused(rows):
 
     assert proposed.awaiting_decision is False
     assert "'Quantity' is not a parameter" in rows.refused[0][1]
+    assert rows.row["failure"]["code"] == "unclear_order"
 
 
 @pytest.mark.asyncio

@@ -124,6 +124,11 @@ class MonidMeter:
             )
         return None
 
+    def listed_as(self, tool: str, arguments: Mapping[str, Any]) -> str:
+        """The channel run, since every call here is ``run_channel``."""
+        card = channel(arguments.get("channel"))
+        return card.id if card is not None else tool
+
     async def load_catalog(
         self,
         tool: str,

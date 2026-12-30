@@ -94,3 +94,15 @@ export function revealTop(c: HTMLElement, id: string): number | null {
   const headroom = Math.max(0, rect.top - view.top);
   return c.scrollTop + Math.min(needed, headroom);
 }
+
+/** scrollTop that shows the words at `range`, in the turn bubble `id` starts:
+ *  the turn's start under the viewport top while the words fit in view with
+ *  it, else the words a third of the way down. Null once the bubble is gone. */
+export function spotTop(c: HTMLElement, id: string, range: Range): number | null {
+  const start = anchorTop(c, id);
+  if (start === null) return null;
+  const rect = range.getBoundingClientRect();
+  const at = c.scrollTop + rect.top - c.getBoundingClientRect().top;
+  const height = c.clientHeight - composerHeight(c);
+  return at >= start && at + rect.height + REVEAL_GAP_PX <= start + height ? start : Math.max(0, at - height / 3);
+}

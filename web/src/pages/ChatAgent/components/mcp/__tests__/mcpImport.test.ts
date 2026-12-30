@@ -107,7 +107,7 @@ describe('parseMcpServersJson', () => {
   });
 
   it('reports invalid JSON', () => {
-    expect(parseMcpServersJson('{ not json').error).toBe('Not valid JSON.');
+    expect(parseMcpServersJson('{ not json').error).toEqual({ key: 'mcp:import.notJson' });
   });
 
   it('reports an empty config', () => {

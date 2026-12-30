@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import {
   deriveSubagentStatus,
   isToolResultFailure,
+  shouldReadTaskReplay,
   normalizeWireStatus,
 } from '../subagentStatus';
 
@@ -164,5 +165,18 @@ describe('deriveSubagentStatus', () => {
     expect(deriveSubagentStatus({ status: 'weird-legacy', messages: [] })).toBe('initializing');
     expect(deriveSubagentStatus({ messages: [{}] })).toBe('active');
     expect(deriveSubagentStatus({ status: 'weird-legacy', messages: [{}] })).toBe('active');
+  });
+});
+
+describe('shouldReadTaskReplay', () => {
+  const settled = { isActive: false, status: 'completed', messages: [{}, {}] };
+
+  it('takes the replay once an older run makes it longer than a settled card', () => {
+    expect(shouldReadTaskReplay(settled, { messages: [{}, {}] })).toBe(false);
+    expect(shouldReadTaskReplay(settled, { messages: [{}, {}, {}] })).toBe(true);
+  });
+
+  it('leaves a live card to its stream', () => {
+    expect(shouldReadTaskReplay({ ...settled, isActive: true, status: 'active' }, { messages: [{}, {}, {}] })).toBe(false);
   });
 });

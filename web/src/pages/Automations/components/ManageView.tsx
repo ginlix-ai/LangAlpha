@@ -7,7 +7,6 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import type { Automation } from '@/types/automation';
 import type { OrderedGroup } from '../hooks/useOrderedGroups';
-import { useScrollReveal } from '../hooks/useScrollReveal';
 import type { TriggerReading } from '@/packs/slots/automations';
 import { PANE_CROSSFADE } from '../utils/motion';
 import AutomationInlineForm, { type AutomationInlineFormProps } from './AutomationInlineForm';
@@ -65,8 +64,6 @@ export default function ManageView({
 }: ManageViewProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
-  const revealListScroll = useScrollReveal();
-  const revealPaneScroll = useScrollReveal();
   const shown = selection.kind === 'chosen' || selection.kind === 'first' ? selection.automation : null;
   const missing = selection.kind === 'missing';
 
@@ -143,8 +140,7 @@ export default function ManageView({
       <motion.div
         ref={listRef}
         layoutScroll
-        className="automations-manage-list automations-scroller"
-        onScroll={revealListScroll}
+        className="automations-manage-list"
       >
         <AutomationList
           groups={groups}
@@ -154,7 +150,7 @@ export default function ManageView({
           keyboardNav
         />
       </motion.div>
-      <div ref={paneRef} className="automations-manage-pane automations-scroller" onScroll={revealPaneScroll}>
+      <div ref={paneRef} className="automations-manage-pane">
         {/* The outgoing pane is lifted out of flow and dissolves over the
             incoming one, so a switch never passes through an empty frame. */}
         <AnimatePresence initial={false} mode="popLayout">

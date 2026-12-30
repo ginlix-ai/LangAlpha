@@ -23,6 +23,7 @@ from src.server.database.drive.records import (
     KB_TEAM_FOLDER_PREFIX,
     LIVE_SQL,
     ORG_FOLDER,
+    SHARED_BYTES_PREFIX,
     TEAM_FOLDER_PREFIX,
     DriveError,
     Space,
@@ -30,6 +31,7 @@ from src.server.database.drive.records import (
     SpacePurpose,
     read_only,
 )
+from src.server.utils.pg_sanitize import normalize_uuid
 
 _COLUMNS = (
     "space_id::text AS space_id, kind, user_id, created_at, org_id, team_id, name, folder"
@@ -139,6 +141,12 @@ async def personal_space(user_id: str) -> Space:
 
 async def get_space(space_id: str) -> Space | None:
     return await _one("space_id = %(id)s", {"id": space_id})
+
+
+async def space_of_owner(owner_id: str) -> Space | None:
+    """The team's or organization's space whose ``bytes_owner`` this is."""
+    space_id = normalize_uuid(owner_id.removeprefix(SHARED_BYTES_PREFIX))
+    return await get_space(space_id) if space_id else None
 
 
 async def org_space(

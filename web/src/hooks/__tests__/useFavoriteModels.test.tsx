@@ -27,7 +27,7 @@ vi.mock('../usePreferences', () => ({
 
 const PAYERS: Record<string, Payer> = {
   'model-platform': 'credits',
-  'model-oauth': 'subscription:claude-oauth',
+  'model-oauth': 'subscription:grok-oauth',
   'model-key': 'own_key',
   'model-starred': 'credits',
   'model-background': 'credits',

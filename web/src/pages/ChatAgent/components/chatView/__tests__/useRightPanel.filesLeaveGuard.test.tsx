@@ -147,13 +147,47 @@ describe('opening a chat link with a draft open', () => {
   });
 });
 
+// A search's hit lands in the chat, by a navigation of its own, while the
+// panel may lie over it.
+describe('uncovering the chat', () => {
+  it('closes a phone\'s panel without going back over the navigation, unless its draft is kept', () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    answer(false);
+    const result = open({ isMobile: true });
+    expect(window.history.state).toMatchObject({ _panelSentinel: true });
+    expect(result.current.chatCovered).toBe(true);
+    window.history.pushState({ key: 'hit' }, '', '?find=margin&turn=3');
+    act(() => result.current.uncoverChat());
+    expect(result.current.rightPanelType).toBe('file');
+    answer(true);
+    act(() => result.current.uncoverChat());
+    expect([result.current.rightPanelType, result.current.chatCovered]).toEqual([null, false]);
+    expect(back).not.toHaveBeenCalled();
+    // With nothing on top, the entry the panel added goes with it.
+    act(() => result.current.handleToggleFilePanel());
+    act(() => result.current.uncoverChat());
+    expect(back).toHaveBeenCalledTimes(1);
+    back.mockRestore();
+  });
+
+  it('ends a desktop panel\'s expansion and leaves it open', () => {
+    const result = open();
+    expect(result.current.chatCovered).toBe(false);
+    act(() => result.current.handleTogglePanelExpanded());
+    expect([result.current.panelExpanded, result.current.chatCovered]).toEqual([true, true]);
+    act(() => result.current.uncoverChat());
+    expect([result.current.chatCovered, result.current.rightPanelType]).toEqual([false, 'file']);
+    expect(guard).not.toHaveBeenCalled();
+  });
+});
+
 // On mobile the back gesture closes the panel by popping the sentinel the
 // panel pushed, which is gone by the time the handler asks.
 describe('the mobile back gesture with a draft open', () => {
   let pushState: ReturnType<typeof vi.spyOn>;
   let back: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
-    pushState = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+    pushState = vi.spyOn(window.history, 'pushState');
     back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
   });
   afterEach(() => {

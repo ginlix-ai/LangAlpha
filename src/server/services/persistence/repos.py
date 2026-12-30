@@ -119,7 +119,7 @@ def hold_repos(
     now_ns: int | None = None,
     hold_all: bool = False,
     pending: Collection[str] = frozenset(),
-    max_bytes: int = GIT_HISTORY_MAX_BYTES,
+    max_bytes: int | None = GIT_HISTORY_MAX_BYTES,
 ) -> RepoHold:
     """Which repositories a pass must not store, given what it could not take.
 
@@ -174,7 +174,7 @@ def hold_repos(
     for repo, state in repos.items():
         if state.writing:
             lines[repo] = UnsavedFile(repo, "changed")
-        elif state.too_large or state.size > max_bytes:
+        elif state.too_large or (max_bytes is not None and state.size > max_bytes):
             lines[repo] = UnsavedFile(repo, "history_too_large", state.size)
         elif state.unsaved:
             lines[repo] = UnsavedFile(repo, "history_held")

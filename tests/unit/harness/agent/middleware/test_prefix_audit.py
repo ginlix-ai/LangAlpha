@@ -191,7 +191,7 @@ async def test_a_retried_empty_tool_call_keeps_what_the_retry_was_produced_behin
     broken = AIMessage(
         content=[{"type": "thinking", "thinking": "", "signature": "sig-1"}, {"type": "text", "text": "Calling"}],
         id="msg_01",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "tool_use"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "tool_use"},
     )
     wire = Wire(
         [broken, reply(2, tool=("get_data", {"query": "a"})), reply(3, text="Done."), reply(4, text="Again.")]

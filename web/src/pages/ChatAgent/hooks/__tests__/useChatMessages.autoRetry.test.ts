@@ -100,7 +100,8 @@ const sendPosts = () => posts.filter((p) => p.path === 'messages');
 const QUESTION = 'what moved NVDA today?';
 const CONTEXT = [{ type: 'image', data: 'data:image/png;base64,iVBORw0KGgo=', description: 'chart.png' }];
 const VIEWS: ChartView[] = [{
-  symbol: 'NVDA', timeframe: '1day', theme: 'dark', locale: 'en-US', from: '2026-08-01', to: '2026-10-30', width: 1180, height: 760,
+  id: '8e12689e-7d11-4b4b-b866-5ed93fbb438c', symbol: 'NVDA', timeframe: '1day', theme: 'dark', locale: 'en-US', from: '2026-08-01', to: '2026-10-30', width: 1180, height: 760,
+  settings: { ma: [20, 50], rsi: null, candle: 'standard', volume: ['session'], scale: 'normal' },
 }];
 const users = (messages: readonly ChatMessage[]) => messages.filter((m) => m.role === 'user');
 
@@ -133,7 +134,7 @@ const sideDraft = (): ComposerDraft => ({ text: QUESTION, commands: [], files: [
 
 async function mountAndSend(
   additionalContext: Record<string, unknown>[] | null = null,
-  options: { draft?: ComposerDraft; subagentsAllowed?: boolean; packContext?: { chart_views: ChartView[] } } = {},
+  options: { draft?: ComposerDraft; subagentsAllowed?: boolean; nextTurn?: boolean; packContext?: { chart_views: ChartView[] } } = {},
 ) {
   const rendered = renderHookWithProviders(() => useChatMessages(WS, TID));
   await waitFor(() => expect(mockReplay).toHaveBeenCalled());
@@ -369,6 +370,30 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     const [first, again] = sendPosts();
     expect(first.body.subagents_allowed).toBe(false);
     expect(again.body.subagents_allowed).toBe(false);
+  });
+
+  it('still queues a message for the next turn when it resends one', async () => {
+    onSend = (n) => n === 1
+      ? sse('run-1', [STARTING, retryFrame(1, 'resend')], { drop: true })
+      : sse('run-2', ['event: steering_accepted\ndata: {"position": 1, "next_turn": true}\n\n'], { drop: false });
+
+    const { result } = await mountAndSend(null, { nextTurn: true });
+    await advance(1000);
+
+    expect(sendPosts().map((p) => p.body.next_turn)).toEqual([true, true]);
+    expect(result.current.queuedTurns.map((q) => q.content)).toEqual([QUESTION]);
+    expect(result.current.messages).toHaveLength(0);
+  });
+
+  it('shows a message whose resend joins a turn that waits for its computer as one more for it', async () => {
+    onSend = (n) => n === 1
+      ? sse('run-1', [STARTING, retryFrame(1, 'resend')], { drop: true })
+      : sse('run-2', ['event: steering_accepted\ndata: {"position": 1, "waiting_run_id": "run-0"}\n\n'], { drop: false });
+
+    const { result } = await mountAndSend();
+    await advance(1000);
+
+    expect(result.current.messages).toMatchObject([{ role: 'user', content: QUESTION, steering: true, steeredRunId: 'run-0' }]);
   });
 
   it('sends the context the send carried with /retry', async () => {

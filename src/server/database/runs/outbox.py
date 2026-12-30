@@ -25,6 +25,8 @@ from src.server.contracts.handoff_keys import (
 from src.server.database import pool
 # Re-exported so the hook_jobs split stays invisible to every call site.
 from src.server.database.runs.hook_jobs import (  # noqa: F401
+    AWAITED_COMPUTER_SINCE,
+    AWAITS_COMPUTER,
     BurstReleasePayload,
     HookJob,
     NeedsInputWakePayload,
@@ -36,6 +38,7 @@ from src.server.database.runs.hook_jobs import (  # noqa: F401
     build_finalize_jobs,
     build_finalize_jobs_from_run_row,
 )
+from src.server.contracts.status import computer_lost_sql
 from src.server.database.runs._outbox_sql import (
     _IS_PLATFORM_SQL,
     _IS_USER_SQL,
@@ -96,10 +99,6 @@ async def enqueue_hooks(
             )
 
 
-# The computer a parked notification waits for (``park_for_computer``).
-AWAITS_COMPUTER = "awaits_computer"
-
-
 # Due by its own clock (``PAYLOAD_DUE_TYPES``): written, released by a run's
 # ending, or backing off a nack.
 _PAYLOAD_DUE_SQL = f"""(
@@ -113,9 +112,10 @@ _PAYLOAD_DUE_SQL = f"""(
 # is over and left it to nobody: a lost finalize CAS, a worker lost mid-turn, or a run finalized
 # by a build from before steers lived here. A thread steer waits on its
 # thread: no live run, and the latest one completed or was cancelled by
-# something other than the user or a suspension (a user stop returns the
-# user's steers, an error or a suspension's stop keeps them for the user's
-# next move, an interrupt for the resume). In a shared workspace a thread
+# something other than the user, a suspension or a lost computer (a user stop
+# returns the user's steers; an error, a suspension's stop or a computer that
+# never came back keeps them for the user's next move, an interrupt or a wait
+# for the resume). In a shared workspace a thread
 # steer also waits until the latest run is its member's own. A
 # task steer waits on its task run while on the task's chain; once its run
 # ended and moved it to the thread's chain to resume the task, it waits on the
@@ -157,7 +157,10 @@ _STEER_SAFETY_NET_SQL = f"""(
                    AND COALESCE(latest.metadata->>'cancelled_by_user', '')
                        <> 'true'
                    AND COALESCE(latest.metadata->>'stopped_by_suspension', '')
-                       <> 'true'))
+                       <> 'true'
+                   -- Its computer was away: its resume takes them in, and
+                   -- one that never comes leaves them for the user's move.
+                   AND NOT ({computer_lost_sql("latest")})))
               -- A shared thread steer waits for its member, as a personal
               -- one does for its owner: never due on another member turn.
               AND (NOT (o.payload ? 'member')

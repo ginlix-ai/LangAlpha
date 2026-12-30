@@ -72,15 +72,6 @@ export function usePreviews(workspaceId: string) {
   const aliveRef = useRef(true);
   useEffect(() => () => { aliveRef.current = false; }, []);
 
-  // A different workspace is a different set of servers, not more of these.
-  const lastWorkspace = useRef(workspaceId);
-  useEffect(() => {
-    if (lastWorkspace.current === workspaceId) return;
-    lastWorkspace.current = workspaceId;
-    seqRef.current = new Map();
-    setMap(new Map());
-  }, [workspaceId]);
-
   const patch = useCallback((port: number, fields: (entry: PreviewEntry) => Partial<PreviewEntry>) => {
     setMap((prev) => {
       const entry = prev.get(port);
@@ -94,15 +85,12 @@ export function usePreviews(workspaceId: string) {
   /** Mint a signed URL for a port and land it, unless a newer request overtook this one. */
   const mint = useCallback(async (spec: PreviewSpec, force: boolean) => {
     if (!workspaceId) return;
-    const ws = workspaceId;
     const { port } = spec;
     const ticket = (seqRef.current.get(port) ?? 0) + 1;
     seqRef.current.set(port, ticket);
     patch(port, () => ({ loading: true, error: undefined }));
-    const ask = () => getPreviewUrl(ws, port, spec.command, force);
-    // A workspace switch resets the counters, so a ticket alone could pass
-    // again in the next workspace on the same port.
-    const stale = () => !aliveRef.current || lastWorkspace.current !== ws || seqRef.current.get(port) !== ticket;
+    const ask = () => getPreviewUrl(workspaceId, port, spec.command, force);
+    const stale = () => !aliveRef.current || seqRef.current.get(port) !== ticket;
     try {
       let result: { url: string; command_key?: string | null };
       try {

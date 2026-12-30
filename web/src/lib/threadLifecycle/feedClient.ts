@@ -23,6 +23,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import shellParts from 'virtual:packs/shell';
 import { markThreadArchived } from '@/lib/deletedThreads';
+import { dropBotCalls } from '@/lib/botCallsCache';
 import { mergeNamespaced } from '@/packs/merge';
 import { reportCaughtError } from '@/lib/sentry';
 import { isCacheOnlyMeta, queryKeys } from '@/lib/queryKeys';
@@ -31,6 +32,7 @@ import { kindOf } from '@/lib/artifactKind';
 import { ALL, refreshArtifactComments, refreshArtifactRecord, refreshArtifactThreads, refreshEveryArtifact } from '@/lib/artifactCache';
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import { createEmitter } from '@/lib/emitter';
+import { takePromptSuggestion } from '@/lib/promptSuggestions';
 import { applyCommandProgressFrame } from '@/lib/jobProgress/events';
 import { applyPostFileEvent, applyThreadPostEvent } from '@/lib/threadPosts';
 import { dropThreadFromViews, patchThreadHandle, patchThreadTitle, threadRowsOf } from '@/lib/threadListCache';
@@ -48,9 +50,10 @@ import {
   getAuthHeaders,
   streamFetch,
 } from '@/pages/ChatAgent/utils/api/transport';
-import type { ArtifactCommentEvent, ArtifactRecordEvent, Thread } from '@/types/api';
+import type { ArtifactCommentEvent, ArtifactRecordEvent, Speed, Thread } from '@/types/api';
 import { reconcilePendingApprovals, refreshPendingApprovals } from '@/lib/cliApprovals/reconcile';
 import { applyComputerHealthEvent, applyComputerStatusEvent, resyncComputers } from '@/pages/ChatAgent/utils/computerStatusFeed';
+import { computerWaitOver, endComputerWait, rereadComputerWaits } from './computerWait';
 import { invalidateVaultFanout } from '@/hooks/mcpFanout';
 import { reconcilePendingVendorTerms, refreshPendingVendorTerms } from '@/lib/vendorTerms/reconcile';
 import {
@@ -132,6 +135,12 @@ interface ClientState {
   /** An automation joined or left a thread's line since the last flush. */
   pendingAutomations: boolean;
   pendingBotConversations: boolean;
+  /** A call to a bot was made or answered, or a run moved, since the last
+   *  flush, while a calls page is cached to show it. */
+  pendingBotCalls: boolean;
+  /** Since the last flush a turn settled or a thread was deleted, either of
+   *  which may be work a bot handed off. */
+  pendingBotUsage: boolean;
   /** A turn ended in a shared workspace since the last flush: the shared
    *  list says per workspace whether one is unread, so it is read again. */
   pendingSharedUnread: boolean;
@@ -160,6 +169,8 @@ const client: ClientState =
     vaultGeneration: undefined,
     pendingAutomations: false,
     pendingBotConversations: false,
+    pendingBotCalls: false,
+    pendingBotUsage: false,
     pendingSharedUnread: false,
     invalidateTimer: null,
     unsubscribeCache: null,
@@ -225,6 +236,42 @@ function refreshBotConversation(threadId: string): void {
   }
 }
 
+/**
+ * A bot's conversation starting a run: its cached row takes the run's state
+ * and seq from the event, so the bots list is not read again for it (every
+ * start of every bot chat would read it). True when a row was there to take
+ * it; the settle reads the list, debounced, for the words and counts.
+ */
+function patchBotConversationStart(evt: { thread_id: string; status?: string | null; run_seq?: number | null }): boolean {
+  const qc = getLifecycleQueryClient();
+  if (!qc || !evt.status) return false;
+  const key = queryKeys.threads.botConversations();
+  const rows = threadRowsOf(qc.getQueryData(key));
+  if (!rows.some((row) => row.thread_id === evt.thread_id)) return false;
+  const seq = typeof evt.run_seq === 'number' ? evt.run_seq : undefined;
+  qc.setQueryData<{ threads: Thread[] }>(key, (data) => data && {
+    ...data,
+    threads: data.threads.map((row) => (row.thread_id !== evt.thread_id ? row : {
+      ...row,
+      run_status: evt.status ?? row.run_status,
+      ...(seq !== undefined && seq > (row.latest_run_seq ?? 0) ? { latest_run_seq: seq } : {}),
+    })),
+  });
+  return true;
+}
+
+/** A calls page is cached, so an event that may move one of its calls has
+ *  something to read again. */
+function hasCallsPage(): boolean {
+  return !!getLifecycleQueryClient()?.getQueryCache().find({ queryKey: queryKeys.workspaceBots.allCalls(), exact: false });
+}
+
+/** Whether a `thread_post` may be a call to a bot or a bot's answer. */
+function isCallOrAnswer(raw: Record<string, unknown>): boolean {
+  const post = raw.post as { author?: { kind?: string }; to_bots?: unknown[] | null } | undefined;
+  return post?.author?.kind === 'bot' || !!post?.to_bots?.length;
+}
+
 /** Debounced list invalidation: a settle burst (parallel dispatched runs)
  * coalesces into one refetch per touched workspace + the recent lists. */
 function scheduleInvalidate(workspaceId?: string | null): void {
@@ -244,6 +291,13 @@ function scheduleInvalidate(workspaceId?: string | null): void {
     }
     const automations = client.pendingAutomations;
     client.pendingAutomations = false;
+    // Named by no event, so every bot's calls: only the page on screen reads.
+    if (full || client.pendingBotCalls) {
+      client.pendingBotCalls = false;
+      void qc.invalidateQueries({ queryKey: queryKeys.workspaceBots.allCalls() });
+    }
+    const botUsage = client.pendingBotUsage;
+    client.pendingBotUsage = false;
     if (client.pendingSharedUnread) {
       client.pendingSharedUnread = false;
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
@@ -268,6 +322,8 @@ function scheduleInvalidate(workspaceId?: string | null): void {
     // A run starting may be work a bot just handed off, which its bot's list
     // (keyed by bot, not workspace) shows. Only the lists on screen refetch.
     void qc.invalidateQueries({ queryKey: queryKeys.threads.byBotAll() });
+    // Only the bot's chat on screen reads.
+    if (botUsage) void qc.invalidateQueries({ queryKey: queryKeys.threads.botUsageAll() });
     // A wait starting or ending moves the whole automations family: the chat
     // notice, the list and the run feed. Any other turn may be a scheduled
     // run, which the feed shows and stops polling for once a second page is
@@ -344,6 +400,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         // A `thread_post` missed while detached.
         void qc.invalidateQueries({ queryKey: queryKeys.threadPosts.all });
         resyncComputers(qc);
+        // A wait that ended while detached.
+        void rereadComputerWaits(qc);
         // A `vault_changed` missed while detached would leave Secrets stale.
         invalidateVaultFanout(qc);
       }
@@ -394,7 +452,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     subagents_allowed?: boolean | null;
     llm_model?: string;
     reasoning_effort?: string | null;
-    fast_mode?: boolean | null;
+    speed?: Speed | null;
     updated_at?: string | null;
   };
   switch (evt.type) {
@@ -415,10 +473,24 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       }
       return;
     }
+    case 'prompt_suggestion':
+      if (evt.thread_id) takePromptSuggestion(evt.thread_id, raw);
+      return;
     case 'run_started':
     case 'run_settled': {
       applyFeedEvent(raw as Parameters<typeof applyFeedEvent>[0]);
-      if (evt.thread_id) refreshBotConversation(evt.thread_id);
+      // A start patches its bot conversation's row; a settle, or a start of
+      // one the cache does not hold yet, reads the bots list (debounced).
+      if (evt.thread_id && !(evt.type === 'run_started' && patchBotConversationStart({
+        thread_id: evt.thread_id,
+        status: raw.status as string | null | undefined,
+        run_seq: raw.run_seq as number | null | undefined,
+      }))) refreshBotConversation(evt.thread_id);
+      // A bot's work on a call starting or ending; the event names no bot.
+      if (hasCallsPage()) client.pendingBotCalls = true;
+      // Any other run takes the place of the one that waits, whose own late
+      // start says nothing new.
+      if (evt.type === 'run_started') endWait(evt.thread_id, (waiting) => waiting !== evt.run_id);
       scheduleInvalidate(evt.workspace_id);
       // Settled while the user is looking at the thread: stamp seen so the
       // dot never appears for a watched finish.
@@ -431,6 +503,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         markWatchedThreadSeen(evt.thread_id, evt.run_id);
       }
       if (evt.type === 'run_settled') {
+        client.pendingBotUsage = true;
         const qc = getLifecycleQueryClient();
         if (qc) refreshSharedFiles(qc, evt.workspace_id);
         if (qc && isCachedSharedWorkspace(qc, evt.workspace_id)) client.pendingSharedUnread = true;
@@ -438,6 +511,13 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       // A background run's start carries its notification. After the store
       // has the run, so a listener reading it sees the run it is told about.
       if (evt.type === 'run_started') tellNotification(raw);
+      return;
+    }
+    // The turn that waited for its computer will not run: a day passed, or
+    // it was stopped elsewhere.
+    case 'turn_wait_ended': {
+      const qc = getLifecycleQueryClient();
+      if (qc && evt.thread_id) computerWaitOver(qc, evt.thread_id, evt.run_id);
       return;
     }
     // A run's end the server decided to tell the user about. The store needs
@@ -456,6 +536,13 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       }
       // A handle drawn with the title, or real words replacing a placeholder.
       if (qc && evt.thread_id && evt.handle) patchThreadHandle(qc, evt.thread_id, evt.handle);
+      // A bot's conversation is titled with its name: a workspace bot renamed
+      // by another of its editors, whose bots list row only a read of the
+      // list renames.
+      if (evt.thread_id) {
+        refreshBotConversation(evt.thread_id);
+        if (client.pendingBotConversations) scheduleInvalidate();
+      }
       return;
     }
     // Pin hint: pin state lives only in list rows (the snapshot frame has no
@@ -503,20 +590,20 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       }
       return;
     }
-    // The thread's own effort or fast mode changed, here or in another tab.
+    // The thread's own effort or speed changed, here or in another tab.
     // Read again rather than patched, and only marked while a save there is
     // out, for the reasons `thread_subagents` gives.
     case 'thread_tuning': {
       const qc = getLifecycleQueryClient();
       // null is a value for both: the thread went back to following Settings.
-      if (qc && evt.thread_id && evt.reasoning_effort !== undefined && evt.fast_mode !== undefined) {
+      if (qc && evt.thread_id && evt.reasoning_effort !== undefined && evt.speed !== undefined) {
         const key = queryKeys.threads.detail(evt.thread_id);
         const cached = qc.getQueryData<Thread>(key);
         const reading = qc.isFetching({ queryKey: key }) > 0;
         const agrees = !!cached
           && (evt.llm_model === undefined || cached.llm_model === evt.llm_model)
           && (cached.reasoning_effort ?? null) === evt.reasoning_effort
-          && (cached.fast_mode ?? null) === evt.fast_mode;
+          && (cached.speed ?? null) === evt.speed;
         if (reading || !agrees) {
           const saving = qc.isMutating({ mutationKey: threadFieldMutationKey(evt.thread_id) }) > 0;
           void qc.invalidateQueries({ queryKey: key, ...(saving ? { refetchType: 'none' as const } : {}) });
@@ -531,6 +618,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       const qc = getLifecycleQueryClient();
       const tid = evt.thread_id;
       const archived = evt.type === 'thread_archived';
+      // A bot started over archives the conversations its calls link to.
+      if (hasCallsPage()) client.pendingBotCalls = true;
       if (tid) {
         // Marked before the rows leave, for the nav tree's reveal to read as
         // they do, as a local archive does.
@@ -538,11 +627,17 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         // The debounced invalidate below brings the archived view its row.
         if (qc) {
           dropThreadFromViews(qc, tid, evt.workspace_id, { keepArchived: archived });
-          if (!archived) tellSharedThreadDeleted(qc, tid, evt.workspace_id);
+          if (!archived) {
+            tellSharedThreadDeleted(qc, tid, evt.workspace_id);
+            // A group chat's calls go with it.
+            dropBotCalls(qc, (call) => call.chat.thread_id === tid);
+          }
         } else {
           pruneThread(tid);
         }
       }
+      // A bot's thread moves to its deleted ones.
+      if (!archived) client.pendingBotUsage = true;
       scheduleInvalidate(evt.workspace_id);
       return;
     }
@@ -626,6 +721,10 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     case 'thread_post': {
       const qc = getLifecycleQueryClient();
       if (qc) applyThreadPostEvent(qc, raw);
+      if (isCallOrAnswer(raw) && hasCallsPage()) {
+        client.pendingBotCalls = true;
+        scheduleInvalidate();
+      }
       return;
     }
     // A group chat's file was put in its workspace's folder.
@@ -643,6 +742,11 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       if (typeof evt.type === 'string') runPackFeedEvent(evt.type, raw);
       return;
   }
+}
+
+function endWait(threadId: string | null | undefined, isIt: (waitingRunId: string) => boolean): void {
+  const qc = getLifecycleQueryClient();
+  if (qc && threadId) endComputerWait(qc, threadId, isIt);
 }
 
 /**
@@ -814,6 +918,8 @@ export function stopThreadLifecycleFeed(): void {
   client.vaultGeneration = undefined;
   client.pendingFullInvalidate = false;
   client.pendingBotConversations = false;
+  client.pendingBotCalls = false;
+  client.pendingBotUsage = false;
   client.pendingSharedUnread = false;
   client.backoffMs = BACKOFF_START_MS;
 }

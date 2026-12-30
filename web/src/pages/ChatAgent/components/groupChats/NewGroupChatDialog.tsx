@@ -186,7 +186,7 @@ export default function NewGroupChatDialog({ open, workspaceId, workspaceName, o
                     <span
                       key={bot.bot_id}
                       className="inline-flex h-7 max-w-[12rem] shrink-0 items-center gap-1 rounded-md ps-2 pe-1 font-mono text-sm"
-                      style={{ backgroundColor: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }}
+                      style={{ backgroundColor: 'var(--color-graphite-soft)', color: 'var(--color-graphite)' }}
                       data-testid="group-chat-bot-chip"
                     >
                       <span className="truncate">@{bot.handle}</span>

@@ -110,6 +110,8 @@ class SnapshotJob:
     notes: tuple[str, ...] = ()
     #: The layer's element counts, as ``Chart._counts`` words them.
     counts: str = ""
+    #: What the user has the chart draw; None for the chart's defaults.
+    settings: dict | None = None
     layout: dict | None = None
     layout_view: dict | None = None
     select: str | None = None
@@ -157,12 +159,13 @@ def api(job: SnapshotJob, path: str, query: dict, unanswered: list[str]) -> tupl
                 panes = job.layout.get("panes")
                 if isinstance(panes, list):
                     intervals.update(p["timeframe"] for p in panes if isinstance(p, dict) and p.get("timeframe") in TIMEFRAMES)
+            if job.layout is not None or (job.settings or {}).get("candle") == "volume-profile":
                 intervals |= {"5min" if tf in ("1day", "4hour") else "1min" for tf in intervals}
             if timeframe not in intervals or daily != (timeframe == "1day"):
                 unanswered.append(f"bars at another timeframe ({path}?interval={q.get('interval')})")
                 return 404, {"detail": "Not Found"}
             bars = job.bars
-            if job.layout is not None:
+            if job.layout is not None or timeframe != job.timeframe:
                 ticker = parts[-1]
                 key = f"{ticker}/{timeframe}" if timeframe != job.timeframe else ticker
                 if key not in job.sources:
@@ -243,6 +246,8 @@ def _render(browser, job: SnapshotJob) -> Rendered:
 
     payload = {"symbol": job.symbol, "timeframe": job.timeframe, "theme": job.theme,
                "locale": job.locale, "workspaceId": WORKSPACE_ID, "width": job.width, "height": job.height}
+    if job.settings:
+        payload["settings"] = job.settings
     if job.layout is not None:
         payload.update(layout=job.layout, layoutView=job.layout_view)
     context = browser.new_context(

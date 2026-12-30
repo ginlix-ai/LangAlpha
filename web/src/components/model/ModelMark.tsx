@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { llmProviderArt, nameBesideMark } from '@/lib/providerArt';
+import { llmProviderArt, nameBesideHost, nameBesideMark } from '@/lib/providerArt';
 import { cn } from '@/lib/utils';
 
 /**
@@ -33,7 +33,8 @@ export function ModelMark({ provider, className }: { provider: string | undefine
  * A model's mark and its name. `short` drops the brand word the mark stands
  * for, where room is tight (the composer's pill); a screen reader, which skips
  * the mark, still hears it. A list keeps full names, which is where models of
- * one maker are told apart.
+ * one maker are told apart, less a host the mark names: at the end of a long
+ * name it would cut off what tells two of that host's models apart.
  */
 export function MarkedModelName({ provider, name, nameClassName, short = false, wholeOnHover = false }: {
   provider: string | undefined;
@@ -43,7 +44,8 @@ export function MarkedModelName({ provider, name, nameClassName, short = false, 
   /** A name cut short (a custom model's long id) shows whole on hover. */
   wholeOnHover?: boolean;
 }) {
-  const { shown, brand } = short ? nameBesideMark(name, provider) : { shown: name, brand: undefined };
+  const { shown: hosted, host } = nameBesideHost(name, provider);
+  const { shown, brand } = short ? nameBesideMark(name, provider) : { shown: hosted, brand: undefined };
   return (
     <>
       <ModelMark provider={provider} />
@@ -57,6 +59,7 @@ export function MarkedModelName({ provider, name, nameClassName, short = false, 
       >
         {brand && <span className="sr-only">{brand} </span>}
         {shown}
+        {host && <span className="sr-only">{host}</span>}
       </span>
     </>
   );

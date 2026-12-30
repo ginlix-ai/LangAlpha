@@ -10,6 +10,7 @@ import os
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -204,6 +205,7 @@ class TestARealCommand:
         runtime = LocalRuntime(
             sandbox_id="a" * 32, working_dir=str(tmp_path / "Root"), bootstrap_timeout=60
         )
+        Path(runtime._dir(None)).mkdir(parents=True)
         await runtime._run(None, layout_script(runtime._dir(None)))
         result = await runtime._framed(None, "env", timeout=30, computer=False)
 
@@ -225,6 +227,7 @@ class TestARealCommand:
         runtime = LocalRuntime(
             sandbox_id="b" * 32, working_dir=str(tmp_path), bootstrap_timeout=60
         )
+        Path(runtime._dir(None)).mkdir(parents=True)
         await runtime._run(None, layout_script(runtime._dir(None)))
         alive = tmp_path / "alive"
         result = await runtime._framed(

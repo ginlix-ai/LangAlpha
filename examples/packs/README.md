@@ -89,7 +89,9 @@ only through its public modules (`PUBLIC_MODULES` in `src/harness/__init__.py`)
 and no other pack; `tests/unit/test_layer_boundaries.py` holds this sample to
 that. `src/packs/CONTRACT.txt` lists everything those surfaces offer.
 
-The web side of the sample is `web/examples/packs/example/`.
+The web side of the sample is `web/examples/packs/example/`: its page and nav
+item, the same list as a tab of Plugins → Brokerages (`slots/plugins.ts`), its
+sign-in method, its words for a refusal and its progress card in a chat.
 
 ## Running it
 

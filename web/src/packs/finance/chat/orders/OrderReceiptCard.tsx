@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
+import { isOwnFailure, orderFailureText } from '@/components/orders/failure';
 import { OrderActionLink } from '@/components/orders/OrderActionLink';
 import { OrdersPageLink } from '@/components/orders/OrdersPageLink';
 import type { TFunction } from 'i18next';
@@ -296,6 +297,8 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
   const { t } = useTranslation();
   const { status, mode, vendorLabel, attemptId, actionUrl, vendorNamedEnd } = receipt;
   const { decisionMessage, failure, fill } = receipt.outcome;
+  const reason = orderFailureText(t, { vendor: receipt.vendor, status, failure });
+  const code = isOwnFailure(failure) ? null : failure?.code;
   const fillSentence = fill.filter((part) => part.field === 'fill');
   const word = t(orderStatusShortLabel(status, mode, vendorNamedEnd));
   const { key, params } = orderStatusLabel(status, mode, vendorLabel, vendorNamedEnd);
@@ -306,7 +309,7 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
   const said =
     fillSentence.length === 0 && sentence.toLowerCase() !== word.toLowerCase() ? sentence : null;
   const foot = !!(said || fillSentence.length || actionUrl || attemptId);
-  if (!decisionMessage && !failure && !foot) return null;
+  if (!decisionMessage && !reason && !code && !foot) return null;
   return (
     <div className="order-term-outcome" data-testid="order-outcome">
       {decisionMessage && (
@@ -315,17 +318,17 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
           {decisionMessage}
         </p>
       )}
-      {failure && (
+      {(reason || code) && (
         // The vendor's own sentence first, since it is what a person can act
         // on; the code is for matching against the broker's documentation.
         <p className="order-term-prose order-term-failure" data-testid="order-failure">
           <AlertCircle className="order-term-failure-mark" aria-hidden="true" />
           <span>
-            {failure.message}
-            {failure.message && failure.code && ' '}
-            {failure.code && (
+            {reason}
+            {reason && code && ' '}
+            {code && (
               <span className="term-t3 whitespace-nowrap">
-                {t('toolArtifact:directTool.orderOutcome.failureCode', { code: failure.code })}
+                {t('toolArtifact:directTool.orderOutcome.failureCode', { code })}
               </span>
             )}
           </span>

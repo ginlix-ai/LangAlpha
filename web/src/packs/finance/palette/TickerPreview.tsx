@@ -59,7 +59,8 @@ function SessionSparkline({ symbol, previousClose }: { symbol: string; previousC
   const baseline = line.previousClose ?? previousClose;
   const last = line.values[line.values.length - 1];
   const color = last >= (baseline ?? line.values[0]) ? 'var(--color-profit)' : 'var(--color-loss)';
-  const today = line.date === dateStrInTz(now, timezoneForSymbol(symbol));
+  // A commodity's evening session is dated the next day.
+  const today = line.date >= dateStrInTz(now, timezoneForSymbol(symbol));
   return (
     <figure className="command-palette-pane-spark">
       <Sparkline values={line.values} at={line.at} baseline={baseline} color={color} height={46} />

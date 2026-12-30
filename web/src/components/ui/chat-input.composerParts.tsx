@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState, type CSSProperties, type Ref, type RefObject, type WheelEvent } from 'react';
 import {
-  Archive, ArrowUp, ChartCandlestick, ClipboardList, MessageCircleDashed, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
+  Archive, ArrowUp, ChartCandlestick, ClipboardList, MessageCircleDashed, MessagesSquare, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,11 +11,14 @@ import { AnimatePresence, motion } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { cn } from '@/lib/utils';
 import { CHIP_PRESENCE, mentionPillKeys } from './chat-input.helpers';
-import { escapeToken } from './chat-input.quoteTokens';
+import { OwnBotAvatar } from '@/pages/ChatAgent/components/bots/OwnBot';
+import { wordTokenPattern } from './chat-input.draftTokens';
 import { QuoteCard } from './chat-input.quoteCard';
 import { FileTile } from './chat-input.parts';
+import ImageLightbox from '@/pages/ChatAgent/components/ImageLightbox';
 import type { ToolbarItem } from './chat-input.useToolbarFold';
-import type { ChipContext, FileAttachment, QuoteMention } from './chat-input.types';
+import { escapeToken, TOKEN_LEAD } from './chat-input.tokens';
+import type { ChipContext, FileAttachment, TokenMention } from './chat-input.types';
 
 /* The composer box's own pieces: the draft's pills and attachments, the
  * overlays that cover it, and the buttons of its action bar. Each takes the
@@ -86,57 +89,71 @@ export function ComposerChips({
 
 /**
  * The copy of the draft a token's tint is drawn on (`.draft-token-layer`). With
- * a quote in the draft it draws the words too, since only this copy can show one
- * as its chip: an icon, in the accent. That token is also the one part of the
- * draft a pointer can tell apart, so it takes the hover; a press leaves the caret
- * at its end, as a token is whole.
+ * a quote, a thread or a bot in the draft it draws the words too, since only
+ * this copy can show one as its chip. A quote is also the one part of the draft
+ * a pointer can tell apart, so it takes the hover; a press leaves the caret at
+ * its end, as a token is whole.
  */
 export function DraftTokenLayer({
   text,
   tokens,
-  quotes,
+  mentions,
   layerRef,
   className,
   onQuotePress,
   onWheel,
 }: {
   text: string;
+  /** Its words that stand for a skill, a file or a bot. */
   tokens: string[];
-  quotes: QuoteMention[];
+  mentions: TokenMention[];
   layerRef: Ref<HTMLDivElement>;
   className?: string;
   /** Gets where the pressed token ends in `text`. */
   onQuotePress: (end: number) => void;
   onWheel?: (e: WheelEvent<HTMLDivElement>) => void;
 }) {
-  // A `/skill` or `@file` is one only as a word of its own. A quote's marks
+  // A `/skill`, `@file` or `@bot` is one only as a word of its own. A mention's marks
   // already bound it, so text typed hard against one leaves it a token.
   const matchers = [
-    ...(tokens.length ? [`(?<=^|\\s)(?:${tokens.map(escapeToken).join('|')})(?=\\s|$)`] : []),
-    ...quotes.map((f) => escapeToken(f.token)),
+    ...mentions.map((f) => escapeToken(f.token)),
+    ...tokens.map(wordTokenPattern),
   ];
   const pieces = matchers.length ? text.split(new RegExp(`(${matchers.join('|')})`)) : [text];
   return (
-    <div ref={layerRef} aria-hidden data-shows-text={quotes.length > 0 || undefined} className={cn('draft-token-layer', className)} onWheel={onWheel}>
+    <div ref={layerRef} aria-hidden data-shows-text={mentions.length > 0 || undefined} className={cn('draft-token-layer', className)} onWheel={onWheel}>
       {pieces.map((piece, i) => {
         if (!(i % 2)) return piece;
-        const quote = quotes.find((f) => f.token === piece);
-        if (!quote) return <span key={i} className="draft-token">{piece}</span>;
+        const mention = mentions.find((f) => f.token === piece);
+        if (!mention) return <span key={i} className="draft-token">{piece}</span>;
+        if (mention.kind !== 'quote') {
+          return (
+            <span key={i} className="draft-token draft-token-chip">
+              <span className="draft-token-lead">
+                <span className="draft-token-mark">
+                  {mention.kind === 'bot' ? <OwnBotAvatar handle={mention.handle} name={mention.name} /> : <MessagesSquare />}
+                </span>
+                {TOKEN_LEAD}
+              </span>
+              {piece.slice(TOKEN_LEAD.length)}
+            </span>
+          );
+        }
         return (
           <QuoteCard
             // Pasted, or given back beside itself, a token can be in the draft twice.
             key={pieces.indexOf(piece) === i ? piece : `${piece}:${i}`}
             side="top"
-            quote={quote.snippet}
-            reply={quote.reply}
-            source={quote.from.kind === 'file' ? quote.from.label : undefined}
+            quote={mention.snippet}
+            reply={mention.reply}
+            source={mention.from.kind === 'file' ? mention.from.label : undefined}
           >
             <span
               className="draft-token-quote"
               onMouseDown={(e) => { e.preventDefault(); onQuotePress(pieces.slice(0, i + 1).join('').length); }}
             >
-              <Quote />
-              {piece}
+              <span className="draft-token-lead"><Quote />{TOKEN_LEAD}</span>
+              {piece.slice(TOKEN_LEAD.length)}
             </span>
           </QuoteCard>
         );
@@ -144,6 +161,37 @@ export function DraftTokenLayer({
       {/* A last empty line takes no height in a block as it does in a textarea. */}
       {text.endsWith('\n') && '\u200b'}
     </div>
+  );
+}
+
+/** The attached chart's tile, which opens the picture as it will be sent. */
+function ChartImageTile({ src, onRemove, isMobile }: { src: string; onRemove?: (() => void) | null; isMobile: boolean }) {
+  const { t } = useTranslation();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const alt = t('chatView:chat.composer.chartAlt');
+  return (
+    <motion.div
+      {...CHIP_PRESENCE}
+      className="relative group shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-(--color-border-muted) bg-(--color-bg-elevated) transition-colors hover:border-(--color-border-default)"
+    >
+      <button
+        type="button"
+        onClick={() => setPreviewOpen(true)}
+        aria-label={t('chatView:chat.composer.attachment.preview', { name: alt })}
+        className="block w-full h-full cursor-zoom-in"
+      >
+        <img src={src} alt={alt} className="w-full h-full object-cover" />
+      </button>
+      <ImageLightbox src={src} alt={alt} open={previewOpen} onClose={() => setPreviewOpen(false)} />
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onRemove?.(); }}
+        aria-label={t('chatView:chat.composer.remove')}
+        className={`absolute top-1 right-1 p-1 bg-black/50 hover:bg-black/70 rounded-full text-white transition-opacity ${isMobile ? 'opacity-60' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+      >
+        <X className="w-3 h-3" />
+      </button>
+    </motion.div>
   );
 }
 
@@ -166,26 +214,11 @@ export function ComposerAttachments({
   onRetryFile: (id: string) => void;
   isMobile: boolean;
 }) {
-  const { t } = useTranslation();
   return (
     <div className="flex gap-3 overflow-x-auto pb-2 px-1 empty:hidden">
       <AnimatePresence initial={false}>
         {chartImage && (
-          <motion.div
-            key="chart-image"
-            {...CHIP_PRESENCE}
-            className="relative group shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-(--color-border-muted) bg-(--color-bg-elevated) transition-colors hover:border-(--color-border-default)"
-          >
-            <img src={chartImage} alt={t('chatView:chat.composer.chartAlt')} className="w-full h-full object-cover" />
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onRemoveChartImage?.(); }}
-              aria-label={t('chatView:chat.composer.remove')}
-              className={`absolute top-1 right-1 p-1 bg-black/50 hover:bg-black/70 rounded-full text-white transition-opacity ${isMobile ? 'opacity-60' : 'opacity-0 group-hover:opacity-100'}`}
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </motion.div>
+          <ChartImageTile key="chart-image" src={chartImage} onRemove={onRemoveChartImage} isMobile={isMobile} />
         )}
         {files.map((file) => (
           <FileTile

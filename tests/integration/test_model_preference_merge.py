@@ -32,51 +32,51 @@ class TestProfilesMergePerModel:
     ):
         """The whole reason profiles gets its own merge."""
         uid = seed_user["user_id"]
-        await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "high"}, "m2": {"fast_mode": True}}})
+        await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "high"}, "m2": {"speed": "fast"}}})
         await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "low"}}})
 
         profiles = (await _model_pref(uid))["profiles"]
         assert profiles["m1"] == {"reasoning_effort": "low"}
-        assert profiles["m2"] == {"fast_mode": True}
+        assert profiles["m2"] == {"speed": "fast"}
 
     async def test_a_model_present_in_both_is_field_merged(
         self, seed_user, patched_get_db_connection
     ):
         uid = seed_user["user_id"]
-        await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "high", "fast_mode": True}}})
+        await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "high", "speed": "fast"}}})
         await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "low"}}})
 
         assert (await _model_pref(uid))["profiles"]["m1"] == {
             "reasoning_effort": "low",
-            "fast_mode": True,
+            "speed": "fast",
         }
 
     async def test_a_null_model_deletes_only_that_model(
         self, seed_user, patched_get_db_connection
     ):
         uid = seed_user["user_id"]
-        await _patch(uid, {"profiles": {"m1": {"fast_mode": True}, "m2": {"fast_mode": False}}})
+        await _patch(uid, {"profiles": {"m1": {"speed": "fast"}, "m2": {"speed": "standard"}}})
         await _patch(uid, {"profiles": {"m1": None}})
 
         profiles = (await _model_pref(uid))["profiles"]
         assert "m1" not in profiles
-        assert profiles["m2"] == {"fast_mode": False}
+        assert profiles["m2"] == {"speed": "standard"}
 
     async def test_a_null_field_inside_a_profile_is_stripped(
         self, seed_user, patched_get_db_connection
     ):
         """Null deletes at the field level too, not just the model level."""
         uid = seed_user["user_id"]
-        await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "high", "fast_mode": True}}})
+        await _patch(uid, {"profiles": {"m1": {"reasoning_effort": "high", "speed": "fast"}}})
         await _patch(uid, {"profiles": {"m1": {"reasoning_effort": None}}})
 
-        assert (await _model_pref(uid))["profiles"]["m1"] == {"fast_mode": True}
+        assert (await _model_pref(uid))["profiles"]["m1"] == {"speed": "fast"}
 
     async def test_a_null_profiles_deletes_the_whole_map(
         self, seed_user, patched_get_db_connection
     ):
         uid = seed_user["user_id"]
-        await _patch(uid, {"profiles": {"m1": {"fast_mode": True}}})
+        await _patch(uid, {"profiles": {"m1": {"speed": "fast"}}})
         await _patch(uid, {"profiles": None})
 
         assert "profiles" not in await _model_pref(uid)
@@ -85,11 +85,11 @@ class TestProfilesMergePerModel:
         self, seed_user, patched_get_db_connection
     ):
         uid = seed_user["user_id"]
-        await _patch(uid, {"profiles": {"m1": {"fast_mode": True}}})
+        await _patch(uid, {"profiles": {"m1": {"speed": "fast"}}})
         await _patch(uid, {"preferred_model": "some-model"})
 
         got = await _model_pref(uid)
-        assert got["profiles"]["m1"] == {"fast_mode": True}
+        assert got["profiles"]["m1"] == {"speed": "fast"}
         assert got["preferred_model"] == "some-model"
 
 
@@ -100,20 +100,20 @@ class TestSiblingsKeepTheShallowMerge:
         """Peeling profiles out must not cost the rest of the patch its merge."""
         uid = seed_user["user_id"]
         await _patch(uid, {"preferred_model": "m1", "fetch_model": "m2"})
-        await _patch(uid, {"fetch_model": "m3", "profiles": {"m1": {"fast_mode": True}}})
+        await _patch(uid, {"fetch_model": "m3", "profiles": {"m1": {"speed": "fast"}}})
 
         got = await _model_pref(uid)
         assert got["preferred_model"] == "m1"
         assert got["fetch_model"] == "m3"
-        assert got["profiles"]["m1"] == {"fast_mode": True}
+        assert got["profiles"]["m1"] == {"speed": "fast"}
 
     async def test_a_null_sibling_still_deletes_its_key(
         self, seed_user, patched_get_db_connection
     ):
         uid = seed_user["user_id"]
-        await _patch(uid, {"preferred_model": "m1", "profiles": {"m1": {"fast_mode": True}}})
+        await _patch(uid, {"preferred_model": "m1", "profiles": {"m1": {"speed": "fast"}}})
         await _patch(uid, {"preferred_model": None})
 
         got = await _model_pref(uid)
         assert "preferred_model" not in got
-        assert got["profiles"]["m1"] == {"fast_mode": True}
+        assert got["profiles"]["m1"] == {"speed": "fast"}

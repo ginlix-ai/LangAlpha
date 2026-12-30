@@ -96,7 +96,7 @@ export function AccountPanel() {
             <button
               type="button"
               className="h-12 w-12 rounded-xl flex items-center justify-center overflow-hidden shrink-0"
-              style={{ backgroundColor: 'var(--color-accent-soft)' }}
+              style={{ backgroundColor: 'var(--color-graphite-soft)' }}
               onClick={pickPhoto}
               aria-disabled={isUploadingAvatar}
               aria-label={t('settings:changeAvatar')}
@@ -104,7 +104,7 @@ export function AccountPanel() {
               {avatarUrl ? (
                 <img src={avatarUrl} alt="" className="h-full w-full object-cover" onError={() => setBrokenAvatar(avatarUrl)} />
               ) : (
-                <User className="h-6 w-6" style={{ color: 'var(--color-accent-primary)' }} />
+                <User className="h-6 w-6" style={{ color: 'var(--color-graphite)' }} />
               )}
             </button>
             <Button

@@ -116,9 +116,15 @@ features:
 #                                    still works. A plugin's skills still
 #                                    install. Brokerages are governed by
 #                                    trading instead.
+#   bots.others_may_call:            others in a group chat calling the
+#                                    user's bots there, on the user's
+#                                    credits, once the user lets them
+#                                    (default true). False keeps every bot
+#                                    to its owner, and calls by others not
+#                                    yet delivered are dropped.
 # policy:
 #   models:
-#     allowed: [claude-sonnet-5-5, claude-haiku-5-5]
+#     allowed: [claude-sonnet-5-6, claude-haiku-5-5]
 #   own_model_access:
 #     api_keys: false
 #     subscriptions: false
@@ -126,6 +132,8 @@ features:
 #   trading: false
 #   own_machines: false
 #   user_connectors: false
+#   bots:
+#     others_may_call: false
 
 # SSE Event Logging
 sse_event_log_enabled: false
@@ -343,12 +351,17 @@ market_data:
     - name: yfinance
       markets: [all]         # Free fallback — no API key required
 
-# Ordered news provider chain — sequential fallback (no market routing).
+# Ordered news provider chain — sequential fallback. `markets` limits the tickers
+# a source is asked for: outside them it answers with an empty feed, not an error,
+# so nothing would fall through. The general feed ignores it.
 news_data:
   providers:
     - name: langalpha-data
+      markets: [us]
     - name: fmp
+      markets: [us, ca]
     - name: yfinance
+      markets: [all]
 
 # News refresh poller — keeps the GLOBAL feeds (curated "Top" + Market general)
 # warm by fetching the latest page every interval and delta-merging new articles
@@ -441,10 +454,6 @@ claude_code:
   # leaves room for them. A computer of the user's own counts its own number,
   # set in Settings.
   cli_memory_mb: 800
-  # The day (YYYY-MM-DD) the Claude sign-in stops working on this deployment.
-  # Set, the app marks the sign-in legacy, tells the users signed in with it
-  # and points them at Claude Code; unset, it says nothing.
-  claude_oauth_ends_on: null
 
 
 # =============================================================================
@@ -470,6 +479,7 @@ market_insight:
   generation_timeout: 600         # Seconds before background generation times out
   max_symbols_context: 20         # Max symbols in personalized prompt context
   dedup_window_minutes: 5         # Dedup window for per-user insights
+  translate_to: []                # Languages to translate each scheduled brief into, e.g. [zh-CN]; one model call each
   schedule:
     pre_market: "09:00"           # Overnight news (8 PM yesterday → 9 AM today)
     post_market: "20:30"          # Daily recap (full day summary)

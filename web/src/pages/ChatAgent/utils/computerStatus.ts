@@ -18,6 +18,7 @@ import { AlertCircle, CircleSlash } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { useTranslation } from 'react-i18next';
 
+import { WifiAlert, WifiWeak } from '@/components/icons/wifi';
 import type { Computer, ComputerSshHealth, ComputerStatus, HealthReason, HelperCheck } from '@/types/api';
 
 import { underRemoteControl } from './underRemoteControl';
@@ -34,7 +35,11 @@ export interface ComputerStatusUi {
   fallback: string;
   shape: Shape;
   color: string;
+  /** The words take the glyph's color, for a state that asks to be acted on. */
+  tinted?: true;
   icon?: LucideIcon;
+  /** The least it is drawn at, for an icon whose parts run together any smaller. */
+  iconMin?: number;
 }
 
 /**
@@ -251,14 +256,18 @@ function wayOf(ssh: Computer['ssh']): OwnMachineWay {
 
 /**
  * What the helper said of being away. A failing report says why where it
- * can: the first check that failed, else its last error.
+ * can: the first check that failed, or every way to the connection server that
+ * did, each having its own fix; else its last error.
  */
 export type ShownAway =
   | { reason: Exclude<AwayReason, 'failing'>; since: string | null }
-  | { reason: 'failing'; since: string | null; why: { check: HelperCheck } | { error: string } | null };
+  | { reason: 'failing'; since: string | null; why: { checks: HelperCheck[] } | { error: string } | null };
 
 /** The reasons whose detail is the helper's failure report, with the checks it ran. */
 const REPORTS: ReadonlySet<string> = new Set<AwayReason>(['blocked', 'failing']);
+
+/** The checks of a way to the connection server: direct SSH's two, then the one tried when it fails. */
+const ROUTES: ReadonlySet<string> = new Set(['dns_gateway', 'tcp_gateway', 'wss_gateway']);
 
 /**
  * The checks of the failure report a health stands for; null for any other
@@ -278,9 +287,10 @@ export function awayFromHealth(health: ComputerSshHealth | null | undefined): Sh
   if (!health || !isAwayReason(health.reason)) return null;
   const since = health.since ?? null;
   if (health.reason !== 'failing') return { reason: health.reason, since };
-  const check = reportedChecks(health)?.find((c) => !c.ok);
+  const failed = reportedChecks(health)?.filter((c) => !c.ok) ?? [];
+  const checks = failed.length && ROUTES.has(failed[0].name) ? failed.filter((c) => ROUTES.has(c.name)) : failed.slice(0, 1);
   const error = health.detail.last_error;
-  return { reason: 'failing', since, why: check ? { check } : error ? { error } : null };
+  return { reason: 'failing', since, why: checks.length ? { checks } : error ? { error } : null };
 }
 
 /**
@@ -300,6 +310,20 @@ const CRASHES_SHOWN_ABOVE = 3;
 /** The server stops counting a helper's unclean ends at this many. */
 const CRASHES_COUNTED_UP_TO = 10;
 
+/** Fewer drops than this in a day are any laptop's: a train, a lift, a router. */
+const DROPS_SHOWN_FROM = 5;
+
+/** The server stops counting drops at this many. */
+const DROPS_COUNTED_UP_TO = 50;
+
+const NETWORK_STATUS_UI: Record<NetworkTrouble['kind'], ComputerStatusUi> = {
+  slow: { labelKey: 'computer.health.networkSlowShort', fallback: 'Slow connection', shape: 'icon', icon: WifiWeak, iconMin: 14, color: 'var(--color-warning)', tinted: true },
+  drops: { labelKey: 'computer.health.networkDropsShort', fallback: 'Unstable connection', shape: 'icon', icon: WifiAlert, iconMin: 14, color: 'var(--color-warning)', tinted: true },
+};
+
+/** What is wrong with the network of a machine that is connected: slow now, or lost again and again. */
+export type NetworkTrouble = { kind: 'slow' } | { kind: 'drops'; count: number; capped: boolean };
+
 /** What the program holding a machine's tunnel said of itself; a tunnel script says nothing, so every field is empty. */
 export interface HelperReading {
   version: string | null;
@@ -314,6 +338,8 @@ export interface HelperReading {
    * helper restarts each time, so it is said in a note of its own.
    */
   crashes: { count: number; capped: boolean } | null;
+  /** Said while connected, as `crashes` is: the machine is back from each drop, and only its owner can mend its network. */
+  network: NetworkTrouble | null;
   /** The checks of its failure report, while it can't connect. */
   reportedChecks: HelperCheck[] | null;
   /** When it last sent a failure report. */
@@ -339,13 +365,14 @@ export interface OwnConnection {
 }
 
 /** The notes that say a machine's connection in full, in the order they show. */
-export type ConnectionNotice = 'line' | 'outdated' | 'crashes';
+export type ConnectionNotice = 'line' | 'network' | 'outdated' | 'crashes';
 
 /** Which of a machine's connection notes apply now, in order. */
 export function connectionNotices(connection: OwnConnection | null): ConnectionNotice[] {
   if (!connection) return [];
   const notices: ConnectionNotice[] = [];
   if (connection.phase) notices.push('line');
+  if (connection.helper?.network) notices.push('network');
   if (connection.helper?.outdated) notices.push('outdated');
   if (connection.helper?.crashes) notices.push('crashes');
   return notices;
@@ -372,6 +399,22 @@ function keepAwakeOf(ssh: NonNullable<Computer['ssh']>): KeepAwake {
   return ssh.keep_awake == null ? 'unasked' : ssh.keep_awake ? 'on' : 'off';
 }
 
+/**
+ * What a Linux machine's owner is shown about helper updates: the `switch`
+ * for one the server updates, the `command` for a packaged one once it is
+ * behind. Known without the helper's word, so it stays while that is missing.
+ */
+export function helperUpdatesOf(ssh: Computer['ssh']): 'switch' | 'command' | null {
+  if (ssh?.helper_install === 'standalone') return 'switch';
+  return ssh?.helper_install === 'package' && ssh.helper_newer ? 'command' : null;
+}
+
+function networkTrouble(health: ComputerSshHealth | null): NetworkTrouble | null {
+  if (health?.slow) return { kind: 'slow' };
+  const count = health?.drops_24h ?? 0;
+  return count >= DROPS_SHOWN_FROM ? { kind: 'drops', count, capped: count >= DROPS_COUNTED_UP_TO } : null;
+}
+
 function helperOf(computer: ConnectionSubject, hello: boolean): HelperReading | null {
   const { ssh } = computer;
   if (!ssh?.tunnel) return null;
@@ -384,6 +427,7 @@ function helperOf(computer: ConnectionSubject, hello: boolean): HelperReading | 
     crashes: computer.status === 'running' && count > CRASHES_SHOWN_ABOVE
       ? { count, capped: count >= CRASHES_COUNTED_UP_TO }
       : null,
+    network: computer.status === 'running' ? networkTrouble(health) : null,
     reportedChecks: reportedChecks(health),
     reportedAt: health?.reported_at ?? null,
   };
@@ -432,14 +476,17 @@ function isKnownStatus(status: string): status is ComputerStatus {
 /**
  * How a computer's state is drawn and worded: its first build as one state,
  * else its status in its kind's words, and a disconnected machine whose
- * helper said why as that reason ("Asleep" in place of "Disconnected").
+ * helper said why as that reason ("Asleep" in place of "Disconnected"), and
+ * a connected one on a poor network as that.
  * No computer reads as moving.
  */
 export function computerStatusUi(computer: StatusSubject | null | undefined): ComputerStatusUi {
   if (!computer) return UNKNOWN;
   if (isComputerPreparing(computer)) return statusIsConnection(computer) ? OWN_MACHINE_STATUS_UI.creating : PREPARING_UI;
-  const away = ownConnection(computer)?.away;
+  const own = ownConnection(computer);
+  const away = own?.away;
   if (away) return AWAY_STATUS_UI[away.reason];
+  if (own?.helper?.network) return NETWORK_STATUS_UI[own.helper.network.kind];
   return isKnownStatus(computer.status) ? statusTableFor(computer)[computer.status] : UNKNOWN;
 }
 

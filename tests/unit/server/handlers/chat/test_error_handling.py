@@ -78,10 +78,34 @@ class TestClassifyError:
         assert result["is_recoverable"] is True
         assert result["error_type"] == "connection_error"
 
-    def test_recoverable_api_error_500(self):
-        result = self._classify(RuntimeError("error code: 500"))
-        assert result["is_recoverable"] is True
-        assert result["error_type"] == "api_error"
+    @pytest.mark.parametrize("sdk", ["openai", "anthropic"])
+    @pytest.mark.parametrize(
+        ("status", "offered"), [(429, True), (500, True), (502, True), (503, True), (400, False), (401, False)]
+    )
+    def test_a_model_refusal_is_retried_by_its_status(self, sdk, status, offered):
+        """Built by the SDK: each words a refusal its own way, and changes it."""
+        import anthropic
+        import httpx2
+        import openai
+
+        client = {"openai": openai.OpenAI, "anthropic": anthropic.Anthropic}[sdk](api_key="k")
+        response = httpx2.Response(
+            status, request=httpx2.Request("POST", "https://model.test"), json={"error": {"message": "no"}}
+        )
+        result = self._classify(client._make_status_error_from_response(response))
+        assert result["is_recoverable"] is offered
+        assert result["error_type"] == ("api_error" if offered else None)
+
+    def test_a_spent_plan_is_not_offered_a_retry(self):
+        import httpx2
+        import openai
+
+        response = httpx2.Response(
+            429, request=httpx2.Request("POST", "https://model.test"),
+            json={"error": {"type": "usage_limit_reached", "message": "The usage limit has been reached"}},
+        )
+        error = openai.OpenAI(api_key="k")._make_status_error_from_response(response)
+        assert self._classify(error)["is_recoverable"] is False
 
     def test_recoverable_rate_limit(self):
         result = self._classify(RuntimeError("rate limit exceeded"))

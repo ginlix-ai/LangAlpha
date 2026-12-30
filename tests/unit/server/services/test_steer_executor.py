@@ -8,11 +8,13 @@ the row. After an error, a user steer waits for the user's next move.
 
 from __future__ import annotations
 
+import time
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.contracts.status import WAITED_STEER_KEY
 from src.server.services.report_back import steer_executor
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
@@ -25,6 +27,16 @@ _NOTIFY = "src.server.services.report_back.notify_turn"
 
 THREAD_ID = "t-1"
 JOB_ID = "job-1"
+CARD = {
+    "type": "widget",
+    "widget_type": "chat.mcp_app",
+    "widget_id": "w1",
+    "label": "Draw",
+    "text": "<widget-context>picked 2024</widget-context>",
+    "data": {},
+    "captured_at": None,
+    "description": None,
+}
 
 
 def _job(attempts: int = 1) -> dict:
@@ -132,6 +144,40 @@ async def test_a_user_steer_that_becomes_its_own_turn_keeps_its_device():
 
 
 @pytest.mark.asyncio
+async def test_a_user_steer_that_becomes_its_own_turn_keeps_its_cards():
+    from src.server.models.chat import ChatRequest
+    from src.server.utils.widget_context import parse_widget_contexts
+
+    mocks = await _execute(_payload(request_key=None, widget_contexts=[CARD]))
+
+    request = ChatRequest(**mocks["post"].await_args.kwargs["body"])
+    (card,) = parse_widget_contexts(request.additional_context)
+    assert card.text == CARD["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("minutes", "waits", "late"), [(45, True, True), (2, True, False), (45, False, False)]
+)
+async def test_a_message_that_waited_behind_one_for_a_computer_says_how_old_it_is(
+    minutes, waits, late
+):
+    """Queued behind a long turn that ran, it is as fresh as any queued one."""
+    note = {"type": "directive", "content": "margins.csv"}
+    mocks = await _execute(_payload(
+        timestamp=time.time() - minutes * 60, own_turn={"additional_context": [note]},
+        # The outbox's own count of claims given back, on any queued message.
+        **({WAITED_STEER_KEY: True} if waits else {"waited": 3}),
+    ))
+
+    body = mocks["post"].await_args.kwargs["body"]
+    own, *told = body["additional_context"]
+    assert own == note and len(told) == int(late)
+    if late:
+        assert "message waited 45 min" in told[0]["content"] and told[0]["this_try"]
+
+
+@pytest.mark.asyncio
 async def test_a_user_steer_without_a_key_gets_one_stable_per_job():
     """A re-post after a lost answer must dedup on the same key."""
     mocks = await _execute(_payload(request_key=None))
@@ -232,3 +278,36 @@ async def test_a_hand_off_no_turn_read_starts_its_turn_on_the_model_it_named(nam
 
     body = mocks["post"].await_args.kwargs["body"]
     assert body.get("llm_model") == named
+
+
+@pytest.mark.asyncio
+async def test_a_message_queued_for_the_next_turn_is_sent_as_it_was_written():
+    """Its model, files and cards go with it, where a steer keeps its cards alone."""
+    files = [{"type": "file", "attachment_id": "a-1", "description": "q3.csv"}, CARD]
+    mocks = await _execute(
+        _payload(
+            widget_contexts=[CARD],
+            own_turn={"llm_model": "m-1", "additional_context": files, "locale": "en-US"},
+        )
+    )
+
+    body = mocks["post"].await_args.kwargs["body"]
+    assert body["llm_model"] == "m-1"
+    assert body["additional_context"] == files
+    assert body["locale"] == "en-US"
+    assert body["steer_job_id"] == JOB_ID
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "own_turn, outcome, kept",
+    [({"locale": "en-US"}, "drop", True), ({"locale": "en-US"}, "deleted", False), (None, "drop", False)],
+)
+async def test_a_refused_turn_keeps_only_a_message_the_tray_lists(own_turn, outcome, kept):
+    mocks = await _execute(
+        _payload(**({"own_turn": own_turn} if own_turn else {})),
+        post=AsyncMock(return_value=(outcome, None)),
+    )
+
+    assert [c.kwargs["max_attempts"] for c in mocks["defer"].await_args_list] == [0] * kept
+    assert mocks["finish"].await_count == int(not kept)

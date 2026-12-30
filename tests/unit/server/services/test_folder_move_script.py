@@ -1273,7 +1273,7 @@ async def test_folder_change_revokes_only_its_pending_tool_archives(
     elif operation in ("move", "no_room", "copy"):
         if operation != "move":
             restored = prefix(archive(root), full=operation == "no_room")
-            monkeypatch.setattr(_folders, "_SCRIPT", restored + _SCRIPT)
+            monkeypatch.setattr(_folders, "_SCRIPT", roomy_disk.PREFIX + restored + _SCRIPT)
         target = await _clear_move_folder(
             runtime, str(root), "move-1", "Research", "copy", workspace_id="A"
         )
@@ -1355,7 +1355,7 @@ async def test_receiver_can_distinguish_a_killed_move_before_and_after_commit(
     force_copy = '    if src == "Research": raise OSError(18, "EXDEV")\n' if copy else ""
     kill = "    os._exit(77)"
     fault = force_copy + "\n".join([hook, kill] if landed else [kill, hook])
-    monkeypatch.setattr(_folders, "_SCRIPT", _SCRIPT.replace(hook, fault))
+    monkeypatch.setattr(_folders, "_SCRIPT", roomy_disk.PREFIX + _SCRIPT.replace(hook, fault))
     with pytest.raises(RuntimeError, match="exited 77"):
         await _move._clear_move_folder(
             runtime, str(root), "move-1", "Research", "copy", workspace_id="A"

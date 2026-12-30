@@ -26,11 +26,13 @@ vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
 // The real surface opens a websocket and pulls the chart stack; the panel only
 // has to mount it with the right symbol and interval. `mounts` counts how many
 // times a surface instance came up, so a remount is visible to a test.
-const { surface, mounts } = vi.hoisted(() => ({ surface: vi.fn(), mounts: vi.fn() }));
+const { surface, mounts, snapshot, toast } = vi.hoisted(() => ({ surface: vi.fn(), mounts: vi.fn(), snapshot: vi.fn(), toast: vi.fn() }));
+vi.mock('@/components/ui/use-toast', () => ({ toast, useToast: () => ({ toast }) }));
 vi.mock('@/pages/MarketView/components/MarketChartSurface', () => ({
   MarketChartSurface: (props: Record<string, unknown>) => {
     surface(props);
     React.useEffect(() => { mounts(); }, []);
+    React.useImperativeHandle(props.snapshotRef as React.Ref<unknown>, () => snapshot, []);
     return (
       <div data-testid="chart-surface" data-symbol={props.symbol as string} data-timeframe={props.timeframe as string}>
         <button type="button" onClick={() => (props.onIntervalChange as (i: string) => void)('1hour')}>switch</button>
@@ -97,31 +99,49 @@ describe('FilePanel chart tabs', () => {
     expect(within(screen.getByRole('tablist')).getAllByRole('tab')).toHaveLength(1);
   });
 
-  it('hands the chart to the composer as a one-line pointer, not its data', async () => {
+  it('hands the composer a picture of the chart, taken at the click, as one card', async () => {
     const onAddContext = vi.fn();
+    snapshot.mockResolvedValueOnce({ png: 'data:image/png;base64,AA==', report: 'Chart: GOOGL, Daily', span: { from: '2026-07-01', to: '2026-12-24' } });
     renderWithProviders(panel({ target: GOOGL, onAddContext }));
     await screen.findByTestId('chart-surface');
 
     fireEvent.click(screen.getByTitle('Add chart to context'));
-    expect(onAddContext).toHaveBeenCalledTimes(1);
-    const ctx = onAddContext.mock.calls[0][0];
-    expect(ctx).toMatchObject({ source: 'chart', label: 'GOOGL · 1day' });
-    expect(ctx.snippet).toContain('GOOGL');
-    expect(ctx.path).toBeUndefined();
+    await waitFor(() => expect(onAddContext).toHaveBeenCalledTimes(1));
+    const { kind, card: made } = onAddContext.mock.calls[0][0];
+    const card = await made;
+    expect(kind).toBe('card');
+    expect(card).toMatchObject({
+      widget_type: 'chat.chart', label: 'GOOGL · 1D', image_jpeg_data_url: 'data:image/png;base64,AA==',
+    });
+    expect(card.description).toMatch(/Jul 1.*Dec 24, 2026/);
+    expect(card.text).toMatch(/^<widget-context type='chat.chart' symbol='GOOGL' interval='1day' as_of='[^']+'>\nChart: GOOGL, Daily\n<\/widget-context>$/);
   });
 
-  it('reads the latest selection from the attached layout and keeps a fallback if closed', async () => {
+  it('names the layout on a picture of one', async () => {
     const onAddContext = vi.fn();
+    snapshot.mockResolvedValueOnce({ png: 'data:image/png;base64,AA==', report: 'panes', layout: 'Breakout' });
     renderWithProviders(panel({ target: chart({ symbol: 'GOOGL', layoutId: 'history' }), onAddContext }));
     await screen.findByTestId('chart-surface');
-    const ref = surface.mock.lastCall![0].layoutTab.contextRef;
-    ref.current = () => 'January';
     fireEvent.click(screen.getByTitle('Add chart to context'));
-    const chip = onAddContext.mock.calls[0][0];
-    ref.current = () => 'February';
-    expect(chip.snippet).toBe('February');
-    ref.current = null;
-    expect(chip.snippet).toBe('January');
+    await waitFor(() => expect(onAddContext).toHaveBeenCalled());
+    const card = await onAddContext.mock.calls[0][0].card;
+    expect(card.label).toBe('GOOGL · Breakout');
+    expect(card.text).toContain("layout='Breakout'");
+  });
+
+  it.each([
+    ['cannot be drawn', () => Promise.reject(new Error('tainted'))],
+    ['holds no bars yet', () => Promise.resolve(null)],
+  ])('adds nothing, and says so, when the chart %s', async (_why, answer) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onAddContext = vi.fn();
+    snapshot.mockImplementationOnce(answer);
+    renderWithProviders(panel({ target: GOOGL, onAddContext }));
+    await screen.findByTestId('chart-surface');
+    fireEvent.click(screen.getByTitle('Add chart to context'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't add the image" })));
+    expect(await onAddContext.mock.calls[0][0].card).toBeNull();
+    expect(screen.getByTitle('Add chart to context')).toBeEnabled();
   });
 
   it('has no context action where there is no composer to hand it to', async () => {
@@ -271,8 +291,8 @@ describe('FilePanel chart tabs', () => {
     expect(screen.queryByTestId('chart-surface')).toBeNull();
   });
 
-  it('offers no chart on a read-only panel', () => {
-    renderWithProviders(panel({ readOnly: true }));
+  it('offers no chart on a share', () => {
+    renderWithProviders(panel({ workspaceId: '', apiAdapter: { servePrefix: '/s/' } }));
     expect(document.querySelector('.file-panel-tree')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Chart' })).toBeNull();
   });

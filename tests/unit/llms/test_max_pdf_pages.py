@@ -15,13 +15,12 @@ class TestGetMaxPdfPages:
 
     @pytest.mark.parametrize(
         "model",
-        ["claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5-5-oauth"],
+        ["claude-sonnet-5-6", "claude-opus-5-6"],
     )
     def test_a_1m_context_anthropic_route_gets_the_higher_ceiling(self, model):
         assert get_max_pdf_pages(model) == 600
 
-    @pytest.mark.parametrize("provider", ["anthropic", "claude-oauth"])
-    def test_a_sub_1m_anthropic_route_gets_the_tighter_one(self, monkeypatch, provider):
+    def test_a_sub_1m_anthropic_route_gets_the_tighter_one(self, monkeypatch):
         """The pair that makes a single global cap impossible: same vendor, same
         modality support, six-fold difference in what a request may carry.
 
@@ -31,7 +30,7 @@ class TestGetMaxPdfPages:
         models = LLM.get_model_config().llm_config
         for name, context in (("_wide", 1_000_000), ("_narrow", 200_000)):
             monkeypatch.setitem(
-                models, name, {"model_id": name, "provider": provider, "context": context}
+                models, name, {"model_id": name, "provider": "anthropic", "context": context}
             )
         assert get_max_pdf_pages("_wide") == 600
         assert get_max_pdf_pages("_narrow") == 100

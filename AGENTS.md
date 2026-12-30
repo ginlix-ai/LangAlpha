@@ -18,13 +18,25 @@ make lint                             # Ruff (backend) + ESLint (frontend)
 uv run python server.py --reload      # backend only, port 8000 (needs DB + Redis)
 cd web && pnpm dev                    # frontend, port 5173
 
-uv run pytest tests/unit/                          # the default run is unit only
-LANGALPHA_TEST_PACKS= uv run pytest tests/unit/    # the same suite with no pack; CI runs both
+make check                            # the unit tests your change can affect, backend and web
+make check-backend                    # one side of it; also make check-web
+make check TESTS="tests/unit/x web/src/y.test.tsx"   # just these files or folders, while you work
+make check-all                        # every backend and web unit test
+LANGALPHA_TEST_PACKS= make check-all               # the same suite with no pack; CI runs it on main and on PRs that touch packs
 uv run pytest -m integration          # real APIs: DB + Redis + API keys
 uv run pytest -m regression           # live market data: a running server + live providers
 cd web && pnpm test                   # Vitest; pnpm test:e2e = Playwright; pnpm typecheck = tsc -b
 make test-chartkit                    # libs/chartkit runs in its own environment
 ```
+
+**Checking a change.** `make check` is the default before you hand a change over. It finds the tests the change can affect, including ones you may not think of, picks the workers, and runs each failure again on its own. What else to run, and when, is your call:
+
+- While you work, run what answers your question. `pytest` or `vitest` directly suits a test or two, `-k` or a debugger. For a folder or more use `TESTS=`: plain `pytest` runs on one process, and neither knows what other worktrees are running.
+- A small run starts at once. A larger one waits up to two minutes for another suite on this machine, then starts beside it. It uses eight workers, or four when it has company or the machine is busy. `CHECK_WAIT=0` skips the wait and `CHECK_WORKERS=8` sets the workers.
+- Most runs take one to five minutes, `make check-all` seven to fifteen. With no test map to start from, the first run in a worktree is the whole backend suite, and it saves its map only when it finishes. Run it in the background if your tool stops a call sooner. Failures are printed as soon as they are known.
+- It exits non-zero unless every test passed (a pipe through `tail` hides that). The full output and the backend tests it ran (`backend-tests.txt`) are in `.check/`. A test that runs for five minutes is stopped and named as a failure.
+- "Fails on its own" is a real failure, though it may be on `origin/main` too, or a missed time limit on an overloaded machine; the report says when it was. "Fails only among other tests" passed when run alone: name it in your report, since another run of the suite tells you nothing new.
+- A pass covers the tests it picked. The choice can miss code that only runs in a subprocess or that is found by name, as a pack is. The no-pack suite, integration and e2e are not part of it. CI runs those and every unit test on the PR; for a change no CI will run on, `make check-all` is the safer check.
 
 ## The three layers
 
@@ -62,6 +74,7 @@ make test-chartkit                    # libs/chartkit runs in its own environmen
   - the browser: `src/harness/core/sandbox/browser_runtime/`
   - the toolset: `src/harness/core/sandbox/toolset_runtime/`
   - forks: `src/server/services/forks/`
+  - bots in group chats (who may call a bot, a post's calls, workspace bots): `src/server/services/bots/`
 
 ## Data and trust
 
@@ -69,11 +82,11 @@ make test-chartkit                    # libs/chartkit runs in its own environmen
 - **Multi-worker.** A request, its SSE consumer, the outbox drainer and the recovery scanner may each land on a different process, pod or host. Truth lives in Postgres (run ledger, advisory locks), Redis is coordination and transport, and process memory is execution context only. Never add module-level state that a request path consults. Read `src/server/AGENTS.md` § Multi-worker before touching turn lifecycle, streaming or subagent ownership, and verify with `scripts/multiworker_gate/`. A second pod, host or `--workers` also needs the WriterGuard fence (`deploy/AGENTS.md`).
 - **No ORM**: raw `psycopg3` async; migrations are raw SQL, each pack its own chain. Two pools: app data, and the LangGraph checkpointer. How kinds, pack tables and the migration runner fit is in `src/server/AGENTS.md` § Database.
 - **Hierarchy**: User → Computer → Workspace → Thread → Turns. Start, stop, resource tier and always-on apply to a computer and every workspace on it; each workspace is a folder on it named after the workspace. Providers, SSH machines and the tunnel gateway: `src/harness/core/sandbox/AGENTS.md`.
-- **Trust.** Workspaces on one computer share an OS user and are mutually trusted; tool selection per workspace is routing, not a boundary. Separate computers keep files and code apart, though not from the Chief of Staff, which reaches all of a user's computers, nor where Claude Code runs on the user's own computer: a cloud workspace's and Home's Claude Code sessions are laid out there, readable by that computer's workspaces. MCP servers and vault secrets are per user, so a secret reaches every computer. Every computer's agent can read all the user's workspaces and threads through `la`; deletes, new workspaces and work started on another computer wait for the user's OK in the app (`src/server/dependencies/cli_approval/`). A `message_agent` message is the exception: it reaches any of the user's conversations and bots, on any computer, without asking.
+- **Trust.** Workspaces on one computer share an OS user and are mutually trusted; tool selection per workspace is routing, not a boundary. Separate computers keep files and code apart, though not from the Chief of Staff, which reaches all of a user's computers, nor where Claude Code runs on the user's own computer: a cloud workspace's and Home's Claude Code sessions are laid out there, readable by that computer's workspaces. MCP servers and vault secrets are per user, so a secret reaches every computer. Every computer's agent can read all the user's workspaces and threads through `la`; deletes, new workspaces and work started on another computer wait for the user's OK in the app (`src/server/dependencies/cli_approval/`). A `message_agent` message is the exception: it reaches any of the user's conversations and bots, on any computer, without asking, so a turn answering a teammate's call to the user's bot refuses it. It refuses a workspace bot's handle (the bot is named as one messages do not reach), and turns in a shared workspace, a workspace bot's own included, are built without it.
 
 ## What the agent sees
 
-- Long-term memory (user and workspace tiers) is kept on the LangGraph `BaseStore`. Its index rides the per-thread baseline of the runtime context, frozen at turn start for the prompt cache and rebuilt at compaction; a change by another writer reaches the model as a durable row, not a re-render (`src/harness/agent/middleware/runtime_context/`).
+- Long-term memory (user and workspace tiers, and each bot's own: `src/server/services/bots/AGENTS.md`) is kept on the LangGraph `BaseStore`. Its index rides the per-thread baseline of the runtime context, frozen at turn start for the prompt cache and rebuilt at compaction; a change by another writer reaches the model as a durable row, not a re-render (`src/harness/agent/middleware/runtime_context/`).
 - The file mount (`src/harness/core/sandbox/livefs_runtime/`) serves memory, automations and transcripts as files. It may be unmounted (no FUSE, or an SSH machine): file tools then reach memory and automations in process and code is refused; transcripts reach them in process only on a machine the mount never serves, such as an SSH one, and for a thread its sender keeps private in a shared workspace (`src/harness/core/sandbox/livefs_runtime/AGENTS.md`).
 - Memos are Drive files marked as one (`src/server/services/drive/`); `former_memos.py` there files older memos into each person's Drive.
 - The scratchpad, thread transcripts and a member's own context in shared workspaces each have an `AGENTS.md` beside their code: `src/harness/agent/middleware/compaction/`, `src/harness/agent/transcript/`, `src/harness/agent/middleware/member_context/`.

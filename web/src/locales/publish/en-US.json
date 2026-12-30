@@ -21,6 +21,7 @@
   "versionsFailed": "Couldn't load the versions.",
   "keptUpdated": "kept updated",
   "filesChanged": "The file changed while this was open. Review the list and publish again.",
+  "sharingChanged": "Someone else changed how this link is shared. Check who can open it, then try again.",
   "driftAdded_one": "{{count}} new file waits for Update. Visitors won't get it until you update.",
   "driftAdded_other": "{{count}} new files wait for Update. Visitors won't get them until you update.",
   "rootRefs": "Visitors may not be able to load <path/>. Use relative paths for local files.",
@@ -58,5 +59,12 @@
   "publish": "Publish",
   "update": "Update",
   "failed": "Couldn't publish. Please try again.",
-  "changeFailed": "Couldn't change sharing. Please try again."
+  "changeFailed": "Couldn't change sharing. Please try again.",
+  "drive": {
+    "title": "Share {{file}}",
+    "description": "Visitors see the version you publish, read only. Later changes stay in the Drive until you update.",
+    "privateHint": "Only people who can open this Drive can open the link.",
+    "keepUpdatedHint": "Publish a new version a few seconds after each change. Files it starts using wait for your Update.",
+    "missing": "This file is no longer in the Drive."
+  }
 }

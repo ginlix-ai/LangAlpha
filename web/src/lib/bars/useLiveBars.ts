@@ -220,8 +220,16 @@ export function useLiveBars(
     reloadFailedRef.current = !!rebuiltToRef.current || (interval === '1min' && reason === 'error');
   }, [interval]);
 
+  // Whether the poll was switched off since it last ran (a replay, a chart
+  // mode), so switching it back on catches up at once.
+  const wasOffRef = useRef(false);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      wasOffRef.current = true;
+      return;
+    }
+    const resumed = wasOffRef.current;
+    wasOffRef.current = false;
     let aborted = false;
 
     let pending = false;
@@ -364,6 +372,8 @@ export function useLiveBars(
     };
     refresh.current = refreshNow;
     document.addEventListener('visibilitychange', onVisibility);
+    // Back on after a pause: the bars on screen are as old as the pause.
+    if (resumed) refreshNow();
 
     return () => {
       aborted = true;

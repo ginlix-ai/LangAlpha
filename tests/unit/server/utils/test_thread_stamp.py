@@ -36,8 +36,21 @@ def test_a_chip_is_nobody_s_words():
     assert stamped_title(f"{QUOTE} why{chip}") == "why"
 
 
+def test_a_mentioned_thread_reads_as_its_title():
+    link = r"[Launch \[v2\] plan](/chat/t/launch-plan-4821)"
+    assert stamped_title(f"Follow up on {link}, please") == "Follow up on Launch [v2] plan, please"
+    assert stamped_title(f"{QUOTE} compare {link}") == "compare Launch [v2] plan"
+    assert typed_words(f"see {link}") == "see Launch [v2] plan"
+    assert stamped_title("[docs](/settings)") == "[docs](/settings)"
+
+
+def test_an_escaped_bracket_opens_no_thread_link():
+    assert typed_words(r"\[Launch](/chat/t/launch-plan-4821)") == r"\[Launch](/chat/t/launch-plan-4821)"
+
+
 def test_unclosed_openers_do_not_stall():
     start = time.monotonic()
+    typed_words("\\[" * 50_000 + "](/chat/t/")
     stamped_title('<quote source="">' * 100_000)
     assert time.monotonic() - start < 1
 
@@ -54,10 +67,14 @@ def test_unclosed_openers_after_a_quote_do_not_stall_a_whole_message():
     assert time.monotonic() - start < 1
     assert said == "mine"
     # A reply left open, at the index's cap (the most this reads): about 6ms,
-    # where the lazy reply pattern scanning to the end took 120ms.
-    start = time.monotonic()
-    typed_words('<quote source="m">hi</quote><reply>' * 900)
-    assert time.monotonic() - start < 0.05
+    # where the lazy reply pattern scanning to the end took 120ms. The best of
+    # three, so a stall on a busy machine doesn't count as slow code.
+    best = float("inf")
+    for _ in range(3):
+        start = time.monotonic()
+        typed_words('<quote source="m">hi</quote><reply>' * 900)
+        best = min(best, time.monotonic() - start)
+    assert best < 0.05
 
 
 def test_the_title_model_reads_what_was_said_before_what_was_quoted():

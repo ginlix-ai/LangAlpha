@@ -221,10 +221,8 @@ async def test_a_model_sign_in_is_refused():
     with standing_under(DENY_ALL_OWN):
         async with await _client(oauth.router) as c:
             device = await c.post("/api/v1/oauth/codex/device/initiate")
-            claude = await c.post("/api/v1/oauth/claude/initiate")
-    for resp in (device, claude):
-        assert resp.status_code == 403
-        assert resp.json()["detail"]["rule"] == "own_model_access.subscriptions"
+    assert device.status_code == 403
+    assert device.json()["detail"]["rule"] == "own_model_access.subscriptions"
 
 
 @pytest.mark.asyncio

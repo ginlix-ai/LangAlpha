@@ -14,7 +14,7 @@ export function usePaneDrawing(program: string | undefined, bars: readonly Chart
   // A slower program must get to finish even if the next trade arrives.
   // Coalesce pending ticks and retain the last paint only on the same dates.
   const [input, setInput] = useState(latest);
-  const [result, setResult] = useState<{ input: typeof latest; drawing?: Drawing; error?: string }>();
+  const [result, setResult] = useState<{ input: typeof latest; drawing?: Drawing; error?: string; timedOut?: boolean }>();
   function sameTimeline(previous: typeof latest) {
     return previous && latest && previous.program === latest.program && previous.symbol === latest.symbol &&
       previous.dark === latest.dark && previous.bars.length === latest.bars.length &&
@@ -32,15 +32,16 @@ export function usePaneDrawing(program: string | undefined, bars: readonly Chart
       if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.type !== 'market:drawing') return;
       const value = event.data.result;
       try {
-        if (typeof value?.error === 'string') throw Error(value.error.slice(0, 200));
-        setResult({ input, drawing: readDrawing(value, count) });
+        if (value?.timedOut === true) setResult({ input, timedOut: true });
+        else if (typeof value?.error === 'string') throw Error(value.error.slice(0, 200));
+        else setResult({ input, drawing: readDrawing(value, count) });
       } catch (err) {
         setResult({ input, error: String(err) });
       }
       dispose();
     }
     const timer = window.setTimeout(() => {
-      setResult({ input, error: 'Drawing unavailable' });
+      setResult({ input, timedOut: true });
       dispose();
     }, 4000);
     function dispose() {

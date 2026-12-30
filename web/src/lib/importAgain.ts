@@ -1,11 +1,11 @@
 /**
  * A dynamic import that fetches its module again when asked after a failure.
  *
- * Chromium keeps a failed module fetch for the life of the document: importing
- * the same URL again rejects at once with no request, so a load that failed on
- * a network blip stays failed until a reload, whatever code asks again. A
- * query makes it another URL, which the browser fetches. So an ask after a
- * failure first tries the import as written (Firefox and Safari fetch it
+ * Chromium before 156 keeps a failed module fetch for the life of the document:
+ * importing the same URL again rejects at once with no request, so a load that
+ * failed on a network blip stays failed until a reload, whatever code asks
+ * again. A query makes it another URL, which the browser fetches. So an ask
+ * after a failure first tries the import as written (other browsers fetch it
  * again, and the one instance of the module stays the one at its own URL) and
  * then, if that rejects naming the module, the same module under `?retry=N`.
  *

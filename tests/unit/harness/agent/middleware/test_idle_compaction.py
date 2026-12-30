@@ -37,6 +37,7 @@ from src.server.services.idle_compaction import plan_firing
 from tests.unit.harness.agent.prefix_stability import (
     Wire,
     anthropic_model,
+    hour_cache_model,
     is_compaction_request,
     refusal,
     reply,
@@ -48,8 +49,8 @@ COLD = 7_000
 CFG = {"configurable": {"thread_id": "t-idle", "user_id": "u-1"}}
 NO_TAIL = summary_prompt("native", False, notes=False)
 KEEPS_TAIL = summary_prompt("native", True, notes=False)
-HOUR = SimpleNamespace(model_name="claude-opus-5-5", cache_ttl="1h")
-FIVE = SimpleNamespace(model_name="claude-opus-5-5")
+HOUR = SimpleNamespace(model_name="claude-opus-5-6", cache_ttl="1h")
+FIVE = SimpleNamespace(model_name="claude-opus-5-6")
 
 
 # -- what an idle thread is summarized as ----------------------------------------
@@ -59,7 +60,7 @@ def _call(call_id: str) -> dict:
     return {"name": "get_data", "args": {}, "id": call_id, "type": "tool_call"}
 
 
-def _answer(model_name: str = "claude-opus-5-5", *, tool_calls=(), **written: int) -> AIMessage:
+def _answer(model_name: str = "claude-opus-5-6", *, tool_calls=(), **written: int) -> AIMessage:
     details = {"cache_read": 0, "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0, **written}
     return AIMessage(
         [{"type": "thinking", "thinking": "", "signature": "sig"}, {"type": "text", "text": "ok"}],
@@ -78,7 +79,7 @@ def _request(*, prompt: str = "Prompt A.", source: str = "an earlier deploy", mo
     return SimpleNamespace(
         model=model,
         system_message=SimpleNamespace(content=prompt),
-        state={STATE_SYSTEM_PIN: {"model": "claude-opus-5-5", "content": "Prompt A.", "source_digest": source}},
+        state={STATE_SYSTEM_PIN: {"model": "claude-opus-5-6", "content": "Prompt A.", "source_digest": source}},
     )
 
 
@@ -159,7 +160,7 @@ def _asked(model, tools=(get_data,), **settings):
     return SimpleNamespace(model=model, tools=list(tools), model_settings=settings)
 
 
-def test_the_request_digest_follows_the_tools_and_the_model_settings():
+def test_the_request_digest_follows_the_tools_the_model_settings_and_the_account():
     model = anthropic_model()
     digest = request_digest(_asked(model))
     thinking = model.model_copy(update={"thinking": {"type": "enabled", "budget_tokens": 2_048}})
@@ -168,6 +169,9 @@ def test_the_request_digest_follows_the_tools_and_the_model_settings():
     assert request_digest(_asked(model, tools=(get_data, get_more))) != digest
     assert request_digest(_asked(model, effort="low")) != digest
     assert request_digest(_asked(thinking)) != digest
+    # The same model on another credential reads none of the first one's cache.
+    paid = [model.model_copy(update={"metadata": {"billing_type": by}}) for by in ("oauth", "byok")]
+    assert request_digest(_asked(paid[0])) != request_digest(_asked(paid[1]))
 
 
 # -- the threads ---------------------------------------------------------------
@@ -218,7 +222,7 @@ def _agent(
             )
         )
     return create_agent(
-        model=model or anthropic_model("claude-opus-5-5-oauth"),
+        model=model or hour_cache_model(),
         tools=list(tools),
         system_prompt=system,
         middleware=[
@@ -253,7 +257,7 @@ def _compaction(payload: dict) -> AIMessage:
     return AIMessage(
         content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
         id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "compaction"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
         usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
     )
 

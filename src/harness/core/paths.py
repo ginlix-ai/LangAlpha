@@ -115,6 +115,11 @@ LEFTOVERS_TRASH_PREFIX = "removed."
 # The script an SSH computer writes at its root to run code, deleted after:
 EXEC_SCRIPT_PREFIX = "_exec_"
 
+#: How a link names a file by its workspace, where a path cannot: the prefix,
+#: the workspace's id, then the path in its folder. Spelled as a path, not
+#: a ``ws://`` address, to survive HTML sanitizers.
+WSREF_PREFIX = "__wsref__"
+
 
 def _class_constants(cls: type, names: Sequence[str]) -> dict[str, str]:
     return {name: getattr(cls, name) for name in names}
@@ -157,6 +162,8 @@ class SandboxLayout:
     # code are refused a command that names it.
     CHANNELS_DIR: ClassVar[str] = ".agents/user/channels"
     WORKFLOWS_DIR: ClassVar[str] = ".agents/workflows"
+    # What each bot keeps for itself, a folder per bot (``harness.agent.bot_memory``).
+    BOTS_DIR: ClassVar[str] = ".agents/bots"
     # The Drive: one folder per space the user reaches.
     DRIVE_DIR: ClassVar[str] = ".agents/drive"
     TMP_DIR: ClassVar[str] = ".agents/tmp"
@@ -778,7 +785,7 @@ def is_agent_notes_path(relative_path: str | None) -> bool:
     itself, so it is not a deliverable, whereas a nested ``docs/agent.md`` is a
     file the user asked for. Takes the folder-relative spelling, which is what
     every route judges after folding an absolute sandbox path onto the folder,
-    so ``<dir_name>/agent.md`` here is a nested file and not the notes.
+    so ``<dir_name>/agent.md`` here is a nested file and not that one.
     """
     return (relative_path or "").lstrip("/") == WorkspaceLayout.AGENT_MD_FILE
 

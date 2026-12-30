@@ -12,7 +12,7 @@ function renderStatus(props: { turnHeld: string | null; workspaceStarting?: fals
       modelStatus={null}
       isLoading={false}
       retired={null}
-      turnStatus={{ workspaceStarting: props.workspaceStarting ?? false, turnHeld: props.turnHeld, cliQueue: null }}
+      turnStatus={{ workspaceStarting: props.workspaceStarting ?? false, turnHeld: props.turnHeld, cliQueue: null, computerAway: false }}
       model={props.model ?? null}
       // As the view passes it: a send held behind a compaction is that compaction.
       compaction={compactionOf(false, null, props.turnHeld)}

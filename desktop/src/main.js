@@ -5,6 +5,7 @@ const { app, BrowserWindow, Menu, ipcMain, shell, dialog } = require('electron')
 
 const backend = require('./backend')
 const config = require('./config')
+const language = require('./language')
 const origins = require('./origins')
 const policy = require('./policy')
 const store = require('./store')
@@ -32,6 +33,8 @@ const { packAnswer } = require('./packItems')
 const { recordWindowFacts, windowFactsOf, watchLoads } = require('./pageFacts')
 const { createSetupWindow } = require('./setupWindow')
 const { createBrowserHost } = require('./browserHost')
+
+const { t } = language
 
 // Before anything can ask where userData lives.
 //
@@ -315,7 +318,7 @@ async function reloadWindow(win) {
   // answers is the right server. Reloading into one only renders its error
   // document and lands back here, so the outage page keeps the window instead.
   const description = outage.isServerError(result.status)
-    ? `The server answered with HTTP ${result.status}.`
+    ? t('address.serverError', { status: result.status })
     : result.error
   await outage.show(win, { target: url, status: result.status, description })
 }
@@ -345,6 +348,10 @@ function createMainWindow(url) {
   // asking every consumer to re-derive the platform rule.
   const chromeHidden = process.platform === 'darwin' && store.get('appChrome')
   mainWindow = new BrowserWindow({
+    // Electron keeps the size, place and display mode under the name, and the
+    // size below is a first launch's.
+    name: 'main',
+    windowStatePersistence: true,
     width: 1440,
     height: 900,
     // Wider than the app's 767px phone breakpoint. Below that the sidebar stops
@@ -436,7 +443,7 @@ function openPlatformWindow(url) {
   platformWindow = new BrowserWindow({
     width: 1100,
     height: 820,
-    title: 'Account',
+    title: t('dialog.accountWindow'),
     backgroundColor: theme.backgroundFor(store.get('theme')),
     // The same bridge the app gets. It is origin-agnostic by design (version,
     // platform, theme, open-in-browser) and this window is now a first run's
@@ -554,6 +561,7 @@ const glance = createGlance({
     // keep clear of, so it reserves no strip.
     recordFacts: (win) => recordWindowFacts(win, { chromeHidden: false, role: 'menubar' }),
     packs: packs.offered,
+    remote: remoteControl,
   },
 })
 
@@ -575,6 +583,8 @@ const setup = createSetupWindow({
     onBackendUp: ({ moved }) => {
       // The menu bar page belongs to the backend it was loaded from.
       if (moved) glance.reload()
+      // The language is kept on the app's origin, which this may just have named.
+      language.refresh()
       if (!backend.runsBundled()) return
       // The stack's page waited for it, and one loaded on the last launch's port
       // before anything answered there tries again.
@@ -768,7 +778,7 @@ function registerIpc() {
   gatedIpc((event) => appSenderWindow(event)).on('shell:set-packs', (raw) => {
     if (!packs.take(raw)) return
     installMenu()
-    glance.packsChanged()
+    glance.refreshMenus()
   })
 }
 
@@ -805,9 +815,9 @@ function installMenu() {
     },
     onHome: (win) => goHome(win, { isMainWindow: win === mainWindow }),
     onOpenInBrowser: openCurrentInBrowser,
-    remoteControl: remoteControl.menuView(),
+    remoteControl: remoteControl.menuState(),
     onPauseRemoteControl: remoteControl.pause,
-    onResumeRemoteControl: remoteControl.resume,
+    onResumeRemoteControl: () => remoteControl.resume(),
     onCommand: (command) => commands.deliver({ command }),
     onGlance: () => glance.show(),
     menubarEnabled: settings.get().menubar.enabled,
@@ -891,6 +901,13 @@ if (!app.requestSingleInstanceLock()) {
     await oauth.startCallbackServer()
     registerIpc()
 
+    await language.follow({
+      appOrigin: origins.appOrigin,
+      onChange: () => {
+        installMenu()
+        glance.relabel()
+      },
+    })
     installMenu()
     remoteControl.watch()
     glance.installUserTasks()
@@ -946,9 +963,10 @@ lifecycle.onWillQuit(() => {
   // leaving.
   oauth.stopCallbackServer()
   updater.stop()
-  remoteControl.unwatch()
   browserHost.stop()
 })
+// And for a login item a restart has away, put back so it is not left paused.
+lifecycle.onDrain(() => remoteControl.unwatch())
 // The exit waits for the bundled stack: the server first, which writes its
 // running turns' resume records on the way down, then Postgres's clean shutdown.
 // The windows have closed by then, through their pages' unload guards.
@@ -993,6 +1011,6 @@ module.exports = { decide, openLaunchWindows, openExternallyFrom, browserHost }
 process.on('unhandledRejection', (reason) => {
   console.error('[shell] unhandled rejection', reason)
   if (app.isReady()) {
-    dialog.showErrorBox(app.getName(), `Something went wrong in the app shell:\n\n${reason}`)
+    dialog.showErrorBox(app.getName(), `${t('dialog.shellError')}\n\n${reason}`)
   }
 })

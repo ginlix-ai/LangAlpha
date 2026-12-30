@@ -29,11 +29,13 @@ export function namesListing(query: string, symbol: string, names: readonly (str
 /**
  * The search's hits with the user's own tickers (`own`: held, watched, opened
  * lately, in that order) that `query` names put first, after the exact
- * listing: the symbol typed is the one meant, and a short query names more
- * own tickers than the palette shows. A returned own ticker counts when the
- * server matched it on its symbol or a name word, and keeps the search's
- * order among the others; one the search did not return is read here and
- * follows them. The rest keep the search's order.
+ * listings: the symbol typed is the one meant, and a short query names more
+ * own tickers than the palette shows. A bare code can be several listings
+ * (`000001` in Shanghai and in Shenzhen), of which the user's own leads. A
+ * returned own ticker counts when the server matched it on its symbol or a
+ * name word, and keeps the search's order among the others; one the search
+ * did not return is read here and follows them. The rest keep the search's
+ * order.
  */
 export function boostOwnTickers(hits: readonly StockSearchHit[], query: string, own: readonly StockSearchHit[]): StockSearchHit[] {
   const mine = new Map<string, StockSearchHit>();
@@ -43,17 +45,22 @@ export function boostOwnTickers(hits: readonly StockSearchHit[], query: string, 
   }
   if (mine.size === 0) return [...hits];
   const exact: StockSearchHit[] = [];
+  const exactOwn: StockSearchHit[] = [];
   const boosted: StockSearchHit[] = [];
   const rest: StockSearchHit[] = [];
   const found = new Set<string>();
   for (const hit of hits) {
     const key = displaySpelling(hit.symbol);
     found.add(key);
-    if (hit.match === 'exact') exact.push(hit);
+    if (hit.match === 'exact') (mine.has(key) ? exactOwn : exact).push(hit);
     else (mine.has(key) && NAMED.has(hit.match) ? boosted : rest).push(hit);
   }
+  // A chart once opened on the bare code is kept in the recents as typed; the
+  // search answered it with its listing, so it is no ticker of its own.
+  const code = displaySpelling(query);
+  const answered = /^\d+$/.test(code) && exact.length + exactOwn.length > 0 ? code : null;
   const unfound = [...mine.entries()]
-    .filter(([key, ticker]) => !found.has(key) && namesListing(query, ticker.symbol, [ticker.name, ticker.nameLocal, ticker.nameEn]))
+    .filter(([key, ticker]) => !found.has(key) && key !== answered && namesListing(query, ticker.symbol, [ticker.name, ticker.nameLocal, ticker.nameEn]))
     .map(([, ticker]) => ticker);
-  return [...exact, ...boosted, ...unfound, ...rest];
+  return [...exactOwn, ...exact, ...boosted, ...unfound, ...rest];
 }

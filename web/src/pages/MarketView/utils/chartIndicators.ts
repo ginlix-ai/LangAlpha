@@ -38,19 +38,20 @@ export class ChartIndicators {
     this.publish(prices, period, result?.data.at(-1)?.value);
   }
 
-  updateHead(bars: ChartBar[], periods: number[], period: number | null, appended: boolean) {
-    const head = bars.at(-1)!;
+  /** The head is `bars[end - 1]`: a replay steps along one tape rather than cut it per bar. */
+  updateHead(bars: ChartBar[], periods: number[], period: number | null, appended: boolean, end = bars.length) {
+    const head = bars[end - 1];
     const time = head.time as UTCTimestamp;
     const prices: Values['prices'] = {};
     for (const n of periods) {
-      if (bars.length < n) continue;
+      if (end < n) continue;
       let sum = 0;
-      for (let i = bars.length - n; i < bars.length; i++) sum += bars[i].close;
+      for (let i = end - n; i < end; i++) sum += bars[i].close;
       prices[n] = sum / n;
       this.averages.get(n)?.update({ time, value: prices[n] });
     }
     let value;
-    if (period != null && bars.length > period) {
+    if (period != null && end > period) {
       // The first RSI only has a seed window, no earlier smoothed value.
       if (appended) this.anchor = this.current;
       if (this.anchor) {
@@ -58,7 +59,7 @@ export class ChartIndicators {
         this.current = next.state;
         value = next.value;
       } else {
-        const seed = calculateRSI(bars, period);
+        const seed = calculateRSI(end === bars.length ? bars : bars.slice(0, end), period);
         this.current = seed.state ?? undefined;
         value = seed.data.at(-1)?.value;
       }

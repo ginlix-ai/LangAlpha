@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSymbolSearch } from '@/hooks/useSymbolSearch';
 import { resolveDualName } from '@/lib/displayName';
-import { readMarkedTicker, readTypedTicker } from '@/lib/marketUtils';
+import { readMarkedTicker, readTypedTicker, type StockSearchHit } from '@/lib/marketUtils';
 import { readRecentTickers } from '@/lib/recentTickers';
 import { queryWords } from '@/lib/textMatch';
 import { useStorageUser } from '@/lib/userStorage';
@@ -25,9 +25,10 @@ function useRecentTickers() {
 }
 
 /**
- * The tickers the symbol search finds for the query: the exact symbol typed
- * first, then the user's own that it names (held, watched, opened lately),
- * then the search's order. Before a word is typed, the charts opened lately.
+ * The tickers the symbol search finds for the query: the symbol typed first,
+ * or the listing a bare exchange code means (`0700` is `0700.HK`), then the
+ * user's own that it names (held, watched, opened lately), then the search's
+ * order. Before a word is typed, the charts opened lately.
  */
 export function useTickers({ query, view, verbs: v }: PaletteFindAsk): PaletteFound {
   const recent = useRecentTickers();
@@ -36,14 +37,19 @@ export function useTickers({ query, view, verbs: v }: PaletteFindAsk): PaletteFo
   const { hits, loading } = useSymbolSearch(query, ASKED[scale], { enabled });
   const own = useOwnTickers(enabled, recent);
   const typed = readTypedTicker(query);
+  const marked = readMarkedTicker(query);
+  // The hits everyone means: the symbol as typed, or the listings of a bare
+  // code. `2024` is not marked one: it is as likely a year, whatever has it.
+  const bareCode = /^\d+$/.test(typed ?? '');
+  const isMeant = (hit: StockSearchHit) =>
+    bareCode ? !!marked && (hit.match === 'exact' || hit.symbol === typed) : hit.symbol.toUpperCase() === typed;
   // The last query's hits stay while the next one loads; they answer
   // another question, so no row offers them.
   const found: Hit[] = (loading || !enabled ? [] : boostOwnTickers(hits, query, own).slice(0, ASKED[scale]))
     .map((hit, index) => {
       const name = resolveDualName(hit, hit.symbol);
       return {
-        // The exact symbol typed is the hit everyone means.
-        rank: typed && hit.symbol.toUpperCase() === typed.toUpperCase() ? -1 : index,
+        rank: isMeant(hit) ? -1 : index,
         item: tickerRow(hit.symbol, name.named ? name.primary : '', hit.exchangeShortName || hit.stockExchange || undefined, v),
       };
     })
@@ -51,7 +57,6 @@ export function useTickers({ query, view, verbs: v }: PaletteFindAsk): PaletteFo
   // A symbol in a form no word takes is a chart even when the search did not
   // confirm it (it missed the symbol, or failed): Enter opens it rather than
   // asking. A plain word waits on a hit to say it is a ticker.
-  const marked = readMarkedTicker(query);
   if (enabled && marked && !loading && !found.some((hit) => hit.rank < 0)) {
     found.unshift({ rank: -1, item: tickerRow(marked, '', undefined, v) });
   }

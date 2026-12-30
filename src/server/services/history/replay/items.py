@@ -41,6 +41,9 @@ def _user_message_item(
     # from user bubbles.
     if is_notification_type(query.get("type")):
         payload["query_type"] = query["type"]
+    # Identify an in-flight replacement for turn links without marking it rendered.
+    if open_run:
+        payload["open_run_id"] = open_run
     if query.get("type") == "system":
         # A report-back's row is drawn from its query, and a live attach draws
         # it again from the stream's first frame. Naming the run here, ended or
@@ -66,6 +69,11 @@ def _user_message_item(
     completed_at = run_completed_at(response)
     if completed_at is not None:
         payload["run_completed_at"] = completed_at
+        # The run's own start, which a regenerated or retried reply has later
+        # than the message above it (``timestamp``).
+        started_at = response.get("created_at") if response else None
+        if isinstance(started_at, datetime):
+            payload["run_started_at"] = started_at.isoformat()
     return {"event": "user_message", "data": payload}
 
 

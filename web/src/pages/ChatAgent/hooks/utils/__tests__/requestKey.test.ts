@@ -227,6 +227,14 @@ describe('sendFingerprint', () => {
     expect(sendFingerprint('t1', 'note')).not.toBe(one);
   });
 
+  it('tells two selections in one widget apart, and a re-send of either the same', () => {
+    const picked = (year: number) => [{ widget_type: 'chat.show_widget', widget_id: 'w1', label: 'Years', text: `picked ${year}`, data: {}, captured_at: String(Math.random()) }];
+    const one = sendFingerprint('t1', 'Compare', null, undefined, picked(2024));
+    expect(sendFingerprint('t1', 'Compare', null, undefined, picked(2024))).toBe(one);
+    expect(sendFingerprint('t1', 'Compare', null, undefined, picked(2025))).not.toBe(one);
+    expect(sendFingerprint('t1', 'Compare', null, undefined, [])).toBe(sendFingerprint('t1', 'Compare'));
+  });
+
   it('tells whoever shows the comments that a stop handed them back', () => {
     const tracker = createRequestKeyTracker();
     const heard: unknown[] = [];

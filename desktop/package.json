@@ -9,7 +9,7 @@
     "email": "contact@ginlix.ai"
   },
   "main": "src/index.js",
-  "packageManager": "pnpm@12.6.0",
+  "packageManager": "pnpm@12.30.1",
   "scripts": {
     "postinstall": "node -e \"require('electron')\"",
     "start": "node scripts/write-build-config.mjs && electron .",
@@ -21,13 +21,13 @@
     "dist": "node scripts/write-build-config.mjs && node scripts/make-icons.mjs && node scripts/build.mjs"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9",
-    "ws": "^8.23.0"
+    "electron-updater": "^6.8.11",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
-    "electron": "^43.4.0",
-    "electron-builder": "^26.15.3",
-    "graceful-fs": "4.2.11",
-    "sharp": "^0.33.5"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "graceful-fs": "4.2.12",
+    "sharp": "^0.35.6"
   }
 }

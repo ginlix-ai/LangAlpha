@@ -64,7 +64,7 @@
     padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); background: var(--field); color: var(--fg);
     white-space: nowrap;
   }
-  .stage[hidden] { display: none; }
+  [hidden] { display: none !important; }
   .choice {
     display: block; width: 100%; text-align: left; padding: 13px 14px; margin-bottom: 10px;
     border-radius: 9px; border: 1px solid var(--line); background: var(--field); color: var(--fg);
@@ -125,56 +125,57 @@
   </svg>
 
   <section class="stage" id="choose" hidden>
-    <h1>Where should LangAlpha run?</h1>
-    <p class="lede">You can change this later from the app menu.</p>
+    <h1 data-copy="chooseTitle"></h1>
+    <p class="lede" data-copy="chooseLede"></p>
     <button class="choice" id="use-stack" type="button">
-      <strong>Run on this computer</strong>
-      <span>The app runs all of LangAlpha itself: web app, server and database. Takes a moment the first time.</span>
+      <strong data-copy="runHere"></strong>
+      <span data-copy="runHereDetail"></span>
     </button>
     <button class="choice" id="use-server" type="button">
-      <strong>Connect to your own server</strong>
-      <span>Open a LangAlpha you already run, on this computer or another. The app shows the web app it serves.</span>
+      <strong data-copy="useServer"></strong>
+      <span data-copy="useServerDetail"></span>
     </button>
   </section>
 
   <section class="stage" id="server">
-    <button class="link back" id="back" type="button" hidden>Back</button>
-  <h1>Connect to your server</h1>
-  <p class="lede">The app opens the web app your server serves, and works through the server behind it. Use the address you would open in a browser.</p>
+    <button class="link back" id="back" type="button" hidden data-copy="back"></button>
+  <h1 data-copy="serverTitle"></h1>
+  <p class="lede" data-copy="serverLede"></p>
 
-  <label for="url">Web app address</label>
+  <label for="url" data-copy="address"></label>
   <input id="url" type="url" spellcheck="false" autocomplete="off" placeholder="http://localhost:5173">
 
   <div class="row">
-    <button id="test" class="secondary" type="button">Test</button>
-    <button id="connect" type="button">Connect</button>
+    <button id="test" class="secondary" type="button" data-copy="test"></button>
+    <button id="connect" type="button" data-copy="connect"></button>
   </div>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
 
-  <p class="hint">Started it with the <code>make up</code> command? The default is right. Behind the dev proxy, use <code>http://localhost</code>.</p>
+  <p class="hint" data-copy="serverHint"></p>
   </section>
 
   <section class="stage" id="progress" hidden>
-    <h1 id="progress-title">Starting LangAlpha</h1>
-    <p class="lede" id="progress-lede">Everything runs on this computer.</p>
+    <h1 id="progress-title" data-copy="starting"></h1>
+    <p class="lede" id="progress-lede" data-copy="startingLede"></p>
     <ul class="steps" id="steps"></ul>
     <div id="failure" hidden>
       <p class="failure" id="failure-message" role="alert"></p>
       <p class="failure note" id="failure-note"></p>
       <div class="row">
-        <button id="reveal" class="secondary" type="button">Reveal Logs</button>
-        <button id="retry" type="button">Try Again</button>
+        <button id="reveal" class="secondary" type="button" data-copy="revealLogs"></button>
+        <button id="retry" type="button" data-copy="tryAgain"></button>
       </div>
       <pre class="tail" id="failure-tail" tabindex="0"></pre>
       <div class="ask">
-        <p>Using Claude Code or another coding agent? Give it a prompt that points it at these logs and the LangAlpha source.</p>
-        <button id="copy-prompt" class="secondary" type="button" aria-live="polite">Copy Prompt</button>
+        <p data-copy="askAgent"></p>
+        <button id="copy-prompt" class="secondary" type="button" aria-live="polite" data-copy="copyPrompt"></button>
       </div>
-      <p class="hint"><button class="link" id="failed-server" type="button">Connect to your own server instead</button></p>
+      <p class="hint"><button class="link" id="failed-server" type="button" data-copy="useServerInstead"></button></p>
     </div>
   </section>
 </main>
+<script src="../src/pageCopy.js"></script>
 <script src="./setup.js"></script>
 </body>
 </html>

@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Mapping
 
-from src.llms.claude_code import PLAN_LIMITS, ClaudeTurnFailed, PlanWindow
-from src.llms.error_classification import is_context_overflow, iter_exception_chain, sdk_status_code
+from src.llms.claude_code import ClaudeTurnFailed, PlanWindow
+from src.llms.error_classification import is_context_overflow, iter_exception_chain, refusal_text, sdk_status_code
 
 Reason = Literal[
     "out_of_credit",
@@ -124,10 +124,7 @@ def read_refusal(exc: BaseException) -> ProviderRefusal | None:
         if (refusal := _subscription_limit(error, headers)) is not None:
             return refusal
         codes = _codes(current, error)
-        # An SDK's message need not repeat the body, so its words count too:
-        # its ``message``, or xAI's ``error``, which is the sentence itself.
-        words = [_text((error or {}).get(key)) for key in ("message", "error")]
-        text = " ".join(part for part in (str(current), *words) if part).lower()
+        text = refusal_text(current).lower()
         if any(p in text for p in _GROK_PLAN_PHRASES):
             return ProviderRefusal("plan_limit")
         if "need a grok subscription" in text and "run out of" not in text:
@@ -166,8 +163,7 @@ _STATUS_REASONS: dict[int | None, Reason] = {
 
 
 def _subscription_limit(error: Mapping[str, Any] | None, headers: Mapping[str, str] | None) -> ProviderRefusal | None:
-    """A subscription's usage limit: Codex's body, or Anthropic's headers on a
-    Claude sign-in, which name the window and its reset."""
+    """A subscription's usage limit, as Codex's body and headers report it."""
     kind = str((error or {}).get("type") or "").lower()
     if kind == "usage_limit_reached":
         reached = (_header(headers, "x-codex-rate-limit-reached-type") or "").strip().lower()
@@ -186,17 +182,6 @@ def _subscription_limit(error: Mapping[str, Any] | None, headers: Mapping[str, s
         )
     if kind == "usage_not_included":
         return ProviderRefusal("plan_excludes")
-    if (_header(headers, "anthropic-ratelimit-unified-status") or "").lower() == "rejected":
-        # Usage credits on the Claude account would have paid; only a refusal
-        # with them off or spent is the plan's limit.
-        overage = (_header(headers, "anthropic-ratelimit-unified-overage-status") or "").lower()
-        if overage in ("", "rejected"):
-            claim = _header(headers, "anthropic-ratelimit-unified-representative-claim")
-            return ProviderRefusal(
-                "plan_limit",
-                window=claim if claim in PLAN_LIMITS else None,  # type: ignore[arg-type]
-                until=_epoch(_header(headers, "anthropic-ratelimit-unified-reset")),
-            )
     return None
 
 

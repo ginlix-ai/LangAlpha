@@ -12,7 +12,6 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.llms.cache_markers import cache_scope, scoped
 from src.llms.extension import ChatOpenRouterClient
-from src.llms.extension.anthropic_oauth import ChatAnthropicOAuth
 
 _MARK = {"type": "ephemeral", "ttl": "5m"}
 
@@ -120,22 +119,19 @@ def _request(client: ChatAnthropic) -> dict:
     return client._get_request_payload([HumanMessage("hi")], tools=tools, cache_control=dict(_MARK))
 
 
-def test_each_anthropic_client_sends_the_scope_and_the_oauth_one_its_hour_after_it():
-    api_key = ChatAnthropic(model="claude-opus-5-5", api_key="sk-ant-test")
-    oauth = ChatAnthropicOAuth(model="claude-opus-5-5", api_key="sk-ant-oat-test")
+def test_the_anthropic_client_sends_the_scope():
+    client = ChatAnthropic(model="claude-opus-5-6", api_key="sk-ant-test")
 
-    assert "cache_control" in _request(api_key)
+    assert "cache_control" in _request(client)
     with cache_scope("last_tool"):
-        sent, subscription = _request(api_key), _request(oauth)
+        sent = _request(client)
 
     assert "cache_control" not in sent and sent["tools"][0]["cache_control"] == _MARK
-    assert "cache_control" not in subscription
-    assert subscription["tools"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
 
 
 def test_openrouters_claude_sends_the_scope_on_its_system_messages_alone():
     """Its markers sit on content blocks, the system's among the messages."""
-    client = ChatOpenRouterClient(model="anthropic/claude-opus-5-5", api_key="sk-or-test")
+    client = ChatOpenRouterClient(model="anthropic/claude-opus-5-6", api_key="sk-or-test")
     messages = [
         SystemMessage([{"type": "text", "text": "prompt", "cache_control": {"type": "ephemeral"}}]),
         HumanMessage([{"type": "text", "text": "history", "cache_control": {"type": "ephemeral"}}]),

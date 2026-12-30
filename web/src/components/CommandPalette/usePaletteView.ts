@@ -32,7 +32,7 @@ interface State {
    * keeps its field and selection: ending the edit returns to it.
    */
   edit: { action: EditAction; text: string } | null;
-  /** What Enter (or ⌘↵) asked for while rows, or the place new work goes, were still on their way. */
+  /** What Enter (or ⌘↵) asked for while rows, or what the action goes by (`pending`), were still on their way. */
   waiting: Wait | null;
   /** The wait has run long enough that a server that may still lead (`serverMayLead`) is no longer waited for. */
   waitedOut: boolean;

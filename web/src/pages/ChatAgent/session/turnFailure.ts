@@ -25,8 +25,9 @@ export interface TurnFailure {
    *  draft until it ends, and the view reloads to show that turn. */
   holdsDraft: boolean;
   /** What the failure says is stale here: the account's rules, the saved
-   *  model preferences the server cleaned, or the Claude Code tokens. */
-  reread: 'rules' | 'preferences' | 'claude_code' | null;
+   *  model preferences the server cleaned, the Claude Code tokens, or the
+   *  thread's own record. */
+  reread: 'rules' | 'preferences' | 'claude_code' | 'thread' | null;
 }
 
 /** Link refusals the server words in English that this app words in the
@@ -62,8 +63,7 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   if (packWords !== null) return answer(packWords, false);
   if (errObj.status === 429) {
     const info = (errObj.rateLimitInfo || {}) as Record<string, unknown>;
-    const platformUrl = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
-    return answer(buildRateLimitError(info, platformUrl), true);
+    return answer(buildRateLimitError(info, t), true);
   }
   const errorInfo = errObj.errorInfo as Record<string, unknown> | undefined;
   const refusal = readTurnRefusal(errorInfo);
@@ -78,6 +78,11 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
       return answer({ message: t('workspaces:sharedWorkspace.otherWorkspace'), kind: 'notice' }, false);
     case 'others_turn':
       return { banner: { message: othersTurnWords(t, refusal.member), kind: 'notice' }, answered: false, holdsDraft: holdsDraft(refusal), reread: null };
+  }
+  // A workspace bot's work for a group chat takes no message of anyone's: the
+  // view had not read that it was one.
+  if (errorInfo?.type === 'bot_chat_conversation') {
+    return answer({ message: t('bots:calls.workRefused'), kind: 'notice' }, false, 'thread');
   }
   // An organization's account whose rules cannot be read is refused every
   // turn until they can; the app-wide banner says the rest.
@@ -94,7 +99,7 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
     const ours = typeof errorInfo.type === 'string' ? WORDED_LINK_REFUSALS[errorInfo.type] : undefined;
     return answer(
       {
-        message: ours?.messageKey ? t(ours.messageKey) : (errorInfo.message as string) || message || 'An error occurred.',
+        message: ours?.messageKey ? t(ours.messageKey) : (errorInfo.message as string) || message || t('chatView:chat.errorTitle.generic'),
         links: [ours ? { ...link, labelKey: ours.labelKey } : link],
       },
       true,
@@ -107,10 +112,9 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   const edge = edgeBlockOf(err);
   if (edge) return answer(t(edge === 'content' ? 'chatView:chat.sendBlocked' : 'chatView:chat.sendChallenged'), false);
   if (errObj.status === 403) {
-    return answer({ message: message || 'Access denied.', links: [{ url: '/setup/method', label: 'Configure providers' }] }, true);
+    return answer({ message: message || t('chatView:chat.errorTitle.accessDenied'), links: [{ url: '/setup/method', label: 'Configure providers', labelKey: 'chatView:chat.errorLinkConfigureProviders' }] }, true);
   }
-  // The transport words an upload too large for the server itself.
-  if (errObj.status === 413) return answer(message, false);
+  if (errObj.status === 413) return answer(t('chatView:chat.sendTooLarge'), false);
   // No computer to run on, and none will be built: the way out is adding one.
   if (isNeedsComputer(err)) return answer(needsComputerError(t), true);
   // A computer Home could live on, but with its backup off: the way out is turning it on.

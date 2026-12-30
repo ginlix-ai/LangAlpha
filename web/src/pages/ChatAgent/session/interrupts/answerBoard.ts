@@ -15,6 +15,7 @@ import type {
   AssistantMessage, ChatMessage, CreditPauseStatus, ToolApprovalPosition, ToolApprovalState,
 } from '@/types/chat';
 import type { SetMessages } from '../types';
+import { resumePausedCalls } from '../stream/openCalls';
 import { setCardFields, setCardStatus } from './buckets';
 import type { DecisionTarget } from './toolApprovalCard';
 
@@ -221,9 +222,15 @@ export function createAnswerBoard(deps: AnswerBoardDeps): AnswerBoard {
       // good. Refusal plus navigation is the ordinary path here, not an exotic
       // one: answering a credit pause means leaving to buy credits.
       const epoch = deps.sessionEpoch.current;
+      // Settled once: the resumed run may pause again before a later call here.
+      let settled = false;
       return (admitted: boolean) => {
-        if (deps.sessionEpoch.current !== epoch) return;
-        if (!admitted) {
+        if (settled || deps.sessionEpoch.current !== epoch) return;
+        settled = true;
+        if (admitted) {
+          const now = Date.now();
+          deps.setMessages((prev) => resumePausedCalls(prev, now));
+        } else {
           deps.pendingIds.current = priorPending;
           answers = priorAnswers;
           // Dropped, not restored: the retried click has to fill a fresh set

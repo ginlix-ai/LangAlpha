@@ -151,7 +151,7 @@ async def test_a_service_url_without_the_service_token_is_not_configured(client,
     [
         # A person's command on the machine names no call.
         CliCall(COMPUTER_PRINCIPAL, None, None),
-        # A call whose filing is gone (Redis lost it, or the command outlived it).
+        # A call whose filing is gone (Redis lost it, or it expired unused).
         CliCall(COMPUTER_PRINCIPAL, CALL, None),
     ],
 )

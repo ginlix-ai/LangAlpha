@@ -416,6 +416,16 @@ def test_the_samples_word_takes_its_tool_and_a_server_that_names_it(deploy, tmp_
         plugins._accepted.cache_clear()
 
 
+def test_the_samples_tool_is_off_where_nothing_may_be_saved(deploy):
+    """AddReadingItem saves, and its set names no tool that does not, so a
+    turn that saves nothing binds none of it with nothing said by the pack."""
+    from harness.agent.subagents.ceiling import ToolCeiling
+
+    deploy("example")
+    capped = _build(ceiling=ToolCeiling(saves_nothing=True))
+    assert "AddReadingItem" not in capped.tools and "AddReadingItem" not in capped.prompt
+
+
 def test_the_samples_wheel_joins_the_toolset_table_and_leaves_with_it(deploy):
     """Every cloud computer of a deployment running the sample gets its
     wheel; one that stops running it converges back to the shipped table."""

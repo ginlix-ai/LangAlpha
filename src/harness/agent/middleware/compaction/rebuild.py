@@ -228,7 +228,7 @@ class TurnStartRebuilds(StalePinRebuilds):
         idle_tokens: The least context an idle thread is summarized at
             keeping its tail (``CompactionConfig.idle_tokens``); 0 never.
         idle_compaction: The turn's user has the feature on, so its answers
-            are stamped and the last leaves the idle clock.
+            keep their stamp and the last leaves the idle clock.
     """
 
     reads_first_call: ClassVar[bool] = True

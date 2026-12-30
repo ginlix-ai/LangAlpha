@@ -23,7 +23,7 @@ import { useNow } from '@/hooks/useNow';
 import { chatTime } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import { setFilePlace } from '@/lib/threadPosts';
-import { DriveFrame } from '@/pages/Drive/components/DriveHtml';
+import { DriveFrame } from '@/pages/Drive/components/DriveFrame';
 import { DriveLoading } from '@/pages/Drive/components/DriveLoading';
 import '@/pages/Drive/Drive.css';
 import { FileViewer } from '../filePanel/FileViewer';

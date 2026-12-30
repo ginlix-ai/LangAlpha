@@ -54,6 +54,11 @@ export interface CapabilityGroup {
    */
   rung?: boolean;
   /**
+   * Whether a first connect opens with it ticked. Absent on a backend that
+   * predates it, where only a `danger` group starts off.
+   */
+  default_on?: boolean;
+  /**
    * Other groups this one needs granted to be in force. The consent dialog
    * links its switches by it, so no vendor's rule is restated in this build.
    * Absent on a backend that predates it, which links nothing.

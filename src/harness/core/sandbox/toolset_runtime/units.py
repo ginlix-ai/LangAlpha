@@ -50,10 +50,14 @@ _FIELDS = {
     "link": _COMMON | {"target_glob"},
     "file": _COMMON | {"content", "mode"},
     # A Python wheel, unpacked into its version's folder, which ``file``, a
-    # ``.pth`` file written beside it, puts first on ``sys.path``. Each expose
+    # ``.pth`` file written beside it, puts on ``sys.path``. Each expose
     # path is that file's name in a site-packages folder of the image's Python.
     "wheel": _COMMON | {"platforms"},
 }
+#: ``yields``: a wheel the person's own install of the same package wins over
+#: (put last on ``sys.path``), for a library the agent's code picks. Without
+#: it the pinned release wins, for one the runtime itself needs.
+_OPTIONAL = {"wheel": {"yields"}}
 #: The folder a wheel unpacks into, beside its ``.pth`` file.
 WHEEL_SITE = "site"
 _PLATFORM_FIELDS = {"url", "sha256"}
@@ -179,7 +183,7 @@ def check_unit(unit: object) -> None:
     missing = required - set(unit)
     if missing:
         raise UnitsError(f"{name}: missing {', '.join(sorted(missing))}")
-    extra = set(unit) - required
+    extra = set(unit) - required - _OPTIONAL.get(kind, set())
     if extra:
         raise UnitsError(f"{name}: unknown {', '.join(sorted(extra))}")
     if not (isinstance(unit["version"], str) and _VERSION.fullmatch(unit["version"])):
@@ -202,6 +206,8 @@ def check_unit(unit: object) -> None:
             raise UnitsError(f"{name}: a wheel's file is its .pth file")
         if not all(path.endswith(".pth") for path in expose):
             raise UnitsError(f"{name}: a wheel is exposed as .pth files")
+        if unit.get("yields", True) is not True:
+            raise UnitsError(f"{name}: yields is true or left out")
     elif kind == "link":
         if not (isinstance(unit["target_glob"], str) and _absolute(unit["target_glob"])):
             raise UnitsError(f"{name}: target_glob is an absolute pattern")

@@ -16,6 +16,12 @@ from fastapi import HTTPException
 
 from harness.agent.middleware.runtime_context.surface import is_chat_app
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from src.server.contracts.status import WAITED_STEER_KEY
+from src.server.models.additional_context import (
+    MultimodalContext,
+    SkillContext,
+    WidgetContext,
+)
 from src.server.models.chat import ShownSend
 
 if TYPE_CHECKING:
@@ -24,6 +30,12 @@ if TYPE_CHECKING:
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
 logger = logging.getLogger("src.server.handlers.chat_handler")
+
+
+def reads_stop_as_answer(platform: str | None) -> bool:
+    """Whether a turn's sender takes a stopped run for its answer: a chat
+    app's gateway, whose turn so never waits for its computer by stopping."""
+    return is_chat_app(platform)
 
 
 def fresh_input_message_id(request, input_state) -> str | None:
@@ -113,8 +125,55 @@ async def opening_message_ref(
     return await number_opening(chat, run_id, opener)
 
 
+def needs_own_turn(request: "ChatRequest") -> bool:
+    """A steer carries text, its cards' included, so a file or a picture sent
+    with it would never reach the agent. The web app asks the same
+    (``needsOwnTurn``) of a turn it knows is running. A chat app's picture
+    comes inline, and its message steers without it.
+
+    A card waits too beside anything a steer would drop, such as a skill or
+    subagents the user picked. Only a skill the page attaches to every send,
+    which has an instruction, may be dropped: it goes with the next one."""
+    contexts = request.additional_context or ()
+    inline_waits = not is_chat_app(request.platform)
+    if any(
+        isinstance(ctx, MultimodalContext)
+        and (inline_waits or ctx.attachment_id is not None)
+        for ctx in contexts
+    ):
+        return True
+    return any(isinstance(ctx, WidgetContext) and ctx.text for ctx in contexts) and any(
+        not isinstance(ctx, WidgetContext)
+        and not (isinstance(ctx, SkillContext) and ctx.instruction)
+        for ctx in contexts
+    )
+
+
 #: The steer payload key naming the member a shared thread's steer is for.
 MEMBER_KEY = "member"
+
+#: The ``ChatRequest`` fields a message held for the next turn keeps, which a
+#: steer drops because the running turn already settled them. ``chart_views``
+#: goes with them: what was on screen as the person wrote is what they meant.
+_OWN_TURN_FIELDS = {
+    "locale",
+    "timezone",
+    "additional_context",
+    "chart_views",
+    "llm_model",
+    "reasoning_effort",
+    "speed",
+    "keep_full_context",
+    "subagents_enabled",
+}
+
+
+def own_turn_fields(request: "ChatRequest") -> dict[str, Any]:
+    """What the turn a held message opens is sent with beyond a steer's
+    payload, so it runs as the send would have."""
+    return request.model_dump(
+        mode="json", include=_OWN_TURN_FIELDS, exclude_none=True
+    )
 
 
 def steer_payload(
@@ -128,15 +187,22 @@ def steer_payload(
     request_key: str | None = None,
     origin: dict | None = None,
     artifact_comments: ShownSend | None = None,
+    widget_contexts: list[dict[str, Any]] | None = None,
     member: str | None = None,
     written_by: MemberSender | None = None,
     checked_computer_id: str | None = None,
     llm_model: str | None = None,
+    own_turn: dict[str, Any] | None = None,
+    needs_own_turn: bool = False,
+    waited: bool = False,
 ) -> dict[str, Any]:
     """A main-thread steer job's payload, before any lifecycle key.
 
     ``artifact_comments`` is what a reader is shown for a send carrying file
-    comments, kept with it whichever turn reads it. ``member`` is the sender
+    comments, kept with it whichever turn reads it. ``widget_contexts`` is
+    the cards sent with it, as the query row keeps a turn's: whichever turn
+    reads the steer reads them after its words, and a reader is shown them
+    beside it. ``member`` is the sender
     of a steer in a shared workspace's thread: only a turn of theirs takes it
     in (``_outbox_sql._TAKEABLE_STEER_SQL``), so a message one member queued never
     becomes another member's words. ``written_by`` is that member as the
@@ -148,6 +214,12 @@ def steer_payload(
     it reads the steer, and one no run read starts its own turn on it.
     ``device`` is the layout it was sent from, so a steer that becomes its own
     turn is answered for that device as the send would have been.
+    ``own_turn`` (:func:`own_turn_fields`) marks a message its sender queued
+    for the next turn: no running turn reads it (``_TAKEABLE_STEER_SQL``), and
+    the turn it opens is sent with these fields. ``needs_own_turn`` says it
+    carries what a steer cannot, so Send now cannot make it one. ``waited``
+    says it was sent while the thread waited for its computer
+    (``WAITED_STEER_KEY``).
     """
     # Half a surrogate pair gets through the request's JSON parser but cannot
     # be stored as JSONB or encoded for the wire.
@@ -168,6 +240,8 @@ def steer_payload(
     }
     if artifact_comments is not None:
         payload["artifact_comments"] = artifact_comments.model_dump(mode="json")
+    if widget_contexts:
+        payload["widget_contexts"] = widget_contexts
     if member is not None:
         payload[MEMBER_KEY] = member
     if written_by is not None:
@@ -178,6 +252,12 @@ def steer_payload(
         payload["llm_model"] = llm_model
     if device:
         payload["device"] = device
+    if own_turn is not None:
+        payload["own_turn"] = own_turn
+        if needs_own_turn:
+            payload["needs_own_turn"] = True
+    if waited:
+        payload[WAITED_STEER_KEY] = True
     return payload
 
 

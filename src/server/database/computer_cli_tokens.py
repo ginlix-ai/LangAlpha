@@ -13,6 +13,23 @@ from src.server.database.sql_fences import FENCE_BINDABLE
 from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
 
 
+def _holds_bot(user: str) -> str:
+    """SQL true when ``user``, a holder, holds a workspace bot: bots live in
+    its shared workspace."""
+    return f"EXISTS (SELECT 1 FROM bots b WHERE b.user_id = {user})"
+
+
+def _owed_tokens(user: str) -> str:
+    """SQL true when the computer of ``user`` may hold a token: any
+    person's, and a shared workspace's holder's while its Drive is on (the
+    Drive scopes) or bots live in it (``groups:read``, ``cli_tokens``)."""
+    return f"""({user} NOT LIKE 'shared-%%' OR EXISTS (
+        SELECT 1 FROM shared_workspaces s
+        JOIN shared_workspace_drive g USING (workspace_id)
+        WHERE s.holder_id = {user}
+    ) OR {_holds_bot(user)})"""
+
+
 @dataclass(frozen=True)
 class TokenRow:
     #: When the current token runs out; None with no token.
@@ -61,11 +78,7 @@ async def save_token(
                 WITH serving AS (
                     SELECT computer_id, user_id FROM computers
                     WHERE computer_id = %(computer_id)s AND user_id = %(user_id)s
-                      AND (user_id NOT LIKE 'shared-%%' OR EXISTS (
-                          SELECT 1 FROM shared_workspaces s
-                          JOIN shared_workspace_drive g USING (workspace_id)
-                          WHERE s.holder_id = computers.user_id
-                      ))
+                      AND {_owed_tokens("computers.user_id")}
                       AND {FENCE_BINDABLE}
                     FOR SHARE
                 )
@@ -108,7 +121,8 @@ async def mark_held(computer_id: str, sandbox_id: str, expires_at: datetime) -> 
 
 
 async def load_token(computer_id: str) -> dict[str, Any] | None:
-    """The computer's token digests and owner.
+    """The computer's token digests and owner, and for a holder whether
+    bots live in its workspace (``holds_bot``), which adds a scope.
 
     Joined to the computer under the fence ``save_token`` mints behind, so one
     stopping, stopped, deleted or changed hands authenticates nothing whether
@@ -119,7 +133,9 @@ async def load_token(computer_id: str) -> dict[str, Any] | None:
             await cur.execute(
                 f"""
                 SELECT t.user_id, t.token_sha256, t.expires_at,
-                       t.prev_token_sha256, t.prev_expires_at
+                       t.prev_token_sha256, t.prev_expires_at,
+                       CASE WHEN t.user_id LIKE 'shared-%%'
+                            THEN {_holds_bot("t.user_id")} END AS holds_bot
                 FROM computer_cli_tokens t
                 JOIN computers c ON c.computer_id = t.computer_id
                 WHERE t.computer_id = %s AND c.user_id = t.user_id
@@ -203,11 +219,7 @@ async def claim_due(
                     JOIN computers c ON c.computer_id = t.computer_id
                     WHERE c.status = 'running' AND c.provider_ref IS NOT NULL
                       AND NOT {computer_tunnel_not_live_sql("t.computer_id::text")}
-                      AND (t.user_id NOT LIKE 'shared-%%' OR EXISTS (
-                          SELECT 1 FROM shared_workspaces s
-                          JOIN shared_workspace_drive g USING (workspace_id)
-                          WHERE s.holder_id = t.user_id
-                      ))
+                      AND {_owed_tokens("t.user_id")}
                       AND (t.expires_at < NOW() + %(refresh_below)s
                            OR t.held_by IS DISTINCT FROM c.provider_ref)
                       AND (t.attempted_at IS NULL

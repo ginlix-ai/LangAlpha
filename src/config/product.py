@@ -24,6 +24,11 @@ DOCS = "https://docs.langalpha.ai"
 DOWNLOAD = "https://langalpha.ai/download"
 
 
+#: Tells every command on a computer the product's name, which the CLI and the
+#: skills' scripts show and sign with.
+PRODUCT_NAME_ENV = "LANGALPHA_PRODUCT_NAME"
+
+
 class ProductError(ValueError):
     """config.yaml's product block is not one this server can run."""
 

@@ -42,9 +42,16 @@ class ResourceTier(BaseModel):
 
 # Daytona's largest sandbox; a tier above it is refused at create.
 DAYTONA_TIER_CEILING = ResourceTier(cpu=4, memory=8, disk=10)
-# E2B Pro's largest template. Its disk is free space on top of the image, and a
-# 20 GiB build is accepted (2026-10: 25 GiB root, 21 GiB free).
-E2B_TIER_CEILING = ResourceTier(cpu=8, memory=8, disk=20)
+# E2B Pro's largest template without asking E2B for more; above 8 vCPU or 8 GiB
+# the build is refused. Its disk is free space on top of the image, and a 50 GiB
+# build is accepted (2026-12: 53 GiB root, 51 GiB free, 48 GiB written). Hobby
+# stops at 25, so a tier past that is a Pro deployment's to set.
+E2B_TIER_CEILING = ResourceTier(cpu=8, memory=8, disk=50)
+
+
+# The largest sandbox Daytona's second platform builds an account by default, as
+# its limits call answers (2026-12): 64 cores, which are 128 vCPU, and 32 GiB.
+DAYTONA_V2_TIER_CEILING = ResourceTier(cpu=128, memory=32, disk=500)
 
 
 def _default_resource_tiers() -> dict[str, ResourceTier]:
@@ -55,8 +62,9 @@ def _default_resource_tiers() -> dict[str, ResourceTier]:
     }
 
 
-def _e2b_resource_tiers() -> dict[str, ResourceTier]:
-    # xlarge exceeds Daytona's ceiling, so only E2B offers it.
+def _large_resource_tiers() -> dict[str, ResourceTier]:
+    # xlarge exceeds the ceiling of Daytona's first platform, so it is offered
+    # only by the kinds that can build it.
     return {**_default_resource_tiers(), "xlarge": ResourceTier(cpu=4, memory=8, disk=20)}
 
 
@@ -231,7 +239,7 @@ class E2BConfig(CredentialedSandboxConfig):
     TIER_CEILING: ClassVar[ResourceTier | None] = E2B_TIER_CEILING
 
     resource_tiers: dict[str, ResourceTier] = Field(
-        default_factory=_e2b_resource_tiers, validate_default=True
+        default_factory=_large_resource_tiers, validate_default=True
     )
     domain: str = ""
     api_url: str = ""
@@ -250,6 +258,55 @@ class E2BConfig(CredentialedSandboxConfig):
     # the deployment must set PREVIEW_PROXY_BASE_URL. Fixed when a sandbox is
     # created: changing it reaches new computers only.
     public_traffic: bool = True
+
+
+class DaytonaV2Config(CredentialedSandboxConfig):
+    """Settings for Daytona's second platform, whose computers are microVMs.
+
+    A kind of its own beside ``daytona``: the two platforms hold their own
+    sandboxes and images, so a deployment serves computers on both. Its key has
+    its own variable because one Daytona key can open both, and a deployment
+    offers this kind only when it says so.
+    """
+
+    ENV_FIELDS: ClassVar[dict[str, str]] = {
+        "api_key": "DAYTONA_V2_API_KEY",
+        "secret_namespace": "DAYTONA_SECRET_NAMESPACE",
+    }
+    API_KEY_HELP: ClassVar[str] = (
+        "DAYTONA_V2_API_KEY (create one at https://app.daytona.io/dashboard/keys)"
+    )
+    TIER_CEILING: ClassVar[ResourceTier | None] = DAYTONA_V2_TIER_CEILING
+
+    resource_tiers: dict[str, ResourceTier] = Field(
+        default_factory=_large_resource_tiers, validate_default=True
+    )
+    # Where computers run; empty takes the project's default. A wide region
+    # ("us") lets Daytona place each one where it has room.
+    region: str = "us"
+    # Where the image is built, which must be one place rather than a wide
+    # region. Computers anywhere can start from it.
+    image_region: str = "us-east-ash-1"
+    # Seconds without activity before a computer pauses; the idle sweep runs
+    # 10 min ahead.
+    auto_stop_interval: int = Field(default=1800, ge=60)
+    # Hours a stopped computer keeps its memory before only its disk is kept.
+    # Within them it comes back with its processes running; Daytona bills the
+    # memory it holds. 0 never keeps it.
+    keep_memory_hours: float = Field(default=24, ge=0)
+    # The longest one run may last before Daytona pauses the computer whatever
+    # it is doing. Use renews it.
+    max_timeout: int = Field(default=86400, ge=3600, le=86400)
+    # The cores and memory (MiB) held for a computer at all times. It can use
+    # up to its tier's size, and Daytona bills what it uses above these.
+    reserved_cores: float = Field(default=0.125, gt=0)
+    reserved_memory_mib: int = Field(default=512, ge=128)
+    # How long a create may take before it is given up on.
+    create_timeout_seconds: int = Field(default=180, ge=10)
+    # Prefix of the image's name; None uses "langalpha".
+    image_name: str | None = None
+    image_auto_create: bool = True
+
 
 class SecurityConfig(BaseModel):
     """Security configuration for code execution.
@@ -1303,7 +1360,7 @@ class PlatformSecretDefinition(BaseModel):
 class SandboxConfig(BaseModel):
     """Provider-agnostic sandbox configuration wrapper."""
 
-    provider: Literal["daytona", "docker", "e2b", "local", "memory"] = "daytona"
+    provider: Literal["daytona", "daytona_v2", "docker", "e2b", "local", "memory"] = "daytona"
     # Kinds a new computer may be created on besides ``provider``, which stays
     # the default. Only this list offers a kind: holding its credentials does
     # not, since one environment often carries keys for several providers. A
@@ -1312,8 +1369,11 @@ class SandboxConfig(BaseModel):
     # (``KindsInReach``, applied by ``create_sandbox_config``). ``ssh`` is only
     # ever offered: a computer on it needs a machine its owner names, so it
     # cannot be the default.
-    offered_providers: tuple[Literal["daytona", "docker", "e2b", "local", "ssh"], ...] = ()
+    offered_providers: tuple[
+        Literal["daytona", "daytona_v2", "docker", "e2b", "local", "ssh"], ...
+    ] = ()
     daytona: DaytonaConfig = Field(default_factory=DaytonaConfig)
+    daytona_v2: DaytonaV2Config = Field(default_factory=DaytonaV2Config)
     e2b: E2BConfig = Field(default_factory=E2BConfig)
     docker: DockerConfig = Field(default_factory=DockerConfig)
     ssh: SSHConfig = Field(default_factory=SSHConfig)
@@ -1345,7 +1405,7 @@ class SandboxConfig(BaseModel):
 
     def settings_for(
         self, kind: str
-    ) -> DaytonaConfig | DockerConfig | E2BConfig | SSHConfig | LocalConfig:
+    ) -> DaytonaConfig | DaytonaV2Config | DockerConfig | E2BConfig | SSHConfig | LocalConfig:
         """The settings computers of ``kind`` are built from.
 
         Each kind's settings sit under a field of the kind's own name, so a
@@ -1384,7 +1444,7 @@ def detect_provider_kind(
 ) -> str:
     """The provider a deployment that names none runs on, read from its keys.
 
-    Daytona wins when both keys are set, and a deployment with neither runs
+    Daytona wins when several keys are set, then E2B, and a deployment with none runs
     sandboxes on the local Docker daemon. That holds where the build turned
     Docker off too: it is then the fallback a self-hosted owner is asked to
     replace, and ``creatable_providers`` never creates a computer on it.
@@ -1394,6 +1454,8 @@ def detect_provider_kind(
         return "daytona"
     if environ.get("E2B_API_KEY"):
         return "e2b"
+    if environ.get("DAYTONA_V2_API_KEY"):
+        return "daytona_v2"
     return "docker"
 
 
@@ -1406,6 +1468,7 @@ KIND_DAEMON_UNREACHABLE = "daemon_unreachable"
 KEYED_KINDS: dict[str, str] = {
     "daytona": DaytonaConfig.ENV_FIELDS["api_key"],
     "e2b": E2BConfig.ENV_FIELDS["api_key"],
+    "daytona_v2": DaytonaV2Config.ENV_FIELDS["api_key"],
 }
 
 

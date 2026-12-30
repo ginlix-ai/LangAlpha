@@ -314,9 +314,14 @@ async def test_a_changed_source_whose_files_do_not_number_its_turns_is_left_out(
 async def test_a_sources_server_posted_turns_read_as_notices_not_the_persons_words(thread_reads):
     _forked(thread_reads)
     thread_reads.states = {"t0": "shown"}
-    thread_reads.queries = {"t0": [{"type": "wakeup", "content": "before the fork"}]}
+    posted = {"type": "wakeup", "content": "before the fork"}
+    thread_reads.queries = {"t0": [{**posted, "turn_index": 0}]}
     title, _, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
     assert title == "after the fork"
+    # One sent there after the fork says nothing of the turns it shows.
+    thread_reads.queries = {"t0": [{**posted, "turn_index": 1}]}
+    title, _, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert title == "before the fork"
 
 
 @pytest.mark.asyncio
@@ -428,7 +433,7 @@ def publishing(monkeypatch):
         AsyncMock(return_value=SimpleNamespace(max_request_bytes=CAP, too_large=lambda *_: None)),
     )
     monkeypatch.setattr(knowledge.drive, "changing", changing)
-    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: False)
+    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: False)
     monkeypatch.setattr(content_bytes, "upload", AsyncMock(side_effect=AssertionError("stored")))
     monkeypatch.setattr(knowledge.publishing, "publish_bytes", publish_bytes)
     monkeypatch.setattr(knowledge.publications, "record", record)

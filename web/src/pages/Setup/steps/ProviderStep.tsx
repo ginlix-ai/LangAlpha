@@ -118,7 +118,6 @@ export default function ProviderStep() {
             configured={configuredSet}
             onPickSignIn={(p) => goOn({ method: 'oauth', list: 'oauth', provider: p, displayName: t(`models:modelAccess.${subscriptionKey(p)}.name`), modelsFrom: p })}
             onPickPlan={pickKeyGroup('oauth')}
-            claudeSignIn={!answering}
             claudeCode={answering ? undefined : claudeCodeChoice(claudeCode, claudeCodeUnread, () => navigate('/setup/claude-code'))}
           />
         )}

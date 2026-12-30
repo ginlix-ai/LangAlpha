@@ -34,8 +34,6 @@ const mutateAsync = {
   disconnect: vi.fn(),
   refresh: vi.fn(),
   createSecret: vi.fn(),
-  wsEnable: vi.fn(),
-  newWorkspaces: vi.fn(),
 };
 
 let catalogData: CatalogServerList | undefined;
@@ -66,7 +64,7 @@ vi.mock('@/hooks/useMcpServers', () => ({
   useToggleMcpCatalogServer: () => ({ mutateAsync: mutateAsync.toggle, isPending: false }),
   useImportMcpCatalogServers: () => ({ mutateAsync: mutateAsync.import, isPending: false }),
   useDisconnectMcpOauth: () => ({ mutateAsync: mutateAsync.disconnect, isPending: false }),
-  useRefreshMcpOauthSchemas: () => ({ mutateAsync: mutateAsync.refresh, isPending: false }),
+  useRefreshMcpServerTools: () => ({ mutateAsync: mutateAsync.refresh, isPending: false }),
   // The nested BuiltinMcpSection renders nothing while its list is empty —
   // these tests exercise the user-tier list only.
   useBuiltinMcpServers: () => ({
@@ -78,8 +76,6 @@ vi.mock('@/hooks/useMcpServers', () => ({
   useToggleBuiltinMcpServer: () => ({ mutateAsync: vi.fn(), isPending: false }),
   // An account with no organization lists none.
   useOrgConnectors: () => ({ data: undefined, isLoading: false, error: null }),
-  useSetMcpServerEnabledInWorkspace: () => ({ mutateAsync: mutateAsync.wsEnable, isPending: false }),
-  useSetMcpServerNewWorkspaces: () => ({ mutateAsync: mutateAsync.newWorkspaces, isPending: false }),
   // What a connector's own page reads beside its row, which no test here is about.
   useMcpCatalogServerTools: () => ({ data: undefined, isLoading: false, error: null }),
   useBuiltinMcpServerTools: () => ({ data: undefined, isLoading: false, error: null }),
@@ -129,8 +125,7 @@ let catalogConfigured = true;
 const mockBulkApi = {
   setBuiltinMcpServerEnabled: vi.fn(),
   setMcpCatalogServerEnabled: vi.fn(),
-  setWorkspaceMcpServerEnabled: vi.fn(),
-  setMcpCatalogServerNewWorkspaces: vi.fn(),
+  saveWorkspaceSelection: vi.fn(),
   deleteMcpCatalogServer: vi.fn(),
 };
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
@@ -150,10 +145,8 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
       mockBulkApi.setBuiltinMcpServerEnabled(...args),
     setMcpCatalogServerEnabled: (...args: unknown[]) =>
       mockBulkApi.setMcpCatalogServerEnabled(...args),
-    setWorkspaceMcpServerEnabled: (...args: unknown[]) =>
-      mockBulkApi.setWorkspaceMcpServerEnabled(...args),
-    setMcpCatalogServerNewWorkspaces: (...args: unknown[]) =>
-      mockBulkApi.setMcpCatalogServerNewWorkspaces(...args),
+    saveWorkspaceSelection: (...args: unknown[]) =>
+      mockBulkApi.saveWorkspaceSelection(...args),
     deleteMcpCatalogServer: (...args: unknown[]) =>
       mockBulkApi.deleteMcpCatalogServer(...args),
   };
@@ -888,6 +881,25 @@ describe('McpServers — disconnect', () => {
 // ---------------------------------------------------------------------------
 
 describe('McpServers — refresh tool schemas', () => {
+  it.each<[string, Partial<CatalogServer>, boolean]>([
+    ['signed in', { oauth_status: 'connected' }, true],
+    ['signed in, switched off', { oauth_status: 'connected', enabled: false }, true],
+    ['signed out', { oauth_status: 'needs_reauth' }, false],
+    ['open', { probe: { verdict: 'ok' } }, true],
+    ['with a key', { probe: { verdict: 'ok_authed' } }, true],
+    ['with a refused key', { probe: { verdict: 'credential_rejected' } }, true],
+    ['with a key, switched off', { probe: { verdict: 'ok_authed' }, enabled: false }, false],
+    ['waiting for a sign-in', { probe: { verdict: 'oauth' } }, false],
+    ['a command', { transport: 'stdio', command: 'npx', url: null }, false],
+  ] as [string, Partial<CatalogServer>, boolean][])(
+    'offers it to a server the account can reach: %s',
+    (_name, over, offered) => {
+      catalogData = makeCatalog([makeOauthServer({ enabled: true, ...over })]);
+      renderList();
+      expect(!!screen.queryByText('Refresh tools')).toBe(offered);
+    },
+  );
+
   it('reports the new tool count on success', async () => {
     catalogData = makeCatalog([makeOauthServer({ oauth_status: 'connected' })]);
     mutateAsync.refresh.mockResolvedValue({

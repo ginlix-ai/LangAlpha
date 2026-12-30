@@ -97,3 +97,22 @@ describe('BridgedFrame after a scripted navigation', () => {
     expect(onUnbridged).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the cover of a first load', () => {
+  const covered = (coverCapMs?: number) => {
+    vi.useFakeTimers();
+    const { container } = renderWithProviders(
+      <BridgedFrame source={{ key: 'k', src: `${PREFIX}r/a.html`, sandbox: 'allow-scripts' }} title="report" groundKey="g" coverCapMs={coverCapMs} />,
+    );
+    act(() => { vi.advanceTimersByTime(5000); });
+    return container.querySelector<HTMLElement>('.bridged-frame-cover')?.dataset.state;
+  };
+
+  it('waits for the load', () => {
+    expect(covered()).toBe('open');
+  });
+
+  it('is lifted at its cap from a page still waiting on something slow', () => {
+    expect(covered(800)).toBe('closed');
+  });
+});

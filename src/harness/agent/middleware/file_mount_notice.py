@@ -94,5 +94,4 @@ class FileMountNoticeMiddleware(AgentMiddleware):
             text="",
             provenance={"source": "harness", "serving": serving},
         )
-        # No ids: the Pregel path mints them for a row a hook returns.
         return {"messages": [build_update_message(row)]}

@@ -1,8 +1,7 @@
 {
   "sidebar": {
     "dashboard": "Dashboard",
-    "marketView": "Market View",
-    "orders": "Orders"
+    "marketView": "Market View"
   },
   "onboarding": {
     "gettingStarted": {

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { BookUp, Copy, Download, FileText, FolderInput, ListTree, Pencil, Trash2 } from 'lucide-react';
+import { BookUp, Copy, Download, FileText, FolderInput, Link2, ListTree, Pencil, Trash2 } from 'lucide-react';
 import { useCanPublishKnowledge } from '@/hooks/useKnowledge';
 import type { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import type { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
@@ -42,6 +42,15 @@ export function EntryMenuItems({ entry, parts: { Item, Separator } }: { entry: D
   }
   return (
     <>
+      {file && (
+        <>
+          <Item onSelect={() => ask.share(entry)}>
+            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('drive:actions.share')}
+          </Item>
+          <Separator />
+        </>
+      )}
       <Item onSelect={() => ask.rename(entry)}>
         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
         {t('drive:actions.rename')}

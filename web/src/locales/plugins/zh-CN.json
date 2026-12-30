@@ -1,4 +1,5 @@
 {
+  "breadcrumb": "路径导航",
   "title": "插件",
   "surface": {
     "on": "已开启",
@@ -46,49 +47,7 @@
     "warningTitle": "服务器已保存（含提示）"
   },
   "brokerages": {
-    "capabilities": {
-      "market_data": {
-        "label": "行情与研究",
-        "desc": "报价、K 线、基本面、公告和选股器。不涉及你的账户。"
-      },
-      "watchlists": {
-        "label": "自选列表",
-        "desc": "读取自选列表，增删标的，并可新建或删除整个列表。"
-      },
-      "scanners": {
-        "label": "已保存的选股条件",
-        "desc": "读取你保存的选股器，并可新建、运行或修改。"
-      },
-      "alerts": {
-        "label": "价格提醒",
-        "desc": "读取你的价格提醒及已触发的记录，并可新建、修改或删除。"
-      },
-      "charts": {
-        "label": "已保存的图表",
-        "desc": "读取你保存的图表布局，并可修改其设置和图上的指标。"
-      },
-      "account": {
-        "label": "账户与持仓",
-        "desc": "余额、持仓和订单历史。仅读取。"
-      },
-      "paper_trading": {
-        "label": "模拟交易",
-        "desc": "在券商的模拟账户中交易。它有自己的资金和持仓，不涉及真实资金。"
-      },
-      "order_preview": {
-        "label": "订单预览",
-        "desc": "针对真实账户试算一笔订单，查看成本与风险提示。不会提交，也不会保存。"
-      },
-      "staged_orders": {
-        "label": "待提交订单",
-        "desc": "在真实账户中保存一份订单草稿。它尚未生效，但你可以在券商端一键提交。"
-      },
-      "trading": {
-        "label": "实盘下单",
-        "desc": "使用账户中的真实资金买入、卖出、改单和撤单。除非你在设置中修改交易权限，每笔订单都会先征询你的确认。",
-        "needs": "需同时开启账户与持仓，才能跟踪已下的订单。"
-      }
-    },
+    "connections": "连接",
     "consent": {
       "title": "连接“{{server}}”",
       "subtitle": "选择此连接允许 Agent 在该券商做哪些事。",
@@ -217,11 +176,6 @@
     "commandFailed": "无法修改命令",
     "commandInputAria": "斜杠命令",
     "deleteConfirmNo": "取消",
-    "workspaceSection": "当前工作区",
-    "workspaceHint": "在此上传的技能仅在当前工作区运行，并会覆盖你的同名技能。",
-    "workspaceEmpty": "暂无工作区技能。上传包含 SKILL.md 的 zip 即可添加。",
-    "inheritedSection": "继承的技能",
-    "inheritedHint": "这些技能来自你的账户。在此关闭仅对当前工作区生效。",
     "shadowsBadge": "覆盖你的同名技能",
     "userDisabledBadge": "已在插件页停用",
     "removeHereConfirm": "从当前工作区移除“{{skill}}”？它会立即停止在此运行。"
@@ -230,8 +184,6 @@
     "allWorkspaces": "所有工作区",
     "allExcept": "所有工作区（除 {{count}} 个外）",
     "activeIn": "在这些工作区中使用",
-    "futureHint": "新建工作区默认启用",
-    "newWorkspacesOn": "新建工作区默认开启",
     "noWorkspaces": "无工作区",
     "onlyIn": "仅“{{name}}”",
     "someWorkspaces_one": "{{count}} 个工作区",
@@ -242,15 +194,31 @@
     "moveFailed": "移动失败",
     "unknownWorkspace": "未知工作区",
     "triggerAria": "范围：{{scope}}",
-    "movePluginBlocked": "由 {{plugin}} 提供；其组件保留在账户层级",
     "workspacesLoadFailed": "无法加载你的工作区，因此暂不显示各项的启用范围。",
-    "offEverywhere": "所有工作区均已关闭",
-    "pluginOff": "插件已关闭",
-    "offHint": "开启后即可选择工作区。",
-    "pluginOffHint": "所属插件已关闭，开启插件后即可选择工作区。",
-    "moveIntoOne": "移入单个工作区",
-    "moveIntoOneNote": "之后它只在该工作区运行，其他工作区将不再使用。",
-    "chooseWorkspace": "选择工作区"
+    "pluginOffHint": "所属插件已关闭，开启插件后即可选择工作区。"
+  },
+  "reach": {
+    "title": "工作区",
+    "legend": "“{{name}}”在哪些工作区开启",
+    "off": "已关闭",
+    "all": "全部",
+    "count": "{{picked}}/{{total}}",
+    "offHint": "“{{name}}”已在所有工作区关闭。重新开启后，会在原来的工作区继续使用。",
+    "allSub": "新建工作区也会开启",
+    "some": "仅我选择的工作区",
+    "find": "查找工作区",
+    "order": "已选的在前，其余按最近使用排列",
+    "matches_other": "{{count}} 个匹配项",
+    "noMatch": "没有该名称的工作区。",
+    "selectAll": "全选",
+    "clear": "清空",
+    "selectMatches": "选中匹配项",
+    "clearMatches": "取消匹配项",
+    "newWorkspaces": "新建工作区也开启",
+    "pickOne": "请至少选择一个工作区。",
+    "saved": "已保存。",
+    "saveFailed": "未能保存你的选择",
+    "notReread": "已保存，但页面未能刷新"
   },
   "list": {
     "atCap": "已达插件数量上限（{{max}}）"
@@ -576,10 +544,7 @@
     "toggleNeedsFix": "解决下方的问题后才能开启",
     "toolsAfterSignIn": "登录后会列出工具。",
     "howAgentUses": "Agent 如何使用它",
-    "availability": "工作区",
-    "newWorkspaces": "新工作区默认开启",
     "takesEffect": "连接后生效。",
-    "builtinScopeNote": "新工作区始终默认开启。",
     "details": "详情",
     "plugin": "插件",
     "keys": "密钥",
@@ -687,7 +652,6 @@
     "removeNote": "所有工作区会立即停止使用它。",
     "workspaceNote": "仅在 {{name}} 中可用",
     "noCommand": "没有斜杠命令。任务需要时 Agent 会自行读取。",
-    "workspacesTitle": "工作区",
     "files": "文件",
     "fileNotShown": "此文件不是文本或过大（{{size}}），无法在此显示。",
     "removeConfirm": "移除“{{skill}}”？所有工作区会立即停止使用它。",
@@ -1227,7 +1191,7 @@
       "teamAdminNote": "你只能增减自己管理的团队，其他团队保持不变。",
       "noTeamsNote": "这里只列出你所在的团队。",
       "emptyNote": "选好使用范围后，成员才能用到它。",
-    "changed": "有人刚改了这个技能的使用范围，请确认后重新保存。"
+      "changed": "有人刚改了这个技能的使用范围，请确认后重新保存。"
     },
     "requests": {
       "asked": "{{who}} 申请开放给：{{audience}} · {{when}}",
@@ -1347,5 +1311,18 @@
       "policyDeployment": "当前部署不允许向组织发布技能。",
       "failed": "发布失败，请重试。"
     }
+  },
+  "workspaceSettings": {
+    "reach": "此处的开关仅对“{{workspace}}”生效。",
+    "searchConnectors": "搜索连接器",
+    "searchSkills": "搜索技能",
+    "someOn": "已开启 {{on}}/{{total}}",
+    "groupToggle": "“{{name}}”中的全部",
+    "onlyHere": "仅在当前工作区",
+    "signIn": "登录",
+    "noMatch": "没有匹配的结果。",
+    "noSkills": "还没有技能。上传包含 SKILL.md 的 zip 即可添加。",
+    "refreshNeedsRunning": "启动工作区后才能刷新工具。",
+    "connectorsFailed_other": "{{count}} 个连接器未能更改"
   }
 }

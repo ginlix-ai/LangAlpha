@@ -9,8 +9,73 @@ use std::time::SystemTime;
 use anyhow::{Context, Result, bail};
 use russh::keys::PublicKey;
 
-use super::{PAIRED, field, put, required};
+use super::{PAIRED, field, put, required, take_up_next};
 use crate::{clock, keys};
+
+/// 0.6.0 used the direct host and a different path. Keep that wire format
+/// separate so an older helper never tries a split route on the wrong host.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum WebSocket {
+    #[default]
+    Disabled,
+    Gateway,
+    Edge(String),
+}
+
+impl WebSocket {
+    /// The route the deployment offers, by the two words a pairing's answer
+    /// and the gateway's `settings` both use for it; None when neither offers one.
+    pub fn offered(
+        gateway_wss: Option<&str>,
+        gateway_wss_host: Option<&str>,
+    ) -> Result<Option<Self>> {
+        if let Some(host) = gateway_wss_host {
+            // A DNS name only. The scheme, port and path belong to the helper.
+            if gateway_wss.is_some()
+                || host.len() > 253
+                || !host.split('.').all(|label| {
+                    (1..=63).contains(&label.len())
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                || !host
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|last| last.bytes().any(|b| b.is_ascii_alphabetic()))
+            {
+                bail!("invalid gateway_wss_host");
+            }
+            return Ok(Some(Self::Edge(host.into())));
+        }
+        Ok((gateway_wss == Some("1")).then_some(Self::Gateway))
+    }
+
+    fn parse(text: &str) -> Result<Self> {
+        let offered = Self::offered(field(text, "gateway_wss"), field(text, "gateway_wss_host"))?;
+        Ok(offered.unwrap_or_default())
+    }
+}
+
+/// The computer's choices the helper acts on and how it reaches its
+/// deployment, as the pairing left them and the gateway tells them since.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    /// The deployment's API as `https://host/api/v1`, where the failure report
+    /// goes and what diagnostics check. None for a pairing made before the
+    /// helper kept it, until its gateway tells it.
+    pub api: Option<String>,
+    /// Whether the computer's owner asked for the machine to be kept awake:
+    /// kept so a restart acts on it before the gateway is reached again, and
+    /// gone with the pairing, so another computer never inherits it. None
+    /// until told.
+    pub keep_awake: Option<bool>,
+    /// The route the next login falls back to when direct SSH does not get
+    /// through. One told while the tunnel is up never drops it.
+    pub websocket: WebSocket,
+}
 
 /// What a pairing leaves: the tunnel the deployment set up and the key it logs
 /// in with. One file, replaced whole and only once a pairing fully succeeded,
@@ -24,15 +89,7 @@ pub struct Paired {
     pub gateway_pin: String,
     /// The deployment's `authorized_keys` line, as it gave it.
     pub authorized_key: String,
-    /// The deployment's API the pairing ran against, as `https://host/api/v1`,
-    /// where the failure report goes. None for a pairing made before the
-    /// helper kept it, until its gateway tells it.
-    pub api: Option<String>,
-    /// Whether the computer's owner asked for the machine to be kept awake,
-    /// as the gateway last told it: kept so a restart acts on it before the
-    /// gateway is reached again, and gone with the pairing, so another
-    /// computer never inherits it. None until told.
-    pub keep_awake: Option<bool>,
+    pub settings: Settings,
     /// When the gateway said the deployment removed this machine: kept so a
     /// restart waits for a new pairing rather than log in again and be
     /// refused for good.
@@ -46,6 +103,7 @@ pub struct Target {
     pub host: String,
     pub port: u16,
     pub pin: PublicKey,
+    pub websocket: WebSocket,
 }
 
 impl Paired {
@@ -60,8 +118,10 @@ impl Paired {
                 .context("gateway_port")?,
             gateway_pin: required(answer, "known_hosts")?.into(),
             authorized_key,
-            api: None,
-            keep_awake: None,
+            settings: Settings {
+                websocket: WebSocket::parse(answer)?,
+                ..Default::default()
+            },
             removed: None,
         };
         // These go into a login and a host name, so nothing else may.
@@ -98,37 +158,55 @@ impl Paired {
         put(&dir.join(PAIRED), &self.render())
     }
 
+    /// Writes this over the folder's record of the same tunnel, one that landed
+    /// but could not be moved in yet ([`Identity::adopt`]) moved in first.
+    /// Not while a pairing runs, which writes there too.
+    ///
+    /// [`Identity::adopt`]: super::Identity::adopt
+    pub fn update(&self, dir: &Path) -> Result<()> {
+        take_up_next(dir)?;
+        match Self::load(dir)? {
+            Some(folder) if folder.tunnel_id == self.tunnel_id => self.save(dir),
+            _ => bail!("the folder holds another pairing"),
+        }
+    }
+
     fn parse(text: &str) -> Result<Self> {
-        let paired = Self::new(text, required(text, "authorized_key")?.into())?;
+        let mut paired = Self::new(text, required(text, "authorized_key")?.into())?;
+        paired.settings.keep_awake = field(text, "keep_awake").and_then(|on| on.parse().ok());
         // Only conveniences: an unusable API means no failure report.
         Ok(Self {
-            keep_awake: field(text, "keep_awake").and_then(|on| on.parse().ok()),
             removed: field(text, "removed").and_then(clock::parse_iso),
             ..paired.with_api(field(text, "api"))
         })
     }
 
     /// With the API at `api`, if it is a URL it can use.
-    pub fn with_api(self, api: Option<&str>) -> Self {
-        Self {
-            api: api.filter(|api| usable_api(api)).map(String::from),
-            ..self
-        }
+    pub fn with_api(mut self, api: Option<&str>) -> Self {
+        self.settings.api = api.filter(|api| usable_api(api)).map(String::from);
+        self
     }
 
     fn render(&self) -> String {
+        let wss = match &self.settings.websocket {
+            WebSocket::Disabled => String::new(),
+            WebSocket::Gateway => "gateway_wss=1\n".into(),
+            WebSocket::Edge(host) => format!("gateway_wss_host={host}\n"),
+        };
         let api = self
+            .settings
             .api
             .as_ref()
             .map_or(String::new(), |api| format!("api={api}\n"));
         let keep_awake = self
+            .settings
             .keep_awake
             .map_or(String::new(), |on| format!("keep_awake={on}\n"));
         let removed = self
             .removed
             .map_or(String::new(), |at| format!("removed={}\n", clock::iso(at)));
         format!(
-            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{api}{keep_awake}{removed}",
+            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{wss}{api}{keep_awake}{removed}",
             self.tunnel_id,
             self.gateway_host,
             self.gateway_port,
@@ -142,6 +220,7 @@ impl Paired {
             host: self.gateway_host.clone(),
             port: self.gateway_port,
             pin: self.gateway_key()?,
+            websocket: self.settings.websocket.clone(),
         })
     }
 
@@ -194,6 +273,41 @@ mod tests {
     use crate::folder::tests::{key_line, paired};
 
     #[test]
+    fn separate_websocket_host_survives_updates_without_changing_ssh_identity() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let original = paired("7c9e6679-7425-40de-944b-e07fc1f90ae7")?;
+        let mut record = Paired::parse(&format!(
+            "{}gateway_wss_host=api.example.org\n",
+            original.render()
+        ))?;
+        record.settings.keep_awake = Some(true);
+        record.save(dir.path())?;
+        assert!(!record.render().contains("gateway_wss=1"));
+        let target = Paired::load(dir.path())?.unwrap().target()?;
+        assert_eq!(target.websocket, WebSocket::Edge("api.example.org".into()));
+        assert_eq!(target.host, original.gateway_host);
+        assert_eq!(target.pin, original.gateway_key()?);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_malformed_websocket_hosts() {
+        for host in [
+            "https://example.org",
+            "user@example.org",
+            "a.b:443",
+            "a..b",
+            "-a.b",
+            "127.0.0.1",
+            "api.123",
+            "a.b/extra",
+            "a.b\ngateway_wss=1",
+        ] {
+            assert!(WebSocket::parse(&format!("gateway_wss_host={host}")).is_err());
+        }
+    }
+
+    #[test]
     fn keeps_the_paired_record_whole() -> Result<()> {
         let answer = format!(
             "tunnel_id=7c9e6679-7425-40de-944b-e07fc1f90ae7\ngateway_host=gw.example.com\n\
@@ -216,23 +330,20 @@ mod tests {
         let paired = paired.with_api(Some("https://example.com/api/v1"));
         paired.save(dir.path())?;
         assert_eq!(Paired::load(dir.path())?, Some(paired.clone()));
-        assert_eq!(paired.clone().with_api(Some("ftp://x")).api, None);
+        assert_eq!(paired.clone().with_api(Some("ftp://x")).settings.api, None);
         Ok(())
     }
 
     #[test]
     fn keeps_what_the_gateway_told_of_the_computer() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let record = Paired {
-            keep_awake: Some(false),
-            ..paired("7c9e6679-7425-40de-944b-e07fc1f90ae7")?
-        };
+        let mut record = paired("7c9e6679-7425-40de-944b-e07fc1f90ae7")?;
+        record.settings.websocket = WebSocket::Gateway;
+        record.settings.keep_awake = Some(false);
         record.save(dir.path())?;
         assert_eq!(Paired::load(dir.path())?, Some(record.clone()));
-        let told = Paired {
-            keep_awake: Some(true),
-            ..record.with_api(Some("https://app.example.com/api/v1"))
-        };
+        let mut told = record.with_api(Some("https://app.example.com/api/v1"));
+        told.settings.keep_awake = Some(true);
         told.save(dir.path())?;
         assert_eq!(Paired::load(dir.path())?, Some(told.clone()));
         let removed = Paired {

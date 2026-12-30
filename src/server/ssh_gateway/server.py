@@ -14,16 +14,18 @@ from typing import NoReturn
 
 import asyncssh
 from psycopg import AsyncConnection
+from websockets.asyncio.server import Server as WebSocketServer
 
 from src.config.logging_config import configure_logging
+from src.config.settings import ssh_gateway_wss_listen_enabled
 from src.server.database import ssh_tunnels as tunnels_db
 from src.config.encryption import check_key_at_boot, encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
 from src.server.contracts import tunnel_health
-from src.server.ssh_gateway import admission, algorithms
+from src.server.ssh_gateway import admission, algorithms, websocket
 from src.server.ssh_gateway.admission import Admission
 from src.server.ssh_gateway.control import Controls, ControlSession
-from src.server.ssh_gateway.endings import Ending, tunnel_event
+from src.server.ssh_gateway.endings import LOST, Ending, tunnel_event
 from src.server.ssh_gateway.login import LOGIN_TIMEOUT_S, Forward, Login
 from src.server.ssh_gateway.relay import AbandonedOpens, open_relay
 from src.server.ssh_gateway.tally import Tally
@@ -83,7 +85,7 @@ class Gateway:
         self._forwards: dict[str, list[Forward]] = {}
         self._logins: dict[str, list[Login]] = {}
         self._connections: set[asyncssh.SSHServerConnection] = set()
-        self._abandoned = AbandonedOpens()
+        self._abandoned = AbandonedOpens(self._answered_late)
         # Connections on the machines' address not logged in yet.
         self._admission = Admission()
         self._refused_logins = Tally(logger, logging.INFO, "Refused %d logins")
@@ -253,12 +255,23 @@ class Gateway:
             return False
         fwd.ready = True
         self._last_dialed.pop(tunnel_id, None)
+        # Only now that dials reach the machine, so a turn it starts finds it.
+        self._spawn(self._release_waiting(tunnel_id))
         # Dials go to this login now, and its row is its own word, none yet.
         self.controls.sync(tunnel_id)
         logger.info(
             "Tunnel %s up (%d connected)", tunnel_id, len(self._forwards[tunnel_id])
         )
         return True
+
+    @staticmethod
+    async def _release_waiting(tunnel_id: str) -> None:
+        """Start the turns that wait for this machine."""
+        try:
+            if released := await tunnels_db.release_waiting_turns(tunnel_id):
+                logger.info("Tunnel %s is back: %d turn(s) due", tunnel_id, released)
+        except Exception as e:  # noqa: BLE001 - the drainer's sweep finds them
+            logger.warning("Could not release the turns of tunnel %s: %s", tunnel_id, e)
 
     def forward_closed(self, fwd: Forward) -> None:
         """Forget a forward; when it was its tunnel's last, mark the tunnel down.
@@ -309,7 +322,7 @@ class Gateway:
                 return  # no forward of it was written connected
             self._marked_up.discard(tunnel_id)
             try:
-                await tunnels_db.mark_disconnected(tunnel_id)
+                await tunnels_db.mark_disconnected(tunnel_id, dropped=cause in LOST)
                 tunnel_event("disconnected", tunnel_id, cause=cause, error=error)
             except Exception as e:
                 # The row stops being refreshed, so it lapses on its own.
@@ -367,6 +380,24 @@ class Gateway:
         if fwd is None:
             return self._unanswered(tunnel_id)
         return open_relay(fwd, dialer_conn, orig_host, orig_port, self._abandoned)
+
+    def _answered_late(self, fwd: Forward) -> None:
+        self._spawn(self._write_slow(fwd))
+
+    async def _write_slow(self, fwd: Forward) -> None:
+        """Mark the tunnel's machine slow, unless dials go to a newer
+        connection of it by now, which a late answer on this one says
+        nothing of."""
+        tunnel_id = fwd.tunnel_id
+        async with self._lock(tunnel_id):
+            if self._ready_forward(tunnel_id) is not fwd:
+                return
+            try:
+                # A newer connection's own write waits for this one.
+                async with asyncio.timeout(LOGIN_TIMEOUT_S):
+                    await tunnels_db.mark_slow(tunnel_id)
+            except Exception as e:
+                logger.warning("Could not record tunnel %s as slow: %s", tunnel_id, e)
 
     async def _unanswered(self, tunnel_id: str) -> NoReturn:
         """Fail a dial to a tunnel with no connection open, saying why as
@@ -454,7 +485,7 @@ class Gateway:
 
     async def listen(
         self, host_key: asyncssh.SSHKey, kex_algs: list[str]
-    ) -> asyncssh.SSHAcceptor:
+    ) -> list[asyncssh.SSHAcceptor | WebSocketServer]:
         """Bind the gateway's addresses, offering ``kex_algs``
         (``algorithms.kex_algs``); logins are taken from here on.
 
@@ -467,40 +498,27 @@ class Gateway:
             OSError: An address could not be bound.
         """
         dial_address = gateway_dial_listen()
-        acceptors = [
-            await self._listen(
-                host_key, gateway_listen(), kex_algs, dialer=dial_address is None
-            )
+        machine = gateway_listen()
+        acceptors: list[asyncssh.SSHAcceptor | WebSocketServer] = [
+            await self._listen(host_key, machine, kex_algs, dialer=dial_address is None)
         ]
-        if dial_address is not None:
-            try:
+        try:
+            if dial_address is not None:
                 acceptors.append(
-                    await self._listen(
-                        host_key, dial_address, kex_algs, machines=False
-                    )
+                    await self._listen(host_key, dial_address, kex_algs, machines=False)
                 )
-            except BaseException:
-                acceptors[0].close()
-                raise
+            if ssh_gateway_wss_listen_enabled():
+                options = self._ssh_options(host_key, kex_algs)
+                acceptors.append(await websocket.listener(8023, self, options))
+        except BaseException:
+            for acceptor in acceptors:
+                acceptor.close()
+            raise
         return acceptors
 
-    async def _listen(
-        self,
-        host_key: asyncssh.SSHKey,
-        address: GatewayAddress,
-        kex_algs: list[str],
-        *,
-        dialer: bool = True,
-        machines: bool = True,
-    ) -> asyncssh.SSHAcceptor:
-        if machines:
-            admission.require_hooks()
-        host = "" if address.host in _ANY_ADDRESS else address.host
-        acceptor = await asyncssh.listen(
-            host,
-            address.port,
-            backlog=_LISTEN_BACKLOG,
-            server_factory=lambda: Login(self, dialer=dialer, machines=machines),
+    @staticmethod
+    def _ssh_options(host_key: asyncssh.SSHKey, kex_algs: list[str]):
+        return asyncssh.SSHServerConnectionOptions(
             server_host_keys=[host_key],
             config=None,
             login_timeout=LOGIN_TIMEOUT_S,
@@ -525,6 +543,26 @@ class Gateway:
             sftp_factory=None,
             allow_scp=False,
         )
+
+    async def _listen(
+        self,
+        host_key: asyncssh.SSHKey,
+        address: GatewayAddress,
+        kex_algs: list[str],
+        *,
+        dialer: bool = True,
+        machines: bool = True,
+    ) -> asyncssh.SSHAcceptor:
+        if machines:
+            admission.require_hooks()
+        host = "" if address.host in _ANY_ADDRESS else address.host
+        acceptor = await asyncssh.listen(
+            host,
+            address.port,
+            backlog=_LISTEN_BACKLOG,
+            server_factory=lambda: Login(self, dialer=dialer, machines=machines),
+            options=self._ssh_options(host_key, kex_algs),
+        )
         bound = ", ".join(_bound(a) for a in acceptor.get_addresses())
         takes = {(True, True): "machines and the workers", (False, True): "machines"}
         takes = takes.get((dialer, machines), "the workers")
@@ -533,7 +571,7 @@ class Gateway:
 
     async def serve(
         self,
-        acceptors: list[asyncssh.SSHAcceptor],
+        acceptors: list[asyncssh.SSHAcceptor | WebSocketServer],
         stop: asyncio.Event,
         lock_conn: AsyncConnection,
     ) -> bool:

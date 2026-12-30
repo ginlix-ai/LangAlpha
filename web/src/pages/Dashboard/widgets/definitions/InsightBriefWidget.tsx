@@ -1,6 +1,7 @@
 import { Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import AIDailyBriefCard, { getCachedInsights } from '../../components/AIDailyBriefCard';
+import AIDailyBriefCard from '../../components/AIDailyBriefCard';
+import { useTodayInsights } from '@/packs/finance/hooks/useTodayInsights';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import {
@@ -17,25 +18,15 @@ import type { WidgetRenderProps } from '../types';
 
 type InsightBriefConfig = { variant?: 'latest' | 'personalized' };
 
-interface CachedInsight {
-  market_insight_id: string;
-  type: string;
-  headline: string;
-  summary: string;
-  completed_at?: string;
-  topics?: Array<{ text: string; trend: 'up' | 'down' | 'neutral' }>;
-  [key: string]: unknown;
-}
-
 function InsightBriefWidget({ instance }: WidgetRenderProps<InsightBriefConfig>) {
   const { t } = useTranslation();
   const titleKey = 'dashboard:widgets.insightBrief.title';
+  const { data: insights = [] } = useTodayInsights();
   useWidgetContextExport(instance.id, {
     full: (): WidgetContextSnapshot => {
-      const cached = (getCachedInsights() as CachedInsight[] | null) ?? [];
       const titleResolved = t(titleKey);
 
-      if (!cached.length) {
+      if (!insights.length) {
         // Brief hasn't loaded yet. Emit a config-only directive so the agent
         // at least knows what the user is looking at.
         return {
@@ -48,7 +39,7 @@ function InsightBriefWidget({ instance }: WidgetRenderProps<InsightBriefConfig>)
         };
       }
 
-      const items = cached.map((it) => normalizeInsight(it));
+      const items = insights.map((it) => normalizeInsight(it));
       const personalizedCount = items.filter((it) => it.type === 'personalized').length;
       const body = `Widget: ${titleResolved}\n\n${serializeInsightDayToMarkdown(items)}`;
       const latest = items[0];
@@ -75,8 +66,7 @@ function InsightBriefWidget({ instance }: WidgetRenderProps<InsightBriefConfig>)
       };
     },
     rows: async (rowId: string) => {
-      const cached = (getCachedInsights() as CachedInsight[] | null) ?? [];
-      const item = cached.find((i) => i.market_insight_id === rowId);
+      const item = insights.find((i) => i.market_insight_id === rowId);
       if (!item) return null;
       return buildInsightSnapshot({
         instanceId: instance.id,

@@ -224,6 +224,11 @@
   opacity: 0.3;
 }
 
+/* A bar replay: the header is at a time in the past, not at a session. */
+.data-source-dot--replay {
+  background: var(--color-accent-primary);
+}
+
 .data-source-label {
   font-weight: 500;
   letter-spacing: 0.02em;

@@ -8,9 +8,9 @@ import './handoff.css';
  * where the thread keeps them, and the sidebar and the thread's header come
  * in around them. handoff.css holds the choreography.
  *
- * The router cannot run it. In the declarative router a navigation renders in
- * a React transition and its view-transition option is not read, and the
- * navigation returns long before the chat has drawn anything. So the
+ * The router cannot run it. The declarative router does not read a
+ * navigation's view-transition option, and the navigation returns long
+ * before the chat has drawn anything. So the
  * transition is started here, around the navigation, and its update waits
  * for the chat to say it has drawn what the transition lands on.
  */

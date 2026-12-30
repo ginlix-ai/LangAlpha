@@ -10,6 +10,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Union
 import httpx
 from market_protocol import display_spelling, vendor_spelling
 
+from ..financial_data_provider import PartialSearch
 from ..retry import retry_after
 from . import walk
 from .walk import Walk
@@ -674,15 +675,23 @@ class FMPClient:
         return result[:limit] if isinstance(result, list) else result
 
     async def get_stock_news(
-        self, tickers: str, limit: int = 20, page: int = 0
+        self,
+        tickers: str,
+        limit: int = 20,
+        page: int = 0,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
     ) -> List[Dict]:
         """Stock-specific news. Stable renames ``stock_news`` to
-        ``news/stock`` and ``tickers`` to ``symbols``.
+        ``news/stock`` and ``tickers`` to ``symbols``. The dates are
+        ``YYYY-MM-DD``, both days included.
         """
-        result = await self._make_request(
-            "news/stock",
-            params={"symbols": tickers, "limit": limit, "page": page},
-        )
+        params: Dict[str, Any] = {"symbols": tickers, "limit": limit, "page": page}
+        if from_date:
+            params["from"] = from_date
+        if to_date:
+            params["to"] = to_date
+        result = await self._make_request("news/stock", params=params)
         return result[:limit] if isinstance(result, list) else result
 
     async def get_press_releases(
@@ -891,6 +900,10 @@ class FMPClient:
         back to *limit*: ``search-symbol`` fills it on a short prefix in its
         own order (``nv`` leaves out NVDA), and the name matches are what
         bring the listing back for the caller to rank.
+
+        One half failing raises :class:`PartialSearch` with what the other
+        found, or its own failure where that is nothing: ``[]`` would be
+        cached upstream as "no such stock".
         """
         sym_task = self._make_request(
             "search-symbol", params={"query": query, "limit": limit}
@@ -903,14 +916,21 @@ class FMPClient:
         )
 
         merged: Dict[str, Dict] = {}
+        failure: BaseException | None = None
         for data in (sym_data, name_data):
-            if isinstance(data, Exception) or not isinstance(data, list):
+            if isinstance(data, BaseException):
+                failure = failure or data
+                continue
+            if not isinstance(data, list):
                 continue
             for row in data:
                 sym = row.get("symbol")
                 if sym and sym not in merged:
                     merged[sym] = row
-        return list(merged.values())
+        rows = list(merged.values())
+        if failure is not None:
+            raise PartialSearch(rows) if rows else failure
+        return rows
 
     # =====================================================================
     # Macro & Economic Data

@@ -22,6 +22,7 @@ export async function computersApi() {
     getBrowserInstallation: vi.fn(async () => 'missing'),
     installComputerBrowser: vi.fn(),
     repairComputerRuntime: vi.fn(),
+    turnOnAutomaticStart: vi.fn(),
     upgradeComputerRuntime: vi.fn(),
     renameComputer: vi.fn(),
     startComputer: vi.fn(),

@@ -176,10 +176,11 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * app is open. Present on every platform, answering `supported: false` with a
    * reason where it cannot work, so a page can tell "not here" from a shell too
    * old to know it. Only the app's own pages are answered; anything else gets
-   * null.
+   * null. On Windows it is `supported` only to a page that asks with `{ pc: true }`:
+   * the server's own page can be older than this shell, and would call the PC a Mac.
    */
   finder: (request) => ipcRenderer.invoke('shell:finder', request),
-  getRemoteControl: () => ipcRenderer.invoke('shell:remote-control-status'),
+  getRemoteControl: (options) => ipcRenderer.invoke('shell:remote-control-status', options),
 
   /**
    * Pair this Mac with the pairing at `scriptUrl` and turn the helper on.
@@ -189,10 +190,24 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * only after that same yes, so a page never turns one off to start afresh.
    * Answers an outcome rather than rejecting, `{ ok, error?, message?, status }`.
    */
-  enableRemoteControl: (scriptUrl) => ipcRenderer.invoke('shell:remote-control-enable', scriptUrl),
+  enableRemoteControl: (scriptUrl, options) => ipcRenderer.invoke('shell:remote-control-enable', scriptUrl, options),
+
+  /** The steps of an enable under way, on Windows, where it downloads and sets up a Linux environment. */
+  onRemoteControlProgress: (callback) => subscribe('shell:remote-control-progress', callback),
+
+  /** Restart the PC, once the user agrees in a native dialog. Windows only: false elsewhere. */
+  restartComputer: () => ipcRenderer.invoke('shell:restart-computer'),
 
   /** Turn the helper off and delete its folder, keys and tunnel with it. Safe to repeat. */
   disableRemoteControl: () => ipcRenderer.invoke('shell:remote-control-disable'),
+
+  /**
+   * Get remote control running again, whatever stopped it: restart the helper,
+   * resume one the user paused once they agree in a native dialog, or open Login
+   * Items where macOS holds it for approval. Nothing for a Mac that is not
+   * paired. Answers the status it leaves.
+   */
+  restartRemoteControl: () => ipcRenderer.invoke('shell:remote-control-restart'),
 
   // --- Menu bar window only. Main answers these for the menu bar window's page
   // and ignores them from any other, so the app's main window cannot post a

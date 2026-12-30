@@ -277,6 +277,23 @@
       "failed": "失败",
       "unknown": "未知"
     },
+    "orderFailure": {
+      "unclearOrder": "订单内容不明确，未发送。",
+      "accountUnverified": "暂时无法核实账户，订单未发送。",
+      "notApproved": "订单没有获得批准，未发送。",
+      "executionUnavailable": "订单未能取得发送授权，未发送。",
+      "connectionChanged": "订单发出前券商连接有变动，订单未发送。",
+      "approvalChanged": "此类订单现在需要你批准，这笔订单未发送。",
+      "threadDeleted": "发起订单的对话已删除，订单未发送。",
+      "turnReplaced": "发起订单的消息已被编辑或重新生成，订单未发送。",
+      "neverSent": "订单已批准，但没有送达券商。",
+      "notReached": "请求未能送达券商，没有发送。",
+      "noAnswer": "券商没有给出明确结果。再次尝试前，请先在券商处查看订单。",
+      "neverDecided": "订单没有及时获得批准，未发送。",
+      "notFound": "券商没有这笔订单的记录，下单未成功。",
+      "questionDeclined": "券商询问的内容不在你的批准范围内，订单未提交。",
+      "nothingQueued": "没有待处理的行权可以撤销。"
+    },
     "orderOutcome": {
       "orderId": "订单号",
       "approvalId": "审批编号",
@@ -314,5 +331,32 @@
   },
   "trigger": "触发条件",
   "retrigger": "重复触发",
-  "priceTrigger": "价格"
+  "priceTrigger": "价格",
+  "sectorName": {
+    "technology": "科技",
+    "informationTechnology": "信息技术",
+    "communicationServices": "通信服务",
+    "consumerDiscretionary": "非必需消费",
+    "consumerCyclical": "周期性消费",
+    "consumerStaples": "必需消费",
+    "consumerDefensive": "防御性消费",
+    "energy": "能源",
+    "financials": "金融",
+    "financialServices": "金融服务",
+    "healthCare": "医疗保健",
+    "industrials": "工业",
+    "materials": "材料",
+    "basicMaterials": "基础材料",
+    "realEstate": "房地产",
+    "utilities": "公用事业",
+    "healthcare": "医疗保健"
+  },
+  "sectorShort": {
+    "informationTechnology": "信息技术",
+    "consumerDiscretionary": "非必需消费",
+    "consumerCyclical": "周期性消费",
+    "consumerDefensive": "防御性消费",
+    "communicationServices": "通信服务",
+    "financialServices": "金融服务"
+  }
 }

@@ -365,12 +365,12 @@ describe('augmentPlatformWithLocal', () => {
     const platform = makePlatform({ oauth_providers: ['codex-oauth'] });
     const providers: ConfiguredProvider[] = [
       { provider: 'codex-oauth', display_name: 'Codex', access_type: 'oauth' },
-      { provider: 'claude-oauth', display_name: 'Claude', access_type: 'oauth' },
+      { provider: 'grok-oauth', display_name: 'Grok', access_type: 'oauth' },
     ];
 
     const result = augmentPlatformWithLocal(platform, providers, true);
 
-    expect(result.oauth_providers).toEqual(['codex-oauth', 'claude-oauth']);
+    expect(result.oauth_providers).toEqual(['codex-oauth', 'grok-oauth']);
   });
 
   it('adds no stored key while the BYOK switch is off, and OAuth connections still', () => {
@@ -554,13 +554,14 @@ describe('buildVisibleModels', () => {
     // settings must not offer a choice that does nothing.
     const rawApiModels = { 'parent-prov': { models: ['model-shared'], display_name: 'Parent' } };
     const rawMetadata: Record<string, ModelMetadataEntry> = {
-      'model-shared': { provider: 'parent-prov', native_compaction: 'anthropic', prompt_guidance: 'lean' },
+      'model-shared': { provider: 'parent-prov', native_compaction: 'anthropic', fast: { cost: 2.5 }, prompt_guidance: 'lean' },
     };
     const customModels = [{ name: 'model-shared', model_id: 'model-shared', provider: 'byok-variant' }];
 
     const result = buildVisibleModels(rawApiModels, rawMetadata, customModels, {}, null, []);
 
     expect(result.metadata['model-shared'].native_compaction).toBeUndefined();
+    expect(result.metadata['model-shared'].fast).toBeUndefined();
     expect(result.metadata['model-shared'].prompt_guidance).toBe('lean');
   });
 
@@ -609,6 +610,21 @@ describe('buildVisibleModels', () => {
     expect(entry.task_cost_estimate).toBeUndefined();
   });
 
+  it('takes no speed from the built-in it shadows, and has Fast on the ChatGPT sign-in', () => {
+    const rawMetadata: Record<string, ModelMetadataEntry> = {
+      'model-shared': { provider: 'parent-prov', fast: { cost: 2.5 }, flex: { cost: 0.5 } },
+    };
+    const entry = (sdk: string) => withCustomModels(
+      rawMetadata, [{ name: 'model-shared', model_id: 'model-shared', provider: 'parent-prov' }], () => sdk,
+    )['model-shared'];
+    expect(entry('openai')).not.toHaveProperty('fast');
+    expect(entry('openai')).not.toHaveProperty('flex');
+    // What it spends of the plan is not known, so none is claimed.
+    expect(entry('codex')).toMatchObject({ fast: {} });
+    expect(entry('codex').fast).toEqual({});
+    expect(entry('codex')).not.toHaveProperty('flex');
+  });
+
   it('platform mode: filters by tier, custom models pass', () => {
     const rawApiModels = {
       openai: { models: ['gpt-4o', 'gpt-4o-mini'], display_name: 'OpenAI' },
@@ -641,6 +657,8 @@ describe('withCustomModels on a gateway pick', () => {
   it('reads an id as the server does', () => {
     expect(gatewaySlug('anthropic/claude-sonnet-5.5:beta')).toBe('claude-sonnet-5-5');
     expect(gatewaySlug('GLM-5.3')).toBe('glm-5-3');
+    expect(gatewaySlug('accounts/fireworks/models/kimi-k3p1-pro')).toBe('kimi-k3-1-pro');
+    expect(gatewaySlug('deepseek-pro')).toBe('deepseek-pro');
   });
 
   it("takes the matched built-in's tuning defaults, on its own provider", () => {

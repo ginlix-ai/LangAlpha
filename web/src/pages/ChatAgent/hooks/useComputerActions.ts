@@ -12,7 +12,6 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/components/ui/use-toast';
-import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { queryKeys } from '@/lib/queryKeys';
 import type {
   Computer,
@@ -28,7 +27,6 @@ import type {
 import {
   createComputer,
   deleteComputer,
-  getComputerRemoval,
   makeComputerPrimary,
   reconnectComputer,
   reinstallComputer,
@@ -39,8 +37,9 @@ import {
   archiveComputer,
   startComputer,
   stopComputer,
+  type RemovalMove,
 } from '../utils/api';
-import { apiErrorObject, apiErrorReason } from '@/api/errors';
+import { apiErrorObject, apiErrorReason, isClientError } from '@/api/errors';
 import { entitlementErrorMessage } from '../utils/entitlementErrors';
 import { releaseRemoteControl } from './useRemoteControl';
 import { nameTakenBy } from '../utils/computerName';
@@ -48,6 +47,8 @@ import { tierLabel } from '../components/tierUi';
 import { closeComputerSpec } from './computerPanelStore';
 import {
   addComputerRow,
+  cachedComputer,
+  cachedComputerList,
   CREATE_COMPUTER_MUTATION_KEY,
   fetchComputerList,
   invalidateMachine,
@@ -57,7 +58,8 @@ import {
   RECONNECT_COMPUTER_MUTATION_KEY,
   removeComputerRow,
 } from './useComputers';
-import { isMoveShown, seedWorkspaceMove, waitForMoveEnd, watchMove, WORKSPACE_MOVE_POLL_MS } from './useWorkspaceMove';
+import { clearComputerRemoval, followRemoval, forgetRemoval, isRemovalActive } from './useComputerRemoval';
+import { isMoveShown, seedWorkspaceMove, watchMove } from './useWorkspaceMove';
 import { forgetDeletedWorkspace, invalidateWorkspaceMembership } from './workspaceRowActions';
 
 export type PowerAction = 'start' | 'stop' | 'archive';
@@ -75,6 +77,22 @@ export interface RemoveComputerVariables {
   fingerprint?: string | null;
   /** For the primary: the computer Home moves to first, the removal following once it has. */
   homeTo?: string;
+  /** The workspaces that move elsewhere first instead of being deleted. */
+  move?: RemovalMove;
+  /** Stop the chats and commands running on it first, once a refusal named them. */
+  stopRunning?: boolean;
+}
+
+/** A thread whose work keeps a computer from being removed; neither is said where it is another member's. */
+export interface RunningThread {
+  thread_id: string | null;
+  title: string | null;
+}
+
+/** The threads a refused remove named as running on the computer; empty when work there is not why. */
+export function runningOnComputer(err: unknown): RunningThread[] {
+  const running = apiErrorObject(err)?.running;
+  return Array.isArray(running) ? (running as RunningThread[]) : [];
 }
 
 /**
@@ -83,7 +101,7 @@ export interface RemoveComputerVariables {
  */
 export interface RemoveOutcome extends ComputerRemoveResponse {
   workspaces_deleted: string[];
-  kept: { removal: ComputerRemoval; home: string; homeId: string } | null;
+  kept: { removal: ComputerRemoval; home: string } | null;
 }
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -183,6 +201,28 @@ function tokenRemovalNote(token: ComputerRemoveResponse['token'], t: Translate):
 }
 
 /**
+ * What is running that holds Home on the computer being removed, or null for
+ * any other refusal of its move. The server's sentence is about moving a
+ * workspace, and Home is not among the workspaces the confirmation lists.
+ */
+function homeHeldMessage(code: string | undefined, t: Translate): string | null {
+  switch (code) {
+    case 'turn_active':
+      return t(
+        'computer.removeRefused.turnActive',
+        'A chat in Home is still running. Wait for it to finish or stop it, then remove this computer.',
+      );
+    case 'command_running':
+      return t(
+        'computer.removeRefused.commandRunning',
+        'A command is still running on this computer. Wait for it to end or stop it in its chat, then remove this computer.',
+      );
+    default:
+      return null;
+  }
+}
+
+/**
  * A refused remove, in this app's words for the refusals the route names,
  * else the server's own sentence, else a plain line. `homeMachine` names the
  * machine Home lives on, for a hand-back still owed.
@@ -220,11 +260,49 @@ export function removeRefusalMessage(
     case 'busy':
       return t('computer.removeRefused.busy', 'This computer is busy. Try again in a moment.');
   }
-  return serverMessage || t('computer.removeFailed', "Couldn't remove this computer. Try again.");
+  return homeHeldMessage(code, t) || serverMessage || t('computer.removeFailed', "Couldn't remove this computer. Try again.");
+}
+
+/** Why a workspace could not move off a computer being removed, by the move's code. */
+const MOVE_REASON_KEYS: Readonly<Record<string, string>> = {
+  turn_active: 'computer.removeMove.reason.running',
+  command_running: 'computer.removeMove.reason.running',
+  busy: 'computer.removeMove.reason.busy',
+  no_room: 'computer.removeMove.reason.noRoom',
+  no_backup: 'computer.removeMove.reason.noBackup',
+  source_unavailable: 'computer.removeMove.reason.sourceUnavailable',
+  target_unreachable: 'computer.removeMove.reason.targetUnavailable',
+  target_unavailable: 'computer.removeMove.reason.targetUnavailable',
+  interrupted: 'computer.removeMove.reason.interrupted',
+  cancelled: 'computer.removeMove.reason.cancelled',
+  move_in_progress: 'computer.removeMove.reason.moveInProgress',
+};
+
+/** In this app's words where it has them, else the server's, which name the files a backup could not save. */
+function moveReason(error: { code: string; message: string } | null | undefined, t: Translate): string | undefined {
+  const key = error ? MOVE_REASON_KEYS[error.code] : undefined;
+  return key ? t(key) : error?.message;
+}
+
+/** That a workspace could not move, so the computer stays, and why. */
+export function notMovedMessage(
+  workspace: string,
+  name: string,
+  error: { code: string; message: string } | null | undefined,
+  t: Translate,
+): string {
+  return [
+    t('computer.removeMove.stopped', {
+      workspace,
+      name,
+      defaultValue: "{{workspace}} couldn't be moved, so {{name}} wasn't removed.",
+    }),
+    moveReason(error, t),
+  ].filter(Boolean).join(' ');
 }
 
 /**
- * Why a removal that waited on Home's move off the computer did not happen;
+ * Why a removal that waited on moves off the computer did not happen;
  * null while it still waits. `home` is the computer Home is on now.
  */
 export function removalEndedMessage(
@@ -233,10 +311,19 @@ export function removalEndedMessage(
   t: Translate,
 ): string | null {
   switch (removal.state) {
+    case 'workspaces_not_moved':
+      return [
+        notMovedMessage(removal.workspace_name ?? '', name, removal.error, t),
+        removal.moved
+          ? t('computer.removeMove.alreadyMoved', { count: removal.moved })
+          : null,
+      ].filter(Boolean).join(' ');
     case 'home_did_not_move':
-      return removal.error?.message || t('computer.removeHome.failed', "Couldn't move Home, so nothing was removed. Try again.");
+      return homeHeldMessage(removal.error?.code, t) || removal.error?.message || t('computer.removeHome.failed', "Couldn't move Home, so nothing was removed. Try again.");
     case 'not_removed':
-      return `${t('computer.removeHome.movedNotRemoved', "Home moved to {{home}}, but {{name}} wasn't removed.", { home, name })} ${removeRefusalMessage(removal.error?.code, removal.error?.message, t, home)}`;
+      return `${removal.moved
+        ? t('computer.removeMove.movedNotRemoved', "Its workspaces moved, but {{name}} wasn't removed.", { name })
+        : t('computer.removeHome.movedNotRemoved', "Home moved to {{home}}, but {{name}} wasn't removed.", { home, name })} ${removeRefusalMessage(removal.error?.code, removal.error?.message, t, home)}`;
     default:
       return null;
   }
@@ -248,16 +335,13 @@ export function primaryName(computers: readonly Computer[] | undefined): string 
 }
 
 /**
- * Read the removal waiting on Home's move off `computerId` until it has
- * settled. Home's move has ended by now, and its runner settles the removal
- * as it ends, so this waits seconds, not the move.
+ * The removal the computer's row, read afresh, tells of: one under way, or one
+ * that ended since `before`. Null when there is none, or it can't be read.
  */
-async function removalSettled(computerId: string): Promise<ComputerRemoval> {
-  for (;;) {
-    const removal = await getComputerRemoval(computerId);
-    if (removal.state !== 'waiting_for_home') return removal;
-    await new Promise((resolve) => setTimeout(resolve, WORKSPACE_MOVE_POLL_MS));
-  }
+async function removalSince(queryClient: QueryClient, computerId: string, before: ComputerRemoval | null | undefined): Promise<ComputerRemoval | null> {
+  const list = await fetchComputerList(queryClient).catch(() => null);
+  const removal = list?.computers.find((c) => c.computer_id === computerId)?.removal;
+  return removal && (removal.move_id !== before?.move_id || isRemovalActive(removal)) ? removal : null;
 }
 
 /** What an optimistic edit puts back when the server refuses it. */
@@ -455,34 +539,45 @@ export function useComputerActions() {
   // moved off it meanwhile still exists. An older backend does not say which,
   // and there every one named went.
   //
-  // Removing the primary moves Home first, and the server removes the
-  // computer once Home has moved: the removal follows Home's move here and
-  // reads how it ended off the row. All on the hook, not on `mutate`, so it
-  // still settles once the dialog is gone: a removal that did not happen is
-  // told by the dialog showing Home's move, or else by a toast.
+  // One that moves workspaces or Home off first is only accepted by its
+  // request, and is followed here until it ends. All on the hook, not on
+  // `mutate`, so it still settles once the dialog is gone: a removal that did
+  // not happen is told by the dialog showing it, or else by a toast.
   const remove = useMutation({
-    mutationFn: async ({ computerId, removeKey, workspaceIds, deleteFiles, homeTo }: RemoveComputerVariables): Promise<RemoveOutcome> => {
-      const res = await deleteComputer(computerId, { removeKey, deleteWorkspaces: workspaceIds, deleteFiles, homeTo });
+    mutationFn: async ({ computerId, removeKey, workspaceIds, deleteFiles, homeTo, move, stopRunning }: RemoveComputerVariables): Promise<RemoveOutcome> => {
+      clearComputerRemoval(queryClient, computerId);
+      const before = cachedComputer(queryClient, computerId)?.removal;
+      let res: ComputerRemoveResponse;
+      let accepted: ComputerRemoval | null;
+      try {
+        res = await deleteComputer(computerId, { removeKey, deleteWorkspaces: workspaceIds, deleteFiles, homeTo, move, stopRunning });
+        accepted = res.move_id ? { state: move ? 'moving_workspaces' : 'waiting_for_home', move_id: res.move_id, error: null } : null;
+      } catch (err) {
+        // Only the answer may have been lost, which the computer's row tells.
+        accepted = isClientError(err) ? null : await removalSince(queryClient, computerId, before);
+        if (!accepted) throw err;
+        res = { key: null, files: null, token: null, move_id: accepted.move_id };
+      }
       const removed = { ...res, workspaces_deleted: res.workspaces_deleted ?? [...workspaceIds], kept: null };
-      if (!res.move_id) return removed;
-      const homeId = (await queryClient.ensureQueryData(homeWorkspaceQuery(queryClient))).workspace_id;
-      await waitForMoveEnd(queryClient, { workspace_id: homeId, move_id: res.move_id });
-      const removal = await removalSettled(computerId);
+      if (!accepted) return removed;
+      const removal = await followRemoval(queryClient, computerId, accepted);
       if (removal.state === 'removed') {
         // What it left behind, as a removal answering at once would have said.
         return { ...removed, ...removal.removed, workspaces_deleted: removal.removed?.workspaces_deleted ?? [...workspaceIds] };
       }
-      const { computers } = await fetchComputerList(queryClient);
-      return { ...removed, workspaces_deleted: [], kept: { removal, home: primaryName(computers), homeId } };
+      const list = await fetchComputerList(queryClient).catch(() => cachedComputerList(queryClient));
+      // Only the removal itself was refused, so Home is where it was sent, which an older list doesn't say.
+      const home = (removal.state === 'not_removed' && cachedComputer(queryClient, homeTo)?.name) || primaryName(list?.computers);
+      return { ...removed, workspaces_deleted: [], kept: { removal, home } };
     },
-    onSuccess: (res, { computerId, name, fingerprint, workspaceIds, folder }) => {
+    onSuccess: (res, { computerId, name, fingerprint, workspaceIds, move, folder }) => {
       if (res.kept) {
         // Some of the workspaces named may have gone before a refusal.
-        if (workspaceIds.length) invalidateWorkspaceMembership(queryClient);
+        if (workspaceIds.length || move) invalidateWorkspaceMembership(queryClient);
         invalidateMachine(queryClient);
-        const { removal, home, homeId } = res.kept;
+        const { removal, home } = res.kept;
         const message = removalEndedMessage(removal, { name, home }, t);
-        if (message && !isMoveShown(homeId)) {
+        if (message && !isMoveShown(computerId)) {
           toast({
             variant: 'destructive',
             title: t('computer.removeFailedNamed', "Couldn't remove {{name}}", { name }),
@@ -494,7 +589,7 @@ export function useComputerActions() {
       removeComputerRow(queryClient, computerId);
       queryClient.removeQueries({ queryKey: queryKeys.computers.storage(computerId) });
       for (const id of res.workspaces_deleted) forgetDeletedWorkspace(queryClient, id);
-      if (workspaceIds.length) invalidateWorkspaceMembership(queryClient);
+      if (workspaceIds.length || move) invalidateWorkspaceMembership(queryClient);
       invalidateMachine(queryClient);
       if (fingerprint) void releaseRemoteControl(queryClient, { onlyFor: fingerprint });
       // A key, files or a token left behind are the user's to remove, and the
@@ -514,7 +609,10 @@ export function useComputerActions() {
     // A refusal can mean the row moved under the dialog (a workspace landed,
     // a start began), so the list re-reads to show why. One that came once
     // some named workspaces were deleted says which, and those are forgotten.
-    onError: (err, { workspaceIds }) => {
+    // One whose answer was lost, or that was lost sight of, may be going on all
+    // the same: the row says whether it is, with nothing read here to hide it.
+    onError: (err, { computerId, workspaceIds }) => {
+      forgetRemoval(queryClient, computerId);
       invalidateMachine(queryClient);
       for (const id of deletedBeforeRefusal(err)) forgetDeletedWorkspace(queryClient, id);
       if (workspaceIds.length) invalidateWorkspaceMembership(queryClient);

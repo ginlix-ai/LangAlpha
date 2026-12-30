@@ -1,4 +1,5 @@
 import { coerceMcpName, parseMcpServersJson, type ParsedImportServer } from './mcpImport';
+import type { Problem } from './mcpSchemas';
 import type { McpTransport } from '../../utils/api';
 
 /**
@@ -13,8 +14,7 @@ export type EntryParse =
   | { kind: 'remote'; transport: 'http' | 'sse'; url: string }
   | { kind: 'command'; command: string; args: string[] }
   | { kind: 'json'; server: ParsedImportServer; more: number }
-  | { kind: 'json-error'; error: string }
-  | { kind: 'command-error'; error: string };
+  | { kind: 'invalid'; problem: Problem };
 
 /**
  * Split a command line the way a shell would, reporting a quote that never
@@ -80,18 +80,17 @@ export function parseEntry(raw: string): EntryParse {
   if (!text) return { kind: 'empty' };
   if (text.startsWith('{')) {
     const res = parseMcpServersJson(text);
-    const first = res.servers.find((s) => !s.error) ?? res.servers[0];
-    if (res.error || !first || first.error) {
-      return { kind: 'json-error', error: res.error ?? first?.error ?? '' };
-    }
-    return { kind: 'json', server: first, more: res.servers.length - 1 };
+    const server = res.servers.find((s) => !s.error);
+    if (server) return { kind: 'json', server, more: res.servers.length - 1 };
+    const problem = res.error ?? res.servers[0]?.error;
+    return { kind: 'invalid', problem: problem ?? { key: 'mcp:import.noServers' } };
   }
   // A bare URL, possibly followed by nothing: `https://` is the whole tell.
   if (/^https?:\/\//i.test(text) && !/\s/.test(text)) {
     return { kind: 'remote', transport: 'http', url: text };
   }
   const { argv, unterminated } = scanCommand(text);
-  if (unterminated) return { kind: 'command-error', error: 'Unterminated quote in command.' };
+  if (unterminated) return { kind: 'invalid', problem: { key: 'mcp:modal.openQuote' } };
   if (argv.length === 0) return { kind: 'empty' };
   const [command, ...args] = argv;
   return { kind: 'command', command, args };

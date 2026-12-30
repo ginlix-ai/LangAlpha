@@ -37,15 +37,15 @@ import type { WidgetRenderProps } from '../types';
 
 type AutomationsConfig = { limit?: number };
 
-/** The census in the page's own words and order, for the agent's copy. */
-const CENSUS_WORDS: ReadonlyArray<[keyof AutomationCensus, string]> = [
-  ['attention', 'need attention'],
-  ['running', 'running'],
-  ['scheduled', 'scheduled'],
-  ['watching', 'watching'],
-  ['paused', 'paused'],
-  ['off', 'switched off'],
-  ['finished', 'finished'],
+/** The census in the page's order: `agent` words a state in the agent's copy, `key` on the reader's card. */
+const CENSUS: ReadonlyArray<{ state: keyof AutomationCensus; agent: string; key: string }> = [
+  { state: 'attention', agent: 'need attention', key: 'automation:censusAttention' },
+  { state: 'running', agent: 'running', key: 'automation:censusRunning' },
+  { state: 'scheduled', agent: 'scheduled', key: 'automation:censusScheduled' },
+  { state: 'watching', agent: 'watching', key: 'automation:censusWatching' },
+  { state: 'paused', agent: 'paused', key: 'automation:censusPaused' },
+  { state: 'off', agent: 'switched off', key: 'automation:censusOff' },
+  { state: 'finished', agent: 'finished', key: 'automation:censusFinished' },
 ];
 
 function triggerLabel(a: Automation, t: TFunction): string {
@@ -243,8 +243,10 @@ function AutomationsWidget({ instance }: WidgetRenderProps<AutomationsConfig>) {
       }));
       // The page header's census, so the agent reads the states the reader sees.
       const counts = { total: automations.length, ...automationCensus(automations) };
-      const summary = CENSUS_WORDS.filter(([key]) => counts[key])
-        .map(([key, word]) => `${counts[key]} ${word}`)
+      const present = CENSUS.filter(({ state }) => counts[state]);
+      const census = present.map(({ state, key }) => t(key, { count: counts[state] })).join(' · ');
+      const summary = present
+        .map(({ state, agent }) => `${counts[state]} ${agent}`)
         .join(', ');
       const body = automations.length
         ? (summary ? `**${summary}**\n\n` : '') +
@@ -261,7 +263,7 @@ function AutomationsWidget({ instance }: WidgetRenderProps<AutomationsConfig>) {
         widget_type: 'automations.list',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.automations.title')} · ${counts.total}`,
-        description: counts.total ? summary || `${counts.total} automations` : 'empty',
+        description: counts.total ? census || t('dashboard:widgets.context.automations', { count: counts.total }) : t('dashboard:widgets.context.empty'),
         captured_at: new Date().toISOString(),
         text,
         data: { counts, automations },

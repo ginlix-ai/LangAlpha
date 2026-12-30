@@ -7,8 +7,8 @@
  */
 import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
-import type { ArtifactDestinationRule, ArtifactDestinations, ArtifactThread } from '@/types/api';
-import { commentDestinations, defaultsTo, type CommentIntent, type CommentRoute } from '../destinations';
+import type { ArtifactDestinationRule, ArtifactDestinations, ArtifactThread, DestinationBot } from '@/types/api';
+import { commentDestinations, defaultsTo, listedBots, type CommentIntent, type CommentRoute } from '../destinations';
 import type { CommentTarget } from '../../../utils/api/artifacts';
 
 const t = ((key: string) => key) as unknown as TFunction;
@@ -149,5 +149,44 @@ describe('the composer docking under the file', () => {
     ['stays in the chat with no thread yet', at(BESIDE), undefined, false],
   ])('%s', (_rule, fallback, chatThread, docks) => {
     expect(defaultsTo(fallback, chatThread)).toBe(docks);
+  });
+});
+
+describe('with bots', () => {
+  const bot = (name: string): DestinationBot => ({ bot_id: name, name, handle: name.toLowerCase(), avatar: null, thread_id: `th-${name}` });
+  const bots = ['Tully', 'Pip', 'Wren', 'Scout'].map(bot);
+
+  it('lists three however many there are, those named first in that order', () => {
+    const names = (first: (string | null)[]) => listedBots(bots, first).map((b) => b.name);
+    expect(names([])).toEqual(['Tully', 'Pip', 'Wren']);
+    expect(names(['th-Scout', null, 'th-Scout', 'th-Wren'])).toEqual(['Scout', 'Wren', 'Tully']);
+  });
+
+  it('tells two of one name apart by their handles, wherever a menu names them', () => {
+    const twins = [bot('Wren'), { ...bot('Wren'), bot_id: 'w2', handle: 'wren-2', thread_id: 'th-w2' }, bot('Pip')];
+    const read = commentDestinations(t, answer('bot', 'th-w2', { bots: twins }), at(BESIDE));
+    expect(read.bots.map((b) => b.name)).toEqual(['Wren @wren', 'Wren @wren-2', 'Pip']);
+    expect(read.holder?.name).toBe('Wren @wren-2');
+    expect(read.choices[0]).toMatchObject({ label: 'Wren @wren-2', isDefault: true });
+  });
+
+  it('gives the file to the bot that sent out the work, from any chat, and names it by the bot', () => {
+    const read = commentDestinations(t, answer('bot', 'th-Wren', { bots }), at(BESIDE));
+    expect(read.holder?.name).toBe('Wren');
+    expect(read.choices[0]).toMatchObject({ label: 'Wren', isDefault: true, tag: 'pageViewer:comments.holderTag' });
+    expect(read.targetFor(null, 'send')).toEqual(send(at('th-Wren')));
+    expect(read.choices.filter((c) => c.bot).map((c) => c.label).sort()).toEqual(['Pip', 'Scout', 'Tully', 'Wren']);
+  });
+
+  it('says no bot has a file whose comments only follow the chat that is open, a bot\'s chat included', () => {
+    const read = commentDestinations(t, answer('beside', 'th-Pip', { bots, beside: thread('th-Pip') }), at('th-Pip'));
+    expect(read.holder).toBeNull();
+    expect(read.canBind).toBe(true);
+    expect(read.choices[0]).toMatchObject({ label: 'Pip', tag: 'pageViewer:comments.besideTag' });
+  });
+
+  it('offers no bind to the bot that already has it', () => {
+    const read = commentDestinations(t, answer('bot', 'th-Wren', { bots, beside: thread('th-Wren') }), at('th-Wren'));
+    expect(read.canBind).toBe(false);
   });
 });

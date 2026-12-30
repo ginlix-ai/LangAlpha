@@ -1,5 +1,4 @@
-import { useTranslation } from 'react-i18next';
-
+import { useHereT } from '@/lib/hereT';
 import type { Computer } from '@/types/api';
 
 import { computerSourceLabel, rowsShowProvider } from '../components/providerUi';
@@ -15,7 +14,7 @@ export function useComputerSource(
   computers: readonly Computer[],
   options: { enabled: boolean },
 ): (computer: Computer) => string | null {
-  const { t } = useTranslation();
+  const t = useHereT();
   const { data } = useComputerProviders(options);
   const thisMac = useThisMac(options);
   const shown = rowsShowProvider(data?.providers, computers);

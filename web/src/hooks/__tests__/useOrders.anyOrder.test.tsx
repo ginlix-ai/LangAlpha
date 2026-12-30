@@ -5,12 +5,19 @@ import { queryKeys } from '@/lib/queryKeys';
 import type { OrderAttempt, OrderPage } from '@/pages/ChatAgent/utils/api';
 import { renderHookWithProviders } from '@/test/utils';
 import { useOrder } from '../useOrders';
+import { useHasAnyOrder } from '../useOrdersVisible';
 
 const getOrder = vi.fn();
+const getOrders = vi.fn();
 
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/pages/ChatAgent/utils/api')>()),
   getOrder: (...args: unknown[]) => getOrder(...args),
+}));
+
+vi.mock('@/pages/ChatAgent/utils/api/orders', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/pages/ChatAgent/utils/api/orders')>()),
+  getOrders: () => getOrders(),
 }));
 
 const ROW = { attempt_id: 'a-1', status: 'filled' } as OrderAttempt;
@@ -63,4 +70,13 @@ describe('useOrder and the nav gate', () => {
     await waitFor(() => expect(result.current.data).toEqual(ROW));
     expect(queryClient.getQueryState(queryKeys.orders.any())?.isInvalidated).toBe(false);
   });
+});
+
+// The Brokerages section draws nothing until this answers.
+it('answers no when the read fails, rather than never', async () => {
+  getOrders.mockRejectedValue(new Error('down'));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { result } = renderHookWithProviders(() => useHasAnyOrder(), { queryClient });
+  expect(result.current).toBeUndefined();
+  await waitFor(() => expect(result.current).toBe(false));
 });

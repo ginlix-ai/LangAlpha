@@ -6,17 +6,16 @@
  * The path is relative for the same reason, since Node does not know the `@`
  * alias.
  */
-import { SPRING_FOLD } from '../../../../lib/motion';
+import { DURATION, EASE_COLLAPSE } from '../../../../lib/motion';
 
 /** Minimum time a just-completed item stays in the live zone before folding. */
 export const MIN_LIVE_EXPOSURE_MS = 1800;
 
 /** The height a leaving row gives back. It is a fold, not the exit: the row
- *  has faded out before its box is gone. A spring, because the row arriving
- *  under it opens on one, and two near-identical curves trade the height
- *  between them so the zone barely moves. A fold-length tween closed ahead
- *  of the arrival, and the page moved by the difference. */
-export const ROW_FOLD = SPRING_FOLD;
+ *  has faded out before its box is gone. The count that takes the place of the
+ *  rows it counts opens on it too, so the two trade height in step. A tween, which
+ *  arrives: a spring's tail kept what is below creeping up for 200ms more. */
+export const ROW_FOLD = { duration: DURATION.fold, ease: EASE_COLLAPSE };
 
 /** How long a newer step runs before it takes the status line from the one
  *  on it, so a call that returns at once never flashes past. The first step

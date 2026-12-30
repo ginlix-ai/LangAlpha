@@ -26,7 +26,7 @@ const FRAMER_ONLY_PROPS = new Set([
  *  easing curves are the real ones: the transcript's scroll engine lands on
  *  them. */
 export async function framerMock() {
-  const { cubicBezier } = await vi.importActual<typeof import('@/lib/framer')>('@/lib/framer');
+  const { cubicBezier, PresenceContext, usePresence } = await vi.importActual<typeof import('@/lib/framer')>('@/lib/framer');
   const createEl = React.createElement as (type: unknown, props?: unknown, ...children: unknown[]) => React.ReactElement;
   // Cached per tag: a fresh stub identity per access would remount ChatView's
   // subtree on every rerender, and with it the scroll controller.
@@ -55,6 +55,8 @@ export async function framerMock() {
     useSpring: (v: unknown) => ({ get: () => v, set: () => {}, on: () => () => {} }),
     useReducedMotion: () => false,
     useIsPresent: () => true,
+    PresenceContext,
+    usePresence,
     cubicBezier,
   };
 }
@@ -80,6 +82,7 @@ export function chatInputMock() {
 /** Idle-state return for the mocked useChatMessages. */
 const baseChatState = () => ({
   messages: [] as Record<string, unknown>[],
+  queuedTurns: [],
   isLoading: false,
   hasActiveSubagents: false,
   awaitingReportBack: false,

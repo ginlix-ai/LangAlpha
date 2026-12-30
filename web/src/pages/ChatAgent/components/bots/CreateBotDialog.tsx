@@ -7,6 +7,13 @@
  * Done, so opening one swaps the dialog's body instead of growing it.
  * Everything starts at a default; the bot's settings change all of it later
  * but where it works.
+ *
+ * Someone who may make a bot in one of their shared workspaces first picks
+ * where it lives: just them, or one of those workspaces, the one the dialog
+ * was opened from picked to start with. A workspace bot needs a written
+ * description, runs in its workspace for everyone the workspace reaches, and
+ * is made through the workspace bots' own route; the create step says what
+ * that means.
  */
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
@@ -15,19 +22,22 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useBotOptions, useCreateBot } from '@/hooks/useBots';
+import { useBotWorkspaceChoices, useCreateWorkspaceBot } from '@/hooks/useWorkspaceBots';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { ComposerPopoverHost } from '@/components/ui/chat-input.composerPopover';
 import { botRefusal } from '@/api/botRefusal';
-import { apiErrorReason } from '@/api/errors';
+import { apiErrorObject, apiErrorReason } from '@/api/errors';
 import { cn } from '@/lib/utils';
 import { BOT_NAME_MAX, isValidBotHandle } from '@/lib/bots';
 import type { Bot } from '@/types/bots';
+import type { BotWorkspace } from '@/types/workspaceBots';
 import type { CharacterLook } from '@/components/botCharacter';
 import { useComputersPanel } from '../../hooks/computerPanelStore';
-import { botChatPath } from '../../utils/chatRoutes';
+import { botChatPath, workspaceBotSettingsPath } from '../../utils/chatRoutes';
 import { HandleInput, HandleNote } from './botFields';
 import { DescribeStep } from './createBot/DescribeStep';
-import { DEFAULT_BOT_SETUP, botCreateBody, type BotSetup } from './createBot/draft';
+import { DEFAULT_BOT_SETUP, botCreateBody, workspaceBotCreateBody, type BotSetup } from './createBot/draft';
+import { WorkspacePicker } from './createBot/WorkspacePicker';
 import { botPresets, presetSetup, type BotPreset } from './createBot/presets';
 import { NewBotLook, NewBotLookPage } from './createBot/NewBotLook';
 import { useNewBotLook } from './createBot/lookState';
@@ -54,6 +64,21 @@ interface CreateBotDialogProps {
   onOpenChange: (open: boolean) => void;
   /** After the bot is made and its conversation opened. */
   onCreated?: (bot: Bot) => void;
+  /** The workspace the create was started from: picked to start with where
+   *  the person may make a bot in it. */
+  workspaceId?: string | null;
+}
+
+/** The refusal of a workspace bot's handle (another of the workspace's bots
+ *  has it), apart from its other 409s. */
+function sharedHandleTaken(err: unknown): boolean {
+  return apiErrorObject(err)?.type === 'handle_taken';
+}
+
+/** The refusal of a workspace bot where only the workspace's managers may
+ *  make one. */
+function makersManagersOnly(err: unknown): boolean {
+  return apiErrorObject(err)?.type === 'bot_makers_managers';
 }
 
 export default function CreateBotDialog(props: CreateBotDialogProps) {
@@ -70,10 +95,19 @@ export default function CreateBotDialog(props: CreateBotDialogProps) {
 
 /** One opening of the dialog and its form, whose own requests say when it
  *  may not close. */
-function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProps) {
+function CreateBotSession({ open, onOpenChange, onCreated, workspaceId }: CreateBotDialogProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const create = useCreateBot();
+  const createShared = useCreateWorkspaceBot();
+  // The shared workspaces they may make a bot in; none, and the dialog is as
+  // it always was. Until the person picks, the one it was opened from is
+  // picked, once the list says they may make one there.
+  const ownerChoices = useBotWorkspaceChoices();
+  const [pickedOwner, setOwner] = useState<BotWorkspace | null | undefined>(undefined);
+  const owner = pickedOwner !== undefined ? pickedOwner
+    : ownerChoices.find((choice) => choice.workspace_id === workspaceId) ?? null;
+  const ownerName = owner?.name ?? '';
   // Creating a workspace may send the person to Computers. Release this
   // dialog's focus trap until they return, keeping the bot draft here.
   const { panel: computersPanel, specComputerId } = useComputersPanel();
@@ -126,7 +160,7 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
 
   // True from the press of Create, the options request before it included.
   const [preparing, setPreparing] = useState(false);
-  const sending = create.isPending || preparing;
+  const sending = create.isPending || createShared.isPending || preparing;
   const trimmedName = field.name.trim();
   const canCreate = !!trimmedName && isValidBotHandle(field.handle) && !sending;
   // While a request runs the dialog stays open.
@@ -141,6 +175,8 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
 
   const goToNames = async (learn: boolean) => {
     if ((!learn && !trimmedDescription) || names.state.first) return;
+    // A workspace bot's description is its editors' to write.
+    if (learn && owner) return;
     const about = learn ? null : trimmedDescription;
     setLearns(learn);
     // The names on show were made for this: going back and on again without
@@ -180,20 +216,33 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
       }
       filled = { ...setup, ...presetSetup(setup.presetWaiting, got) };
     }
+    const draft = {
+      ...filled,
+      description: learns ? null : trimmedDescription,
+      name: trimmedName,
+      handle: field.handle,
+      avatar: look.shown,
+    };
     try {
-      const bot = await create.mutateAsync(botCreateBody({
-        ...filled,
-        description: learns ? null : trimmedDescription,
-        name: trimmedName,
-        handle: field.handle,
-        avatar: look.shown,
-      }));
+      if (owner) {
+        // Its maker lands on its settings, where its calls and memory are.
+        const bot = await createShared.mutateAsync(workspaceBotCreateBody(draft, owner.workspace_id));
+        close();
+        onCreated?.(bot);
+        navigate(workspaceBotSettingsPath(bot.bot_id));
+        return;
+      }
+      const bot = await create.mutateAsync(botCreateBody(draft));
       close();
       onCreated?.(bot);
       navigate(botChatPath(bot), { state: { workspaceId: bot.thread_workspace_id } });
     } catch (err) {
       const refusal = botRefusal(err);
-      if (refusal?.field === 'handle') {
+      // A workspace bot's other 409s are said as a whole.
+      const handleTaken = owner ? sharedHandleTaken(err) : refusal?.field === 'handle';
+      if (owner && makersManagersOnly(err)) {
+        setFormError(t('bots:create.makersManagers', { workspace: ownerName }));
+      } else if (handleTaken) {
         field.refuseHandle(t('bots:create.handleTaken', { handle: field.handle }));
         handleRef.current?.focus();
       } else if (refusal?.field === 'model') {
@@ -207,7 +256,7 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
   const form = step === 'look' ? (
     <NewBotLookPage look={look} name={trimmedName} onCancel={() => leavePage(false)} onDone={() => leavePage(true)} />
   ) : step === 'customize' ? (
-    <CustomizePage setup={setup} options={options} onChange={changeSetup} onCancel={() => leavePage(false)} onDone={() => leavePage(true)} />
+    <CustomizePage apart={!!owner} setup={setup} options={options} onChange={changeSetup} onCancel={() => leavePage(false)} onDone={() => leavePage(true)} />
   ) : step === 'describe' ? (
     <DescribeStep
       description={description}
@@ -219,6 +268,10 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
       onContinue={() => void goToNames(false)}
       onNotSure={() => void goToNames(true)}
       onCancel={close}
+      owner={ownerChoices.length > 0 ? (
+        <WorkspacePicker choices={ownerChoices} value={owner} onChange={setOwner} disabled={!!names.state.first} />
+      ) : undefined}
+      sharedWith={owner ? ownerName : null}
     />
   ) : (
     <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
@@ -283,6 +336,8 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
       <HandleNote id={ids.handleNote} handle={field.handle} error={field.error} />
 
       <SetupPickers
+        shared={!!owner}
+        sharedWith={owner ? ownerName : null}
         disabled={sending}
         livesIn={setup.livesIn}
         model={{ model: setup.model, effort: setup.effort }}
@@ -293,12 +348,19 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
       />
 
       <StartOptions
+        apart={!!owner}
         setup={setup}
         options={options}
         onCustomize={() => setAt({ step: 'customize', opened: setup })}
         focusCustomize={at.step === 'name' && at.returnTo === 'customize'}
         disabled={sending}
       />
+
+      {owner && (
+        <p data-testid="shared-bot-disclosure" className="rounded-lg border px-3 py-2.5 text-[0.8125rem] leading-relaxed" style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-secondary)' }}>
+          {t('bots:create.sharedDisclosure', { workspace: ownerName })}
+        </p>
+      )}
 
       {formError && (
         <p role="alert" className="text-[0.8125rem]" style={{ color: 'var(--color-loss)' }}>{formError}</p>

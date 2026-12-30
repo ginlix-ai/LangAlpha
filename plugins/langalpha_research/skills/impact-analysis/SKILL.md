@@ -91,7 +91,7 @@ Rank by sign first, then magnitude, timing, confidence, directness and priced-in
 For each name in the top rows, pull three readings against the freeze-time as-of and one common base date set at the event:
 
 - **The move since the event**, from `get_daily_prices`, with the same base and end dates for every name in the table.
-- **The revision direction**, from the dated rating changes since the event in `yf_analysis` MCP `get_upgrades_downgrades` (`gradedate`, `fromgrade`, `tograde`) against the current consensus in `get_earnings_estimates`; no tool carries a consensus time series, so a row that needs the estimate level before the event labels it an evidence gap rather than inferring it.
+- **The revision direction**, from the dated rating changes since the event in `yf_analysis` MCP `get_upgrades_downgrades` (`grade_date`, `from_grade`, `to_grade`) against the current consensus in `get_earnings_estimates`; no tool carries a consensus time series, so a row that needs the estimate level before the event labels it an evidence gap rather than inferring it.
 - **The multiple against its own range**, from `get_financial_ratios`: `price_to_earnings_ratio` in the `ratios` list, `ev_to_ebitda` in `key_metrics`.
 
 Then one of two labels per name, decided by the test in `.agents/skills/research-conventions/references/judgment.md` under "Priced in":

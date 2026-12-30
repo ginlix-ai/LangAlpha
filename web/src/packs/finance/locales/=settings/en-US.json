@@ -1,9 +1,21 @@
 {
+  "features": {
+    "groups": {
+      "dashboard": {
+        "title": "Dashboard and Market View",
+        "description": "What your dashboard and Market View show."
+      }
+    }
+  },
   "desktop": {
     "menubarIconDesc": "Markets, your portfolio and the agent's activity, a click away.",
     "notifyWakeup": "Wakeups and price alerts",
     "notifyWakeupDesc": "When the agent checks back in on its own, or a price alert fires.",
     "notifyStartedDesc": "A silent notice as a price alert or automation begins, replaced by its result. A wakeup tells you only when it found something."
+  },
+  "speed": {
+    "wakeupsDesc": "Times the agent comes back to a chat by itself, on a price, an order or a clock.",
+    "backgroundDesc": "Market briefs, bot notes and other work nobody is waiting on."
   },
   "menubar": {
     "signedOut": {

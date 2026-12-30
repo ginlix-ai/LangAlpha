@@ -25,7 +25,7 @@ const source = `
 `;
 const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
 const worker = new Worker(url);
-const timer = setTimeout(() => finish({error:'Drawing timed out.'}), 2000);
+const timer = setTimeout(() => finish({error:'Drawing timed out.', timedOut:true}), 2000);
 function finish(result) {
   clearTimeout(timer);
   worker.terminate();

@@ -8,7 +8,7 @@
 - **Bash** starts a fresh shell each call, in your workspace folder. `cd` and `export` do not carry over, and stderr comes back merged with stdout.
 - ExecuteCode calls wait for a free CPU slot, one per CPU of the computer, shared with other threads, subagents and sibling workspaces, so parallel ExecuteCode calls queue. Bash does not. A run moved to the background gives its slot up.
 - `os.cpu_count()` and `nproc` report the host machine, not your share. `OMP_NUM_THREADS` holds your CPU count; size worker pools from it.
-- One disk serves every workspace on the computer, and `df -h /` shows it. The low-disk warning comes late, so check before writing large data.
+- One disk serves every workspace on the computer, and `df -h /` shows it. Part of what it shows as used may be the Drive's cache of files you read, which makes way as you write. The low-disk warning comes late, so check before writing large data.
 
 ## What survives
 

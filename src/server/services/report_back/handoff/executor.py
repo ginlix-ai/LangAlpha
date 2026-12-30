@@ -324,6 +324,7 @@ async def execute_report_back(job: dict) -> None:
             dispatch_gen=dispatch_gen,
             still_due=_still_due,
             set_aside_card_of=card_run,
+            payload=payload,
         )
 
         if outcome == "lost":
@@ -730,6 +731,7 @@ async def _post_report_back(
     dispatch_gen: str | None = None,
     still_due=None,
     set_aside_card_of: str | None = None,
+    payload: dict | None = None,
 ) -> tuple[str, str | None]:
     """POST the synthetic report-back message to the Chief of Staff thread.
 
@@ -741,7 +743,7 @@ async def _post_report_back(
     ``"deleted"`` (caller discards the watch) / ``"lost"`` (caller stops,
     no teardown) / ``"superseded"`` (no turn started, nothing to tear down).
     """
-    from src.server.services.report_back.notify_turn import post_notification_turn
+    from src.server.services.report_back.notify_turn import as_old_as, post_notification_turn
 
     analyst_thread_id, origin = owed.analyst_thread_id, owed.origin
     message, report_source = await report_message(owed)
@@ -759,6 +761,7 @@ async def _post_report_back(
         # metadata so its consumption watch_clear is fenced to THIS incarnation.
         "origin_dispatch_gen": dispatch_gen,
         "report_source": report_source.model_dump(exclude_none=True),
+        **await as_old_as(payload or {}, owed.run_id),
     }
     # Where the work was asked for: the turn is reminded, and each automation
     # run a request came from rides into its config so a send to a run's

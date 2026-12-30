@@ -651,6 +651,23 @@ class TestSummaryFallback:
         assert summary.source == "fallback"
         assert expected in summary.text
 
+    def test_a_fast_turns_model_is_the_same_model_and_writes_at_standard_speed(self):
+        from harness.agent.middleware.compaction.compact import Summarizer
+        from harness.agent.middleware.compaction.summarize import is_other_model
+        from src.llms.llm import create_llm
+
+        def client(**kwargs):
+            return create_llm("deepseek-v4.1-flash-fireworks", api_key="k", **kwargs)
+
+        fast, standard, spare = client(speed="fast"), client(), _summary_model("spare")
+        assert not is_other_model(standard, fast)
+
+        def tried_after(model, fallback=None):
+            return Summarizer(model, limit=1, counter=len, fallback=fallback)._next(fast)
+
+        assert tried_after(standard, spare) is spare
+        assert tried_after(_summary_model("picked")).model == standard.model
+
 
 class TestMaybeDisableStreaming:
     """Codex OAuth proxy rejects stream=false with '400 Stream must be set to true'.

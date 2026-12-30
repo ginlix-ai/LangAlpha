@@ -1,67 +1,72 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import { findTriggerIndex, refreshSideChat, sameMention } from './chat-input.helpers';
-import type { ChipContext, FileMention, MentionedFile } from './chat-input.types';
+import { botMention, heldInDraft, tokensByPlace, withAdded } from './chat-input.draftTokens';
+import { threadMention } from './chat-input.threadMentions';
+import type { BotMention, ChipContext, FileMention, MentionedFile, ThreadMention } from './chat-input.types';
+import type { MentionRow } from './chat-input.mentionMenu';
+import { useMentionMenu, type MentionPlace } from './chat-input.useMentionMenu';
+
+/** What a picked row is held as. One the draft has already keeps the token it has there. */
+function picked(row: MentionRow, mentions: readonly MentionedFile[], draft: string): FileMention | ThreadMention | BotMention {
+  if (row.kind === 'file') return { kind: 'file', path: row.path };
+  const { taken, left } = tokensByPlace(mentions, draft);
+  const mention = row.kind === 'bot' ? botMention(row.bot, taken, left) : threadMention(row.thread, taken, left);
+  const known = heldInDraft([...mentions], draft).find((f) => sameMention(f, mention));
+  return known?.kind === mention.kind ? { ...mention, token: known.token } : mention;
+}
 
 /**
- * The `@file` mention machine: trigger detection, filtering, selection, pill
- * bookkeeping and menu keyboard navigation. Rendering lives in
- * `MentionAutocompleteList`.
+ * The `@` machine: trigger detection, the menu of threads and bots
+ * (`useMentionMenu`) or of files, picking and its keys, and what the draft
+ * holds beside its words. Rendering lives in `MentionList`. A thread and a bot
+ * are tokens of the draft, which the send spells out as a link and as
+ * `@handle`; a file is the word `@path`. A bot's handle typed by hand is a word too.
  */
 export function useMentions({
   textareaRef,
   message,
   setMessage,
-  workspaceFiles,
+  place,
+  files,
+  listsFiles,
 }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
-  workspaceFiles: string[];
+  place: MentionPlace;
+  /** The files the menu can list, null while they load. */
+  files: readonly string[] | null;
+  /** The menu lists `files`, and threads and bots by handle alone. */
+  listsFiles: boolean;
 }) {
   const [mentionedFiles, setMentionedFiles] = useState<MentionedFile[]>([]);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [mentionStart, setMentionStart] = useState(-1);
+  // Open while there is one: where the `@` stands, what follows it, and the row
+  // chosen, by its key so rows a search adds above it do not move the choice.
+  const [trigger, setTrigger] = useState<{ start: number; query: string; activeKey: string | null } | null>(null);
+  const open = trigger !== null;
+  const query = trigger?.query ?? '';
+  const activeKey = trigger?.activeKey ?? null;
   const listRef = useRef<HTMLDivElement>(null);
 
-  const filtered = useMemo(() => {
-    if (!open) return [];
-    const q = query.toLowerCase();
-    const dirPriority: Record<string, number> = { '': 0, results: 1, data: 2 };
-    return workspaceFiles
-      .filter((f) => f.toLowerCase().includes(q))
-      .sort((a, b) => {
-        const da = a.includes('/') ? a.slice(0, a.indexOf('/')) : '';
-        const db = b.includes('/') ? b.slice(0, b.indexOf('/')) : '';
-        const pa = dirPriority[da] ?? 3;
-        const pb = dirPriority[db] ?? 3;
-        if (pa !== pb) return pa - pb;
-        return a.localeCompare(b);
-      })
-      .slice(0, 10);
-  }, [workspaceFiles, query, open]);
+  const { groups, bots, pending, handlePending, inBotChat, confinedTo } = useMentionMenu(place, open, query, listsFiles ? files : undefined);
+  const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
+  const activeIndex = Math.max(0, rows.findIndex((row) => row.key === activeKey));
+  const active = rows[activeIndex];
 
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [filtered.length]);
+  /** The words of the draft that stand for a file or a bot. */
+  const words = useMemo(() => [...mentionedFiles.flatMap((f) => (f.kind === 'file' ? [`@${f.path}`] : [])), ...bots.map((bot) => `@${bot.handle}`)], [mentionedFiles, bots]);
 
-  // Scroll the active item into view
   useEffect(() => {
     if (!open || !listRef.current) return;
-    const items = listRef.current.querySelectorAll('.mention-autocomplete-item');
-    items[activeIndex]?.scrollIntoView({ block: 'nearest' });
+    listRef.current.querySelectorAll('.mention-autocomplete-item')[activeIndex]?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, open]);
 
-  const close = useCallback(() => {
-    setOpen(false);
-    setMentionStart(-1);
-    setQuery('');
-  }, []);
+  const close = useCallback(() => setTrigger(null), []);
+  const setActiveKey = useCallback((key: string) => setTrigger((now) => now && { ...now, activeKey: key }), []);
 
-  /** Drop pills whose `@path` text no longer appears in the draft. A quote stays,
-   *  unread, for an undo that brings its token back. */
+  /** Drop files whose `@path` text no longer appears in the draft. What has
+   *  a token stays, unread, for an undo that brings it back. */
   const pruneRemoved = useCallback((val: string) => {
     setMentionedFiles((prev) => prev.filter((f) => f.kind !== 'file' || val.includes(`@${f.path}`)));
   }, []);
@@ -70,31 +75,30 @@ export function useMentions({
   const detectTrigger = useCallback((val: string, cursorPos: number) => {
     const atIdx = findTriggerIndex(val, cursorPos, '@');
     if (atIdx < 0) { close(); return false; }
-    setMentionStart(atIdx);
-    setQuery(val.slice(atIdx + 1, cursorPos));
-    setOpen(true);
+    setTrigger({ start: atIdx, query: val.slice(atIdx + 1, cursorPos), activeKey: null });
     return true;
   }, [close]);
 
-  const selectFile = useCallback((filePath: string) => {
-    if (mentionStart < 0) return;
+  /** Puts what the row names where the `@` was typed. */
+  const select = useCallback((row: MentionRow) => {
+    if (!trigger) return;
     const cursorPos = textareaRef.current?.selectionStart ?? message.length;
-    const before = message.slice(0, mentionStart);
-    const after = message.slice(cursorPos);
+    const before = message.slice(0, trigger.start);
+    const after = message.slice(cursorPos).replace(/^ /, '');
+    const held = picked(row, mentionedFiles, message);
+    const token = held.kind === 'file' ? `@${held.path}` : held.token;
     // Committed before the caret moves: a timer waits behind keystrokes already
     // queued, and would drag the caret back into what they typed.
-    flushSync(() => setMessage(before + '@' + filePath + ' ' + after));
-
-    setMentionedFiles((prev) => {
-      if (prev.some((f) => f.kind === 'file' && f.path === filePath)) return prev;
-      return [...prev, { kind: 'file', path: filePath }];
+    flushSync(() => {
+      setMessage(`${before}${token} ${after}`);
+      setMentionedFiles((prev) => withAdded(prev, [held]));
     });
     close();
 
-    const newCursorPos = before.length + 1 + filePath.length + 1;
+    const caret = before.length + token.length + 1;
     textareaRef.current?.focus();
-    textareaRef.current?.setSelectionRange(newCursorPos, newCursorPos);
-  }, [mentionStart, message, setMessage, textareaRef, close]);
+    textareaRef.current?.setSelectionRange(caret, caret);
+  }, [trigger, message, mentionedFiles, setMessage, textareaRef, close]);
 
   const addMention = useCallback((mention: FileMention | ChipContext) => {
     setMentionedFiles((prev) => {
@@ -109,51 +113,58 @@ export function useMentions({
     setMentionedFiles((prev) => prev.filter((f) => f !== chip));
   }, []);
 
-  /** Returns true when the menu consumed the key. */
+  /** Returns true when the menu consumed the key. With no row to pick, Enter
+   *  still sends, as an `@` word that names nothing is only text, but not while
+   *  rows are on their way: it was meant for one of them. Nor does it pick what
+   *  only leads for now while what the handle names is looked for. */
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (open && filtered.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setActiveIndex((prev) => (prev + 1) % filtered.length);
-        return true;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
-        return true;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        selectFile(filtered[activeIndex]);
-        return true;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setOpen(false);
-        return true;
-      }
+    if (!open) return false;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+      return true;
     }
-    if (e.key === 'Escape' && open) {
-      setOpen(false);
+    const picks = e.key === 'Enter' || e.key === 'Tab';
+    if (picks && (active ? handlePending && activeKey === null && !active.named : pending)) {
+      e.preventDefault();
+      return true;
+    }
+    if (!active) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setActiveKey(rows[(activeIndex + step + rows.length) % rows.length].key);
+      return true;
+    }
+    if (picks) {
+      e.preventDefault();
+      select(active);
       return true;
     }
     return false;
-  }, [open, filtered, activeIndex, selectFile]);
+  }, [open, pending, handlePending, rows, active, activeKey, activeIndex, select, setActiveKey, close]);
+
+  // A link holds its thread's title, which only its own workspace's members may
+  // read: from a draft that came to a shared one, the thread goes by its handle.
+  const mayName = useCallback((f: ThreadMention) => !confinedTo || !f.workspaceId || f.workspaceId === confinedTo, [confinedTo]);
 
   const reset = useCallback(() => {
     setMentionedFiles([]);
-    setOpen(false);
-  }, []);
+    close();
+  }, [close]);
 
   return {
     mentionedFiles,
     setMentionedFiles,
     open,
-    activeIndex,
-    setActiveIndex,
-    listRef,
-    filtered,
-    selectFile,
+    /** The place of the row Enter takes; -1 with none. */
+    activeIndex: active ? activeIndex : -1,
+    /** What `MentionList` draws. */
+    list: { listRef, groups, pending, query, listsFiles, inBotChat, activeKey: active?.key ?? null, onSelect: select, onHover: setActiveKey },
+    words,
+    bots,
+    /** Whether a send may spell a held thread out with its title. */
+    mayName,
     addMention,
     removeMention,
     pruneRemoved,

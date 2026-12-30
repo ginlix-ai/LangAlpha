@@ -39,15 +39,15 @@ class TestDeclaredOrder:
     """What the model and the deployment say, with no user in the picture."""
 
     def test_manifest_lean_model(self):
-        assert resolve_prompt_guidance("claude-opus-5-5") == "lean"
+        assert resolve_prompt_guidance("claude-opus-5-6") == "lean"
 
     def test_deployment_pin_beats_the_manifest(self):
         with _pinned("detailed"):
-            assert resolve_prompt_guidance("claude-opus-5-5") == "detailed"
+            assert resolve_prompt_guidance("claude-opus-5-6") == "detailed"
 
     def test_an_invalid_pin_is_ignored(self):
         with _pinned("yolo"):
-            assert resolve_prompt_guidance("claude-opus-5-5") == "lean"
+            assert resolve_prompt_guidance("claude-opus-5-6") == "lean"
 
     def test_a_custom_entry_declares_for_itself(self):
         assert resolve_prompt_guidance("my-model", {"prompt_guidance": "lean"}) == "lean"
@@ -55,17 +55,17 @@ class TestDeclaredOrder:
     def test_a_custom_entry_shadows_the_builtin_it_is_named_after(self):
         """Custom wins by name everywhere else in resolution, so a custom entry
         silent on the level must not inherit the manifest row's."""
-        assert resolve_prompt_guidance("claude-opus-5-5", {"model_id": "x"}) == "detailed"
+        assert resolve_prompt_guidance("claude-opus-5-6", {"model_id": "x"}) == "detailed"
 
 
 class TestUserPreference:
     """``guidance_for`` is the one reader of the stored bag."""
 
     def test_empty_bag_falls_through_to_the_manifest(self):
-        assert guidance_for({}, "claude-opus-5-5") == "lean"
+        assert guidance_for({}, "claude-opus-5-6") == "lean"
 
     def test_user_preference_beats_manifest(self):
-        assert guidance_for({"prompt_guidance": "detailed"}, "claude-opus-5-5") == "detailed"
+        assert guidance_for({"prompt_guidance": "detailed"}, "claude-opus-5-6") == "detailed"
 
     def test_user_preference_can_opt_a_small_model_into_lean(self):
         assert guidance_for({"prompt_guidance": "lean"}, "gpt-oss-20b") == "lean"
@@ -76,7 +76,7 @@ class TestUserPreference:
 
     @pytest.mark.parametrize("value", ["yolo", "", None, True, 1])
     def test_invalid_preference_falls_through_to_manifest(self, value):
-        assert guidance_for({"prompt_guidance": value}, "claude-opus-5-5") == "lean"
+        assert guidance_for({"prompt_guidance": value}, "claude-opus-5-6") == "lean"
 
     def test_a_custom_model_declaration_is_reached_through_the_bag(self):
         """A custom model has no manifest row, so its own entry is the only
@@ -97,14 +97,14 @@ class TestPerModelProfiles:
     """
 
     @staticmethod
-    def _tuned(account, profile, model="claude-opus-5-5"):
+    def _tuned(account, profile, model="claude-opus-5-6"):
         return {
             "prompt_guidance": account,
             "profiles": {model: {"prompt_guidance": profile}},
         }
 
     def test_profile_beats_the_account_wide_value(self):
-        assert guidance_for(self._tuned("lean", "detailed"), "claude-opus-5-5") == "detailed"
+        assert guidance_for(self._tuned("lean", "detailed"), "claude-opus-5-6") == "detailed"
 
     def test_the_profile_governs_only_its_own_model(self):
         assert guidance_for(self._tuned("lean", "detailed"), "gpt-oss-20b") == "lean"
@@ -112,9 +112,9 @@ class TestPerModelProfiles:
     def test_a_profile_silent_on_guidance_falls_through_to_account_wide(self):
         bag = {
             "prompt_guidance": "detailed",
-            "profiles": {"claude-opus-5-5": {"reasoning_effort": "high"}},
+            "profiles": {"claude-opus-5-6": {"reasoning_effort": "high"}},
         }
-        assert guidance_for(bag, "claude-opus-5-5") == "detailed"
+        assert guidance_for(bag, "claude-opus-5-6") == "detailed"
 
     def test_no_model_name_cannot_select_a_profile(self):
         assert guidance_for(self._tuned("detailed", "lean"), None) == "detailed"
@@ -124,7 +124,7 @@ class TestPerModelProfiles:
         after resolution, so a typo in the profile drops the valid account-wide
         setting with it and resolution continues at the manifest.
         """
-        assert guidance_for(self._tuned("detailed", "yolo"), "claude-opus-5-5") == "lean"
+        assert guidance_for(self._tuned("detailed", "yolo"), "claude-opus-5-6") == "lean"
 
 
 class TestFailSafeDefault:

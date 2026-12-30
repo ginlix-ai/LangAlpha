@@ -328,12 +328,12 @@
   height: 2px;
   overflow: hidden;
   border-radius: 1px;
-  background: var(--color-border-muted);
+  background: var(--color-border-default);
 }
 
 .download-progress-fill {
   height: 100%;
-  background: var(--color-accent-primary);
+  background: var(--color-progress-fill);
   transition: width var(--motion-quick) linear;
 }
 

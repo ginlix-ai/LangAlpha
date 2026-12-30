@@ -506,6 +506,28 @@ describe('useLiveBars', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('catches up at once when switched back on, as after a replay, not on the next cadence tick', async () => {
+    const { dataRef, rerender } = setup();
+    const props = { symbol: 'AAPL', interval: '5min', enabled: true };
+    dataRef.current = [bar(100)];
+    mockFetch.mockResolvedValue(delta([bar(100, { close: 9 })]));
+    rerender({ ...props, enabled: false });
+    await tick();
+    expect(mockFetch).not.toHaveBeenCalled();
+    await act(async () => {
+      rerender(props);
+      await Promise.resolve();
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not poll on the first mount, which the initial loader owns', async () => {
+    const { dataRef } = setup();
+    dataRef.current = [bar(100)];
+    await act(async () => { await Promise.resolve(); });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('polls immediately when the tab becomes visible again', async () => {
     const { dataRef } = setup();
     dataRef.current = [bar(100)];

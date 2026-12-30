@@ -137,6 +137,37 @@ async def test_edit_refuses_and_never_reaches_the_sandbox(spelling):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("spelling", ["__wsref__/ws-a/q3/report.md", "@__wsref__/ws-a/report.png", f"{ROOT}/{OWN}/__wsref__/ws-a/x.html"])
+async def test_a_file_named_by_its_workspace_is_pointed_to_and_never_made(spelling):
+    """The app names a file so where a path would be ambiguous. As a path it
+    is a folder nobody has, which a write would make."""
+    backend = _backend()
+    read, write, edit = create_filesystem_tools(backend)
+
+    for result in (
+        await read.ainvoke({"file_path": spelling}),
+        await write.ainvoke({"file_path": spelling, "content": "X"}),
+        await edit.ainvoke({"file_path": spelling, "old_string": "a", "new_string": "b"}),
+    ):
+        assert result.startswith("ERROR") and "`la workspaces list --include-home`" in result
+        assert "workspace ws-a:" in result
+    backend.aread_range.assert_not_awaited()
+    backend.awrite_text.assert_not_awaited()
+    backend.aedit_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_folder_whose_name_ends_like_a_workspace_reference_is_a_path():
+    backend = _backend()
+    read, _write, _edit = create_filesystem_tools(backend)
+
+    result = await read.ainvoke({"file_path": "docs/archive__wsref__/report.md"})
+
+    assert "la workspaces list" not in result
+    backend.aread_range.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_glob_and_grep_refuse_a_siblings_wrapper_directory():
     backend = _backend()
     search = f"../{SIBLING}/.agents/tools"

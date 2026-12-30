@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { formatMoney, quotePlaces } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
 import { readScreener } from './marketReaders';
+import { sectorLabel } from './marketWords';
 import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { TermCard } from '@/pages/ChatAgent/components/charts/TermCard';
 import { TermChange } from './TermMarks';
@@ -38,7 +39,7 @@ export function FilterChip({ name, value, t }: { name: string; value: unknown; t
   const key = FILTER_LABEL_KEYS[field];
   return (
     <span className="term-chip">
-      <span className="term-caps">{key ? t(key) : field}</span> {op} {String(value)}
+      <span className="term-caps">{key ? t(key) : field}</span> {op} {field === 'Sector' ? sectorLabel(String(value), t) : String(value)}
     </span>
   );
 }

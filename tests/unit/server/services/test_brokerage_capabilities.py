@@ -170,10 +170,16 @@ def test_the_two_tools_a_prefix_rule_misfiles() -> None:
 
 def test_a_tool_sits_with_the_objects_it_reads_or_changes() -> None:
     """Saved things are granted as a whole: reading an alert and changing one
-    are one switch, and a chart's indicators go with its layout."""
+    are one switch, and a chart's indicators and drawings go with its layout."""
     for tool in ("get_alert_log", "mark_alerts_read", "update_alert"):
         assert group_of_tool("robinhood", tool) == "alerts"
-    for tool in ("get_legend_layouts", "set_legend_chart_settings", "add_legend_indicator"):
+    for tool in (
+        "get_legend_layouts",
+        "set_legend_chart_settings",
+        "add_legend_indicator",
+        "delete_legend_drawing",
+        "update_legend_custom_indicator",
+    ):
         assert group_of_tool("robinhood", tool) == "charts"
     # A whole combo order in, the margin it would use out: a what-if, which the
     # single-leg capacity read beside it is not.
@@ -182,6 +188,23 @@ def test_a_tool_sits_with_the_objects_it_reads_or_changes() -> None:
     # Today's paper orders: ungrouped, it passed a connection that declined
     # paper trading and stayed a sandbox wrapper beside the direct paper reads.
     assert group_of_tool("moomoo", "sim_trade_order_list") == "paper_trading"
+
+
+def test_bank_and_card_activity_is_refused_until_it_is_chosen() -> None:
+    """A connection made before the group existed stored every other group, and
+    none of them reaches the user's spending."""
+    banking = {
+        "get_bank_accounts",
+        "get_banking_transactions",
+        "get_credit_card_account",
+        "get_credit_transactions",
+    }
+    before = [k for k in group_keys_for("robinhood") if k != "banking"]
+    assert banking <= denied_tools("robinhood", before)
+    assert not banking & denied_tools("robinhood", ["banking"])
+    # Off until chosen, with live orders the only other one that is.
+    off = [g.key for g in groups_for("robinhood") if not g.default_on]
+    assert off == ["banking", "trading"]
 
 
 def test_placing_an_order_takes_the_trading_group() -> None:

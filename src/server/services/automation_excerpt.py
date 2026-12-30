@@ -8,7 +8,7 @@ chats its agent didn't reach the result it ended on sending, else the answer.
 
 import html
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage
@@ -19,38 +19,56 @@ from harness.agent.middleware.image_capture import (
     resolve_image_paths,
 )
 from harness.agent.tools.plan import PLAN_TOOL_NAME
+from src.llms.reply_end import noted_text, replies, unfinished_call, whole_text
 
 # Markup is stripped from this raw head, so it leaves room for links and
 # tables to collapse and still fill the excerpt, and a long answer never
 # reaches the patterns whole.
+_HEAD_CHARS = 800
 #: The most of an answer ``plain_excerpt`` reads; a caller reading the answer
 #: from the database can cut it one past this and lose nothing.
-EXCERPT_RAW_CHARS = 800
+EXCERPT_RAW_CHARS = 1200
+# The rest of the line the head ends in and the line after it, where the
+# dashes stand that tell a table's header from text with pipes of its own.
+_HEAD_END = re.compile(r".*\n?.*")
 _EXCERPT_CHARS = 320
 
+# Stands for a table's cell border until the last rules, which keep a cell
+# holding "-" or "#" from reading as a list item or a heading meanwhile.
+_CELL = "\x00"
+
+
+def _mark_cells(rows: str) -> str:
+    return re.sub(r"(?<!\\)\|", _CELL, rows).replace("\\|", "|")
+
+
 # Line-anchored rules match within a line, [ \t] rather than \s, so a rule
-# never reaches across a line break into the next line's markup.
-_MD_RULES: list[tuple[re.Pattern[str], str]] = [
+# never reaches across a line break into the next line's markup. The table
+# rule is the exception: only the dashes under its header tell a table from
+# text that has pipes of its own, such as "A|OK|851".
+_MD_RULES: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] = [
     (re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)", re.M | re.S), " "),
     (re.compile(r"</?[A-Za-z][^>]*>"), " "),
     (re.compile(r"!\[([^\]]*)\]\([^)]*\)"), r"\1"),
     (re.compile(r"\[([^\]]+)\](?:\([^)]*\)|\[[^\]]*\])"), r"\1"),
+    (re.compile(r"^[ \t]*>[> \t]*", re.M), ""),
+    # A header line, its dashes (which hold a pipe, or they underline a
+    # heading), and the rows down to a blank line, a list item or a heading.
     (
         re.compile(
-            r"^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$",
+            r"^(.*)\n(?=.*\|)[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$"
+            r"((?:\n(?=.*\S)(?![ \t]*(?:[-*+]|\d+[.)]|#{1,6})[ \t]).*)*)",
             re.M,
         ),
-        " ",
+        lambda table: _mark_cells(table[1] + table[2]),
     ),
     (re.compile(r"^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$", re.M), " "),
     (re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+|[ \t]+#+[ \t]*$", re.M), ""),
-    (re.compile(r"^[ \t]*>[> \t]*", re.M), ""),
     (re.compile(r"^[ \t]*[-*+][ \t]+", re.M), ""),
     (re.compile(r"`([^`]*)`"), r"\1"),
     (re.compile(r"(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1"), r"\2"),
     (re.compile(r"(?<!\w)([*_])(?=\S)(.+?)(?<=\S)\1(?!\w)"), r"\2"),
-    (re.compile(r"[ \t]*\|[ \t]*"), " "),
-    (re.compile(r"\s+"), " "),
+    (re.compile(rf"[\s{_CELL}]+"), " "),
 ]
 
 
@@ -60,10 +78,11 @@ def plain_excerpt(answer: str) -> str:
     Fenced code is dropped rather than flattened: a card reads the prose, and
     a code body collapsed onto one line is noise.
     """
-    truncated = len(answer) > EXCERPT_RAW_CHARS
+    head = answer[:_HEAD_CHARS] + _HEAD_END.match(answer, _HEAD_CHARS, EXCERPT_RAW_CHARS)[0]
+    truncated = len(answer) > len(head)
     # Unescaped first, so an escaped tag is stripped like a literal one
     # rather than turning into markup after the stripping.
-    text = html.unescape(answer[:EXCERPT_RAW_CHARS])
+    text = html.unescape(head).replace("\r\n", "\n")
     for pattern, repl in _MD_RULES:
         text = pattern.sub(repl, text)
     text = text.strip()
@@ -132,6 +151,8 @@ def _result_sent(
             continue
         programs = message.response_metadata.get(CLI_CALLS_KEY)
         for call in reversed(message.tool_calls or []):
+            if unfinished_call(message, call.get("id")):
+                continue  # Refused with its text half written: it did nothing.
             name = call.get("name")
             recorded = programs.get(call.get("id")) if isinstance(programs, dict) else None
             if name in _NOT_WORK or _looks_up_targets(call, recorded):
@@ -150,6 +171,17 @@ def _result_sent(
                 continue
             return call.get("id"), text
     return None
+
+
+def _written(message: AIMessage) -> str:
+    """The prose of a reply; empty when it has none."""
+    from src.server.utils.assistant_content import visible_ai_content
+
+    written, _, _ = visible_ai_content(message)
+    if not (written and written.strip()):
+        return ""
+    # The chats it goes to have no sandbox: the images show as their captures.
+    return resolve_image_paths(written, recorded_images(message))
 
 
 async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
@@ -172,7 +204,7 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     """
     from src.server.services.history.committed import posted_in, reply_text
     from src.server.services.history.reader import CheckpointHistoryReader
-    from src.server.utils.assistant_content import visible_ai_content
+    from src.server.utils.assistant_content import is_close_out_reply
 
     turn = await CheckpointHistoryReader.get_instance().aget_run_turn(thread_id, run_id)
     if turn is None:
@@ -189,14 +221,9 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
             sent=sent[1] if sent else None,
         )
     sent = _result_sent(turn.messages)
-    text = None
-    for message in reversed(turn.messages):
-        if not isinstance(message, AIMessage):
-            continue
-        written, _, _ = visible_ai_content(message)
-        if written and written.strip():
-            # The chats it goes to have no sandbox: the images show as their
-            # captures.
-            text = resolve_image_paths(written, recorded_images(message))
-            break
-    return RunAnswer(text=text, sent=sent[1] if sent else None)
+    written_by_agent = [r for r in replies(turn.messages) if not is_close_out_reply(r[-1])]
+    text = next((said for r in written_by_agent if (said := whole_text(r, _written))), "")
+    # The last reply says how the run ended, whichever one has the words.
+    if written_by_agent:
+        text = noted_text(written_by_agent[0][-1], text)
+    return RunAnswer(text=text or None, sent=sent[1] if sent else None)

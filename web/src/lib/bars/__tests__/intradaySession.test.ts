@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { sparkGeometry } from '@/lib/sparkline';
 import { regularHoursForSymbol, US_MARKET_HOURS } from '../exchanges';
 import { latestSession, sessionLine } from '../intradaySession';
+import { commoditySessionDate } from '../marketSession';
 
 /** A chart bar at a venue wall-clock time (fake-UTC seconds, as rowsToChartBars makes them). */
 const bar = (day: string, hhmm: string, close: number) => ({ time: Date.parse(`${day}T${hhmm}:00Z`) / 1000, close });
@@ -117,4 +118,14 @@ describe('sparkGeometry', () => {
     expect(shape?.area).toBe('2.0,10 2.0,8.0 18.0,2.0 18.0,10');
     expect(shape?.last).toEqual({ x: 18, y: 2 });
   });
+});
+
+it('draws an evening-to-afternoon session as one line', () => {
+  const bars = [
+    bar('2026-12-07', '16:50', 1), bar('2026-12-07', '18:00', 2), bar('2026-12-07', '23:55', 3), bar('2026-12-08', '06:00', 4),
+  ];
+  const line = sessionLine(bars, null, commoditySessionDate);
+  expect(line).toMatchObject({ date: '2026-12-08', values: [2, 3, 4], previousClose: 1, opens: -360, closes: 360 });
+  expect(line?.at[0]).toBe(0);
+  expect(line?.at[2]).toBe(1);
 });

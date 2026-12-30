@@ -51,6 +51,17 @@ async def _plan_follower(user_id: str, *, conn=None) -> str | None:
     return str(follows["computer_id"]) if follows is not None else None
 
 
+def _assert_may_be_always_on(computer: dict[str, Any], enabled: bool) -> None:
+    """Refuse turning it on where the provider cannot hold it; one that has it
+    from before may keep it."""
+    if (
+        enabled
+        and not computer.get("is_always_on")
+        and not provider_class(computer["kind"]).holds_always_on
+    ):
+        raise RuntimeError("Always-on isn't available for this computer's provider")
+
+
 class WorkspaceEntitlementsMixin:
     """Tier reclaim, always-on, duplicate, and entitlement-reconciliation methods for WorkspaceManager."""
 
@@ -283,13 +294,8 @@ class WorkspaceEntitlementsMixin:
         computer = await get_computer(computer_id)
         if computer is None:
             return None
-        # The folder is the workspace's, not a machine column; it moves only in
-        # an acquisition's settle, before this binding was resolved, so it
-        # rides across the refresh.
         fresh = replace(
-            self._binding_from_computer(binding.workspace_id, computer),
-            dir_name=binding.dir_name,
-            start_claim=binding.start_claim,
+            self._rebound(binding, computer), start_claim=binding.start_claim
         )
         tier = fresh.resource_tier or "standard"
         if tier == "standard":
@@ -420,11 +426,7 @@ class WorkspaceEntitlementsMixin:
                 if not computer:
                     raise ValueError(f"Computer {computer_id} not found")
                 owner_id = str(computer["user_id"])
-                if enabled and not computer.get("is_always_on"):
-                    if not provider_class(computer["kind"]).holds_always_on:
-                        raise RuntimeError(
-                            "Always-on isn't available for this computer's provider"
-                        )
+                _assert_may_be_always_on(computer, enabled)
                 from src.server.services.platform_client import platform_gating_active
                 from src.server.dependencies.usage_limits import (
                     assert_always_on_allowed,
@@ -457,6 +459,8 @@ class WorkspaceEntitlementsMixin:
         computer = await get_computer(computer_id)
         if not computer:
             raise ValueError(f"Computer {computer_id} not found")
+        # Again, now nothing can move it to another provider meanwhile.
+        _assert_may_be_always_on(computer, enabled)
 
         await db_set_computer_always_on(computer_id, enabled)
 

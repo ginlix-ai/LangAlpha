@@ -15,7 +15,7 @@ import type { useAllModels } from '@/hooks/useAllModels';
 import { useClaudeCodeSetup } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useSearchTierAllows } from '@/hooks/useSearchTierAllows';
+import { useTierAllows } from '@/hooks/useTierAllows';
 import { useSkills } from '@/hooks/useSkills';
 import { cn } from '@/lib/utils';
 import { accountClaudeCodeHold, isClaudeCodeModel } from '@/lib/claudeCode';
@@ -28,6 +28,7 @@ import type {
   SubagentTool,
   SubagentView,
 } from '@/pages/ChatAgent/utils/api';
+import { CONNECTIONS_HREF } from '../../utils/detailParam';
 import { DetailAsideBlock } from '../DetailPage';
 import { SwitchRow } from '../SwitchRow';
 import {
@@ -265,7 +266,7 @@ function PresetMenu({ view, write }: Pick<AsideProps, 'view' | 'write'>) {
  */
 function SearchSettings({ view, data, models, write }: AsideProps) {
   const { t } = useTranslation();
-  const tierAllows = useSearchTierAllows();
+  const tierAllows = useTierAllows();
   const catalog = models.searchProviders ?? {};
   const providerName = (name: string) => catalog[name]?.display_name ?? name;
   const levelName = (provider: string | null, level: string) => {
@@ -479,7 +480,7 @@ export function BrokeragesBlock({ view, write }: Pick<AsideProps, 'view' | 'writ
             codeOn ? (
               <Trans
                 i18nKey="plugins:subagents.accessDesc"
-                components={{ brokerages: <Link to="/plugins?tab=brokerages" className="sa-link" /> }}
+                components={{ brokerages: <Link to={CONNECTIONS_HREF} className="sa-link" /> }}
               />
             ) : (
               t('plugins:subagents.needsCode')

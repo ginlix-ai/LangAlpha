@@ -1,7 +1,8 @@
-import type { OrderAction, OrderStatusGroup } from '@/pages/ChatAgent/utils/api';
+import type { OrderAction, OrderState } from '@/pages/ChatAgent/utils/api';
 
 /**
- * The page's own vocabulary, spelled out as locale keys, one entry per value.
+ * The order list's own vocabulary, spelled out as locale keys, one entry per
+ * value.
  *
  * Written out rather than built from the value so a term added to the ledger
  * is a compile error here, and so the locale sweep can see all of them: a
@@ -12,15 +13,11 @@ import type { OrderAction, OrderStatusGroup } from '@/pages/ChatAgent/utils/api'
  * in `@/components/orders`.
  */
 
-export const ORDER_STATUS_GROUP_KEY: Record<OrderStatusGroup, string> = {
-  awaiting: 'orders:statusGroup.awaiting',
-  open: 'orders:statusGroup.open',
-  filled: 'orders:statusGroup.filled',
-  cancelled: 'orders:statusGroup.cancelled',
-  expired: 'orders:statusGroup.expired',
-  handed_off: 'orders:statusGroup.handedOff',
-  rejected: 'orders:statusGroup.rejected',
-  failed: 'orders:statusGroup.failed',
+export const ORDER_STATE_KEY: Record<OrderState, string> = {
+  open: 'orders:state.open',
+  filled: 'orders:state.filled',
+  unfilled: 'orders:state.unfilled',
+  handed_off: 'orders:state.handedOff',
 };
 
 export const ORDER_ACTION_KEY: Record<OrderAction, string> = {
@@ -33,4 +30,19 @@ export const ORDER_ACTION_KEY: Record<OrderAction, string> = {
   exercise: 'orders:action.exercise',
   cancel_exercise: 'orders:action.cancel_exercise',
   watch: 'orders:action.watch',
+};
+
+/**
+ * The calls about an order already placed. A row about one is titled with the
+ * call as well as the order: "Sell 25 AAPL" beside "Broker rejected" says the
+ * sale was turned down, when it was the cancellation.
+ */
+export const AMENDS: ReadonlySet<OrderAction> = new Set(['replace', 'cancel', 'confirm', 'unstage', 'cancel_exercise']);
+
+/** An amendment in a row's or a timeline's words: asked, since a broker that
+ *  answers one with nothing leaves nobody knowing whether it took. */
+export const AMENDMENT_KEY: Partial<Record<OrderAction, string>> = {
+  replace: 'orders:amendment.replace',
+  cancel: 'orders:amendment.cancel',
+  unstage: 'orders:amendment.cancel',
 };

@@ -4,7 +4,7 @@
  *
  * Home's turns then run on the user's cloud computer, so they still work and
  * the user is told so quietly. With no cloud computer they wait for the
- * machine, which reads as a warning, since a message sent then won't run.
+ * machine, which reads as a warning, since a message sent then waits too.
  * Once the machine is back the files written on the cloud are copied into a
  * folder of Home, and one line says how many and where until dismissed, and
  * which stayed on the cloud; or, when the copy kept failing, that they all

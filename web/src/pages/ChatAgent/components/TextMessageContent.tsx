@@ -13,14 +13,12 @@ import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { parseErrorMessage, type ParsedError } from '../utils/parseErrorMessage';
 import type { OpenFileHandler } from '../utils/fileLocation';
 import { errorLinkKey, type StructuredError } from '@/utils/rateLimitError';
-import { ErrorLink, NoticeLine, PlanStopRow, type PlanStopActions } from '@/components/ui/error-banner';
+import { ErrorLink, FailureHints, NoticeLine, PlanStopRow, type TurnErrorActions } from '@/components/ui/error-banner';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
-import { useWorkspace } from '@/hooks/useWorkspace';
-import { useWorkspaceId } from '../contexts/WorkspaceContext';
-import { useComputer } from '../hooks/useComputers';
-import { awayMachineOf, unreachableTurnCopy } from '../utils/computerAway';
+import { NoticePanel } from '@/components/ui/notice-panel';
+import { ComputerUnreachableCard } from './ComputerUnreachableCard';
 import {
-  planStopOf, UPSTREAM_HINT_I18N_KEY, upstreamFailureCopy,
+  failureTone, planStopOf, upstreamFailureCopy,
 } from '@/lib/upstreamFailure';
 
 interface TextMessageContentProps {
@@ -125,18 +123,18 @@ function AgentWords({ text, content, className, onOpenFile, streaming }: {
  * subscription's, has a headline of its own, over the sentence that says
  * until when.
  */
-function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions?: PlanStopActions }): React.ReactElement {
+function TurnErrorCard({ err, actions }: { err: StructuredError; actions?: TurnErrorActions }): React.ReactElement {
   const { t } = useTranslation();
   const stop = planStopOf(err);
-  if (stop) return <PlanStopRow stop={stop} actions={planActions} />;
+  if (stop) return <PlanStopRow stop={stop} actions={actions} />;
   if (err.kind === 'notice') return <NoticeLine message={err.message} className="py-1.5" />;
   if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} />;
   if (err.kind === 'upstream') return <StructuredErrorDisplay err={err} />;
-  if (err.kind === 'computer_unreachable') return <ComputerUnreachableCard err={err} />;
+  if (err.kind === 'computer_unreachable') return <ComputerUnreachableCard err={err} onRetry={actions?.retry} />;
   if (err.kind === 'internal') {
     return <ErrorDisplay parsed={{ title: t('chatView:chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
   }
-  return <ErrorDisplay parsed={parseErrorMessage(err.message)} />;
+  return <ErrorDisplay parsed={parseErrorMessage(err.message, t)} />;
 }
 
 /** A failure's headline alone, read as its card reads it (`TurnErrorCard`),
@@ -146,7 +144,7 @@ function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (mod
   return err.kind === 'notice' || err.ruleStop ? err.message
     : err.kind === 'upstream' ? upstreamFailureCopy(err, t, modelName).headline
       : err.kind === 'internal' ? t('chatView:chat.errorInternalHeadline')
-        : parseErrorMessage(err.message).title;
+        : parseErrorMessage(err.message, t).title;
 }
 
 /** Failures a bot's chat keeps as their card rather than a line: a plan's
@@ -154,26 +152,6 @@ function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (mod
  *  says what to do. */
 function failureKeepsCard(err: StructuredError): boolean {
   return !!planStopOf(err) || err.kind === 'computer_unreachable';
-}
-
-/** A turn a machine did not answer, worded for the computer the failure
- *  names, else the workspace's: a Chief of Staff works on computers other
- *  than the one its page shows. A shared view has no workspace, so its card
- *  names no machine. */
-function ComputerUnreachableCard({ err }: { err: StructuredError }): React.ReactElement {
-  const { t } = useTranslation();
-  const workspaceId = useWorkspaceId();
-  const { data: workspace } = useWorkspace(workspaceId);
-  const named = err.unreachable;
-  const computerId = workspaceId ? named?.computerId ?? workspace?.computer_id ?? null : null;
-  const { data: computer } = useComputer(computerId);
-  // One the list read does not hold (null, not still loading) is named as
-  // the failure named it.
-  const machine = computer === null && named?.computerName
-    ? { ...awayMachineOf(null), name: named.computerName }
-    : awayMachineOf(computer);
-  const { title, detail } = unreachableTurnCopy(t, named?.code, machine);
-  return <ErrorDisplay parsed={{ title, detail, model: null, statusCode: null }} />;
 }
 
 interface ErrorDisplayProps {
@@ -188,40 +166,18 @@ interface ErrorDisplayProps {
 function ErrorDisplay({ parsed }: ErrorDisplayProps): React.ReactElement {
   const name = useModelName();
   return (
-    <div
-      className="flex gap-3 px-4 py-3 rounded-lg text-sm"
-      style={{
-        backgroundColor: 'var(--color-loss-soft)',
-        border: '1px solid var(--color-border-loss)',
-      }}
-    >
-      <AlertTriangle
-        className="h-5 w-5 shrink-0 mt-0.5"
-        style={{ color: 'var(--color-loss)' }}
-      />
-      <div className="min-w-0 space-y-1">
-        <div className="font-medium" style={{ color: 'var(--color-loss)' }}>
-          {parsed.title}
+    <NoticePanel icon={AlertTriangle} tone="danger" title={parsed.title}>
+      {parsed.detail}
+      {parsed.model && (
+        <div
+          className="mt-1 w-fit px-2 py-0.5 rounded text-xs"
+          style={{ backgroundColor: 'var(--color-border-muted)', color: 'var(--color-text-tertiary)' }}
+        >
+          {name(parsed.model)}
+          {parsed.statusCode ? ` · ${parsed.statusCode}` : ''}
         </div>
-        {parsed.detail && (
-          <div style={{ color: 'var(--color-text-tertiary)' }}>
-            {parsed.detail}
-          </div>
-        )}
-        {parsed.model && (
-          <div
-            className="inline-block px-2 py-0.5 rounded text-xs"
-            style={{
-              backgroundColor: 'var(--color-border-muted)',
-              color: 'var(--color-text-tertiary)',
-            }}
-          >
-            {name(parsed.model)}
-            {parsed.statusCode ? ` · ${parsed.statusCode}` : ''}
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </NoticePanel>
   );
 }
 
@@ -250,62 +206,33 @@ function StructuredErrorDisplay({ err }: StructuredErrorDisplayProps): React.Rea
     ? err.attemptedModels.filter((m) => m.model !== err.model)
     : [];
   return (
-    <div
-      className="flex gap-3 px-4 py-3 rounded-lg text-sm"
-      style={{
-        backgroundColor: 'var(--color-loss-soft)',
-        border: '1px solid var(--color-border-loss)',
-      }}
-    >
-      <AlertTriangle
-        className="h-5 w-5 shrink-0 mt-0.5"
-        style={{ color: 'var(--color-loss)' }}
-      />
-      <div className="min-w-0 space-y-1">
-        <div className="font-medium" style={{ color: 'var(--color-loss)' }}>
-          {headline}
+    <NoticePanel icon={AlertTriangle} tone={failureTone(err)} title={headline}>
+      {source && <div>{source}</div>}
+      {detail && <div style={{ color: 'var(--color-text-tertiary)' }}>{detail}</div>}
+      {err.links && err.links.length > 0 && (
+        <div className="text-xs">
+          {err.links.map((l, i) => (
+            <React.Fragment key={errorLinkKey(l)}>
+              {i > 0 && <span aria-hidden="true"> · </span>}
+              <ErrorLink {...l} />
+            </React.Fragment>
+          ))}
         </div>
-        {source && (
-          <div style={{ color: 'var(--color-text-secondary)' }}>
-            {source}
-          </div>
-        )}
-        {detail && (
-          <div className="wrap-break-word" style={{ color: 'var(--color-text-tertiary)' }}>
-            {detail}
-          </div>
-        )}
-        {err.links && err.links.length > 0 && (
-          <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            {err.links.map((l, i) => (
-              <React.Fragment key={errorLinkKey(l)}>
-                {i > 0 && <span aria-hidden="true"> · </span>}
-                <ErrorLink {...l} />
-              </React.Fragment>
-            ))}
-          </div>
-        )}
-        {err.hints && err.hints.length > 0 && (
-          <ul className="mt-1 list-disc pl-4 flex flex-col gap-0.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {err.hints.map((h) => (
-              <li key={h}>{t(UPSTREAM_HINT_I18N_KEY[h] ?? h)}</li>
-            ))}
-          </ul>
-        )}
-        {alsoTried.length > 0 && (
-          <div className="mt-1 text-xs" style={{ color: 'var(--color-text-quaternary)' }}>
-            {t('chatView:chat.errorAttemptedModels')}{' '}
-            {alsoTried.map((m, i) => (
-              <React.Fragment key={m.model}>
-                {i > 0 && ', '}
-                {/* Per-model error text lives in the tooltip, not inline. */}
-                <span title={(providerWords && m.error) || undefined}>{name(m.model)}</span>
-              </React.Fragment>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+      {err.hints && err.hints.length > 0 && <FailureHints hints={err.hints} />}
+      {alsoTried.length > 0 && (
+        <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+          {t('chatView:chat.errorAttemptedModels')}{' '}
+          {alsoTried.map((m, i) => (
+            <React.Fragment key={m.model}>
+              {i > 0 && ', '}
+              {/* Per-model error text lives in the tooltip, not inline. */}
+              <span title={(providerWords && m.error) || undefined}>{name(m.model)}</span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+    </NoticePanel>
   );
 }
 

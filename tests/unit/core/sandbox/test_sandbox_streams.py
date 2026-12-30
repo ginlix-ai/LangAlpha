@@ -735,7 +735,10 @@ async def test_a_pid_file_that_names_no_group_is_not_read_as_gone(monkeypatch, t
     runtime.exec = AsyncMock(side_effect=_run_with_kill_stubbed)
     stream = await runtime.open_stream("cmd")
     assert await stream.wait() == -1
-    await asyncio.sleep(0.2)
+    # The kill, a shell of its own, is told of once it has run.
+    deadline = time.monotonic() + 10
+    while "killed" not in stream.failure and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
     assert stream.failure == (
         "its event stream dropped: stream reset; "
         "it could not be killed: its pid file names no process group"

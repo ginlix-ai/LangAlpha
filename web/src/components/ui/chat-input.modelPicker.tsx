@@ -75,7 +75,7 @@ export interface ModelListProps {
  *  header, or the tab's, so few rows carry one, and a longer name truncates
  *  and shows whole on hover. */
 const LIST_WIDTH = 352;
-/** The tuning pane beside it (`w-60`). */
+/** The tuning pane beside it at its widest (`w-60`). */
 const PANE_WIDTH = 240;
 
 /**
@@ -108,7 +108,7 @@ function usePickerRoom(container: HTMLElement | null | undefined, isOpen: boolea
 /**
  * The composer's model picker: a rail of tabs, favorites first and then one
  * per connection, beside the list of the tab's models, and the current
- * model's tuning (its reasoning level, and speed on a Codex model) in a pane
+ * model's tuning (its reasoning level, and speed where it has more than one) in a pane
  * beside the list where the composer has room for one, else in a strip under
  * it. Typing searches every model whatever the tab.
  *
@@ -178,7 +178,7 @@ export function ModelPicker({
       // a pick whose model has more or fewer levels, or a search that thins
       // the list, would move its top and the rows under the pointer with it.
       // Tall enough for the longest pane; a short window still caps it.
-      className={cn('h-[23rem]', wide ? 'w-[37rem]' : 'w-96')}
+      className={cn('h-[26rem]', wide ? 'w-[37rem]' : 'w-96')}
     >
       {notice && (
         <NoticeHeader
@@ -204,7 +204,7 @@ export function ModelPicker({
               }
               onPick(model);
               // Picking the current model again is how a pick is confirmed.
-              if (!tuning || model === selectedModel || !modelHasTuning(metadata?.[model], !!tuning.onFastModeChange)) close();
+              if (!tuning || model === selectedModel || !modelHasTuning(metadata?.[model], !!tuning.onSpeedChange)) close();
             }}
             onManage={() => {
               onOpenChange(false);
@@ -436,7 +436,7 @@ function ModelList({
           <div
             ref={attachRail}
             style={railFade}
-            className="absolute inset-0 overflow-y-auto [scrollbar-width:none]"
+            className="absolute inset-0 overflow-y-auto scrollbar-none"
           >
             <ToggleButtonGroup
               aria-label={t('chatView:chat.modelSelector.groups')}
@@ -694,7 +694,7 @@ function ModelRow({ model, rowRef, metadata, payer, selected, favorite, status, 
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <MarkedModelName provider={provider} name={name} nameClassName="min-w-0 truncate" wholeOnHover />
           </span>
-          <PayerBadge payer={payer} markLegacy={false} />
+          <PayerBadge payer={payer} />
           {tag && <span className="flex-none text-xs text-(--color-text-tertiary)">{tag}</span>}
           {/* The check and the star share one place: the current model shows
               its check until the row is hovered or reached by keyboard, when the star

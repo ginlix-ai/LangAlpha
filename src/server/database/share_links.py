@@ -1,7 +1,9 @@
-"""Share links: one row per file or app, private until ``shared_at`` is set.
+"""Share links: one row per file, Drive file or app, private until ``shared_at``
+is set.
 
 A file's row is also its artifact record, with versions and comments; that
-side of it is ``database/artifacts``. Every read here takes the record's
+side of it is ``database/artifacts``. A Drive file's (``KIND_DRIVE``) holds
+versions alone and belongs to no workspace. Every read here takes the record's
 columns too, so a file's link carries its record and no caller reads the row
 twice.
 
@@ -20,7 +22,8 @@ from psycopg.rows import dict_row
 
 from src.server.database.artifacts.records import (
     ARTIFACT_COLUMNS,
-    FILE_RECORDS,
+    LINK_RECORDS,
+    OWNER_SQL,
     Artifact,
     artifact_from_row,
 )
@@ -29,13 +32,15 @@ from src.server.database.share_codes import mint_share_code
 
 KIND_FILE = "file"
 KIND_APP = "app"
-#: A link is a file's record or an app's port. A chart's record holds comments
-#: and has no link: its code opens nothing.
-_LINKS = f"({FILE_RECORDS} OR l.kind = '{KIND_APP}')"
+KIND_DRIVE = "drive_link"
+#: A link is a file's or Drive file's record or an app's port. A chart's
+#: record holds comments and has no link: its code opens nothing.
+_LINKS = f"({LINK_RECORDS} OR l.kind = '{KIND_APP}')"
 
 # Off ``share_links l``. An app's start command comes along in the same
 # statement, so no caller reads it per row; ``_link`` keeps only its key.
 _COLUMNS = f"""{ARTIFACT_COLUMNS}, l.port, l.title,
+    CASE WHEN l.kind = '{KIND_DRIVE}' THEN {OWNER_SQL} END AS owner_id,
     (SELECT w.artifacts->'preview_servers'->>(l.port::text)
        FROM workspaces w
       WHERE l.kind = 'app' AND w.workspace_id = l.workspace_id) AS app_command"""
@@ -61,8 +66,9 @@ def app_display_title(port: Optional[int], title: Optional[str] = None) -> str:
 @dataclass(frozen=True)
 class ShareLink:
     code: str
-    workspace_id: str
-    kind: Literal["file", "app"]
+    #: None for a Drive file's alone.
+    workspace_id: Optional[str]
+    kind: Literal["file", "app", "drive_link"]
     path: Optional[str]
     port: Optional[int]
     title: Optional[str]
@@ -76,6 +82,9 @@ class ShareLink:
     artifact: Optional[Artifact] = None
     #: An app's ``command_key``; None for a file.
     command_key: Optional[str] = None
+    #: Whose a Drive file's link is (``records.OWNER_SQL``), None while the
+    #: file is in the trash; any other link's owner is its workspace's.
+    owner_id: Optional[str] = None
 
     @property
     def artifact_id(self) -> Optional[str]:
@@ -84,7 +93,7 @@ class ShareLink:
     @property
     def shared(self) -> bool:
         """Whether a visitor may open it. An app link never is (049's check)."""
-        return self.kind == KIND_FILE and self.shared_at is not None
+        return self.kind != KIND_APP and self.shared_at is not None
 
     @property
     def display_title(self) -> str:
@@ -97,7 +106,7 @@ def _link(record: dict[str, Any]) -> ShareLink:
     files = record.get("files")
     return ShareLink(
         code=record["code"],
-        workspace_id=str(record["workspace_id"]),
+        workspace_id=str(record["workspace_id"]) if record["workspace_id"] else None,
         kind=record["kind"],
         path=record.get("path"),
         port=record.get("port"),
@@ -108,8 +117,9 @@ def _link(record: dict[str, Any]) -> ShareLink:
         revision=record["revision"],
         # An app row has an artifact_id too, from the column default, and
         # never uses it.
-        artifact=artifact_from_row(record) if record["kind"] == KIND_FILE else None,
+        artifact=artifact_from_row(record) if record["kind"] != KIND_APP else None,
         command_key=command_key(record.get("app_command")),
+        owner_id=record.get("owner_id"),
     )
 
 

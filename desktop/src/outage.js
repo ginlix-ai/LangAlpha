@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url')
 const { ipcMain, net, shell } = require('electron')
 
 const config = require('./config')
+const { pageQuery, t } = require('./language')
 const store = require('./store')
 const theme = require('./theme')
 const { probe } = require('./probe')
@@ -189,6 +190,7 @@ async function show(win, { target, code, description, status }) {
 
   win.loadFile(PAGE, {
     query: {
+      ...pageQuery('outage'),
       target: forDisplay(url),
       reason,
       edition: config.edition,
@@ -283,7 +285,7 @@ function registerIpc({ onRetry }) {
   // screen and bounce straight back here.
   ipcMain.handle('outage:retry', async (event) => {
     const win = showingWindow(event)
-    if (!win) return { ok: false, error: 'Nothing to retry.' }
+    if (!win) return { ok: false, error: t('address.nothingToRetry') }
     const url = targetFor(win)
     // Same race the portal probe in `show` guards, at the other call site: this
     // await lasts up to the probe timeout, and in it the user can pick Home or
@@ -294,14 +296,14 @@ function registerIpc({ onRetry }) {
     if (!result.ok) return result
     if (movedOn(win, since)) {
       console.log('[outage] the window moved on while the retry probe was out; standing down')
-      return { ok: false, error: 'Nothing to retry.' }
+      return { ok: false, error: t('address.nothingToRetry') }
     }
     // `probe` calls a 500 reachable on purpose, since the server picker wants to
     // adopt a server that answers at all. A retry wants the opposite: reloading
     // renders the server's own error document and comes straight back here, so
     // the button would report success and then visibly fail.
     if (isServerError(result.status)) {
-      return { ok: false, error: `The server answered with HTTP ${result.status}.` }
+      return { ok: false, error: t('address.serverError', { status: result.status }) }
     }
     clear(win)
     onRetry(win, url)

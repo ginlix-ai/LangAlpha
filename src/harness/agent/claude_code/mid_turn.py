@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 
@@ -192,6 +192,18 @@ Waits = Callable[[str, Mapping[str, Any]], bool]
 #: What a call that would wait beside another one in its batch is answered
 #: with: the CLI resumes one deferred call, so a batch holds at most one.
 NOT_RUN = "Not run: only one call can wait for the user at a time. Call this again after the user answers."
+#: How the CLI's own answer opens for a call behind a deferred question in its
+#: batch, which it skips without asking us (since 2.1.349). It knows a question
+#: by the name of its own tool, which ours shares.
+SKIPPED = "[Tool call skipped: "
+
+
+def not_run(result: ToolMessage) -> bool:
+    """Whether a call was answered as not run because another in its batch
+    waited for the user: Claude is asked again to make it, as a native turn
+    would have run it."""
+    text = str(result.content)
+    return result.status == "error" and (text.startswith(SKIPPED) or text.endswith(NOT_RUN))
 
 
 def _decision(decision: str, reason: str | None = None) -> dict[str, Any]:
@@ -205,9 +217,11 @@ class BeforeTool:
     The first call of a query that may wait for the user (``waits``) is
     deferred: the CLI ends the query with it open, and a resumed CLI asks for
     it again. The CLI resumes one deferred call only, so another call of that
-    batch that would wait is answered as not run. Every other call runs, past
-    the credit boundary too, as a langalpha turn runs the calls of a round:
-    the gate stops the request after them (``AfterTool``). A call whose result
+    batch that would wait is answered as not run, and where the deferred one
+    is a question it skips every call behind it itself (``not_run``). Every
+    other call runs, past the credit boundary too, as a langalpha turn runs
+    the calls of a round: the gate stops the request after them
+    (``AfterTool``). A call whose result
     is already here, the one a resumed CLI asks for again, runs. A call the
     query does not admit (``Query.admits``) is refused, and in a query that
     ends at its batch, the CLI stops once the batch is done: no
@@ -348,7 +362,8 @@ class AfterTool:
 
 def mid_turn_messages(message: HumanMessage, *, shared: bool = False) -> list[str]:
     """The steers a steering message carries, as the CLI is handed them to
-    deliver mid-turn in its own words: each of the user's as written, and
+    deliver mid-turn in its own words: each of the user's as written, with
+    what they sent beside it, and
     each run of another sender's in the line naming who sent it. A steer no
     member is recorded as writing is escaped beside a member's, as
     ``_steering_message`` escapes it, and anywhere in a shared run, as the API
@@ -356,7 +371,7 @@ def mid_turn_messages(message: HumanMessage, *, shared: bool = False) -> list[st
     named = shared or bool((message.additional_kwargs or {}).get(HARNESS_NAMED_KEY))
     texts: list[str] = []
     for sender, contents in sender_runs(
-        (s.steer_sender, s.text if s.member is not None or not named else escape_unrecorded(s.text))
+        (s.steer_sender, s.read_as if s.member is not None or not named else escape_unrecorded(s.read_as))
         for s in sent_steers(message)
     ):
         if sender == SteerSender("user"):

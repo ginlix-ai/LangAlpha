@@ -80,7 +80,7 @@ describe('HomePlacementNotice', () => {
   it('says it waits when there is no cloud computer to stand in', async () => {
     await show(placement({ unreachable: true, stand_in: null }));
     expect(screen.getByTestId('home-waiting')).toHaveTextContent(
-      "Office Mac can't be reached, so the Chief of Staff is waiting for it. Messages sent now won't run.",
+      "Office Mac can't be reached, so the Chief of Staff is waiting for it. Messages sent now run once it's back.",
     );
     expect(screen.queryByTestId('home-on-cloud')).toBeNull();
   });

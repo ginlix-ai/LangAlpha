@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useId, useMemo, useState } from 'react';
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -60,6 +60,7 @@ const ActivityBlock = memo(function ActivityBlock({
   const id = useId();
   const summaryId = `activity-summary-${id}`;
   const panelId = `activity-timeline-${id}`;
+  const rowsRef = useRef<HTMLDivElement>(null);
 
   const { timeline, charts } = useMemo(() => {
     const timeline: ActivityItem[] = [];
@@ -110,7 +111,7 @@ const ActivityBlock = memo(function ActivityBlock({
     if (GROUPABLE_FILE_TOOLS.has(item.toolName)) {
       return <FileToolGroupRow items={[item]} onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} isStreaming={isRunning(item)} />;
     }
-    return <ToolCallRow item={item} running={isRunning(item)} onClick={() => onToolCallClick?.(item)} />;
+    return <ToolCallRow item={item} running={isRunning(item)} onClick={onToolCallClick && (() => onToolCallClick(item))} />;
   };
 
   // `others` is the "+N" the line draws, none on a lead step the line does not
@@ -130,7 +131,7 @@ const ActivityBlock = memo(function ActivityBlock({
   const stepNode = (row: Exclude<Row, { kind: 'line' }>): React.ReactNode => {
     if (row.kind === 'call') return inline ? <PreparingToolCallRow tc={row.call} /> : <PreparingTimelineRow tc={row.call} />;
     const [item] = row.run;
-    if (inline && row.live && item.type === 'tool_call') return <ToolCallLiveRow tc={item} liveState={item._liveState} />;
+    if (inline && row.live && item.type === 'tool_call') return <ToolCallLiveRow tc={item} liveState={item._liveState} onOpen={onToolCallClick && (() => onToolCallClick(item))} />;
     if (item.type === 'reasoning') {
       return <ReasoningRow item={item} isStreaming={isRunning(item)}
         defaultExpanded={isRunning(item) ? liveReasoningOpen : inline} />;
@@ -139,7 +140,7 @@ const ActivityBlock = memo(function ActivityBlock({
       return <FileToolGroupRow items={row.run.filter((entry) => entry.type === 'tool_call')}
         onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} isStreaming={row.run.some(isRunning)} />;
     }
-    return <ToolCallRow item={item} running={isRunning(item)} onClick={() => onToolCallClick?.(item)} />;
+    return <ToolCallRow item={item} running={isRunning(item)} onClick={onToolCallClick && (() => onToolCallClick(item))} />;
   };
   const rowNode = (row: Row): React.ReactNode => {
     if (row.kind === 'line') return lineNode(row.line.key, row.line.step, more);
@@ -179,7 +180,7 @@ const ActivityBlock = memo(function ActivityBlock({
         by it and then folded in turn, so every fold in a burst moved the page
         twice. */}
     <AnimatePresence initial={status && fresh}>
-      {slot && <LiveRow key="summary" gap="0px" gapBottom={rows.length > 0 ? '8px' : '0px'} calls={slot.calls}>
+      {slot && <LiveRow key="summary" gap="0px" gapBottom={rows.length > 0 ? '8px' : '0px'} calls={slot.calls} over={rowsRef}>
         {/* The step the block opened on lifts out as the count rises in. */}
         <SwapCell swapKey={slot.kind} riseKey={slot.kind} layerClassName="clips-focus-ring">
           {/* One tree whether the step is running or settled, so a reply
@@ -206,7 +207,7 @@ const ActivityBlock = memo(function ActivityBlock({
       </LiveRow>}
     </AnimatePresence>
     <div id={panelId} role="region" aria-labelledby={slot?.kind === 'summary' ? summaryId : undefined}>
-      <div role="list" className="timeline live-zone" data-testid="activity-live-zone">
+      <div ref={rowsRef} role="list" className="timeline live-zone" data-testid="activity-live-zone">
         <AnimatePresence initial={fresh}>
           {/* Segment spacing owns the outside gap, and standalone rows already
               have padding. */}

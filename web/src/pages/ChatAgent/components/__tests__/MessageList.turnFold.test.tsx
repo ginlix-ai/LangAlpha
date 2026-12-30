@@ -11,7 +11,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import '@testing-library/jest-dom';
-import { act } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import MessageList from '../MessageList';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
@@ -100,6 +100,32 @@ describe('turn fold — reading a turn\'s start time', () => {
     // Both ends of the turn were read, so the header carries a duration rather
     // than the bare `chat.worked` a turn with no end time falls back to.
     expect(container.querySelector('[data-turn-fold] button')?.textContent).toContain('chatView:chat.workedFor');
+  });
+});
+
+describe('turn fold — work a jump asks for', () => {
+  it('opens that turn\'s work, and again after the reader shut it', () => {
+    const messages = [
+      { id: 'u0', role: 'user', content: 'ask', contentType: 'text', timestamp: '2026-09-21T15:04:00.000Z', isStreaming: false },
+      {
+        id: 'a0', role: 'assistant', content: 'answer', contentType: 'text', timestamp: '2026-09-21T15:04:12.000Z', isStreaming: false,
+        completedAt: Date.parse('2026-09-21T15:04:12.000Z'),
+        contentSegments: [{ type: 'tool_call', order: 0, toolCallId: 'tc-0' }, { type: 'text', content: 'answer', order: 1 }],
+        reasoningProcesses: {},
+        toolCallProcesses: { 'tc-0': { toolName: 'WebSearch', toolCall: { args: {} }, isInProgress: false, isComplete: true, isFailed: false } },
+      },
+    ] as MessageRecord[];
+    const list = (openWork: { turn: number } | null) => (
+      <MessageActionsProvider actions={{}}><MessageList messages={messages} openWork={openWork} /></MessageActionsProvider>
+    );
+    const { container, rerender } = renderWithProviders(list(null));
+    expect(foldState(container)).toBe('collapsed');
+    rerender(list({ turn: 0 }));
+    expect(foldState(container)).toBe('expanded');
+    act(() => container.querySelector<HTMLButtonElement>('[data-turn-fold] button')!.click());
+    expect(foldState(container)).toBe('collapsed');
+    rerender(list({ turn: 0 }));
+    expect(foldState(container)).toBe('expanded');
   });
 });
 
@@ -215,52 +241,16 @@ describe('turn fold — a running turn whose bubble is hidden between model call
   });
 });
 
-describe('turn fold — a background task outliving its stream', () => {
-  const taskTurn = (inProgress: boolean): Msg[] => [
-    { id: 'u0', role: 'user', content: 'ask', contentType: 'text', timestamp: new Date(), isStreaming: false },
-    {
-      id: 'a0', role: 'assistant', content: 'answer', contentType: 'text',
-      timestamp: new Date(), isStreaming: false,
-      contentSegments: [
-        { type: 'tool_call', order: 0, toolCallId: 'tc-task' },
-        { type: 'text', content: 'answer', order: 1 },
-      ],
-      reasoningProcesses: {},
-      toolCallProcesses: {
-        // TaskOutput is always-live: buildRenderBlocks pins it to the live zone
-        // for its whole in-progress life, stream or no stream.
-        'tc-task': {
-          toolName: 'TaskOutput', toolCall: { args: {} },
-          isInProgress: inProgress, isComplete: !inProgress, isFailed: false,
-          _createdAt: Date.now(),
-        },
-      },
-    },
-  ];
-
-  it('keeps the turn live while the task runs, and settles it when the task lands', () => {
-    // isLoading false and nothing streaming: by wall-clock the turn is over.
-    const { container } = renderList(taskTurn(true));
-    expect(foldState(container)).toBe('live');
-    expect(container.querySelector('[data-activity-state="live"]')).not.toBeNull();
-
-    // The task lands: the turn settles and takes its process rows with it.
-    const settled = renderList(taskTurn(false));
-    expect(foldState(settled.container)).toBe('collapsed');
-    expect(settled.container.querySelector('[data-activity-state]')).toBeNull();
-  });
-});
-
 describe('turn fold — the bubble reads the turn\'s liveness, not its own', () => {
-  const withDeliverable = (taskRunning: boolean): Msg[] => [
+  const withDeliverable = (searching: boolean): Msg[] => [
     { id: 'u0', role: 'user', content: 'ask', contentType: 'text', timestamp: new Date(), isStreaming: false },
     {
       id: 'a0', role: 'assistant', content: 'answer', contentType: 'text',
       timestamp: new Date(), isStreaming: false,
       contentSegments: [
         { type: 'tool_call', order: 0, toolCallId: 'tc-write' },
-        { type: 'tool_call', order: 1, toolCallId: 'tc-task' },
-        { type: 'text', content: 'answer', order: 2 },
+        { type: 'text', content: 'answer', order: 1 },
+        { type: 'tool_call', order: 2, toolCallId: 'tc-search' },
       ],
       reasoningProcesses: {},
       toolCallProcesses: {
@@ -269,19 +259,19 @@ describe('turn fold — the bubble reads the turn\'s liveness, not its own', () 
           toolCallResult: { content: 'ok' },
           toolCall: { name: 'Write', args: { file_path: 'results/report.md', content: 'x' } },
         },
-        'tc-task': {
-          toolName: 'TaskOutput', toolCall: { args: {} },
-          isInProgress: taskRunning, isComplete: !taskRunning, isFailed: false,
+        'tc-search': {
+          toolName: 'WebSearch', toolCall: { args: {} },
+          isInProgress: searching, isComplete: !searching, isFailed: false,
           _createdAt: Date.now(),
         },
       },
     },
   ];
 
-  it('holds the deliverables deck back while a background task is still running', () => {
-    // Publishing the deck over results a running task can still rewrite is the
+  it('holds the deliverables deck back while the turn is still running', () => {
+    // Publishing the deck over results a running turn can still rewrite is the
     // bug here.
-    const running = renderList(withDeliverable(true), false, { onOpenFile: vi.fn() });
+    const running = renderList(withDeliverable(true), true, { onOpenFile: vi.fn() });
     expect(foldState(running.container)).toBe('live');
     expect(running.container.querySelector('.turn-file-card')).toBeNull();
 
@@ -296,10 +286,10 @@ describe('turn fold — the bubble reads the turn\'s liveness, not its own', () 
     return !!button && button.closest('[aria-hidden]')?.getAttribute('aria-hidden') !== 'true';
   };
 
-  it('keeps rating and regenerate out of reach until the task lands', () => {
-    // Rating an answer a running task can still change asks about a reply that
-    // does not exist yet, and regenerate would race the task.
-    const running = renderList(withDeliverable(true), false, { onRegenerate: vi.fn(), onThumbUp: vi.fn() });
+  it('keeps rating and regenerate out of reach until the turn ends', () => {
+    // Rating an answer a running turn can still change asks about a reply that
+    // does not exist yet, and regenerate would race the turn.
+    const running = renderList(withDeliverable(true), true, { onRegenerate: vi.fn(), onThumbUp: vi.fn() });
     expect(reachable(running.container, 'chatView:chat.actions.goodResponse')).toBe(false);
     expect(reachable(running.container, 'chatView:chat.actions.regenerate')).toBe(false);
 
@@ -476,6 +466,49 @@ describe('turn fold — a turn the thread holds before any work', () => {
     );
     expect(foldState(container)).toBe('live');
     expect(container.querySelector('[data-testid="streaming-indicator"]')).not.toBeNull();
+  });
+
+  it('says nothing stopped while the newest turn waits for its computer', () => {
+    const lost = (id: string, second: number, extra: Msg = {}): Msg => ({
+      ...reply([]), id, isStreaming: false, stopped: 'computer_lost', timestamp: at(second), completedAt: at(second + 1).getTime(), ...extra,
+    });
+    // An earlier turn its computer ended for good, then one that waits, with a
+    // message that joined it.
+    const messages = [
+      { ...ask, id: 'u0', content: 'first' }, lost('a0', 10),
+      ask, lost('a1', 31),
+      { ...ask, id: 'u2', content: 'and this', steering: true },
+    ];
+    const list = (waits: boolean) => (
+      <MessageActionsProvider actions={{}}>
+        <MessageList messages={messages as MessageRecord[]} isLoading={false} holding={waits} awaitsComputer={waits} />
+      </MessageActionsProvider>
+    );
+    const { container, rerender, getAllByText } = renderWithProviders(list(true));
+    expect(getAllByText('chatView:chat.computerLostChip')).toHaveLength(1);
+    // Faint and still: a wait may last hours.
+    expect(container.querySelector('[data-message-id="u1"] .shimmer-sweep')).toBeNull();
+    expect(sentWords(container)).toContain('what now');
+
+    rerender(list(false));
+    expect(getAllByText('chatView:chat.computerLostChip')).toHaveLength(2);
+  });
+
+  it('offers a message that was never sent again, whatever was queued behind it', () => {
+    const onRetry = vi.fn();
+    const unsent = { ...reply([]), isStreaming: false, stopped: 'not_sent', timestamp: at(31), completedAt: at(99).getTime() };
+    const { container, getByRole } = renderWithProviders(
+      <MessageActionsProvider actions={{ onRetry }}>
+        <MessageList
+          messages={[ask, unsent, { ...ask, id: 'u2', content: 'and this', steering: true }] as MessageRecord[]}
+          isLoading={false} ranHere={new Set([0])}
+        />
+      </MessageActionsProvider>,
+    );
+    // It did no work, so nothing says how long it worked.
+    expect(container.textContent).not.toMatch(/worked/i);
+    fireEvent.click(getByRole('button', { name: 'chatView:chat.computerUnreachable.sendAgain' }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 
   it('draws the hold\'s line above the message it holds', () => {

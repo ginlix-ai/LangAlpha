@@ -27,7 +27,12 @@ When a save is refused because the Drive is full, tell the user: they can delete
 
 ## Reading
 
-Read shows text, PDFs and images. For anything else (a spreadsheet, a parquet file), open it with code at the same path where Bash reaches the Drive. Code reads it in place, fetching only the parts it touches, so query a large dataset where it sits (DuckDB or Polars on a Parquet or CSV file) rather than copying it first. Where Bash does not reach the Drive, copy it out with `la drive get models/model.xlsx -o task/model.xlsx`; run it again to continue an interrupted download.
+Read shows text, PDFs and images. For anything else (a spreadsheet, a parquet file), open it with code at the same path where Bash reaches the Drive. Code reads it in place, fetching only the parts it touches, so query a large dataset where it sits (DuckDB or Polars on a Parquet or CSV file) rather than copying it first. What it fetches stays cached on the computer while there is room, so the next pass over the same file is quick. Where Bash does not reach the Drive, copy it out with `la drive get models/model.xlsx -o task/model.xlsx`; run it again to continue an interrupted download.
+
+A dataset of gigabytes is read at the speed of the network, so what a query fetches decides how long it takes:
+
+- Write it as Parquet with about a million rows to a row group (`ROW_GROUP_SIZE 1000000` in DuckDB's `COPY`), sorted by the column you filter on most, and split by year or month past a few gigabytes. Name the columns you need rather than `SELECT *`.
+- Save an aggregate you will use again (daily bars built from minute bars) as a file of its own, and run each variant of an analysis on that.
 
 ## Search
 
@@ -66,6 +71,12 @@ Where the user belongs to an organization, `.agents/drive/` also holds `org/`, w
 - A command acts in one space, except a move or copy from one to another. Move a file or folder to another space with `mv` where Bash reaches the Drive, else `la drive mv <from> <to> --to-space <folder>`; copy one with `la drive cp <from> <to> --to-space <folder>`. It arrives as a new file with no earlier versions, and a memo stays a memo. After a move, the original with its versions is in the trash of the space it left. `cp` in Bash, and `mv` onto a name already taken there, write the text alone: a memo arrives as a plain file.
 - The shared spaces of one organization may draw on one allowance; `la drive usage --space <folder>` shows what the space holds and, where they share one, what all of them use.
 - `la drive history` and `la drive record` name the colleague who made a change.
+
+## Sharing a file by link
+
+To give people a link to a Drive file, the user opens it on the Drive page and presses Share, then chooses who can open it: anyone, their organization or one of their teams. Files in a team or organization Drive never open to anyone outside the organization. You cannot share one yourself.
+
+To open a link someone sent them, the user pastes it into the app's search. A file they can already reach opens where it lives; any other opens view only under **Shared with me** on the Drive page, which also lists the files shared with their teams. **Save a copy** there puts it, with the images and data it uses, in a Drive or a workspace, where you can work on it. The copy does not follow later changes to the original. An HTML page in the Drive can `fetch` any file in its Drive, but one saved from a link reads only its own copy: the folder it was saved in with its files, where data you add for it goes, or itself alone where it came with none.
 
 ## Knowledge bases
 

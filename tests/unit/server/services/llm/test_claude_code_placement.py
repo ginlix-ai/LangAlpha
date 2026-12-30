@@ -27,7 +27,7 @@ from tests.unit.server.services.claude_code.fakes import Cache, serving
 SERVICE = "src.server.services.llm.claude_code"
 MACHINES = "src.server.services.claude_code.machine"
 SAVED = "src.server.services.claude_code.saved"
-CODE = "claude-sonnet-5-5-code"
+CODE = "claude-sonnet-5-6-code"
 OWN = {"computer_id": "c-1", "kind": "ssh"}
 HOSTED = {"computer_id": "c-2", "kind": "daytona"}
 

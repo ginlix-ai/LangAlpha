@@ -1,9 +1,10 @@
 import { queryOptions } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { dateStrInTz } from '@/lib/utils';
-import { displaySpelling, regularHoursForSymbol, timezoneForSymbol } from './exchanges';
+import { displaySpelling, isCommodity, regularHoursForSymbol, timezoneForSymbol } from './exchanges';
 import { sessionLine } from './intradaySession';
 import { fetchStockData } from './legacyBars';
+import { commoditySessionDate } from './marketSession';
 
 const DAY_MS = 86_400_000;
 /**
@@ -24,7 +25,10 @@ export const sessionLineQuery = (symbol: string) =>
       const tz = timezoneForSymbol(symbol);
       const now = Date.now();
       const { data } = await fetchStockData(symbol, '5min', dateStrInTz(now - LOOKBACK_DAYS * DAY_MS, tz), dateStrInTz(now, tz), { signal });
-      return sessionLine(data, regularHoursForSymbol(symbol));
+      if (!isCommodity(symbol)) return sessionLine(data, regularHoursForSymbol(symbol));
+      const line = sessionLine(data, null, commoditySessionDate);
+      // A future settles before its last trade, so the quote's close is the one.
+      return line && { ...line, previousClose: null };
     },
     staleTime: 30_000,
     refetchOnWindowFocus: false,

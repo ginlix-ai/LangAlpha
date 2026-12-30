@@ -27,8 +27,10 @@ import { useHiddenLayers } from '../stores/layerViewStore';
 import type { BuiltinIndicators } from '../utils/chartLayer/builtinDuplicates';
 import type { LayerFrameReporter } from '../utils/chartLayer/layerReport';
 import type { StoredChartLayer } from '../types/chartLayer';
+import type { ChartSettings } from '../types/chartView';
 import type { ChartKey } from '@/lib/bars/chartId';
 import { installChartLayersDevHelper } from '../utils/chartLayersDevHelper';
+import { clipLayers } from '@/packs/finance/replay/clipLayers';
 import { useChartLayerRows } from './useChartLayerQuery';
 import { useChartLayers } from './useChartLayers';
 import { useLayerFraming, type LayerFraming } from './useLayerFraming';
@@ -47,11 +49,13 @@ export interface ChartLayerDrawingArgs {
   chartKey: ChartKey | null;
   interval: string;
   theme: string;
-  /** Off on the Advanced chart: nothing is drawn and no view is reported. */
+  /** Off on the TradingView chart: nothing is drawn and no view is reported. */
   enabled: boolean;
   /** What the chart plots itself; keep its identity stable. */
   builtins: BuiltinIndicators;
   onFrame?: LayerFrameReporter;
+  /** A bar replay's playhead, in chart seconds: nothing of a layer past it is drawn (`clipLayers`). */
+  clip?: number | null;
 }
 
 export interface ChartLayerDrawing {
@@ -60,6 +64,8 @@ export interface ChartLayerDrawing {
   render: ReturnType<typeof useChartLayers>;
   visible: StoredChartLayer[];
 }
+
+const NO_LAYERS: StoredChartLayer[] = [];
 
 /** Read the chart's layers less the ones the viewer hid, and draw them. */
 export function useChartLayerDrawing({
@@ -72,10 +78,16 @@ export function useChartLayerDrawing({
   enabled,
   builtins,
   onFrame,
+  clip = null,
 }: ChartLayerDrawingArgs): ChartLayerDrawing {
   const rows = useChartLayerRows(chartKey);
   const hidden = useHiddenLayers(chartKey);
-  const visible = useMemo(() => rows.filter((row) => !hidden.has(row.layer_id)), [rows, hidden]);
+  const shown = useMemo(() => rows.filter((row) => !hidden.has(row.layer_id)), [rows, hidden]);
+  // A replay with no bars has no playhead (-Infinity): nothing is drawn until it has one.
+  const visible = useMemo(
+    () => (clip == null || !shown.length ? shown : Number.isFinite(clip) ? clipLayers(shown, clip) : NO_LAYERS),
+    [shown, clip],
+  );
   const render = useChartLayers({
     chartRef,
     seriesRef,
@@ -101,9 +113,13 @@ export interface ChartLayerIntegrationArgs {
   barsRef: RefObject<readonly unknown[]>;
   chartData: readonly Bar[];
   chartKey: ChartKey | null;
+  /** The chart's name on this page, which its view carries. */
+  viewId: string;
   symbol: string;
   interval: string;
   theme: string;
+  /** What the reader has the chart draw, for its view. */
+  settings: ChartSettings;
   enabled: boolean;
   /** Off while a selection tool is armed: its gestures own the chart. */
   explainEnabled: boolean;
@@ -129,9 +145,11 @@ export function useChartLayerIntegration({
   barsRef,
   chartData,
   chartKey,
+  viewId,
   symbol,
   interval,
   theme,
+  settings,
   enabled,
   explainEnabled,
   defaultView,
@@ -147,9 +165,11 @@ export function useChartLayerIntegration({
     grid: render.grid,
     layers: visible,
     chartKey,
+    viewId,
     symbol,
     interval,
     theme: layerTheme,
+    settings,
     defaultView,
     enabled,
     loading,

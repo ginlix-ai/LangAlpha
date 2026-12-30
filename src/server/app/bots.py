@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from python_multipart.exceptions import FormParserError
@@ -20,10 +20,14 @@ from starlette.requests import ClientDisconnect
 
 from src.config.settings import HOST_MODE
 from src.server.app.threads.items import thread_list_item
-from src.server.dependencies.principal import ReadUserId
+from src.server.database.pool import DATABASE_UNAVAILABLE
+from src.server.dependencies.principal import ReadPrincipal, ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
     BotLastMessage,
+    BotMemoryFile,
+    BotMemoryFileIn,
+    BotMemoryOut,
     BotOptionsOut,
     BotProfileOption,
     BotOut,
@@ -33,15 +37,23 @@ from src.server.models.bot import (
     BotSuggestIn,
     BotSuggestOut,
     BotUpdateIn,
+    SharedBotInfo,
     settings_of,
 )
 from src.server.models.conversation import WorkspaceThreadsListResponse
+from src.server.models.thread_usage import (
+    BOT_THREADS_DEFAULT,
+    BOT_THREADS_MAX,
+    BotUsageResponse,
+    BotUsageSort,
+)
 from src.server.services.bots import avatar as bot_avatar
+from src.server.services.bots import memory as bot_memory
 from src.server.services.bots import seats
 from src.server.services.automation_excerpt import plain_excerpt
 from src.server.services.bots import service as bots
 from src.server.services.bots.suggest import pooled_bot_names, suggest_bot_names
-from src.server.utils.api import CurrentUserId
+from src.server.utils.api import CurrentUserId, database_unavailable
 from src.server.utils.thread_stamp import typed_words
 from src.utils.cache.throttle import throttle
 
@@ -99,7 +111,7 @@ def _settings(row: dict[str, Any]) -> BotSettings:
 
 def _last_message(row: dict[str, Any]) -> Optional[BotLastMessage]:
     """The bot's reply in its latest turn with words, else what the person
-    typed in it, as one line."""
+    typed in it, or its newer answer in a group chat, as one line."""
     reply = plain_excerpt(row.get("last_reply_text") or "")
     said = "" if reply else plain_excerpt(typed_words(row.get("last_user_text") or ""))
     if not (reply or said):
@@ -127,6 +139,7 @@ def _out(row: dict[str, Any]) -> BotOut:
         ),
         conversation=thread_list_item(conversation) if conversation is not None else None,
         seats=[BotSeat.model_validate(s) for s in row.get("seats", ())],
+        shared=SharedBotInfo.model_validate(row["shared"]) if row.get("shared") else None,
         last_message=_last_message(row),
         last_message_pending=bool(row.get("last_message_pending")),
         created_at=row["created_at"],
@@ -139,9 +152,25 @@ async def _out_seated(user_id: str, row: dict[str, Any]) -> BotOut:
 
 
 @router.get("", response_model=BotsOut)
-async def list_bots(user_id: Reader) -> BotsOut:
-    rows = await seats.with_seats(user_id, await bots.list_bots(user_id))
-    return BotsOut(bots=[_out(r) for r in rows])
+async def list_bots(principal: ReadPrincipal) -> BotsOut:
+    """The caller's bots and those of the shared workspaces they reach
+    (``shared``), the latest active first. A workspace bot's conversation is
+    the caller's own private chat with it (none before they open one), its
+    senders named as a shared thread's are (``conversation.shared``). A
+    computer's token, which reaches no shared workspace's thread, lists the caller's own."""
+    from src.server.services.shared_workspaces.viewer import name_thread_senders
+
+    user_id = await _gate(principal.user_id)
+    rows = await bots.list_bots(user_id, workspace_bots=principal.computer_id is None)
+    seated = {
+        r["bot_id"]: r
+        for r in await seats.with_seats(user_id, [r for r in rows if not r.get("shared")])
+    }
+    out = [_out(seated.get(r["bot_id"], r)) for r in rows]
+    conversations = [b.conversation for b in out if b.shared and b.conversation]
+    if conversations:
+        await name_thread_senders(conversations, user_id)
+    return BotsOut(bots=out)
 
 
 @router.get("/options", response_model=BotOptionsOut)
@@ -315,22 +344,82 @@ async def delete_bot(bot_id: str, user_id: Owner) -> None:
     await bots.delete_bot(user_id, bot_id)
 
 
+async def _own_bot(user_id: str, bot_id: str) -> str:
+    return str((await bots.get_bot(user_id, bot_id))["bot_id"])
+
+
+_MEMORY_KEY = Query(min_length=1, max_length=512, description="The file's ``key``.")
+
+
+@router.get("/{bot_id}/memory", response_model=BotMemoryOut)
+async def read_bot_memory(bot_id: str, user_id: Owner) -> BotMemoryOut:
+    """What the bot keeps for itself: how it does its job, apart from what
+    every agent of the person knows."""
+    return await bot_memory.read(await _own_bot(user_id, bot_id))
+
+
+@router.put("/{bot_id}/memory", response_model=BotMemoryFile)
+async def write_bot_memory(bot_id: str, body: BotMemoryFileIn, user_id: Owner) -> BotMemoryFile:
+    """Replace one file. 409 ``memory_changed`` once the bot or anyone saved
+    it since ``modified_at``; 413 past 256 KiB."""
+    return await bot_memory.write(
+        await _own_bot(user_id, bot_id), body.key, body.content, body.modified_at
+    )
+
+
+@router.delete("/{bot_id}/memory/file", status_code=204)
+async def delete_bot_memory_file(
+    bot_id: str, user_id: Owner, key: Annotated[str, _MEMORY_KEY]
+) -> None:
+    """Delete one file, and the index's lines that link to it."""
+    await bot_memory.delete(await _own_bot(user_id, bot_id), key)
+
+
+@router.delete("/{bot_id}/memory", status_code=204)
+async def clear_bot_memory(bot_id: str, user_id: Owner) -> None:
+    """Delete everything the bot keeps for itself."""
+    await bot_memory.clear(await _own_bot(user_id, bot_id))
+
+
 @router.get("/{bot_id}/threads", response_model=WorkspaceThreadsListResponse)
 async def list_bot_threads(
     bot_id: str,
     user_id: Reader,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    sort_by: Literal["created_at", "updated_at"] = Query("created_at"),
 ) -> WorkspaceThreadsListResponse:
-    """The threads the bot handed work to, newest first, as the thread
-    list's items."""
-    rows, total = await bots.bot_work_threads(user_id, bot_id, limit=limit, offset=offset)
+    """The threads the bot handed work to, newest first (or by ``updated_at``
+    the latest active), as the thread list's items."""
+    rows, total = await bots.bot_work_threads(
+        user_id, bot_id, limit=limit, offset=offset, sort_by=sort_by
+    )
     return WorkspaceThreadsListResponse(
         threads=[thread_list_item(r) for r in rows],
         total=total,
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/{bot_id}/usage", response_model=BotUsageResponse)
+async def get_bot_usage(
+    bot_id: str,
+    user_id: Reader,
+    sort: BotUsageSort = Query(
+        "tokens",
+        description="Which threads are named first. By `recent`, one with no usage "
+        "yet counts from when it was made.",
+    ),
+    limit: int = Query(BOT_THREADS_DEFAULT, ge=1, le=BOT_THREADS_MAX),
+) -> BotUsageResponse:
+    """Everything the bot has used: its conversation and every thread it
+    handed work to, summed as one, with each thread's share. The sums
+    cover every thread, those past ``limit`` too."""
+    try:
+        return await bots.bot_usage(user_id, bot_id, sort=sort, limit=limit)
+    except DATABASE_UNAVAILABLE as e:
+        raise database_unavailable(f"reading usage of bot {bot_id}", logger, e)
 
 
 _SEAT_THREAD = Query(

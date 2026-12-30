@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, Compass, Plus, Search, X } from 'lucide-react';
 import {
@@ -165,12 +165,6 @@ function ViewSwitch({
 /**
  * The header search, written to `?q=` so every section filters by one value
  * and a reload keeps it.
- *
- * The field keeps its own text while it has focus and shows the URL's
- * otherwise. Navigation lands in a transition, so a field bound straight to
- * the URL would lag a keystroke behind and drop characters typed in between;
- * once the field lets go, the URL is the truth again, which is what makes a
- * rail click that clears `q` clear the field too.
  */
 function SearchField({
   value,
@@ -182,45 +176,31 @@ function SearchField({
   onChange: (value: string) => void;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(value);
-  const [focused, setFocused] = useState(false);
-  const shown = focused ? draft : value;
-
-  const set = (next: string) => {
-    setDraft(next);
-    onChange(next);
-  };
-
   return (
     <div className="page-search plugins-search">
       <Search className="plugins-search-icon" aria-hidden />
       <input
         type="search"
         className="page-search-input"
-        value={shown}
+        value={value}
         placeholder={placeholder}
         aria-label={placeholder}
-        onFocus={() => {
-          setDraft(value);
-          setFocused(true);
-        }}
-        onBlur={() => setFocused(false)}
-        onChange={(e) => set(e.target.value)}
+        onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && shown) {
+          if (e.key === 'Escape' && value) {
             e.preventDefault();
-            set('');
+            onChange('');
           }
         }}
       />
-      {shown && (
+      {value && (
         <button
           type="button"
           className="plugins-search-clear"
           aria-label={t('plugins:shell.search.clear')}
-          // Keeps focus in the field, so the cleared draft is the one shown.
+          // Keeps focus in the field, to type the next search.
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => set('')}
+          onClick={() => onChange('')}
         >
           <X className="h-3.5 w-3.5" />
         </button>

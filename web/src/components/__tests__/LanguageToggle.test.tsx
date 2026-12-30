@@ -2,7 +2,7 @@
  * The onboarding bar's language control: a globe and the language's own name
  * that opens a two-row menu. A pick switches the page at once, writes the
  * cookie the next load reads, and saves to the account; the save failing
- * leaves the switch standing, and picks made in a row are saved in that order.
+ * leaves the switch standing and is said in a toast, and picks made in a row are saved in that order.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -14,10 +14,16 @@ import { getLocaleCookie } from '@/lib/locale';
 import { queryKeys } from '@/lib/queryKeys';
 
 const updateCurrentUser = vi.fn(async (_data: Record<string, unknown>): Promise<Record<string, unknown>> => ({}));
+const getCurrentUser = vi.fn();
 vi.mock('@/api/user', () => ({
+  getCurrentUser: () => getCurrentUser(),
   updateCurrentUser: (data: Record<string, unknown>) => updateCurrentUser(data),
 }));
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/use-toast', () => ({ toast }));
+
+import { useUser } from '@/hooks/useUser';
 import { LanguageToggle } from '../LanguageToggle';
 
 function clearLocaleCookie() {
@@ -142,7 +148,7 @@ describe('LanguageToggle', () => {
     expect(updateCurrentUser).toHaveBeenCalledWith({ locale: 'zh-CN' });
   });
 
-  it('a failed save keeps the switch, and says nothing', async () => {
+  it('a failed save keeps the switch, and says the account does not have it', async () => {
     updateCurrentUser.mockRejectedValueOnce(new Error('offline'));
     const user = userEvent.setup();
     const { invalidate } = renderToggle();
@@ -152,8 +158,10 @@ describe('LanguageToggle', () => {
     await waitFor(() => expect(i18n.language).toBe('zh-CN'));
     expect(getLocaleCookie()).toBe('zh-CN');
     await waitFor(() => expect(updateCurrentUser).toHaveBeenCalledTimes(1));
-    // Settled, and nothing was refetched for a save that did not land.
-    await act(async () => {});
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive', description: i18n.t('common.languageNotSaved'),
+    })));
+    // Nothing was refetched for a save that did not land.
     expect(invalidate).not.toHaveBeenCalled();
     expect(i18n.language).toBe('zh-CN');
     expect(trigger()).toHaveTextContent('中文');
@@ -191,6 +199,29 @@ describe('LanguageToggle', () => {
     expect(getLocaleCookie()).toBe('en-US');
   });
 
+  it('a pick saved while the first account read is out is not lost to it', async () => {
+    let answerFirst: (user: unknown) => void = () => {};
+    getCurrentUser
+      .mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }))
+      .mockResolvedValue({ locale: 'zh-CN' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Account = () => <output>{useUser().user?.locale}</output>;
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <LanguageToggle />
+        <Account />
+      </QueryClientProvider>,
+    );
+    await user.click(trigger());
+    await user.click(await screen.findByRole('menuitemradio', { name: '简体中文' }));
+    await waitFor(() => expect(updateCurrentUser).toHaveBeenCalled());
+    await act(async () => answerFirst({ locale: 'en-US' }));
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('zh-CN'));
+    expect(client.getQueryData(queryKeys.user.me())).toEqual({ locale: 'zh-CN' });
+  });
+
   it('a failed save does not hold back the next pick', async () => {
     updateCurrentUser.mockRejectedValueOnce(new Error('offline'));
     const user = userEvent.setup();
@@ -225,6 +256,24 @@ describe('LanguageToggle', () => {
     await act(async () => {});
     expect(updateCurrentUser).toHaveBeenCalledTimes(1);
     expect(updateCurrentUser).toHaveBeenCalledWith({ locale: 'zh-CN' });
+  });
+
+  it('a save that fails after a sign-out is not said to the next account', async () => {
+    let fail: () => void = () => {};
+    updateCurrentUser.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>((_, reject) => { fail = () => reject(new Error('offline')); }),
+    );
+    const user = userEvent.setup();
+    renderToggle();
+    await user.click(trigger());
+    await user.click(await screen.findByRole('menuitemradio', { name: '简体中文' }));
+    await waitFor(() => expect(updateCurrentUser).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(i18n.language).toBe('zh-CN'));
+
+    runAuthResets();
+    await act(async () => fail());
+    await act(async () => {});
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it('picking the language already in use changes and saves nothing', async () => {

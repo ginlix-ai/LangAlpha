@@ -512,3 +512,36 @@ class TestNoResendElsewhere:
 
         assert len(client.sent) == 1
         assert "Authorization" not in client.sent[0]
+
+
+def test_a_host_change_under_a_kept_daemon_reaches_every_https_client(tmp_path, monkeypatch):
+    """A paused computer may come back where HTTPS is signed by another
+    certificate, under processes that read the last one as they started."""
+    from harness.core.sandbox.livefs_runtime import remote
+
+    bundle = tmp_path / "ca-bundle.pem"
+    bundle.write_text("")
+    monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
+    monkeypatch.setattr("ssl.create_default_context", lambda: object())
+    monkeypatch.setattr(remote, "_tls", None)
+    monkeypatch.setattr(m, "_data_client_held", {})
+    monkeypatch.setattr(m.httpx, "Client", lambda **kw: object())
+    entry = {"transport": "stdio", "command": "uvx", "args": ["x"]}
+    monkeypatch.setattr(m, "_SERVER_CONFIGS", {"theirs": m._normalize("theirs", entry)})
+
+    def held():
+        return remote.tls_context(), m._data_client(), dict(
+            (path, rest) for path, *rest in m.secret_fingerprint()
+        )[str(bundle)]
+
+    first = held()
+    assert held() == first
+    bundle.write_text("another host's")
+    assert all(new != old for new, old in zip(held(), first))
+
+    # The server it restarts is told of the certificate, and nothing else.
+    assert str(bundle) in m.server_secret_dependencies("theirs")
+    monkeypatch.setenv("FMP_API_KEY", "ours")
+    env = m._build_proc_env(m._server_cfg("theirs"))
+    assert env["SSL_CERT_FILE"] == str(bundle) and "FMP_API_KEY" not in env
+

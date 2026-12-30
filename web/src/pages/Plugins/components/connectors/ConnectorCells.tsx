@@ -11,12 +11,12 @@ import { brokerageArt, mcpServerArt } from '@/lib/brandArt';
 import { useNow } from '@/hooks/useNow';
 import { connectBlock, type Brokerage } from '../../brokerages';
 import { useHomeOption } from '../../hooks/useWorkspaceOptions';
-import { connectorState, switchOnBlock } from '../../utils/connectorState';
+import { canRefreshTools, connectorState, switchOnBlock } from '../../utils/connectorState';
 import { builtinServerMark } from '../../utils/pluginSurface';
 import { isEffectivelyEnabled, isPluginOwned } from '../../utils/provenance';
 import { secretEditHref, secretSetupHref } from '../../utils/secretParam';
 import { BLOCKED_NOTE_PREFIX, ConnectButton, OauthMenuItems } from '../OauthRowParts';
-import type { ScopeWorkspace } from '../ScopeControl';
+import type { ScopeWorkspace } from '../../utils/reach';
 import { partialReachText } from '../pluginsPage/pluginReach';
 import { CellAction, CellMenu, CellState, SurfaceCell } from '../surface/Surface';
 import { capitalizeFirst } from '../../utils/sentence';
@@ -241,6 +241,7 @@ export function ConnectorMenu({
       </DropdownMenuItem>
       <OauthMenuItems
         status={server.transport === 'http' ? (server.oauth_status ?? null) : null}
+        canRefresh={canRefreshTools(server)}
         onRefreshSchemas={onRefreshSchemas}
         onDisconnect={onDisconnect}
       />

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
 import {
@@ -68,6 +69,7 @@ interface ApiError {
  * Refactored to use TanStack Query for optimal polling and caching.
  */
 export function usePortfolioData() {
+  const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -142,8 +144,8 @@ export function usePortfolioData() {
         queryClient.invalidateQueries({ queryKey: ['portfolioData'] });
 
         toast({
-          title: 'Holding added',
-          description: `${payload.symbol} has been added to your portfolio.`,
+          title: t('dashboard:holdingToast.added'),
+          description: t('dashboard:holdingToast.addedBody', { symbol: payload.symbol }),
         });
         return true;
       } catch (e: unknown) {
@@ -157,20 +159,20 @@ export function usePortfolioData() {
         if (msg.includes('NumericValueOutOfRange') || msg.includes('numeric overflow')) {
           toast({
             variant: 'destructive',
-            title: 'Holding amount too large',
-            description: 'The total position value exceeds system limits. Try reducing quantity or price.',
+            title: t('dashboard:holdingToast.tooLarge'),
+            description: t('dashboard:holdingToast.tooLargeBody'),
           });
         } else {
           toast({
             variant: 'destructive',
-            title: 'Cannot add holding',
-            description: msg || 'Failed to add holding. Please try again.',
+            title: t('dashboard:holdingToast.addFailed'),
+            description: msg || t('dashboard:holdingToast.addFailedBody'),
           });
         }
         return false;
       }
     },
-    [queryClient, toast]
+    [queryClient, toast, t]
   );
 
   const handleDelete = useCallback(
@@ -178,8 +180,8 @@ export function usePortfolioData() {
       // Returns the confirm config so the caller can use a ConfirmDialog
       return {
         open: true,
-        title: 'Remove holding',
-        message: 'Remove this holding from your portfolio?',
+        title: t('dashboard:holdingToast.removeTitle'),
+        message: t('dashboard:holdingToast.removeBody'),
         onConfirm: async () => {
           try {
             await deletePortfolioHolding(holdingId);
@@ -191,7 +193,7 @@ export function usePortfolioData() {
         },
       };
     },
-    [queryClient]
+    [queryClient, t]
   );
 
   const openEdit = useCallback((row: PortfolioRow | null) => {
@@ -230,18 +232,18 @@ export function usePortfolioData() {
       if (msg.includes('NumericValueOutOfRange')) {
         toast({
           variant: 'destructive',
-          title: 'Holding amount too large',
-          description: 'The total position value exceeds system limits. Try reducing quantity or price.',
+          title: t('dashboard:holdingToast.tooLarge'),
+          description: t('dashboard:holdingToast.tooLargeBody'),
         });
       } else {
         toast({
           variant: 'destructive',
-          title: 'Update failed',
-          description: 'Something went wrong while saving your portfolio.',
+          title: t('dashboard:holdingToast.updateFailed'),
+          description: t('dashboard:holdingToast.updateFailedBody'),
         });
       }
     }
-  }, [editRow, editForm, queryClient, toast]);
+  }, [editRow, editForm, queryClient, toast, t]);
 
   return {
     rows,

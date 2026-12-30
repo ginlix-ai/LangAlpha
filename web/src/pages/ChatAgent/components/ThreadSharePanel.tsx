@@ -1,6 +1,7 @@
 import { useState, useCallback, type ElementType } from 'react';
 import { Copy, Check, Link2, Lock, FileText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ToggleSwitch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/use-toast';
 import { copyText } from '@/lib/clipboard';
 import { shortMonthDay } from '@/lib/format';
@@ -234,24 +235,12 @@ export function ThreadSharePanel({
         </div>
         {/* Toggle: under the rule only a shared link's, which turns it off. */}
         {(isShared || state !== 'blocked') && (
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isShared}
-          aria-label={t('filePanel:share.shareConversation')}
-          onClick={() => handleToggleShare(!isShared)}
-          disabled={updating || lockedOut}
-          className="tap-target relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:cursor-not-allowed"
-          style={{
-            backgroundColor: isShared ? 'var(--color-accent-primary)' : 'var(--color-border-muted)',
-            opacity: updating || lockedOut ? 0.5 : 1,
-          }}
-        >
-          <span
-            className="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition"
-            style={{ transform: isShared ? 'translateX(16px)' : 'translateX(0)' }}
+          <ToggleSwitch
+            checked={isShared}
+            ariaLabel={t('filePanel:share.shareConversation')}
+            onChange={() => handleToggleShare(!isShared)}
+            disabled={updating || lockedOut}
           />
-        </button>
         )}
       </div>
 

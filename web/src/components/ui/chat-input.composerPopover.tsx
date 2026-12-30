@@ -15,7 +15,7 @@ export const MENU_ROW = cn(
   // the row under the pointer is the only one that is lit. Focus lights a row
   // only from the keyboard: a pressed row keeps focus, and lit by it, it would
   // stay lit beside the hovered one after the pointer moved on.
-  'data-focus-visible:bg-accent/15 data-hovered:bg-accent/15',
+  'data-focus-visible:bg-(--color-bg-hover) data-hovered:bg-(--color-bg-hover)',
   'data-focus-visible:outline-current',
 );
 
@@ -39,6 +39,10 @@ export const ComposerPopoverHost = PopoverHost.Provider;
 export function useComposerPopoverHost(): HTMLElement | null {
   return useContext(PopoverHost);
 }
+
+/** A tooltip of something in the panel lies over it but is drawn in the page,
+ *  so a press on one is not a press outside. */
+const onTooltip = (el: Node) => el instanceof Element && el.closest('[data-slot="tooltip"]') !== null;
 
 /** How many frames a closing panel's exit is waited out before focus is
  *  handed back regardless. */
@@ -112,7 +116,7 @@ export function ComposerPopover({
   useFocusBackInHost(host, isOpen, popoverRef, triggerRef);
 
   const pressedOutside = useEffectEvent((target: Node) => {
-    if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+    if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target) || onTooltip(target)) return;
     onOpenChange(false);
   });
   useEffect(() => {
@@ -140,7 +144,7 @@ export function ComposerPopover({
       // A press on the pill focuses it before its toggle runs, and the blur
       // closing the panel first would let the toggle open it again. The toggle
       // alone answers that press.
-      shouldCloseOnInteractOutside={(el) => !(lastInputWasPointer() && triggerRef.current?.contains(el))}
+      shouldCloseOnInteractOutside={(el) => !onTooltip(el) && !(lastInputWasPointer() && triggerRef.current?.contains(el))}
       placement={direction === 'down' ? `bottom ${align}` : `top ${align}`}
       offset={6}
       UNSTABLE_portalContainer={host ?? (isMobile && container ? container : undefined)}

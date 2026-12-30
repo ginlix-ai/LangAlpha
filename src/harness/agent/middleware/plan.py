@@ -55,6 +55,7 @@ from harness.agent.tools.plan import (
     PlanStepDict,
     current_index,
 )
+from src.llms.reply_end import unfinished_call
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,10 @@ def counted(calls: PlanCalls, message: AIMessage) -> PlanCalls:
     """``calls`` with the calls of one model message counted. One that calls
     ``UpdatePlan`` moves the plan, so its other calls do not count against
     the step."""
-    if any(call.get("name") == PLAN_TOOL_NAME for call in message.tool_calls):
+    if any(
+        call.get("name") == PLAN_TOOL_NAME and unfinished_call(message, call.get("id")) is None
+        for call in message.tool_calls
+    ):
         return PlanCalls(since_touch=0, without_plan=None)
     n = len(message.tool_calls)
     without = calls.get("without_plan", 0)

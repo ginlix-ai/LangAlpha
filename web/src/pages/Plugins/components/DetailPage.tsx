@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import type { BrandArt } from '@/lib/brandArt';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
@@ -86,6 +87,7 @@ export function DetailPage({
   crumb?: string;
   children: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   const page = useDetailFrame();
   // A page opened from deep in a long list starts at its own top.
   useEffect(() => {
@@ -95,7 +97,7 @@ export function DetailPage({
   const side = aside || footer;
   return (
     <article className="detail-page" aria-labelledby={labelId}>
-      <nav className="detail-crumbs" aria-label="Breadcrumb">
+      <nav className="detail-crumbs" aria-label={t('plugins:breadcrumb')}>
         <button type="button" onClick={onClose}>{page.section}</button>
         {page.trail.map((step) => (
           <React.Fragment key={step.label}>

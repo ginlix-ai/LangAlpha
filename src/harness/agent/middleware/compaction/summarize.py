@@ -32,6 +32,8 @@ from typing import Any, Literal
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.constants import TAG_NOSTREAM
 
+from src.llms.api_call import standard_instead
+from src.llms.client_copy import at_standard_speed, standard_model_id
 from src.llms.content_utils import format_llm_content
 from src.llms.model_identity import api_model_id
 from harness.agent.middleware.compaction.model import max_input_tokens
@@ -62,10 +64,10 @@ logger = logging.getLogger(__name__)
 #: the server listing each request and reply.
 SummarySource = Literal["provider", "self", "model", "fallback", "server", "thread"]
 
-#: The summary model's share of the budget when another model waits behind
-#: it, so a hung summary model still leaves the fallback a real call. A
-#: model still writing at the end of its share goes on: what it wrote would
-#: be lost, and the fallback would start over in what is left.
+#: A try's share of the budget left when another waits behind it, so a hung
+#: model still leaves the next one a real call. A model still writing at the
+#: end of its share goes on: what it wrote would be lost, and the next one
+#: would start over in what is left.
 FIRST_SHARE = 2 / 3
 #: How long a model that has begun writing may go without a chunk past its
 #: share before it is taken for hung. Mid-summary gaps measure seconds.
@@ -128,10 +130,10 @@ Progress = Callable[[int], None]
 
 def is_other_model(model: Any, other: Any) -> bool:
     """Whether ``other`` is worth a try after ``model`` failed: the same
-    model would most likely fail the same way."""
+    model would most likely fail the same way, at either of its speeds."""
     if other is None or other is model:
         return False
-    name, other_name = api_model_id(model), api_model_id(other)
+    name, other_name = standard_model_id(model), standard_model_id(other)
     return name is None or other_name is None or name != other_name
 
 
@@ -171,6 +173,7 @@ async def awrite_summary(
     progress: Progress | None = None,
 ) -> Summary:
     """The summary model's summary, else ``fallback``'s, else the server's.
+    A model on Flex is asked again at standard speed before the next one is.
 
     The whole chain fits ``budget``, about as long as admission holds the
     next turn, including preparing each request, which uploads attachments
@@ -180,15 +183,17 @@ async def awrite_summary(
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget
-    candidates = [("model", model)]
+    pending: list[tuple[SummarySource, Any]] = [("model", model)]
     if is_other_model(model, fallback):
-        candidates.append(("fallback", fallback))
-    for source, candidate in candidates:
+        pending.append(("fallback", fallback))
+    while pending:
+        source, candidate = pending.pop(0)
         remaining = deadline - loop.time()
         if remaining <= 0:
             logger.warning("[Compaction] no time left for the %s summary", source)
             break
-        share = remaining * FIRST_SHARE if len(candidates) > 1 and source == "model" else remaining
+        followed = bool(pending) or at_standard_speed(candidate) is not None
+        share = remaining * FIRST_SHARE if followed else remaining
         try:
             # Each attempt counts from zero: the count is the summary's size.
             covered, response = await _attempt(
@@ -201,6 +206,8 @@ async def awrite_summary(
             return Summary(_checked(response), source, covered)
         except Exception as e:
             _log_failure(source, candidate, e)
+            if (standard := standard_instead(candidate, e)) is not None:
+                pending.insert(0, (source, standard))
     return _server(server)
 
 
@@ -482,7 +489,7 @@ def _turn_block(
             # Each sender's own words: the line that asked the model to answer
             # them was for the run that read them.
             for steer in sent_steers(message):
-                added = said(steer.text.strip(), steer.member)
+                added = said(steer.read_as.strip(), steer.member)
                 if not added:
                     continue
                 unnamed_user = steer.sender == "user" and steer.member is None

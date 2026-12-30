@@ -18,7 +18,7 @@ import { AT_BOTTOM_PX, NEAR_BOTTOM_PX, isNearBottom } from '../../utils/scrollHe
  * it writes is recorded, and a scroll event at that position is its own and
  * decides nothing; anything else is the reader's, or a fold clamping the view.
  * This record is the one way the scroll code tells its own scrolls from the
- * reader's, so every scroll it makes goes through here (`jump`, `land`).
+ * reader's, so every scroll it makes goes through here (`jump`, `land`, `shift`).
  * Direction decides intent: an upward scroll leaves unless it ends at the very
  * bottom, so a notch at a time gets away, and a downward one rejoins inside the
  * band. A move up that leaves the end no further away is layout's (a fold
@@ -50,6 +50,9 @@ export interface StreamFollow {
   land(target: () => number | null, onEnd?: () => void): void;
   /** Puts the view at `top` now, as this engine's own scroll. */
   jump(top: number): void;
+  /** Moves the view by what a layout above it moved the text being read, as
+   *  this engine's own scroll. A glide or a landing carries on from there. */
+  shift(by: number): void;
   /** Ends a glide or a landing where it is. */
   stop(): void;
   /** The reader is moving the view toward the start (`towardStart`). For as
@@ -98,7 +101,9 @@ type Motion =
   | { kind: 'chase' }
   | { kind: 'land'; from: number; start: number | null; target: () => number | null; onEnd?: () => void };
 
-export function createStreamFollow(c: HTMLElement, following: { current: boolean }): StreamFollow {
+/** `staying` says the reader asked the page to stay put and has yet to be let
+ *  go: whether an end that moved may carry them is judged on each resize. */
+export function createStreamFollow(c: HTMLElement, following: { current: boolean }, staying?: () => boolean): StreamFollow {
   const bottom = () => Math.max(0, c.scrollHeight - c.clientHeight);
   // Where the view last was by this engine's, layout's or the reader's doing.
   // A write sets it, so a reader who scrolls between a write and its scroll
@@ -127,6 +132,8 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
   let pressing = false;
   // How tall the content was at the last known place.
   let lastHeight = c.scrollHeight;
+  // Where the end was when it was last judged worth following to.
+  let judgedEnd = bottom();
 
   // Takes where the view is as this engine's own: its scroll event, when it
   // comes, decides nothing.
@@ -205,6 +212,15 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
     } else {
       if (!following.current) return end();
       const target = bottom();
+      // An end that has moved since (more landed, or the view got shorter) is
+      // judged by the resize this frame ends with, which may let a staying
+      // reader go: moved toward it first, they would be let go off the place
+      // they asked to stay at. One frame per change, since a floor moving the
+      // end resizes nothing.
+      if (target !== judgedEnd && staying?.()) {
+        judgedEnd = target;
+        return schedule();
+      }
       const gap = target - x;
       if (gap < 0.5) {
         // There, or the bottom receded under the view, which the browser has
@@ -286,6 +302,7 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
         if (target > c.scrollTop) write(target);
         return;
       }
+      judgedEnd = bottom();
       motion ??= { kind: 'chase' };
       schedule();
     },
@@ -303,6 +320,10 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
     jump(top) {
       end();
       write(Math.max(0, top));
+    },
+    shift(by) {
+      if (motion?.kind === 'land') motion.from += by;
+      write(c.scrollTop + by);
     },
     stop: end,
     pulled() {

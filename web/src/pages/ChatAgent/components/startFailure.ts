@@ -9,8 +9,10 @@ import type { Computer, ComputerReconnectTarget, ComputerStartFailure, StartFail
 
 import { apiErrorDetailMessage, apiErrorObject, apiErrorReason, apiErrorStatus } from '@/api/errors';
 import { folderMarkedOwner } from '../utils/sshLimit';
-import { connectionExplains, ownConnection, statusIsConnection } from '../utils/computerStatus';
+import { connectionExplains, ownConnection, ownMachineOffline, statusIsConnection } from '../utils/computerStatus';
+import type { MacTrouble } from '../utils/macTrouble';
 import { underRemoteControl } from '../utils/underRemoteControl';
+import { isWindows } from './machineArt/machine';
 import { activeSpecChange } from './specChangeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -45,8 +47,8 @@ export interface StartFailureView {
  * reached it and failed there) holds it stopped however it connects, and is
  * the one line that says why. Reinstall and Reconnect are its own; a computer in
  * error is past them, as the routes take only a stopped one. A machine that
- * paired again elsewhere needs no failed start to offer Reconnect: Start
- * alone cannot bring it back, and the server repairs one still running.
+ * paired again elsewhere, or that is away, needs no failed start to offer
+ * Reconnect (`offlineReconnects`): Start alone cannot bring it back.
  */
 export function startFailureView(computer: Computer): StartFailureView | null {
   const { status } = computer;
@@ -62,16 +64,54 @@ export function startFailureView(computer: Computer): StartFailureView | null {
   const connects = statusIsConnection(computer);
   const repair = connects && (failure?.remedy === 'reinstall' || failure?.remedy === 'reconnect') ? failure.remedy : null;
   if (failure && connects && !repair && !elsewhere && status !== 'error' && connectionExplains(failure.code)) failure = null;
-  const remedy = elsewhere && (status === 'stopped' || status === 'running')
-    ? 'reconnect'
-    : repair && (status === 'stopped' || attempting) ? repair : null;
+  const remedy = elsewhere && (status === 'stopped' || status === 'running') ? 'reconnect'
+    : repair && (status === 'stopped' || attempting) ? repair
+      : offlineReconnects(computer) ? 'reconnect' : null;
   if (!failure && !remedy) return null;
   return { failure, stale: !!failure && attempting, remedy };
+}
+
+/** What reconnecting the machine cannot mend: the service's own gateway being down, or an account that may not use it. */
+const NOT_THE_MACHINES: ReadonlySet<string> = new Set(['gateway_unreachable', 'use_refused']);
+
+/**
+ * Whether a machine that is offline offers Reconnect, whose command puts back
+ * a helper or tunnel that is broken or gone. The server cannot tell that from a
+ * machine that is off, so both offer it. Not a Mac under Remote control, which
+ * its app puts right. One dialed directly is offline only as its last dial
+ * failed.
+ */
+function offlineReconnects(computer: Computer): boolean {
+  const { ssh } = computer;
+  const code = computer.start_failure?.code ?? '';
+  if (!ssh || computer.status !== 'stopped' || underRemoteControl(ssh)
+    || activeSpecChange(computer) || NOT_THE_MACHINES.has(code)) return false;
+  return ssh.tunnel ? ownMachineOffline(computer) : connectionExplains(code);
 }
 
 /** Whether the machine paired again with another account, which only Reconnect undoes. */
 export function pairedElsewhere(computer: Computer): boolean {
   return ownConnection(computer)?.elsewhere ?? false;
+}
+
+/** Failures of the pairing itself, which only the command makes anew. */
+const NEEDS_COMMAND: ReadonlySet<string> = new Set(['auth_failed', 'host_key_mismatch']);
+
+/** Whether starting things again on the PC may bring the computer back, by the program its setup left there. */
+export function fixableOnPc(computer: Computer): boolean {
+  return isWindows(computer.ssh) && ownMachineOffline(computer) && !pairedElsewhere(computer)
+    && computer.ssh?.health?.reason !== 'removed' && !NEEDS_COMMAND.has(computer.start_failure?.code ?? '');
+}
+
+/**
+ * The fix a surface offers for a failed start or a lost machine. On the PC
+ * this app runs on, the shell's own notice (`here`, what it says is wrong)
+ * carries the fix, as it does on a Mac, until a restart did not hold: then
+ * setting it up again is what is left.
+ */
+export function remedyShown(computer: Computer, here: MacTrouble | null): StartFailureRepair | null {
+  if (here && here !== 'keepsStopping' && fixableOnPc(computer)) return null;
+  return startFailureView(computer)?.remedy ?? null;
 }
 
 /**
@@ -99,16 +139,21 @@ export function suggestedNewFolder(root: string): string {
  * How this client can reconnect the computer: by the SSH command, by pairing
  * a Linux machine's helper again with that command's URL (the command itself
  * sets up the pairing script's own tunnel, which needs an SSH server), by
- * remote control of the Mac it runs on, or not here (`elsewhere`: a helper's
- * Mac from where the helper cannot be paired; `otherMac`: this Mac is already
- * another computer, whose helper pairing it here would take away).
+ * remote control of the Mac or PC the app runs on, or not here (`elsewhere`:
+ * a helper's Mac from where the helper cannot be paired; `otherMac`: this Mac
+ * is already another computer, whose helper pairing it here would take away).
+ * A PC has its command wherever the app cannot pair it.
  */
 export type ReconnectWay = 'ssh' | 'helper' | 'thisMac' | 'elsewhere' | 'otherMac';
 
-export function reconnectWay(computer: Pick<Computer, 'ssh'>, thisMacIs: string | null, remoteControl: boolean): ReconnectWay {
+/** The machine whose remote control this app can pair, or null in a browser and in an app that cannot. */
+export type PairsHere = 'mac' | 'pc' | null;
+
+export function reconnectWay(computer: Pick<Computer, 'ssh'>, thisMacIs: string | null, pairs: PairsHere): ReconnectWay {
+  if (pairs === 'pc' && !thisMacIs && isWindows(computer.ssh)) return 'thisMac';
   if (computer.ssh?.helper && computer.ssh.os === 'Linux') return 'helper';
   if (!underRemoteControl(computer.ssh)) return 'ssh';
-  if (!remoteControl) return 'elsewhere';
+  if (pairs !== 'mac') return 'elsewhere';
   return thisMacIs ? 'otherMac' : 'thisMac';
 }
 

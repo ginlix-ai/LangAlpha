@@ -23,12 +23,14 @@ export function tooLargeToPreview(entry: Pick<DriveEntry, 'name' | 'size'>): boo
  * does in the file panel, but the server knows which files are text: a binary
  * file under a text name opens as a download card rather than as garbled
  * characters (a table the store keeps as data is tried as text first), and
- * text under an unknown name still opens as text.
+ * text under an unknown name still opens as text. A page is framed at its
+ * address whatever the store keeps it as: one past what it holds as text, a
+ * report with its charts' data in it, or in another encoding.
  */
 export function driveBodyMode(entry: Pick<DriveEntry, 'name' | 'is_text' | 'size'>): BodyMode {
   const mode = bodyMode(entry.name);
   if (tooLargeToPreview(entry)) return 'none';
-  if (entry.is_text === false && (mode === 'text' || mode === 'html')) return readsAsData(entry) ? 'text' : 'none';
+  if (entry.is_text === false && mode === 'text') return readsAsData(entry) ? 'text' : 'none';
   return mode;
 }
 
@@ -43,6 +45,11 @@ const DATA_PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
 
 function isDataTable(entry: Pick<DriveEntry, 'name' | 'is_text'>): boolean {
   return entry.is_text === false && DATA_TEXT_EXTENSIONS.has(getFileExtension(entry.name));
+}
+
+/** Whether the file's text can be read: a page not kept as text is framed alone, with no source to show. */
+export function readsAsText(entry: Pick<DriveEntry, 'name' | 'is_text' | 'size'>): boolean {
+  return entry.is_text !== false || driveBodyMode(entry) !== 'html';
 }
 
 function readsAsData(entry: Pick<DriveEntry, 'name' | 'is_text' | 'size'>): boolean {
@@ -197,7 +204,7 @@ export function useDriveBody(space: string | null, entry: DriveEntry | null, ver
       const body = await readDriveBody(space!, entry!, version?.seq ?? entry!.version);
       return body.version || !sha ? body : { ...body, version: sha };
     },
-    enabled: !!space && !!entry && entry.kind === 'file' && mode !== 'none',
+    enabled: !!space && !!entry && entry.kind === 'file' && mode !== 'none' && readsAsText(entry),
     staleTime: Infinity,
     gcTime: 5 * 60_000,
     // An ArrayBuffer or a ranged file is kept whole, never merged.

@@ -7,7 +7,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from src.server.services.automation_excerpt import RunAnswer, plain_excerpt, read_run_answer
+from src.server.services.automation_excerpt import (
+    _HEAD_CHARS,
+    EXCERPT_RAW_CHARS,
+    RunAnswer,
+    plain_excerpt,
+    read_run_answer,
+)
 
 
 @pytest.mark.parametrize(
@@ -22,6 +28,17 @@ from src.server.services.automation_excerpt import RunAnswer, plain_excerpt, rea
         ("Text &lt;b&gt;bold&lt;/b&gt; &amp; more", "Text bold & more"),
         # Markup is recognised within a line only.
         ("Total\n-\nNext", "Total - Next"),
+        # Only a table's pipes are markup, and a table ends at a blank
+        # line, a list item or a heading.
+        ("A|OK|851\nB|LATE|12", "A|OK|851 B|LATE|12"),
+        ("a | b\n---\ntext", "a | b text"),
+        ("| a | b |\n|--|--|\n| 1 | 2 |\n\nA|OK|851", "a b 1 2 A|OK|851"),
+        ("a|b\n-|-\n1|2\n- A|OK", "a b 1 2 A|OK"),
+        ("a|b\n-|-\n1|2\n# A|OK", "a b 1 2 A|OK"),
+        ("a|b\r\n-|-\r\n1|2\r\n", "a b 1 2"),
+        # A cell's own characters are neither markup nor a border.
+        ("| # | x |\n|---|---|\n| - | p\\|q |", "# x - p|q"),
+        ("> | a | b |\n> |---|---|\n> | 1 | 2 |", "a b 1 2"),
     ],
 )
 def test_markup_flattens_to_prose(answer, excerpt):
@@ -38,6 +55,31 @@ def test_a_long_answer_is_cut_at_a_word():
 # ─── What a completed run said ────────────────────────────────────────
 
 _READER = "src.server.services.history.reader.CheckpointHistoryReader.get_instance"
+
+
+@pytest.mark.parametrize("cut", range(0, 45, 4))
+def test_a_table_across_the_cut_still_loses_its_borders(cut):
+    """Regression: the head can end before the dashes that tell a table from
+    text, once links have used it up."""
+    table = "| Name | Price |\n| --- | --- |\n| A | 1 |\n"
+    link = "[a](https://example.com/y) "
+    before = _HEAD_CHARS - cut - 1
+    answer = (link * (before // len(link))).ljust(before) + "\n" + table + "\nMore. " * 100
+
+    excerpt = plain_excerpt(answer)
+
+    assert "Name Price" in excerpt
+    assert "|" not in excerpt
+
+
+@pytest.mark.parametrize("start", ["A|OK|851 ", "|A|OK|851 "])
+def test_a_cut_answer_in_one_paragraph_keeps_its_pipes(start):
+    assert plain_excerpt(start + "word " * 300).startswith(start + "word")
+
+
+def test_an_answer_read_one_past_the_most_still_reads_as_cut():
+    assert plain_excerpt((" " * 200 + "word\n" + " " * 2000)[: EXCERPT_RAW_CHARS + 1]) == "word…"
+
 
 
 def _send(call_id, text="", files=None, target=None):
@@ -413,3 +455,43 @@ async def test_a_run_a_newer_turn_followed_still_reads_its_own(monkeypatch):
 async def test_a_run_with_no_turn_has_no_answer(monkeypatch):
     await _two_runs(monkeypatch)
     assert await read_run_answer("t", "run-9") == RunAnswer()
+
+
+@pytest.mark.asyncio
+async def test_a_send_the_reply_was_cut_off_in_is_never_the_result():
+    """Its text is the half that was written, and the agent answered instead."""
+    cut = _send("c1", "Partial")
+    cut.response_metadata = {"normalized_finish_reason": "length"}
+    turn = SimpleNamespace(messages=[
+        HumanMessage("go"), cut, _result("c1", "refused", artifact=False, error=True), AIMessage("The whole answer."),
+    ])
+    with patch(_READER, return_value=SimpleNamespace(aget_run_turn=AsyncMock(return_value=turn))):
+        assert await read_run_answer("t", "r") == RunAnswer(text="The whole answer.", sent=None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "last, reason, note, words",
+    [
+        ("Revenue was $1", "length", "[This reply was cut off", "Revenue was $1"),
+        # The words are an update from before the reply the model declined.
+        ("", "refusal", "[The model declined", "Checking the data."),
+    ],
+)
+async def test_a_run_whose_last_reply_stopped_short_says_so(last, reason, note, words):
+    answer = await _read(
+        AIMessage("Checking the data."),
+        AIMessage(last, response_metadata={"normalized_finish_reason": reason}),
+    )
+
+    assert answer.text.startswith(note) and answer.text.endswith(words)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_claude_code_went_on_from_is_delivered_whole():
+    ids = {"claude_message_id": "m"}
+    cut = AIMessage("Revenue was", response_metadata={"normalized_finish_reason": "length", **ids})
+
+    assert (await _read(cut, AIMessage("$1bn.", response_metadata=ids))).text == "Revenue was\n\n$1bn."
+    # Asked to go on, Claude wrote nothing.
+    assert (await _read(cut, AIMessage("", response_metadata=ids))).text.startswith("[This reply was cut off")

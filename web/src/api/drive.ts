@@ -11,6 +11,7 @@ import {
   type DriveCommentCounts,
   type DriveEntry,
   type DriveErrorType,
+  type DriveLinks,
   type DriveMemoPage,
   type DriveMemoQuery,
   type DriveMemoStatus,
@@ -24,6 +25,7 @@ import {
   type DriveVersions,
   type DriveVersionText,
 } from '@/types/drive';
+import type { FileGrant } from '@/types/api';
 
 const BASE = '/api/v1/drive';
 
@@ -37,6 +39,18 @@ export function driveErrorType(err: unknown): DriveErrorType | null {
   if (err instanceof DriveUploadFailed) return err.type;
   const type = apiErrorObject(err)?.type;
   return DRIVE_ERROR_TYPES.find((known) => known === type) ?? null;
+}
+
+/** The rule a name or path breaks (`invalid_path`), or null where the server named none. */
+export function driveNameRule(err: unknown): string | null {
+  const reason = apiErrorObject(err)?.reason;
+  return typeof reason === 'string' ? reason : null;
+}
+
+/** The file that stands where a folder on the way is needed (`not_folder`), or null where the server named none. */
+export function driveBlockedBy(err: unknown): string | null {
+  const path = apiErrorObject(err)?.blocked_by;
+  return typeof path === 'string' ? path : null;
 }
 
 /**
@@ -128,24 +142,25 @@ export async function readBytes(space: string, entryId: string, seq?: number | n
   return { buffer: res.data, sha: etagValue(res.headers.etag) };
 }
 
-/**
- * Which page bridge an HTML file is read with: `comments` for the comment
- * layer over its page, `view` for a page shown read only.
- */
-export type DrivePageBridge = 'comments' | 'view';
+/** The prefix an HTML file is framed under, by its path in the space, with the files it names. */
+export async function createPageGrant(space: string, entryId: string): Promise<FileGrant> {
+  const { data } = await api.post<FileGrant>(at(space, 'page-grant'), undefined, { params: { id: entryId } });
+  return data;
+}
 
-/**
- * An HTML file's text with the page bridge first in its head, for a frame
- * drawn from it (`srcDoc`). The server answers any other file's bytes as they
- * are.
- */
-export async function readPage(space: string, entryId: string, inject: DrivePageBridge, seq?: number | null): Promise<string> {
-  const res = await api.get<string>(contentUrl(space), {
-    params: { ...contentParams(entryId, seq), inject },
-    responseType: 'text',
-    cache: 'no-store',
-  });
-  return res.data;
+/** Whether a framed page's address answers with a page: its grant is the whole of the credential, so no session goes with it. */
+export async function pageAnswers(url: string): Promise<boolean> {
+  try {
+    return (await fetch(url, { method: 'HEAD' })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** The space's files shared by link now. */
+export async function getDriveLinks(space: string): Promise<DriveLinks> {
+  const { data } = await api.get<{ links: DriveLinks }>(at(space, 'links'));
+  return data.links;
 }
 
 /** Open comments and unread answers per file, only for files with one of the two. */

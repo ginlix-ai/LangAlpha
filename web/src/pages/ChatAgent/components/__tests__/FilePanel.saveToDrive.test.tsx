@@ -101,8 +101,8 @@ describe('Save to Drive in the file menu', () => {
     expect(screen.queryByRole('menuitem', { name: SAVE })).toBeNull();
   });
 
-  it('is not offered on a read-only panel', () => {
-    renderWithProviders(panel({ readOnly: true }));
+  it('is not offered on a share', () => {
+    renderWithProviders(panel({ workspaceId: '', apiAdapter: { servePrefix: '/s/' } }));
     rightClick('notes.md');
     expect(screen.queryByRole('menuitem', { name: SAVE })).toBeNull();
   });

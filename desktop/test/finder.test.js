@@ -121,6 +121,13 @@ test('the containing app and extension retain their own sandbox entitlements', a
   assert.ok(!ignore(bundle + '.something'))
 })
 
+test('the Finder folder is named after the app, without the self-hosted mark', async () => {
+  const { filesLabel } = await import('../scripts/sign-mac.mjs')
+  assert.equal(filesLabel('/Applications/LangAlpha.app'), 'LangAlpha Files')
+  assert.equal(filesLabel('/Applications/LangAlpha OSS.app'), 'LangAlpha Files')
+  assert.equal(filesLabel('/Applications/Acme.app'), 'Acme Files')
+})
+
 
 test('a failed account switch cannot expose the previous binding to any operation', async () => {
   const f = fixture()

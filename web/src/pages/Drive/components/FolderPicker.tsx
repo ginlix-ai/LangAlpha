@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Folder, HardDrive } from 'lucide-react';
+import { Folder, HardDrive, type LucideIcon } from 'lucide-react';
 import { useDriveFolders } from '@/hooks/useDrive';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
@@ -31,28 +31,28 @@ function folderRows(folders: DriveEntry[], locale: string): FolderNode[] {
   return out;
 }
 
-/**
- * The space's root and every folder in it, as a listbox, one picked. `here`
- * marks the folder something already sits in; `hidden` leaves folders out
- * (a folder cannot move inside itself).
- */
-export function FolderPicker({ space, rootName, enabled, picked, onPick, here = null, hidden }: {
+interface FolderRowsProps {
   space: string | null;
   /** The root's name, as the crumbs name it. */
   rootName: string;
-  /** Reads the folders only while the picker is shown. */
+  /** Reads the folders, and lists them under the root, only while this is on. */
   enabled: boolean;
-  picked: string;
+  /** The folder picked; null when nothing here is. */
+  picked: string | null;
   onPick: (path: string) => void;
   here?: string | null;
   hidden?: (path: string) => boolean;
-}) {
+  rootIcon?: LucideIcon;
+}
+
+/** A space's root and its folders as a listbox's options (`FolderPicker`, or a list of several spaces). */
+export function FolderRows({ space, rootName, enabled, picked, onPick, here = null, hidden, rootIcon = HardDrive }: FolderRowsProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const { data: folders, isLoading, error } = useDriveFolders(space, enabled);
-  const rows = folderRows(folders ?? [], locale).filter((f) => !hidden?.(f.path));
+  const rows = folderRows((enabled && folders) || [], locale).filter((f) => !hidden?.(f.path));
   const row = (path: string, name: string, depth: number, root = false) => {
-    const Icon = root ? HardDrive : Folder;
+    const Icon = root ? rootIcon : Folder;
     return (
       <button
         key={path || '/'}
@@ -70,11 +70,25 @@ export function FolderPicker({ space, rootName, enabled, picked, onPick, here = 
     );
   };
   return (
-    <div className="folder-picker-list" role="listbox" aria-label={t('drive:move.folders')}>
+    <>
       {row('', rootName, 0, true)}
       {isLoading && <p className="folder-picker-note">{t('common.loading')}</p>}
-      {error && <p className="folder-picker-note">{t('drive:errors.loadFailed')}</p>}
+      {enabled && error && <p className="folder-picker-note">{t('drive:errors.loadFailed')}</p>}
       {rows.map((f) => row(f.path, f.name, f.depth))}
+    </>
+  );
+}
+
+/**
+ * The space's root and every folder in it, as a listbox, one picked. `here`
+ * marks the folder something already sits in; `hidden` leaves folders out
+ * (a folder cannot move inside itself).
+ */
+export function FolderPicker(props: FolderRowsProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="folder-picker-list" role="listbox" aria-label={t('drive:move.folders')}>
+      <FolderRows {...props} />
     </div>
   );
 }

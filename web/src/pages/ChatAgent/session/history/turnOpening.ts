@@ -2,6 +2,7 @@ import { readTurnModel } from '../../utils/runModel';
 import { readSender } from '../turnSender';
 import { opensTurn } from '../../components/messageList/messagePredicates';
 import { reportRow, senderProvenance } from '../provenance';
+import { readWaited } from '../computerWait';
 import { readHomeFallback } from '../stream/turnPlacement';
 import type { NotificationMessage } from '@/types/chat';
 import { wakeTurnOpener, type WakeQuery } from '../wakeupEvents';
@@ -15,6 +16,7 @@ import { historyTime, type HistoryEvent } from './historyEvent';
 interface HistoryUserMessageRefs {
   recentlySentTracker: { isRecentlySent: (content: string) => boolean };
   currentMessageRef: { current: string | null };
+  currentRunId?: string | null;
   newMessagesStartIndexRef: { current: number };
   [key: string]: unknown;
 }
@@ -97,16 +99,17 @@ function refusedBefore(m: MessageRecord, turn: number): boolean {
 }
 
 /**
- * The row a replayed turn opens with, or null for empty content and HITL
- * resume pairs. A system query, a report-back's invocation, is written for
- * the model: it shows only as the label naming what it reports, and stays
- * hidden when the row names nothing (an older row, or a share's replay). A
- * price alert or a wakeup that woke the agent is written for the model too,
- * and heads its turn as its row, which still draws when it names nothing.
+ * The row a replayed turn opens with, or null for a HITL resume pair and a
+ * message with no words and no card (`carries`). A system query, a
+ * report-back's invocation, is written for the model: it shows only as the
+ * label naming what it reports, and stays hidden when the row names nothing
+ * (an older row, or a share's replay). A price alert or a wakeup that woke
+ * the agent is written for the model too, and heads its turn as its row,
+ * which still draws when it names nothing.
  * A type this build does not know is written for the model as well, so its
  * row is a fixed label with the text behind the expander.
  */
-function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string, timestamp: Date): MessageRecord | null {
+function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string, carries: boolean, timestamp: Date): MessageRecord | null {
   // Deterministic id keyed only on pairIndex (the server-side turn_index,
   // unique per turn). Earlier code suffixed `Date.now()` here as
   // speculative collision defense, but that made the same logical bubble
@@ -137,9 +140,9 @@ function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string, tim
       ...(sender ? { sender } : {}),
     }) : null;
   }
-  if (!text) return null;
+  if (!text && !carries) return null;
   const row: MessageRecord = {
-    id, role: 'user', content: event.content, contentType: 'text', timestamp,
+    id, role: 'user', content: event.content ?? '', contentType: 'text', timestamp,
     isStreaming: false, isHistory: true, turnIndex: pairIndex,
   };
   const provenance = senderProvenance(event.metadata);
@@ -175,6 +178,7 @@ export function handleHistoryUserMessage({
   // count, which may have been behind. The replay names the run's turn here,
   // ahead of the delivery that finds the steer by it.
   const runId = typeof event.run_id === 'string' ? event.run_id : null;
+  const replayRunId = typeof event.open_run_id === 'string' ? event.open_run_id : runId;
   if (runId) {
     setMessages((prev: MessageRecord[]) => (
       prev.some((m) => !m.isHistory && m.steeredRunId === runId && m.turnIndex !== pairIndex)
@@ -218,9 +222,15 @@ export function handleHistoryUserMessage({
       return entry?.type === 'skills' && entry.name === 'onboarding';
     });
 
+  const { attachments, widget_contexts, chart_selections } = event.metadata ?? {};
+  // A card can be the whole message.
+  const carries = Array.isArray(widget_contexts) && widget_contexts.length > 0;
+
   // An answer to a pause (an approval, a question) runs as a turn with no
   // words of its own, which names the pauses it answered.
-  const resumesPause = !messageContent && !event.query_type && Array.isArray(event.metadata?.hitl_interrupt_ids);
+  // A rejection's reason is stored as its words, so that turn draws a message.
+  const answersPause = !event.query_type && Array.isArray(event.metadata?.hitl_interrupt_ids);
+  const resumesPause = !messageContent && answersPause;
 
   // Whether a bot's chat draws nothing of the settled turn, as the server
   // decided it (`conversationVoice`); absent from a server before the key.
@@ -233,11 +243,14 @@ export function handleHistoryUserMessage({
   const matchText = openerMatchText(messageContent, artifactComments);
 
   // Check if this message was recently sent (to avoid duplicates)
-  const isDuplicate = messageContent && recentlySentTracker.isRecentlySent(matchText);
+  const isDuplicate = (messageContent || carries) && recentlySentTracker.isRecentlySent(matchText);
 
   // A turn a stream is still writing keeps its live bubbles, and the replay
   // maps onto them. Any other copy on screen gives way to the replay's below.
-  if (isDuplicate && currentMessageRef.current) {
+  // A repeat of the same words can be a separate request. Keep distinct
+  // runs apart and never infer a live row's identity from the text match.
+  const canReuse = !replayRunId || replayRunId === refs.currentRunId;
+  if (isDuplicate && currentMessageRef.current && canReuse) {
     // Map turn_index to the streaming assistant message ID
     const liveId = currentMessageRef.current;
     assistantMessagesByPair.set(pairIndex, liveId);
@@ -247,11 +260,12 @@ export function handleHistoryUserMessage({
     // steering stamped from the reply. The user bubble also takes where a
     // Home turn ran, which a stream joined past its first frame never said.
     const homeFallback = readHomeFallback(event.metadata?.home_fallback);
+    const waited = readWaited(event.metadata);
     setMessages((prev: MessageRecord[]) => {
       const counted = prev.find((m) => m.id === liveId)?.turnIndex;
       return prev.map((m) => {
         if (!(m.id === liveId || (!m.isHistory && counted !== undefined && m.turnIndex === counted))) return m;
-        const placed = homeFallback && m.role === 'user' ? { homeFallback } : null;
+        const placed = m.role === 'user' ? { ...(homeFallback && { homeFallback }), ...(waited && { waited }) } : null;
         const model = m.id === liveId && !m.turnModel && turnModel ? { turnModel } : null;
         return { ...m, turnIndex: pairIndex, ...placed, ...model };
       });
@@ -259,10 +273,11 @@ export function handleHistoryUserMessage({
     return true;
   }
 
-  const userMessage = turnOpenerRow(event, pairIndex, messageContent, time.timestamp);
+  const userMessage = turnOpenerRow(event, pairIndex, messageContent, carries, time.timestamp);
   if (userMessage) {
+    if (replayRunId) userMessage.replayRunId = replayRunId;
+    if (answersPause) userMessage.resumesPause = true;
     if (time.timestampEstimated) userMessage.timestampEstimated = true;
-    const { attachments, widget_contexts, chart_selections } = event.metadata ?? {};
     if (Array.isArray(attachments) && attachments.length) userMessage.attachments = attachments;
     if (Array.isArray(widget_contexts) && widget_contexts.length) userMessage.widgetSnapshots = widget_contexts;
     if (Array.isArray(chart_selections) && chart_selections.length) userMessage.chartSelections = chart_selections;
@@ -270,6 +285,8 @@ export function handleHistoryUserMessage({
     // A Home turn that ran on the cloud stand-in, as the live frame says it.
     const homeFallback = readHomeFallback(event.metadata?.home_fallback);
     if (homeFallback) userMessage.homeFallback = homeFallback;
+    const waited = readWaited(event.metadata);
+    if (waited) userMessage.waited = waited;
 
     if (artifactComments) {
       userMessage.content = artifactComments.note;
@@ -281,13 +298,13 @@ export function handleHistoryUserMessage({
     // turn, replaces it. A report's row is found by its run, and a wake's
     // alert row by its id, which the live one shares. Live rows sit past the
     // insert point, so it holds.
-    const runId = userMessage.runId;
+    const reportRunId = userMessage.runId;
     const rowId = userMessage.id;
     // A stream writing now may be writing this turn, with the tracker past
     // its window: its bubbles are not the replay's to take.
     const streaming = !!currentMessageRef.current;
     setMessages((prev: MessageRecord[]) => {
-      const kept = prev.filter((m) => m.isHistory || (m.id !== rowId && !(runId && m.runId === runId)));
+      const kept = prev.filter((m) => m.isHistory || (m.id !== rowId && !(reportRunId && m.runId === reportRunId)));
       const { rest, removedAbove } = streaming
         ? { rest: kept, removedAbove: 0 }
         : dropLiveCopy(kept, String(userMessage.content ?? '').trim(), pairIndex, newMessagesStartIndexRef.current);
@@ -324,6 +341,7 @@ export function handleHistoryUserMessage({
     isStreaming: false,
     isHistory: true,
     turnIndex: pairIndex,
+    ...(replayRunId && { replayRunId }),
     contentSegments: [],
     reasoningProcesses: {},
     toolCallProcesses: {},

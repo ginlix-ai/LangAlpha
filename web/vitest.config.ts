@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import { reactPlugins } from './scripts/react-plugins.ts';
 import { monacoVersionDefine } from './scripts/monaco-version.ts';
@@ -25,7 +26,7 @@ const FORKS_FILES = [
   'src/pages/Login/__tests__/AuthConfirm.handoff.test.tsx',
   'src/pages/Plugins/__tests__/McpServers.test.tsx',
   'src/pages/Plugins/__tests__/brokerageSurface.test.tsx',
-  'src/pages/ChatAgent/components/mcp/__tests__/McpTab.test.tsx',
+  'src/pages/ChatAgent/components/workspaceSettings/__tests__/ConnectorsTab.test.tsx',
   'src/lib/__tests__/setupReturn.test.ts',
   'src/pages/Setup/__tests__/SetupWizard.return.test.tsx',
   'src/pages/Setup/steps/__tests__/connectReturn.test.tsx',
@@ -67,6 +68,10 @@ export default defineConfig({
     // 3-worker run peaks near 4 GB (7 GB uncapped) at the same wall time.
     // Read from the root config only.
     vmMemoryLimit: '1GB',
+    // Each worker fills that 1 GB, and Vitest starts one per core but one: 15 GB
+    // on a 16-core machine, where 8 take 9 GB and about as long. A smaller
+    // machine keeps Vitest's own count, which halves in watch mode.
+    maxWorkers: availableParallelism() > 9 ? 8 : undefined,
     projects: [
       {
         extends: true,

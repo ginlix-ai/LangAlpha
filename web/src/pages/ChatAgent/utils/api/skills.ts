@@ -35,6 +35,9 @@ export interface SkillInfo {
   /** Workspaces where an all-workspaces skill is switched off (deny-list);
    * populated in the all-scopes view only. */
   disabled_workspace_ids?: string[];
+  /** Whether a workspace created later starts with it on; all-scopes view
+   * only. */
+  enabled_in_new_workspaces?: boolean;
   /** An `org` row's catalog item and the version delivered. */
   catalog_item_id?: string | null;
   catalog_version?: number | null;

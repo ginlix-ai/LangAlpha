@@ -11,7 +11,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 import structlog
-from daytona import DaytonaNotFoundError, SessionExecuteRequest
+from daytona.v0 import DaytonaNotFoundError, SessionExecuteRequest
 
 from harness.core.sandbox.providers import _streams
 from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S

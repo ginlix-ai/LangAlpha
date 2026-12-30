@@ -19,3 +19,6 @@ export const installHelper = [
 // Machines enrolled before the pin was added must update their source
 // settings before using the feed alongside distribution packages.
 export const checkHelperPolicy = `(test ! -e ${source} || ${policy} | cmp - ${preferences})`;
+
+/** Moves an installed helper to the feed's newest, and nothing else. */
+export const updateHelper = 'sudo apt update && sudo apt install --only-upgrade langalpha-helper';

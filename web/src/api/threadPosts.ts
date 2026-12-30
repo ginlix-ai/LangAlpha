@@ -8,6 +8,7 @@ import type {
   ThreadCommentsResponse, ThreadPost, ThreadPostCall, ThreadPostCreate, ThreadPostFileLink, ThreadPostFileSaved, ThreadPostFileSpotsResponse,
   ThreadPostsResponse, UnseenComments,
 } from '@/types/bots';
+import { withCalledBots } from '@/lib/threadPosts';
 
 const posts = (threadId: string) => `/api/v1/threads/${encodeURIComponent(threadId)}/posts`;
 
@@ -34,7 +35,7 @@ export async function listThreadPosts(
   if (before) params.before = before;
   if (limit) params.limit = limit;
   const { data } = await api.get<ThreadPostsResponse>(posts(threadId), { params, signal });
-  return { posts: data.posts ?? [], hasMore: !!data.has_more, unseenComments: data.unseen_comments ?? [] };
+  return { posts: (data.posts ?? []).map(withCalledBots), hasMore: !!data.has_more, unseenComments: data.unseen_comments ?? [] };
 }
 
 /** The chat's calls whose bots are still at work, oldest first. */
@@ -55,14 +56,14 @@ export async function listPostComments(
   if (before) params.before = before;
   if (limit) params.limit = limit;
   const { data } = await api.get<ThreadCommentsResponse>(`${posts(threadId)}/${encodeURIComponent(postId)}/comments`, { params, signal });
-  return { post: data.post, posts: data.posts ?? [], hasMore: !!data.has_more };
+  return { post: data.post && withCalledBots(data.post), posts: (data.posts ?? []).map(withCalledBots), hasMore: !!data.has_more };
 }
 
 /** A message to the chat, or with `parent_id` a comment under one, calling
- *  the writer's bot `bot_id` or none. */
+ *  the bots it names (`bot_id`, or `bot_ids` for two or more) or none. */
 export async function createThreadPost(threadId: string, body: ThreadPostCreate): Promise<ThreadPost> {
   const { data } = await api.post<ThreadPost>(posts(threadId), body);
-  return data;
+  return withCalledBots(data);
 }
 
 const fileRoute = (threadId: string, postId: string, fileId: string) =>
@@ -104,7 +105,7 @@ export async function getPostFilePage(
 /** Every post of every spot chain on a file of `postId`, oldest first. */
 export async function listPostFileSpots(threadId: string, postId: string, fileId: string, signal?: AbortSignal): Promise<ThreadPost[]> {
   const { data } = await api.get<ThreadPostFileSpotsResponse>(`${fileRoute(threadId, postId, fileId)}/spots`, { signal });
-  return data?.posts ?? [];
+  return (data?.posts ?? []).map(withCalledBots);
 }
 
 /** Writes the file into the shared workspace's folder, beside any file of

@@ -31,6 +31,7 @@ import { EntryMenuItems } from './EntryMenuItems';
 import { EntryName } from './EntryName';
 import { MemoChip, MemoStatus } from './MemoBadges';
 import { RowOpener } from './RowOpener';
+import { SharedMarker } from './SharedMarker';
 
 /** Moves keyboard focus to the row before or after the one focused. */
 function stepFocus(from: HTMLElement, delta: number) {
@@ -120,6 +121,7 @@ export function DriveRow({ entry, compact, active, drop }: {
             <span className="drive-row-text">
               <span className="drive-row-title">
                 <EntryName name={entry.name} folder={folder} className="drive-row-name" />
+                {!folder && <SharedMarker entry={entry} />}
                 {!folder && <CommentMarker entry={entry} />}
                 {/* Beside a file the column is narrow: the memo's marks go under the name, which keeps the width. */}
                 {state.kind === 'memo' && !compact && (

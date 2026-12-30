@@ -1,6 +1,6 @@
 import { createChart, ColorType, LineStyle } from 'lightweight-charts';
 import type { CandlestickData, CandlestickSeriesPartialOptions, ChartOptions, DeepPartial, IChartApi, UTCTimestamp } from 'lightweight-charts';
-import type { ChartBar } from '@/lib/bars';
+import { chartLocalization, type ChartBar } from '@/lib/bars';
 import { useTheme } from '@/contexts/ThemeContext';
 import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 
@@ -68,10 +68,11 @@ const MONO_FALLBACK = "'JetBrains Mono', Menlo, ui-monospace, monospace";
  * type. The canvas takes a font stack as a string, so it is read off the
  * token; call it where the DOM is current (an effect), never in render.
  */
-export function canvasChartOptions(ct: CanvasTheme, timeVisible: boolean): DeepPartial<ChartOptions> {
+export function canvasChartOptions(ct: CanvasTheme, timeVisible: boolean, locale: string): DeepPartial<ChartOptions> {
   const font = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim();
   const crosshairLine = { color: ct.text, labelBackgroundColor: ct.ink };
   return {
+    localization: chartLocalization(locale),
     layout: {
       background: { type: ColorType.Solid, color: 'transparent' },
       textColor: ct.text,

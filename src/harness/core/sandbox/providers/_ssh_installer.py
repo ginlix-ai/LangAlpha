@@ -12,11 +12,13 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from src.config.ssh_release import Artifact, LinuxRelease, RuntimeBundle, RuntimeChoice
 from . import _ssh_bootstrap as bootstrap
+from . import _ssh_hold as hold
 from . import _ssh_prepare
 from ._ssh_connect import answered_by_helper
 from ._ssh_preflight import SYSTEM_PYTHON, inventory_script
 from ._ssh_report import receipt_script, transfer_report
-from ._ssh_transport import FramedResult, Link
+from ._ssh_room import check_room
+from ._ssh_transport import SEND_ERRORS, TRANSPORT_ERRORS, FramedResult, Link
 from .ssh_errors import SSHConnectError
 from ..runtime import ProgressReporter, RuntimePhase, SandboxTransientError
 
@@ -96,26 +98,29 @@ class RuntimeInstaller:
             digest,
             check_shared=plan is not None,
             show_source=bool(source),
+            # Only a start waits a failed update out. A switch is asked for now.
+            held=hold.held_check(self.runtime.id, plan) if plan and prepare_for is None else "",
         )
         # Loading the profile's imports can take seconds on a cold machine.
         # Keep the shared control channel available for file operations.
         result = await self.runtime._run_transfer(self.link, check, timeout=30) if plan else await run(self.link, check)
-        state = result.strip()
+        state, _, rest = result.strip().partition(" ")
         active = pin = ""
         if source:
-            state, _, identity = state.partition(" ")
-            current, _, rest = identity.partition(" ")
+            current, _, rest = rest.partition(" ")
             active, _, pin = rest.partition(" ")
             if current != source or not active or not pin:
                 source = None
         if prepare_for is not None and state == "repair":
             raise SSHConnectError("runtime_unavailable", "Finish the pending repair first.")
+        if state == "held" and not await hold.switching(self.runtime):
+            return None
         if state == "current":
+            if prepare_for is None:
+                await hold.tell_owner(self.runtime, None)
             return None
 
-        receipt = ""
-
-        async def bootstrap_once(join: bool) -> FramedResult:
+        async def bootstrap_once(*, join: bool = False, receipt: str = "") -> FramedResult:
             script = bootstrap.bootstrap_script(
                 lock_wait_s=max(self.timeout // 2, self.timeout - 30),
                 computer=self.runtime.id,
@@ -129,28 +134,34 @@ class RuntimeInstaller:
                 self.link, script, timeout=self.timeout, computer=False
             )
 
-        if state == "join":
-            result = await bootstrap_once(True)
-            if result.exit_code != bootstrap.JOIN_MISSED:
-                return result
-        if plan:
-            sources, rejected, downloaded = await self.stage(plan)
-            report = transfer_report(release, choice, plan, sources, rejected, downloaded)
-            if source and prepare_for is not None:
-                request = _ssh_prepare.request(
-                    self.runtime.id, prepare_for, source, active, release, plan, report,
-                    pin=pin, timeout=self.timeout, reuse_finished=state != "join",
-                )
-                deadline = asyncio.get_running_loop().time() + self.timeout
-                candidate = await _ssh_prepare.send(self.link, request)
-                if candidate:
-                    if not request.browsing:
-                        return None
-                    return await self._finish_browsing(source, active, candidate, plan, deadline)
-            receipt = receipt_script(report)
-        else:
+        async def build() -> FramedResult | None:
+            if state == "join":
+                result = await bootstrap_once(join=True)
+                if result.exit_code != bootstrap.JOIN_MISSED:
+                    return result
+            if plan:
+                sources, rejected, downloaded = await self.stage(plan)
+                report = transfer_report(release, choice, plan, sources, rejected, downloaded)
+                if source and prepare_for is not None:
+                    request = _ssh_prepare.request(
+                        self.runtime.id, prepare_for, source, active, release, plan, report,
+                        pin=pin, timeout=self.timeout, reuse_finished=state != "join",
+                    )
+                    deadline = asyncio.get_running_loop().time() + self.timeout
+                    candidate = await _ssh_prepare.send(self.link, request)
+                    if candidate:
+                        if not request.browsing:
+                            return None
+                        return await self._finish_browsing(source, active, candidate, plan, deadline)
+                return await bootstrap_once(receipt=receipt_script(report))
             await self.transfer(release.artifact(digest))
-        return await bootstrap_once(False)
+            return await bootstrap_once()
+
+        if plan and prepare_for is None:
+            return await hold.install_or_keep(
+                self.runtime, self.link, plan, build(), repair=rest if state == "repair" else ""
+            )
+        return await build()
 
     async def _finish_browsing(
         self, source: str, active: str, candidate: str, plan: RuntimeBundle, deadline: float
@@ -222,6 +233,7 @@ class RuntimeInstaller:
             for wheel in plan.wheels.get(archive.digest, {}).values():
                 sources.pop(wheel.digest, None)
         reused, total = needed.reused, needed.download_bytes
+        await check_room(self.runtime, link, plan, total, timeout)
         batches = [needed.files[i : i + 4] for i in range(0, len(needed.files), 4)]
         if batches:
             await emit("downloading")
@@ -320,11 +332,17 @@ publish
 """,
                 timeout=timeout,
             )
-        except BaseException:
+        except BaseException as e:
             # A sibling may cancel us after SFTP closes but before the
             # verification shell has installed its cleanup trap.
             with contextlib.suppress(Exception):
                 await self.runtime._run_transfer(link, f"rm -f -- {q(tmp)}", timeout=5)
+            if isinstance(e, SEND_ERRORS) and not isinstance(e, TRANSPORT_ERRORS):
+                raise SSHConnectError(
+                    "runtime_unavailable",
+                    f"Could not send a setup file to the computer ({e or type(e).__name__}). "
+                    "Check its free space and connection.",
+                ) from e
             raise
         if result.strip() == "mismatch":
             raise SSHConnectError(

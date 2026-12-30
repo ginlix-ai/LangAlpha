@@ -128,6 +128,32 @@ fn holding(
 }
 
 #[tokio::test]
+async fn state_reports_the_route_used_by_this_login() -> Result<()> {
+    let key = key();
+    let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
+    let mut paired = fake.paired()?;
+    paired.settings.websocket = crate::folder::WebSocket::Gateway;
+    let gateway = gateway(&paired, key)?;
+    let machine = machine(&paired)?;
+    let (link, _watched) = watch::channel(Link::default());
+
+    for (websocket, expected) in [(true, "443"), (false, "2022")] {
+        // Stand in for the selected byte stream with a loopback socket.
+        let mut route = transport::connect(&gateway.target()).await?;
+        route.websocket = websocket;
+        let observe = async {
+            let channel = fake.login().await;
+            fake.line("hello").await;
+            assert_eq!(fake.line("state").await["transport"], expected);
+            channel.send(r#"{"type":"removed"}"#.into()).unwrap();
+        };
+        let (ended, ()) = tokio::join!(gateway.hold_route(route, &machine, &link, 0), observe);
+        assert!(matches!(ended?, Ended::Parted(Parted::Removed)));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     let key = key();
     let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
@@ -165,8 +191,8 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     assert_eq!(
         *told.borrow_and_update(),
         Settings {
-            api: None,
             keep_awake: Some(false),
+            ..Default::default()
         }
     );
     let api_url = "https://app.example.com/api/v1";
@@ -177,6 +203,7 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
         Settings {
             api: Some(api_url.into()),
             keep_awake: Some(false),
+            ..Default::default()
         },
         "a setting left out was changed"
     );

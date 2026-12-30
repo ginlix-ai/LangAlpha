@@ -45,7 +45,7 @@ def _connected(
         return _row(MOOMOO_URL, order_approval=order_approval or {}, **row_fields)
 
     monkeypatch.setattr(
-        "src.server.services.egress.direct_tools.get_connection", _get_connection
+        "src.server.services.egress.standing.get_connection", _get_connection
     )
     monkeypatch.setattr(
         "src.server.database.mcp_servers.get_catalog_server", _get_catalog_server
@@ -65,7 +65,7 @@ def _header(monkeypatch, tool_binding: dict, reads: list | None = None):
         return _row(HEADER_URL, tool_binding=dict(tool_binding))
 
     monkeypatch.setattr(
-        "src.server.services.egress.direct_tools.get_connection", _get_connection
+        "src.server.services.egress.standing.get_connection", _get_connection
     )
     monkeypatch.setattr(
         "src.server.database.mcp_servers.get_catalog_server", _get_catalog_server

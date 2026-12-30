@@ -21,7 +21,7 @@ import signal
 import stat
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Coroutine, Mapping
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -41,7 +41,6 @@ from harness.core.sandbox.providers._script_run import (
     ScriptResult,
     ScriptRun,
     finish_framed,
-    spawn,
 )
 from harness.core.sandbox.providers._ssh_root import root_dir_script
 from harness.core.sandbox.providers._ssh_shell import (
@@ -311,9 +310,6 @@ class LocalRuntime(MachineFolderRuntime[None]):
     def _user(self, link: None) -> str:
         return _own_account().pw_name
 
-    def _hold(self, link: None, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
-        return spawn(coro)
-
     def _install_groups(self) -> frozenset[str]:
         return install_groups()
 
@@ -369,7 +365,9 @@ class LocalRuntime(MachineFolderRuntime[None]):
         self, link: None, directory: str, files: Mapping[str, bytes]
     ) -> None:
         for name, data in files.items():
-            await asyncio.to_thread(_write_atomic, f"{directory}/{name}", data, 0o600)
+            await asyncio.to_thread(
+                _write_atomic, f"{directory}/{name}", data, 0o600, parents=False
+            )
 
     async def upload_file(self, content: bytes, dest_path: str) -> None:
         await self._ensure_running()
@@ -468,9 +466,12 @@ def _existing_mode(path: str) -> int | None:
         return None
 
 
-def _write_atomic(path: str, data: bytes, mode: int | None = None) -> None:
+def _write_atomic(
+    path: str, data: bytes, mode: int | None = None, *, parents: bool = True
+) -> None:
     """Write *data* to *path* whole: to a temp file first, then renamed in.
-    Parents are created on demand, so the common case costs no extra call.
+    Parents are created on demand, so the common case costs no extra call,
+    unless *parents* is off, where a missing folder fails the write.
 
     With no *mode*, a file being replaced keeps its own, since the rename would
     otherwise widen a 0600 file and take a script's exec bit; a new one gets 0644,
@@ -485,6 +486,8 @@ def _write_atomic(path: str, data: bytes, mode: int | None = None) -> None:
     try:
         fd = os.open(tmp, flags, create_mode)
     except FileNotFoundError:
+        if not parents:
+            raise
         _make_dirs(parent)
         fd = os.open(tmp, flags, create_mode)
     try:

@@ -11,6 +11,10 @@ const fromOne = createFormatter({ maximumSignificantDigits: 2 });
 /** A cost multiple as the picker prints it, without its "×". */
 export const formatCostMultiple = (value: number, locale: string) => (value < 1 ? underOne : fromOne)(value, locale);
 
+/** A price multiple the catalog states, which is exact, so a quarter is not
+ *  rounded to 0.3 as a benchmark average may be. */
+export const formatPriceMultiple = (value: number, locale: string) => fromOne(value, locale);
+
 /**
  * A model's task cost at each level as a multiple of its cost at `reference`,
  * so its levels are weighed against each other rather than against another

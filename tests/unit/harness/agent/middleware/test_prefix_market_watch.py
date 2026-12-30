@@ -86,8 +86,8 @@ def _agent(model_name: str, checkpointer: InMemorySaver):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model_name", ["claude-opus-5-5", "claude-opus-5-5-oauth"])
-async def test_market_watch_keeps_every_earlier_thinking_prefix(monkeypatch, model_name):
+async def test_market_watch_keeps_every_earlier_thinking_prefix(monkeypatch):
+    model_name = "claude-opus-5-6"
     wire = Wire(
         [
             reply(1, tool=("get_data", {"query": "a"})),
@@ -126,7 +126,7 @@ async def test_the_stamp_reaches_the_http_body_as_a_system_row(monkeypatch, stre
     ).install(monkeypatch, stream=stream)
     cfg = {"configurable": {"thread_id": "t-body", "user_id": "u-1"}}
     with _market([231.0, 232.0]):
-        await _agent("claude-sonnet-5-5", InMemorySaver()).ainvoke(
+        await _agent("claude-sonnet-5-6", InMemorySaver()).ainvoke(
             {"messages": [HumanMessage("How is NVDA doing?")]}, cfg
         )
 

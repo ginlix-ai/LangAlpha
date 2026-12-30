@@ -3,22 +3,23 @@ over kept-alive connections: the one HTTP path for both of a version's
 routes (a signed link on the store, or the server's own ``content`` route),
 which differ only in the URL and headers they send.
 
-The rules every ranged read keeps, whatever the route: it is sent again
-once, on a new connection, when it failed before a byte arrived and did not
-time out (the far side closed a kept-alive connection while it was idle);
-and a 200 where a range was asked is the whole file, of which only the
-range is read and the connection then closed.
+One call is one request. A range cut off part way leaves its ``Span`` at the
+byte it reached, so whoever asks again (``drive_source``, which owns the
+waits and the deadline) asks only for the rest. Both routes answer a range
+with a 206, the whole file's too, so a 200 is not theirs: it is handed back
+unread, to be asked for again.
 """
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import http.client
 import select
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from .remote import IDLE_S, fail, tls_context
@@ -28,6 +29,24 @@ TIMEOUT_S = 60.0
 REFUSAL_MAX = 1 << 20
 
 _Key = tuple[str, str, int | None]
+
+
+class Lost(OSError):
+    """No answer, or one cut short. What was handed over before stands, and
+    the rest may be asked for again. ``met``: what is said of it in the log."""
+
+    def __init__(self, met: str = "no answer") -> None:
+        super().__init__(errno.EIO, "no answer, or one cut short")
+        self.met = met
+
+
+@dataclass
+class Span:
+    """What a ranged read still wants: ``at`` moves on with every byte handed
+    over."""
+
+    at: int
+    end: int
 
 
 class Connections:
@@ -96,7 +115,25 @@ class Answer:
 
     status: int
     body: bytes = b""
-    retry_after: str | None = None
+    retry_after: float | None = None
+
+
+def retry_after(resp: http.client.HTTPResponse) -> float | None:
+    """The seconds a busy far side asked to be left alone, when it said."""
+    try:
+        return max(float(resp.getheader("Retry-After") or ""), 0.0)
+    except ValueError:
+        return None
+
+
+@contextlib.contextmanager
+def _answered() -> Iterator[None]:
+    """The far side failing to answer is ``Lost``; the sink's own errors,
+    raised outside this, are not."""
+    try:
+        yield
+    except (OSError, http.client.HTTPException):
+        raise Lost() from None
 
 
 def _is_range(header: str | None, start: int, end: int) -> bool:
@@ -111,56 +148,47 @@ def _split(url: str) -> tuple[_Key, str]:
     return (parts.scheme, parts.hostname or "", parts.port), parts.path + (f"?{parts.query}" if parts.query else "")
 
 
-def get_range(conns: Connections, url: str, headers: dict, start: int, end: int,
-              sink: Callable[[memoryview], None], buf: memoryview) -> Answer | None:
-    """Bytes ``start`` to ``end`` of ``url`` handed to ``sink`` as they
-    arrive; None once they all did. Any other answer is returned unread past
-    ``REFUSAL_MAX``. A 200 from a later start is the whole file: not read,
-    answered as ``Answer(200)``."""
+def get_range(conns: Connections, url: str, headers: dict, want: Span,
+              sink: Callable[[int, memoryview], None], buf: memoryview) -> Answer | None:
+    """One request for ``want``, each chunk handed to ``sink(offset, chunk)``
+    as it arrives; None once all of it did, ``Lost`` when the far side stopped
+    short. Any other answer is returned, unread past ``REFUSAL_MAX``: a 200
+    too, since it names no range and may be a proxy's own page."""
     key, target = _split(url)
-    sent = {**headers, "Range": f"bytes={start}-{end - 1}"}
-    for attempt in (1, 2):
-        conn = conns.take(key)
-        got = 0
-        try:
-            conn.request("GET", target, headers=sent)
+    conn = conns.take(key)
+    try:
+        with _answered():
+            conn.request("GET", target, headers={**headers, "Range": f"bytes={want.at}-{want.end - 1}"})
             resp = conn.getresponse()
-            if resp.status not in (200, 206) or (resp.status == 200 and start):
-                if resp.status in (200, 206) or (resp.length or 0) > REFUSAL_MAX:
-                    conn.close()
-                    return Answer(resp.status, b"", resp.getheader("Retry-After"))
-                # No length said (chunked): read no more than the cap either.
-                body = resp.read(REFUSAL_MAX + 1)
-                if len(body) > REFUSAL_MAX:
-                    conn.close()
-                    return Answer(resp.status, b"", resp.getheader("Retry-After"))
+        if resp.status != 206:
+            body = b""
+            if resp.status != 200 and (resp.length or 0) <= REFUSAL_MAX:
+                with _answered():
+                    # No length said (chunked): read no more than the cap either.
+                    body = resp.read(REFUSAL_MAX + 1)
+            if resp.isclosed() and len(body) <= REFUSAL_MAX:
                 conns.give_back(key, conn, resp)
-                return Answer(resp.status, body, resp.getheader("Retry-After"))
-            if resp.status == 206 and not _is_range(resp.getheader("Content-Range"), start, end):
-                # As many bytes from elsewhere in the file are not these.
-                conn.close()
-                raise fail(errno.EIO)
-            want = end - start
-            while got < want:
-                n = resp.readinto(buf[: min(len(buf), want - got)])
-                if not n:
-                    raise http.client.IncompleteRead(b"", want - got)
-                sink(buf[:n])
-                got += n
-            if not resp.isclosed():
-                conn.close()  # the rest of the answer (a whole file) not read
             else:
-                conns.give_back(key, conn, resp)
-            return None
-        except (OSError, http.client.HTTPException) as exc:
-            conn.close()
-            if got or attempt == 2 or isinstance(exc, TimeoutError):
-                raise fail(errno.EIO) from None
-        except BaseException:
-            # The sink gave up part way: the rest of the answer is unread.
-            conn.close()
-            raise
-    raise fail(errno.EIO)
+                conn.close()
+            return Answer(resp.status, body[:REFUSAL_MAX], retry_after(resp))
+        if not _is_range(resp.getheader("Content-Range"), want.at, want.end):
+            # As many bytes from elsewhere in the file are not these.
+            raise fail(errno.EIO)
+        while want.at < want.end:
+            with _answered():
+                n = resp.readinto(buf[: min(len(buf), want.end - want.at)])
+            if not n:
+                raise Lost()
+            sink(want.at, buf[:n])
+            want.at += n
+    except BaseException:
+        conn.close()
+        raise
+    if resp.isclosed():
+        conns.give_back(key, conn, resp)
+    else:
+        conn.close()  # more came than the range it named
+    return None
 
 
 def put(conns: Connections, url: str, headers: dict, body: bytes) -> int:

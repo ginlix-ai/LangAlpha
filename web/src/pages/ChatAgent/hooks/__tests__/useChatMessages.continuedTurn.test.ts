@@ -36,6 +36,7 @@ import {
   watchThread,
 } from '../../utils/api';
 import { useChatMessages } from '../useChatMessages';
+import { focusTurnStep } from '../../components/chatView/focusTurn';
 import { projectTurns } from '../../components/messageList/turnProjection';
 import type { MessageRecord } from '../utils/types';
 
@@ -147,6 +148,94 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     expect(turnOfAnswer(result.current.messages, 'and the rest')).toBe(3);
   });
 
+  it('a drop inside a thought carries it on, with the summary that comes after', async () => {
+    const thought = (content: string, extra = {}) => ({
+      event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'reasoning_signal', content, ...extra,
+    });
+    const thoughts = (messages: unknown[]) =>
+      (messages as MessageRecord[]).flatMap((m) => Object.values((m.reasoningProcesses ?? {}) as Record<string, Record<string, unknown>>));
+    const { result } = await mountWithLiveReportBack([thought('start'), thought('progress', { tokens: 150 })]);
+    await waitFor(() => expect(thoughts(result.current.messages)).toMatchObject([{ tokens: 150 }]));
+
+    mockStatus.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      return threadStatus({ can_reconnect: true, status: 'running', run_id: 'rb-run-1', latest_turn_index: 3 });
+    });
+    mockReconnect.mockImplementation(liveReader([
+      thought('progress', { tokens: 850 }),
+      { ...thought('Weighed both.'), content_type: 'reasoning' },
+      thought('complete', { elapsed_ms: 9000 }),
+      chunk('the answer'),
+    ]));
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flush();
+    });
+    await waitFor(() => expect(JSON.stringify(result.current.messages)).toContain('the answer'));
+
+    // Still the one thought, on the bubble it opened on.
+    expect(thoughts(result.current.messages)).toMatchObject([
+      { tokens: 850, content: 'Weighed both.', isReasoning: false, elapsedMs: 9000 },
+    ]);
+  });
+
+  it.each([['stop', undefined], ['length', 'length']])('a drop just before the finish (%s) settles the bubble that holds the answer', async (finish, stopped) => {
+    const cutCall = {
+      event: 'tool_calls', role: 'assistant', agent: 'main', finish_reason: 'tool_calls', early_end: 'length',
+      tool_calls: [{ id: 'c1', name: 'Write', args: {} }],
+    };
+    const { result } = await mountWithLiveReportBack([cutCall, chunk('the answer')]);
+    await waitFor(() => expect(JSON.stringify(result.current.messages)).toContain('the answer'));
+
+    mockStatus.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      return threadStatus({ can_reconnect: true, status: 'running', run_id: 'rb-run-1', latest_turn_index: 3 });
+    });
+    mockReconnect.mockImplementation(async (_tid: string, _rid: string, _cursor: unknown, onEvent: Emit) => {
+      onEvent({ ...chunk(''), finish_reason: finish });
+      onEvent({ event: 'run_end', run_id: 'rb-run-1', status: 'completed' });
+      return { disconnected: false, aborted: false };
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flush();
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const last = (result.current.messages as unknown as MessageRecord[]).at(-1);
+    expect(last).toMatchObject({ content: 'the answer' });
+    expect(last?.stopped).toBe(stopped);
+  });
+
+  it.each(['rb-run-1', 'previous', undefined])('checks the empty replay turn against the attached run (%s)', async (openRun) => {
+    const replay = async (_tid: string, onEvent: Emit) => {
+      await historyThrough(2)(_tid, (e) => { if (e.event !== 'replay_done') onEvent(e); });
+      onEvent({ event: 'user_message', turn_index: 3, content: '', open_run_id: openRun });
+      onEvent({ event: 'replay_done', thread_id: 'th-1' });
+    };
+    const { result } = await mountWithLiveReportBack([chunk('live answer')], replay);
+    await waitFor(() => expect(result.current.messages.at(-1)?.content).toBe('live answer'));
+    const reply = result.current.messages.at(-1);
+    expect(reply).toMatchObject({ replayRunId: 'rb-run-1' });
+    expect(reply?.role === 'assistant' && reply.turnIndex).toBe(openRun === 'rb-run-1' ? 3 : undefined);
+  });
+
+  it('links to a freshly attached report before history reloads', async () => {
+    const { result } = await mountWithLiveReportBack([
+      {
+        event: 'metadata', thread_id: 'th-1', run_id: 'rb-run-1', turn_index: 3,
+        report_source: { kind: 'analyst', thread_id: 'th-a', workspace_name: 'Earnings' },
+      },
+      chunk('live report'),
+    ]);
+    await waitFor(() => expect(result.current.messages.at(-1)?.content).toBe('live report'));
+    const { messages } = result.current;
+    expect(focusTurnStep(messages, 3, 'idle', 'rb-run-1')).toEqual({ kind: 'reveal', id: 'report-rb-run-1' });
+    expect(focusTurnStep(messages, 3, 'idle', 'replaced')).toEqual({ kind: 'latest' });
+  });
+
   it('a report-back in a view that missed a turn takes the turn the server admitted', async () => {
     // A channel message ran turn 3 on this thread; the report-back is turn 4.
     // The run's own stream names it, so nothing has to be counted.
@@ -157,6 +246,7 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     await waitFor(() => expect(JSON.stringify(result.current.messages)).toContain('summary of the task'));
 
     expect(turnOfAnswer(result.current.messages, 'summary of the task')).toBe(4);
+    expect(result.current.messages.find((m) => m.content === 'summary of the task')).toMatchObject({ replayRunId: 'rb-run-1' });
   });
 
   it('a steering message another tab delivered to a report-back sits in the turn it steered', async () => {

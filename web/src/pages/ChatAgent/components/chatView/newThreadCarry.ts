@@ -1,14 +1,15 @@
 import type { ThreadTuning } from '@/components/ui/chat-input.types';
+import type { Speed } from '@/types/api';
 
 /** What a new thread opened from this one keeps as its own: the composer's
- *  model and level, and this thread's subagents, effort and fast mode. */
+ *  model and level, and this thread's subagents, effort and speed. */
 export interface NewThreadCarry {
   model?: string;
   reasoningEffort?: string;
-  fastMode?: boolean;
+  speed?: Speed;
   subagentsAllowed?: boolean;
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
 }
 
 /**
@@ -17,16 +18,16 @@ export interface NewThreadCarry {
  * Settings for it rather than a null the composer would not have sent.
  */
 export function newThreadCarry(
-  composer: { model?: string | null; reasoningEffort?: string | null; fastMode?: boolean | null } | null | undefined,
+  composer: { model?: string | null; reasoningEffort?: string | null; speed?: Speed | null } | null | undefined,
   subagents: { allowed?: boolean | null },
   tuning: ThreadTuning,
 ): NewThreadCarry {
   return {
     ...(composer?.model ? { model: composer.model } : {}),
     ...(composer?.reasoningEffort ? { reasoningEffort: composer.reasoningEffort } : {}),
-    ...(typeof composer?.fastMode === 'boolean' ? { fastMode: composer.fastMode } : {}),
+    ...(composer?.speed ? { speed: composer.speed } : {}),
     ...(typeof subagents.allowed === 'boolean' ? { subagentsAllowed: subagents.allowed } : {}),
     ...(typeof tuning.reasoningEffort === 'string' ? { reasoningEffortOverride: tuning.reasoningEffort } : {}),
-    ...(typeof tuning.fastMode === 'boolean' ? { fastModeOverride: tuning.fastMode } : {}),
+    ...(tuning.speed ? { speedOverride: tuning.speed } : {}),
   };
 }

@@ -41,6 +41,7 @@ import type { SubagentHistoryStore } from './subagents/historyStore';
 import type { ThreadMuxSlot } from './stream/threadStreamMux';
 import type { SubagentTokenUsage } from '../utils/tokenUsage';
 import type { NextSummary } from '../utils/api/messages';
+import type { ComputerWait } from './computerWait';
 import type { RecentlySentTracker } from '../hooks/utils/recentlySentTracker';
 import type { RequestKeyTracker } from '../hooks/utils/requestKey';
 import type { PreviewData } from '../hooks/utils/types';
@@ -116,6 +117,7 @@ export interface HistoryRuntime {
   historyPendingTaskToolCallIdsRef: Ref<string[]>;
   // stable containers, ref-current reads — shared with other lanes
   currentMessageRef: Ref<string | null>;
+  currentRunIdRef: Ref<string | null>;
   /** The thread's newest run as this view has seen it: the replay names it,
    *  and every run the view latches afterwards is newer. A fork sends it. */
   latestRunIdRef: Ref<string | null>;
@@ -168,6 +170,8 @@ export interface StreamRuntime {
   setThreadId: React.Dispatch<React.SetStateAction<string>>;
   /** Sets the fields of the turn's status it names and keeps the rest. */
   setTurnStatus: (patch: Partial<TurnStatus>) => void;
+  /** The thread's wait for its computer, which outlives the stream that parked it. */
+  setComputerWait: (wait: ComputerWait | null) => void;
   /** Clears the turn's status, every field at once. */
   clearTurnStatus: () => void;
   // stable containers, ref-current reads — owned by this lane (per-turn cursors)
@@ -190,7 +194,13 @@ export interface StreamRuntime {
   subagentTokenUsageRef: Ref<Record<string, SubagentTokenUsage>>;
   /** A delivery of a steer this view sent settles its key. */
   requestKeyRef: Ref<RequestKeyTracker>;
+  /** A delivery names a message the tray still lists, sent into the turn from
+   *  another tab or before this one heard back. */
+  leaveQueue: (requestKey: string) => void;
   offloadBatchRef: Ref<OffloadBatch>;
+  /** The reader the view follows, owned by the recovery lane; absent where no
+   *  stream of the view's own feeds the processor. */
+  mainStreamAbortRef?: Ref<AbortController | null>;
   /** The stream left the next send's summary unsaid: a run started (which
    *  clears it) and no closing frame has told it since. */
   nextSummaryOwedRef: Ref<boolean>;
@@ -214,6 +224,8 @@ export interface RecoveryRuntime {
   setMessageError: React.Dispatch<React.SetStateAction<string | StructuredError | null>>;
   /** Sets the fields of the turn's status it names and keeps the rest. */
   setTurnStatus: (patch: Partial<TurnStatus>) => void;
+  /** The thread's wait for its computer, which outlives the stream that parked it. */
+  setComputerWait: (wait: ComputerWait | null) => void;
   /** Clears the turn's status, every field at once. */
   clearTurnStatus: () => void;
   setIsCompacting: (value: string | false) => void;

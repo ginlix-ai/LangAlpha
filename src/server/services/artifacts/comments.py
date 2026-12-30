@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any, Literal, NamedTuple, get_args
 
 from fastapi import HTTPException
@@ -60,6 +60,12 @@ _EARLIER_CHARS = 1000
 # What a reader's chip shows of each comment; the full text is on the file.
 _SHOWN_CHARS = 500
 _SHOWN_ANCHOR_CHARS = 200
+
+_BLOCK_OPEN = "<file-comments>\n"
+_BLOCK_CLOSE = "\n</file-comments>"
+#: Nothing a person wrote opens a tag inside it.
+COMMENT_BLOCK = re.compile(f"{_BLOCK_OPEN}.*?{_BLOCK_CLOSE}", re.DOTALL)
+_MESSAGE = re.compile(r"<message>([^<]*)</message>\n</comment>")
 
 _ANCHOR_KINDS = frozenset({"element", "text", "named", "block"})
 _ANCHOR_FIELDS = (
@@ -320,9 +326,23 @@ def render_message(
     blocks = "\n\n".join(
         _render_comment(c, _place(c, places), found) for c in claimed
     )
-    body = f"<file-comments>\n{blocks}\n</file-comments>"
+    body = f"{_BLOCK_OPEN}{blocks}{_BLOCK_CLOSE}"
     text = f"{note.rstrip()}\n\n{body}" if note.strip() else body
     return RenderedSend(text, [p for p in get_args(GuidancePart) if p in found])
+
+
+def sent_words(message: str) -> str:
+    """What the person wrote in a send, from the ``message`` rendered for the
+    agent: the note, then each comment's words, whole where the ``ShownSend``
+    beside it clips them. A message with no comments in it is all theirs."""
+    # Nothing a person wrote opens a tag in the block, so the last one is it.
+    # An older one opens with how to answer it, ahead of the comments.
+    note, _, rest = message.rpartition(_BLOCK_OPEN)
+    block, closed, after = rest.partition(_BLOCK_CLOSE)
+    comments = [words.replace("&lt;", "<") for words in _MESSAGE.findall(block)]
+    if not (closed and comments):
+        return message
+    return "\n\n".join(w.strip() for w in (note, *comments, after) if w.strip())
 
 
 def _cells_place(anchor: dict[str, Any]) -> str | None:
@@ -459,6 +479,7 @@ class CommentSendScope:
         owner_id: str,
         chief_of_staff: bool,
         timezone: str | None,
+        reply_model: str | None = None,
     ) -> None:
         self._thread_id = thread_id
         # The comments are the workspace's owner's rows (a shared workspace's
@@ -467,6 +488,7 @@ class CommentSendScope:
         self._user_id = user_id
         self._chief_of_staff = chief_of_staff
         self._timezone = timezone
+        self._reply_model = reply_model
         self._request_key: str | None = None
         #: None until a claim ran.
         self._claimed: list[ClaimedComment] | None = None
@@ -622,6 +644,7 @@ class CommentSendScope:
                 first_query=self._title_query,
                 expected_title=None,
                 timezone=self._timezone,
+                reply_model=self._reply_model,
             )
 
     async def run_never_began(self) -> None:
@@ -741,11 +764,32 @@ async def give_back_unread(
     await _publish_changes(user_id, thread_id, _grouped(released))
 
 
-async def publish_returned_comments(thread_id: str, returned: list[dict]) -> None:
+async def give_back_waited(thread_id: str, run: Mapping[str, Any]) -> None:
+    """A stop ended ``run``, a try of a message that waited for its computer,
+    before any agent read it: its comments, claimed by its first try, wait
+    again. Never raises."""
+    from src.server.database.runs import restart_resume as rr_db
+
+    try:
+        freed = await rr_db.release_unsent_comments(run)
+    except Exception:
+        logger.warning(
+            "Giving back the comments thread %s waited to send failed",
+            thread_id,
+            exc_info=True,
+        )
+        return
+    await publish_returned_comments(thread_id, [], freed)
+
+
+async def publish_returned_comments(
+    thread_id: str, returned: list[dict], freed: Iterable[tuple[str, str]] = ()
+) -> None:
     """A stop gave these steers back, and the comments they carried with them,
-    in the stamp's transaction. The stopping tab reconciles from its answer;
-    every other tab hears here. Never raises."""
-    changed: dict[str, list[str]] = {}
+    in the stamp's transaction, as it did the comments ``freed`` from the
+    message it stopped. The stopping tab reconciles from its answer; every
+    other tab hears here. Never raises."""
+    changed = _grouped(freed)
     for entry in returned:
         for c in (entry.get("artifact_comments") or {}).get("comments") or ():
             changed.setdefault(c["artifact_id"], []).append(c["comment_id"])

@@ -197,6 +197,13 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
 
   const selectedFileRef = useRef(selectedFile);
   selectedFileRef.current = selectedFile;
+  // A switch of workspace takes the whole panel, whatever file it showed.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
+  const hasLeft = useCallback((file: string) => gone.current || selectedFileRef.current !== file, []);
 
   const handleStartEdit = useCallback(async () => {
     if (!selectedFile || !workspaceId) return;
@@ -204,7 +211,7 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
     try {
       const data = await readFileFullFn(workspaceId, selectedFile);
       // Another file opened while the full read was in flight.
-      if (selectedFileRef.current !== selectedFile) return;
+      if (hasLeft(selectedFile)) return;
       // The backup may be older than the file on the machine, so an edit
       // started from it would write that older text over the newer one. It
       // gives no version either, and a save naming none is not checked: a
@@ -236,7 +243,7 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
       // Hashed before anything is set, so a file switched away from meanwhile
       // leaves no half-opened edit behind.
       const sha256 = await textSha256(fullContent);
-      if (selectedFileRef.current !== selectedFile) return;
+      if (hasLeft(selectedFile)) return;
       const path = newEditorModelPath(selectedFile);
       models.current.add(path);
       setModelPath(path);
@@ -250,10 +257,10 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
       console.error('[FilePanel] Failed to fetch full file for editing:', err);
       // The read that failed is for a file the panel has already left, so its
       // error would otherwise appear under the name now on screen.
-      if (selectedFileRef.current !== selectedFile) return;
+      if (hasLeft(selectedFile)) return;
       setSaveError(e?.response?.data?.detail || e?.message || t('filePanel:loadEditFailed'));
     }
-  }, [selectedFile, workspaceId, readFileFullFn, setFileContent, describeAway, invalidate, t]);
+  }, [selectedFile, workspaceId, readFileFullFn, setFileContent, hasLeft, describeAway, invalidate, t]);
 
   const handleEditorChange = useCallback((value: string) => {
     typedRef.current = { session: sessionRef.current, text: value };
@@ -276,7 +283,7 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
       // Another file opened while the write was in flight, the same guard the
       // full read takes above. Without it this file's text lands in the panel
       // under the other one's name, and feeds its line and heading lookup.
-      if (selectedFileRef.current !== file) {
+      if (hasLeft(file)) {
         // The draft went into the parked set still measured against the text
         // this write replaced, so it would ask about discarding an edit the
         // file already holds. Keystrokes typed after the save are kept.
@@ -301,7 +308,7 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
       setBase(null);
     } catch (err: unknown) {
       console.error('[FilePanel] Save failed:', err);
-      if (selectedFileRef.current !== file) {
+      if (hasLeft(file)) {
         // The panel has moved on, so there is no header left to hang an inline
         // error under. Staying silent here is what let a reader answer "discard
         // unsaved changes" believing the save had landed and lose the edit with
@@ -326,7 +333,7 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
       if (seq === saveSeqRef.current) setSavingFile(null);
       onSaveSettled(file);
     }
-  }, [workspaceId, writeFileFn, setFileContent, onSaveSettled, sessionRef, describeAway, t]);
+  }, [workspaceId, writeFileFn, setFileContent, onSaveSettled, sessionRef, hasLeft, describeAway, t]);
 
   const handleSave = useCallback(() => {
     const draft = typedDraft();

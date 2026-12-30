@@ -126,6 +126,16 @@ async def test_search_names_the_default_rows_only():
     await routed.search_stocks("贵州茅台")
     assert named == [_tag("default")]
 
+    # So is what the default found while half of its search failed.
+    from src.data_client.financial_data_provider import PartialSearch
+
+    half = _StubSource("default", error=PartialSearch(_tag("half")))
+    routed = RoutedFinancialSource(default=half, by_market=_cn(cn), name_rows=name_rows)
+    with pytest.raises(PartialSearch) as partial:
+        await routed.search_stocks("apple")
+    assert partial.value.rows == _tag("half")
+    assert named[1:] == [_tag("half")]
+
 
 @pytest.mark.asyncio
 async def test_no_default_degrades_to_empty():

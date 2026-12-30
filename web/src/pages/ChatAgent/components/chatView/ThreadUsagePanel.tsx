@@ -1,16 +1,23 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ArrowUpRight, ChevronDown, ChevronRight, Database, GitFork, Globe, type LucideIcon, MessageSquare, Monitor } from 'lucide-react';
+import { usePortalHost } from '@/components/AccountPortal/PortalHost';
 import { Button } from '@/components/ui/button';
-import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { InfoHint } from '@/components/ui/info-hint';
+import { PopoverClose } from '@/components/ui/popover';
 import { SkeletonBar } from '@/components/ui/skeleton';
+import { isPlatformMode } from '@/config/hostMode';
 import { useLocale } from '@/hooks/useLocale';
 import { useModelName, usePaidByLabel } from '@/hooks/useModelName';
-import { compactNumber, formatSpendUsd, integer, percent } from '@/lib/format';
+import { isDesktopShell } from '@/lib/desktop';
+import { compactNumber, formatSpendUsd, integer, oneDecimal, percent } from '@/lib/format';
 import { deploymentPayer, payerLabel } from '@/lib/modelPayer';
 import { cn } from '@/lib/utils';
-import type { ThreadUsage, ThreadUsageModel, ThreadUsageSubagent, UsageBillingType } from '../../utils/api';
-import { summarizeThreadUsage, type ThreadUsageSummary } from '../../utils/threadUsage';
-import { DEPLOYMENT_SHARE, useDeploymentSpend } from './useDeploymentSpend';
+import type { BotUsage, ThreadUsage, ThreadUsageModel, ThreadUsageSubagent, UsageBillingType, UsageShare, UsageTotals } from '../../utils/api';
+import { isBotUsage, isOwnPaid, ownKind, summarizeThreadUsage, type OwnUsage, type ThreadUsageSummary } from '../../utils/threadUsage';
+import { knownTier, tierLabel } from '../tierUi';
+import { useDeploymentSpend } from './useDeploymentSpend';
 
 /* A hue per kind of token, so a legend row finds its stretch of the bar. They
    name a kind and never a state. */
@@ -21,32 +28,40 @@ const TOKEN_PARTS = [
   { key: 'output', fill: 'bg-(--color-chart-7)' },
 ] as const;
 
-/* A subagent's mark: its own hue, kept by its place in the list. */
-const SUBAGENT_FILLS = [
-  'bg-(--color-chart-1)', 'bg-(--color-chart-3)', 'bg-(--color-chart-5)', 'bg-(--color-chart-4)',
-  'bg-(--color-chart-7)', 'bg-(--color-chart-6)', 'bg-(--color-chart-2)', 'bg-(--color-chart-8)',
-] as const;
+/** Models a preview names before it counts the rest. */
+const PREVIEW_MODELS = 3;
 
-type Tab = 'breakdown' | 'subagents';
+/** A rule from edge to edge of the popover, whose padding is `p-3`. */
+const RULE = '-mx-3 border-t border-(--color-border-muted) px-3';
 
 /**
  * The bar's usage popover body: what the thread has used and what it cost,
- * over every run. What the next reply will send is the context ring's, so
- * nothing here is about the window. The totals are the thread's finished
- * runs, read from the server; a run still going is counted once it settles,
- * which the note under the header says while one is.
+ * over every run. It opens on the two figures the bar shows, each with the
+ * line that qualifies it, then lists what they are made of. Where the account's
+ * usage page can show the thread (`detailsUrl`) this is a preview: a line for
+ * each thing used, and a link there for the rest. Where there is no such page
+ * the panel holds the whole of it. What the next
+ * reply will send is the context ring's, so nothing here is about the window.
+ * The totals are the thread's finished runs, read from the server; a run still
+ * going is counted once it settles, which a note says while one is.
+ *
+ * One rule tells the two kinds of cost apart: what was charged here is in ink,
+ * and what the user's own key or plan served, which their provider billed, is
+ * a muted "≈" beside who paid.
+ *
+ * In a bot's own chat the figures are all the bot has used, and the list opens
+ * on how they split between the chat and the threads it handed work to.
  */
-export function ThreadUsagePanel({ usage, running, failed, onRetry }: {
-  usage: ThreadUsage | undefined;
+export function ThreadUsagePanel({ usage, detailsUrl, running, failed, onRetry }: {
+  usage: ThreadUsage | BotUsage | undefined;
+  /** This thread, or this bot, on the account's usage page; null where there is none. */
+  detailsUrl: string | null;
   running: boolean;
   /** The read failed and there is nothing earlier to show. */
   failed: boolean;
   onRetry: () => void;
 }) {
   const { t } = useTranslation();
-  const locale = useLocale();
-  const [tab, setTab] = useState<Tab>('breakdown');
-
   if (!usage && failed) {
     return (
       <div role="alert" className="flex items-center justify-between gap-3">
@@ -58,287 +73,445 @@ export function ThreadUsagePanel({ usage, running, failed, onRetry }: {
   if (!usage) return <PanelSkeleton />;
 
   const { tokens, credits_per_usd: creditsPerUsd } = usage;
+  const bot = isBotUsage(usage) ? usage : null;
+  const subagents = isBotUsage(usage) ? [] : usage.subagents;
   const summary = summarizeThreadUsage(usage);
-  const { hit } = summary;
-  const subagentCount = usage.subagents.length;
-  // Without subagents the breakdown is the whole story, so there is no switch.
-  const shown: Tab = subagentCount > 0 ? tab : 'breakdown';
-
   return (
-    <div className="flex flex-col">
-      <div className="flex items-baseline justify-between gap-3">
-        <span>
-          <span className="text-base font-medium">{compactNumber(tokens.total, locale)}</span>
-          <span className="ml-1.5 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.tokens')}</span>
-        </span>
-        {hit !== null && (
-          <span className="text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.cacheHit', { percent: percent(hit, locale) })}</span>
-        )}
+    <div className="flex min-h-0 flex-col">
+      {bot && <p className="mb-1 wrap-anywhere text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.bot.scope', { name: bot.name })}</p>}
+      <Headline total={tokens.total} summary={summary} creditsPerUsd={creditsPerUsd} />
+      {tokens.total > 0 && <TokenParts tokens={tokens} />}
+      {summary.own && <OwnAccounts own={summary.own} charged={summary.charged !== null} />}
+      {running && <p className="mt-2.5 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.runningNote')}</p>}
+      <div className={cn(RULE, '-mb-3 mt-3 min-h-0 overflow-y-auto py-2')}>
+        <Items summary={summary} creditsPerUsd={creditsPerUsd} bot={bot} preview={detailsUrl !== null} />
+        {detailsUrl === null && subagents.length > 0 && <Subagents subagents={subagents} creditsPerUsd={creditsPerUsd} />}
+        {detailsUrl === null && bot && bot.handed_off.thread_count > 0 && <BotThreads work={bot.handed_off} creditsPerUsd={creditsPerUsd} />}
       </div>
-      {running && <p className="mt-1 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.runningNote')}</p>}
-
-      <div className="mt-2.5 flex h-1.5 overflow-hidden rounded-full bg-(--color-border-muted)">
-        {tokens.total > 0 && TOKEN_PARTS.map(({ key, fill }) => (
-          <div key={key} className={cn('h-full flex-none', fill)} style={{ width: `${(tokens[key] / tokens.total) * 100}%` }} />
-        ))}
-      </div>
-      <dl className="grid grid-cols-2 gap-x-5 gap-y-1 pt-2.5">
-        {TOKEN_PARTS.map(({ key, fill }) => (
-          <div key={key} className="flex items-center gap-2">
-            <span aria-hidden="true" className={cn('size-2 flex-none rounded-full', fill)} />
-            <dt className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.usagePanel.parts.${key}`)}</dt>
-            <dd className="flex-none text-(--color-text-tertiary)">{compactNumber(tokens[key], locale)}</dd>
-          </div>
-        ))}
-      </dl>
-
-      <PaidBy summary={summary} creditsPerUsd={creditsPerUsd} />
-
-      {/* The two views span the panel, as one control over what is under it. */}
-      {subagentCount > 0 && (
-      <div className="mt-3 *:flex *:w-full [&_button]:flex-1 [&_button]:justify-center">
-        <SegmentedControl<Tab>
-          value={shown}
-          onChange={setTab}
-          size="compact"
-          label={t('chatView:chat.usagePanel.view')}
-          options={[
-            { value: 'breakdown', label: t('chatView:chat.usagePanel.breakdown') },
-            {
-              value: 'subagents',
-              label: (
-                <>
-                  {t('chatView:chat.usagePanel.subagents')}
-                  <span className="text-(--color-text-tertiary)">{integer(subagentCount, locale)}</span>
-                </>
-              ),
-            },
-          ]}
-        />
-      </div>
-      )}
-
-      <div className="-mx-3 mt-2.5 max-h-72 overflow-y-auto border-t border-(--color-border-muted) px-3">
-        {shown === 'breakdown'
-          ? <Breakdown summary={summary} creditsPerUsd={creditsPerUsd} />
-          : <Subagents subagents={usage.subagents} creditsPerUsd={creditsPerUsd} />}
-      </div>
+      {detailsUrl !== null && <DetailsLink href={detailsUrl} />}
     </div>
   );
 }
 
-/** What each payer's title reads, the deployment's by the host mode. */
-const PAYER_TITLES: Record<UsageBillingType, string> = {
-  platform: DEPLOYMENT_SHARE.title,
-  byok: 'chatView:chat.usagePanel.sections.ownKeys',
-  oauth: 'chatView:chat.usagePanel.sections.plans',
-  member: 'chatView:chat.usagePanel.sections.members',
-};
+/** To this thread on the account's usage page, which opens in Settings where
+ *  the portal's pages do, and otherwise in a tab of its own so the chat stays. */
+function DetailsLink({ href }: { href: string }) {
+  const { t } = useTranslation();
+  const newTab = usePortalHost() === null && !isDesktopShell();
+  const Icon = newTab ? ArrowUpRight : ChevronRight;
+  return (
+    <PopoverClose asChild>
+      <a
+        href={href}
+        {...(newTab && { target: '_blank', rel: 'noopener noreferrer' })}
+        className={cn(RULE, '-mb-3 mt-3 flex flex-none items-center justify-between gap-3 rounded-b-xl py-2.5 text-(--color-text-secondary) outline-hidden transition-colors hover:bg-foreground/5 hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring')}
+      >
+        {t('chatView:chat.usagePanel.details')}
+        <Icon aria-hidden="true" className="size-3.5 flex-none text-(--color-text-tertiary)" />
+      </a>
+    </PopoverClose>
+  );
+}
 
-/**
- * Who paid for the thread, one row a payer. What {{brand}} served is what was
- * charged; what the user's own keys and plans served was billed by their
- * provider, not here, so it reads as an estimate at the model's list price.
- * Web search and fetch and the vendors' data calls sit under the deployment's
- * row, split out from the models it served.
- */
-function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { summary: ThreadUsageSummary; creditsPerUsd: number }) {
+/** The bar's two figures: tokens, with how much came from cache, and what was
+ *  charged. */
+function Headline({ total, summary: { hit, charged }, creditsPerUsd }: {
+  total: number;
+  summary: ThreadUsageSummary;
+  creditsPerUsd: number;
+}) {
   const { t } = useTranslation();
   const locale = useLocale();
   const spend = useDeploymentSpend(creditsPerUsd);
-  const tokens = (n: number) => t('chatView:chat.statusBar.tokens', { amount: compactNumber(n, locale) });
-  const calls = (n: number) => (n > 0 ? t('chatView:chat.usagePanel.calls', { count: n, amount: integer(n, locale) }) : undefined);
-  if (!deployment && ownPaid.length === 0 && !others) return null;
-  const split = deployment?.split ? deployment : null;
-
   return (
-    <div className="mt-3 border-t border-(--color-border-muted) pt-2.5">
-      <p className="mb-1 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.paidBy')}</p>
-      <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-1">
-        {deployment && (
-          <PaidByLine
-            level="payer"
-            title={t(PAYER_TITLES.platform)}
-            detail={split ? undefined : tokens(deployment.models.tokens)}
-            amount={spend(deployment.credits)}
-          />
-        )}
-        {split && split.models.tokens > 0 && (
-          <PaidByLine level="part" title={t('chatView:chat.usagePanel.models')} detail={tokens(split.models.tokens)} amount={spend(split.models.credits)} />
-        )}
-        {split && split.tools.credits > 0 && (
-          <PaidByLine level="part" title={t('chatView:chat.usagePanel.web')} detail={calls(split.tools.calls)} amount={spend(split.tools.credits)} />
-        )}
-        {split?.vendors.map((v) => (
-          <PaidByLine key={v.vendor} level="part" title={v.label} detail={calls(v.calls)} amount={spend(v.credits)} />
+    <>
+      <div className="flex flex-wrap justify-between gap-x-4 whitespace-nowrap text-base font-medium">
+        <p>{t('chatView:chat.statusBar.tokens', { amount: compactNumber(total, locale) })}</p>
+        {charged !== null && <p>{spend(charged)}</p>}
+      </div>
+      {hit !== null && (
+        <p className="mt-0.5 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.cacheHit', { percent: percent(hit, locale) })}</p>
+      )}
+    </>
+  );
+}
+
+/** What the user's own accounts served, in a row of its own that says whose
+ *  they are: under the charge it read as the same amount in dollars. */
+function OwnAccounts({ own, charged }: { own: OwnUsage; charged: boolean }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const noteId = useId();
+  const whose = t(`chatView:chat.usagePanel.own.whose.${own.kind}`);
+  return (
+    <div className={cn(RULE, 'mt-3 pt-2.5')}>
+      <div className="flex flex-wrap justify-between gap-x-4">
+        <p className="flex min-w-0 items-center gap-1">
+          <span className="min-w-0">{whose}</span>
+          <InfoHint name={whose} id={noteId}>{t(`chatView:chat.usagePanel.own.note.${own.kind}`)}</InfoHint>
+        </p>
+        <p className="ml-auto whitespace-nowrap text-(--color-text-secondary)">
+          {t('chatView:chat.usagePanel.own.value', { amount: formatSpendUsd(own.valueUsd, locale) })}
+        </p>
+      </div>
+      {charged && (
+        <p className="text-(--color-text-tertiary)">
+          {t(isPlatformMode ? 'chatView:chat.usagePanel.own.notCredits' : 'chatView:chat.usagePanel.own.notCost')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** What kinds of token the total is made of. */
+function TokenParts({ tokens }: { tokens: UsageTotals['tokens'] }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  return (
+    <>
+      <div className="mt-3 flex h-1.5 gap-px overflow-hidden rounded-full bg-(--color-border-muted)">
+        {TOKEN_PARTS.map(({ key, fill }) => (
+          <div key={key} className={cn('h-full', fill)} style={{ width: `${(tokens[key] / tokens.total) * 100}%` }} />
         ))}
-        {ownPaid.map((p) => (
-          <PaidByLine
-            key={p.billing}
-            level="payer"
-            title={t(PAYER_TITLES[p.billing])}
-            detail={tokens(p.tokens)}
-            amount={t('chatView:chat.usagePanel.estimate', { amount: formatSpendUsd(p.listValueUsd, locale) })}
-          />
+      </div>
+      <dl className="mt-2 flex flex-wrap justify-between gap-x-2 gap-y-1">
+        {TOKEN_PARTS.map(({ key, fill }) => (
+          <div key={key} className="whitespace-nowrap">
+            <dt className="flex items-center gap-1.5 text-(--color-text-tertiary)">
+              <span aria-hidden="true" className={cn('size-1.5 flex-none rounded-full', fill)} />
+              {t(`chatView:chat.usagePanel.parts.${key}`)}
+            </dt>
+            <dd className="pl-3 text-(--color-text-secondary)">{compactNumber(tokens[key], locale)}</dd>
+          </div>
         ))}
-        {/* What another member spent is theirs to see, so their calls are
-            counted here by tokens alone. */}
-        {others && (
-          <PaidByLine level="payer" title={t(PAYER_TITLES.member)} detail={tokens(others.tokens)} amount="" />
-        )}
       </dl>
-      {ownPaid.length > 0 && <p className="mt-1.5 text-balance text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.estimateNote')}</p>}
-    </div>
+    </>
   );
 }
 
-/** A payer, or a part of what the deployment paid for, set in under it. */
-function PaidByLine({ level, title, detail, amount }: {
-  level: 'payer' | 'part';
-  title: string;
-  detail?: string;
-  amount: string;
+/** What the figures are made of: the models, then what the agent used beside
+ *  them, which is web calls, paid data and the computer's time. */
+function Items({ summary: { models, tools, vendors, computers }, creditsPerUsd, bot, preview }: {
+  summary: ThreadUsageSummary;
+  creditsPerUsd: number;
+  bot: BotUsage | null;
+  /** A line each, without what the line is made of. */
+  preview: boolean;
 }) {
-  const part = level === 'part';
-  // The figures' columns are as wide as their widest row, so a title too
-  // long for what is left wraps rather than cut off.
-  return (
-    <div className="contents">
-      <dt className={cn('break-words', part ? 'pl-3 text-(--color-text-tertiary)' : 'text-(--color-text-secondary)')}>{title}</dt>
-      <dd className="whitespace-nowrap text-right text-(--color-text-tertiary)">{detail ?? ''}</dd>
-      <dd className={cn('whitespace-nowrap text-right', part ? 'text-(--color-text-secondary)' : 'font-medium')}>{amount}</dd>
-    </div>
-  );
-}
-
-/** Models by who paid: what the deployment paid shows what it cost, and what
- *  the user's own key or plan paid shows its list price, since nothing was
- *  charged for it here. */
-function Breakdown({ summary: { payers, deployment }, creditsPerUsd }: { summary: ThreadUsageSummary; creditsPerUsd: number }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const modelName = useModelName();
   const paidBy = usePaidByLabel();
   const spend = useDeploymentSpend(creditsPerUsd);
-  const tools = deployment && deployment.tools.credits > 0 ? deployment.tools : null;
-  const vendors = deployment?.vendors ?? [];
-  if (payers.length === 0 && !tools && vendors.length === 0) {
-    return <p className="py-2.5 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.empty')}</p>;
+  const computerTime = useComputerTime();
+  const computerNoteId = useId();
+  const besides = !!tools || vendors.length > 0 || computers.length > 0;
+  const cost = useShareCost(creditsPerUsd);
+  const split = bot !== null && bot.handed_off.thread_count > 0;
+  if (models.length === 0 && !besides) {
+    return <p className="py-1 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.empty')}</p>;
   }
 
-  const amount = (m: ThreadUsageModel) => {
-    if (m.billing_type === 'platform') return spend(m.charged_credits);
-    if (m.billing_type === 'member') return '';
-    return t('chatView:chat.usagePanel.estimate', { amount: formatSpendUsd(m.list_value_usd, locale) });
-  };
-  const aside = (billing: UsageBillingType) => {
-    if (billing === 'platform') return t(DEPLOYMENT_SHARE.aside);
-    if (billing === 'member') return '';
-    return t('chatView:chat.usagePanel.listValue');
+  const calls = (count: number) => (count > 0 ? t('chatView:chat.usagePanel.calls', { count, amount: integer(count, locale) }) : '');
+  // A part wraps whole, so no count is left without its name.
+  const parts = (rows: [name: string, count: number][]) => preview ? undefined : rows.map(([name, count], i) => (
+    <Fragment key={name}>
+      {i > 0 && ' · '}
+      <span className="inline-block max-w-full">{t('chatView:chat.usagePanel.countOf', { name, amount: integer(count, locale) })}</span>
+    </Fragment>
+  ));
+  const named = preview && models.length > PREVIEW_MODELS + 1 ? models.slice(0, PREVIEW_MODELS) : models;
+  const rest = models.slice(named.length);
+  // The sizes are the full list's to tell apart.
+  const sizes = preview && computers.length > 0
+    ? [{ resource_tier: null, seconds: computers.reduce((n, c) => n + c.seconds, 0) }]
+    : computers;
+  const tag = ({ billing_type: billing, model }: ThreadUsageModel) => {
+    if (billing === 'platform') return undefined;
+    if (billing === 'member') return t('chatView:chat.usagePanel.sections.members');
+    return paidBy(billing, model);
   };
 
   return (
-    <>
-      {payers.map((p) => (
-        <Section
-          key={p.billing}
-          title={t(PAYER_TITLES[p.billing])}
-          aside={aside(p.billing)}
-        >
-          {p.models.map((m) => {
-            // Under its section's title a payer only says something when it
-            // names which plan; the generic word would repeat the title.
-            const plan = m.billing_type === 'oauth' ? paidBy(m.billing_type, m.model) : undefined;
-            const tag = plan && plan !== t('payer.subscription') ? plan : undefined;
+    <UsageTable>
+      {split && (
+        <tbody>
+          <UsageRow
+            icon={MessageSquare}
+            name={t('chatView:chat.usagePanel.bot.chat')}
+            used={compactNumber(bot.conversation.tokens, locale)}
+            {...cost(bot.conversation)}
+          />
+          <UsageRow
+            icon={GitFork}
+            name={t('chatView:chat.usagePanel.bot.threads', {
+              count: bot.handed_off.thread_count, amount: integer(bot.handed_off.thread_count, locale),
+            })}
+            used={compactNumber(bot.handed_off.tokens, locale)}
+            {...cost(bot.handed_off)}
+          />
+        </tbody>
+      )}
+      {models.length > 0 && (
+        <tbody className={split ? GROUP : undefined}>
+          {named.map((m) => (
+            <UsageRow
+              key={`${m.model}:${m.billing_type}`}
+              name={modelName(m.model)}
+              tag={tag(m)}
+              used={compactNumber(m.tokens, locale)}
+              charged={m.billing_type === 'platform' ? spend(m.charged_credits) : undefined}
+              // What another member spent is theirs to see.
+              estimateUsd={isOwnPaid(m.billing_type) ? m.list_value_usd : undefined}
+            />
+          ))}
+          {rest.length > 0 && (
+            <UsageRow
+              name={t('chatView:chat.usagePanel.moreModels', { count: rest.length, amount: integer(rest.length, locale) })}
+              used={compactNumber(rest.reduce((n, m) => n + m.tokens, 0), locale)}
+            />
+          )}
+        </tbody>
+      )}
+      {besides && (
+        <tbody className={split || models.length > 0 ? GROUP : undefined}>
+          {tools && (
+            <UsageRow
+              icon={Globe}
+              name={t('chatView:chat.usagePanel.sections.tools')}
+              detail={parts(tools.kinds.map(([kind, count]) => [t(`chatView:chat.usagePanel.toolKinds.${kind}`), count]))}
+              used={calls(tools.calls)}
+              charged={spend(tools.credits)}
+            />
+          )}
+          {vendors.map((v) => (
+            <UsageRow
+              key={v.vendor}
+              icon={Database}
+              name={v.label}
+              detail={parts(v.parts.map(({ name, count }) => ['channel' in name
+                ? t(`chatView:chat.usagePanel.dataChannels.${name.channel}`, { defaultValue: name.channel })
+                : t(`chatView:chat.usagePanel.dataTools.${name.tool}`, { defaultValue: name.tool }), count]))}
+              used={calls(v.calls)}
+              charged={spend(v.credits)}
+            />
+          ))}
+          {/* Time alone: no charge for a computer is any one thread's. */}
+          {sizes.map((c, i) => {
+            const tier = knownTier(c.resource_tier);
+            const name = t('chatView:chat.usagePanel.computer');
             return (
-              <li key={`${m.model}:${m.billing_type}`} className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate">
-                  {modelName(m.model)}
-                  {tag && <span className="ml-1.5 text-(--color-text-tertiary)">{tag}</span>}
-                </span>
-                <span className="flex-none text-(--color-text-tertiary)">{compactNumber(m.tokens, locale)}</span>
-                <span className="min-w-20 flex-none whitespace-nowrap text-right">{amount(m)}</span>
-              </li>
+              <UsageRow
+                key={c.resource_tier ?? ''}
+                icon={Monitor}
+                name={name}
+                tag={tier ? tierLabel(t, tier) : undefined}
+                hint={!preview && i === 0 && <InfoHint name={name} id={computerNoteId}>{t(bot ? 'chatView:chat.usagePanel.bot.computerNote' : 'chatView:chat.usagePanel.computerNote')}</InfoHint>}
+                time={computerTime(c.seconds)}
+              />
             );
           })}
-        </Section>
-      ))}
-      {tools && (
-        <Section title={t('chatView:chat.usagePanel.sections.tools')} aside={spend(tools.credits)}>
-          {tools.kinds.map(([kind, count]) => (
-            <li key={kind} className="flex items-baseline gap-2">
-              <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.usagePanel.toolKinds.${kind}`)}</span>
-              <span className="flex-none text-(--color-text-tertiary)">{integer(count, locale)}</span>
-            </li>
-          ))}
-        </Section>
+        </tbody>
       )}
-      {vendors.map((v) => (
-        <Section key={v.vendor} title={v.label} aside={spend(v.credits)}>
-          {v.tools.map((c) => (
-            <li key={c.tool} className="flex items-baseline gap-2">
-              <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">
-                {t(`chatView:chat.usagePanel.dataTools.${c.tool}`, { defaultValue: c.tool })}
-              </span>
-              <span className="flex-none text-(--color-text-tertiary)">{integer(c.count, locale)}</span>
-            </li>
-          ))}
-        </Section>
-      ))}
+    </UsageTable>
+  );
+}
+
+/** A share's cost as a row takes it: what was charged and, on the line under
+ *  it, what the user's own accounts served of it. */
+function useShareCost(creditsPerUsd: number) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const spend = useDeploymentSpend(creditsPerUsd);
+  return ({ charged_credits: charged, own_value_usd: value, billing_types: billing }: UsageShare) => {
+    const kind = ownKind(billing);
+    return {
+      charged: spend(charged),
+      detail: kind && value > 0 ? t('chatView:chat.usagePanel.own.share', {
+        whose: t(`chatView:chat.usagePanel.own.whose.${kind}`),
+        value: t('chatView:chat.usagePanel.own.value', { amount: formatSpendUsd(value, locale) }),
+      }) : undefined,
+    };
+  };
+}
+
+/** Reads a stretch of computer time in the one unit that fits it, as a bill
+ *  would: "20 min", "1.5 hr". */
+function useComputerTime(): (seconds: number) => string {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  return (seconds) => {
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 1) return t('chatView:chat.usagePanel.time.underMinute');
+    if (minutes < 60) return t('chatView:chat.usagePanel.time.minutes', { amount: integer(minutes, locale) });
+    return t('chatView:chat.usagePanel.time.hours', { amount: oneDecimal(seconds / 3600, locale) });
+  };
+}
+
+/** A group's rule and the room around it, on its first row and the last of
+ *  the group before. */
+const GROUP = 'border-t border-(--color-border-muted) [&>tr:first-child>*]:pt-2.5';
+
+/** Rows under one set of columns. The columns are named for a screen reader
+ *  alone: each figure on screen carries its unit or sits beside one that does. */
+function UsageTable({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <table className="w-full border-collapse [&>tbody:not(:last-child)>tr:last-child>*]:pb-2.5">
+      <thead className="sr-only">
+        <tr>
+          <th scope="col">{t('chatView:chat.usagePanel.item')}</th>
+          <th scope="col">{t('chatView:chat.usagePanel.usage')}</th>
+          <th scope="col">{t('chatView:chat.usagePanel.cost')}</th>
+        </tr>
+      </thead>
+      {children}
+    </table>
+  );
+}
+
+function UsageRow({ icon: Icon, name, tag, hint, detail, used, charged, estimateUsd, time }: {
+  icon?: LucideIcon;
+  name: string;
+  /** Who paid, or the size: muted beside the name. */
+  tag?: string;
+  hint?: ReactNode;
+  /** A muted line under the row, as wide as the whole of it. */
+  detail?: ReactNode;
+  used?: string;
+  /** What was charged here, in ink. */
+  charged?: string;
+  /** The list price of what the user's own provider billed, muted. */
+  estimateUsd?: number;
+  /** The row's figure where it is time, not money: it takes both columns. */
+  time?: string;
+}) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const hasDetail = !!detail && !(Array.isArray(detail) && detail.length === 0);
+  return (
+    <>
+      {/* Top, not baseline: a row led by an icon takes its baseline from the icon. */}
+      <tr className={cn('align-top', hasDetail && '[&>*]:pb-0')}>
+        {/* max-w-0 with w-full: the name takes what the figures leave and
+            wraps there, where a table would otherwise widen for it. */}
+        <th scope="row" className="w-full max-w-0 py-1 text-left font-normal">
+          <span className="flex items-start gap-1.5">
+            {Icon && <Icon aria-hidden="true" className="mt-px size-3.5 flex-none text-(--color-text-tertiary)" />}
+            {/* A tag that does not fit beside the name goes under it whole. */}
+            <span className="flex min-w-0 flex-wrap gap-x-1.5">
+              <span className="line-clamp-3 min-w-0 wrap-anywhere" title={name}>{name}</span>
+              {(tag || hint) && (
+                <span className="flex min-w-0 items-center gap-1.5 text-(--color-text-tertiary)">
+                  {tag && <span className="min-w-0 wrap-anywhere">{tag}</span>}
+                  {hint}
+                </span>
+              )}
+            </span>
+          </span>
+        </th>
+        {time !== undefined ? (
+          <td colSpan={2} className="whitespace-nowrap py-1 pl-3 text-right">{time}</td>
+        ) : (
+          <>
+            <td className="whitespace-nowrap py-1 pl-3 text-right text-(--color-text-tertiary)">{used}</td>
+            <td className={cn('whitespace-nowrap py-1 pl-4 text-right', charged === undefined && 'text-(--color-text-tertiary)')}>
+              {charged ?? (estimateUsd !== undefined
+                && t('chatView:chat.usagePanel.estimate', { amount: formatSpendUsd(estimateUsd, locale) }))}
+            </td>
+          </>
+        )}
+      </tr>
+      {hasDetail && (
+        <tr>
+          <td colSpan={3} className={cn('max-w-0 pb-1 pt-0.5 wrap-anywhere text-(--color-text-tertiary)', Icon && 'pl-5')}>{detail}</td>
+        </tr>
+      )}
     </>
   );
 }
 
-function Section({ title, aside, children }: { title: string; aside: string; children: ReactNode }) {
-  return (
-    <section className="border-b border-(--color-border-muted) py-2.5 last:border-b-0">
-      <div className="mb-1.5 flex justify-between gap-3 text-(--color-text-tertiary)">
-        <span>{title}</span>
-        <span>{aside}</span>
-      </div>
-      <ul className="flex flex-col gap-1">{children}</ul>
-    </section>
-  );
-}
-
-/** Each subagent task by what it used, on one scale, with what it cost. */
+/** The subagents' share of the figures above, folded: it is the same usage
+ *  cut by task, so its rows add nothing to the total. */
 function Subagents({ subagents, creditsPerUsd }: { subagents: ThreadUsageSubagent[]; creditsPerUsd: number }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const spend = useDeploymentSpend(creditsPerUsd);
-  const most = Math.max(1, ...subagents.map((s) => s.tokens));
-
   return (
-    <ul className="flex flex-col gap-2.5 py-2.5">
-      {subagents.map((s, i) => {
-        const fill = SUBAGENT_FILLS[i % SUBAGENT_FILLS.length];
-        return (
-          <li key={s.task_id} className="flex gap-2.5">
-            <span aria-hidden="true" className={cn('mt-1 size-2 flex-none rounded-full', fill)} />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate">
-                  {s.description || s.subagent_type || t('chatView:chat.usagePanel.subagent')}
-                </span>
-                <span aria-hidden="true" className="h-1 w-14 flex-none overflow-hidden rounded-full bg-(--color-border-muted)">
-                  <span
-                    className={cn('block h-full rounded-full', fill)}
-                    style={{ width: `${Math.max(4, (s.tokens / most) * 100)}%` }}
-                  />
-                </span>
-                <span className="w-12 flex-none text-right">{compactNumber(s.tokens, locale)}</span>
-              </div>
-              <div className="flex justify-between gap-2 text-(--color-text-tertiary)">
-                <span className="truncate"><SubagentPayer row={s} /></span>
-                {s.charged_credits > 0 && (
-                  <span className="flex-none">{t(DEPLOYMENT_SHARE.amount, { amount: spend(s.charged_credits) })}</span>
-                )}
-              </div>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+    <Folded
+      label={t('chatView:chat.usagePanel.subagentCount', { count: subagents.length, amount: integer(subagents.length, locale) })}
+      tokens={subagents.reduce((n, s) => n + s.tokens, 0)}
+    >
+      {subagents.map((s) => (
+        <UsageRow
+          key={s.task_id}
+          name={s.description || s.subagent_type || t('chatView:chat.usagePanel.subagent')}
+          detail={<SubagentPayer row={s} />}
+          used={compactNumber(s.tokens, locale)}
+          charged={s.charged_credits > 0 || s.billing_types.includes('platform') ? spend(s.charged_credits) : undefined}
+          estimateUsd={s.billing_types.some(isOwnPaid) ? s.list_value_usd : undefined}
+        />
+      ))}
+    </Folded>
+  );
+}
+
+/** The threads a bot handed work to, folded: each a part of the total. */
+function BotThreads({ work, creditsPerUsd }: { work: BotUsage['handed_off']; creditsPerUsd: number }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const cost = useShareCost(creditsPerUsd);
+  const unnamed = work.thread_count - work.deleted.thread_count - work.threads.length;
+  return (
+    <Folded label={t('chatView:chat.usagePanel.bot.byThread')} tokens={work.tokens}>
+      {work.threads.map((thread) => (
+        <UsageRow
+          key={thread.thread_id}
+          name={thread.title || t('chatView:chat.usagePanel.bot.untitled')}
+          used={compactNumber(thread.tokens, locale)}
+          {...cost(thread)}
+        />
+      ))}
+      {unnamed > 0 && (
+        <UsageRow name={t('chatView:chat.usagePanel.bot.unnamed', { count: unnamed, amount: integer(unnamed, locale) })} />
+      )}
+      {work.deleted.thread_count > 0 && (
+        <UsageRow
+          name={t('chatView:chat.usagePanel.bot.deleted', {
+            count: work.deleted.thread_count, amount: integer(work.deleted.thread_count, locale),
+          })}
+          used={compactNumber(work.deleted.tokens, locale)}
+          {...cost(work.deleted)}
+        />
+      )}
+    </Folded>
+  );
+}
+
+function Folded({ label, tokens, children }: { label: string; tokens: number; children: ReactNode }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="mt-1.5 border-t border-(--color-border-muted) pt-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+        className="tap-target flex w-full items-center gap-1.5 rounded-md py-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ChevronDown aria-hidden="true" className={cn('size-3.5 flex-none text-(--color-text-tertiary) transition-transform', !open && '-rotate-90')} />
+        <span className="min-w-0 flex-1">{label}</span>
+        <span className="flex-none text-(--color-text-tertiary)">
+          {t('chatView:chat.usagePanel.included', { amount: compactNumber(tokens, locale) })}
+        </span>
+      </button>
+      <Disclosure id={id} open={open} className="pl-5">
+        <UsageTable><tbody>{children}</tbody></UsageTable>
+      </Disclosure>
+    </div>
   );
 }
 
@@ -360,13 +533,15 @@ function SubagentPayer({ row }: { row: ThreadUsageSubagent }) {
 function PanelSkeleton() {
   const { t } = useTranslation();
   return (
-    <div aria-busy="true" aria-label={t('chatView:chat.usagePanel.loading')} className="flex flex-col gap-2.5">
-      <SkeletonBar className="w-28" />
-      <div className="h-1.5 rounded-full bg-(--color-border-muted)" />
-      <div className="grid grid-cols-2 gap-x-5 gap-y-2">
-        {TOKEN_PARTS.map(({ key }) => <SkeletonBar key={key} className="w-24" />)}
+    <div aria-busy="true" aria-label={t('chatView:chat.usagePanel.loading')} className="flex flex-col gap-3">
+      <div className="flex justify-between">
+        <SkeletonBar className="w-28" />
+        <SkeletonBar className="w-20" />
       </div>
-      <SkeletonBar className="w-full" />
+      <div className="h-1.5 rounded-full bg-(--color-border-muted)" />
+      <div className={cn(RULE, 'flex flex-col gap-3 pt-3')}>
+        {[0, 1, 2].map((i) => <SkeletonBar key={i} className="w-full" />)}
+      </div>
     </div>
   );
 }

@@ -15,7 +15,7 @@
  *
  * `deriveMarketSession` is pure; every consumer decision is a table test.
  */
-import { isUSEquity, timezoneForSymbol, US_MARKET_HOURS, US_MARKET_TZ } from './exchanges';
+import { isCommodity, isUSEquity, timezoneForSymbol, US_MARKET_HOURS, US_MARKET_TZ } from './exchanges';
 import { chartSecToDateStr, dateStrInTz, utcMsToChartSec } from '@/lib/utils';
 
 export type ExtendedHoursType = 'pre' | 'post' | 'overnight';
@@ -264,6 +264,17 @@ const ENDED_BY_PHASE: Partial<Record<string, ReadonlySet<HeadSession>>> = {
   post: new Set<HeadSession>(['overnight']),
 };
 
+/** From 18:00 New York every commodity is done with today, and one that
+ *  reopens in the evening is trading tomorrow's session. */
+const COMMODITY_DAY_TURN_SEC = 6 * 60 * 60;
+
+/** The day whose session a commodity's bar belongs to, from its New York chart
+ *  time. FMP dates some Sunday evening sessions Sunday, which are Monday's. */
+export function commoditySessionDate(timeSec: number): string {
+  const turned = timeSec + COMMODITY_DAY_TURN_SEC;
+  return chartSecToDateStr(new Date(turned * 1000).getUTCDay() === 0 ? turned + DAY_SEC : turned);
+}
+
 /**
  * Derive the session presentation state for one (symbol, interval) series.
  *
@@ -288,9 +299,12 @@ export function deriveMarketSession({
   const daily = interval === '1day';
   const extInterval = !daily && isUSEquity(symbol) && EXTENDED_HOURS_INTERVALS.has(interval);
   const extType = extInterval && headBarTime != null ? getExtendedHoursType(headBarTime) : null;
-  const settledDailyHead = daily && headBarTime != null && (headTradeDay != null
-    ? isSettledDailyHeadTime(headTradeDay, 'UTC', now, false)
-    : isSettledDailyHeadTime(headBarTime, timezoneForSymbol(symbol), now, onUSTradeCalendar(symbol)));
+  let settledDailyHead = false;
+  if (daily && headBarTime != null) {
+    if (headTradeDay != null) settledDailyHead = isSettledDailyHeadTime(headTradeDay, 'UTC', now, false);
+    else if (isCommodity(symbol)) settledDailyHead = commoditySessionDate(headBarTime) !== commoditySessionDate(utcMsToChartSec(now.getTime(), US_MARKET_TZ));
+    else settledDailyHead = isSettledDailyHeadTime(headBarTime, timezoneForSymbol(symbol), now, onUSTradeCalendar(symbol));
+  }
   const head: HeadSession = daily ? 'day' : extType ?? 'regular';
 
   let priceMark: PriceMark = null;

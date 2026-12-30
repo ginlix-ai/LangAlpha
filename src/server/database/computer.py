@@ -13,7 +13,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from collections.abc import Mapping
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 
 from psycopg import sql
 from psycopg.errors import UniqueViolation
@@ -187,10 +187,8 @@ def bind_provider_ref_statement(
             "                    platform_secret_version = %(platform_secret_version)s,\n"
             "                    host_unavailable_since = NULL,\n"
             "                    start_failure = NULL,\n"
-            "                    config = CASE WHEN c.kind = 'ssh' THEN\n"
-            "                        c.config - 'ssh_runtime_before_upgrade' ELSE c.config END,\n"
             "                    toolset_version = NULL,\n"
-            "                    start_claim_id = NULL"
+            f"                    start_claim_id = NULL{settle_ssh_runtime('running')}"
         ),
         "workspace_set": (
             "status = 'running',\n"
@@ -689,9 +687,12 @@ async def save_browser_choices(
 # (``{"state": "pending"}``, with ``taken_at`` while a worker applies it and
 # ``tried_at`` once one tried and must try again, or ``"dropped"`` with the
 # refusal's ``error``).
-# ``removal``: remove it once Home's move off it commits
-# (``{"state": "waiting_for_home", "move_id", ...}``, then
-# ``"home_did_not_move"`` or ``"not_removed"`` with an ``error``).
+# ``removal``: remove it once what leaves it first has: the workspaces its
+# owner keeps, one move at a time (``{"state": "moving_workspaces",
+# "move_id", ...}``, ``move_workspaces`` naming those still to go, the one
+# moving first), then Home (``"waiting_for_home"``). It ends
+# ``"workspaces_not_moved"``, ``"home_did_not_move"`` or ``"not_removed"``
+# with an ``error``, or ``"removed"``.
 MAKE_PRIMARY_INTENT = "make_primary"
 REMOVAL_INTENT = "removal"
 
@@ -787,11 +788,12 @@ async def list_pending_make_primary(limit: int = 50) -> List[Dict[str, Any]]:
         return [dict(r) for r in await cur.fetchall()]
 
 
-async def list_removals_after_home_moves(
+async def list_removals_after_moves(
     computer_id: Optional[str] = None, limit: int = 50
 ) -> List[Dict[str, Any]]:
-    """Computers waiting on Home's move off them whose move has ended, with
-    its ``move_phase`` and ``move_error``; only ``computer_id`` when named."""
+    """Computers whose removal waits on a workspace's or Home's move off them
+    that has ended, with its ``move_phase`` and ``move_error``; only
+    ``computer_id`` when named."""
     async with _computer_cursor() as cur:
         await cur.execute(
             f"""
@@ -800,7 +802,7 @@ async def list_removals_after_home_moves(
             JOIN workspace_moves m
               ON m.move_id = (c.config->'{REMOVAL_INTENT}'->>'move_id')::uuid
             WHERE c.{FENCE_NOT_DELETED}
-              AND c.config->'{REMOVAL_INTENT}'->>'state' = 'waiting_for_home'
+              AND {_removal_waits("c.")}
               AND {_removal_free("c.")}
               AND m.phase IN ('done', 'failed', 'cancelled')
               AND (%(computer_id)s::uuid IS NULL OR c.computer_id = %(computer_id)s::uuid)
@@ -816,6 +818,40 @@ async def list_removals_after_home_moves(
 # the workspaces it deletes, each backed up first, and the machine it dials,
 # so one held this long is a worker that went midway.
 REMOVAL_LEASE = timedelta(minutes=30)
+
+
+#: The states of a removal whose move ``move_id`` is still to be settled.
+_REMOVAL_WAITING = ("moving_workspaces", "waiting_for_home")
+
+
+class RemovalClaim(NamedTuple):
+    """The removal a move is claimed for: the computer it leaves, the
+    ``REMOVAL_INTENT`` to record there with the claim, and, from the worker
+    settling the move before it, the stamp ``take_removal_intent`` gave. One
+    that outlasted its lease must not start a move over what another worker or
+    a new request has made of the removal since; an owner's own request has no
+    stamp, and replaces what is there unless a worker holds it."""
+
+    computer_id: str
+    intent: Dict[str, Any]
+    taken_at: Optional[str] = None
+
+
+def removal_waiting(intent: Mapping[str, Any]) -> bool:
+    """Whether the removal still has a move to settle."""
+    return intent.get("state") in _REMOVAL_WAITING
+
+
+def removal_waits_on(computer: Mapping[str, Any], move_id: str) -> bool:
+    """Whether the computer is removed once the move ``move_id`` off it, and
+    any after it, commit."""
+    intent = (computer.get("config") or {}).get(REMOVAL_INTENT) or {}
+    return removal_waiting(intent) and intent.get("move_id") == move_id
+
+
+def _removal_waits(prefix: str = "") -> str:
+    states = ", ".join(f"'{state}'" for state in _REMOVAL_WAITING)
+    return f"{prefix}config->'{REMOVAL_INTENT}'->>'state' IN ({states})"
 
 
 def _removal_free(prefix: str = "") -> str:
@@ -840,7 +876,7 @@ def removal_held(intent: Dict[str, Any]) -> bool:
 
 
 async def take_removal_intent(computer_id: str, move_id: str) -> Optional[str]:
-    """Claim the removal waiting on Home's move ``move_id`` for this worker to
+    """Claim the removal waiting on the move ``move_id`` for this worker to
     settle, answering the claim's stamp for ``end_removal_intent``; None when
     it no longer waits on that move or another worker holds it. The move's
     runner and every worker's sweep reach the same row."""
@@ -852,12 +888,32 @@ async def take_removal_intent(computer_id: str, move_id: str) -> Optional[str]:
                 config, '{{{REMOVAL_INTENT},taken_at}}', to_jsonb(clock_timestamp()::text)
             )
             WHERE computer_id = %s AND {FENCE_NOT_DELETED}
-              AND config->'{REMOVAL_INTENT}'->>'state' = 'waiting_for_home'
+              AND {_removal_waits()}
               AND config->'{REMOVAL_INTENT}'->>'move_id' = %s
               AND {_removal_free()}
             RETURNING config->'{REMOVAL_INTENT}'->>'taken_at' AS taken_at
             """,
             (computer_id, move_id),
+        )
+        row = await cur.fetchone()
+        return row["taken_at"] if row else None
+
+
+async def renew_removal_intent(computer_id: str, taken_at: str) -> Optional[str]:
+    """Hold the removal this worker took at ``taken_at`` a full lease longer,
+    answering its new stamp; None when another has it since."""
+    async with _computer_cursor() as cur:
+        await cur.execute(
+            f"""
+            UPDATE computers
+            SET config = jsonb_set(
+                config, '{{{REMOVAL_INTENT},taken_at}}', to_jsonb(clock_timestamp()::text)
+            )
+            WHERE computer_id = %s
+              AND config->'{REMOVAL_INTENT}'->>'taken_at' = %s
+            RETURNING config->'{REMOVAL_INTENT}'->>'taken_at' AS taken_at
+            """,
+            (computer_id, taken_at),
         )
         row = await cur.fetchone()
         return row["taken_at"] if row else None
@@ -1091,6 +1147,26 @@ SSH_RUNTIME_ROLLBACK = """CASE
     ELSE c.provider_config END"""
 
 
+def settle_ssh_runtime(status: str, config: str = "c.config") -> str:
+    """The SET terms that end a switch of an ssh computer's runtime, for a
+    write over the computer ``c`` that ends its start.
+
+    Every such write carries them, so whichever start won the claim settles
+    the switch: running keeps the new choice, stopped takes back the one
+    before. A late worker cannot roll back a later choice. ``config`` is the
+    value the write would otherwise store.
+    """
+    if status not in ("running", "stopped"):
+        return ""
+    settled = (
+        f", config = CASE WHEN c.kind = 'ssh' THEN ({config}) - 'ssh_runtime_before_upgrade'"
+        f" ELSE {config} END"
+    )
+    if status == "stopped":
+        settled += f", provider_config = {SSH_RUNTIME_ROLLBACK}"
+    return settled
+
+
 async def update_computer_status(
     computer_id: str,
     status: str,
@@ -1165,20 +1241,9 @@ async def update_computer_status(
         )
     if merge_config:
         config_value = f"({config_value}) || %(merge)s::jsonb"
-    # Settle the upgrade in the same fenced write as the start (including
-    # cancellation and the abandoned-start reaper). A late worker cannot
-    # roll back a later choice. A fresh provider bind also settles success.
-    settle_upgrade = status in ("running", "stopped")
-    if settle_upgrade:
-        config_value = (
-            f"CASE WHEN c.kind = 'ssh' THEN ({config_value}) - 'ssh_runtime_before_upgrade'"
-            f" ELSE {config_value} END"
-        )
-    config_clause = (
-        f", config = {config_value}" if drop_config_key or merge_config or settle_upgrade else ""
-    )
-    if status == "stopped":
-        config_clause += f", provider_config = {SSH_RUNTIME_ROLLBACK}"
+    config_clause = settle_ssh_runtime(status, config_value)
+    if not config_clause and (drop_config_key or merge_config):
+        config_clause = f", config = {config_value}"
     # Running is a start that succeeded, which ends any host outage and the
     # last start's failure; a revert to stopped after a refused start keeps
     # the clock going and the failure shown, or says why it stopped.
@@ -1242,10 +1307,24 @@ async def update_computer_status(
     return dict(row)
 
 
+# On a 'starting' row whose claim is no start: its holder, replacing the sandbox
+# of a stopped computer, hands it back stopped.
+RETURNS_STOPPED_KEY = "returns_stopped"
+
+
+def returns_stopped(computer: Mapping[str, Any]) -> bool:
+    """Whether what holds the computer at 'starting' will leave it stopped, so
+    that a start asked for meanwhile is still to be made."""
+    return computer["status"] == "starting" and RETURNS_STOPPED_KEY in (
+        computer.get("config") or {}
+    )
+
+
 async def try_claim_computer_for_start(
     computer_id: str,
     *,
     from_status: str = "stopped",
+    is_start: bool = True,
     expected_provider_ref: Optional[str] = None,
     require_provider_ref: bool = False,
     guard: sql.Composable | None = None,
@@ -1259,7 +1338,9 @@ async def try_claim_computer_for_start(
     id the start's own writes fence on (``start_claim_fence``); no other read
     returns it, since only the start that took it may act on it. ``guard``
     is a predicate on the computer ``c`` the claim also requires, for a start
-    that holds only while the row still calls for it.
+    that holds only while the row still calls for it. A claim that is no start
+    marks the row (:func:`returns_stopped`), and every other clears the mark, so
+    one its holder died with misleads nobody.
     """
     if from_status not in COMPUTER_STATUSES:
         raise ValueError(f"Not a computer status: {from_status!r}")
@@ -1271,6 +1352,11 @@ async def try_claim_computer_for_start(
             " %(expected_ref)s"
         )
 
+    config = (
+        f"config - '{RETURNS_STOPPED_KEY}'::text"
+        if is_start
+        else f"COALESCE(config, '{{}}'::jsonb) || jsonb_build_object('{RETURNS_STOPPED_KEY}', TRUE)"
+    )
     params = {
         "computer_id": computer_id,
         "from_status": from_status,
@@ -1285,7 +1371,8 @@ async def try_claim_computer_for_start(
         await cur.execute(
             shadowed_write(
                 authority="computer",
-                computer_set="status = 'starting', start_claim_id = gen_random_uuid()",
+                computer_set="status = 'starting', start_claim_id = gen_random_uuid(),"
+                f" config = {config}",
                 workspace_set="status = 'starting'",
                 computer_fence="status = %(from_status)s",
                 computer_guard=ref_guard,

@@ -65,7 +65,9 @@ export function writeQuoteFromWs(
     // undefined = nobody watching; null = REST resolved "unknown symbol".
     // Neither may be seeded into a partial, previous_close-less row.
     if (prev == null) return prev;
-    if (fields.liveTrade && fields.liveTrade.timestamp < (prev.liveTrade?.timestamp ?? prev.as_of ?? 0)) return prev;
+    // Undefined leaves the entry be. Handing `prev` back is a write to the cache,
+    // and would date an old price as confirmed by a tick older than it.
+    if (fields.liveTrade && fields.liveTrade.timestamp < (prev.liveTrade?.timestamp ?? prev.as_of ?? 0)) return undefined;
     const base: QuoteRow = pinRegularClose(prev, fields.extended === true);
     return {
       ...base,

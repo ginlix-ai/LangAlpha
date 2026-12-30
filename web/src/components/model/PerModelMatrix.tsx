@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
+import { useLocale } from '@/hooks/useLocale';
 import { useModelProfileWriter } from '@/hooks/useModelProfile';
 import { modelPrefs } from '@/lib/modelPreferences';
 import { Select } from '@/components/ui/select';
@@ -11,16 +12,21 @@ import {
   COMPACTION_PROFILE_ORDER,
   EFFORT_LABELS,
   GUIDANCE_LEVELS,
+  SPEEDS,
   SPEED_LABELS,
   hasEffortOptions,
-  isCodexModel,
+  offeredSpeeds,
   resolveTuning,
+  runSpeed,
+  speedOffer,
 } from '@/lib/modelTuning';
 import { GUIDANCE_LABELS } from './guidanceLabels';
 import type { GuidanceLevel } from '@/lib/modelTuning';
+import type { Speed } from '@/types/api';
 import type { CompactionProfileCatalog, CompactionProfileName } from '@/hooks/useAllModels';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { modelLabel } from '@/lib/modelLabel';
+import { formatPriceMultiple } from '@/lib/taskCost';
 
 export interface PerModelMatrixProps {
   metadata: Record<string, ModelMetadataEntry>;
@@ -55,6 +61,7 @@ export function PerModelMatrix({
   pinnedGuidance = null,
 }: PerModelMatrixProps) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const { preferences } = usePreferences();
   const { writeProfile, clearProfile } = useModelProfileWriter();
   // Rows the user opened but has not set anything on yet. They carry no server
@@ -147,7 +154,7 @@ export function PerModelMatrix({
               instead of the container scrolling, which is the whole point of
               the overflow wrapper. The cells' 1px sides are the browser's
               default cell padding, which the columns were laid out on. */}
-          <table className="w-full text-xs" style={{ borderCollapse: 'collapse', minWidth: '800px' }}>
+          <table className="w-full text-xs" style={{ borderCollapse: 'collapse', minWidth: '880px' }}>
             <thead>
               <tr style={{ color: 'var(--color-text-tertiary)' }}>
                 <th className="text-left font-medium py-1 pl-px pr-3">{t('settings:modelTuning.colModel')}</th>
@@ -195,8 +202,19 @@ export function PerModelMatrix({
                   pinnedGuidance,
                 );
                 const storedEffort = profile.reasoning_effort ?? '';
-                const storedSpeed = profile.fast_mode ?? null;
-                const supportsSpeed = isCodexModel(meta) || storedSpeed !== null;
+                const storedSpeed = profile.speed ?? null;
+                // A stored speed the model lacks stays listed, so it can be
+                // cleared.
+                const offered = offeredSpeeds(meta);
+                const speeds = SPEEDS.filter((s) => offered.includes(s) || s === storedSpeed);
+                // Picking one here saves at once, so the option says its cost.
+                const speedLabel = (speed: Speed) => {
+                  const { cost, input_cost: inputCost } = speedOffer(meta, speed) ?? {};
+                  const costs = cost
+                    ? `${formatPriceMultiple(cost, locale)}×`
+                    : inputCost && t('chatView:chat.modelSelector.speedCostInput', { multiple: formatPriceMultiple(inputCost, locale) });
+                  return [t(SPEED_LABELS[speed]), costs].filter(Boolean).join(' · ');
+                };
                 const storedNative = profile.native_compaction ?? null;
                 // A stored choice stays listed where the provider no longer
                 // offers it, so it can still be cleared.
@@ -248,18 +266,13 @@ export function PerModelMatrix({
                       />
                     </td>
                     <td className="py-2 pl-px pr-3 align-middle">
-                      {supportsSpeed ? (
+                      {speeds.length > 0 ? (
                         <CompactSelect
-                          value={storedSpeed === true ? 'fast' : storedSpeed === false ? 'standard' : ''}
-                          onChange={(v) => writeProfile(model, { fast_mode: v === '' ? null : v === 'fast' })}
+                          value={storedSpeed ?? ''}
+                          onChange={(v) => writeProfile(model, { speed: (v as Speed) || null })}
                           ariaLabel={`${model} ${t('settings:modelTuning.colSpeed')}`}
-                          defaultLabel={defaultLabelFor(
-                            t(SPEED_LABELS[inherited.fast_mode ? 'fast' : 'standard']),
-                          )}
-                          options={[
-                            { value: 'standard', label: t(SPEED_LABELS.standard) },
-                            { value: 'fast', label: t(SPEED_LABELS.fast) },
-                          ]}
+                          defaultLabel={defaultLabelFor(speedLabel(runSpeed(meta, inherited.speed)))}
+                          options={speeds.map((value) => ({ value, label: speedLabel(value) }))}
                         />
                       ) : (
                         <NotSupported label={t('settings:modelTuning.notSupported')} />

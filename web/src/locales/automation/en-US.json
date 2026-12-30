@@ -18,6 +18,19 @@
   "threadStrategy": "Thread",
   "newThreadEachRun": "New thread each run",
   "continueExisting": "Continue existing",
+  "speed": "Speed",
+  "speedFromSettings": "From Settings",
+  "speedSummary": "{{speed}} speed",
+  "speedSetting": "Your setting for automations: {{speed}}.",
+  "speedSettingAsChat": "Your setting for automations: Same as chat ({{speed}}).",
+  "speedAlwaysStandard": "Always Standard, whatever Settings says.",
+  "speedFlex": "Cheaper, but can take minutes longer.",
+  "speedFlexSlower": "Can take minutes longer.",
+  "speedFlexCost": "{{cost}} on {{model}}. Can take minutes longer.",
+  "speedFast": "Answers sooner and costs more.",
+  "speedFastCost": "{{cost}} on {{model}}.",
+  "speedLacks": "{{model}} has no {{speed}}, so it runs at Standard.",
+  "speedNeedsPlan": "{{speed}} on {{model}} needs a higher plan, so it runs at Standard.",
   "maxFailures": "Max failures",
   "saveChanges": "Save changes",
   "namePlaceholder": "e.g. Daily summary",
@@ -220,5 +233,7 @@
   "freqDays": "Days of the week",
   "monthDay": "{{day}}",
   "lastDay": "Last day",
-  "skipsShortMonths": "Months shorter than {{day}} days are skipped. Choose Last day to run at the end of every month."
+  "skipsShortMonths": "Months shorter than {{day}} days are skipped. Choose Last day to run at the end of every month.",
+  "censusFinished_one": "{{count}} finished",
+  "censusFinished_other": "{{count}} finished"
 }

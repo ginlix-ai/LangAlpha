@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import shellParts from 'virtual:packs/shell';
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
-import { useNewThread, usePlace } from '@/components/CommandPalette/useVerbs';
+import { useNewThread, usePlace } from '@/components/CommandPalette/newWork';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { useDesktopPacks } from '@/hooks/useDesktopPacks';
 import { useServerPacks } from '@/hooks/useServerPacks';

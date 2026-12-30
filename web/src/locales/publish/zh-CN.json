@@ -21,6 +21,7 @@
   "versionsFailed": "无法加载版本列表。",
   "keptUpdated": "自动更新",
   "filesChanged": "打开期间文件发生了变化。请查看列表后再次发布。",
+  "sharingChanged": "其他人更改了此链接的分享设置。请确认谁可以打开后重试。",
   "driftAdded_one": "有 {{count}} 个新文件等待更新。更新前，访问者看不到它们。",
   "driftAdded_other": "有 {{count}} 个新文件等待更新。更新前，访问者看不到它们。",
   "rootRefs": "访问者可能无法加载 <path/>。请用相对路径引用本地文件。",
@@ -58,5 +59,12 @@
   "publish": "发布",
   "update": "更新",
   "failed": "发布失败，请重试。",
-  "changeFailed": "无法更改分享设置，请重试。"
+  "changeFailed": "无法更改分享设置，请重试。",
+  "drive": {
+    "title": "分享 {{file}}",
+    "description": "访问者看到的是你发布的版本，仅可查看。之后的改动只留在 Drive 中，直到你更新。",
+    "privateHint": "只有能打开此 Drive 的人可以打开此链接。",
+    "keepUpdatedHint": "文件每次改动几秒后，就发布一个新版本。它新用到的文件要等你更新后才会加入。",
+    "missing": "此文件已不在 Drive 中。"
+  }
 }

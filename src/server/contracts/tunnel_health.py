@@ -55,8 +55,6 @@ STOPPED_GRACE = timedelta(seconds=15)
 # What the machine said before it went, which stands as its reason while the
 # tunnel is down.
 SAID_GOING = GONE_AT_ONCE | {TunnelAwayReason.STOPPED}
-# The checks whose failure means the machine cannot reach the gateway at all.
-_GATEWAY_CHECKS = frozenset({"tcp_gateway", "dns_gateway"})
 
 # How long a tunnel stays down with no word before it reads as silent.
 SILENT_AFTER = timedelta(minutes=15)
@@ -70,6 +68,13 @@ _UNCLEAN_MAX = 10
 # five seconds a service waits to restart a crashed helper, so a crash loop
 # counts each crash.
 _SAME_RUN = timedelta(seconds=3)
+
+# Losses of a tunnel's connection with no word from its machine, kept this long
+# and this many at most.
+DROPS_WINDOW = timedelta(hours=24)
+DROPS_MAX = 50
+# How long after an answer that came too late the machine's link reads as slow.
+SLOW_FOR = timedelta(minutes=15)
 
 # An update that has not reconnected in this long reads as silent.
 _UPDATE_TAKES = timedelta(minutes=5)
@@ -218,14 +223,22 @@ def spoken(
     return new
 
 
+def _blocked(checks: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether the network keeps a machine from the gateway: direct SSH did
+    not get through, and nothing answered its WebSocket route either. That
+    route fails as ``reset`` or ``stalled`` only past TLS, as when the gateway
+    is busy or hung."""
+    failed = {c.get("name"): c.get("failure") or "" for c in checks if not c.get("ok")}
+    relay = failed.get("wss_gateway", "")
+    answered = relay in ("tls", "reset", "stalled") or relay.startswith("http_")
+    return not answered and not failed.keys().isdisjoint(("dns_gateway", "tcp_gateway"))
+
+
 def from_report(stored: Stored, report: Mapping[str, Any], now: datetime) -> Stored:
     """*stored* after a signed failure report, *report* its validated body
-    as JSON (``HelperReport``): blocked when its checks show the gateway
-    unreachable, else failing. The report is the detail."""
-    blocked = any(
-        check.get("name") in _GATEWAY_CHECKS and not check.get("ok")
-        for check in report.get("checks") or ()
-    )
+    as JSON (``HelperReport``): blocked when its checks show the
+    network in the way, else failing. The report is the detail."""
+    blocked = _blocked(report.get("checks") or ())
     return _set(
         stored,
         TunnelAwayReason.BLOCKED if blocked else TunnelAwayReason.FAILING,
@@ -297,6 +310,8 @@ class Reading:
     detail: Dict[str, Any]
     helper_version: Optional[str]
     crashes_24h: int
+    drops_24h: int
+    slow: bool
     reported_at: Optional[datetime]
 
     def away(self, *, helper: bool) -> Optional[TunnelAway]:
@@ -348,6 +363,8 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
         return None
     stored = Stored.of(row)
     reported_at = _aware(row.get("reported_at"))
+    drops = [t for t in (_aware(t) for t in row.get("drops") or ()) if t]
+    slow_at = _aware(row.get("slow_at"))
 
     def reading(reason: Health, since: Optional[datetime]) -> Reading:
         return Reading(
@@ -356,6 +373,8 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
             detail=stored.detail,
             helper_version=stored.helper_version,
             crashes_24h=len(_recent(stored.unclean, now)),
+            drops_24h=sum(now - t <= DROPS_WINDOW for t in drops),
+            slow=slow_at is not None and now - slow_at <= SLOW_FOR,
             reported_at=reported_at,
         )
 

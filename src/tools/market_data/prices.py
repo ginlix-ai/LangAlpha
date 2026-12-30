@@ -16,12 +16,13 @@ from .display import (
     resolve_listing,
     resolve_ref,
     venue_local_time,
+    with_price_currency,
 )
 from .quote_format import FRESHNESS_WORDS, build_live_stamp
 from .utils import finite_or_none, format_percentage
 from src.data_client import get_market_data_provider
 from src.data_client.fallbacks import unrecorded
-from src.data_client.freshness import Freshness, FreshnessLabel, measure_bars, measure_daily
+from src.data_client.freshness import Freshness, FreshnessLabel, allow_for_quiet, may_be_quiet, measure_bars, measure_daily
 from src.data_client.base import credited_to, stated_of
 from src.data_client.normalize import (
     StatedLineage,
@@ -31,7 +32,7 @@ from src.data_client.normalize import (
 )
 from src.data_client.langalpha_data.directory import display_names
 from src.observability import stamp_tool_provider
-from market_protocol import AssetClass, PriceTreatment
+from market_protocol import AssetClass, InstrumentRef, PriceTreatment
 
 from ._shared import _get_user_id, _mark_failure, _mark_no_data, _normalize_market_bars
 
@@ -44,7 +45,9 @@ def _price_format(ref) -> Any:
     return fmt_price if ref is not None and ref.asset_class is AssetClass.INDEX else fmt_quote
 
 
-def _format_price_data_as_table(data: List[Dict[str, Any]]) -> str:
+def _format_price_data_as_table(
+    data: List[Dict[str, Any]], ref: Optional[InstrumentRef] = None,
+) -> str:
     """
     Format OHLCV price data as a markdown table.
 
@@ -58,7 +61,7 @@ def _format_price_data_as_table(data: List[Dict[str, Any]]) -> str:
         return "No price data available."
 
     symbol = data[0].get("symbol", "N/A")
-    ref = resolve_ref(symbol)
+    ref = ref or resolve_ref(symbol)
     cur = _symbol_currency(ref)
     price = _price_format(ref)
     num_days = len(data)
@@ -232,7 +235,9 @@ def _calculate_price_statistics(data: List[Dict[str, Any]]) -> Dict[str, Any]:
     return stats
 
 
-def _format_price_summary(stats: Dict[str, Any]) -> str:
+def _format_price_summary(
+    stats: Dict[str, Any], ref: Optional[InstrumentRef] = None,
+) -> str:
     """
     Format price statistics into a human-readable summary report.
 
@@ -245,7 +250,7 @@ def _format_price_summary(stats: Dict[str, Any]) -> str:
     if not stats:
         return "No data available for summary"
 
-    ref = resolve_ref(stats.get("symbol"))
+    ref = ref or resolve_ref(stats.get("symbol"))
     cur = _symbol_currency(ref)
     price = _price_format(ref)
     lines = []
@@ -353,6 +358,8 @@ def _chart_freshness_line(ref, freshness: Freshness) -> Optional[str]:
     words = _CHART_FRESHNESS_WORDS.get(freshness.label)
     if not words:
         return None
+    if freshness.label == FreshnessLabel.DELAYED and freshness.measured:
+        words = f"{max(1, round((freshness.lag_s or 0) / 60))}m behind"
     line = f"**Chart bars:** {freshness.source or 'unknown source'}, {words}"
     try:
         last = freshness.actual_latest
@@ -383,18 +390,25 @@ def _treatment_line(source: Optional[str], ref, stated: Optional[StatedLineage])
     return f"**Prices:** {words}, from {source}\n" if words else ""
 
 
-async def _live_stamp_for(
+async def _snapshots_for(
     provider,
     symbols: List[str],
     user_id: Optional[str],
     asset_type: str = "stocks",
-) -> Optional[str]:
-    """Best-effort `[Live: ...]` stamp; never raises, and records no fallback."""
+) -> List[Dict[str, Any]]:
+    """Best-effort snapshots beside the price history; never raises, and
+    records no fallback."""
     try:
         with unrecorded():
-            snaps = await provider.get_snapshots(symbols, asset_type=asset_type, user_id=user_id)
-        asset_class = AssetClass.INDEX if asset_type == "indices" else AssetClass.EQUITY
-        return build_live_stamp(snaps or [], asset_class=asset_class)
+            return await provider.get_snapshots(symbols, asset_type=asset_type, user_id=user_id) or []
+    except Exception:
+        return []
+
+
+def _live_stamp(snaps: List[Dict[str, Any]], *, is_index: bool) -> Optional[str]:
+    """The `[Live: ...]` stamp of *snaps*; None when they say nothing."""
+    try:
+        return build_live_stamp(snaps, asset_class=AssetClass.INDEX if is_index else AssetClass.EQUITY)
     except Exception:
         return None
 
@@ -444,7 +458,7 @@ async def fetch_daily_prices(
     Returns:
         Tuple of (content string, artifact dict with structured data for charts)
     """
-    stamp_task = None
+    snaps_task = None
     try:
         # Resolve once: normalize the agent-supplied spelling to the legacy form
         # provider calls / cache keys use, and reuse the ref for the display label.
@@ -460,8 +474,8 @@ async def fetch_daily_prices(
         )
         # Concurrent freshness fetch on the resolved symbol so the live stamp and
         # the price history agree on spelling; awaited only on the success paths.
-        stamp_task = asyncio.create_task(
-            _live_stamp_for(
+        snaps_task = asyncio.create_task(
+            _snapshots_for(
                 provider, [symbol], user_id,
                 asset_type="indices" if is_index else "stocks",
             )
@@ -520,6 +534,9 @@ async def fetch_daily_prices(
 
 No price data available for the specified period."""
             return content, {"type": "stock_prices", "symbol": symbol}
+
+        price_ref = with_price_currency(ref, raw_bars[0].get("currency"))
+        price_currency = listing_currency(price_ref)
 
         # Generate file-ready header
         num_days = len(results)
@@ -609,7 +626,10 @@ No price data available for the specified period."""
                     )
                 intraday_bars, _, _ = intraday
                 intraday_source = credited_to(intraday)
-                if intraday_bars and len(intraday_bars) > 5:
+                # One currency labels both series. Keep the daily chart on disagreement.
+                chart_code = intraday_bars[0].get("currency") if intraday_bars else None
+                chart_currency = listing_currency(with_price_currency(ref, chart_code))
+                if intraday_bars and len(intraday_bars) > 5 and chart_currency == price_currency:
                     # Normalize and sort oldest-first for charting
                     intraday_norm = _normalize_market_bars(
                         intraday_bars, symbol, datetime_format=True
@@ -633,11 +653,16 @@ No price data available for the specified period."""
                     ]
                     chart_interval = intraday_interval
                     chart_source = intraday_source
+                    chart_tier = series_lineage(intraday_source, ref, stated_of(intraday))[1]
                     chart_freshness = measure_bars(
                         symbol, intraday_interval, intraday_bars,
-                        is_index=is_index, source=intraday_source,
-                        tier=series_lineage(intraday_source, ref, stated_of(intraday))[1].value,
+                        is_index=is_index, source=intraday_source, tier=chart_tier,
                     )
+                    if may_be_quiet(chart_freshness, chart_tier) and not is_index:
+                        snaps = await snaps_task
+                        chart_freshness = allow_for_quiet(
+                            chart_freshness, intraday_bars, snaps[0] if snaps else None,
+                        )
                     logger.debug(
                         f"Fetched {len(chart_ohlcv)} intraday ({intraday_interval}) "
                         f"data points for {symbol}"
@@ -653,7 +678,6 @@ No price data available for the specified period."""
         # always read STALE.
         venue_now = venue_local_time(ref) or datetime.now()
         open_ended = _window_is_open(end_date, venue_now)
-        price_currency = listing_currency(ref)
 
         artifact = {
             "type": "stock_prices",
@@ -693,13 +717,13 @@ No price data available for the specified period."""
             logger.debug(
                 f"Retrieved {num_days} days for {symbol}, returning normalized summary"
             )
-            content = header + _format_price_summary(stats)
+            content = header + _format_price_summary(stats, price_ref)
         else:
             # Return markdown table for short periods
             logger.debug(
                 f"Retrieved {num_days} daily price records for {symbol}, returning markdown table"
             )
-            content = header + _format_price_data_as_table(results)
+            content = header + _format_price_data_as_table(results, price_ref)
 
         # Only for an open-ended window; see ``open_ended`` above.
         if chart_interval != "daily" and open_ended:
@@ -707,7 +731,7 @@ No price data available for the specified period."""
             if note:
                 content = f"{content}\n\n{note}"
 
-        stamp = await stamp_task
+        stamp = _live_stamp(await snaps_task, is_index=is_index)
         if stamp:
             content = f"{stamp}\n\n{content}"
         return content, artifact
@@ -727,7 +751,7 @@ Error retrieving price data: {str(e)}"""
         # early return, error, or cancellation of this coroutine — must not
         # leak a pending fetch. cancel() only requests; await so the underlying
         # HTTP call is actually closed before returning.
-        if stamp_task is not None and not stamp_task.done():
-            stamp_task.cancel()
+        if snaps_task is not None and not snaps_task.done():
+            snaps_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await stamp_task
+                await snaps_task

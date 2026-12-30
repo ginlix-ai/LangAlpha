@@ -1,16 +1,18 @@
+import { useMemo } from 'react';
 import { replaceEqualDeep, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiErrorObject } from '@/api/errors';
 import { queryKeys } from '@/lib/queryKeys';
 import {
-  createSharedWorkspace, getMembers, getTeam, listSharedWorkspaces, removeMember, saveWorkspaceEdits, transferAndLeave,
+  createSharedWorkspace, getMembers, getTeam, listSharedWorkspaces, removeMember, saveBotSettings, saveWorkspaceEdits, transferAndLeave,
 } from '@/api/sharedWorkspaces';
 import type {
-  MembersView, SharedMember, WorkspaceEdits, ShareOut, SharedWorkspaceCreate, SharedWorkspaceEntry, TeamPerson,
+  BotSettings, MembersView, SharedMember, WorkspaceEdits, ShareOut, SharedWorkspaceCreate, SharedWorkspaceEntry, TeamPerson,
 } from '@/types/sharedWorkspaces';
 import { capabilitiesOf, type WorkspaceCapabilities } from '@/lib/workspaceCapabilities';
 import { rereadRules } from '@/lib/ruleRefusal';
 import { sharedRefusal } from '@/lib/sharedWorkspaceRefusal';
-import { useFeatureEnabled } from './useFeatures';
+import { useFeatureEnabled, useFeatures } from './useFeatures';
+import { useUser } from './useUser';
 import { useAccount } from './useAccount';
 
 /** Whether shared workspaces are on for this account: an active member of an
@@ -45,6 +47,26 @@ export function useSharedEntry(workspaceId: string | null | undefined): SharedWo
   if (!enabled || !workspaceId) return null;
   if (isLoading && !data) return undefined;
   return data?.workspaces.find((e) => e.workspace.workspace_id === workspaceId) ?? null;
+}
+
+/**
+ * The ids of the caller's shared workspaces, for what must not take a shared
+ * one for a personal one: undefined until the flags, the account and the list
+ * are all read, where `useSharedWorkspaces` reads as off or empty. They stay so
+ * once a read has given up, since what an earlier one brought may lack a
+ * workspace joined since; `pending` is whether they may still come.
+ */
+export function useSharedWorkspaceIds(): { ids: ReadonlySet<string> | undefined; pending: boolean } {
+  const flags = useFeatures();
+  const flag = useFeatureEnabled('shared_workspaces');
+  const { user, isError: userUnread } = useUser();
+  const { unknown } = useAccount();
+  const { data, enabled, isError } = useSharedWorkspaces();
+  const failed = flags.isError || (flag && (userUnread || unknown || isError));
+  const read = !failed && !!flags.data && (!flag || (!!user && (!enabled || !!data)));
+  const entries = enabled ? data?.workspaces : undefined;
+  const ids = useMemo(() => (read ? new Set(entries?.map((e) => e.workspace.workspace_id)) : undefined), [read, entries]);
+  return { ids, pending: !read && !failed };
 }
 
 /** What the workspace offers its surfaces (`capabilitiesOf`). */
@@ -172,8 +194,9 @@ export function useCreateSharedWorkspace() {
 export function useChangeMembers(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (change: { edits: WorkspaceEdits } | { leave: string } | { successor: string; revision: number }): Promise<MembersView | null | undefined> => {
+    mutationFn: async (change: { edits: WorkspaceEdits } | { bots: BotSettings } | { leave: string } | { successor: string; revision: number }): Promise<MembersView | null | undefined> => {
       if ('edits' in change) return saveWorkspaceEdits(workspaceId, change.edits);
+      if ('bots' in change) return saveBotSettings(workspaceId, change.bots);
       if ('successor' in change) await transferAndLeave(workspaceId, change.successor, change.revision);
       else await removeMember(workspaceId, change.leave);
       return null;
@@ -201,10 +224,20 @@ export function useChangeMembers(workspaceId: string) {
       // Who is in it, and whether members may bring bots, decide which bots
       // count here; the person's own bots list where theirs are.
       void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
-      if ('edits' in change && change.edits.member_bots !== undefined) {
+      const edits: Partial<WorkspaceEdits> = 'edits' in change ? change.edits : 'bots' in change ? change.bots : {};
+      if (edits.member_bots !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
       }
-      if ('edits' in change && (change.edits.name !== undefined || change.edits.description !== undefined)) {
+      // Who may make bots here, and the workspace's name, are on its bots' list.
+      if (edits.bot_makers !== undefined || edits.name !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBots.list() });
+      }
+      // It decides whether this workspace's bots can be called in other
+      // workspaces' chats, so their lists are read again too.
+      if (edits.bot_outside_calls !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.allBots() });
+      }
+      if (edits.name !== undefined || edits.description !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.lists() });
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads.dispatchLivenessAll() });

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from .hosted import TurnsNotStopped, saved_token_runs, stop_stored_turns
 from harness.core.claude_code_managed import local_managed
 from src.config.product import get_product
-from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
+from src.server.services.oauth_signin import OAuthRefusal
 from src.server.database import claude_code_plan
 from src.server.database.claude_code_plan import SAVED
 from src.server.database.oauth_tokens import (
@@ -52,6 +52,7 @@ from .checks import (
 )
 from .flow import MACHINE_IO_S, POLICY_BLOCKED, busy, changing, require, rows_on, turns_running
 from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
+from .setup_token import PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import LocalLauncher

@@ -32,7 +32,7 @@ from tests.unit.server.services.claude_code.fakes import Cache, serving
 
 SAVED = "src.server.services.claude_code.saved"
 TOKEN = "sk-ant-oat01-saved"
-CODE = "claude-sonnet-5-5-code"
+CODE = "claude-sonnet-5-6-code"
 NOW = datetime.now(timezone.utc)
 SAVED_AT = NOW - timedelta(days=3)
 

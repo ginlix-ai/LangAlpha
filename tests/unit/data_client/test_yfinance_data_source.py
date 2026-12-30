@@ -79,7 +79,7 @@ async def test_get_snapshots_returns_bare_index_symbol():
     """
     def fake_fetch(sym: str, ref) -> dict:
         # Mirrors the real fetch: echoes whatever symbol it was queried with.
-        return {"symbol": sym, "price": 5000.0}
+        return {"symbol": sym, "price": 5000.0, "currency": "USD"}
 
     with patch(
         "src.data_client.yfinance.data_source._fetch_single_snapshot",

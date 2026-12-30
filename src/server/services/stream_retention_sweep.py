@@ -1,12 +1,18 @@
-"""Background sweep putting a TTL on event streams that never got one.
+"""Background sweep keeping event streams from outliving their use: it puts a
+TTL on the ones that never got one, and retires the ones whose run was
+archived by a collector that died before it could.
 
-Scope is deliberately narrow — root ``workflow:stream:{tid}:{run_id}`` and v2
+The orphan stamp covers root ``workflow:stream:{tid}:{run_id}`` and v2
 ``subagent:stream:{tid}:{task_run_id}`` only. Both insert their ledger row
 BEFORE the run's first XADD, which is what makes "no row ⇒ garbage" sound. v1
-task-keyed subagent streams are EXCLUDED: they can legitimately have no ledger
-row at all (CLI and other no-ledger admits), and their key is reusable across
-a resume's reset-and-refill, so a stale terminal reading could stamp a stream
-that has since been reborn.
+task-keyed subagent streams are EXCLUDED from it: they can legitimately have
+no ledger row at all (CLI and other no-ledger admits), and their key is
+reusable across a resume's reset-and-refill, so a stale terminal reading could
+stamp a stream that has since been reborn.
+
+The retirement takes both subagent shapes, because it rests on positive proof:
+the run's ``capture_archived_at``, and for the reusable v1 key an ownership
+check made in Redis with the expiry.
 """
 
 from __future__ import annotations
@@ -175,7 +181,9 @@ class StreamRetentionSweeper:
             return {}
 
         ttl = get_redis_ttl_workflow_events()
-        tally = {"scanned": 0, "stamped": 0, "skipped_v1": 0, "legacy": 0}
+        tally = {
+            "scanned": 0, "stamped": 0, "skipped_v1": 0, "legacy": 0, "retired": 0,
+        }
         try:
             cursor = int(_decode(await client.get(_CURSOR_KEY)) or 0)
             cursor = await self._sweep_streams(client, cursor, ttl, tally)
@@ -194,14 +202,15 @@ class StreamRetentionSweeper:
             except Exception:
                 pass
 
-        if tally["stamped"] or tally["legacy"]:
+        if tally["stamped"] or tally["legacy"] or tally["retired"]:
             logger.info(
                 "[StreamRetentionSweeper] scanned=%d stamped=%d skipped_v1=%d "
-                "legacy=%d",
+                "legacy=%d retired=%d",
                 tally["scanned"],
                 tally["stamped"],
                 tally["skipped_v1"],
                 tally["legacy"],
+                tally["retired"],
             )
         return tally
 
@@ -232,6 +241,7 @@ class StreamRetentionSweeper:
     async def _stamp_batch(self, client, keys, ttl: int, tally: dict) -> None:
         root_by_run: dict[str, str] = {}
         v2_by_run: dict[str, str] = {}
+        v1_by_task: dict[tuple[str, str], str] = {}
         for raw in keys:
             key = _decode(raw)
             parts = key.split(":")
@@ -249,8 +259,15 @@ class StreamRetentionSweeper:
                 if _canonical_uuid(tail):
                     v2_by_run[tail] = key
                 else:
-                    # v1 task-keyed stream — out of scope, see module docstring.
+                    # v1 task-keyed stream: never an orphan, see module docstring.
                     tally["skipped_v1"] += 1
+                    if _canonical_uuid(parts[2]):
+                        v1_by_task[(parts[2], tail)] = key
+
+        if v1_by_task or v2_by_run:
+            tally["retired"] += await self._retire_archived(
+                client, v1_by_task, v2_by_run
+            )
 
         expiring: list[str] = []
         if root_by_run:
@@ -275,6 +292,45 @@ class StreamRetentionSweeper:
                 pipe.expire(key, ttl, nx=True)
             results = await pipe.execute()
         tally["stamped"] += sum(1 for r in results if r)
+
+    async def _retire_archived(
+        self,
+        client,
+        v1_by_task: dict[tuple[str, str], str],
+        v2_by_run: dict[str, str],
+    ) -> int:
+        """Finish the retirement of runs whose collector recorded the archive
+        and got no further. Never raises: a failed read only leaves the
+        streams for the next pass, and must not cost the orphans theirs."""
+        from src.server.database.runs.subagent_captures import list_archived_captures
+        from src.server.services.runs.subagent_archive import (
+            TASK_STREAM_RETENTION_SECONDS,
+            retire_archived_streams,
+        )
+
+        try:
+            async with client.pipeline(transaction=False) as pipe:
+                for key in (*v1_by_task.values(), *v2_by_run.values()):
+                    pipe.ttl(key)
+                ttls = await pipe.execute()
+            # No expiry means still being written, or ended with the stamp
+            # lost: the ledger and the stream's own last entry tell which.
+            stale = [
+                target
+                for target, ttl in zip((*v1_by_task, *v2_by_run), ttls)
+                if ttl > TASK_STREAM_RETENTION_SECONDS or ttl == -1
+            ]
+            archived = await list_archived_captures(
+                [t for t in stale if t in v2_by_run],
+                [t for t in stale if t in v1_by_task],
+            )
+            return await retire_archived_streams(client, archived)
+        except Exception:
+            logger.warning(
+                "[StreamRetentionSweeper] retiring archived streams failed",
+                exc_info=True,
+            )
+            return 0
 
     async def _orphans(self, by_run: dict[str, str], oracle, label: str) -> list[str]:
         """Keys whose run is terminal or gone. Empty on a failed oracle read."""

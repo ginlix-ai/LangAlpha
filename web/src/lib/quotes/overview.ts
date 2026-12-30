@@ -118,6 +118,8 @@ export interface CompanyOverviewArtifact {
   reportedCurrency?: string | null;
   /** `index` for an index: a level in points and no company fundamentals. */
   assetClass?: string | null;
+  /** When the endpoint read these figures (Unix ms), which its cache then serves for minutes. */
+  asOfTs?: number | null;
   quote?: OverviewQuote;
   performance?: Record<string, number>;
   analystRatings?: AnalystRatings;

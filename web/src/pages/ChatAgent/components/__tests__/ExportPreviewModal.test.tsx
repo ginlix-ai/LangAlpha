@@ -85,16 +85,14 @@ function renderModal(overrides: Partial<typeof defaultProps> = {}) {
 // ---------------------------------------------------------------------------
 
 describe('Exported constants', () => {
-  it('PRINT_PRESETS has 4 presets (Equity Research, Academic, Technical, General)', () => {
-    expect(PRINT_PRESETS).toHaveLength(4);
-    const labels = PRINT_PRESETS.map((p) => p.label);
-    expect(labels).toEqual(['Equity Research', 'Academic', 'Technical', 'General']);
+  it('PRINT_PRESETS has 4 presets', () => {
+    expect(PRINT_PRESETS.map((p) => p.id)).toEqual(['equityResearch', 'academic', 'technical', 'general']);
   });
 
   it('PRINT_FONTS has 12 fonts across 3 groups (Sans-serif, Serif, Mono)', () => {
     expect(PRINT_FONTS).toHaveLength(12);
     const groups = [...new Set(PRINT_FONTS.map((f) => f.group))];
-    expect(groups).toEqual(expect.arrayContaining(['Sans-serif', 'Serif', 'Mono']));
+    expect(groups).toEqual(expect.arrayContaining(['sans', 'serif', 'mono']));
     expect(groups).toHaveLength(3);
   });
 
@@ -150,7 +148,7 @@ describe('ExportPreviewModal', () => {
     // Style (preset) select
     const selects = screen.getAllByRole('combobox');
     const presetSelect = selects[0];
-    expect(presetSelect).toHaveValue('Equity Research');
+    expect(presetSelect).toHaveValue('equityResearch');
 
     // Font select
     const fontSelect = selects[1];
@@ -169,7 +167,7 @@ describe('ExportPreviewModal', () => {
     const selects = screen.getAllByRole('combobox');
     const presetSelect = selects[0];
 
-    fireEvent.change(presetSelect, { target: { value: 'Academic' } });
+    fireEvent.change(presetSelect, { target: { value: 'academic' } });
 
     // Font should switch to Source Serif 4
     const fontSelect = selects[1];
@@ -390,6 +388,10 @@ describe('ExportPreviewModal', () => {
 describe('ExportPreviewModal — save', () => {
   const saveButton = () =>
     screen.getByText('filePanel:saveAsPdf').closest('button') as HTMLButtonElement;
+  const clickSave = async () => {
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(saveButton());
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -408,7 +410,7 @@ describe('ExportPreviewModal — save', () => {
       renderToPdfMock.mockResolvedValue(answer);
       renderModal();
 
-      fireEvent.click(saveButton());
+      await clickSave();
 
       await waitFor(() => expect(renderToPdfMock).toHaveBeenCalledTimes(1));
       expect(renderToPdfMock).toHaveBeenCalledWith(expect.any(Function), 'report');
@@ -424,7 +426,7 @@ describe('ExportPreviewModal — save', () => {
     renderToPdfMock.mockResolvedValue({ saved: true });
     renderModal({ fileName: 'results/q3 report.md' });
 
-    fireEvent.click(saveButton());
+    await clickSave();
 
     await waitFor(() =>
       expect(renderToPdfMock).toHaveBeenCalledWith(expect.any(Function), 'q3 report'),
@@ -439,7 +441,7 @@ describe('ExportPreviewModal — save', () => {
     renderToPdfMock.mockReturnValue(new Promise((r) => { release = r; }));
     renderModal();
 
-    fireEvent.click(saveButton());
+    await clickSave();
 
     // Without this the control stays live throughout and a second click is
     // swallowed by the re-entry guard, which shows nothing: the button reads as

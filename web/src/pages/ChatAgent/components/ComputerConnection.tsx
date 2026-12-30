@@ -1,8 +1,9 @@
 /**
  * The Connection section of a tunneled machine's details: its helper's
- * version and transport, the keep-awake choice on a Mac, and diagnostics on
- * request. Whether it is connected, and since when, is the connection line's
- * above it (`ConnectionNotes`), so it is not said again here.
+ * version and transport, the keep-awake choice on a Mac, how a Linux helper
+ * is updated, and diagnostics on request. Whether it is connected, and since
+ * when, is the connection line's above it (`ConnectionNotes`), so it is not
+ * said again here.
  *
  * Checks travel with every failure report on their own, so a machine whose
  * tunnel can't come up shows them without asking. Log lines go only when the
@@ -24,8 +25,9 @@ import type { Computer, HelperCheck, HelperDiagnostics } from '@/types/api';
 
 import { useHelperDiagnostics } from '../hooks/useHelperDiagnostics';
 import { checkLabel, failureWords } from '../utils/connectionLine';
-import { ownConnection } from '../utils/computerStatus';
+import { helperUpdatesOf, ownConnection } from '../utils/computerStatus';
 import { DiagnosticsTimeout } from '../utils/helperDiagnostics';
+import { HelperUpdates } from './HelperUpdates';
 import { KeepAwakeSetting } from './keepAwakeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -64,9 +66,10 @@ export function ComputerConnection({ computer }: { computer: Computer }) {
   // Only a helper that has said hello, which names its version, answers an
   // ask; an older one, or a tunnel script, never would.
   const diagnostics = !!helper.version;
-  // A tunnel whose helper never said anything has nothing to show here, and
+  const updates = !!helperUpdatesOf(computer.ssh);
+  // A tunnel whose helper never said anything otherwise has nothing to show here, and
   // a heading alone would read as a section that failed to load.
-  if (!rows && !checks && !keepAwake && !diagnostics) return null;
+  if (!rows && !checks && !keepAwake && !diagnostics && !updates) return null;
 
   return (
     <section className="computer-details-group" data-testid="computer-connection-details">
@@ -88,6 +91,7 @@ export function ComputerConnection({ computer }: { computer: Computer }) {
       )}
       {checks && <CheckRows checks={reported} at={helper.reportedAt} />}
       <KeepAwakeSetting computer={computer} />
+      <HelperUpdates computer={computer} />
       {diagnostics && <Diagnostics computer={computer} live={connection.hello} />}
     </section>
   );

@@ -99,6 +99,8 @@ class ReportedMachine(BaseModel):
     can_tunnel: bool = False
     # No SSH server answers on the machine, so no address is worth a dial.
     tunnel_only: bool = False
+    # The offer the helper accepted. Used only to explain a failed connection.
+    gateway_wss: bool = False
     tunnel_id: Optional[str] = None
     # The run of the command that reported it; empty from a script that does
     # not name its run.
@@ -494,7 +496,7 @@ async def create_pairing(
     Raises:
         SSHUnavailable: Keys cannot be stored here, or Redis is off.
     """
-    from src.server.services.ssh_pairing import linux_helper
+    from src.server.services.ssh_pairing import linux_helper, windows_helper
 
     await ensure_client_key(user_id)
     token = secrets.token_hex(16)
@@ -512,14 +514,17 @@ async def create_pairing(
         pipe.pexpireat(_key(token), int(expires_at.timestamp() * 1000))
         await pipe.execute()
     url = script_url(token, base)
+    installs_helper = linux_helper.available()
+    windows = windows_helper.available()
     return ComputerSSHPairingResponse(
         token=token,
         # echo is the shell's own, so no process holds the token in its
         # arguments.
         command=f"echo {shlex.quote(curl_url_line(url))} | curl -fsSL -K - | sh",
-        linux_helper_command=linux_helper.command(url)
-        if linux_helper.available()
-        else None,
+        linux_helper_command=linux_helper.command(url) if installs_helper else None,
+        cli_command=linux_helper.cli_command(token, base) if installs_helper else None,
+        windows_command=windows_helper.command(url) if windows else None,
+        windows_fix_link=await windows_helper.fix_link() if windows else None,
         script_url=url,
         linux_helper_pairing_code=pairing.get("package_code"),
         expires_at=expires_at,

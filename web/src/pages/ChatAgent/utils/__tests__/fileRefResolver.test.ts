@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   collectRecentWritePaths,
+  collectWriteLog,
   downloadTarget,
   folderLinkTarget,
   linkCandidates,
@@ -124,7 +125,7 @@ describe('collectRecentWritePaths', () => {
         },
       },
     ];
-    expect(collectRecentWritePaths(messages)).toEqual(['results/b.md', 'results/a.md']);
+    expect(collectRecentWritePaths(messages, 'ws')).toEqual(['results/b.md', 'results/a.md']);
   });
 
   it('names a write under the workspace folder by its path inside it', () => {
@@ -132,14 +133,102 @@ describe('collectRecentWritePaths', () => {
       { toolCallProcesses: { a: call('Write', '/home/workspace/Research/results/a.md', 1) } },
       { toolCallProcesses: { b: call('Edit', '/home/workspace/research-ab12/results/b.md', 1) } },
     ];
-    expect(collectRecentWritePaths(messages, { dirName: 'Research', previousDirNames: ['research-ab12'] })).toEqual(['results/b.md', 'results/a.md']);
+    expect(collectRecentWritePaths(messages, 'ws', { dirName: 'Research', previousDirNames: ['research-ab12'], siblings: [] })).toEqual(['results/b.md', 'results/a.md']);
   });
 
   it('reads a write under the computer\'s own root as it reads the stock root', () => {
     const messages: TurnMessage[] = [
       { toolCallProcesses: { a: call('Write', '/home/someone/langalpha/Research/results/a.md', 1) } },
     ];
-    expect(collectRecentWritePaths(messages, { dirName: 'Research', rootDir: '/home/someone/langalpha' })).toEqual(['results/a.md']);
+    expect(collectRecentWritePaths(messages, 'ws', { dirName: 'Research', rootDir: '/home/someone/langalpha', siblings: [] })).toEqual(['results/a.md']);
+  });
+});
+
+describe("a write in another workspace's folder", () => {
+  const write = (path: string, computer?: string) => ({
+    toolName: 'Edit', toolCall: { args: { file_path: path, computer } }, isComplete: true, toolCallResult: { content: 'ok' }, order: 1,
+  });
+  const folders = {
+    dirName: 'Home',
+    siblings: [{ workspaceId: 'ws-ai', dirName: 'AI Disruption' }],
+    otherComputers: [
+      { root: '', workspaces: [
+        { workspaceId: 'ws-r1', dirName: 'Reports', computer: ['c-1', 'one'] },
+        { workspaceId: 'ws-r2', dirName: 'Reports', computer: ['c-2', 'two'] },
+        { workspaceId: 'ws-notes', dirName: 'Notes', computer: ['c-2', 'two'] },
+      ] },
+      { root: '/Users/me/langalpha', workspaces: [{ workspaceId: 'ws-mac', dirName: 'Mac', computer: ['c-mac', "me's mac"] }] },
+    ],
+  };
+
+  it('is told from the same path in its own', () => {
+    const messages: TurnMessage[] = [
+      { toolCallProcesses: { own: write('report.html') } },
+      { toolCallProcesses: { there: write('../AI Disruption/report.html') } },
+    ];
+    expect(collectWriteLog(messages, 'ws-home', folders)).toEqual([
+      { id: 'there', workspaceId: 'ws-ai', path: 'report.html' },
+      { id: 'own', workspaceId: 'ws-home', path: 'report.html' },
+    ]);
+    expect(collectRecentWritePaths(messages, 'ws-home', folders)).toEqual(['report.html']);
+    expect(collectRecentWritePaths(messages, 'ws-home', folders, 'ws-ai')).toEqual(['report.html']);
+    expect(collectRecentWritePaths(messages, 'ws-home', folders, 'ws-other')).toEqual([]);
+  });
+
+  it('is placed on the computer the call named, and left out where no workspace there holds it', () => {
+    const messages: TurnMessage[] = [
+      { toolCallProcesses: { stray: write('/Users/me/notes.md', "Me's Mac"), bare: write('report.html', "Me's Mac") } },
+      { toolCallProcesses: { there: write('/Users/me/langalpha/Mac/report.html', "Me's Mac") } },
+    ];
+    expect(collectWriteLog(messages, 'ws-home', folders)).toEqual([{ id: 'there', workspaceId: 'ws-mac', path: 'report.html' }]);
+  });
+
+  it.each([
+    ['quoted', '"R&D desk"'],
+    ['escaped, as a prompt prints it', 'R&amp;D  Desk'],
+    ['quoted and escaped', '`r&amp;d desk`'],
+    ['by the start of its id', '4f9a1c2e'],
+    ['by its quoted id', "'4f9a1c2e-0000-4000-8000-000000000000'"],
+  ])('is placed where the call named the computer %s, as the server reads it', (_how, computer) => {
+    const desk = { workspaceId: 'ws-desk', dirName: 'Desk', computer: ['4f9a1c2e-0000-4000-8000-000000000000', 'r&d desk'] };
+    const reach = { ...folders, otherComputers: [...folders.otherComputers, { root: '/srv/work', workspaces: [desk] }] };
+    const wrote = (name: string) => collectWriteLog([{ toolCallProcesses: { w: write('/srv/work/Desk/a.html', name) } }], 'ws-home', reach);
+    expect(wrote(computer)).toEqual([{ id: 'w', workspaceId: 'ws-desk', path: 'a.html' }]);
+    // Too short to be the start of an id, and part of a name is not the name.
+    expect(wrote('4f9a')).toEqual([]);
+    expect(wrote('desk')).toEqual([]);
+  });
+
+  it("is read as a call that names none when it names the thread's own computer, as the server runs it", () => {
+    const own = { ...folders, computer: ['c-home', 'cloud computer'] };
+    const messages: TurnMessage[] = [
+      { toolCallProcesses: { here: write('report.html', 'Cloud computer'), beside: write('../AI Disruption/a.md', '"cloud computer"') } },
+    ];
+    expect(collectWriteLog(messages, 'ws-home', own).map((w) => [w.workspaceId, w.path]).sort()).toEqual([
+      ['ws-ai', 'a.md'], ['ws-home', 'report.html'],
+    ]);
+  });
+
+  it("reads a relative path from that computer's root, where the call runs, and never as a file here", () => {
+    const messages: TurnMessage[] = [
+      { toolCallProcesses: { climb: write('../AI Disruption/a.md', 'Two'), slash: write('/Notes/a.md', 'Two') } },
+      { toolCallProcesses: { sub: write('Reports/q3/a.md', 'Two'), dotted: write('./Notes/b.md', 'Two') } },
+    ];
+    expect(collectWriteLog(messages, 'ws-home', folders).map((w) => [w.workspaceId, w.path]).sort()).toEqual([
+      ['ws-notes', 'b.md'], ['ws-r2', 'q3/a.md'],
+    ]);
+  });
+
+  it('is told apart from a namesake on a computer with the same root', () => {
+    const messages: TurnMessage[] = [
+      { toolCallProcesses: { none: write('/home/workspace/Notes/a.md', 'One') } },
+      { toolCallProcesses: { byId: write('/home/workspace/Reports/a.md', 'c-1') } },
+      { toolCallProcesses: { byName: write('/home/workspace/Reports/a.md', 'Two') } },
+    ];
+    expect(collectWriteLog(messages, 'ws-home', folders)).toEqual([
+      { id: 'byName', workspaceId: 'ws-r2', path: 'a.md' },
+      { id: 'byId', workspaceId: 'ws-r1', path: 'a.md' },
+    ]);
   });
 });
 

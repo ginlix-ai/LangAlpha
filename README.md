@@ -168,7 +168,7 @@ When you connect one, you choose what it may do, from read-only to paper trading
 
 ## Get started
 
-**Use the model you already pay for.** Sign in with a Claude or ChatGPT subscription, use a coding plan from Kimi, GLM, MiniMax or OpenCode Go, bring any API key, or run a local model when you self-host.
+**Use the model you already pay for.** Sign in with a Claude or ChatGPT subscription, use a coding plan from Kimi, GLM, MiniMax, OpenCode Go or Fireworks Nexus, bring any API key, or run a local model when you self-host.
 
 **Work where you are.** Use the browser, the [desktop app](https://github.com/ginlix-ai/langalpha/releases) for macOS, Windows and Linux, or Slack, Discord, Telegram, Feishu and iMessage on [LangAlpha.ai](https://langalpha.ai).
 
@@ -212,6 +212,7 @@ Either way, the first run asks where your agent runs, what to install and which 
 | --- | --- |
 | `FMP_API_KEY` | Fundamentals, financial statements, macro and analyst data ([free tier](https://site.financialmodelingprep.com/)) |
 | `DAYTONA_API_KEY` | Cloud sandboxes from [Daytona](https://www.daytona.io/). Without it, sandboxes run in local Docker. Each resource tier builds its own snapshot on first use, or run `make daytona-snapshots` to prebuild them |
+| `DAYTONA_V2_API_KEY` | Cloud sandboxes on Daytona's second platform, which are microVMs. Stopping pauses the sandbox and it resumes in under a second; after a day (`sandbox.daytona_v2.keep_memory_hours` in `agent_config.yaml`) only its disk is kept. It builds one image on first use, or run `make daytona-v2-image` to prebuild it. Used when no other sandbox key is set, or name it in `sandbox.provider` or `sandbox.offered_providers` |
 | `E2B_API_KEY` | Cloud sandboxes from [E2B](https://e2b.dev/), used when no Daytona key is set. Stopping pauses the sandbox and it resumes in about a second. Each resource tier builds its own template on first use, or run `make e2b-templates` to prebuild them. Set `E2B_DOMAIN` (or `E2B_API_URL` and `E2B_SANDBOX_URL`) for a self-hosted E2B, and `sandbox.e2b.max_timeout` in `agent_config.yaml` to your plan's longest run (Hobby 3600 s, the default; Pro 86400 s). Archive is Daytona only. Platform secrets need `E2B_SECRET_NAMESPACE` and a `header` on each catalog entry |
 | `sandbox.offered_providers: ["ssh"]` in `agent_config.yaml`, with `BYOK_ENCRYPTION_KEY` and `PREVIEW_PROXY_BASE_URL` | Computers on your own Linux machines and Macs. Each user authorizes one client key on a VPS, cloud VM, server or Mac (with Remote Login on) and adds it by address or with a one-line command run there; the agent works there as the login user, in a folder of its own, with a Python runtime it installs under `~/.langalpha` on the first start, downloaded from GitHub and PyPI. The server connects only to public addresses unless `sandbox.ssh.allow_private_addresses` is on, which a machine on your own network, or the one running LangAlpha, needs. By default no key this server holds is sent to the machine, so the built-in data tools that need one (FMP) answer `client_unavailable` there, and the keyless ones (Yahoo Finance) work as anywhere. On a deployment you alone use, `sandbox.ssh.trusted_host: true` sends the machines the same keys as any other computer |
 | `BYOK_ENCRYPTION_KEY` and the `claude-code` extra | Claude threads on your own Claude plan through Claude Code, on by default (`features.claude_code_runtime.enabled: false` in `config.yaml` turns it off). The backend needs the `claude-code` extra, which the Docker images leave out by default: run `uv sync --extra claude-code` on your host, or build the images with `INSTALL_CLAUDE_CODE=true` (set it in `.env` for `make up`; it adds about 400 MB to the backend image). Restart the backend, then open Settings → Model access → Connect a subscription → Claude Code and add a setup token: sign in with Claude there, or paste a token you made with `claude setup-token` on any machine. That token is a separate credential made for LangAlpha, stored encrypted for your account: the runtime never reads, refreshes or writes your own Claude Code sign-in. Until a token is saved, the Claude Code models point you to Model access |
@@ -348,7 +349,7 @@ Every model call is assembled in layers, ordered from most stable to most volati
 - **System prompt.** One template, rendered at the guidance level of the model in use.
 - **Thread baseline.** Read once when a turn starts, then frozen: the workspace, your profile, the MCP server roster, the skills manifest, `agent.md` and both memory tiers. When one of them changes later, the agent gets a short row saying what changed and the baseline stays byte-identical. It is rebuilt after a compaction or once 20 rows pile up.
 - **Runtime rows.** Each turn opens with a row giving the time, the market session when it changed, and how long it has been since the last turn, sent the way each provider expects.
-- **Steering.** A message you send while an agent works, main agent or subagent, lands before its next model call.
+- **Steering.** A message you send while an agent works, main agent or subagent, lands before its next model call. Press Option+Enter (Alt+Enter on Windows and Linux) to queue it as the thread's next turn instead.
 - **Compaction.** Old tool arguments are trimmed first, with the originals kept as files. Near the model's limit, older turns fold into a summary, the full transcript is saved, and the summary tells the agent where to read it.
 
 ### Models
@@ -369,8 +370,8 @@ Three dials tune each model, set account-wide or per model in Settings:
 | How you connect | Providers |
 | --- | --- |
 | Subscription sign-in | Claude (Claude Code), ChatGPT (Codex) |
-| Coding plans | Kimi, GLM, MiniMax, OpenCode Go |
-| API key | OpenAI, Anthropic, Gemini, DeepSeek, Qwen (DashScope), Kimi (Moonshot), GLM (Zhipu), MiniMax, OpenRouter, Groq, Cerebras |
+| Coding plans | Kimi, GLM, MiniMax, OpenCode Go, Fireworks Nexus |
+| API key | OpenAI, Anthropic, Gemini, DeepSeek, Qwen (DashScope), Kimi (Moonshot), GLM (Zhipu), MiniMax, OpenRouter, Fireworks, Groq, Cerebras |
 | Local | Ollama, LM Studio, vLLM |
 
 Keys and OAuth tokens are encrypted at rest with pgcrypto.
@@ -425,7 +426,7 @@ An order moves real money, so it gets its own path. Order tools are pinned to di
 - **Approval per order.** Live and staged orders wait for you by default and paper orders do not. Each mode is a switch you control.
 - **Exactly one execution.** An approval mints a short-lived token bound to that attempt, that tool and a hash of those arguments. A changed argument, a replay or a second call fails at the relay.
 - **Broker credentials stay out of the sandbox.** Brokerage OAuth tokens and remote MCP credentials are attached by the relay on the host, so code the agent writes never sees them.
-- **A ledger you can read.** Every attempt, approval, rejection and fill lands on the Orders page, and a reconciler settles orders against the broker's own records.
+- **A ledger you can read.** Every order lands in the Orders tab under Plugins → Brokerages, with its approval, the changes sent to it and its fills, and a reconciler settles orders against the broker's own records.
 
 ### Security
 

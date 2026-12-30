@@ -14,6 +14,7 @@ pytest_plugins = [
     "tests.unit.config.catalog",
 ]
 
+import gc
 import inspect
 import os
 import uuid
@@ -114,6 +115,19 @@ def pytest_runtest_setup(item):
             pytest.fail(f"CI runs every needs_host test, but this runner forbids {missing}")
         if missing:
             pytest.skip(f"{_SANDBOX_SKIP} {missing}; CI runs it")
+
+
+def pytest_collection_finish():
+    """Keep the collected suite out of every garbage collection that follows.
+
+    Collecting it leaves millions of objects, which live as long as the run. A
+    full collection walked them all, stopping the process for over a second
+    wherever it landed, and for longer on a busy CI runner: a test whose own
+    wait was a second or two failed for it. Frozen objects are skipped, so no
+    test may call ``gc.unfreeze()`` and leave them thawed.
+    """
+    gc.collect()
+    gc.freeze()
 
 
 def pytest_terminal_summary(terminalreporter):
@@ -219,11 +233,14 @@ if _live == "0":
     # Endpoint overrides the SDKs fall back to (``src/llms/endpoints.py``), and
     # proxies, which an agent's sandbox sets to route its own traffic: the
     # Claude Code CLI and httpx follow them, so the CLI tests' calls to their
-    # fake API on localhost went to the proxy and were refused.
+    # fake API on localhost went to the proxy and were refused. The Google flags put
+    # every Gemini client on Vertex AI, where a user's own key is refused.
     for _override in (
         "ANTHROPIC_API_URL",
         "OPENAI_BASE_URL",
         "OPENAI_API_BASE",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "GOOGLE_GENAI_USE_ENTERPRISE",
         *(f"{scheme}_proxy" for scheme in ("http", "https", "all")),
         *(f"{scheme}_PROXY" for scheme in ("HTTP", "HTTPS", "ALL")),
     ):
@@ -483,6 +500,7 @@ def mock_computer_manager():
     manager.set_computer_spec = AsyncMock()
     manager.set_computer_always_on = AsyncMock()
     manager.remove_computer_with_workspaces = AsyncMock(return_value=[])
+    manager.move_then_remove = AsyncMock(return_value=None)
     return manager
 
 

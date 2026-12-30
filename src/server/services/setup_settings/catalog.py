@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
-from harness.config.core import KEYED_KINDS, DaytonaConfig, E2BConfig
+from harness.config.core import KEYED_KINDS, DaytonaConfig, DaytonaV2Config, E2BConfig
 from src.tools.web.manifest import CAPABILITY_SEARCH, get_web_providers
 
 #: The saved sandbox choice, exported under the name config already reads.
@@ -15,12 +15,14 @@ INSTALL_GROUPS_SETTING = "LOCAL_INSTALL_GROUPS"
 #: Set once the user finishes the step. Never exported.
 COMPLETED_SETTING = "SETUP_COMPLETED"
 
-#: Key of each kind reached with an API key.
-SANDBOX_KEYS = KEYED_KINDS
 SANDBOX_NAMESPACES = {
     "daytona": DaytonaConfig.ENV_FIELDS["secret_namespace"],
+    "daytona_v2": DaytonaV2Config.ENV_FIELDS["secret_namespace"],
     "e2b": E2BConfig.ENV_FIELDS["secret_namespace"],
 }
+#: Key of each kind the step offers. ``daytona_v2`` is set in the environment
+#: only: the step would show Daytona twice.
+SANDBOX_KEYS = {kind: key for kind, key in KEYED_KINDS.items() if kind != "daytona_v2"}
 
 FMP_KEY = "FMP_API_KEY"
 MONID_KEY = "MONID_API_KEY"

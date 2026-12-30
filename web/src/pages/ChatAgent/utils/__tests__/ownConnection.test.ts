@@ -68,6 +68,18 @@ describe('why it is away', () => {
     expect(ownConnection(machine('stopped', health('asleep'), { kind: 'daytona' }))).toBeNull();
   });
 
+  it('names every way to the connection server that failed, and no other check beside them', () => {
+    const checks = [
+      { name: 'dns_gateway', ok: true, failure: null },
+      { name: 'tcp_gateway', ok: false, failure: 'timed_out' },
+      { name: 'wss_gateway', ok: false, failure: 'http_403' },
+      { name: 'clock', ok: false, failure: 'skew' },
+    ];
+    expect(helperAway(machine('stopped', health('failing', { detail: { checks } })))).toEqual(
+      { reason: 'failing', since: SINCE, why: { checks: [checks[1], checks[2]] } },
+    );
+  });
+
   it('names the first failed check of a failing report, else its last error', () => {
     const checks = [
       { name: 'dns_gateway', ok: true, failure: null },
@@ -75,7 +87,7 @@ describe('why it is away', () => {
       { name: 'sftp', ok: false, failure: 'missing' },
     ];
     expect(helperAway(machine('stopped', health('failing', { detail: { checks, last_error: 'x' } })))).toEqual(
-      { reason: 'failing', since: SINCE, why: { check: checks[1] } },
+      { reason: 'failing', since: SINCE, why: { checks: [checks[1]] } },
     );
     expect(helperAway(machine('stopped', health('failing', { detail: { last_error: 'connect timed out' } })))).toEqual(
       { reason: 'failing', since: SINCE, why: { error: 'connect timed out' } },

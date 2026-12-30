@@ -16,7 +16,7 @@ import { packs } from '../../../scripts/vite-plugins/packs';
 const SRC = path.resolve(__dirname, '../..');
 const MAIN = fs.realpathSync(path.join(SRC, 'locales/en-US.json'));
 const FINANCE = ['customDashboard', 'dashboard', 'marketView', 'orders'];
-const MOVED = ['dashboard', 'marketView', 'orders'];
+const MOVED = ['dashboard', 'marketView'];
 
 function hook(plugin: Plugin, name: 'config' | 'load' | 'transform') {
   const value = plugin[name];
@@ -79,8 +79,8 @@ describe('a build with finance', () => {
       path.join(SRC, 'packs/finance/locales/=translation/en-US.json'),
     ]);
     const keys = Object.keys(sidebarOf(merged!.code));
-    expect(keys.slice(-3)).toEqual(MOVED);
-    expect(keys.slice(0, -3)).toEqual(Object.keys(sidebarOf(fs.readFileSync(MAIN, 'utf8'))));
+    expect(keys.slice(-MOVED.length)).toEqual(MOVED);
+    expect(keys.slice(0, -MOVED.length)).toEqual(Object.keys(sidebarOf(fs.readFileSync(MAIN, 'utf8'))));
   });
 });
 

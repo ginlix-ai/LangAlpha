@@ -2465,3 +2465,188 @@ async def test_another_members_turn_ending_leaves_a_kept_message_kept(
     mine = await _member_run(thread, thread.user_id)
     await _end(thread, mine)
     assert (await _row(db_conn, job))["due"]
+
+
+async def test_another_members_stop_gives_back_only_their_own(thread, db_conn, other_member):
+    """A member who stops their own turn gets back what they queued. A message
+    another member kept for their next move stays theirs, unread."""
+    from src.server.database.runs.lifecycle import request_run_cancel
+
+    first = await _member_run(thread, thread.user_id)
+    kept = await _member_steer(thread, first, "mine", thread.user_id)
+    await _member_stop(thread, first)
+
+    theirs = await _member_run(thread, other_member)
+    await _member_steer(thread, theirs, "theirs", other_member)
+    intent = await request_run_cancel(theirs, thread_id=thread.id)
+
+    assert [s["content"] for s in intent["returned_steers"]] == ["theirs"]
+    row = await _row(db_conn, kept)
+    assert row["status"] == "pending" and row["parked"]
+
+
+# ---------------------------------------------------------------------------
+# A message queued for the next turn
+# ---------------------------------------------------------------------------
+
+
+async def _queued(
+    thread, run_id: str, text: str, *, needs_own_turn: bool = False, attachment: str = "a-1"
+):
+    """``(job id, idempotency key)`` of a message queued behind ``run_id``."""
+    from src.server.database.runs import steers
+    from src.server.handlers.chat.steering import steer_payload
+
+    key = str(uuid.uuid4())
+    result = await steers.admit_steer(
+        thread_id=thread.id,
+        run_id=run_id,
+        payload=steer_payload(
+            text,
+            thread.user_id,
+            platform="web",
+            request_key=key,
+            own_turn={
+                "llm_model": "m-1",
+                "additional_context": [
+                    {"type": "file", "description": "q3.csv", "attachment_id": attachment}
+                ] if needs_own_turn else [],
+            },
+            needs_own_turn=needs_own_turn,
+        ),
+        idempotency_key=f"steer:{key}",
+    )
+    return result["job_id"], f"steer:{key}"
+
+
+async def test_no_run_reads_a_queued_message_and_its_completion_makes_it_due(thread, db_conn):
+    from src.server.database.runs import steers
+
+    run_id = await _run(thread)
+    job_id, _ = await _queued(thread, run_id, "next")
+    steer_id = await _accepted(thread, run_id, "now")
+
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=run_id)
+    assert [str(j["hook_outbox_id"]) for j in takeable] == [steer_id]
+    assert await steers.hold_jobs([job_id], owner=("run", run_id)) == []
+
+    await _end(thread, run_id)
+    assert (await _row(db_conn, job_id))["due"]
+
+    # Nor does a later turn, ahead of its input or as it runs.
+    later = await _run(thread)
+    assert job_id not in [
+        str(j["hook_outbox_id"])
+        for j in await steers.list_takeable_jobs(thread.id, ["steer"], run_id=later)
+    ]
+
+
+async def test_send_now_makes_a_queued_message_a_steer_unless_it_has_files(thread):
+    from src.server.database.runs import steers
+
+    run_id = await _run(thread)
+    plain_id, plain = await _queued(thread, run_id, "plain")
+    _, filed = await _queued(thread, run_id, "filed", needs_own_turn=True)
+    ordering_key = steers.steer_ordering_key(thread.id)
+
+    async def now(key):
+        return await steers.send_steer_now(
+            ordering_key=ordering_key, idempotency_key=key, user_id=thread.user_id
+        )
+
+    assert await now(plain) and not await now(filed)
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=run_id)
+    assert [str(j["hook_outbox_id"]) for j in takeable] == [plain_id]
+
+
+async def test_a_queued_message_is_taken_back_once_and_only_by_its_sender(thread, db_conn):
+    from src.server.database.runs import steers
+
+    run_id = await _run(thread)
+    job_id, key = await _queued(thread, run_id, "undo me", needs_own_turn=True)
+
+    async def take_back(user_id):
+        return await steers.take_back_steer(thread.id, idempotency_key=key, user_id=user_id)
+
+    assert await take_back("someone-else") is None
+    entry = await take_back(thread.user_id)
+    assert entry["content"] == "undo me"
+    assert entry["next_turn"] and entry["needs_own_turn"]
+    assert entry["files"] == [{"name": "q3.csv", "type": "file"}]
+    assert await take_back(thread.user_id) is None
+    assert (await _row(db_conn, job_id))["payload"]["outcome"] == "returned"
+    assert await steers.list_pending_steers(thread.id) == []
+
+
+async def test_a_refused_queued_message_waits_for_the_next_ending_and_says_so(thread, db_conn):
+    from src.server.database.runs import outbox, steers
+    from src.server.database.runs.notification_parking import defer_claimed_job
+
+    run_id = await _run(thread)
+    first, _ = await _queued(thread, run_id, "refused")
+    await _queued(thread, run_id, "behind it")
+    await _end(thread, run_id)
+    [job] = [
+        j for j in await outbox.claim_outbox_jobs(limit=50) if str(j["hook_outbox_id"]) == first
+    ]
+
+    assert await defer_claimed_job(first, attempts=job["attempts"], max_attempts=0) == "exhausted"
+
+    # Neither it nor the one behind it is claimed again on this ending.
+    thread_jobs = [
+        j for j in await outbox.claim_outbox_jobs(limit=50)
+        if str(j["conversation_thread_id"]) == thread.id
+    ]
+    assert thread_jobs == []
+    listed = await steers.list_pending_steers(thread.id)
+    assert [(e["content"], e.get("refused")) for e in listed] == [
+        ("refused", True), ("behind it", None),
+    ]
+    await _end(thread, await _run(thread))
+    assert (await _row(db_conn, first))["due"]
+
+
+async def test_a_queued_messages_file_outlives_the_unsent_sweep_until_it_is_taken_back(thread):
+    from datetime import timedelta
+
+    from src.server.database import chat_attachments as uploads
+    from src.server.database.runs import steers
+
+    async def upload() -> str:
+        upload_id = str(uuid.uuid4())
+        await uploads.create_attachment(
+            attachment_id=upload_id, user_id=thread.user_id, name="q3.csv", mime_type="text/csv",
+            size=1, mode="relay", object_key=None, store_upload_id=None,
+            part_size=None, part_count=None, max_open=10,
+        )
+        await uploads.mark_ready(upload_id, content=b"1")
+        return upload_id
+
+    async def swept() -> list[str]:
+        return [r["attachment_id"] for r in await uploads.expire_unsent(timedelta(0), 10, "x")]
+
+    named, unused = await upload(), await upload()
+    run_id = await _run(thread)
+    _, key = await _queued(thread, run_id, "with a file", needs_own_turn=True, attachment=named)
+
+    assert await swept() == [unused]
+    await steers.take_back_steer(thread.id, idempotency_key=key, user_id=thread.user_id)
+    assert await swept() == [named]
+
+
+async def test_a_message_a_run_holds_or_became_a_turn_cannot_be_taken_back(thread):
+    from src.server.database import pool
+    from src.server.database.runs import steers
+
+    run_id = await _run(thread)
+    held_key = f"steer:{uuid.uuid4()}"
+    held_id = await _accepted(thread, run_id, "being read", key=held_key)
+    assert await steers.hold_jobs([held_id], owner=("run", run_id)) == [held_id]
+    turn_id, turn_key = await _queued(thread, run_id, "already a turn")
+    async with pool.get_db_connection() as conn:
+        assert await steers.claim_steer_for_turn(conn, turn_id, str(uuid.uuid4()))
+
+    for key in (held_key, turn_key):
+        assert await steers.take_back_steer(
+            thread.id, idempotency_key=key, user_id=thread.user_id
+        ) is None

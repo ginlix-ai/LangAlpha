@@ -36,7 +36,7 @@ export interface LayerSending {
 
 /**
  * Where the layer's comments go, and the moves that take them there: the
- * "To:" menu, binding the thread beside, and the writes every pin and card
+ * "To:" menu, keeping a pick for the whole file, and the writes every pin and card
  * makes. The comment being written goes by its own file's destinations, the
  * pinned ones by the frame's.
  */
@@ -45,22 +45,46 @@ export function useLayerSending({ workspaceId, doc, draft, ui, to, onTo }: Layer
   const sender = useArtifactCommentSender();
   const beside = threadOf(sender.beside);
   const destinations = useCommentDestinations(workspaceId, doc);
-  const { bind } = useArtifactBinding();
+  const { bind, unbind } = useArtifactBinding();
   // The agent is on a comment while a turn runs on the thread beside and the
   // comment went there; a turn on another thread is not one this view hears.
   const runningFor = (comment: ArtifactComment) =>
     sender.running && (comment.thread_id ?? beside) === beside;
   const actions = useCommentActions({ workspaceId, sender, sends: ui.sends, entryId: doc.kind === 'drive' ? doc.path : null });
 
-  // Binding makes the thread beside the default for this file's comments.
-  const bindBeside = () => {
-    if (!beside) return;
-    bind.mutate({ workspaceId, target: draft, threadId: beside }, {
-      onError: () => toast({ description: t('pageViewer:comments.bindFailed'), variant: 'destructive' }),
-    });
-    onTo(null);
-  };
-  const forDraft = useDraftDestination(workspaceId, draft, { to, onTo, searchable: useCommentSurface().pickAnyChat === true });
+  const forDraft = useDraftDestination(workspaceId, draft, { to, onTo, anyChat: useCommentSurface().pickAnyChat === true });
+
+  // Binding makes a thread the default for this file's comments: the bot
+  // picked for this one, else the thread beside. This one goes there from
+  // the start, as a pick, so nothing is left to change when the bind lands
+  // and whatever is picked meanwhile stands.
+  const { status, choices, bound } = forDraft;
+  const chosen = status.kind === 'ready' ? choices.find((c) => c.key === status.selected) : undefined;
+  const pickedBot = chosen?.isDefault ? undefined : chosen?.bot;
+  const orSay = (failed: string) => ({ onError: () => toast({ description: failed, variant: 'destructive' }) });
+  const keepFor = (threadId: string, bot: string | null) => ({
+    bot,
+    run: () => {
+      onTo({ threadId });
+      bind.mutate(
+        { workspaceId, target: draft, threadId },
+        orSay(bot ? t('pageViewer:comments.assignFailed', { bot }) : t('pageViewer:comments.bindFailed')),
+      );
+    },
+  });
+  const besideBot = choices.find((c) => c.bot?.thread_id === beside)?.bot;
+
+  // A workspace file is unbound from its header, which nothing else has. This
+  // comment leaves with the rest, unless it was picked to go elsewhere.
+  const release = bound && draft.kind !== 'file'
+    ? {
+      bot: bound.bot,
+      run: () => {
+        if (chosen?.isDefault) onTo(null);
+        unbind.mutate(bound.artifactId, orSay(t('filePanel:artifact.unbindFailed')));
+      },
+    }
+    : null;
 
   return {
     layer: { actions, besideThreadId: beside, destinations, runningFor },
@@ -69,7 +93,10 @@ export function useLayerSending({ workspaceId, doc, draft, ui, to, onTo }: Layer
       choices: forDraft.choices,
       status: forDraft.status,
       onPick: forDraft.onPick,
-      onBindBeside: forDraft.canBind ? bindBeside : null,
+      keep: pickedBot
+        ? keepFor(pickedBot.thread_id, pickedBot.name)
+        : forDraft.canBind && beside ? keepFor(beside, besideBot?.name ?? null) : null,
+      release,
       search: forDraft.search,
     },
   };

@@ -28,9 +28,12 @@ from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
 from src.server.models.command import FailureReason
+from src.server.models.conversation import ThreadSender
+from src.server.models.speed import AsksSpeed
 from src.server.models.thread_post import ThreadPostFile
 from src.server.utils.pg_sanitize import uuid_text
 
+from src.llms.preferences import Speed
 from src.llms.reasoning import ReasoningLevel, TurnEffort
 
 # The key is stored in a UUID column.
@@ -472,7 +475,15 @@ class MentionReport(BaseModel):
     reads them from the post itself, never from here. ``place_files`` are
     the files the call carries that its turn copies onto the bot's
     computer, as the verdict found them; the turn finds them again from
-    the post and copies only those it still carries."""
+    the post and copies only those it still carries. ``caller_id`` is the
+    member who wrote it, which its turn's stamp keeps (``mention.run_metadata``).
+    ``caller`` names them where they are not the bot's owner (a workspace bot's
+    caller, or a teammate calling a person's bot), so its row can say whose
+    call it was. ``hook`` is ``bot_call`` for a call delivered as one, which
+    the turn's stamp keeps so its fallback goes the same way
+    (``hook_jobs.CALL_HOOK``). ``recalled_to`` is how far a workspace bot's
+    turn is told what the bot answered in other chats, which its stamp keeps so
+    the next is told only what is newer (``thread_posts.answers_elsewhere``)."""
 
     kind: Literal["mention"]
     thread_id: str
@@ -483,6 +494,7 @@ class MentionReport(BaseModel):
     post_id: str
     number: int
     sender_name: Optional[str] = None
+    caller_id: Optional[str] = None
     text: str
     parent_post_id: Optional[str] = None
     parent_number: Optional[int] = None
@@ -490,6 +502,9 @@ class MentionReport(BaseModel):
     spot_post_id: Optional[str] = None
     spot_number: Optional[int] = None
     place_files: List[ThreadPostFile] = Field(default_factory=list)
+    caller: Optional[ThreadSender] = None
+    hook: Optional[Literal["bot_call"]] = None
+    recalled_to: Optional[int] = None
 
 
 # What a report-back turn announces, kept on its query row for display only.
@@ -508,7 +523,7 @@ ReportSource = Annotated[
 ]
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(AsksSpeed):
     """Request model for streaming chat endpoint."""
 
     # Identity fields (user_id comes from Bearer token JWT sub claim)
@@ -542,6 +557,15 @@ class ChatRequest(BaseModel):
         "steer probes, whose SSE readers ignore turn events — without this, a "
         "steer racing the workflow's exit silently spawns a turn whose output "
         "(interrupts included) is dropped.",
+    )
+
+    next_turn: bool = Field(
+        default=False,
+        description="Queue this message instead of steering: while a turn runs, "
+        "hold it whole (model, files and context included) and open the "
+        "thread's next turn with it once that turn completes. With no turn "
+        "running it is an ordinary send. Answered with `steering_accepted` "
+        "carrying `next_turn: true`.",
     )
 
     # Idempotency (v4 attempt chain): one logical send = one request_key,
@@ -637,7 +661,7 @@ class ChatRequest(BaseModel):
         default=None,
         description=(
             "Model name from models.json or the user's own models (e.g., "
-            "'minimax-m4', 'claude-sonnet-5-5'). Omitted, the turn runs the "
+            "'minimax-m4', 'claude-sonnet-5-6'). Omitted, the turn runs the "
             "thread's llm_model, else the account default, else the deployment "
             "default. A named model is stored on the thread once the turn is "
             "admitted, so later turns keep it."
@@ -667,11 +691,12 @@ class ChatRequest(BaseModel):
         "to use the thread's effort or the user's Settings.",
     )
 
-    fast_mode: Optional[bool] = Field(
+    speed: Optional[Speed] = Field(
         default=None,
-        description="When True, enables priority service tier for faster "
-        "responses (Codex OAuth models only), for this turn only. Omitted, the "
-        "turn runs the thread's own, else the user's Settings.",
+        description="The speed this turn runs at: `flex` costs less and can wait "
+        "for spare capacity, `fast` answers sooner and costs more. A model "
+        "without it runs Standard. Omitted, the turn runs the thread's own, "
+        "else the user's Settings.",
     )
 
     keep_full_context: bool = Field(
@@ -761,6 +786,38 @@ class ChatRequest(BaseModel):
         default=None,
         description="Build this turn's agent without subagent tools. "
         "Internal use only.",
+    )
+
+    # Internal: the background tasks a turn the server makes is about without
+    # reporting on one, as ``report_source`` does: those a restart stopped, or
+    # one that ended with a follow-up unread. Whose call started them decides
+    # what a bot's turn may do (``bots.teammate_turns``).
+    about_tasks: Optional[List[str]] = Field(
+        default=None,
+        description="The background tasks this server-made turn is about. "
+        "Internal use only.",
+    )
+
+    # Internal: the user chose an answer now over waiting for a computer that
+    # is away (``computer_wait``), so the turn runs without it.
+    without_computer: Optional[bool] = Field(
+        default=None,
+        description="Run without the computer, which is away. Internal use only.",
+    )
+
+    # Internal: the run that waited for its computer which this turn goes on
+    # from. START refuses the turn once a stop ended that wait.
+    resumes_run_id: Optional[str] = Field(
+        default=None,
+        description="The waiting run this turn resumes. Internal use only.",
+    )
+
+    # Internal: how long what is asked has already waited for a computer
+    # (``contracts.status.WAITED_META``), so a turn that carries it out much
+    # later has its orders put to the user.
+    waited_s: Optional[float] = Field(
+        default=None,
+        description="Seconds the message waited for a computer. Internal use only.",
     )
 
     # Internal: the parked steer this turn is posted for. START claims the

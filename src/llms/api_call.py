@@ -1,9 +1,13 @@
+from collections.abc import Awaitable, Callable
 from typing import Any, Dict, Optional, Type, Union, Tuple
 from pydantic import BaseModel
 import asyncio
 import contextlib
 import logging
 import json
+from .client_copy import at_standard_speed, client_speed, refuses_its_speed
+from .error_classification import is_context_overflow, is_retryable_error
+from .provider_errors import is_terminal_refusal
 from .token_counter import extract_token_usage
 from .content_utils import (
     format_llm_content,
@@ -50,6 +54,38 @@ def maybe_disable_streaming(model: object) -> None:
         return
     if hasattr(target, "streaming"):
         target.streaming = False
+
+
+def standard_instead(client: Any, exc: Exception) -> Any | None:
+    """``client`` at standard speed, where ``exc`` may be its speed's doing: no
+    room for the call, too long a wait or a speed no longer offered. None for a
+    refusal of the key or the request, its size among them, for an answer that
+    did not parse, and for a client already at standard."""
+    # A provider short of room answers with a 429, a 5xx or a timeout, as it
+    # does for any passing failure, so each of those counts.
+    about_speed = not isinstance(exc, ValueError) and not is_context_overflow(exc) and (
+        refuses_its_speed(client, exc)
+        or (is_retryable_error(exc) and not is_terminal_refusal(exc))
+    )
+    return at_standard_speed(client) if about_speed else None
+
+
+async def ask_at_its_speed(
+    client: Any, ask: Callable[[Any], Awaitable[Any]], *, timeout: float | None = None
+) -> Any:
+    """``ask(client)``, asked once more at standard speed where that may help
+    (``standard_instead``); any other failure is raised, as one at standard is.
+    ``timeout`` bounds each of the two."""
+    try:
+        async with asyncio.timeout(timeout):
+            return await ask(client)
+    except Exception as exc:
+        standard = standard_instead(client, exc)
+        if standard is None:
+            raise
+        logger.warning("One-shot call left %s speed: %s", client_speed(client), str(exc)[:200])
+    async with asyncio.timeout(timeout):
+        return await ask(standard)
 
 
 async def make_api_call(

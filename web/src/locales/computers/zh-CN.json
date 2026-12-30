@@ -1,5 +1,10 @@
 {
   "computer": {
+    "health": {
+      "networkSlow": "它现在响应较慢，在它上面的操作可能需要更久。",
+      "networkDrops_other": "过去 24 小时内断线 {{count}} 次，可能与 VPN、代理或 Wi-Fi 信号弱有关。",
+      "networkDropsAtLeast": "过去 24 小时内断线至少 {{max}} 次，可能与 VPN、代理或 Wi-Fi 信号弱有关。"
+    },
     "dependencies": {
       "title": "系统依赖",
       "checking": "正在检查系统工具…",
@@ -72,8 +77,6 @@
     "removeWithWorkspaces_other": "移除计算机和 {{count}} 个工作区",
     "removeWorkspaces_one": "这个工作区会一并删除：",
     "removeWorkspaces_other": "这 {{count}} 个工作区会一并删除：",
-    "removeWorkspacesMore_one": "还有 {{count}} 个",
-    "removeWorkspacesMore_other": "还有 {{count}} 个",
     "removeWorkspacesAcknowledgeOne": "我了解 {{name}} 及其中的对话将被永久删除",
     "removeWorkspacesAcknowledge_other": "我了解这 {{count}} 个工作区及其中的对话将被永久删除",
     "removeWorkspacesLoading": "正在查找它上面的工作区…",
@@ -86,6 +89,31 @@
       "stopping": "停止后即可移除。",
       "connecting": "连接成功后才能移除。",
       "disconnecting": "断开连接后才能移除。"
+    },
+    "removeRunning": {
+      "message": "这台计算机上仍在运行：{{chats}}。继续操作会停止这台计算机上的所有运行，未完成的工作会丢失。",
+      "confirm": "停止并移除",
+      "confirmMove": "停止、迁移并移除"
+    },
+    "removeMove": {
+      "list_one": "这台计算机上有 {{count}} 个工作区：",
+      "list_other": "这台计算机上有 {{count}} 个工作区：",
+      "label_one": "如何处理这个工作区",
+      "label_other": "如何处理这些工作区",
+      "to": "迁移到 {{name}}",
+      "toAnother": "迁移到另一台计算机",
+      "destination": "工作区迁移到",
+      "toHint": "文件、对话和设置会一并迁移。",
+      "delete": "删除",
+      "deleteHint": "工作区及其中的对话会被永久删除。",
+      "notMoved": "已安装的依赖、缓存和超过 1 GB 的 Git 历史不会迁移。",
+      "notMovedDeleted": "已安装的依赖和缓存不会迁移，会随这台计算机一起删除。",
+      "fromBackup": "无法连接 {{from}}，因此将从上次备份恢复工作区，不包含此后的更改。",
+      "deleteFilesHint": "删除 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。已迁移工作区的文件夹副本和你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。",
+      "confirm": "迁移并移除",
+      "moving": "正在迁移工作区…",
+      "progress": "正在迁移 {{workspace}}（第 {{n}} 个，共 {{total}} 个）",
+      "progressHint": "可以关闭此窗口。全部迁移完成后会移除这台计算机。"
     },
     "removeHomeFiles": {
       "failed": "{{mac}} 离线期间在这台计算机上写的文件没能复制到 Home。移除这台计算机会删除它们。",
@@ -126,7 +154,12 @@
       "installation": "安装状态",
       "checkHint": "检查 Python、工具和托管文件。",
       "healthy": "安装正常",
-      "repair": "需要修复安装",
+      "problems_one": "{{count}} 项需要修复",
+      "problems_other": "{{count}} 项需要修复",
+      "fix_one": "修复 {{count}} 个问题",
+      "fix_other": "修复 {{count}} 个问题",
+      "fixing": "正在修复…",
+      "startFailed": "无法重新开启自动启动。请在电脑上打开“开始”菜单，选择“Fix {{brand}}”。",
       "checked": "检查时间 {{time}}",
       "results": "查看结果",
       "review": "查看并修复"
@@ -241,6 +274,14 @@
       "archive": "归档"
     },
     "ssh": {
+      "newCommand": "获取新命令",
+      "anyMachine": "任何 Windows、Linux 或 Mac 计算机",
+      "runOnPc": "在你的 Windows 电脑上用 PowerShell 运行",
+      "windowsNote": "需要 WSL，即 Windows 自带的 Linux 支持。如果没有，命令可以帮你安装，装完需要重启电脑。",
+      "helperUnreachable": "连接没有建立。请确认这台电脑已唤醒并联网，并且没有被 VPN 或防火墙拦截。",
+      "whichCommand": "计算机的系统",
+      "linuxWithNode": "Linux，已安装 Node.js",
+      "linuxWithoutNode": "Linux，没有 Node.js",
       "checkRuntime": "检查安装",
       "checkingRuntime": "检查中…",
       "repairRuntime": "修复安装",
@@ -253,6 +294,8 @@
       "checkPassed": "通过",
       "checkProblem": "需要修复",
       "checkSkipped": "未检查",
+      "checkStart": "自动启动",
+      "checkTurnedOff": "已关闭",
       "checkPython": "Python 3.12",
       "checkPackages": "Python 依赖包",
       "checkTools": "命令行工具",
@@ -269,19 +312,65 @@
       "tunnelBadge": "隧道"
     },
     "remoteControl": {
+      "title": "远程控制这台 Mac",
+      "title_pc": "远程控制这台电脑",
+      "intro": "{{brand}} Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
+      "intro_pc": "{{brand}} Agent 会在这台电脑上的 Linux 环境中工作，并能访问 {{account}} 在 Windows 中的文件和命令。",
+      "meansLabel": "这意味着",
+      "meansAccess": "它可以运行任何命令，在任何文件夹中读取或修改 {{account}} 有权访问的任何文件。它的工作会放在你选择的文件夹里，但这台 Mac 上没有任何机制把它限制在那里。",
+      "meansAccess_pc": "它可以运行命令，也可以在任何文件夹中读取或修改 {{account}} 的 Windows 文件。它的工作会放在你选择的文件夹里，但这台电脑上没有任何机制把它限制在那里。",
+      "meansBackground": "关闭 {{brand}} 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
+      "meansBackground_pc": "关闭 {{brand}} 后它仍会继续工作，只要你已登录 Windows 且电脑处于唤醒状态。每次登录都会自动启动，直到你将它关闭。",
+      "meansCredentials": "它可以读取命令行工具为 {{account}} 保存的内容，例如 Git 和云服务的登录信息，也能访问你的家庭或办公网络。",
+      "insecure": "远程控制要求服务器地址以 https 开头，这台 Mac 才能信任收到的配对信息。",
+      "insecure_pc": "远程控制要求服务器地址以 https 开头，这台电脑才能信任收到的配对信息。",
       "meansAccount": "任何登录你的 {{brand}} 账号的人都可以指挥它。",
       "stopLabel": "如何停止",
       "stop": "你可以随时在 {{brand}} 菜单中暂停它，也可以在“系统设置 > 通用 > 登录项”中关闭。在 {{brand}} 中移除这台计算机会关闭远程控制，并从这台 Mac 上删除它的密钥。",
+      "stop_pc": "你可以随时通过通知区域中的 {{brand}} 图标暂停它。在 {{brand}} 中移除这台计算机会关闭远程控制。文件会留在 Linux 环境中，直到你在 Windows“设置 > 应用 > 安装的应用”中卸载“{{brand}} on this PC”。",
       "folderPrompts": "macOS 可能会询问是否允许 {{brand}} 访问“文稿”“桌面”等文件夹。你可以拒绝：Agent 自己的文件夹不需要这项权限。",
+      "folderPrompts_pc": "如果这台电脑还没有 WSL（Windows 中运行 Linux 的组件），Windows 会请你授权一次，并需要重启一次。",
       "previewNotice": "远程控制仍处于预览阶段，我们正在加入更多安全保护。在此之前，Agent 拥有与你相同的访问权限，因此请只在可以接受这一点的 Mac 上开启。",
-      "acknowledge": "我了解 {{brand}} 的 Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
+      "previewNotice_pc": "远程控制仍处于预览阶段，我们正在加入更多安全保护。在此之前，Agent 拥有与你相同的访问权限，因此请只在可以接受这一点的电脑上开启。",
+      "acknowledge": "我了解 {{brand}} Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
+      "acknowledge_pc": "我了解 {{brand}} Agent 能以 {{account}} 的身份在这台电脑上运行命令、修改文件。",
       "turningOn": "正在开启远程控制…",
       "connecting": "正在连接这台 Mac…",
       "needsApproval": "需要你在 macOS 中确认。请在“系统设置 > 通用 > 登录项”中允许 {{brand}} 在后台运行，然后点击“继续”。",
       "continue": "继续",
       "pairedElsewhere": "已连接到其他账号",
       "removeTurnsOff": "这台 Mac 上的远程控制也会随之关闭。",
-      "anotherMacHint": "要添加另一台 Mac，请在那台 Mac 上<download>下载桌面应用</download>，并在应用中打开此表单。"
+      "removeTurnsOff_pc": "这台电脑上的远程控制也会随之关闭。Linux 环境会保留，直到你在 Windows“设置 > 应用 > 安装的应用”中卸载“{{brand}} on this PC”。",
+      "anotherMacHint": "要添加另一台 Mac，请在那台 Mac 上<download>下载桌面应用</download>，并在应用中打开此表单。",
+      "anotherMacHint_pc": "要添加另一台电脑，请在那台电脑上<download>下载桌面应用</download>，并在应用中打开此表单。",
+      "linux": {
+        "toggle": "使用你已有的 Linux 环境",
+        "label": "Agent 在哪里工作",
+        "new": "{{brand}} 自己的环境",
+        "newHint": "与你自己的 Linux 分开。",
+        "recommended": "推荐",
+        "ownHint": "Agent 会和你已有的内容一起工作，也能修改它们。"
+      },
+      "steps": {
+        "windows": "正在检查 Windows",
+        "windowsDone": "Windows 已就绪",
+        "confirmHint": "{{brand}} 会弹出窗口请你确认。",
+        "windowsHint": "Windows 可能会请你授权。",
+        "download": "正在下载 Linux 环境",
+        "downloadDone": "Linux 环境已下载",
+        "linux": "正在设置 Linux",
+        "linuxDone": "Linux 已设置好",
+        "linuxHint": "可能需要几分钟。",
+        "connect": "正在连接这台电脑",
+        "connectDone": "已连接",
+        "keepOpen": "完成之前，请不要关闭 {{brand}}。"
+      },
+      "restart": {
+        "title": "重启这台电脑以完成设置",
+        "carriesOn": "WSL（Windows 中运行 Linux 的组件）已安装，重启后即可使用。之后 {{brand}} 会再次打开，并自动继续设置。",
+        "comeBack": "WSL（Windows 中运行 Linux 的组件）已安装，重启后即可使用。之后请打开 {{brand}}，再次选择“重新连接”。",
+        "now": "立即重启"
+      }
     },
     "card": {
       "disk": "磁盘",
@@ -299,6 +388,7 @@
       "takeBack": "收回该文件夹",
       "takeBackDesc": "继续使用 {{folder}}。如果另一台计算机正在使用它，那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
       "takeBackOwned": "继续使用 {{folder}}。另一台计算机正在使用它，可能来自另一个 {{brand}} 账户或服务器。那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
+      "takeBackUnfinished": "继续使用 {{folder}}。目前占用它的是一次未完成的 {{brand}} 设置。如果该设置仍在进行，它将无法完成。文件夹中的文件会保留。",
       "newFolder": "使用新文件夹",
       "newFolderDesc": "在这台机器上的另一个文件夹中重新开始。旧文件夹保持原样。",
       "newFolderLabel": "新文件夹",
@@ -312,6 +402,23 @@
       "submitting": "正在重新安装..."
     },
     "reconnect": {
+      "fix": {
+        "open": "在这台电脑上修复",
+        "useCommand": "使用命令",
+        "here": "如果你正在使用这台电脑，{{brand}} 可以检查并重新启动连接。你的文件会保留在原处。",
+        "elsewhere": "正在使用手机或其他电脑？请在这台 Windows 电脑上打开“开始”菜单，选择“Fix {{brand}}”。",
+        "there": "请在这台 Windows 电脑上打开“开始”菜单，选择“Fix {{brand}}”。它会检查并重新启动连接。你的文件会保留在原处。",
+        "opened": "正在等待电脑连接。浏览器可能会先询问是否打开修复程序。",
+        "notOpened": "没有打开？请打开“开始”菜单，选择“Fix {{brand}}”，或使用命令。",
+        "connected": "{{name}} 已重新连接。",
+        "thisPc": "{{brand}} 可以检查这台电脑上的连接并重新启动。你的文件会保留在原处。",
+        "setUpAgain": "重新设置",
+        "restarting": "正在重新连接这台电脑，可能需要一分钟。",
+        "stillAway": "还是没有连上？请重新设置。"
+      },
+      "runThere": "以 {{username}} 身份在那台计算机上运行",
+      "runOnPc": "在那台电脑上用 PowerShell 运行",
+      "reinstalls": "如果辅助程序损坏或丢失，这条命令会重新安装它。",
       "title": "重新连接 {{name}}",
       "desc": "将这台计算机重新连接到它的机器。它的文件夹和工作区保持不变。",
       "onThatMac": "{{name}} 由其 Mac 上的 {{brand}} 应用连接。请在那台 Mac 上打开 {{brand}}，并在那里选择重新连接。",
@@ -320,16 +427,22 @@
       "submit": "重新连接",
       "submitting": "正在重新连接...",
       "moveToMac": "移到这台 Mac",
+      "moveToMac_pc": "移到这里",
       "moveToMachine": "移到这台机器",
       "notThisMac": "这台 Mac 不是 {{name}} 原来所在的 Mac：它的文件夹和文件不在这里。工作区文件会从备份恢复；从未备份的内容仍留在原来的 Mac 上。",
+      "notThisMac_pc": "{{name}} 原来在另一个 Linux 环境中：它的文件夹和文件不在这个环境里。工作区文件会从备份恢复；从未备份的内容仍留在原来的环境中。",
       "notThisMachine": "这不是 {{name}} 原来所在的机器：它的文件夹和文件不在这里。工作区文件会从备份恢复；从未备份的内容仍留在原来的机器上。",
       "notThisMacNoBackup": "这台 Mac 不是 {{name}} 原来所在的 Mac：它的文件夹和文件不在这里。这台计算机未开启备份，工作区文件会留在原来的 Mac 上；之前备份过的工作区会提供恢复该备份的选项。",
+      "notThisMacNoBackup_pc": "{{name}} 原来在另一个 Linux 环境中：它的文件夹和文件不在这个环境里。这台计算机未开启备份，工作区文件会留在原来的环境中；之前备份过的工作区会提供恢复该备份的选项。",
       "notThisMachineNoBackup": "这不是 {{name}} 原来所在的机器：它的文件夹和文件不在这里。这台计算机未开启备份，工作区文件会留在原来的机器上；之前备份过的工作区会提供恢复该备份的选项。",
       "moveDesc": "把这台计算机移到下面这台机器。确认后它会在那里启动。",
       "keepBothMacNote": "如要两台都保留，可将这台 Mac 添加为一台独立的计算机，再在 {{name}} 原来所在的 Mac 上重新连接它。",
+      "keepBothMacNote_pc": "如要两者都保留，可将这个环境添加为新计算机，再在原来的环境中重新连接 {{name}}。",
       "keepBothNote": "如要两台都保留，可将这台机器添加为一台独立的计算机，再将 {{name}} 重新连接到原来的机器。",
       "addThisMac": "将这台 Mac 添加为新计算机",
-      "addThisMachine": "将这台机器添加为新计算机"
+      "addThisMac_pc": "将这台电脑添加为新计算机",
+      "addThisMachine": "将这台机器添加为新计算机",
+      "otherPc": "{{name}} 是另一台电脑"
     },
     "removeHome": {
       "label": "Home 迁移到",
@@ -339,6 +452,17 @@
     },
     "needsComputer": {
       "body": "工作区需要放在一台计算机上，而你还没有计算机。请先添加一台计算机，再创建工作区。"
+    },
+    "helperUpdates": {
+      "label": "自动更新辅助程序",
+      "onHint": "{{name}} 空闲时会自动安装新版本，期间会断开几秒。",
+      "onNewer": "{{name}} 空闲后会安装辅助程序 {{newer}}，期间会断开几秒。",
+      "failed": "上次辅助程序更新未成功，{{name}} 仍在使用之前的版本，每天会重试一次。",
+      "offHint": "{{name}} 会保留现在的辅助程序版本。",
+      "offNewer": "辅助程序 {{newer}} 已可用，打开此开关即可安装。",
+      "packageNewer": "辅助程序 {{newer}} 已可用。要立即安装，请在这台机器上运行以下命令。如果开启了系统自动更新，之后也会自动更新辅助程序。",
+      "command": "更新命令",
+      "saveFailed": "无法更改辅助程序更新设置"
     },
     "connectionDetails": {
       "title": "连接",
@@ -359,11 +483,18 @@
       "passed": "通过",
       "logLines_other": "{{count}} 行日志"
     },
-    "tierAutomatic": "自动（跟随你的套餐）"
+    "tierAutomatic": "自动（跟随你的套餐）",
+    "runtimeNote": {
+      "packages": "Python 更新已暂缓，因为 {{packages}} 无法一起迁移。",
+      "space": "Python 更新已暂缓，因为这台计算机的可用空间不足。",
+      "other": "Python 更新没有完成。",
+      "next": "这台计算机会继续使用原来的环境，下次启动时会再试，每天最多一次。想现在就试，请修复安装。",
+      "tried": "上次尝试：{{time}}。"
+    }
   },
   "homePlacement": {
     "onCloud": "{{mac}} 暂时无法连接，Chief of Staff Agent 目前在 {{cloud}} 上工作。它写的文件会在 {{mac}} 恢复后复制到那里的 Home。",
-    "waiting": "{{mac}} 暂时无法连接，Chief of Staff Agent 正在等它恢复，现在发送的消息不会运行。",
+    "waiting": "{{mac}} 暂时无法连接，Chief of Staff Agent 正在等它恢复，现在发送的消息会在它恢复后运行。",
     "handedBack_one": "在 {{cloud}} 上写的 {{count}} 个文件已复制到 {{mac}} 的 Home/{{folder}}。",
     "handedBack_other": "在 {{cloud}} 上写的 {{count}} 个文件已复制到 {{mac}} 的 Home/{{folder}}。",
     "leftOnCloud": "以下文件太大，没有复制，仍留在 {{cloud}} 上：{{files}}。",
@@ -376,9 +507,59 @@
     "ranOn": "在 {{cloud}} 上运行",
     "addComputer": "添加计算机",
     "setUpThisMac": "设置这台 Mac",
+    "setUpThisMac_pc": "设置这台电脑",
     "openComputer": "打开 {{name}}"
   },
   "workspace": {
     "quotaNoneLeft": "已用完"
+  },
+  "thisMac": {
+    "restart": "重启连接",
+    "restartAndSend": "重启并重新发送",
+    "resume": "恢复",
+    "resumeAndSend": "恢复并重新发送",
+    "openLoginItems": "打开登录项",
+    "openLoginItemsAndSend": "打开登录项并重新发送",
+    "tryAgain": "重试",
+    "seeWhy": "查看原因",
+    "sendsOnceConnected": "连上后会自动发送你的消息。",
+    "notSent": "等待时间过长，你的消息没有发送。",
+    "stopped": {
+      "title": "这台 Mac 上的 {{brand}} 连接已停止",
+      "title_pc": "这台电脑上的 {{brand}} 连接已停止",
+      "body": "你的 Mac 没有问题，重启连接即可继续使用。",
+      "body_pc": "你的电脑没有问题，重启连接即可继续使用。",
+      "manual": "你的 Mac 没有问题。请在 {{brand}} 菜单中先暂停远程控制，再恢复。更新应用后会自动处理。",
+      "manual_pc": "你的电脑没有问题。请通过通知区域中的 {{brand}} 图标先暂停远程控制，再恢复。"
+    },
+    "reconnecting": {
+      "title": "正在重新连接这台 Mac",
+      "title_pc": "正在重新连接这台电脑",
+      "body": "通常只需几秒。",
+      "body_pc": "可能需要一分钟。"
+    },
+    "keepsStopping": {
+      "title": "这台 Mac 上的连接反复中断",
+      "title_pc": "这台电脑上的连接反复中断",
+      "body": "重启连接没有解决问题。请重启你的 Mac，然后重试。",
+      "body_pc": "重启连接没有解决问题。请重启你的电脑，然后重试。"
+    },
+    "paused": {
+      "title": "这台 Mac 的远程控制已暂停",
+      "title_pc": "这台电脑的远程控制已暂停",
+      "body": "恢复后，{{brand}} 就能继续在这里工作。",
+      "manual": "请在 {{brand}} 菜单中恢复。",
+      "manual_pc": "请通过通知区域中的 {{brand}} 图标恢复。"
+    },
+    "held": {
+      "title": "macOS 不允许 {{brand}} 在后台运行",
+      "body": "请在“登录项”中打开 {{brand}}，它才能在这里工作。",
+      "manual": "请在“系统设置”的“通用”>“登录项”中打开 {{brand}}。"
+    },
+    "noRoute": {
+      "title": "{{brand}} 在这台 Mac 上无法连接",
+      "title_pc": "{{brand}} 在这台电脑上无法连接",
+      "body": "请先确认已联网，再换个网络或关闭 VPN 试试。"
+    }
   }
 }

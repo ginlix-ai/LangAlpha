@@ -42,7 +42,7 @@ impl PairError {
     pub fn user_message(&self) -> String {
         match self {
             Self::Deployment(sentence) => sentence.clone(),
-            Self::Unreachable(host) => format!("Could not reach LangAlpha at {host}."),
+            Self::Unreachable(host) => format!("Could not reach {host}."),
             Self::Local(_) => LOCAL_FAILURE.into(),
         }
     }
@@ -137,11 +137,20 @@ pub async fn offer(
     }
 }
 
+// A retry can receive a different offer for the same tunnel during rollout.
+// Let the server diagnose the route this helper actually accepted.
+fn confirmation(mut form: Form, paired: &Paired) -> Form {
+    form.push(("tunnel_id", paired.tunnel_id.clone()));
+    if paired.settings.websocket != crate::folder::WebSocket::Disabled {
+        form.push(("gateway_wss", "1".into()));
+    }
+    form
+}
+
 /// Asks the deployment to connect through the tunnel, which is being held.
 pub async fn confirm(offer: &Offer) -> Result<(), PairError> {
     info!("Asking the deployment to connect through the tunnel");
-    let mut form = offer.report.clone();
-    form.push(("tunnel_id", offer.paired.tunnel_id.clone()));
+    let form = confirmation(offer.report.clone(), &offer.paired);
     let answered = offer.run.post("report", form).await;
     match answered.and_then(|(code, body)| confirmed(code, &body)) {
         // A refusal settled the pairing on the deployment's side. The cue
@@ -263,7 +272,7 @@ fn confirmed(code: u16, body: &str) -> Result<(), PairError> {
 /// The deployment's refusal in its own sentence, where it gave one.
 fn refused(code: u16, body: &str) -> PairError {
     PairError::Deployment(if body.is_empty() || body.len() > SENTENCE_LIMIT {
-        format!("LangAlpha could not pair this machine (error {code}). Try again.")
+        format!("The server could not pair this machine (error {code}). Try again.")
     } else {
         body.into()
     })
@@ -286,7 +295,7 @@ fn redirected(location: &str) -> PairError {
         Some(to) => format!(
             "The server redirected to {to}. If that is the right address, pair again with it."
         ),
-        None => "The server redirected without naming an address. Pair again with the address LangAlpha shows.".into(),
+        None => "The server redirected without naming an address. Pair again with the address Settings shows.".into(),
     })
 }
 
@@ -393,11 +402,22 @@ mod tests {
                 gateway_port: 2222,
                 gateway_pin: pin,
                 authorized_key: authorized.clone(),
-                api: None,
-                keep_awake: None,
+                settings: Default::default(),
                 removed: None,
             }
         );
+        let direct = confirmation(Vec::new(), &paired);
+        assert_eq!(direct, vec![("tunnel_id", paired.tunnel_id)]);
+        for offer in ["gateway_wss=1", "gateway_wss_host=api.example.org"] {
+            let with_wss = tunnel(200, &format!("{answer}\n{offer}"), authorized.clone()).unwrap();
+            assert_eq!(
+                confirmation(Vec::new(), &with_wss),
+                vec![
+                    ("tunnel_id", with_wss.tunnel_id),
+                    ("gateway_wss", "1".into())
+                ]
+            );
+        }
         let taken = "This account already has 5 machines connecting out to LangAlpha.";
         let refused = tunnel(409, taken, authorized.clone()).unwrap_err();
         assert_eq!(refused.user_message(), taken);
@@ -419,12 +439,12 @@ mod tests {
         let page = format!("<html>{}</html>", "x".repeat(SENTENCE_LIMIT));
         assert_eq!(
             refused(502, &page).user_message(),
-            "LangAlpha could not pair this machine (error 502). Try again."
+            "The server could not pair this machine (error 502). Try again."
         );
         assert_eq!(
             PairError::Unreachable(host("https://example.com:8443/api/script").into())
                 .user_message(),
-            "Could not reach LangAlpha at example.com:8443."
+            "Could not reach example.com:8443."
         );
         let local = PairError::Local(anyhow!("writing /Users/me/x: Permission denied"));
         assert_eq!(local.user_message(), LOCAL_FAILURE);
@@ -510,7 +530,7 @@ mod tests {
         );
         assert_eq!(
             said("/other"),
-            "The server redirected without naming an address. Pair again with the address LangAlpha shows."
+            "The server redirected without naming an address. Pair again with the address Settings shows."
         );
     }
 

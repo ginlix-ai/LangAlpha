@@ -10,8 +10,6 @@ about whether a call has already been sent to a vendor.
 from __future__ import annotations
 
 import logging
-from base64 import urlsafe_b64decode, urlsafe_b64encode
-from datetime import datetime
 from typing import Any, Sequence
 from uuid import UUID
 
@@ -55,17 +53,36 @@ _DECISIONS = {
 # the answer back to the attempt that was asked.
 CONFIRM_TOKEN_KEY = "confirm_token"
 
-# One page bound, here rather than at the router: the ceiling protects the
-# index this list is served from, so it belongs to the statement that uses it.
-PAGE_SIZE = 50
-_MAX_PAGE_SIZE = 200
+# Where the broker took the call: from here its status is the order's, not its
+# own. ``pending_confirm`` and ``unknown`` are left out: the first still asks
+# somebody something, and nobody knows whether the second was taken.
+TAKEN_STATUSES: tuple[AttemptStatus, ...] = (
+    AttemptStatus.SUBMITTED,
+    AttemptStatus.WORKING,
+    AttemptStatus.PARTIALLY_FILLED,
+    AttemptStatus.FILLED,
+    AttemptStatus.CANCELLED,
+    AttemptStatus.EXPIRED,
+    AttemptStatus.HANDED_OFF,
+)
+
+
+def renamed_sql(call: str) -> str:
+    """``call`` is a change the broker took and answered with a new id for the order.
+
+    The order it changed has ended under the old id, so this is the one row that
+    stands for the new one.
+    """
+    return f"""({call}.action = '{OrderAction.REPLACE}' AND {call}.status = ANY(%(taken)s)
+        AND {call}.vendor_order_id <> {call}.order_json ->> 'target_ref')"""
 
 
 def row_as_json(row: dict[str, Any] | None) -> dict[str, Any] | None:
     """UUIDs as strings at the boundary, so a row is JSON-serializable as read.
 
-    Shared with ``order_reconciliation``: the two modules write different
-    statements against the same table and hand their rows to the same readers.
+    Shared with ``order_reconciliation`` and ``order_history``: the modules make
+    different statements against the same table and hand their rows to the same
+    readers.
     """
     if row is None:
         return None
@@ -457,8 +474,13 @@ async def complete_attempt(
             return row_as_json(await cur.fetchone())
 
 
-async def refuse_attempt(attempt_id: str, reason: str) -> dict[str, Any] | None:
+async def refuse_attempt(
+    attempt_id: str, reason: str, *, code: str | None = None
+) -> dict[str, Any] | None:
     """End an attempt that never reached a vendor, naming why.
+
+    ``reason`` is worded for the agent. ``code`` is what the app words for a
+    person, in their own language.
 
     The absence of an answer is one of these: an interrupt that came back
     without a decision for this attempt is refused, never approved.
@@ -477,7 +499,7 @@ async def refuse_attempt(attempt_id: str, reason: str) -> dict[str, Any] | None:
                 RETURNING {_COLUMNS}
                 """,
                 (
-                    SafeJson({"kind": "policy", "message": reason}),
+                    SafeJson({"kind": "policy", "code": code, "message": reason}),
                     attempt_id,
                 ),
             )
@@ -770,39 +792,48 @@ async def fetch_attempt_status(attempt_id: str) -> dict[str, Any] | None:
 
 
 async def latest_attempt_for_vendor_order(
-    user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None
+    user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None, follow_changes: bool
 ) -> str | None:
-    """The newest attempt of this user's that owns a vendor order id, or None.
+    """The attempt of this user's that placed the order a vendor order id names, or None.
 
     An amend names an order somebody already placed, and this is what turns
     that name back into the attempt that placed it, so a cancel and its
     placement read as one order's history rather than two unrelated rows. The
     account is part of that name: an order id is unique only within one.
+
+    Some brokers give an order a new id when it is changed, and only the
+    replace learned that one. With ``follow_changes`` the answer for it is the
+    placement that was changed, and without it None. Whichever call got the id
+    last is asked, since an id can come round again.
     """
     if not (vendor_order_id or "").strip() or not (vendor or "").strip():
         return None
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                """
-                SELECT attempt_id FROM order_attempts
-                 WHERE user_id = %s AND vendor = %s
-                   AND account_ref IS NOT DISTINCT FROM %s
-                   AND vendor_order_id = %s
-                   AND action = ANY(%s)
+                f"""
+                SELECT CASE WHEN action = ANY(%(creating)s) THEN attempt_id
+                            WHEN %(follow)s THEN parent_attempt_id END
+                  FROM order_attempts AS call
+                 WHERE user_id = %(user)s AND vendor = %(vendor)s
+                   AND account_ref IS NOT DISTINCT FROM %(account)s
+                   AND vendor_order_id = %(order)s
+                   AND (action = ANY(%(creating)s) OR {renamed_sql("call")})
                  ORDER BY created_at DESC, attempt_id DESC
                  LIMIT 1
                 """,
-                (
-                    user_id,
-                    vendor,
-                    account_ref,
-                    vendor_order_id,
-                    [str(a) for a in CREATING_ACTIONS],
-                ),
+                {
+                    "user": user_id,
+                    "vendor": vendor,
+                    "account": account_ref,
+                    "order": vendor_order_id,
+                    "creating": [str(a) for a in CREATING_ACTIONS],
+                    "taken": [str(s) for s in TAKEN_STATUSES],
+                    "follow": follow_changes,
+                },
             )
             row = await cur.fetchone()
-    return None if row is None else str(row[0])
+    return str(row[0]) if row and row[0] else None
 
 
 async def latest_attempt_for_confirm_token(
@@ -904,90 +935,3 @@ async def find_open_thread_order(
                 },
             )
             return row_as_json(await cur.fetchone())
-
-
-def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
-    """The ``(created_at, attempt_id)`` keyset a cursor names, or None for none.
-
-    The token is base64url rather than the bare ``<created_at>|<attempt_id>``
-    it wraps, because that timestamp carries a ``+`` for its UTC offset and an
-    unencoded ``+`` in a query string arrives as a space. Malformed raises
-    instead of falling back to no keyset: serving page one again for a cursor
-    the caller believed in is an infinite loop, not an error they can see.
-    """
-    if not cursor:
-        return None
-    try:
-        raw = urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise ValueError("malformed cursor") from exc
-    created, _, attempt_id = raw.partition("|")
-    try:
-        return datetime.fromisoformat(created), str(UUID(attempt_id))
-    except ValueError as exc:
-        raise ValueError("malformed cursor") from exc
-
-
-def encode_cursor(row: dict[str, Any]) -> str:
-    created = row.get("created_at")
-    stamp = created.isoformat() if hasattr(created, "isoformat") else str(created)
-    raw = f"{stamp}|{row.get('attempt_id')}"
-    return urlsafe_b64encode(raw.encode()).decode().rstrip("=")
-
-
-async def list_attempts(
-    user_id: str,
-    *,
-    vendor: str | None = None,
-    mode: str | None = None,
-    status: Sequence[str] | None = None,
-    asset_class: str | None = None,
-    thread_id: str | None = None,
-    cursor: str | None = None,
-    limit: int = PAGE_SIZE,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """One page of a user's attempts, newest first, plus the next cursor.
-
-    Keyset rather than OFFSET: the list is ordered by the same
-    ``(user_id, created_at DESC)`` index it filters on, and a row inserted
-    mid-scroll would otherwise shift every page after it.
-    """
-    limit = max(1, min(int(limit or PAGE_SIZE), _MAX_PAGE_SIZE))
-    where = ["user_id = %s"]
-    params: list[Any] = [user_id]
-    if vendor:
-        where.append("vendor = %s")
-        params.append(vendor)
-    if mode:
-        where.append("mode = %s")
-        params.append(mode)
-    if status:
-        where.append("status = ANY(%s)")
-        params.append(list(status))
-    if asset_class:
-        where.append("order_json ->> 'asset_class' = %s")
-        params.append(asset_class)
-    if thread_id:
-        where.append("thread_id = %s")
-        params.append(thread_id)
-    keyset = decode_cursor(cursor)
-    if keyset is not None:
-        where.append("(created_at, attempt_id) < (%s, %s)")
-        params.extend(keyset)
-    params.append(limit + 1)
-
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                SELECT {_COLUMNS} FROM order_attempts
-                 WHERE {" AND ".join(where)}
-                 ORDER BY created_at DESC, attempt_id DESC
-                 LIMIT %s
-                """,
-                params,
-            )
-            rows = [row_as_json(row) for row in await cur.fetchall()]
-    if len(rows) > limit:
-        return rows[:limit], encode_cursor(rows[limit - 1])  # type: ignore[arg-type]
-    return rows, None  # type: ignore[return-value]

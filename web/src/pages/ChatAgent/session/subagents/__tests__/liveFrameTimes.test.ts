@@ -40,9 +40,13 @@ function setup() {
       updateSubagentCard,
       atMs,
     });
+  const text = (content: string, finishReason?: string) =>
+    handleSubagentMessageChunk({
+      taskId: TASK, assistantMessageId: MESSAGE, contentType: 'text', content, finishReason, refs, updateSubagentCard,
+    });
   const message = () => refs.subagentStateRefs![TASK].messages.find((m) => m.id === MESSAGE) as Record<string, unknown>;
   const thought = () => Object.values(message().reasoningProcesses as Record<string, Record<string, unknown>>)[0];
-  return { refs, calls, signal, message, thought };
+  return { refs, calls, signal, text, message, thought };
 }
 
 describe('live subagent thought times', () => {
@@ -82,5 +86,40 @@ describe('live subagent thought times', () => {
     calls(2_000, 'a');
     calls(3_000, 'b');
     expect(message()).toMatchObject({ openedAtMs: 2_000 });
+  });
+});
+
+describe('a subagent reply that stopped short', () => {
+  it.each([
+    ['said nothing', '', 'refusal'],
+    ['replays its finish on its text', 'Revenue was $1', 'length'],
+  ])('marks the card: one that %s', (_name, content, finishReason) => {
+    const { refs, message } = setup();
+    handleSubagentMessageChunk({
+      taskId: TASK, assistantMessageId: MESSAGE, contentType: 'text', content, finishReason, refs, updateSubagentCard: vi.fn(),
+    });
+    expect(message()).toMatchObject({ stopped: finishReason });
+  });
+});
+
+describe('how a live subagent reply ended', () => {
+  it('says a reply was cut off until the task writes on', () => {
+    const { text, message } = setup();
+    text('Half an ans');
+    text('', 'length');
+    expect(message().stopped).toBe('length');
+
+    // Claude Code asks for the rest by itself, and its reply sends no finish.
+    text('wer, and the rest.');
+    expect(message()).toMatchObject({ content: 'Half an answer, and the rest.' });
+    expect(message().stopped).toBeUndefined();
+  });
+
+  it('says so when the rest is cut off too', () => {
+    const { text, message } = setup();
+    text('Half', 'length');
+    text(' and more');
+    text('', 'length');
+    expect(message().stopped).toBe('length');
   });
 });

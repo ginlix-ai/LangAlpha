@@ -406,17 +406,6 @@ def test_llm_and_tool_runs_close_without_resending_their_inputs(full_payloads):
     assert updated["chain"]["inputs"] is None
 
 
-def test_full_payloads_resend_a_chains_inputs_as_before(full_payloads):
-    full_payloads(True)
-    client = _RecordingClient()
-
-    RunnableLambda(lambda x: x, name="outer").invoke(
-        "hi", {"callbacks": [NonRetainingTracer(client=client)]}
-    )
-
-    assert client.updated[0]["inputs"] == {"input": "hi"}
-
-
 def test_a_chain_given_its_inputs_at_its_end_still_sends_them(full_payloads):
     client = _RecordingClient()
     upper = RunnableLambda(lambda x: x.upper(), name="upper")
@@ -450,13 +439,10 @@ def test_a_graph_node_records_its_message_count_and_the_root_its_messages(
     updated = {u["name"]: u for u in client.updated}
     assert created["LangGraph"]["inputs"] == sent
     assert updated["model"]["outputs"]["messages"][0].content == "ok"
-    if full:
-        assert created["model"]["inputs"] == sent
-        assert updated["model"]["inputs"] == sent
-    else:
-        assert created["model"]["inputs"] == {"messages": "<1 messages, last id h1>"}
-        assert updated["model"]["inputs"] is None
-        assert updated["LangGraph"]["inputs"] is None
+    node = sent if full else {"messages": "<1 messages, last id h1>"}
+    assert created["model"]["inputs"] == node
+    assert updated["model"]["inputs"] is None
+    assert updated["LangGraph"]["inputs"] is None
 
 
 class _Probe(AgentMiddleware):

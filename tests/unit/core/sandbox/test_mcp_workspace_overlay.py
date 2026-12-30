@@ -726,6 +726,12 @@ class TestRuntimeReadsTheRootVault:
     """Every server resolves ``${vault:NAME}`` against the computer root's one
     file, and the daemon's rotation stamp watches that file."""
 
+    @pytest.fixture(autouse=True)
+    def _no_certificate_of_its_own(self, monkeypatch):
+        # Importing the server names one for this process, which every held
+        # server would then depend on too.
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+
     def test_a_stale_entry_gets_no_vault(self, computer):
         # A sibling's entry an older host wrote into the ledger, still naming
         # a per-workspace file. The root vault is the account's, where the

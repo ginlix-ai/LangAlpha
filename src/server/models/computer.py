@@ -23,6 +23,7 @@ from src.server.models.computer_browser import (  # noqa: F401
     BrowserSigninBringResponse, BrowserSigninRefusal, BrowserSigninSource,
     BrowserSigninSourcesResponse, ComputerBrowser, ComputerBrowserQualityRequest,
 )
+from src.server.models.computer_start_failure import StartFailure
 from src.server.models.computer_ssh import (  # noqa: F401
     _MAX_FORM_FIELD, ComputerRuntimeChoice, ComputerSSHInfo, ComputerSSHKeyResponse, ComputerSSHPairingError,
     ComputerSSHPairingMachine, ComputerSSHPairingReport, ComputerSSHPairingResponse,
@@ -58,11 +59,11 @@ class ComputerStatus(StrEnum):
 CLAIMABLE_FOR_START = (ComputerStatus.STOPPED, ComputerStatus.CREATING)
 
 
-ComputerKind = Literal["daytona", "docker", "e2b", "local", "ssh"]
+ComputerKind = Literal["daytona", "daytona_v2", "docker", "e2b", "local", "ssh"]
 
 # Spec presets a request may name. Shown as Small, Medium, Large and Extra
 # Large; the ids predate those names and are persisted on computer rows. Each
-# provider offers its own subset (xlarge is E2B's alone).
+# provider offers its own subset (xlarge is not on daytona).
 ResourceTierId = Literal["standard", "performance", "max", "xlarge"]
 
 
@@ -237,6 +238,14 @@ class ComputerReinstallRequest(BaseModel):
             "folder_marked named for root_dir. That computer, which the caller "
             "does not have, is cleared from the machine as its removal would "
             "have. A folder marked by any other refuses with folder_marked"
+        ),
+    )
+    take_over_unfinished: bool = Field(
+        False,
+        description=(
+            "With take_back: the caller was told take_over never finished its "
+            "setup (start_failure's owner_unfinished), so one that has since "
+            "refuses with folder_marked too"
         ),
     )
 
@@ -430,6 +439,10 @@ class ComputerProvidersResponse(BaseModel):
             "tunnel, which one with no SSH server of its own needs"
         ),
     )
+    windows: bool = Field(
+        False,
+        description="Whether a pairing here gives a command that adds a Windows PC",
+    )
 
 
 class ComputerSpecRequest(BaseModel):
@@ -616,36 +629,6 @@ class ComputerSpecChange(BaseModel):
     )
 
 
-StartFailureRemedy = Literal["reinstall", "reconnect", "retry"]
-
-
-class StartFailure(BaseModel):
-    """Why the computer's last start failed, kept until one succeeds."""
-
-    code: str = Field(
-        description=(
-            "folder_marked (another computer's mark is on the root), an SSH "
-            "connect code (root_dir, not_connected, paired_elsewhere, auth_failed, "
-            "host_key_mismatch, unreachable, refused, timeout, gateway_unreachable, "
-            "unsupported, private_address, host_key_invalid), use_refused (its "
-            "owner may not use it now: a suspended account, or own machines the "
-            "policy forbids), or start_failed for anything else"
-        )
-    )
-    message: str = Field(description="A sentence the client may show as is")
-    owner: Optional[str] = Field(
-        None,
-        description="With folder_marked: the computer the folder's mark names",
-    )
-    remedy: StartFailureRemedy = Field(
-        description=(
-            "What fixes it: reinstall (take the folder back or pick another), "
-            "reconnect (pair the machine again), or retry (start again)"
-        )
-    )
-    at: datetime = Field(description="When the start failed")
-
-
 class ComputerIntentError(BaseModel):
     code: str = Field(description="A move refusal code, or a removal refusal code")
     message: str = Field(description="A sentence the user can be shown as is")
@@ -661,19 +644,35 @@ class ComputerMakePrimaryIntent(BaseModel):
 
 
 class ComputerRemovalIntent(BaseModel):
-    """A remove that moves Home off this computer first (``home_to``)."""
+    """A remove that moves workspaces (``ComputerRemoveMove``), Home
+    (``home_to``) or both off this computer first."""
 
     state: Literal[
-        "waiting_for_home", "home_did_not_move", "not_removed", "removed"
+        "moving_workspaces",
+        "workspaces_not_moved",
+        "waiting_for_home",
+        "home_did_not_move",
+        "not_removed",
+        "removed",
     ] = Field(
         description=(
-            "waiting_for_home until Home's move ends; home_did_not_move when it "
+            "moving_workspaces while they go, one at a time; "
+            "workspaces_not_moved when one could not, and it and the computer "
+            "stay; waiting_for_home until Home's move ends; home_did_not_move when it "
             "failed or was cancelled, and the computer stays primary; "
-            "not_removed when Home moved but the remove was then refused; "
+            "not_removed when all moved but the remove was then refused; "
             "removed once the computer is gone"
         )
     )
-    move_id: str = Field(description="Home's move, read at GET /workspaces/{home}/move")
+    move_id: str = Field(
+        description="The move it waits on, or last did, read at GET /workspaces/{id}/move"
+    )
+    moved: int = Field(0, description="Workspaces moved off it so far, which stay moved")
+    to_move: int = Field(0, description="Workspaces to move in all, while and after they do")
+    workspace_id: Optional[str] = Field(
+        None, description="The workspace moving, or the one that could not"
+    )
+    workspace_name: Optional[str] = Field(None, description="Its name as its move began")
     error: Optional[ComputerIntentError] = None
     removed: Optional["ComputerRemoveResponse"] = Field(
         None,
@@ -689,7 +688,7 @@ class ComputerResponse(BaseModel):
 
     computer_id: str = Field(description="Unique computer identifier")
     user_id: str = Field(description="Owner user ID")
-    kind: str = Field(description="Execution backend: daytona, docker, e2b, ssh")
+    kind: str = Field(description="Execution backend: daytona, daytona_v2, docker, e2b, ssh")
     name: str = Field(description="User-facing computer name")
     status: str = Field(
         description=(
@@ -918,6 +917,27 @@ class ComputerTokenRemoval(BaseModel):
     )
 
 
+class ComputerRemoveMove(BaseModel):
+    """Workspaces a removal moves to another computer first instead of
+    deleting them. Only the app may ask."""
+
+    to: str = Field(description="The computer they move to")
+    workspaces: List[str] = Field(
+        min_length=1,
+        description=(
+            "Moved one after another, ahead of Home. One that can't move keeps "
+            "the computer, and those moved before it stay moved"
+        ),
+    )
+    from_backup: bool = Field(
+        False,
+        description=(
+            "They and Home may come from their last backups when the computer "
+            "can't be reached. Without it, a computer that can't be reached stays"
+        ),
+    )
+
+
 class ComputerRemoveRequest(BaseModel):
     """Request body for removing a computer.
 
@@ -929,9 +949,11 @@ class ComputerRemoveRequest(BaseModel):
         default_factory=list,
         description=(
             "Workspaces on it to delete first, each as its own delete would. "
-            "One on it this does not name keeps the computer, and nothing is deleted"
+            "One on it neither this nor ``move`` names keeps the computer, and "
+            "nothing is deleted"
         ),
     )
+    move: Optional[ComputerRemoveMove] = None
 
 
 class ComputerRemoveResponse(BaseModel):
@@ -959,10 +981,10 @@ class ComputerRemoveResponse(BaseModel):
     move_id: Optional[str] = Field(
         None,
         description=(
-            "Set on a 202: Home is moving to ``home_to`` first, and the computer "
-            "is removed once that move commits. Follow it at GET "
-            "/workspaces/{home}/move, then GET /computers/{id}/removal for how "
-            "it ended"
+            "Set on a 202: workspaces, or Home, are moving to another "
+            "computer first, and the computer is removed once they have. "
+            "This is the first move; follow the removal at GET "
+            "/computers/{id}/removal"
         ),
     )
 

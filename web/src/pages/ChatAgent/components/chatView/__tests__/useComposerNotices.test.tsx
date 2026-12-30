@@ -33,7 +33,7 @@ vi.mock('@/hooks/useAllModels', () => ({
   useAllModels: () => ({
     payers: h.payers, unread: h.unread,
     metadata: {
-      'alpha-plan': { provider: 'claude-oauth', display_name: 'Alpha' },
+      'alpha-plan': { provider: 'grok-oauth', display_name: 'Alpha' },
       'claude-opus-5-5-code': { provider: 'claude-code', sdk: 'claude-code', display_name: 'Opus Code' },
       'claude-sonnet-5-5-code': { provider: 'claude-code', sdk: 'claude-code', display_name: 'Sonnet Code' },
       'model-alpha': { provider: 'openai', display_name: 'Alpha' },
@@ -153,10 +153,10 @@ describe('the model notice', () => {
   });
 
   it('distinguishes same-name defaults by payer, then by id if both routes bill alike', () => {
-    h.payers = { 'model-alpha': 'credits', 'alpha-plan': 'subscription:claude-oauth' };
+    h.payers = { 'model-alpha': 'credits', 'alpha-plan': 'subscription:grok-oauth' };
     const model = threadModel('alpha-plan', { offer: { model: 'alpha-plan', defaultModel: 'model-alpha' } });
     const { rerender } = show(<Notices model={model} />);
-    expect(screen.getByRole('strong')).toHaveTextContent('Use Alpha · Claude plan as your default?');
+    expect(screen.getByRole('strong')).toHaveTextContent('Use Alpha · Grok plan as your default?');
     expect(screen.getByRole('status')).toHaveTextContent(/current default is Alpha · .*credits/);
     h.payers = { 'model-alpha': 'credits', 'alpha-plan': 'credits' };
     rerender(<Notices model={model} />);
@@ -209,7 +209,7 @@ describe('the fallback', () => {
     const model = threadModel('alpha-plan');
     const fallback = { fromModel: 'alpha-plan', toModel: 'model-alpha' };
     const { rerender } = show(<Notices model={model} fallback={fallback} />);
-    expect(screen.getByRole('strong')).toHaveTextContent('Alpha · claude-oauth couldn’t respond');
+    expect(screen.getByRole('strong')).toHaveTextContent('Alpha · grok-oauth couldn’t respond');
     expect(screen.getByRole('status')).toHaveTextContent('Alpha · openai answered instead.');
     expect(screen.getByRole('status')).not.toHaveTextContent('if you switch');
     h.payers = { 'model-alpha': 'own_key' };

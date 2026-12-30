@@ -35,6 +35,7 @@ export type { StockDataResult } from './legacyBars';
 export {
   chartPriceFormat,
   currencyForSymbol,
+  currencyMark,
   currencySymbol,
   fixedUpTo,
   formatMoney,
@@ -134,3 +135,5 @@ export type {
   LiveBarsMeta,
   UseLiveBarsOptions,
 } from './useLiveBars';
+
+export { chartLocalization, chartVolumeFormat, formatBarVolume, useChartLocalization } from './chartLocale';

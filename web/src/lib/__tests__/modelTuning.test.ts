@@ -5,8 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { EFFORT_ORDER, TUNING_FIELDS, offersPersistent, persistentClosed, turnModelsOf, resolveEffort, resolveTuning, resolveTuningField } from '@/lib/modelTuning';
+import i18n from '@/i18n';
+import { EFFORT_ORDER, TUNING_FIELDS, offeredSpeeds, offersPersistent, persistentClosed, turnModelsOf, resolveEffort, resolveTuning, resolveTuningField, runSpeed, speedCostText, speedOffPlan } from '@/lib/modelTuning';
 import type { ModelProfile, TuningField } from '@/lib/modelTuning';
+import type { Speed } from '@/types/api';
 
 /**
  * `resolveEffort` mirrors `ModelConfig.resolve_reasoning_effort`, which decides
@@ -81,7 +83,7 @@ describe('resolveTuning layers the manifest under the two stored ones', () => {
       prompt_guidance: 'lean',
       compaction_profile: 'relaxed',
       reasoning_effort: 'low',
-      fast_mode: false,
+      speed: 'standard',
       native_compaction: null,
     });
   });
@@ -179,5 +181,49 @@ describe('turnModelsOf', () => {
       { role: 'assistant' },
       { role: 'notification', turnModel: { id: 'x', effort: 'low' } },
     ])).toEqual([astra]);
+  });
+});
+
+describe('the speeds of a model', () => {
+  const three = { flex: { input_cost: 0.5 }, fast: { cost: 2.5 } };
+
+  it('are the ones its metadata holds, cheapest first, and none to choose with Standard alone', () => {
+    expect([three, { fast: {} }, { flex: { cost: 0.5 } }, {}, undefined].map(offeredSpeeds)).toEqual([
+      ['flex', 'standard', 'fast'], ['standard', 'fast'], ['flex', 'standard'], [], [],
+    ]);
+  });
+
+  it('run Standard where the model lacks the one chosen', () => {
+    const ran = (meta: Parameters<typeof runSpeed>[0]) => (['flex', 'standard', 'fast'] as Speed[]).map((s) => runSpeed(meta, s));
+    expect(ran(three)).toEqual(['flex', 'standard', 'fast']);
+    expect(ran({ fast: {} })).toEqual(['standard', 'standard', 'fast']);
+    expect(ran(undefined)).toEqual(['standard', 'standard', 'standard']);
+  });
+
+  it.each([
+    ['own_key', 'fast', '2.5× price'],
+    ['credits', 'fast', '2.5× credits'],
+    ['subscription:codex-oauth', 'fast', '2.5× usage'],
+    ['credits', 'flex', '0.5× input price'],
+    ['own_key', 'standard', undefined],
+    // What a cheaper input saves of a plan's usage, nobody states.
+    ['subscription:fireworks-nexus', 'flex', undefined],
+  ] as const)('cost a turn paid by %s at %s: %s', (payer, speed, text) => {
+    expect(speedCostText(i18n.t, three, speed, payer, 'en-US')).toBe(text);
+  });
+
+  it('claim no cost the metadata does not state, and round none that it does', () => {
+    expect(speedCostText(i18n.t, { fast: {} }, 'fast', 'own_key', 'en-US')).toBeUndefined();
+    expect(speedCostText(i18n.t, { flex: { cost: 0.25 } }, 'flex', 'own_key', 'en-US')).toBe('0.25× price');
+  });
+
+  it('ask the plan, each on its own tier, only where credits pay', () => {
+    const tiered = { flex: { tier: 0 }, fast: { tier: 1 } };
+    const onPlan = (tier: number) => (min: number) => tier >= min;
+    expect(speedOffPlan(tiered, 'fast', 'credits', onPlan(0))).toBe(true);
+    expect(speedOffPlan(tiered, 'flex', 'credits', onPlan(-1))).toBe(true);
+    expect(speedOffPlan(tiered, 'flex', 'credits', onPlan(0))).toBe(false);
+    expect(speedOffPlan(tiered, 'fast', 'own_key', onPlan(0))).toBe(false);
+    expect(speedOffPlan({ fast: { cost: 2 } }, 'fast', 'credits', onPlan(-1))).toBe(false);
   });
 });

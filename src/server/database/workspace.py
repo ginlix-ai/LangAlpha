@@ -19,6 +19,7 @@ from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.computer import (
     COMPUTER_STATUSES,
     get_computer,
+    settle_ssh_runtime,
 )
 from src.server.database.home_fold import fold_former_homes
 from src.server.database.livefs_links import drop_workspace_links
@@ -204,7 +205,7 @@ async def get_or_create_home_workspace(user_id: str, conn=None) -> Dict[str, Any
                 # False when a concurrent first turn inserted it while this
                 # one waited on the lock; that one started the selection.
                 if result.pop("inserted"):
-                    await start_new_workspace_selection(cur, user_id, workspace_id)
+                    await start_new_workspace_selection(cur, user_id, workspace_id, home=True)
 
         logger.info(f"Upserted Home: {workspace_id} for user: {user_id}")
 
@@ -1321,7 +1322,7 @@ async def update_workspace_status(
         stopped_at_clause = ", stopped_at = %(now)s" if status == "stopped" else ""
         if _mirrors_to_computer(status):
             # As in update_computer_status: running ends any host outage and
-            # the last start's failure.
+            # the last start's failure, and either outcome a runtime switch.
             running_clause = (
                 ", host_unavailable_since = NULL, start_failure = NULL"
                 if status == "running"
@@ -1345,7 +1346,7 @@ async def update_workspace_status(
                 authority="workspace",
                 computer_set=(
                     f"status = %(status)s{stopped_at_clause}{running_clause}"
-                    f"{claim_clause}"
+                    f"{claim_clause}{settle_ssh_runtime(status)}"
                 ),
                 workspace_set=f"status = %(status)s{stopped_at_clause}",
                 workspace_fence=FENCE_NOT_DELETED,
@@ -1645,6 +1646,22 @@ class WorkspaceBusyError(RuntimeError):
     """Deletion must wait for the workspace's root and background runs."""
 
 
+class WorkspaceHasBots(WorkspaceBusyError):
+    """A shared workspace's delete, refused while bots live in it: they are
+    moved or removed first, or an organization admin deletes them with it
+    (``delete_workspace(force_bots=True)``). ``bot_ids`` and ``bot_names``
+    name them, oldest first."""
+
+    type = "workspace_has_bots"
+
+    def __init__(self, bot_ids: list[str], bot_names: list[str]):
+        super().__init__(
+            "Bots live in this workspace. Move or remove them before deleting it."
+        )
+        self.bot_ids = bot_ids
+        self.bot_names = bot_names
+
+
 MOVING_DELETE_REFUSAL = (
     "This workspace is moving to another computer. Delete it once the move finishes."
 )
@@ -1756,6 +1773,7 @@ async def delete_workspace(
     bound_to: Optional[str] = None,
     keep_folder: bool = False,
     retired_bots: Optional[List[Dict[str, Any]]] = None,
+    force_bots: bool = False,
 ) -> bool:
     """Project deletion must leave the shared computer alone.
 
@@ -1772,6 +1790,12 @@ async def delete_workspace(
     ``retired_bots``, when given, receives the bots the delete retired
     (``bots.retire_for_workspace``), so the caller can drop their photos once
     the delete has committed.
+
+    A shared workspace that bots live in is refused with
+    ``WorkspaceHasBots``, read under the row's lock, so a bot made or moved
+    in meanwhile is seen (``bots.hold_live_workspace``); with
+    ``force_bots`` they are deleted with it instead, in the same
+    transaction.
     """
     from src.server.database.egress_grants import (
         lock_user_egress_state,
@@ -1799,6 +1823,8 @@ async def delete_workspace(
                     raise WorkspaceBusyError(MOVING_DELETE_REFUSAL)
                 if await workspace_has_live_runs(cur, workspace_id):
                     raise WorkspaceBusyError(ACTIVE_WORK_DELETE_REFUSAL)
+                if not force_bots:
+                    await _refuse_if_bots(cur, workspace_id, owner["user_id"])
                 # A move puts the folder back if it fails, after the delete
                 # would have cleared a folder it found missing.
                 if await workspace_is_moving(workspace_id, conn=owned):
@@ -1875,6 +1901,37 @@ async def delete_workspace(
     except Exception as e:
         logger.error(f"Error deleting workspace {workspace_id}: {e}")
         raise
+
+
+async def _refuse_if_bots(cur, workspace_id: str, owner_id: str) -> None:
+    """Raise ``WorkspaceHasBots`` when the workspace is a holder's and bots
+    live in it; a person's workspace deletes its bots with it. ``cur`` is a
+    ``dict_row`` cursor."""
+    from src.server.database.shared_workspaces import is_holder
+
+    if not is_holder(owner_id):
+        return
+    await cur.execute(
+        "SELECT bot_id::text AS bot_id, name FROM bots"
+        " WHERE workspace_id = %s AND user_id = %s AND reach = 'workspace'"
+        " ORDER BY created_at, bot_id",
+        (workspace_id, owner_id),
+    )
+    bots = await cur.fetchall()
+    if bots:
+        raise WorkspaceHasBots([b["bot_id"] for b in bots], [b["name"] for b in bots])
+
+
+async def refuse_if_bots(workspace_id: str) -> None:
+    """``WorkspaceHasBots`` ahead of a delete, as its transaction will read
+    it, so a refused delete stops none of the workspace's work first."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "SELECT user_id FROM workspaces WHERE workspace_id = %s", (workspace_id,)
+        )
+        owner = await cur.fetchone()
+        if owner is not None:
+            await _refuse_if_bots(cur, workspace_id, owner["user_id"])
 
 
 async def get_pending_workspace_folder_cleanups(

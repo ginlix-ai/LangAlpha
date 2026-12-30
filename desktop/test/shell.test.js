@@ -343,6 +343,9 @@ describe('leaving onboarding for the app', () => {
     // The frame the app declared is macOS-only; elsewhere the window keeps its titlebar.
     const frame = process.platform === 'darwin' ? 'hiddenInset' : 'default'
     assert.equal(app.options.titleBarStyle, frame, 'the app learned its frame and the window ignored it')
+    assert.equal(app.options.windowStatePersistence, true, 'the app window would open at its first size every time')
+    assert.ok(app.options.name, 'Electron ignores the option on a window with no name')
+    assert.notEqual(console_.options.name, app.options.name, 'two open windows with one name is a throw')
     await new Promise(setImmediate)
     assert.equal(console_.isDestroyed(), true, 'the account window was left behind with nothing to show')
     assert.equal(opened.length, before, 'the app was handed to the system browser')
@@ -1959,7 +1962,8 @@ describe('the bridge says what the shell can do', () => {
       'enableRemoteControl', 'finder', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
       'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserKey', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
-      'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
+      'onNotificationAction', 'onRemoteControlProgress', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
+      'restartComputer', 'restartRemoteControl',
       'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',
       'showBrowser',
     ])
@@ -2623,6 +2627,19 @@ describe('rendering a page to a PDF', () => {
       assert.equal(fs.readFileSync(target, 'utf8'), 'the export from last week')
       // And nothing half-written left beside it under a name nobody will explain.
       assert.deepEqual(fs.readdirSync(path.dirname(target)), ['out.pdf'])
+    })
+
+    test('a failed write with no code never tells the page where the file was going', async () => {
+      setSaveDialog({ canceled: false, filePath: path.join(tempDir('la-pdf-'), 'out.pdf') })
+      const fsp = require('node:fs/promises')
+      const real = fsp.writeFile
+      fsp.writeFile = async (to) => { throw new Error(`could not write ${to}`) }
+      try {
+        const result = await pdf.savePdf({ sender: senderFor(async () => Buffer.from('%PDF')) }, {})
+        assert.equal(result.error, 'Could not save the file (unknown error).')
+      } finally {
+        fsp.writeFile = real
+      }
     })
   })
 })

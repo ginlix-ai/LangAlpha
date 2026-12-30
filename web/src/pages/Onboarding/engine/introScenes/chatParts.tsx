@@ -53,7 +53,7 @@ export function WorkspaceLine({ name, at, done }: { name: string; at: number; do
     <Appear at={at} className="flex min-w-0 items-center gap-1">
       {pending ? (
         <>
-          <FolderPlus className="h-2 w-2 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+          <FolderPlus className="h-2 w-2 shrink-0" style={{ color: 'var(--color-graphite)' }} />
           <span
             className="truncate text-[8px] font-medium leading-none"
             style={{ color: 'var(--color-text-primary)' }}
@@ -67,7 +67,7 @@ export function WorkspaceLine({ name, at, done }: { name: string; at: number; do
       ) : (
         <>
           <ChevronRight className="h-2 w-2 shrink-0" style={{ color: 'var(--color-icon-muted)' }} />
-          <Check className="h-2 w-2 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+          <Check className="h-2 w-2 shrink-0" style={{ color: 'var(--color-graphite)' }} />
           <span
             className="truncate text-[8px] leading-none"
             style={{ color: 'var(--color-text-tertiary)' }}

@@ -7,6 +7,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { APP_ENTRY_PATH, isPlatformMode } from '@/config/hostMode';
 import { logoOnDark, logoOnLight } from '@/config/brandAssets';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { cn } from '@/lib/utils';
+import { useShareInApp } from './shareInApp';
 
 interface ShareUnavailableProps {
   /** `unavailable` is the uniform 404; `membersOnly` a signed-out visitor of a
@@ -30,6 +33,7 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
   const { pathname, search, hash } = useLocation();
   const { theme } = useTheme();
   const { isLoggedIn, isInitialized } = useAuth();
+  const inApp = useShareInApp();
   const logo = theme === 'light' ? logoOnLight : logoOnDark;
   const offerSignIn = variant !== 'failed' && isPlatformMode && isInitialized && !isLoggedIn;
 
@@ -41,10 +45,12 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
 
   return (
     <div
-      className="flex flex-col items-center justify-center min-h-screen gap-4 px-4 text-center"
+      className={cn('flex flex-col items-center justify-center gap-4 px-4 text-center', inApp ? 'relative h-full' : 'min-h-screen')}
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
-      <img src={logo} alt={BRAND_NAME} className="h-8 opacity-60" />
+      {inApp
+        ? <div className="absolute left-4 top-2" data-chrome="drag"><SidebarReveal titlebar /></div>
+        : <img src={logo} alt={BRAND_NAME} className="h-8 opacity-60" />}
       <h1 className="text-lg font-semibold title-font" style={{ color: 'var(--color-text-primary)' }}>
         {variant === 'failed' ? t('shareLink.loadFailedTitle')
           : variant === 'membersOnly' ? t('shareLink.membersOnlyTitle') : t('shareLink.unavailableTitle')}
@@ -62,9 +68,11 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
         {offerSignIn && (
           <Button type="button" size="sm" onClick={signIn}>{t('shareLink.signIn')}</Button>
         )}
-        <Link to="/" className="text-sm underline" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('shareLink.goToLangAlpha')}
-        </Link>
+        {!inApp && (
+          <Link to="/" className="text-sm underline" style={{ color: 'var(--color-text-secondary)' }}>
+            {t('shareLink.goToLangAlpha')}
+          </Link>
+        )}
       </div>
     </div>
   );

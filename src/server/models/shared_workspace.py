@@ -8,12 +8,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
-from src.server.database.shared_workspaces import Role, ShareOut
+from src.server.database.shared_workspaces import BotMakers, Role, ShareOut
 from src.server.models.workspace import WorkspaceResponse
 
 MAX_MEMBERS_AT_CREATE = 50
 #: Longer than any id the auth service makes; a bound, not a format.
 TEAM_ID_MAX = 100
+#: The workspace's bot settings, which an organization admin who reaches it
+#: may set without managing it (``SharingUpdate.only_bot_settings``).
+BOT_SETTINGS = frozenset({"bot_makers", "bot_outside_calls"})
 
 Standing = Literal["active", "deleted", "gone"]
 
@@ -63,6 +66,12 @@ class SharedBlock(BaseModel):
     team_admin: bool = False
     #: Members may bring their bots here; while false no bot is in its chats.
     member_bots: bool = True
+    #: Who may make the workspace's own bots: ``members`` (anyone it reaches)
+    #: or ``managers``.
+    bot_makers: BotMakers = "members"
+    #: Its bots answer calls from other workspaces' group chats; off by
+    #: default. Whoever sets ``bot_makers`` sets it.
+    bot_outside_calls: bool = False
 
 
 class SharedWorkspace(BaseModel):
@@ -163,6 +172,9 @@ class You(BaseModel):
     can_share_out: bool
     can_change_links: bool
     listed: bool = True
+    #: They may set ``bot_makers`` and ``bot_outside_calls``, which an
+    #: organization admin may without managing it.
+    can_set_bots: bool = False
 
 
 class MemberContextView(BaseModel):
@@ -197,6 +209,10 @@ class MembersView(BaseModel):
     member_context: MemberContextView
     #: Members may bring their bots here (``SharedBlock.member_bots``).
     member_bots: bool = True
+    #: Who may make its bots (``SharedBlock.bot_makers``).
+    bot_makers: BotMakers = "members"
+    #: Its bots answer other workspaces' calls (``SharedBlock.bot_outside_calls``).
+    bot_outside_calls: bool = False
 
 
 class TeamPerson(BaseModel):
@@ -246,6 +262,8 @@ class WorkspaceEdits(DriveConfirmation):
     member_context: StrictBool | None = None
     #: False takes every member's bot out of its chats until it is true again.
     member_bots: StrictBool | None = None
+    bot_makers: BotMakers | None = None
+    bot_outside_calls: StrictBool | None = None
     add: list[Annotated[str, Field(min_length=3, max_length=320)]] = Field(
         default_factory=list, max_length=MAX_MEMBERS_AT_CREATE
     )
@@ -280,6 +298,12 @@ class SharingUpdate(TeamSelection):
     member_context: Optional[StrictBool] = None
     #: False takes every member's bot out of its chats; true lets them back.
     member_bots: Optional[StrictBool] = None
+    #: Who may make the workspace's own bots, which a manager or an
+    #: organization admin sets.
+    bot_makers: Optional[BotMakers] = None
+    #: Whether its bots answer calls from other workspaces' group chats, set
+    #: by whoever sets ``bot_makers``.
+    bot_outside_calls: Optional[StrictBool] = None
 
     @property
     def changes_team(self) -> bool:
@@ -291,12 +315,26 @@ class SharingUpdate(TeamSelection):
             self.sharing is not None
             or self.member_context is not None
             or self.member_bots is not None
+            or self.bot_makers is not None
+            or self.bot_outside_calls is not None
         )
+
+    @property
+    def only_bot_settings(self) -> bool:
+        """Sets the workspace's bot settings (who makes them, whether they
+        answer other workspaces' calls) and nothing else, which an
+        organization admin may do without managing the workspace."""
+        return (
+            self.bot_makers is not None or self.bot_outside_calls is not None
+        ) and self.model_fields_set <= BOT_SETTINGS
 
     @model_validator(mode="after")
     def _something(self) -> "SharingUpdate":
         if self.everyone is None and not (self.changes_settings or self.changes_team):
-            raise ValueError("send everyone, sharing, team_id, member_context or member_bots")
+            raise ValueError(
+                "send everyone, sharing, team_id, member_context, member_bots, bot_makers"
+                " or bot_outside_calls"
+            )
         if self.everyone and self.selected_teams:
             raise ValueError("a workspace open to everyone names no team")
         return self
@@ -308,6 +346,26 @@ class ConsoleMember(BaseModel):
     email: Optional[str] = None
     role: Role
     added_at: datetime
+
+
+class ConsoleBot(BaseModel):
+    bot_id: str
+    name: str
+    handle: str
+
+
+class ConsoleSettings(BaseModel):
+    """A shared workspace's settings an organization admin changes in the
+    console; each omitted stays as it is."""
+
+    bot_makers: Optional[BotMakers] = None
+    bot_outside_calls: Optional[StrictBool] = None
+
+    @model_validator(mode="after")
+    def _something(self) -> "ConsoleSettings":
+        if self.bot_makers is None and self.bot_outside_calls is None:
+            raise ValueError("send bot_makers or bot_outside_calls")
+        return self
 
 
 class ConsoleSharedWorkspace(BaseModel):
@@ -336,6 +394,12 @@ class ConsoleSharedWorkspace(BaseModel):
     #: A run is under way in one of its threads now, a subagent's included.
     #: A turn paused on a question or approval runs nothing, so it is false.
     turn_running: bool = False
+    #: Who may make its bots: ``members`` or ``managers``.
+    bot_makers: BotMakers = "members"
+    #: Its bots answer calls from other workspaces' group chats.
+    bot_outside_calls: bool = False
+    #: Its bots, which deleting it deletes with it.
+    bots: list[ConsoleBot] = Field(default_factory=list)
 
 
 class TeamUsage(BaseModel):

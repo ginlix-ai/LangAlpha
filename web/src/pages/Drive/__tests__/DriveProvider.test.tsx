@@ -9,6 +9,14 @@ import { useDriveContext, type DriveContextValue } from '../driveContext';
 import { spaceInView } from '../driveSpaces';
 import type { NameResult } from '../useDriveActions';
 
+const shareCode = vi.hoisted(() => ({ land: (_: boolean) => {} }));
+vi.mock('../components/LazyDriveShareDialog', () => ({
+  DriveShareDialog: Object.assign(
+    ({ open, target }: { open: boolean; target: { name: string } }) => (open ? <div role="dialog">Share {target.name}</div> : null),
+    { preload: () => new Promise<boolean>((r) => { shareCode.land = r; }) },
+  ),
+}));
+
 vi.mock('@/api/drive', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/drive')>()),
   listEntries: vi.fn(),
@@ -24,6 +32,7 @@ function Asker() {
     <>
       <button type="button" onClick={() => ask.rename(entry)}>ask rename</button>
       <button type="button" onClick={() => ask.newFolder('')}>ask folder</button>
+      <button type="button" onClick={() => ask.share(entry)}>ask share</button>
     </>
   );
 }
@@ -59,6 +68,33 @@ describe('DriveProvider: a question dropped while its answer is still sending', 
     await act(async () => { land({ ok: true, path: 'b.md' }); });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+});
+
+describe('DriveProvider: Share while its code loads', () => {
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  beforeEach(() => {
+    const value = {
+      here: { ref: 'sp-a', title: 'Drive', spaces: [], several: false, orgName: '', manages: false },
+      actions: { rename: vi.fn(), mkdir: vi.fn(), setMemo: vi.fn(), place: vi.fn() },
+      host: 'page',
+      fileCrumbs: false,
+    } as unknown as Value;
+    renderWithProviders(<DriveProvider {...value}><Asker /></DriveProvider>);
+    press('ask share');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('opens when it is there', async () => {
+    await act(async () => shareCode.land(true));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Share a.md');
+  });
+
+  it('never takes the place of a question asked since', async () => {
+    press('ask rename');
+    await act(async () => shareCode.land(true));
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Share a.md');
+    expect(screen.getByRole('textbox')).toHaveValue('a.md');
   });
 });
 

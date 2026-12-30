@@ -37,6 +37,14 @@
   "instructions": "指令",
   "goToSubagentTab": "前往子 Agent 标签",
   "noResultContent": "无结果内容",
+  "callRunning": "运行中",
+  "callPaused": "等待你确认",
+  "lookingFor": "要找的内容",
+  "noOutputYet": "暂无输出，运行时会实时显示在这里。",
+  "outputWhenDone": "运行结束后，输出会显示在这里。",
+  "latestOutputOnly": "仅显示最新的输出。",
+  "endedWithoutResult": "没有返回结果。",
+  "stoppedBeforeDone": "运行结束前已停止。",
   "input": "输入",
   "output": "输出",
   "resultTooLarge": "结果过大，无法内联显示",
@@ -47,6 +55,7 @@
   "nReasoning": "{{count}} 次推理",
   "thoughtFor": "思考了 {{duration}}",
   "thinkingFor": "思考中 {{duration}}",
+  "thinkingTokens": "{{label}} · 约 {{tokens}} tokens",
   "andMore": "等更多 …",
   "nStepsCompleted": "已完成 {{count}} 个步骤",
   "reasoning": "推理",
@@ -134,6 +143,7 @@
       "listGroupChats": "已列出群聊",
       "listMessageTargets": "已列出可发送的会话",
       "readGroupChat": "已读取群聊",
+      "listGroupChatMembers": "已列出群聊成员",
       "getGroupChatFiles": "已下载群聊文件"
     }
   },
@@ -217,6 +227,7 @@
       "listGroupChats": "列出群聊...",
       "listMessageTargets": "列出可发送的会话...",
       "readGroupChat": "读取群聊...",
+      "listGroupChatMembers": "列出群聊成员...",
       "getGroupChatFiles": "下载群聊文件..."
     }
   },

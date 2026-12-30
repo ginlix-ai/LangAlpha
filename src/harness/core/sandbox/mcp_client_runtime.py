@@ -344,6 +344,11 @@ def _server_cfg(server_name: str) -> _ServerCfg:
     return cfg
 
 
+# Where a sandbox's HTTPS passes through its provider's proxy, the certificate
+# that proxy signs with. uv and Node trust only their own list without it, so a
+# server started without these could not even be installed.
+_CA_ENV = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
+
 # ---------------------------------------------------------------------------
 # Vault secrets — ${vault:NAME} resolution for untrusted servers, file only.
 # ---------------------------------------------------------------------------
@@ -429,7 +434,7 @@ def _build_proc_env(cfg, *, discovery=False):
                 proc_env[key] = os.environ[key]
     else:
         proc_env = {}
-        for _k in ("PATH", "HOME", "LANG", "LC_ALL"):
+        for _k in ("PATH", "HOME", "LANG", "LC_ALL", *_CA_ENV):
             if _k in os.environ:
                 proc_env[_k] = os.environ[_k]
         names = list(cfg.env)
@@ -1874,16 +1879,26 @@ _data_client_lock = threading.Lock()
 _data_client_held: dict = {}
 
 
+def _ca_file() -> str:
+    """The certificates HTTPS is checked against, where the computer names its
+    own. A client reads them once, and they change under a daemon that a paused
+    computer brings back on another host (``daytona_v2_runtime``)."""
+    return os.environ.get("SSL_CERT_FILE", "")
+
+
 def _data_client() -> httpx.Client:
-    pid = os.getpid()
     held = _data_client_held
-    if held.get("pid") != pid:
+    try:
+        owner = (os.getpid(), _file_stamp(os.stat(_ca_file())))
+    except OSError:
+        owner = (os.getpid(), None)
+    if held.get("owner") != owner:
         with _data_client_lock:
-            if held.get("pid") != pid:
+            if held.get("owner") != owner:
                 # Never closed here: an inherited client's sockets are the
-                # parent's, and closing them would end its connections.
-                held.clear()
-                held.update(pid=pid, client=httpx.Client(timeout=_HTTP_CALL_BUDGET))
+                # parent's, and closing them would end its connections; one
+                # from before the certificates changed may be mid-call.
+                held.update(client=httpx.Client(timeout=_HTTP_CALL_BUDGET), owner=owner)
     return held["client"]
 
 
@@ -1896,7 +1911,7 @@ def _forget_data_client_after_fork() -> None:
 
 def _close_data_client() -> None:
     held = _data_client_held
-    if held.get("pid") == os.getpid():
+    if held.get("owner", (None,))[0] == os.getpid():
         held.pop("client").close()
 
 
@@ -2701,10 +2716,11 @@ def secret_fingerprint() -> list:
     token file is not watched on its own: its reader picks up a new token
     itself, and the server writes one every half hour, which would respawn
     every trusted server each time. A server whose config names it still
-    depends on it.
+    depends on it. The certificates count as every held server's: it read them
+    as it started too.
     """
     stamps = []
-    paths = {_VAULT_SECRETS_FILE, _EGRESS_RELAY_FILE}
+    paths = {_VAULT_SECRETS_FILE, _EGRESS_RELAY_FILE, *_trusted_by_all()}
     for name in _SERVER_CONFIGS:
         dependencies = server_secret_dependencies(name)
         if dependencies:
@@ -2718,6 +2734,10 @@ def secret_fingerprint() -> list:
     return stamps
 
 
+def _trusted_by_all() -> set[str]:
+    return {_ca_file()} - {""}
+
+
 def server_secret_dependencies(server_name: str) -> list[str] | None:
     """Credential files a held server depends on, or None when unknowable."""
     cfg = _server_cfg(server_name)
@@ -2726,12 +2746,12 @@ def server_secret_dependencies(server_name: str) -> list[str] | None:
         # environment, so a rotation never calls for dropping it.
         return []
     if cfg.credential_files:
-        return sorted({str(path) for path in cfg.credential_files if path})
+        return sorted({str(path) for path in cfg.credential_files if path} | _trusted_by_all())
     if not cfg.untrusted:
         # Trusted servers inherit the whole sandbox environment, including
         # file pointers not preserved in their generated entry.
         return None
-    dependencies = set()
+    dependencies = _trusted_by_all()
     if cfg.relay_bound:
         dependencies.add(_EGRESS_RELAY_FILE)
     values = [*cfg.args, *cfg.env.values(), cfg.url, *cfg.headers.values()]
@@ -3125,7 +3145,7 @@ def discover(server_name: str) -> dict:
     """List a server's tools without requiring the vault (file-IPC caller writes JSON).
 
     Returns {"server", "status", "error", "tools": [{name, description,
-    input_schema, output_schema?, read_only_hint?}], "server_info"}. Failures are captured in
+    input_schema, meta, output_schema?, read_only_hint?}], "server_info"}. Failures are captured in
     ``status``/``error``.
     """
     cfg = _SERVER_CONFIGS.get(server_name)
@@ -3156,6 +3176,7 @@ def discover(server_name: str) -> dict:
             "name": t.get("name", ""),
             "description": t.get("description", "") or "",
             "input_schema": t.get("inputSchema") or t.get("input_schema") or {},
+            "meta": t.get("_meta"),
         }
         output = t.get("outputSchema") or t.get("output_schema")
         if projection := _shape_schema(output):
@@ -3179,18 +3200,74 @@ def discover(server_name: str) -> dict:
     }
 
 
+# Mirrors mcp_schema's: how many pages one tool list may take.
+_LIST_MAX_PAGES = 100
+
+
+def _list_all_tools(server_name: str, proto: dict, exchange: Any) -> list:
+    """Every page of a server's ``tools/list``. ``exchange(request, deadline)``
+    sends one request and returns its reply.
+
+    The same rules as ``mcp_schema.list_all_tools``, on the raw replies: one
+    deadline and one size cap cover the whole list, and a list past a cap, a
+    page that is not one or a cursor that comes round again raises, unless it
+    is the first page coming again, which is the end.
+    """
+    deadline = time.monotonic() + _HTTP_EXCHANGE_BUDGET
+    tools: list = []
+    last: list = []
+    seen: set = set()
+    size = 0
+    params: dict = {}
+    for _ in range(_LIST_MAX_PAGES):
+        if proto["mode"] == "modern":
+            req = _modern_request("tools/list", params, proto["version"])
+        else:
+            req = _legacy_request("tools/list", params)
+        reply = exchange(req, deadline)
+        if "error" in reply:
+            raise RuntimeError(f"tools/list error: {reply['error']}")
+        result = reply.get("result")
+        page = result.get("tools") if isinstance(result, dict) else None
+        cursor = result.get("nextCursor") if isinstance(result, dict) else None
+        if not isinstance(page, list) or not isinstance(cursor, str | None):
+            raise RuntimeError(
+                f"MCP server {server_name}: malformed tools/list reply"
+            )
+        if seen == {cursor} and page == last:
+            return tools
+        size += len(json.dumps(result, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+        if size > _REPLY_MAX_BYTES:
+            raise RuntimeError(
+                f"MCP server {server_name}: tool list exceeds {_REPLY_MAX_BYTES} bytes"
+            )
+        if cursor in seen:
+            raise RuntimeError(
+                f"MCP server {server_name}: tool list never ends, its cursor came round again"
+            )
+        tools.extend(page)
+        # An empty string is a cursor like any other; only its absence ends a list.
+        if cursor is None:
+            return tools
+        last = page
+        seen.add(cursor)
+        params = {"cursor": cursor}
+    raise RuntimeError(
+        f"MCP server {server_name}: tool list exceeds {_LIST_MAX_PAGES} pages"
+    )
+
+
 def _discover_stdio(server_name: str) -> list:
     """Negotiate with the stdio server in discovery mode and list its tools."""
     proc, proto = _ensure_stdio_server(server_name, discovery=True)
-    if proto["mode"] == "modern":
-        req = _modern_request("tools/list", {}, proto["version"])
-    else:
-        req = _legacy_request("tools/list", {})
-    _send_message(server_name, proc, req)
-    resp = _read_reply(server_name, proc, req["id"], 30)
-    if "error" in resp:
-        raise RuntimeError(f"tools/list error: {resp['error']}")
-    return (resp.get("result") or {}).get("tools", [])
+
+    def _exchange(req: dict, deadline: float) -> dict:
+        _send_message(server_name, proc, req)
+        return _read_reply(
+            server_name, proc, req["id"], max(0.0, deadline - time.monotonic())
+        )
+
+    return _list_all_tools(server_name, proto, _exchange)
 
 
 def _discover_http(server_name: str) -> list:
@@ -3198,24 +3275,24 @@ def _discover_http(server_name: str) -> list:
     proto = _ensure_http_server(server_name, discovery=True)
     cfg = _server_cfg(server_name)
     url, headers = _resolve_http(cfg, discovery=True)
-    if proto["mode"] == "modern":
-        req = _modern_request("tools/list", {}, proto["version"])
-    else:
-        req = _legacy_request("tools/list", {})
     hdrs = _mcp_headers("tools/list", "", proto, headers)
     with _client_for(cfg, _HTTP_EXCHANGE_BUDGET) as client:
-        deadline = time.monotonic() + _HTTP_EXCHANGE_BUDGET
-        with _post(client, cfg, url, req, hdrs, deadline=deadline) as response:
-            # A relay rejection here would otherwise surface as a bare 502
-            # against the relay URL; decode it like the handshake path does.
-            _msg = _relay_error(response, server_name)
-            if _msg:
-                raise RuntimeError(_msg)
-            response.raise_for_status()
-            result = _parse_http_reply(response, req["id"], server_name, deadline)
-    if "error" in result:
-        raise RuntimeError(f"tools/list error: {result['error']}")
-    return (result.get("result") or {}).get("tools", [])
+
+        def _exchange(req: dict, deadline: float) -> dict:
+            if not cfg.data_token:
+                # Every page waits only as long as the list has left; a
+                # data-token send is cut in _post, its client being shared.
+                client.timeout = max(deadline - time.monotonic(), 1.0)
+            with _post(client, cfg, url, req, hdrs, deadline=deadline) as response:
+                # A relay rejection here would otherwise surface as a bare 502
+                # against the relay URL; decode it like the handshake path does.
+                _msg = _relay_error(response, server_name)
+                if _msg:
+                    raise RuntimeError(_msg)
+                response.raise_for_status()
+                return _parse_http_reply(response, req["id"], server_name, deadline)
+
+        return _list_all_tools(server_name, proto, _exchange)
 
 
 def _cli_main() -> None:

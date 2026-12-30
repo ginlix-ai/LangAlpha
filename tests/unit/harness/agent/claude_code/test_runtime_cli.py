@@ -43,6 +43,7 @@ from harness.agent.middleware.credit_gate import CreditGateState, CreditLease, c
 from harness.agent.middleware.model_resilience import CATALOG_MODEL_KEY
 from harness.agent.middleware.steering import ALL_KINDS, SteeredReport, SteeringMiddleware, TaskResume, steers_ahead_message
 from harness.agent.middleware.plan import PLAN_CALLS_KEY
+from harness.agent.middleware.tool import UnfinishedCallMiddleware
 from harness.agent.middleware.plan_close_out import CLOSE_OUT_KEY, PlanCloseOutMiddleware
 from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
@@ -58,6 +59,7 @@ from harness.agent.middleware.runtime_context.turn import (
 from harness.agent.tools.plan import UpdatePlanTool
 from harness.agent.middleware.runtime_context.envelope import frame_reminder
 from src.llms.claude_code import PLAN_NOTICE_KEY, ClaudeCodeTarget, PlanLimit, PlanStopped
+from src.llms.reply_end import last_words
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 from .conftest import TEST_KEY
@@ -68,7 +70,7 @@ pytestmark = [pytest.mark.enable_socket, pytest.mark.asyncio]
 
 SPEC = spec("claude-haiku-5-5")
 PNG = base64.b64encode(bytes.fromhex(
-    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082"
 )).decode()
 PDF = base64.b64encode(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF").decode()
 #: Past the SDK's default line limit (1 MiB) once the CLI writes it base64.
@@ -205,7 +207,8 @@ async def test_a_turn_hands_claude_its_rows_and_only_a_baseline_it_does_not_hold
         return {"messages": [build_update_message(row)]}
 
     graph = new_graph(entry=[("opens", opens)])
-    epochs = [("e1", "BASELINE one"), ("e1", "BASELINE one"), ("e2", "BASELINE two")]
+    first = ("e1", {"workspace": "BASELINE one"})
+    epochs = [first, first, ("e2", {"workspace": "BASELINE two"})]
     sent = []
     async with FakeMessagesAPI() as api:
         for n, epoch in enumerate(epochs):
@@ -311,20 +314,25 @@ async def test_a_session_the_cli_compacted_on_an_old_pin_moves_at_its_next_launc
     deployed = dataclasses.replace(started, system_prompt="You are the redeployed test agent. Reply tersely.")
     graph = build_claude_code_graph(ToolNode([long_output]), checkpointer=InMemorySaver())
 
+    def baseline(_state):
+        return "e1", {"skills": "FROZEN SKILL LIST"}
+
     async with FakeMessagesAPI(first_party=True) as api:
         env = {**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}
-        await run_turn(started, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("FACT: the code word is heron")])
+        await run_turn(started, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("FACT: the code word is heron")], baseline=baseline)
         compacted = await run_turn(deployed, LocalLauncher(env={**env, **COMPACTS_EARLY}, token=TOKEN), graph, "t-due",
-                                   [HumanMessage("RUN_TOOL please")])
+                                   [HumanMessage("RUN_TOOL please")], baseline=baseline)
         last = api.model_requests[-1]
         n = len(api.model_requests)
-        moved = await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("RECALL it")])
+        moved = await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("RECALL it")], baseline=baseline)
         (after,) = api.model_requests[n:]
         m = len(api.model_requests)
-        await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("ECHO again")])
+        await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("ECHO again")], baseline=baseline)
         (later,) = api.model_requests[m:]
     session = compacted["claude_session"]
     assert any(e.get("subtype") == "compact_boundary" for e in session["entries"]) and session["repin_due"]
+    assert "baseline" not in session and "FROZEN SKILL LIST" not in json.dumps(last["messages"])
+    assert moved["claude_session"]["baseline"] == "e1" and "FROZEN SKILL LIST" in json.dumps(after["messages"])
     assert session["pinned"]["system_prompt"] == started.system_prompt in json.dumps(last["system"])
     assert deployed.system_prompt in json.dumps(after["system"]) and started.system_prompt not in json.dumps(after["system"])
     # It goes on from the context the CLI's compaction left, the turn that compacted included
@@ -581,7 +589,7 @@ async def test_a_session_due_a_new_pin_compacts_under_its_old_one_and_runs_the_t
     async def turn_on(spec_, text):
         launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, token=TOKEN)
         turn_ = ClaudeTurn(spec_, launcher, identity="test-user", thread_key="t-repin", compaction=Due(1),
-                           baseline=lambda _s: ("epoch-1", "The thread's baseline."))
+                           baseline=lambda _s: ("epoch-1", {"workspace": "The thread's baseline."}))
         config = {"configurable": {"thread_id": "t-repin", TURN_KEY: turn_}}
         try:
             await graph.ainvoke({"messages": [HumanMessage(text)]}, config)
@@ -635,11 +643,12 @@ async def test_a_compaction_whose_summary_is_refused_fails_in_its_own_words_and_
 
 
 @pytest.mark.needs_host("loopback")
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
-async def test_only_haikus_summary_request_ends_on_its_last_answer_and_carries_our_instructions(model):
-    """Every other model's is the CLI's own, which ends on the last prompt
-    with its own request after it. The answer a Haiku launch is handed is in
-    neither that request nor anything later turns send."""
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6"])
+async def test_a_summary_request_ends_on_the_last_answer_and_only_haikus_carries_our_instructions(model):
+    """Both end on the last answer with the request after it: every other
+    model's on the CLI's own request, a Haiku's on ours. The answer a Haiku
+    launch is handed is in neither that request nor anything later turns
+    send."""
     given = spec(model)
     graph = new_graph()
     async with FakeMessagesAPI(first_party=True) as api:
@@ -656,7 +665,7 @@ async def test_only_haikus_summary_request_ends_on_its_last_answer_and_carries_o
     assert "Noted." not in json.dumps(summary["messages"]) + json.dumps(nxt["messages"]) + json.dumps(after["claude_session"])
     last, prompt = (json.dumps(m) for m in summary["messages"][-2:])
     assert (COMPACT_INSTRUCTIONS in prompt) is haiku
-    assert ("say hi" in prompt) is not haiku and ("ECHO say hi" in last) is haiku
+    assert "ECHO say hi" in last and "say hi" not in prompt
 
 
 @pytest.mark.needs_host("loopback")
@@ -858,9 +867,19 @@ async def test_a_reply_cut_at_the_output_limit_is_committed_with_its_continuatio
         values = await turn(api, new_graph(), "t-maxtok", [HumanMessage("MAX_TOKENS please")])
     replies = [m for m in values["messages"] if isinstance(m, AIMessage)]
     assert len(replies) == 2 and replies[0].text == "part one"
+    assert last_words(values["messages"]) == f"part one\n\n{replies[1].text}"
     ids = {m.response_metadata["claude_message_id"] for m in replies}
     recorded = {(e.get("message") or {}).get("id") for e in values["claude_session"]["entries"] if e.get("type") == "assistant"}
     assert recorded == ids
+
+
+@pytest.mark.needs_host("loopback")
+async def test_a_cut_reply_that_comes_back_with_nothing_still_reads_as_cut():
+    async with FakeMessagesAPI() as api:
+        values = await turn(api, new_graph(), "t-maxtok-blank", [HumanMessage("MAX_TOKENS EMPTY_ALWAYS please")])
+    assert [m.text for m in values["messages"] if isinstance(m, AIMessage)] == ["part one", ""]
+    said = last_words(values["messages"])
+    assert said.startswith("[This reply was cut off") and said.endswith("part one")
 
 
 @pytest.mark.needs_host("loopback")
@@ -876,7 +895,8 @@ async def test_a_reply_with_no_blocks_is_dropped_and_the_cli_asking_again_carrie
         nxt = api.model_requests[asked]
     replies = [m for m in values["messages"] if isinstance(m, AIMessage)]
     assert asked == 2
-    assert [m.text for m in replies] == ([""] if "ALWAYS" in prompt else [f"ECHO [Your {NO_OUTPUT}. Please continue and produce a user-visible response.]"])
+    (reply,) = replies
+    assert reply.text == "" if "ALWAYS" in prompt else NO_OUTPUT in reply.text
     entries = values["claude_session"]["entries"]
     recorded = {(e.get("message") or {}).get("id") for e in entries if e.get("type") == "assistant"}
     assert recorded == {m.response_metadata["claude_message_id"] for m in replies if m.text}
@@ -1000,7 +1020,7 @@ def _tool_results_sent(api: FakeMessagesAPI) -> dict[str, tuple]:
 
 @pytest.mark.needs_host("loopback")
 async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was_given():
-    ran = []
+    ran, answered = [], []
 
     @tool("Bash")
     async def bash(command: str) -> str:
@@ -1008,8 +1028,12 @@ async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was
         ran.append(command)
         return f"ran: {command}"
 
+    async def on_answer(message):
+        answered.append(message)
+
     async with FakeMessagesAPI() as api:
-        values = await turn(api, build_claude_code_graph(ToolNode([bash]), checkpointer=InMemorySaver()), "t-refused-call",
+        graph = build_claude_code_graph(ToolNode([bash]), checkpointer=InMemorySaver(), on_answer=on_answer)
+        values = await turn(api, graph, "t-refused-call",
                             [HumanMessage("CALLS Nope:never Bash:one")])
         sent = _tool_results_sent(api)
     call, refused, result = values["messages"][1:4]
@@ -1017,6 +1041,8 @@ async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was
     assert refused.tool_call_id == call.tool_calls[0]["id"]
     assert (refused.content, refused.status) == (sent[refused.tool_call_id][0], "error") and sent[refused.tool_call_id][1]
     assert "No such tool available: Nope" in refused.content
+    # Only the refused one: a result its tool returned reaches the middleware.
+    assert [(m.tool_call_id, m.content) for m in answered] == [(refused.tool_call_id, refused.content)]
     assert (result.content, result.status) == ("ran: one", "success")
 
 
@@ -1051,7 +1077,7 @@ async def test_calls_run_as_the_cli_asks_for_them_one_at_a_time_and_read_only_on
 async def test_a_model_the_machines_settings_do_not_allow_fails_the_turn_before_any_reply():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
-        launcher = _Configured(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, settings={"availableModels": ["claude-sonnet-5-5"]})
+        launcher = _Configured(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, settings={"availableModels": ["claude-sonnet-5-6"]})
         with pytest.raises(ClaudeTurnFailed) as failed:
             await run_turn(SPEC, launcher, graph, "t-not-allowed", [HumanMessage("ECHO hi")])
     assert failed.value.kind == "model_unavailable"
@@ -1341,7 +1367,7 @@ async def test_the_steers_a_turn_opened_with_are_shown_and_closed_once_claude_ha
 
 
 @pytest.mark.needs_host("loopback")
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6"])
 async def test_a_steer_that_takes_a_session_on_an_old_pin_to_the_threshold_moves_it_before_the_cli_gets_it(model):
     """The turn starts under the threshold on the old pin, and its next query
     would take it there, where the CLI would compact on that pin and run the
@@ -1640,7 +1666,8 @@ async def _planned_turn(api, thread: str, prompt: str, *, plan=RUNNING_PLAN, pen
         return pending
 
     update_plan = UpdatePlanTool()
-    graph = build_claude_code_graph(ToolNode([bash, update_plan]), checkpointer=InMemorySaver(),
+    tools = ToolNode([bash, update_plan], awrap_tool_call=UnfinishedCallMiddleware().awrap_tool_call)
+    graph = build_claude_code_graph(tools, checkpointer=InMemorySaver(),
                                     plan=AgentPlan(PlanCloseOutMiddleware(work_pending)))
     launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"})
     claude = ClaudeTurn(dataclasses.replace(SPEC, tools=[bash, update_plan]), launcher, identity="test-user", thread_key=thread,
@@ -1738,6 +1765,15 @@ async def test_an_answer_leaving_steps_unfinished_is_closed_out_in_one_silent_re
 
 
 @pytest.mark.needs_host("loopback")
+async def test_a_plan_call_the_close_out_was_cut_off_in_moves_no_step():
+    async with FakeMessagesAPI() as api:
+        values, _ = await _planned_turn(api, "t-close-out-cut", "CLOSE_OUT_PLAN AT_LIMIT")
+    results = [m for m in values["messages"] if isinstance(m, ToolMessage)]
+    assert [(r.status, r.text.startswith("Not run")) for r in results] == [("error", True)]
+    assert values["plan"] == RUNNING_PLAN
+
+
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("prompt, requested",
                          [("CLOSE_OUT_BASH", 2), ("CLOSE_OUT_UNKNOWN", 3), ("CLOSE_OUT_FAIL", 2), ("CLOSE_OUT_BLANK", 3)],
                          ids=["no-plan-call", "unknown-tool", "request-fails", "blank"])
@@ -1782,10 +1818,14 @@ async def test_a_cli_that_exits_during_the_close_out_leaves_the_turn_ending_on_i
 
 @pytest.mark.needs_host("loopback")
 async def test_a_steer_sent_during_the_close_out_is_the_turns_next_query():
+    """On a new CLI, since the one the close-out stopped would tell Claude of
+    the stop, and the next turn's launch would not."""
     async with FakeMessagesAPI() as api:
         values, streamed = await _planned_turn(api, "t-close-out-steer", "CLOSE_OUT", steer="Use the other file.")
         requests = len(api.model_requests)
+        sent = json.dumps(api.model_requests[-1]["messages"])
     assert requests == 3
+    assert "Use the other file." in sent and "stopped continuation" not in sent
     _, answer, ask, reply, result, trigger, steering, steered = values["messages"]
     assert runtime_update_from_message(ask).kind == PLAN_CLOSE_OUT_ROW_KIND and reply.additional_kwargs[CLOSE_OUT_KEY]
     assert result.content == "Plan finished." and values["plan"] == FINISHED_PLAN

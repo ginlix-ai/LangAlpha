@@ -28,7 +28,7 @@ describe('which bodies take the comment tools', () => {
     ['a PDF', doc('a.pdf', bytes('pdf'))],
     ['a workbook', doc('a.xlsx', bytes('excel'))],
     ['an image', doc('a.png', bytes('image'))],
-    ['an HTML page or its source', { kind: 'html', name: 'a.html', content: '<p/>', source: false, page: null, comments: null }],
+    ['an HTML page or its source', { kind: 'html', name: 'a.html', content: '<p/>', source: false, page: { entryId: 'e1', path: 'report.html', sha: null, seq: 1 }, comments: null }],
   ])('%s does', (_what, view) => {
     expect(bodyTakesComments(view, false)).toBe(true);
   });
@@ -40,7 +40,7 @@ describe('which bodies take the comment tools', () => {
     ['a read that failed', doc('a.md', null, { error: { category: 'unknown' } })],
     ['a first read on its way', doc('a.md', null, { loading: true })],
     ['a viewer that failed on the bytes', doc('a.xlsx', bytes('excel')), true],
-    ['a page framed with no bridge', { kind: 'html', name: 'a.html', content: '<p/>', source: false, page: null, comments: null }, true],
+    ['a page framed with no bridge', { kind: 'html', name: 'a.html', content: '<p/>', source: false, page: { entryId: 'e1', path: 'report.html', sha: null, seq: 1 }, comments: null }, true],
     ['a text file with no text', doc('a.py', text(null))],
     ['the editor', { kind: 'editor', name: 'a.md', draft: '', original: '', compare: false, modelPath: 'm', editorRef: { current: null }, onChange: () => {} }],
     ['the pane still loading', { kind: 'loading' }],

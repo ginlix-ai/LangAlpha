@@ -3,7 +3,7 @@ import { Navigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { ListSkeleton } from '@/components/mcp/McpPrimitives';
-import { Brokerages } from './components/Brokerages';
+import { BrokeragesSection } from './components/BrokeragesSection';
 import { DetailPageProvider } from './components/DetailPage';
 import { McpServers } from './components/McpServers';
 import { SkillsList } from './components/SkillsList';
@@ -96,7 +96,7 @@ function SectionBody({ section, view, detail }: { section: Section; view: Sectio
     case 'subagents':
       return <SubagentsList />;
     case 'brokerages':
-      return <Brokerages />;
+      return <BrokeragesSection />;
     case 'secrets':
       return <PluginSecrets />;
   }
@@ -126,7 +126,8 @@ function Plugins() {
   // Each section and view keeps its own place, so a short page is not opened
   // halfway down because the long one before it was.
   const pageRef = useRef<HTMLDivElement>(null);
-  useScrollMemory(pageRef, `page:plugins:${section}:${view}`);
+  const place = section === 'brokerages' ? (shown.get(VIEW_PARAM) ?? view) : view;
+  useScrollMemory(pageRef, `page:plugins:${section}:${place}`);
 
   // The one Add entry point for the whole page: name the section and the
   // intent in one navigation, and let that section's list act on the intent

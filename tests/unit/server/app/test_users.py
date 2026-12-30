@@ -1038,7 +1038,7 @@ async def test_update_preferences_refuses_feature_overrides(client, column):
     ):
         resp = await client.put(
             "/api/v1/users/me/preferences",
-            json={column: {"feature_overrides": {"claude_oauth": True}}},
+            json={column: {"feature_overrides": {"org_connectors": True}}},
         )
 
     assert resp.status_code == 422
@@ -1949,10 +1949,13 @@ async def _prefs_endpoint(stored_model_preference=None):
 @pytest.mark.parametrize(
     "model_preference",
     [
-        {"fast_mode": "yes"},
+        {"speed": "turbo"},
+        {"speed": True},
+        {"background_speed": "fast"},
+        {"profiles": {"some-model": {"automation_speed": "flex"}}},
         {"prompt_guidance": "verbose"},
         {"compaction_profile": "enormous"},
-        {"profiles": {"some-model": {"fast_mode": "yes"}}},
+        {"profiles": {"some-model": {"speed": "turbo"}}},
         {"native_compaction": "on"},
         {"profiles": {"some-model": {"native_compaction": "on"}}},
     ],
@@ -1962,7 +1965,7 @@ async def test_bad_tuning_is_rejected_on_either_level(client, model_preference):
     """The account level is a real write path, not just a fallback for profiles.
 
     It used to skip validation entirely whenever ``profiles`` was absent, so a
-    string landed in a column the resolver reads as a boolean.
+    value the resolver knows nothing of reached the column it reads.
     """
     async with _prefs_endpoint() as upsert:
         resp = await client.put(
@@ -1991,11 +1994,30 @@ async def test_the_summary_after_a_break_is_set_for_the_account_and_never_per_mo
 
 
 @pytest.mark.asyncio
+async def test_what_a_suggestion_reads_is_one_of_two_or_automatic(client):
+    async with _prefs_endpoint() as upsert:
+        statuses = [
+            (
+                await client.put(
+                    "/api/v1/users/me/preferences", json={"model_preference": {"suggestion_context": value}}
+                )
+            ).status_code
+            for value in ("digest", "thread", None, "auto_thread", [])
+        ]
+
+    assert statuses == [200, 200, 200, 400, 400]
+    assert upsert.await_count == 3
+
+
+@pytest.mark.asyncio
 async def test_valid_tuning_is_accepted_on_the_account_level(client):
     async with _prefs_endpoint() as upsert:
         resp = await client.put(
             "/api/v1/users/me/preferences",
-            json={"model_preference": {"fast_mode": True, "prompt_guidance": "lean"}},
+            json={"model_preference": {
+                "speed": "fast", "wakeup_speed": "chat", "automation_speed": "chat",
+                "background_speed": "flex", "prompt_guidance": "lean",
+            }},
         )
 
     assert resp.status_code == 200
@@ -2215,7 +2237,7 @@ async def test_an_unknown_apply_default_to_is_422(client):
 
 
 # ---------------------------------------------------------------------------
-# /users/me/preferences: the Background model's keys before their rename
+# /users/me/preferences: model keys before their rename
 # ---------------------------------------------------------------------------
 
 
@@ -2227,6 +2249,8 @@ async def test_an_unknown_apply_default_to_is_422(client):
         # A deletion is refused too: no reader looks under the old name.
         ("preferred_flash_model", "preferred_background_model", None),
         ("flash_follows", "background_follows", "deployment"),
+        ("fast_mode", "speed", True),
+        ("profiles", None, {"m-b": {"fast_mode": True}}),
     ],
 )
 @pytest.mark.asyncio
@@ -2238,7 +2262,8 @@ async def test_an_old_model_key_is_refused_naming_the_new_one(client, bag, old, 
         )
 
     assert resp.status_code == 400
-    assert resp.json()["detail"] == f"{old} was renamed to {new}"
+    renamed = f"{old} was renamed to {new}" if new else "fast_mode was renamed to speed"
+    assert resp.json()["detail"] == renamed
     upsert.assert_not_awaited()
 
 

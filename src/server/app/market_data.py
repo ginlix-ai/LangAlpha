@@ -6,6 +6,7 @@ Provides cached access to FMP intraday data for stocks and indexes.
 
 import logging
 import re
+import time
 from datetime import date, timedelta
 from typing import NamedTuple, Optional
 
@@ -49,7 +50,8 @@ from src.data_client.normalize import listing_currency, series_lineage
 from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.quote_cache_service import QuoteCacheService
 from src.server.services.cache.profile_cache_service import get_profiles
-from src.data_client.freshness import measure_bars, measure_daily, measure_quote
+from src.data_client.freshness import measure_daily, measure_quote
+from src.packs.finance.chart_freshness import measure_chart
 from src.packs.finance.market_hours import us_market_status
 from market_protocol import (
     InstrumentRef, display_spelling, is_family_index, served_display_decimals, to_canonical, to_legacy_api,
@@ -330,9 +332,9 @@ async def _get_intraday(
             data=data_points,
             count=len(data_points),
             **meta.fields,
-            freshness=measure_bars(
-                symbol, result.interval, result.data, is_index=is_index,
-                source=meta.source, tier=meta.tier,
+            freshness=await measure_chart(
+                symbol, result.interval, result.data, ref=_price_ref(symbol, is_index=is_index, equity=not is_index),
+                is_index=is_index, tier=meta.tier, source=meta.source, user_id=user_id,
             ),
             cache=_cache_meta(result),
         )
@@ -624,6 +626,7 @@ async def get_company_overview(symbol: str, user_id: DataReadUserId) -> CompanyO
             currency=artifact.get("currency") or _currency_of(symbol_upper, equity=True),
             reportedCurrency=artifact.get("reportedCurrency"),
             assetClass=artifact.get("assetClass"),
+            asOfTs=int(time.time() * 1000),
             quote=artifact.get("quote"),
             performance=artifact.get("performance"),
             analystRatings=artifact.get("analystRatings"),

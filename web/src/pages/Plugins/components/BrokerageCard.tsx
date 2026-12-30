@@ -25,11 +25,12 @@ import {
   type ResolvedBroker,
 } from '../brokerages';
 import { useHomeOption } from '../hooks/useWorkspaceOptions';
+import { canRefreshTools } from '../utils/connectorState';
 import { isEffectivelyEnabled, isPluginOwned } from '../utils/provenance';
 import { ConnectButton, OauthMenuItems, VendorNotes } from './OauthRowParts';
 import { partialReachText } from './pluginsPage/pluginReach';
 import { RowNote } from './RowNote';
-import type { ScopeWorkspace } from './ScopeControl';
+import type { ScopeWorkspace } from '../utils/reach';
 import { CellMenu, CellState, StatusDot } from './surface/Surface';
 import './BrokerageCard.css';
 
@@ -223,6 +224,7 @@ export function BrokerageCard({
         </DropdownMenuItem>
         <OauthMenuItems
           status={status}
+          canRefresh={!!row && canRefreshTools(row)}
           onRefreshSchemas={manage.onRefreshSchemas}
           onDisconnect={manage.onDisconnect}
         />

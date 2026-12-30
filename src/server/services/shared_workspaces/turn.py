@@ -47,7 +47,13 @@ def carried_recorded_as(row: Mapping[str, Any]) -> Optional[str]:
 class TurnIdentity:
     """The turn's sender, the workspace's owner, and whether the build may
     use the sender's own data: in their own workspace all of it, in a shared
-    one none, since other members read what the agent says and steer it."""
+    one none, since other members read what the agent says and steer it.
+
+    A workspace bot's conversations are its shared workspace's threads, so
+    their turns are shared workspace turns like any other, billed to their
+    sender. Two flags, read off the thread row the caller holds, say which:
+    :attr:`bot_conversation` for any of them, and :attr:`bot_calls` for its
+    conversation for one group chat, whose callers take turns."""
 
     sender: Optional[str]
     #: Whose machine, workspace, memory and connectors the turn reads
@@ -61,16 +67,36 @@ class TurnIdentity:
     #: everything the turn asks of it; None in anyone's own workspace and
     #: once the row is gone.
     shared_row: Optional[SharedRow] = field(default=None, repr=False)
+    #: The turn is in a workspace bot's conversation: one for a group chat
+    #: or a private chat with it.
+    bot_conversation: bool = False
+    #: The turn is in a workspace bot's conversation for a group chat.
+    bot_calls: bool = False
 
     @classmethod
     async def of(
-        cls, sender: Optional[str], owner: Optional[str], *, carried: Optional[str] = None
+        cls,
+        sender: Optional[str],
+        owner: Optional[str],
+        *,
+        carried: Optional[str] = None,
+        meta: Optional[Mapping[str, Any]] = None,
+        thread_id: Optional[str] = None,
     ) -> TurnIdentity:
         """Reads nothing for a turn in anyone's own workspace. ``carried`` is
-        the account of the turn a later run was started for, which it keeps."""
+        the account of the turn a later run was started for, which it keeps.
+        ``meta`` is the thread's row as ``get_thread_auth_meta`` reads it,
+        which says whether it is a workspace bot's conversation; a caller
+        without one names ``thread_id`` and it is read for a shared
+        workspace's thread. With neither the turn reads as in no bot's."""
         row = await db.shared_of_holder(owner) if is_holder(owner) else None
+        if meta is None and thread_id and row is not None:
+            from src.server.database.conversation.threads_read import get_thread_auth_meta
+
+            meta = await get_thread_auth_meta(thread_id)
         recorded_as = carried or choose_recorded_as(sender, owner, row.org_id if row else None)
-        return cls(sender, owner, recorded_as, row)
+        conversation, calls = bot_thread_kind(owner, meta)
+        return cls(sender, owner, recorded_as, row, conversation, calls)
 
     @property
     def shared(self) -> bool:
@@ -91,10 +117,17 @@ class TurnIdentity:
         return await get_user_profile_for_prompt(self.sender) if self.sender else None
 
     def stated(self, profile: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        """A turn answering a group chat states no person: its callers take
+        turns, and each one's name would file a change row in a conversation
+        that keeps going. The bot's own section says who calls it
+        (``bots.profile``)."""
+        if self.bot_calls:
+            return {}
         return shared_profile(profile) if self.shared else profile
 
     async def begin(self, thread_id: str) -> None:
-        if self.shared:
+        # A group chat's conversation has no starter: it is no one person's.
+        if self.shared and not self.bot_calls:
             await stamp_thread_creator(thread_id, self.sender)
 
     def stamp(self, caller: Optional[dict[str, Any]]) -> dict[str, Any]:
@@ -133,6 +166,21 @@ class TurnIdentity:
         if not self.shared:
             return {}
         return {"sender": {"user_id": self.sender, "name": (profile or {}).get("name")}}
+
+
+def bot_thread_kind(
+    owner: Optional[str], meta: Optional[Mapping[str, Any]]
+) -> tuple[bool, bool]:
+    """Whether the thread ``meta`` (``get_thread_auth_meta``), owned by
+    ``owner``, is a workspace bot's conversation, and whether it is that
+    bot's for a group chat: a holder's thread that is a bot's conversation is
+    a workspace bot's, since no person's bot lives in a shared workspace."""
+    from src.server.contracts.group_chat import is_chat_conversation
+    from src.server.models.bot import conversation_bot_id
+
+    if not is_holder(owner) or conversation_bot_id(meta) is None:
+        return False, False
+    return True, is_chat_conversation(meta)
 
 
 async def member_sender(user_id: str) -> MemberSender:

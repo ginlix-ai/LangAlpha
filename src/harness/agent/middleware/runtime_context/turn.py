@@ -523,9 +523,6 @@ class TurnContextMiddleware(AgentMiddleware):
                 provenance=provenance,
                 created_at=now,
             )
-            # No ids: the row is returned from a middleware hook, so the Pregel
-            # path mints them, and minting one here would re-roll a different
-            # uuid on every replay.
             return {"messages": [build_update_message(row)]}
         except Exception:  # noqa: BLE001 - context is never worth failing a turn for
             logger.warning(

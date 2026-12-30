@@ -41,7 +41,7 @@ export function createTranscriptStore(initial: TranscriptSource) {
       if (!agent || !actions) return source.replaying ? null : undefined;
       const kept = conversations.get(agent);
       if (kept && kept.navigation === actions.navigation && kept.threadId === actions.threadId
-        && kept.sendInstruction === actions.sendInstruction) return kept;
+        && kept.sendInstruction === actions.sendInstruction && kept.readRuns === actions.readRuns) return kept;
       const value = { agent, ...actions };
       conversations.set(agent, value);
       return value;
@@ -75,7 +75,7 @@ export function createTranscriptStore(initial: TranscriptSource) {
       const prev = writes.value;
       // Rebuilt from every message on each chunk, so equal content keeps the
       // old array: the dot's readers then render only for a real write.
-      const same = prev.length === next.length && prev.every((w, i) => w.id === next[i].id && w.path === next[i].path);
+      const same = prev.length === next.length && prev.every((w, i) => w.id === next[i].id && w.path === next[i].path && w.workspaceId === next[i].workspaceId);
       const value = same ? prev : next;
       writes = { messages: source.messages, collect: source.collectWrites, value };
       return value;

@@ -21,6 +21,7 @@ from fastapi import HTTPException
 
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.automation_executor import AutomationExecutor
+from src.server.services.oauth_providers import SUBSCRIPTIONS
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -224,7 +225,7 @@ class TestCredentialGate:
             automation = _make_automation(workspace_id=_HOME)
             await executor.execute(automation, _EXEC_ID)
 
-        mock_oauth.assert_awaited_once_with(_USER_ID)
+        mock_oauth.assert_awaited_once_with(_USER_ID, SUBSCRIPTIONS)
         # Credit gate keys off has_cred (BYOK or OAuth); workflow is_byok keys
         # off has_byok alone — OAuth-only ⟹ gate byok=True, workflow is_byok=False.
         mock_credit.assert_awaited_once_with(_USER_ID, byok=True)

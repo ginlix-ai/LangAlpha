@@ -7,7 +7,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { queryKeys } from '@/lib/queryKeys';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { renderWithProviders } from '@/test/utils';
 
@@ -41,7 +41,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
       if (content == null) throw { response: { status: 404, data: { detail: 'File not found' } } };
       return { content, mime: 'text/markdown', truncated: false };
     }),
-    readWorkspaceFileFull: vi.fn(),
+    readWorkspaceFileFull: vi.fn(async (ws: string, p: string) => ({ content: CONTENT[`${ws}:${p}`], version: null, rewriting: false, from: { kind: 'live' } })),
     resolveWorkspaceFile: vi.fn(async (_ws: string, candidates: string[]) => ({
       status: 'resolved', path: candidates[0], matches: [candidates[0]],
     })),
@@ -59,6 +59,11 @@ vi.mock('@/hooks/useWorkspaceLabel', async (importOriginal) => ({
 }));
 vi.mock('@/components/ui/chat-input', () => ({ default: () => null }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
+vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
+  default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
+    <textarea data-testid="editor" value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} />
+  ),
+}));
 
 import * as api from '@/pages/ChatAgent/utils/api';
 import ThreadGallery from '../ThreadGallery';
@@ -112,8 +117,31 @@ describe("ThreadGallery's file panel", () => {
     await screen.findByText('The NVDA model');
     expect(reads()).toContainEqual([NVDA, 'dcf/report.md']);
     expect(reads()).not.toContainEqual([HOME, 'NVDA/dcf/report.md']);
-    // Read-only, with the way back to Home's own files.
+    // With the way back to Home's own files.
     expect(screen.getByText('In NVDA')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
+  });
+
+  it("asks before the Files card's file takes the place of unsaved edits in a sibling's", async () => {
+    renderWithProviders(
+      <ThreadGallery workspaceId={HOME} onBack={vi.fn()} onThreadSelect={vi.fn()} />,
+      { route: `/chat/${HOME}` },
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'brief.md' }));
+    fireEvent.click(await screen.findByText('the DCF'));
+    await screen.findByText('The NVDA model');
+    fireEvent.click(await screen.findByTitle('Edit file'));
+    fireEvent.change(await screen.findByTestId('editor'), { target: { value: '# Revised' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'brief.md' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByTestId('editor')).toHaveValue('# Revised');
+    expect(screen.getByText('In NVDA')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'brief.md' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByText('In NVDA')).toBeNull());
+    expect(await screen.findByText('the DCF')).toBeTruthy();
+    expect(screen.queryByTestId('editor')).toBeNull();
   });
 });

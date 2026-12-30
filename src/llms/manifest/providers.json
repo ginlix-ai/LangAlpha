@@ -34,6 +34,10 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2,
+            "flex": 0.5
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -72,6 +76,9 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -110,6 +117,9 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -148,44 +158,10 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
-          "unit": "per_1m_tokens"
-        },
-        "context_window": 1050000,
-        "max_output": 128000
-      },
-      {
-        "id": "gpt-6.2-astra",
-        "name": "GPT-6.2 Astra",
-        "is_reasoning": true,
-        "description": "Retired 2026-12-11, superseded by gpt-6.3-astra. Kept until the next retirement so a custom model on this id still bills.",
-        "pricing": {
-          "input_tiers": [
-            {
-              "max_tokens": 272000,
-              "rate": 8.0,
-              "cached_input": 0.4,
-              "cache_5m": 10.0
-            },
-            {
-              "max_tokens": null,
-              "rate": 16.0,
-              "cached_input": 0.8,
-              "cache_5m": 20.0
-            }
-          ],
-          "cache_5m": 10.0,
-          "output_tiers": [
-            {
-              "max_tokens": 272000,
-              "rate": 40.0
-            },
-            {
-              "max_tokens": null,
-              "rate": 60.0
-            }
-          ],
-          "output_pricing_mode": "input_dependent",
-          "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2,
+            "flex": 0.5
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -204,14 +180,17 @@
           "cache_5m": 10.0,
           "cache_1h": 16.0,
           "output": 40.0,
+          "speed_rates": {
+            "fast": 2
+          },
           "unit": "per_1m_tokens"
         }
       },
       {
-        "id": "claude-opus-5-5",
-        "name": "Claude Opus 5.5",
+        "id": "claude-opus-5-6",
+        "name": "Claude Opus 5.6",
         "is_reasoning": true,
-        "description": "Claude Opus 5.5 model",
+        "description": "Claude Opus 5.6 model",
         "pricing": {
           "input": 4.0,
           "cached_input": 0.2,
@@ -222,10 +201,10 @@
         }
       },
       {
-        "id": "claude-sonnet-5-5",
-        "name": "Claude Sonnet 5.5",
+        "id": "claude-sonnet-5-6",
+        "name": "Claude Sonnet 5.6",
         "is_reasoning": true,
-        "description": "Claude Sonnet 5.5 model",
+        "description": "Claude Sonnet 5.6 model",
         "pricing": {
           "input": 2.0,
           "cached_input": 0.1,
@@ -269,6 +248,34 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "claude-opus-5-5",
+        "name": "Claude Opus 5.5",
+        "is_reasoning": true,
+        "description": "Retired 2026-12-21, superseded by claude-opus-5-6. Kept until the next retirement so a custom model on this id still bills.",
+        "pricing": {
+          "input": 4.0,
+          "cached_input": 0.2,
+          "cache_5m": 5.0,
+          "cache_1h": 8.0,
+          "output": 20.0,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "name": "Claude Sonnet 5.5",
+        "is_reasoning": true,
+        "description": "Retired 2026-12-21, superseded by claude-sonnet-5-6. Kept until the next retirement so a custom model on this id still bills.",
+        "pricing": {
+          "input": 2.0,
+          "cached_input": 0.1,
+          "cache_5m": 2.5,
+          "cache_1h": 4.0,
+          "output": 10.0,
           "unit": "per_1m_tokens"
         }
       }
@@ -817,6 +824,106 @@
           "unit": "per_1m_tokens"
         }
       }
+    ],
+    "fireworks": [
+      {
+        "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+        "name": "DeepSeek-V4.1-Flash 1214",
+        "is_reasoning": true,
+        "description": "DeepSeek's V4.1 Flash, December 2026 update, served by Fireworks",
+        "context_window": 1048576,
+        "max_output": 384000,
+        "pricing": {
+          "input": 0.15,
+          "cached_input": 0.003,
+          "output": 0.6,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+        "name": "DeepSeek-V4.1-Flash 1214 Ultra-fast",
+        "is_reasoning": true,
+        "description": "The same model as DeepSeek-V4.1-Flash 1214, on Fireworks' Ultra-fast mode",
+        "context_window": 1048576,
+        "max_output": 384000,
+        "pricing": {
+          "input": 0.375,
+          "cached_input": 0.0075,
+          "output": 1.5,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex",
+        "name": "DeepSeek-V4.1-Flash 1214 Flex",
+        "is_reasoning": true,
+        "description": "The same model as DeepSeek-V4.1-Flash 1214, on Fireworks' Flex mode",
+        "context_window": 1048576,
+        "max_output": 384000,
+        "pricing": {
+          "input": 0.075,
+          "cached_input": 0.0,
+          "output": 0.6,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "accounts/fireworks/models/glm-5p4",
+        "name": "GLM-5.4",
+        "is_reasoning": true,
+        "description": "Z.ai's GLM-5.4 with image input, served by Fireworks",
+        "context_window": 1048573,
+        "max_output": 131072,
+        "pricing": {
+          "input": 1.4,
+          "cached_input": 0.26,
+          "output": 4.4,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "accounts/fireworks/models/kimi-k3p1-pro",
+        "name": "Kimi K3.1 Pro",
+        "is_reasoning": true,
+        "description": "Moonshot's Kimi K3.1 Pro, served by Fireworks",
+        "context_window": 1048576,
+        "max_output": 1048576,
+        "pricing": {
+          "input": 2.0,
+          "cached_input": 0.2,
+          "output": 10.0,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
+        "name": "Kimi K3.1 Pro Ultra-fast",
+        "is_reasoning": true,
+        "description": "The same model as Kimi K3.1 Pro, on Fireworks' Ultra-fast mode",
+        "context_window": 1048576,
+        "max_output": 1048576,
+        "pricing": {
+          "input": 5.0,
+          "cached_input": 0.5,
+          "output": 25.0,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "accounts/fireworks/models/minimax-m4",
+        "name": "MiniMax M4",
+        "is_reasoning": true,
+        "description": "MiniMax M4, served by Fireworks",
+        "context_window": 1048576,
+        "max_output": 262144,
+        "pricing": {
+          "input": 0.8,
+          "cached_input": 0.05,
+          "output": 3.1,
+          "unit": "per_1m_tokens"
+        }
+      }
     ]
   },
   "provider_config": {
@@ -856,20 +963,6 @@
       "category": "closed_source",
       "reasoning_compat_group": "anthropic",
       "reasoning_binds_prefix": true,
-      "variants": {
-        "claude-oauth": {
-          "base_url": "https://api.anthropic.com",
-          "env_key": null,
-          "access_type": "oauth",
-          "display_name": "Claude",
-          "default_headers": {
-            "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
-            "user-agent": "claude-cli/2.1.77",
-            "x-app": "cli"
-          },
-          "operator_channel": "system"
-        }
-      },
       "operator_channel": "system"
     },
     "claude-code": {
@@ -1102,6 +1195,42 @@
       "display_name": "DeepSeek",
       "category": "open_source",
       "tool_turns_need_reasoning": true
+    },
+    "fireworks": {
+      "sdk": "anthropic",
+      "base_url": "https://api.fireworks.ai/inference",
+      "models_url": "https://api.fireworks.ai/inference/v1/models",
+      "model_catalog": {
+        "url": "https://models.dev/api.json",
+        "provider": "fireworks-ai",
+        "skip": [
+          "auto",
+          "firerouter/*",
+          "*-spot",
+          "*/spot-*",
+          "*-flex"
+        ]
+      },
+      "env_key": "FIREWORKS_API_KEY",
+      "access_type": "api_key",
+      "byok_eligible": true,
+      "display_name": "Fireworks",
+      "category": "inference",
+      "operator_channel": "system",
+      "default_headers": {
+        "User-Agent": "LangAlpha/1.0"
+      },
+      "session_header": "x-session-affinity",
+      "session_in_body": true,
+      "variants": {
+        "fireworks-nexus": {
+          "env_key": "FIREWORKS_NEXUS_API_KEY",
+          "access_type": "coding_plan",
+          "own_api_key": true,
+          "key_test_model": "auto",
+          "display_name": "Fireworks Nexus"
+        }
+      }
     },
     "groq": {
       "sdk": "openai",

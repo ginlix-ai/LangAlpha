@@ -22,6 +22,8 @@ ROOT = "/home/workspace"
 SHIPPED_PARENT = f"{ROOT}/_internal/src"
 SHIPPED = f"{SHIPPED_PARENT}/livefs"
 PRIVATE = "/var/lib/livefs/drive"
+#: What the mount says a disk reading may count as free, for anyone to read.
+DRIVE_RECLAIMABLE = "/run/livefs-drive-reclaimable"
 LINK = "/mnt/drive"
 TOP = f"{LINK}/personal"
 TOKEN = "lfs1.harness.secret"

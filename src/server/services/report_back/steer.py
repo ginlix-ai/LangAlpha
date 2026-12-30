@@ -67,7 +67,7 @@ from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.handoff_keys import ANALYST_THREAD_FIELD, analyst_thread_of
 from src.server.database.runs.alerts import table as alert_table
-from src.server.database.thread_posts import MENTION_HOOK
+from src.server.database.thread_posts import MENTION_HOOKS
 from src.server.contracts.message_refs import OwnChat
 from src.server.database.bot_chat_messages import Kind, Message, steer_key
 from src.server.services.bots.own_chat import number_read, user_message
@@ -76,6 +76,10 @@ from src.server.services.report_back import command as command_rb
 from src.server.services.report_back import mention as mention_rb
 from src.server.services.report_back.notify_turn import NotOwed, ReportPipeline
 from src.server.services.wakeups import inline as wakeup_inline
+from src.server.utils.widget_context import (
+    build_widget_context_reminder,
+    parse_widget_contexts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -591,12 +595,23 @@ async def number_opening(chat: OwnChat, run_id: str, opener: Message) -> str | N
 
 def _steer_offer(job: dict) -> SteeredReport:
     payload = job.get("payload") or {}
-    artifact_comments = payload.get("artifact_comments")
+    cards = payload.get("widget_contexts") or []
+    attached = build_widget_context_reminder(parse_widget_contexts(cards))
+    shown = {
+        "artifact_comments": payload.get("artifact_comments"),
+        # A card is drawn from its text, so its raw data, up to 100 KB, stays
+        # on the job's row and out of the conversation's state.
+        "widget_contexts": [
+            {k: v for k, v in c.items() if k != "data" or not c.get("text")}
+            for c in cards
+        ],
+    }
     return SteeredReport(
         job_id=str(job["hook_outbox_id"]),
         content=payload.get("content") or "",
         kind="steer",
-        shown={"artifact_comments": artifact_comments} if artifact_comments else {},
+        attached=(attached or "").strip(),
+        shown={key: part for key, part in shown.items() if part},
         sender=payload.get("sender") or "user",
         platform=payload.get("platform") or None,
         request_key=payload.get("request_key") or None,
@@ -748,7 +763,7 @@ async def _decide(
             return await _command_offer(job)
         if job["hook_type"] in agent_message_rb.PIPELINES:
             return await _pipeline_offer(job, agent_message_rb.PIPELINES[job["hook_type"]])
-        if job["hook_type"] == MENTION_HOOK:
+        if job["hook_type"] in MENTION_HOOKS:
             return await _pipeline_offer(
                 job, mention_rb.PIPELINE, verdict=partial(mention_rb.live_verdict, live=live)
             )

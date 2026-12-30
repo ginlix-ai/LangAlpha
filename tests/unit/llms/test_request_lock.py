@@ -38,9 +38,10 @@ except ImportError:  # pragma: no cover - openai's transport, absent on older pi
 
 LOCK_PATH = Path(__file__).with_name("request_lock.json")
 MANIFEST = Path(__file__).resolve().parents[3] / "src" / "llms" / "manifest" / "models.json"
-#: Credentials, and headers that name the machine's Python or SDK build or the decoders it has installed.
+#: Credentials, headers that name the machine's Python or SDK build or the decoders it has installed, and
+#: a session header, which outside a thread is a new id per client.
 _DROPPED_HEADERS = ("authorization", "x-api-key", "api-key", "x-goog-api-key", "x-goog-api-client", "user-agent",
-                    "content-length", "accept-encoding", "x-stainless-")
+                    "content-length", "accept-encoding", "x-stainless-", "x-session-affinity")
 #: Query parameters that carry a credential.
 _CREDENTIAL_PARAMS = ("key", "api_key", "apikey", "access_token")
 #: Endpoint overrides the provider SDKs and ``src/llms`` read from the environment; a capture
@@ -76,6 +77,9 @@ def _request_of(client: Any) -> dict[str, Any] | None:
                 body = {"sha256": hashlib.sha256(content).hexdigest()}
         else:
             body = content
+        if isinstance(body, dict) and (body.get("metadata") or {}).get("user_id"):
+            # That session header's id again, for a provider that reads it here.
+            body["metadata"]["user_id"] = "session"
         base, _, query = url.partition("?")
         params = sorted((k, v) for k, v in parse_qsl(query) if k.lower() not in _CREDENTIAL_PARAMS)
         url = base + ("?" + urlencode(params) if params else "")

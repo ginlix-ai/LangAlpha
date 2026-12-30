@@ -28,7 +28,6 @@ from pydantic import Field
 
 from harness.agent.backends import user_memory_namespace
 from harness.agent.backends.composite import CompositeFilesystemBackend
-from harness.agent.filesystem_routes import subagent_backend
 from harness.agent.middleware.compaction.summary_request import _summarizable
 from harness.agent.middleware.member_context import (
     MEMBER_READ_KEY,
@@ -360,7 +359,6 @@ class TestOnlyReadAndGlobReachIt:
         assert not mount.inside("report.md") and not mount.inside(f"{FOLDER}../../x")
         # Every other tool is built over the backend it was mounted on.
         assert shared.route_for(FILE) is None
-        assert subagent_backend(shared, LAYOUT).route_for(FILE) is None
 
     def test_the_mount_never_serves_it(self):
         from harness.agent.middleware.member_context import MemberMemory

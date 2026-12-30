@@ -18,10 +18,12 @@ from src.server.services.computer_manager._catch_up import CatchUpMixin
 from src.server.services.computer_manager._machine_backup import MachineBackupMixin
 from src.server.services.computer_manager._folders import FolderSettleMixin
 from src.server.services.computer_manager._lifecycle import SessionLifecycleMixin
+from src.server.services.computer_manager._kind_move import ComputerKindMoveMixin
 from src.server.services.computer_manager._livefs import LivefsMixin
 from src.server.services.computer_manager._machines import MachineLifecycleMixin
 from src.server.services.computer_manager._mcp import McpSecretsMixin
 from src.server.services.computer_manager._move import WorkspaceMoveMixin
+from src.server.services.computer_manager._offline import OfflineSessionMixin
 from src.server.services.computer_manager._providers import ProviderMixin
 from src.server.services.computer_manager._provisioning import ProvisioningMixin
 from src.server.services.computer_manager._repair import ComputerRepairMixin
@@ -44,9 +46,11 @@ class ComputerManager(
     MachineBackupMixin,
     McpSecretsMixin,
     SessionLifecycleMixin,
+    OfflineSessionMixin,
     MachineLifecycleMixin,
     RetirementMixin,
     ComputerSpecMixin,
+    ComputerKindMoveMixin,
     ComputerRepairMixin,
     WorkspaceMoveMixin,
     WorkspaceEntitlementsMixin,
@@ -111,6 +115,8 @@ class ComputerManager(
         self._usage_task: Optional[asyncio.Task] = None
         self._stuck_stopping_task: Optional[asyncio.Task] = None
         self._primary_intents_task: Optional[asyncio.Task] = None
+        self._paused_memory_task: Optional[asyncio.Task] = None
+        self._kind_moves_task: Optional[asyncio.Task] = None
         self._shutdown = False
 
         logger.info(
@@ -173,6 +179,8 @@ class ComputerManager(
                 self._usage_task,
                 self._stuck_stopping_task,
                 self._primary_intents_task,
+                self._paused_memory_task,
+                self._kind_moves_task,
             )
             if t
         ]
@@ -184,7 +192,7 @@ class ComputerManager(
             except asyncio.CancelledError:
                 pass
         self._cleanup_task = self._left_folders_task = self._usage_task = None
-        self._stuck_stopping_task = None
+        self._stuck_stopping_task = self._paused_memory_task = self._kind_moves_task = None
 
         for task in list(self._mcp_discovery_tasks):
             task.cancel()

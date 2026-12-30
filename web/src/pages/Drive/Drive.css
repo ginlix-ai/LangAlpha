@@ -142,8 +142,10 @@ body.drive-resizing iframe { pointer-events: none; }
    stands in one place whatever the space is called: beside the title it
    moved with every name. In a narrow pane the title's row holds nothing
    after it, so a long name is cut short there and never wraps. */
+/* Its actions take a row of their own under it in a list dragged too narrow for both. */
 .drive-pane-views-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
@@ -935,6 +937,19 @@ body.drive-resizing iframe { pointer-events: none; }
   padding: var(--page-top) 16px 0;
 }
 .drive-file-crumbs + .drive-file-head { padding-top: 4px; }
+
+/* ====== Shared with me ====== */
+.drive-shared-columns,
+.drive-shared-row:not(.is-compact) .drive-row-main { grid-template-columns: minmax(0, 1fr) 148px 148px 112px; }
+/* One not opened yet: the accent asks to be read, as a comment's unread answer does. */
+.drive-shared-new {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--color-accent-primary);
+}
+.drive-shared-more { padding: 10px 8px; font-size: 0.75rem; color: var(--color-text-tertiary); }
 
 /* ====== Phone ====== */
 @media (max-width: 767px) {

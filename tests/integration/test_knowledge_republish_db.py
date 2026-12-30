@@ -4,6 +4,7 @@ and it leaves exactly what a file-by-file update would."""
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from contextlib import asynccontextmanager
 
@@ -15,7 +16,10 @@ from tests.integration.drive_helpers import (
     LIMITS,
     counts_of,
     mark,
+    mark_from_link,
+    marked_from_link,
     person_of,
+    ref_of,
     save_text,
     space,  # noqa: F401
 )
@@ -191,6 +195,30 @@ async def test_a_republish_replaces_a_folder_that_became_a_file(space):  # noqa:
     assert second.produced == {x.entry_id: 1, y.entry_id: 1}
 
 
+async def test_a_republish_remembers_who_saved_what_it_brings(space):  # noqa: F811
+    """The entry's own versions name only its publisher, and a link to a copy
+    of it keeps out the secrets of everyone who saved the bytes."""
+    kb = await _kb()
+    await save_text(space, "k/a.md", "one")
+    first, _ = await _publish(space, kb, "k")
+    ref, data = ref_of("a teammate's")
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.save("k/a.md", ref, dataclasses.replace(person_of(space), user_id="mate"), data=data)
+    await _publish(space, kb, "k", root=first.root.entry_id)
+    a = await _live(kb, "k/a.md")
+    assert a.head_seq == 2
+    assert await reads.writers_of([a.entry_id]) == {space.user_id, "mate"}
+    # Someone else's identical file put over the source is no new version.
+    other = dataclasses.replace(person_of(space), user_id="other")
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.save("k-new.md", ref, other, data=data)
+        await tx.rename("k-new.md", "k/a.md", person_of(space), replace=True)
+    await _publish(space, kb, "k", root=first.root.entry_id)
+    a = await _live(kb, "k/a.md")
+    assert a.head_seq == 2
+    assert await reads.writers_of([a.entry_id]) == {space.user_id, "mate", "other"}
+
+
 async def test_a_republish_keeps_the_knowledge_base_spelling_of_a_folder(space):  # noqa: F811
     kb = await _kb()
     await save_text(space, "Case/Sub/a.md", "a")
@@ -201,3 +229,24 @@ async def test_a_republish_keeps_the_knowledge_base_spelling_of_a_folder(space):
     second, _ = await _publish(space, kb, "Case", root=first.root.entry_id)
     assert [e.path for e in second.made] == ["Case/Sub/b.md"]
     assert second.withdrawn == []
+
+
+async def test_a_publish_marks_what_its_source_got_from_a_link(space):  # noqa: F811
+    """As it lands, and where a copy from a link has since taken a file's or a
+    folder's place in the source, whether or not its bytes are the same."""
+    kb = await _kb()
+    for path in ("desk/own.md", "desk/page/a.html", "desk/page/b.html"):
+        await save_text(space, path, path)
+    first, _ = await _publish(space, kb, "desk")
+    assert await marked_from_link(kb) == set()
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await trash.trash(tx, "desk/page", person_of(space), None, False)
+    for path, text in (("a.html", "desk/page/a.html"), ("b.html", "theirs"), ("c.html", "theirs too")):
+        await save_text(space, f"desk/page/{path}", text)
+    await mark_from_link(space, "desk/page")
+    page = {"desk/page", "desk/page/a.html", "desk/page/b.html", "desk/page/c.html"}
+    await _publish(space, kb, "desk", root=first.root.entry_id)
+    assert await marked_from_link(kb) == page
+    fresh = await _kb()
+    await _publish(space, fresh, "desk")
+    assert await marked_from_link(fresh) == page

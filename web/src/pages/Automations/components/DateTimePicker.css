@@ -122,6 +122,11 @@
   color: var(--color-text-tertiary);
 }
 
+.automation-moment-passed {
+  font-size: 0.75rem;
+  color: var(--color-icon-danger);
+}
+
 @media (max-width: 480px) {
   .automation-moment-body {
     grid-template-columns: 1fr;

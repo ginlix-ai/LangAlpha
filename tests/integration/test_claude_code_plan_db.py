@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 T0 = datetime(2026, 11, 6, 18, 0, tzinfo=UTC)
 RESETS = T0 + timedelta(hours=5)
-SONNET, OPUS = "claude-sonnet-5-5", "claude-opus-5-5"
+SONNET, OPUS = "claude-sonnet-5-6", "claude-opus-5-6"
 
 
 @pytest_asyncio.fixture

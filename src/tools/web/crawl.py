@@ -116,7 +116,10 @@ def _cannot_write(backend: Any, path: str) -> bool:
     if backend.filesystem_config.enable_path_validation and not backend.validate_path(path):
         return True
     route_for = getattr(backend, "route_for", None)
+    write_refusal = getattr(backend, "write_refusal", None)
     try:
+        if write_refusal is not None and write_refusal(path):
+            return True
         route = route_for(path) if route_for else None
     except ValueError:  # a `..` across a mount, which every write refuses too
         return True
@@ -329,6 +332,15 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
                     continue
 
                 skip += len(status.pages)
+                # Meter the pages Firecrawl delivered (and billed us for) as they
+                # arrive, before they are written: a stop or a failed write in
+                # the middle of a batch still counts all of it.
+                # A 404 or empty page is billed too, though it is not kept.
+                billed = billed_units(status.pages)
+                if billed:
+                    tracker = get_tool_tracker()
+                    if tracker:
+                        tracker.record_usage(crawl_tracking, count=billed)
                 prev_entries = len(index_entries)
                 new_ok = await _dump_pages(
                     filesystem_backend, status.pages, dest_dir, used_names, index_entries
@@ -340,15 +352,6 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
                         "\n".join(json.dumps(e, ensure_ascii=False) for e in index_entries) + "\n",
                     )
                 ok_pages += new_ok
-                # Meter the pages Firecrawl delivered (and billed us for) as they
-                # arrive, so a cancelled crawl still bills exactly what was
-                # delivered — and a failed local write never yields a free page.
-                # A 404 or empty page is billed too, though it is not kept.
-                billed = billed_units(status.pages)
-                if billed:
-                    tracker = get_tool_tracker()
-                    if tracker:
-                        tracker.record_usage(crawl_tracking, count=billed)
 
                 if status.state.terminal:
                     state = status.state

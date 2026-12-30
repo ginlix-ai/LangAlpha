@@ -19,7 +19,7 @@ from src.server.utils.api import (
     is_server_request,
     service_token_matches,
 )
-from src.server.models.chat import ChatRequest
+from src.server.models.chat import ChatRequest, MentionReport
 from src.server.models.workflow import RetryRequest
 from src.server.database.conversation import (
     get_thread_auth_meta,
@@ -28,12 +28,14 @@ from src.server.database.conversation import (
     lookup_thread_by_external_id,
     get_replay_thread_data,
 )
+from src.server.contracts.group_chat import refuse_chat_conversation
 from src.server.contracts.group_chat import refuse_turn as refuse_group_chat_turn
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_meta
+from src.server.services.prompt_suggestion import store as prompt_suggestion_store
 from src.server.services.shared_workspaces.access import ThreadWatch, thread_access, turn_access
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.viewer import name_steer_senders
@@ -58,10 +60,13 @@ from src.server.dependencies.usage_limits import ChatAuthResult, ChatLimit, Chat
 from src.observability import (
     observe_background_chat_turn,
     observe_chat_stream,
-    observe_replay_stream,
+    metrics_enabled,
+    observe_replay_build,
     safe_add,
     sse_reconnects,
 )
+
+from src.server.utils.replay_response import replay_response
 
 # The process handles the lifespan sets at startup
 from src.server import runtime
@@ -324,8 +329,12 @@ _SERVER_ONLY_FIELDS = (
     "surface_rules",
     "external_thread_id",
     "steer_job_id",
+    "about_tasks",
     "artifact_comments",
     "checked_computer_id",
+    "without_computer",
+    "resumes_run_id",
+    "waited_s",
 )
 
 
@@ -585,15 +594,32 @@ async def _handle_send_message(
         # gives the workspace when the request names none, and the thread's model.
         thread_meta = await get_thread_auth_meta(thread_id) if thread_id else None
         owner_id = thread_meta["user_id"] if thread_meta else None
+        reached = None
         if owner_id is not None and owner_id != user_id:
-            # A shared workspace's member sends into any of its threads.
-            await thread_access(thread_id, user_id, meta=thread_meta)
+            # A shared workspace's member sends into any of its threads they
+            # reach; a call's delivery is sent as its caller.
+            reached = await thread_access(thread_id, user_id, meta=thread_meta)
+        from src.server.models.bot import conversation_bot_id
+
+        if is_holder(owner_id) and conversation_bot_id(thread_meta) is not None:
+            # A workspace bot's model and tuning are its editors'
+            # (``/workspace-bots``): a member's turn runs on them and saves
+            # none of its own on the thread.
+            request = request.model_copy(
+                update={"llm_model": None, "reasoning_effort": None, "speed": None}
+            )
         # No turn of any kind (a message, a steer, an edit, an answer, a
         # retry) runs in a group chat: refused before the send touches it.
         refuse_group_chat_turn(thread_meta)
+        if not is_dispatch:
+            # The chat's calls alone run turns there, dispatched by the server.
+            refuse_chat_conversation(thread_meta)
 
         if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
             raise HTTPException(status_code=404, detail="Side chat no longer available.")
+        if thread_meta is None and isinstance(request.report_source, MentionReport):
+            # A call's conversation went with its group chat.
+            raise HTTPException(status_code=404, detail="Thread not found")
 
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
@@ -627,7 +653,7 @@ async def _handle_send_message(
         route = turn_route(user_id, workspace)
         refuse_crossing_workspaces(thread_meta, route.workspace_id, route.owner_id)
         workspace_id = route.workspace_id
-        identity = await TurnIdentity.of(user_id, route.owner_id)
+        identity = await TurnIdentity.of(user_id, route.owner_id, meta=thread_meta)
         # Here as well as in the workflow: the stream answers 200 before the
         # workflow runs, and this refusal is the request's 422.
         identity.refuse_other_roles(request)
@@ -644,6 +670,7 @@ async def _handle_send_message(
         from src.server.handlers.chat.thread_picks import ThreadPicks
         from src.server.services.llm import thread_model
         from src.server.services.thread_agent import thread_resolver
+        from src.server.services.report_back.handoff import carry
         from src.server.services.agent_profiles import TurnBot
         from src.server.models.bot import conversation_bot_id
         from src.server.dependencies.usage_limits import enforce_credit_limit
@@ -658,8 +685,11 @@ async def _handle_send_message(
 
         # The bot whose own conversation it is, read once for the turn: its
         # config is resolved under the scope its agent is built and run with.
-        turn_bot = await TurnBot.read(conversation_bot_id(thread_meta), user_id=identity.owner)
-        # Likewise a turn naming no effort or fast mode runs the thread's own
+        turn_bot = await TurnBot.of_thread(thread_meta, user_id=identity.owner)
+        speed, use = await carry.turn_speed(
+            request, thread_meta, thread_id, resent=is_dispatch and retry_of_run_id is not None
+        )
+        # Likewise a turn naming no effort or speed runs the thread's own
         # (``thread_resolver`` says when the row decides).
         resolve = thread_resolver(
             user_id,
@@ -669,7 +699,8 @@ async def _handle_send_message(
             thread=thread_meta,
             is_byok=is_byok,
             reasoning_effort=getattr(request, "reasoning_effort", None),
-            fast_mode=getattr(request, "fast_mode", None),
+            speed=speed,
+            use=use,
             enabled_subagents=request.subagents_enabled,
             bot=turn_bot,
         )
@@ -684,17 +715,20 @@ async def _handle_send_message(
             )
             or is_dispatch
         )
+        # A workspace bot's model is its editors', which no caller can
+        # change: one their account cannot run gives way to theirs for the turn.
+        fall_back = from_service or identity.bot_conversation
         config = await thread_model.resolve_turn_config(
             user_id,
             thread_id,
             named=requested_model,
             held=held_model,
-            fall_back=from_service,
+            fall_back=fall_back,
             resolve=resolve,
         )
 
         await thread_model.refuse_late_hosted_persistent(
-            thread_id, config, fall_back=from_service
+            thread_id, config, fall_back=fall_back
         )
 
         # is_byok is True only when the stamped credential_source confirms the user
@@ -764,6 +798,9 @@ async def _handle_send_message(
     )
 
     if not is_dispatch:
+        watch = ThreadWatch.of(thread_id, user_id, reached) if reached is not None else None
+        if watch is not None:
+            gen = _watched(gen, watch, setup_over)
         return SetupKeepaliveResponse(
             end_after_failure_frame(
                 observe_chat_stream(
@@ -792,6 +829,20 @@ async def _handle_send_message(
         effort=run_effort(config.llm_client, _model),
         runs_on=config.runs_on,
     )
+
+
+async def _watched(gen, watch: ThreadWatch, setup_over: asyncio.Event):
+    """A shared thread's turn stream, ended as a dropped one is once its
+    sender may no longer read the thread, as the reconnect stream ends: the
+    run goes on, and the client's reconnect meets the route's refusal. Asked
+    only once the run is streaming, so setup is never cut short."""
+    try:
+        async for frame in gen:
+            if setup_over.is_set() and not await watch.ok():
+                return
+            yield frame
+    finally:
+        await gen.aclose()
 
 
 async def _prime_dispatch(
@@ -1114,6 +1165,7 @@ async def watch_thread(thread_id: str, x_user_id: ReadUserId):
 
 @router.get("/{thread_id}/messages/replay")
 async def replay_thread_messages(
+    request: Request,
     thread_id: str,
     x_user_id: ReadUserId,
     source: Literal["auto", "checkpoint"] = Query(
@@ -1161,6 +1213,14 @@ async def replay_thread_messages(
             "are taken into this one)."
         ),
     ),
+    defer_tasks: bool = Query(
+        False,
+        description=(
+            "Leave out the transcripts of settled background tasks: one "
+            "``task_frames_omitted`` event per task and turn stands for them, "
+            "and ``GET /{thread_id}/tasks/{task_id}/frames`` reads them."
+        ),
+    ),
 ):
     """Replay a thread as SSE.
 
@@ -1173,53 +1233,62 @@ async def replay_thread_messages(
       them and before its own (``history/replay/borrowed.py``)
     - snapshot: cursors for the runs replay could not project (newest page only)
     - replay_done: terminal sentinel; on the newest page it also names the
-      thread's newest run (``latest_run_id``), read before the transcript
+      thread's newest run (``latest_run_id``), read before the transcript, and,
+      where metrics are exported, what building the page took (``rebuild``),
+      which asks the browser to report how long the open took
     """
     try:
-        rows = await get_replay_thread_data(thread_id)
-
-        # Preserve existing 404/403 semantics from require_thread_owner
-        if rows is None:
-            raise HTTPException(status_code=404, detail="Thread not found")
-        if rows.owner_id != x_user_id:
-            # A member of a shared workspace reads every thread in it.
-            await thread_access(thread_id, x_user_id)
-
         from src.server.services.history.replay.pages import (
             CheckpointReplayUnavailable,
             PageBudget,
         )
         from src.server.services.history.replay.borrowed import read_thread_page
+        from src.server.services.history.replay.deferred import defer_task_frames
 
-        budget = (
-            PageBudget(min_turns=min_turns, max_bytes=max_bytes)
-            if max_bytes is not None and limit is not None
-            else None
-        )
-        try:
-            # A fork's turns before its own are read from the threads that
-            # hold them, as this viewer.
-            page = await read_thread_page(
-                rows,
-                x_user_id,
-                source=source,
-                before_turn=before_turn,
-                limit=limit,
-                budget=budget,
-            )
-        except CheckpointReplayUnavailable as e:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Checkpoint replay unavailable: {e}",
-            )
-
-        # After source selection and outside the stored lines: task artifacts
-        # replay their spawn-time payload, so the card's status is stamped
-        # here from current liveness (see history/task_status.py), against
-        # the thread each part's turns belong to.
-        replay_lines = await page.finish()
-        resolved_source = page.source
         paged = limit is not None or before_turn is not None
+        page_kind = (
+            "older" if before_turn is not None else "newest" if paged else "whole"
+        )
+        with observe_replay_build(source="private", page=page_kind) as build:
+            rows = await get_replay_thread_data(thread_id)
+
+            # Preserve existing 404/403 semantics from require_thread_owner
+            if rows is None:
+                raise HTTPException(status_code=404, detail="Thread not found")
+            if rows.owner_id != x_user_id:
+                # A member of a shared workspace reads every thread in it.
+                await thread_access(thread_id, x_user_id)
+
+            budget = (
+                PageBudget(min_turns=min_turns, max_bytes=max_bytes)
+                if max_bytes is not None and limit is not None
+                else None
+            )
+            try:
+                # A fork's turns before its own are read from the threads that
+                # hold them, as this viewer.
+                page = await read_thread_page(
+                    rows,
+                    x_user_id,
+                    source=source,
+                    before_turn=before_turn,
+                    limit=limit,
+                    budget=budget,
+                )
+            except CheckpointReplayUnavailable as e:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Checkpoint replay unavailable: {e}",
+                )
+
+            # After source selection and outside the stored lines: task artifacts
+            # replay their spawn-time payload, so the card's status is stamped
+            # here from current liveness (see history/task_status.py), against
+            # the thread each part's turns belong to.
+            replay_lines = await page.finish()
+            if defer_tasks:
+                replay_lines = defer_task_frames(page)
+        resolved_source = page.source
 
         async def event_generator():
             seq = 0
@@ -1265,16 +1334,18 @@ async def replay_thread_messages(
                 done["latest_run_id"] = (
                     str(latest_run_id) if latest_run_id is not None else None
                 )
+                # Asks the browser to report how long this open took, which it
+                # labels with what the build found.
+                if metrics_enabled():
+                    done["rebuild"] = build.rebuild
             seq += 1
             yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps(done, default=str)}\n\n"
 
-        return StreamingResponse(
-            observe_replay_stream(event_generator(), source="private"),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Replay-Source": resolved_source,
-            },
+        return replay_response(
+            request,
+            event_generator(),
+            source="private",
+            headers={"X-Replay-Source": resolved_source},
         )
 
     except DATABASE_UNAVAILABLE as e:
@@ -1339,7 +1410,34 @@ async def get_thread_status(
         )
     else:
         status["pending_steers"] = await steers_db.list_pending_steers(thread_id)
+    # The caller's own: a suggestion is written in one person's voice.
+    status["prompt_suggestion"] = await prompt_suggestion_store.read(thread_id, x_user_id)
     return status
+
+
+@router.get("/{thread_id}/runs/{run_id}/times")
+async def get_run_times(thread_id: str, run_id: str, x_user_id: ReadUserId):
+    """A run's saved times (``run_times``), for a client that did not hear its
+    ``run_end``: one that stopped the run closed the stream first, and the
+    frame is best effort.
+
+    Waits for a run still ending, up to ``RUN_SETTLE_WAIT_S``, since ``/cancel``
+    answers before the run it stopped has settled. One still running after that
+    answers with none.
+    """
+    await thread_access(thread_id, x_user_id)
+    from src.server.contracts.run_times import run_times
+    from src.server.database.runs import lifecycle as tl_db
+    from src.server.services.runs.settled import wait_run_settled
+    from src.server.utils.pg_sanitize import normalize_uuid
+
+    run_id = normalize_uuid(run_id) or ""
+    run = await tl_db.get_run_times(thread_id, run_id) if run_id else None
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run["status"] == "in_progress" and await wait_run_settled(run_id):
+        run = await tl_db.get_run_times(thread_id, run_id)
+    return {"run_id": run_id, **run_times(run)}
 
 
 # Upper bound on ids of each kind (threads, runs, steers) per liveness request,
@@ -1518,6 +1616,32 @@ async def get_dispatches_liveness(
     }
 
 
+@router.post("/{thread_id}/answer-without-computer", status_code=202)
+async def answer_without_computer(
+    thread_id: str,
+    x_user_id: CurrentUserId,
+    run_id: UUID = Query(..., description="The waiting run, from the thread's status"),
+):
+    """Run the turn that waits for its computer now, without it.
+
+    409 ``not_waiting`` once the wait is over, which the client answers by
+    reading the thread again: the computer may have come back."""
+    access = await thread_access(thread_id, x_user_id)
+    if access.is_shared:
+        await refuse_others_retry(str(run_id), x_user_id)
+    from src.server.services.computer_wait_actions import answer_without
+
+    if not await answer_without(thread_id, str(run_id)):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "not_waiting",
+                "message": "The turn is not waiting for its computer any more.",
+            },
+        )
+    return {"run_id": str(run_id)}
+
+
 @router.post("/{thread_id}/cancel", status_code=200)
 async def cancel_thread(
     thread_id: str,
@@ -1554,12 +1678,31 @@ async def send_steer_now(
     x_user_id: RunUserId,
 ):
     """Send a queued message now: a command the agent waits on moves to the
-    background, however busy it is, and nothing is stopped. ``sent_now`` is
-    false once the message was read or settled, which leaves nothing to do."""
+    background, however busy it is, and nothing is stopped. One queued for the
+    next turn (``next_turn``) is read in this turn instead. ``sent_now`` is
+    false once the message was read or settled, which leaves nothing to do,
+    and for one carrying files, which waits for its own turn."""
     await turn_access(thread_id, x_user_id)
     from src.server.services.runs.admission import send_steer_now as mark_send_now
 
     return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}
+
+
+@router.delete("/{thread_id}/steers/{request_key}")
+async def take_back_steer(
+    thread_id: str,
+    request_key: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    x_user_id: CurrentUserId,
+):
+    """Take back a message of the caller's no turn has read, a steer or one
+    queued for the next turn. ``returned`` is the message, in the shape of the
+    status's ``pending_steers``, or null when a turn already has it. For the
+    signed-in user alone: a computer's agent could otherwise drop what they
+    queued without their knowing."""
+    await turn_access(thread_id, x_user_id)
+    from src.server.services.runs.admission import take_back_steer as take_back
+
+    return {"returned": await take_back(thread_id, request_key, x_user_id)}
 
 
 @router.post("/{thread_id}/summarize", status_code=200)
@@ -1591,8 +1734,8 @@ async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
 
 @router.get("/{thread_id}/context")
 async def get_thread_context(thread_id: str, x_user_id: ReadUserId):
-    """What the thread's next model call sends ahead of its messages, in
-    tokens by part. Counted on request, for the composer's context panel."""
+    """Tokens ahead of the conversation, by part. An active Claude Code
+    session reports the prefix it holds. Other calls use the next launch."""
     await thread_access(thread_id, x_user_id)
     from src.server.handlers.thread_context import read_context_parts
 
@@ -1665,7 +1808,13 @@ async def retry_thread(
     scope = RunScope(user_id=auth.user_id, burst_slot_id=auth.burst_slot_id)
 
     try:
-        access = await turn_access(thread_id, auth.user_id)
+        access = await turn_access(
+            thread_id,
+            auth.user_id,
+            delivery=raw_request is not None
+            and is_server_request(raw_request)
+            and raw_request.headers.get("X-Dispatch") == "background",
+        )
 
         # I6: refuse before any durable row when the event transport is down.
         await _assert_stream_transport_ready()
@@ -1749,7 +1898,7 @@ async def retry_thread(
                 request_key=(body.request_key if body else None),
                 llm_model=(body.llm_model if body else None),
                 reasoning_effort=(body.reasoning_effort if body else None),
-                fast_mode=(body.fast_mode if body else None),
+                speed=(body.speed if body else None),
                 keep_full_context=bool(body and body.keep_full_context),
                 **await retried_replay_fields(thread_id, latest["turn_index"]),
             )
@@ -1775,6 +1924,12 @@ async def retry_thread(
         request = request.model_copy(update={"checked_computer_id": checked})
     if body and body.require_side_chat:
         request = request.model_copy(update={"require_side_chat": True})
+    if body and body.about_tasks and is_server_request(raw_request):
+        request = request.model_copy(update={"about_tasks": body.about_tasks})
+    if body and body.without_computer and is_server_request(raw_request):
+        request = request.model_copy(update={"without_computer": True})
+    if body and body.resumes_run_id and is_server_request(raw_request):
+        request = request.model_copy(update={"resumes_run_id": body.resumes_run_id})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     return await _handle_send_message(

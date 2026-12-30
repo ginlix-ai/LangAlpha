@@ -9,7 +9,7 @@ import { registerAuthReset } from '@/lib/authResets';
  * `'bottom'` is a sticky sentinel: "the user was at the bottom", which for
  * growing content (chat) means re-pin to the new bottom, not a pixel offset.
  */
-const positions = new Map<string, number | 'bottom'>();
+type ScrollPosition = number | 'bottom';
 
 // LRU bound for long-lived sessions (dashboards left open for days): route/page
 // keys are finite, but thread keys accrue per thread visited. Entries are tiny;
@@ -17,29 +17,39 @@ const positions = new Map<string, number | 'bottom'>();
 // forget their keys eagerly at the delete sites.
 const MAX_ENTRIES = 300;
 
-export const scrollMemory = {
-  get(key: string): number | 'bottom' | undefined {
-    return positions.get(key);
-  },
-  set(key: string, value: number | 'bottom'): void {
-    // Delete-then-set refreshes insertion order, making eviction least-recent.
-    positions.delete(key);
-    positions.set(key, value);
-    if (positions.size > MAX_ENTRIES) {
-      const oldest = positions.keys().next().value;
-      if (oldest !== undefined) positions.delete(oldest);
-    }
-  },
-  forget(key: string): void {
-    positions.delete(key);
-  },
-  clear(): void {
-    positions.clear();
-  },
-};
+function createMemory<T>() {
+  const entries = new Map<string, T>();
+  return {
+    get: (key: string): T | undefined => entries.get(key),
+    set(key: string, value: T): void {
+      // Delete-then-set refreshes insertion order, making eviction least-recent.
+      entries.delete(key);
+      entries.set(key, value);
+      if (entries.size > MAX_ENTRIES) {
+        const oldest = entries.keys().next().value;
+        if (oldest !== undefined) entries.delete(oldest);
+      }
+    },
+    forget(key: string): void {
+      entries.delete(key);
+    },
+    clear(): void {
+      entries.clear();
+    },
+  };
+}
+
+export const scrollMemory = createMemory<ScrollPosition>();
+
+/** Beside a thread's offset, by thread id: the message at the view's top and
+ *  how far into it the view starts, which older turns loaded above do not move. */
+export const placeMemory = createMemory<{ id: string; delta: number }>();
 
 // Thread/route keys are per-account state — wipe on sign-out/account switch.
-registerAuthReset(() => scrollMemory.clear());
+registerAuthReset(() => {
+  scrollMemory.clear();
+  placeMemory.clear();
+});
 
 /**
  * Keyed scroll persistence for a container the caller owns. Saves scrollTop

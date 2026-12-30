@@ -35,18 +35,30 @@ export function matchRank(label: string, words: readonly string[], extra = ''): 
   return 3;
 }
 
-/** The [start, end) spans of `text` the words cover, merged and in order, for bolding a match. */
+/** A Latin word this short, or a phrase that begins with one, is found only where a word starts, as the server's search reads it: "ai" is not in "said". */
+const WORD_START = /^[a-z0-9]{1,2}(?!\S)/i;
+
+const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+
+/**
+ * What to mark in `text` for the words searched: the words together as typed
+ * where it says them so, which is what was looked for, else each of them.
+ */
+export function searchedTerms(text: string, words: readonly string[]): readonly string[] {
+  if (words.length < 2) return words;
+  const phrase = words.join(' ');
+  return matchSpans(text, [phrase]).length > 0 ? [phrase] : words;
+}
+
+/** The [start, end) spans of `text` the words cover, merged and in order, for marking a match. A word may be a phrase, any space in it any run of them. */
 export function matchSpans(text: string, words: readonly string[]): [number, number][] {
-  const folded = text.toLowerCase();
   const spans: [number, number][] = [];
   for (const word of words) {
-    let from = 0;
-    for (;;) {
-      const at = folded.indexOf(word, from);
-      if (at < 0) break;
-      spans.push([at, at + word.length]);
-      from = at + word.length;
-    }
+    if (!word) continue;
+    // Read off the text as it is: lower case can be longer ("İ"), which would shift every span after it.
+    const body = word.split(/\s+/).map(literal).join('\\s+');
+    const find = new RegExp(WORD_START.test(word) ? `(?<![\\p{L}\\p{N}_])${body}` : body, 'giu');
+    for (const { index, 0: found } of text.matchAll(find)) spans.push([index, index + found.length]);
   }
   spans.sort((a, b) => a[0] - b[0]);
   const merged: [number, number][] = [];

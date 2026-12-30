@@ -15,6 +15,7 @@ import {
   parseAgentHref,
   parseAgentPath,
   folderWorkspacePath,
+  otherWorkspacePath,
   topicFromMemoryKey,
   workspaceRelativePath,
   workspaceScopedPath,
@@ -717,6 +718,50 @@ describe('folderWorkspacePath', () => {
   });
 });
 
+describe('otherWorkspacePath', () => {
+  const folders = {
+    dirName: 'Home',
+    siblings: [{ workspaceId: 'ws-ai', dirName: 'AI Disruption' }],
+    otherComputers: [
+      { root: '', workspaces: [{ workspaceId: 'ws-cloud', dirName: 'Cloud' }] },
+      { root: '/Users/me/langalpha', workspaces: [{ workspaceId: 'ws-mac', dirName: 'Mac' }] },
+    ],
+  };
+
+  it.each([
+    ['ws-ai', '../AI Disruption/t/report.html'],
+    ['ws-mac', '/Users/me/langalpha/Mac/t/report.html'],
+  ])('names a file in %s by a path that reads back to it', (id, path) => {
+    expect(otherWorkspacePath(id, 't/report.html', folders)).toBe(path);
+    expect(folderWorkspacePath(parseAgentPath(path), folders)).toEqual({ workspaceId: id, path: 't/report.html' });
+  });
+
+  it("spells out a stock computer's root, and names a workspace of no known folder by its id", () => {
+    expect(otherWorkspacePath('ws-cloud', 'a.md', folders)).toBe('/home/workspace/Cloud/a.md');
+    expect(otherWorkspacePath('ws-new', 'a.md', folders)).toBe('__wsref__/ws-new/a.md');
+    expect(otherWorkspacePath('ws-ai', 'a.md', null)).toBe('__wsref__/ws-ai/a.md');
+  });
+
+  it("goes by the id where another workspace's folder has the same path", () => {
+    const twin = { workspaceId: 'ws-here', dirName: 'Cloud' };
+    expect(otherWorkspacePath('ws-cloud', 'a.md', { ...folders, siblings: [twin] })).toBe('__wsref__/ws-cloud/a.md');
+    expect(otherWorkspacePath('ws-cloud', 'a.md', { ...folders, dirName: 'Cloud' })).toBe('__wsref__/ws-cloud/a.md');
+    expect(otherWorkspacePath('ws-here', 'a.md', { ...folders, siblings: [twin] })).toBe('../Cloud/a.md');
+  });
+
+  it("reads a slash no computer's root claims as the workspace's own folder, as its panel does", () => {
+    const named = otherWorkspacePath('ws-ai', 'a.md', folders);
+    expect(otherWorkspacePath('ws-ai', '/a.md', folders)).toBe(named);
+    expect(otherWorkspacePath('ws-new', '/a.md', folders)).toBe('__wsref__/ws-new/a.md');
+  });
+
+  it("leaves a path under a computer's root as it is", () => {
+    expect(otherWorkspacePath('ws-ai', '/home/workspace/AI/a.md', folders)).toBe('/home/workspace/AI/a.md');
+    const there = '/Users/me/langalpha/Mac/a.md';
+    expect(otherWorkspacePath('ws-mac', there, { ...folders, otherRoots: ['/Users/me/langalpha'] })).toBe(there);
+  });
+});
+
 describe('computerFolders', () => {
   const rows = [
     { workspace_id: 'ws-aapl', computer_id: 'c1', dir_name: 'AAPL', previous_dir_names: ['apple-old'] },
@@ -944,9 +989,9 @@ describe('a workspace on another computer', () => {
   it('groups the live ones by root, a stock root as one, and skips a computer with no known root', () => {
     expect(home?.siblings).toEqual([{ workspaceId: 'ws-nvda', dirName: 'NVDA', previousDirNames: undefined }]);
     expect(home?.otherComputers).toEqual([
-      { root: '', workspaces: [{ workspaceId: 'ws-cloud', dirName: 'Cloud', previousDirNames: ['cloud-old'] }] },
-      { root: SSH, workspaces: [{ workspaceId: 'ws-ssh', dirName: 'ssh-e2e-d01c7a', previousDirNames: ['ssh-old'] }] },
-      { root: '/home/workspace-2', workspaces: [{ workspaceId: 'ws-semis', dirName: 'Semis', previousDirNames: undefined }] },
+      { root: '', workspaces: [{ workspaceId: 'ws-cloud', dirName: 'Cloud', previousDirNames: ['cloud-old'], computer: ['c-cloud'] }] },
+      { root: SSH, workspaces: [{ workspaceId: 'ws-ssh', dirName: 'ssh-e2e-d01c7a', previousDirNames: ['ssh-old'], computer: ['c-ssh'] }] },
+      { root: '/home/workspace-2', workspaces: [{ workspaceId: 'ws-semis', dirName: 'Semis', previousDirNames: undefined, computer: ['c-ws2'] }] },
     ]);
     expect(home?.otherRoots).toEqual([SSH, '/home/workspace-2']);
     // A workspace on no computer has nothing to read a path against.

@@ -57,8 +57,8 @@ export type PaletteAction = {
   | {
       effect: 'run';
       run: () => void;
-      /** Starts a thread where new work goes, so it waits for that place to be known. */
-      startsThread?: boolean;
+      /** What it goes by is still being read (where new work goes, what a link is), so it waits for that. */
+      pending?: boolean;
     }
   | { effect: 'open'; view: Lens }
   | {
@@ -121,8 +121,8 @@ export interface PaletteGroup {
 }
 
 export type PreviewTarget =
-  /** The turn a conversation match is in. */
-  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent'; conversationOf?: string }
+  /** The turn a conversation match is in, or the subagent's report or group chat message it is. */
+  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent'; messageId?: string; taskId?: string; postId?: string; conversationOf?: string }
   /** A thread's latest exchange. */
   | { kind: 'thread'; threadId: string; conversationOf?: string }
   /** What a row of a pack's kind shows, drawn by that kind. */

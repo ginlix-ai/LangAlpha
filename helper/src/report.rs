@@ -73,7 +73,7 @@ async fn send(
             .last_error
             .as_deref()
             .map(|e| e.chars().take(ERROR_LIMIT).collect()),
-        checks: doctor::run(Some(gateway.target()), Some(api), Serving::Here).await,
+        checks: doctor::run(Some(&gateway.target()), Some(api), Serving::Here).await,
     };
     if seen.borrow().failing_since() != Some(since) {
         return Ok(Sent::Moot);

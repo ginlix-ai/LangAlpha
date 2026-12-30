@@ -161,6 +161,16 @@ class Action(StrEnum):
     #: context reaches it where their organization grants it.
     SHARED_WORKSPACE_SHARING_CHANGED = "shared_workspace.sharing_changed"
 
+    #: A bot was made in a shared workspace.
+    WORKSPACE_BOT_CREATED = "workspace_bot.created"
+    #: A shared workspace's bot changed: which of its fields, or that its
+    #: conversations in group chats were started over.
+    WORKSPACE_BOT_UPDATED = "workspace_bot.updated"
+    #: A shared workspace's bot was moved to another one.
+    WORKSPACE_BOT_MOVED = "workspace_bot.moved"
+    #: A shared workspace's bot was deleted.
+    WORKSPACE_BOT_DELETED = "workspace_bot.deleted"
+
     #: What the agent may do with orders changed.
     TRADING_PERMISSION_CHANGED = "trading.permission_changed"
     #: The member granted a brokerage's capability groups when connecting it.

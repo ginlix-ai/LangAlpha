@@ -61,12 +61,10 @@ from harness.agent.middleware.runtime_context.turn import (
     _run_clock,
 )
 from harness.agent.tools.plan import PLAN_STATE_KEY, PLAN_TOOL_NAME
-from harness.agent.transcript.classify import is_run_boundary_message
+from harness.agent.transcript.classify import CLOSE_OUT_KEY, is_close_out_reply, is_run_boundary_message
+from src.llms.reply_end import early_end, finished, unfinished_call
 
 logger = logging.getLogger(__name__)
-
-#: Marks the close-out's reply, which the end and the trim key on.
-CLOSE_OUT_KEY = "plan_close_out"
 
 #: State key of when the request began, epoch seconds, which the plan's
 #: state middleware writes where a request starts: what was set to report
@@ -89,10 +87,6 @@ _CALL_BLOCKS = frozenset({"tool_use", "function_call"})
 #: must stop the run whatever the call was. Cancellation itself is a
 #: ``BaseException`` and is never caught.
 _NOT_A_FAILURE = (GraphBubbleUp, NodeCancelledError, NodeTimeoutError)
-
-
-def is_close_out_reply(message: Any) -> bool:
-    return isinstance(message, AIMessage) and bool(message.additional_kwargs.get(CLOSE_OUT_KEY))
 
 
 def _is_ask(message: Any) -> bool:
@@ -142,11 +136,11 @@ def unasked(messages: Sequence[Any]) -> list[RemoveMessage]:
 
 def close_out_ask(state: Any) -> DurableUpdate | None:
     """The ask after a final answer, or None when the plan has no unfinished
-    step. Whether one was asked this turn, and whether anything will report
+    step, or the answer stopped short and so ended nothing. Whether one was asked this turn, and whether anything will report
     back, are the caller's to read."""
     messages = state.get("messages") or ()
     last = messages[-1] if messages else None
-    if not isinstance(last, AIMessage) or last.tool_calls:
+    if not isinstance(last, AIMessage) or last.tool_calls or early_end(last.response_metadata):
         return None
     left = [s for s in state.get(PLAN_STATE_KEY) or () if s["status"] != "completed"]
     if not left:
@@ -203,8 +197,11 @@ def plan_calls_only(message: AIMessage) -> AIMessage:
     """``message`` with its text and every call but ``UpdatePlan`` taken out,
     marked as the close-out's reply. Reasoning stays, since a provider may
     require it beside the calls it led to. A Responses ``function_call``
-    block's ``id`` is its item id; ``call_id`` is the call's."""
+    block's ``id`` is its item id; ``call_id`` is the call's. How the hidden
+    reply ended goes too, unless a call kept is one it was cut off in, which
+    ``UnfinishedCallMiddleware`` refuses by it."""
     calls = [c for c in message.tool_calls if c.get("name") == PLAN_TOOL_NAME]
+    cut = any(unfinished_call(message, c.get("id")) for c in calls)
     kept = {c.get("id") for c in calls}
     content: Any = ""
     if isinstance(message.content, list):
@@ -229,8 +226,18 @@ def plan_calls_only(message: AIMessage) -> AIMessage:
             "tool_calls": calls,
             "invalid_tool_calls": [],
             "additional_kwargs": {**message.additional_kwargs, CLOSE_OUT_KEY: True},
+            "response_metadata": message.response_metadata if cut else finished(message.response_metadata),
         }
     )
+
+
+def _whole_calls(message: AIMessage) -> AIMessage:
+    """``message`` without a call it was cut off in. Not asked of a Claude Code
+    reply: its CLI answers such a call, and waits on every other."""
+    calls = [c for c in message.tool_calls if unfinished_call(message, c.get("id")) is None]
+    if len(calls) == len(message.tool_calls):
+        return message
+    return message.model_copy(update={"tool_calls": calls, "response_metadata": finished(message.response_metadata)})
 
 
 def _response(result: Any) -> ModelResponse:
@@ -376,5 +383,5 @@ class PlanCloseOutMiddleware(AgentMiddleware):
                 )
         return dataclasses.replace(
             response,
-            result=[plan_calls_only(m) if isinstance(m, AIMessage) else m for m in response.result],
+            result=[plan_calls_only(_whole_calls(m)) if isinstance(m, AIMessage) else m for m in response.result],
         )

@@ -53,7 +53,9 @@
     "restore": "恢复",
     "markMemo": "标为备忘录",
     "unmarkMemo": "取消备忘录标记",
-    "record": "记录"
+    "record": "记录",
+    "share": "通过链接分享",
+    "shareShort": "分享"
   },
   "file": {
     "version": "v{{seq}}",
@@ -173,6 +175,7 @@
     },
     "addWhy": "补充原因",
     "whyFailed": "没能记下原因",
+    "whyGiven": "这个版本已经写过原因了。",
     "older": "显示更早的",
     "wasMemo": "这个文件曾是备忘录，它的记录仍然保留；之后的保存只保留上一次保存前的那一份。",
     "backToFile": "回到文件",
@@ -224,6 +227,33 @@
   "views": {
     "label": "Drive 视图",
     "files": "文件"
+  },
+  "shared": {
+    "title": "与我共享",
+    "back": "返回与我共享",
+    "none": "还没有文件。分享给你所在团队的文件会显示在这里，你打开过的分享链接也会。",
+    "new": "尚未打开",
+    "publicLink": "公开链接",
+    "anyone": "任何人",
+    "viewOnly": "仅可查看",
+    "by": "{{by}} 分享",
+    "byWith": "{{by}} 分享给 {{named}}",
+    "with": "分享给 {{named}}",
+    "columns": {
+      "by": "分享者",
+      "with": "分享范围",
+      "changed": "最近更改"
+    },
+    "saveCopyAsk": "保存副本…",
+    "copyLink": "复制链接",
+    "remove": "从此列表移除",
+    "removed": "已将 {{name}} 从此列表移除",
+    "undo": "撤销",
+    "removeFailed": "无法更改列表",
+    "gone": "你已无法打开此链接。它可能已停止分享，或分享给了其他人。",
+    "truncated_other": "仅显示最近的 {{count}} 个文件。",
+    "short": "共享",
+    "elsewhere": "此内容会在自己的页面中打开。"
   },
   "spaces": {
     "label": "Drive 空间",
@@ -301,7 +331,9 @@
     "personal": "在那里只有你能打开它。",
     "toTrash": "原文件会连同之前的版本一起移到 {{from}} 的回收站。",
     "open": "打开",
-    "within": "{{space}} 的 {{folder}}"
+    "within": "{{space}} 的 {{folder}}",
+    "anyLinkStops": "指向它的分享链接将失效。",
+    "linkStops_other": "其中 {{count}} 个分享链接将失效。"
   },
   "saveCopy": {
     "title": "将 {{name}} 保存到 Drive",
@@ -312,6 +344,20 @@
     "saved": "已将 {{name}} 保存到 {{folder}}",
     "open": "打开",
     "failed": "没能将 {{name}} 保存到 Drive"
+  },
+  "saveShared": {
+    "title": "保存 {{name}} 的副本",
+    "description": "原文件之后的更改不会同步到你的副本。",
+    "descriptionWithFiles": "它用到的图片和数据会一并保存。原文件之后的更改不会同步到你的副本。",
+    "where": "保存位置",
+    "workspaces": "工作区",
+    "starts": "它的计算机已关闭，会先启动。",
+    "submit": "保存副本",
+    "saving": "正在保存 {{name}} 的副本",
+    "starting": "正在启动计算机",
+    "copying": "正在复制文件",
+    "saved": "已将 {{name}} 保存到 {{where}}",
+    "failed": "无法保存 {{name}} 的副本"
   },
   "upload": {
     "title": "上传",
@@ -372,7 +418,18 @@
     "missing": "Drive 里找不到 {{name}}，可能已被移动或删除。",
     "busy": "服务器繁忙，没能保存 {{name}}，请稍后再试。",
     "taken": "这里已经有名为 {{name}} 的文件或文件夹。",
+    "isFolder": "这里已经有名为 {{name}} 的文件夹。",
+    "notFolder": "{{name}} 放不进去：那个位置是文件，不是文件夹。",
+    "blockedBy": "{{name}} 放不进去：{{blocker}} 是文件，不是文件夹。",
     "badName": "Drive 里不能使用 {{name}} 这个名称。",
+    "name": {
+      "tooLong": "名称太长，最多约 85 个汉字或 255 个英文字母。",
+      "pathTooLong": "连同各级文件夹的名称，总长度超出了限制。请缩短名称，或放到更靠上的文件夹里。",
+      "tooDeep": "文件夹最多 32 层，请放到更靠上的文件夹里。",
+      "dot": "名称不能是 . 或 ..",
+      "edgeSpace": "名称的开头和结尾不能有空格。",
+      "controlCharacter": "名称里有看不见的字符（如制表符），请去掉后再试。"
+    },
     "noRoomFile": "{{name}} 需要 {{size}}，可 {{max}} 的空间只剩 {{left}}。先删掉一些文件腾出空间。",
     "noRoom": "{{name}} 放不下：{{max}} 的空间只剩 {{left}}。先删掉一些文件腾出空间。",
     "changed": "你上次查看后 {{name}} 又有了改动。请重新看一下再试。",
@@ -387,5 +444,10 @@
     "onVersion": "v{{seq}} 上",
     "onVersionTitle": "在版本 {{seq}} 上留下的评论，仅供查看",
     "seeOnVersion": "在 v{{seq}} 上查看"
+  },
+  "link": {
+    "sharedPublic": "已通过链接分享给所有人",
+    "sharedOrganization": "已通过链接分享给组织",
+    "sharedTeam": "已通过链接分享给一个团队"
   }
 }

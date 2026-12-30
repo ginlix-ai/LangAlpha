@@ -283,6 +283,23 @@
       "failed": "Failed",
       "unknown": "Unknown"
     },
+    "orderFailure": {
+      "unclearOrder": "The order's details were unclear, so it was not sent.",
+      "accountUnverified": "The account could not be checked, so the order was not sent.",
+      "notApproved": "The order was not approved, so it was not sent.",
+      "executionUnavailable": "The order could not be authorized, so it was not sent.",
+      "connectionChanged": "The brokerage connection changed before the order was sent, so it was not sent.",
+      "approvalChanged": "Orders like this one now need your approval, so it was not sent.",
+      "threadDeleted": "The conversation it was proposed in was deleted, so it was not sent.",
+      "turnReplaced": "The message it was proposed in was edited or regenerated, so it was not sent.",
+      "neverSent": "It was approved, but never reached the brokerage.",
+      "notReached": "The request could not reach the brokerage, so it was not sent.",
+      "noAnswer": "The brokerage gave no clear answer. Check the order there before you try again.",
+      "neverDecided": "It was not approved in time, so it was not sent.",
+      "notFound": "The brokerage has no record of this order, so it was not placed.",
+      "questionDeclined": "The brokerage asked about something your approval did not cover, so the order was not placed.",
+      "nothingQueued": "There was no queued exercise to cancel."
+    },
     "orderOutcome": {
       "orderId": "Order id",
       "approvalId": "Approval ID",
@@ -320,5 +337,32 @@
   },
   "trigger": "Trigger",
   "retrigger": "Retrigger",
-  "priceTrigger": "Price"
+  "priceTrigger": "Price",
+  "sectorName": {
+    "technology": "Technology",
+    "informationTechnology": "Information Technology",
+    "communicationServices": "Communication Services",
+    "consumerDiscretionary": "Consumer Discretionary",
+    "consumerCyclical": "Consumer Cyclical",
+    "consumerStaples": "Consumer Staples",
+    "consumerDefensive": "Consumer Defensive",
+    "energy": "Energy",
+    "financials": "Financials",
+    "financialServices": "Financial Services",
+    "healthCare": "Health Care",
+    "industrials": "Industrials",
+    "materials": "Materials",
+    "basicMaterials": "Basic Materials",
+    "realEstate": "Real Estate",
+    "utilities": "Utilities",
+    "healthcare": "Healthcare"
+  },
+  "sectorShort": {
+    "informationTechnology": "Info. Technology",
+    "consumerDiscretionary": "Cons. Discretionary",
+    "consumerCyclical": "Cons. Cyclical",
+    "consumerDefensive": "Cons. Defensive",
+    "communicationServices": "Comm. Services",
+    "financialServices": "Financial Svcs"
+  }
 }

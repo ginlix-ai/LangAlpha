@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import src.packs as packs
-from harness.config.core import KindsInReach, kind_availability
+from harness.config.core import KEYED_KINDS, KindsInReach, kind_availability
 from src.server.database.deployment_settings import (
     add_deployment_setting,
     read_deployment_settings,
@@ -30,6 +30,7 @@ from src.server.services.setup_settings.catalog import (
 )
 from src.server.services.setup_settings.environment import (
     effective_values,
+    environ_with,
     export,
     take_snapshot,
 )
@@ -77,13 +78,15 @@ async def _mint_namespaces(rows: Mapping[str, str]) -> bool:
     """
     if not _platform_secrets_declared():
         return False
-    values = effective_values(rows)
+    values = environ_with(effective_values(rows))
     minted = False
-    for kind, var in SANDBOX_NAMESPACES.items():
-        if values.get(var) or not values.get(SANDBOX_KEYS[kind]):
+    for kind, key in KEYED_KINDS.items():
+        var = SANDBOX_NAMESPACES[kind]
+        if values.get(var) or not values.get(key):
             continue
         place = f"{socket.gethostname()}-{os.getcwd()}".encode()
         await add_deployment_setting(var, f"langalpha-local-{zlib.crc32(place)}")
+        values[var] = "minted"  # the Daytona kinds share one
         minted = True
     return minted
 

@@ -22,6 +22,8 @@ from src.config.models import OrgLibraryPolicy, PolicyLayer, SharedWorkspacesPol
 from src.server.database import mcp_config_version
 from src.server.database import api_keys, oauth_tokens
 from src.server.database import shared_workspaces as shared_db
+from src.server.database.drive import spaces as drive_spaces
+from src.server.database.drive.records import is_space_owner
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import (
     connector_families,
@@ -35,6 +37,7 @@ from src.server.services.account_contract import (
     Org,
     parse_account,
 )
+from src.server.services.oauth_providers import SUBSCRIPTIONS
 from src.server.services.policy import (
     OWN_MACHINES,
     PUBLIC_LINKS,
@@ -177,6 +180,9 @@ async def read_standing(
     if is_holder(user_id):
         holder = await _holder_account(user_id)
         return Standing(holder, holder)
+    if is_space_owner(user_id):
+        owner = await _space_account(user_id)
+        return Standing(owner, owner)
     if not membership.teams_door_open():
         return Standing(NO_ORG, NO_ORG)
     answer = await membership.read_membership(
@@ -249,6 +255,20 @@ async def _holder_account(holder_id: str) -> Account:
     shared = await shared_db.shared_of_holder(holder_id)
     return Account(
         org=Org(id=shared.org_id, name="") if shared is not None else None,
+        features=MappingProxyType({"teams": True}),
+        policy=HOLDER_POLICY,
+    )
+
+
+async def _space_account(owner_id: str) -> Account:
+    """The account a team's or organization's Drive answers as, for the links
+    of the files in it: in the space's organization, never suspended, and
+    under a shared workspace holder's closed policy, so what several people
+    keep there never opens to anyone on one member's say."""
+    space = await drive_spaces.space_of_owner(owner_id)
+    org_id = space.org_id if space is not None else None
+    return Account(
+        org=Org(id=org_id, name="") if org_id else None,
         features=MappingProxyType({"teams": True}),
         policy=HOLDER_POLICY,
     )
@@ -341,7 +361,7 @@ async def own_access(
         policy = await require_policy(user_id)
     if sign_ins:
         is_byok, has_oauth = await asyncio.gather(
-            api_keys.is_byok_active(user_id), oauth_tokens.has_any_oauth_token(user_id)
+            api_keys.is_byok_active(user_id), oauth_tokens.has_any_oauth_token(user_id, SUBSCRIPTIONS)
         )
         return OwnAccess(policy, policy.byok(is_byok), policy.oauth(has_oauth))
     return OwnAccess(policy, policy.byok(await api_keys.is_byok_active(user_id)), None)

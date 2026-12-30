@@ -26,7 +26,6 @@ vi.mock('@/components/ui/use-toast', async () => (await import('./welcomeHarness
 vi.mock('@/api/user', async (importOriginal) =>
   (await import('./welcomeHarness')).userApiMock(importOriginal),
 );
-vi.mock('@/hooks/useSyncUserLocale', async () => (await import('./welcomeHarness')).syncUserLocaleMock());
 vi.mock('@/hooks/useUser', async () => (await import('./welcomeHarness')).userMock());
 vi.mock('@/pages/Onboarding/OnboardingProvider', async () => (await import('./welcomeHarness')).onboardingProviderMock());
 
@@ -317,7 +316,7 @@ describe('WelcomeFlow: starting the chat', () => {
     });
 
     it('keeps the composer shut until the last question is answered, where a task written there starts the chat', async () => {
-      composerSend.options = { model: 'model-x', reasoningEffort: 'high', fastMode: false, subagentsAllowed: false };
+      composerSend.options = { model: 'model-x', reasoningEffort: 'high', speed: 'standard', subagentsAllowed: false };
       renderFlow({
         initialStep: 'markets',
         profile: { ...answered, styles: [], proactivity: null },
@@ -394,7 +393,7 @@ describe('WelcomeFlow: starting the chat', () => {
     });
 
     it('Start takes a task written in the composer and not sent, as Enter would', async () => {
-      composerSend.options = { model: 'model-x', reasoningEffort: 'high', fastMode: false };
+      composerSend.options = { model: 'model-x', reasoningEffort: 'high', speed: 'standard' };
       renderFlow({ initialStep: 'agent', profile: answered });
       fireEvent.change(composer(), { target: { value: 'Is my tech exposure too concentrated?' } });
       fireEvent.click(primary());
@@ -414,7 +413,7 @@ describe('WelcomeFlow: starting the chat', () => {
     });
 
     it('Start with nothing written asks for suggestions on the model picked in the composer', async () => {
-      composerSend.options = { model: 'model-x', reasoningEffort: 'high', fastMode: false };
+      composerSend.options = { model: 'model-x', reasoningEffort: 'high', speed: 'standard' };
       renderFlow({ initialStep: 'agent', profile: answered });
       fireEvent.click(primary());
       await waitFor(() => expect(location()).toBe('/chat/t/__default__'));

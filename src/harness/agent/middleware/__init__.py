@@ -37,6 +37,7 @@ from .tool import (
     ToolArgumentParsingMiddleware,
     ToolErrorHandlingMiddleware,
     ToolResultNormalizationMiddleware,
+    UnfinishedCallMiddleware,
     simplify_tool_error,
 )
 
@@ -139,6 +140,7 @@ __all__ = [
     "ToolArgumentParsingMiddleware",
     "ToolErrorHandlingMiddleware",
     "ToolResultNormalizationMiddleware",
+    "UnfinishedCallMiddleware",
     "simplify_tool_error",
     # Caching
     "ToolResultCacheMiddleware",

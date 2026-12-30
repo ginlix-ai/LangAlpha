@@ -47,6 +47,14 @@ describe('switchLocale', () => {
     expect(i18n.t('greeting')).toBe('你好');
   });
 
+  it('stays when the current language is asked for while another loads', async () => {
+    const i18n = await setup([], { slow: 'zh-CN|translation' });
+    const away = switchLocale(i18n, 'zh-CN');
+    await switchLocale(i18n, 'en-US');
+    await away;
+    expect(i18n.language).toBe('en-US');
+  });
+
   it('keeps the current language when the catalog fails to load', async () => {
     const i18n = await setup(['zh-CN']);
     await switchLocale(i18n, 'zh-CN');

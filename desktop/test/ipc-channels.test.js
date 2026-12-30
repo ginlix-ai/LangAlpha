@@ -135,11 +135,13 @@ describe('ipc channels', () => {
     }
   })
 
-  test('so are the three remote control rests on', () => {
+  test('so are the four remote control rests on', () => {
     // The web feature-detects these by method name and offers "This Mac" only
     // when they answer, so a channel spelled differently on one side is a
     // feature that silently never appears.
-    for (const c of ['shell:remote-control-status', 'shell:remote-control-enable', 'shell:remote-control-disable']) {
+    for (const c of [
+      'shell:remote-control-status', 'shell:remote-control-enable', 'shell:remote-control-disable', 'shell:remote-control-restart',
+    ]) {
       assert.ok(remote.has(c), `${c} is not invoked by the remote preload`)
       assert.ok(handled.has(c), `${c} has no handler`)
     }

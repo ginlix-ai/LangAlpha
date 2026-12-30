@@ -5,7 +5,7 @@
 import * as z from 'zod/mini';
 import { userLocalStorage } from '@/lib/userStorage';
 import { freshStrips } from './freshStrips';
-import { packTabKind } from './tabKinds';
+import { packTabKind } from '@/lib/packTabs';
 import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN } from './types';
 import type { FileTab, StripBody, TabBody, TabsState } from './useFileTabs';
 
@@ -47,6 +47,8 @@ const persistedTabSchemas = {
       file: z.catch(z.optional(z.nullable(z.string())), undefined),
       dir: z.catch(z.optional(z.nullable(z.string())), undefined),
       memos: z.catch(z.optional(z.boolean()), undefined),
+      shared: z.catch(z.optional(z.boolean()), undefined),
+      link: z.catch(z.optional(z.nullable(z.string())), undefined),
       trash: z.catch(z.optional(z.boolean()), undefined),
       pane: z.catch(z.optional(z.boolean()), undefined),
     }), {}),
@@ -113,7 +115,7 @@ function revive(t: PersistedTab | StoredPackTab): FileTab {
 function toPersisted({ id: _id, ...body }: PersistableTab): PersistedTab | Record<string, unknown> {
   if (body.kind === 'pack') return { kind: body.packKind, ...packTabKind(body.packKind)?.store(body.spec) };
   if (body.kind === 'drive') {
-    const { tab: _tab, version: _version, against: _against, ask: _ask, ...place } = body.loc;
+    const { tab: _tab, version: _version, against: _against, ask: _ask, section: _section, memoList: _memoList, ...place } = body.loc;
     return { ...body, loc: place };
   }
   if (body.kind !== 'file') return body;

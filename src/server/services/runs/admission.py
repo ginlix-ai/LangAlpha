@@ -135,6 +135,7 @@ class RunScope:
         *,
         status: str = "cancelled",
         metadata: Optional[Dict[str, Any]] = None,
+        sent_beside: Optional[Dict[str, Any]] = None,
     ) -> Optional["FinalizeResult"]:
         """Death-path teardown: release the lease and settle the open run.
 
@@ -153,7 +154,7 @@ class RunScope:
         from src.server.services.runs.coordinator import RunCoordinator
 
         return await RunCoordinator.get_instance().fail_open_run(
-            run_handle, reason, status=status, metadata=metadata
+            run_handle, reason, status=status, metadata=metadata, sent_beside=sent_beside
         )
 
 
@@ -293,6 +294,19 @@ async def send_steer_now(thread_id: str, request_key: str, user_id: str) -> bool
 
     return await steers_db.send_steer_now(
         ordering_key=steers_db.steer_ordering_key(thread_id),
+        idempotency_key=steer_idempotency_key(request_key),
+        user_id=user_id,
+    )
+
+
+async def take_back_steer(
+    thread_id: str, request_key: str, user_id: str
+) -> Optional[Dict[str, Any]]:
+    """Give the user back their own message while no turn has read it."""
+    from src.server.database.runs import steers as steers_db
+
+    return await steers_db.take_back_steer(
+        thread_id,
         idempotency_key=steer_idempotency_key(request_key),
         user_id=user_id,
     )
@@ -702,9 +716,14 @@ async def _refuse_private_thread(
     """Read on START's connection: START has written the thread row by then,
     so this comes after any make-private that committed first, and one still
     to come waits on START's row lock and then sees this run."""
-    from src.server.database.conversation.thread_reach import hidden
+    from src.server.database.conversation.thread_reach import hidden, is_outside_conversation
 
-    if await hidden([thread_id], user_id, conn=conn):
+    # A call to a workspace bot from another workspace's chat runs as its
+    # caller in a conversation no one is the starter of; the send read their
+    # reach of the chat, and what runs a turn there is the call alone.
+    if await hidden([thread_id], user_id, conn=conn) and not await is_outside_conversation(
+        thread_id, conn=conn
+    ):
         raise HTTPException(status_code=404, detail="Thread not found")
     if then is not None:
         await then(conn)

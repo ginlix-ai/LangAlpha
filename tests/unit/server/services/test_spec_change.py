@@ -439,7 +439,7 @@ class TestReplacementClaim:
         status.assert_awaited_once_with(
             "comp-1",
             ComputerStatus.RUNNING,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason=None,
         )
 
     async def test_hands_it_back_stopped_once_teardown_began(self, manager, status):
@@ -452,7 +452,7 @@ class TestReplacementClaim:
         status.assert_awaited_once_with(
             "comp-1",
             ComputerStatus.STOPPED,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason=None,
         )
 
     async def test_releases_on_cancellation(self, manager, status):

@@ -14,12 +14,13 @@ from typing import Any, Dict, Iterable, Literal, Mapping, Optional
 
 from pydantic import ValidationError
 
-from src.config.ssh_release import profiles_available
+from src.config.ssh_release import newer_helper, profiles_available
 from src.server.contracts import tunnel_health
 from src.server.database.ssh_key_line import KEY_LINE_NOTE
+from src.server.database.ssh_runtime_note import RUNTIME_NOTE
 from src.server.database.ssh_tunnels import gateway_settled, get_tunnels
 from src.server.models.computer import ComputerSSHInfo
-from src.server.models.computer_ssh import ComputerSSHHealth
+from src.server.models.computer_ssh import ComputerSSHHealth, ComputerSSHRuntimeNote
 from src.server.services.ssh_computers import SSH_KIND
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnels import gateway_public_address
@@ -94,6 +95,9 @@ class TunnelView:
     health: Optional[ComputerSSHHealth] = None
     keep_awake: Optional[bool] = None
     helper_outdated: bool = False
+    helper_install: Optional[str] = None
+    helper_auto_update: Optional[bool] = None
+    helper_update_failed: bool = False
 
 
 def _tunnel_view(tunnel_id: str, row: Mapping[str, Any], *, helper: bool) -> TunnelView:
@@ -124,6 +128,14 @@ def _tunnel_view(tunnel_id: str, row: Mapping[str, Any], *, helper: bool) -> Tun
         health=health,
         keep_awake=row.get("keep_awake"),
         helper_outdated=helper and tunnel_health.outdated(row, now),
+        helper_install=row.get("helper_install"),
+        # Only the standalone installer's is ours to update.
+        helper_auto_update=(
+            row.get("helper_auto_update", True)
+            if row.get("helper_install") == "standalone"
+            else None
+        ),
+        helper_update_failed=bool(row.get("helper_update_failed")),
     )
 
 
@@ -143,6 +155,19 @@ def _gateway_port() -> Optional[int]:
 def _warn_unreadable_gateway(error: str) -> None:
     """Once per process for each unreadable address, not once per listing."""
     logger.warning("Gateway address unreadable, so no port is shown: %s", error)
+
+
+def _runtime_note(note: Any, computer: Dict[str, Any]) -> Optional[ComputerSSHRuntimeNote]:
+    if not note:
+        return None
+    try:
+        return ComputerSSHRuntimeNote.model_validate(note)
+    except ValidationError as e:
+        # As for a health reading: a newer build may have stored another shape.
+        logger.warning(
+            "Unreadable runtime note on computer %s: %s", computer.get("computer_id"), e
+        )
+        return None
 
 
 def ssh_info(
@@ -193,9 +218,21 @@ def ssh_info(
         health=tunnel.health,
         keep_awake=tunnel.keep_awake,
         helper_outdated=tunnel.helper_outdated,
+        helper_install=tunnel.helper_install,
+        helper_auto_update=tunnel.helper_auto_update,
+        helper_update_failed=tunnel.helper_update_failed,
+        helper_newer=(
+            newer_helper(
+                machine.get("arch") or "",
+                tunnel.health.helper_version if tunnel.health else None,
+            )
+            if tunnel.helper_install
+            else None
+        ),
         helper=bool(config.get("helper")),
         os=config.get("os") or None,
         model=shown.get("model") or None,
         key_line_note=shown.get(KEY_LINE_NOTE) or None,
+        runtime_note=_runtime_note(shown.get(RUNTIME_NOTE), computer),
         **{k: machine.get(k) for k in ("distro", "arch", "cpu", "cores", "memory_bytes")},
     )

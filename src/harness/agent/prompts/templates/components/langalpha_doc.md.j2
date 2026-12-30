@@ -6,7 +6,9 @@ The `langalpha-doc` skill documents the platform you run on, one page per topic.
 - **The Drive**, `.agents/skills/langalpha-doc/references/drive.md`: a file that is not text, a save that did not land, a memo's status, tickers or record, rewording a change's reason, a file's history or the trash.
 {% endif %}
 - **The computer**, `.agents/skills/langalpha-doc/references/computer.md`: a process, a timeout or an installed package behaves unexpectedly, or you need to know what a stop or a rebuild keeps.
+{% if not reads_only | default(false) %}
 - **Skills**, `.agents/skills/langalpha-doc/references/skills.md`: before you install, write, change or remove one, also when the user gives you the command or link to install it from.{% if bash_enabled | default(true) %} Finish every add or change with `la skills save <name>`.{% endif +%}
+{% endif %}
 - **Data sources and plugins**, `.agents/skills/langalpha-doc/references/plugins.md`: the user wants a new data source, MCP server, brokerage connection or plugin, or a server needs a key or is missing.
 {% if channels_enabled | default(false) %}
 - **Chat apps**, `.agents/skills/langalpha-doc/references/chat.md`: you are talking with the user in one, or sending a message or a file to one.

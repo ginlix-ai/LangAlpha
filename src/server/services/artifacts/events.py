@@ -13,6 +13,7 @@ from collections.abc import Iterable
 
 from src.server.database.artifacts import Artifact
 from src.server.database.artifacts.records import RecordKind
+from src.server.database.drive.records import is_space_owner
 from src.server.database.shared_workspaces import is_holder
 from src.server.ports.thread_lifecycle_feed import EVENT_VERSION, publish_user_event
 from src.server.services.shared_workspaces.access import shared_org_of
@@ -68,6 +69,10 @@ async def publish_artifact_change(user_id: str, artifact: Artifact) -> None:
 
 
 async def _publish(owner_id: str, event: dict) -> None:
+    if is_space_owner(owner_id):
+        # A shared Drive's link, which no one person's feed is for; its
+        # members' tabs read it again on their own.
+        return
     if not is_holder(owner_id):
         await publish_user_event(owner_id, event)
         return

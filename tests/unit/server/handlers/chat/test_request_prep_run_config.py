@@ -109,7 +109,7 @@ class TestBuildGraphConfig:
                 locale="en-US",
                 checkpoint_id=None,
                 reasoning_effort=None,
-                fast_mode=None,
+                speed=None,
                 platform=None,
             ),
             effective_model="gpt-4o",
@@ -146,7 +146,7 @@ class TestBuildGraphConfig:
             locale="en-US",
             checkpoint_id="cp-123",
             reasoning_effort=None,
-            fast_mode=None,
+            speed=None,
             platform=None,
         )
         config = self._build(request=request)
@@ -207,7 +207,7 @@ class TestBuildGraphConfig:
             locale="en-US",
             checkpoint_id="cp-123",
             reasoning_effort=None,
-            fast_mode=None,
+            speed=None,
             platform=None,
         )
         config = self._build(request=request, base_checkpoint_id="cp-base")
@@ -296,7 +296,7 @@ class TestBuildGraphConfig:
                 token_callback=None,
                 request=MagicMock(
                     locale=None, checkpoint_id=None, reasoning_effort="high",
-                    fast_mode=True, platform=None,
+                    speed="fast", platform=None,
                 ),
                 effective_model="claude-sonnet-5",
             )
@@ -310,7 +310,7 @@ class TestBuildGraphConfig:
             "reasoning_effort",
             "prompt_guidance",
             "compaction_profile",
-            "fast_mode",
+            "speed",
             "is_byok",
         ):
             assert llm_owned not in metadata

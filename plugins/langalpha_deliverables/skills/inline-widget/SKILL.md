@@ -85,7 +85,7 @@ Injected in both light and dark mode:
 | `--color-text-quaternary`, `--color-text-muted` | Faint text |
 | `--color-border-muted` | Default hairline (use at 0.5px) |
 | `--color-border-default`, `--color-border-subtle`, `--color-border-elevated` | Stronger, fainter and raised borders |
-| `--color-accent-primary`, `--color-accent-soft` | Accent and its tint |
+| `--color-accent-primary`, `--color-accent-soft` | Amber accent and translucent neutral fill |
 | `--color-profit`, `--color-profit-soft` | Gain and its tint |
 | `--color-loss`, `--color-loss-soft` | Loss and its tint |
 | `--color-warning`, `--color-info`, `--color-success` | Status |

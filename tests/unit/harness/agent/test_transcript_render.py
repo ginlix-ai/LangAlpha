@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from harness.agent.middleware.large_result_eviction import TOO_LARGE_TOOL_MSG
@@ -87,6 +88,48 @@ def test_a_message_replaced_under_its_id_with_same_length_text_renders_again():
     assert set(after.rendered) == {"turn-0002.jsonl", "turn-0003.jsonl"}
     assert b"question 9" in after.rendered["turn-0002.jsonl"]
     assert after.files == build_directory(edited, window=Window()).files
+
+
+def test_a_reply_that_stopped_short_reads_so_and_renders_again():
+    whole = [HumanMessage("Revenue?", id="u"), AIMessage("It was $1", id="a")]
+    before = build_directory(whole, window=Window())
+    cut = AIMessage("It was $1", id="a", response_metadata={"normalized_finish_reason": "length"})
+
+    after = build_directory([whole[0], cut], previous=load_manifest(before.manifest), window=Window())
+
+    assert b"cut off at the model's output limit" in after.rendered["turn-0001.jsonl"]
+
+
+@pytest.mark.parametrize(
+    "text, marks, short",
+    [
+        ("$1bn.", {"claude_message_id": "m2"}, False),
+        # Asked to go on, Claude wrote nothing.
+        ("", {"claude_message_id": "m2"}, True),
+        # A chat request supplied it.
+        ("$1bn.", {}, True),
+    ],
+)
+def test_a_cut_reply_is_called_short_unless_claude_code_went_on_from_it(text, marks, short):
+    cut = AIMessage("It was", id="a", response_metadata={"normalized_finish_reason": "length", "claude_message_id": "m1"})
+    asked = [HumanMessage("Revenue?", id="u"), cut]
+    before = build_directory(asked, window=Window())
+
+    after = build_directory([*asked, AIMessage(text, id="b", response_metadata=marks)], previous=load_manifest(before.manifest), window=Window())
+
+    assert b"cut off" in before.rendered["turn-0001.jsonl"]
+    assert (b"cut off" in {**before.rendered, **after.rendered}["turn-0001.jsonl"]) is short
+
+
+def test_a_hidden_close_out_cut_off_adds_no_line_to_a_whole_answer():
+    call = {"name": "UpdatePlan", "args": {"done": [1]}, "id": "p1"}
+    close_out = AIMessage(
+        "", id="c", tool_calls=[call], additional_kwargs={"plan_close_out": True},
+        response_metadata={"normalized_finish_reason": "length"},
+    )
+    built = build_directory([HumanMessage("Revenue?", id="u"), AIMessage("It was $1bn.", id="a"), close_out], window=Window())
+
+    assert b"cut off" not in built.rendered["turn-0001.jsonl"]
 
 
 def test_a_tool_call_whose_args_changed_renders_again():

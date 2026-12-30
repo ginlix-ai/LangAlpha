@@ -13,8 +13,10 @@
  * post-refresh ZERO_USAGE seeding can be regression-tested without
  * mounting `ChatView`.
  */
+import type { SSEEvent } from '../types';
+import { countTaskCalls, deferredClosingText } from './deferredRuns';
 import { countToolCalls } from './subagentMetrics';
-import { isTerminalStatus, normalizeWireStatus } from './subagentStatus';
+import { isTerminalStatus, normalizeWireStatus, shouldReadTaskReplay } from './subagentStatus';
 import { ZERO_USAGE, type SubagentTokenUsage } from '../../utils/tokenUsage';
 import type { RunModel } from '@/types/chat';
 import { latestRun, type TaskRun } from './taskRuns';
@@ -77,6 +79,9 @@ export interface SubagentHistoryLike {
   error?: string;
   errorType?: string;
   status?: string;
+  /** Earlier runs still to be read (`deferredRuns.ts`). */
+  deferred?: SSEEvent[];
+  projectedRunStartedMs?: number;
 }
 
 /** The fields of a tool call process the current step reads. */
@@ -275,7 +280,11 @@ export function resolveSubagentTelemetry(
   // No closing prose while the run is live: it would change with every chunk
   // and say nothing the row's status does not.
   const runFields = (messages: MessageLike[] | undefined): Partial<SubagentTelemetry> => {
-    const lastText = live ? undefined : closingTextOf(messages, owned);
+    // With nothing of the newest run drawn yet, what replay said of it.
+    const unread = owned.to === Infinity && !lastAssistant(messages);
+    const lastText = live
+      ? undefined
+      : unread ? deferredClosingText(history?.deferred) : closingTextOf(messages, owned);
     return {
       ...(run?.startedAtMs !== undefined ? { startedAtMs: run.startedAtMs } : {}),
       ...(run?.finishedAtMs !== undefined ? { finishedAtMs: run.finishedAtMs } : {}),
@@ -291,10 +300,13 @@ export function resolveSubagentTelemetry(
   // Card path: prefer live state, but only when the card has actually been
   // populated. A click-created card with empty messages and zero tokens
   // should still pull from history below — the bug we hit when post-refresh
-  // resolution returned zero even though history had the real total.
-  if (subagentData && (sdMessages?.length || (sdTokenUsage?.total ?? 0) > 0)) {
+  // resolution returned zero even though history had the real total. A settled
+  // card the history has outgrown (runs read back, an older page) gives way to
+  // it, as it does in the task's own view (useAgentReader).
+  const outgrown = !!history?.messages?.length && shouldReadTaskReplay(subagentData, history);
+  if (subagentData && !outgrown && (sdMessages?.length || (sdTokenUsage?.total ?? 0) > 0)) {
     return {
-      toolCalls: countToolCalls(sdMessages),
+      toolCalls: countTaskCalls(sdMessages, history, latestRun(runs)),
       tokenUsage: sdTokenUsage ?? ZERO_USAGE,
       ...reason,
       ...runFields(sdMessages),

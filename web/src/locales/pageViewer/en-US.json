@@ -151,7 +151,16 @@
     "modeHintPdfTouch": "Tap a paragraph, table or chart",
     "modeHintImageTouch": "Tap a point",
     "modeHintCellsTouch": "Tap a cell",
-    "notSentBecause": "Not sent. {{reason}} {{kept}}"
+    "notSentBecause": "Not sent. {{reason}} {{kept}}",
+    "holderTag": "has this file",
+    "besideTag": "this thread",
+    "assignTo": "Assign this file to {{bot}}",
+    "assignFailed": "Couldn't assign the file to {{bot}}.",
+    "unassign": "Unassign from {{bot}}",
+    "botList": "Bots",
+    "otherBotOrChat": "Another bot or chat…",
+    "otherBotOrChatSearch": "Search bots and chats",
+    "otherBotOrChatNoMatch": "No bots or chats match “{{query}}”"
   },
   "excelViewer": {
     "parsing": "Parsing spreadsheet…",

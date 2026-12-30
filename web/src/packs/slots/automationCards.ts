@@ -13,7 +13,7 @@ export interface AutomationCardKind {
   /** Its name as a kind of automation, where a card prints one; none prints nothing. */
   nounKey?: string;
   /** What the panel lists for it; none lists nothing. Reads the stored config, which is untrusted. */
-  facts?(config: unknown, t: TFunction): TriggerFact[];
+  facts?(config: unknown, t: TFunction, locale: string): TriggerFact[];
 }
 
 /**

@@ -1,0 +1,129 @@
+/* A connector's page in the chat (McpAppFrame.tsx). The dialog lies in the
+   flow until it is shown modal, so its user-agent box is undone first. */
+.mcp-app {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--color-text-primary);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-muted);
+  border-radius: 12px;
+}
+
+.mcp-app[data-full] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: none;
+  border-radius: 0;
+}
+
+.mcp-app-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+
+/* The page draws its own card, so ours leaves only the bar over it. */
+.mcp-app[data-bare] {
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+
+.mcp-app[data-bare] .mcp-app-bar {
+  padding: 0;
+  border-bottom: none;
+}
+
+.mcp-app-name {
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-app-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--color-text-tertiary);
+  border-radius: 6px;
+}
+
+.mcp-app-toggle:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+
+.mcp-app-stage {
+  position: relative;
+  transition: height var(--motion-fold) var(--ease-reveal);
+}
+
+.mcp-app[data-full] .mcp-app-stage {
+  flex: 1;
+  min-height: 0;
+  transition: none;
+}
+
+.mcp-app-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+.mcp-app-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+
+.mcp-app-link {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px 6px 12px;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  border-top: 1px solid var(--color-border-muted);
+}
+
+.mcp-app-link > a {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mcp-app-stage {
+    transition: none;
+  }
+}

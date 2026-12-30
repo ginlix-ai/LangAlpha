@@ -16,6 +16,8 @@ const vm = require('node:vm')
 const SETUP = path.join(__dirname, '..', 'setup')
 const html = fs.readFileSync(path.join(SETUP, 'setup.html'), 'utf8')
 const script = fs.readFileSync(path.join(SETUP, 'setup.js'), 'utf8')
+const pageCopy = fs.readFileSync(path.join(__dirname, '..', 'src', 'pageCopy.js'), 'utf8')
+const { setup: COPY } = require('../src/locales/en-US.json')
 
 test('every id on the setup page is unique', () => {
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])
@@ -31,7 +33,7 @@ test('the ids the script looks up are on the page', () => {
 })
 
 test('the Connect button is a button', () => {
-  assert.match(html, /<button id="connect"[^>]*>Connect<\/button>/)
+  assert.match(html, /<button id="connect"[^>]*data-copy="connect"><\/button>/)
 })
 
 /**
@@ -56,10 +58,13 @@ function runPage(status) {
     current: () => Promise.resolve(null),
     onStackChange: (fn) => { onChange = fn },
   }
-  vm.runInNewContext(script, {
-    document: { getElementById: element, createElement: () => ({ dataset: {} }) },
+  vm.runInNewContext(`${pageCopy}\n${script}`, {
+    document: {
+      documentElement: {}, getElementById: element, createElement: () => ({ dataset: {} }), querySelectorAll: () => [],
+    },
+    location: { search: `?${new URLSearchParams({ lang: 'en-US', copy: JSON.stringify(COPY) })}` },
     window: { langalphaSetup: bridge },
-    setTimeout, clearTimeout,
+    URLSearchParams, setTimeout, clearTimeout,
   })
   const shown = () => ['choose', 'server', 'progress'].filter((id) => !element(id).hidden)
   return { element, shown, change: (view) => onChange(view) }

@@ -166,6 +166,25 @@ replay_duration_ms = meter.create_histogram(
     unit="ms",
 )
 
+# What replay_duration_ms leaves out: that one starts at the first byte streamed,
+# after the page is built. ``rebuild`` says whether the build projected turns
+# again (none | stale | unstored, see ``observe_replay_build``).
+replay_build_duration_ms = meter.create_histogram(
+    "langalpha.chat.replay.build.duration_ms",
+    description=(
+        "Wall time to build a replay's page before its first byte: database "
+        "reads, plus projecting the turns whose stored lines no longer stand."
+    ),
+    unit="ms",
+)
+
+# Measured by the browser and posted to /api/v1/client-timings/thread-open.
+thread_open_duration_ms = meter.create_histogram(
+    "langalpha.chat.thread_open.duration_ms",
+    description="Browser wall time from opening a thread to its transcript painted.",
+    unit="ms",
+)
+
 replay_events_emitted = meter.create_counter(
     "langalpha.chat.replay.events_emitted",
     description="SSE events written to the client during replay (chattiness signal).",

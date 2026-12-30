@@ -63,6 +63,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
             tools=tuple(tools),
             # The filing tool writes into the workspace, so it waits.
             free_of_computer=(*(tool.name for tool in market_data), watch_market.name),
+            saves_nothing=tuple(tool.name for tool in market_data),
         ),
         ToolSet(
             name="chart_layers",
@@ -192,14 +193,14 @@ def _prompt_defaults() -> Mapping[str, Any]:
         "memory_terms": {
             "who": "who the user is as an investor",
             "user_tier": "Investor profile",
-            "workspace_tier": "Thesis, watchlist, research plan",
+            "workspace_tier": "background on the thesis, facts about a ticker, source quirks",
             "user_type": (
                 "Who the investor is: role, goals, time horizon, risk tolerance,"
                 " style, sectors and benchmarks they care about, professional context"
             ),
-            "project_type": "thesis, tickers in focus, open questions",
+            "project_type": "facts about a ticker, how a source behaves",
             "person": "the investor",
-            "project_moment": "a thesis crystallizes, a decision gets made",
+            "project_moment": "the evidence behind the thesis or a flaw in a source",
             "stale_facts": " — especially prices, holdings, or thesis state —",
         },
         # The same for the paragraphs `components/agent_preferences.md.j2`

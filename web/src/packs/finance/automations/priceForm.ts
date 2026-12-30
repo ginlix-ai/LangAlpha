@@ -7,6 +7,7 @@ import type { PriceCondition, PriceFormFields, PriceTriggerConfig } from './type
 /** The price fields as a new form holds them. */
 const PRICE_DEFAULTS: PriceFormFields = {
   price_symbol: '',
+  price_index_symbol: null,
   price_condition_type: 'price_above',
   price_value: '',
   price_reference: 'previous_close',
@@ -30,6 +31,7 @@ function readPriceFields(automation: Automation): PriceFormFields {
   const cooldown = tc?.retrigger?.cooldown_seconds;
   return {
     price_symbol: tc?.symbol ?? '',
+    price_index_symbol: tc?.market === 'index' ? (tc.symbol ?? null) : null,
     price_condition_type: condition?.type ?? 'price_above',
     price_value: condition?.value != null ? String(condition.value) : '',
     price_reference: condition?.reference ?? 'previous_close',
@@ -79,7 +81,7 @@ export function formToPriceConfig(form: FormState): PriceTriggerConfig {
   const symbol = normalizeSymbol(form.price_symbol);
   return {
     symbol,
-    ...(isIndexSymbol(symbol) ? { market: 'index' as const } : {}),
+    ...(isIndexSymbol(symbol) || symbol === form.price_index_symbol ? { market: 'index' as const } : {}),
     conditions: [condition],
     retrigger,
   };

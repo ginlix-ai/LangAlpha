@@ -273,7 +273,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
         widget_type: 'threads.recent',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.recentThreads.title')} · ${threads.length}`,
-        description: threads.length ? `${threads.length} thread${threads.length === 1 ? '' : 's'}` : 'empty',
+        description: threads.length ? t('dashboard:widgets.context.threads', { count: threads.length }) : t('dashboard:widgets.context.empty'),
         captured_at: new Date().toISOString(),
         text,
         data: { scope, threads },

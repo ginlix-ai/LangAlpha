@@ -90,14 +90,8 @@ export function apiValidationErrors(err: unknown): ApiValidationError[] {
  * passes it, as for `apiErrorDetailMessage`.
  */
 export function formatApiErrorDetail(err: unknown, t?: Translate): string {
-  const invalid = apiValidationErrors(err);
-  if (invalid.length > 0) {
-    return invalid.map((e) => (e.loc ? `${e.loc}: ${e.message}` : e.message)).join('; ');
-  }
-  const objectMessage = apiErrorDetailMessage(err, t);
-  if (objectMessage) return objectMessage;
-  const detail = apiErrorDetail(err);
-  if (typeof detail === 'string' && detail) return detail;
+  const reason = apiErrorReason(err, t);
+  if (reason) return reason;
   const message = (err as { message?: unknown })?.message;
   return typeof message === 'string' && message ? message : 'Request failed';
 }
@@ -106,11 +100,19 @@ export function formatApiErrorDetail(err: unknown, t?: Translate): string {
  * The reason the server gave, or null when it gave none. A surface that leads
  * with its own sentence wants only this: the client's own message ("Request
  * failed with status code 500") restates the failure rather than explaining it.
+ * Read from the detail alone, never told apart by `err.message`: `ApiError`
+ * takes a structured detail's sentence as its own message, so the two match
+ * exactly when the server did give a reason.
  */
 export function apiErrorReason(err: unknown, t?: Translate): string | null {
-  if (apiErrorDetail(err) == null) return null;
-  const reason = formatApiErrorDetail(err, t);
-  return reason === (err as { message?: unknown })?.message ? null : reason;
+  const invalid = apiValidationErrors(err);
+  if (invalid.length > 0) {
+    return invalid.map((e) => (e.loc ? `${e.loc}: ${e.message}` : e.message)).join('; ');
+  }
+  const objectMessage = apiErrorDetailMessage(err, t);
+  if (objectMessage) return objectMessage;
+  const detail = apiErrorDetail(err);
+  return typeof detail === 'string' && detail ? detail : null;
 }
 
 /** Extract the HTTP status code from an API client error, or null if absent. */

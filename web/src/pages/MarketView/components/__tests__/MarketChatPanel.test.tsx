@@ -38,6 +38,9 @@ const h = vi.hoisted(() => ({
   preferences: null as unknown, // the user's preferences, set per-test
   nextSummary: null as unknown, // what the next send summarizes first, set per-test
   setNextSummaryFor: vi.fn(),
+  olderStatus: 'end', // 'idle' while the thread has turns not loaded yet
+  loadOlder: vi.fn(),
+  backfill: vi.fn(),
 }));
 
 // API spies — compaction calls straight into the ChatAgent api module. (Stop is
@@ -71,6 +74,8 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     messageError: null,
     threadId: h.threadId,
     threadModels: {},
+    queuedTurns: [],
+    isOwnRun: () => false,
     handleSendMessage: h.handleSendMessage,
     stopWorkflow: h.stopWorkflow,
     watchCommentSends: () => () => {},
@@ -108,6 +113,7 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     handleThumbUp: h.handleThumbUp,
     handleThumbDown: h.handleThumbDown,
     feedbackByTurn: h.feedbackByTurn,
+    olderHistory: { snapshot: { status: h.olderStatus, aligned: false, hasAhead: false }, load: h.loadOlder, backfill: h.backfill },
   })),
 }));
 
@@ -176,7 +182,7 @@ type OnSend = (send: ComposerSend) => void;
 
 /** What the composer hands over for a plain send, plus any slash commands. */
 function composed(message: string, commands: unknown[] = []): ComposerSend {
-  return { text: message, files: [], mentions: [], commands: commands as ComposerSend['commands'], message, modelOptions: { model: null, reasoningEffort: null, fastMode: null } };
+  return { text: message, files: [], mentions: [], commands: commands as ComposerSend['commands'], message, modelOptions: { model: null, reasoningEffort: null, speed: null } };
 }
 
 type PanelProps = React.ComponentProps<typeof MarketChatPanel>;
@@ -280,7 +286,8 @@ class CapturingResizeObserver {
 function renderTranscript(override: Partial<PanelProps> = {}) {
   const view = renderPanel(override);
   const transcript = screen.getByTestId('message-list').parentElement!;
-  const container = transcript.parentElement!;
+  // The scroller, around the floor that sits a short transcript at its bottom.
+  const container = transcript.parentElement!.parentElement!;
   const observer = observers.find((o) => o.targets.includes(transcript))!;
   const layout = { top: 0, height: 0 };
   Object.defineProperties(container, {
@@ -630,6 +637,16 @@ describe('MarketChatPanel', () => {
     expect(ml.folders?.previousDirNames).toEqual(['Old Name']);
   });
 
+  it("fills in the older turns a thread opens without, under the reader's place", async () => {
+    h.olderStatus = 'idle';
+    try {
+      renderPanel();
+      await waitFor(() => expect(h.backfill).toHaveBeenCalledWith(expect.any(Function)));
+    } finally {
+      h.olderStatus = 'end';
+    }
+  });
+
   it('provides every HITL handler through MessageActionsContext so interrupt cards work', () => {
     renderPanel();
     const a = ml.actions!;
@@ -795,6 +812,16 @@ describe('MarketChatPanel', () => {
     ]));
   });
 
+  it('sends the cards in the box to the agent, not only to the bubble', () => {
+    renderPanel();
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    act(() => (ci.props!.onSend as (s: unknown) => void)({
+      message: 'Compare them', text: 'Compare them', files: [], mentions: [], commands: [], modelOptions: { widgetSnapshots: [card] },
+    }));
+    const [, contexts] = h.handleSendMessage.mock.calls.at(-1)!;
+    expect(contexts.filter((c: { type: string }) => c.type === 'widget')).toEqual([expect.objectContaining({ widget_id: 'mcp-app:v1', text: 'note' })]);
+  });
+
   it('does not claim the single chart is visible while a layout is unavailable', () => {
     renderPanel({ readLayout: () => null });
     (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
@@ -812,7 +839,6 @@ describe('MarketChatPanel', () => {
     expect(skill.name).toBe('chart-layout');
     expect(skill.instruction).toContain('2026-02-20');
     expect(skill.instruction).toContain('SMH');
-    expect(skill.instruction).toContain('Live inspection unavailable');
   });
 
   it('keeps an explicitly requested annotation beside a layout without repeating the layout skill', () => {

@@ -5,7 +5,7 @@
  */
 import { isAgentNotesPath, parseAgentPath, workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
 import { AGENT_SYSTEM_DIRS, INTERNAL_DIR } from '@/pages/ChatAgent/utils/agentPaths.generated';
-import type { ArtifactKind, ArtifactTarget } from '@/types/artifacts';
+import type { TargetKind, ArtifactTarget } from '@/types/artifacts';
 
 export { kindOf } from '@/lib/artifactKind';
 
@@ -14,7 +14,7 @@ export { kindOf } from '@/lib/artifactKind';
  * routes answer for, so two spellings share one record; a chart's id and a
  * Drive file's entry id as given.
  */
-export function targetFor(kind: ArtifactKind, path: string, root?: string | null): ArtifactTarget {
+export function targetFor(kind: TargetKind, path: string, root?: string | null): ArtifactTarget {
   return { kind, path: kind === 'file' ? workspaceRelativePath(path, root) : path };
 }
 

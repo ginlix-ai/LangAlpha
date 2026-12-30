@@ -196,6 +196,29 @@ async def test_the_record_follows_the_file_and_a_trashed_one_is_not_sent(space):
     assert (counts[entry.entry_id].open, counts[entry.entry_id].unread) == (1, 1)
 
 
+async def test_a_record_counts_its_resolved_comments_and_none_once_deleted(space):
+    """A record outlives its comments and is made before the first, so its
+    total is what says whether there is anything to list."""
+    user_id, _, _, _, record = await _setup(space)
+
+    async def counted():
+        c = await artifacts.comment_counts(record.artifact_id, user_id=user_id)
+        return c.open, c.unread, c.total
+
+    assert await counted() == (0, 0, 0)
+    comment = await _comment(user_id, record)
+    assert await counted() == (1, 0, 1)
+    await artifacts.update_comment(
+        user_id=user_id, artifact_id=record.artifact_id,
+        comment_id=comment.comment_id, status="resolved", caller=user_id,
+    )
+    assert await counted() == (0, 0, 1)
+    await artifacts.delete_comment(
+        user_id=user_id, artifact_id=record.artifact_id, comment_id=comment.comment_id
+    )
+    assert await counted() == (0, 0, 0)
+
+
 async def test_a_purge_takes_the_record_and_its_comments(space, test_db_pool):
     user_id, _, _, _, record = await _setup(space)
     comment = await _comment(user_id, record)

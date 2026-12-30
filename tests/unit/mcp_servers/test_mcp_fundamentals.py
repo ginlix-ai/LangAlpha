@@ -313,6 +313,19 @@ class TestGetKeyExecutives:
 
 class TestGetTechnicalIndicator:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("symbol", "close", "sma"), [("ZCUSX", 4.4525, 4.4332), ("DFUSX", 445.25, 443.32)])
+    async def test_a_commodity_quoted_in_cents_is_answered_in_dollars(self, symbol, close, sma):
+        from plugins.langalpha_market_data.fundamentals_mcp_server import get_technical_indicator
+
+        client = _make_fmp_client()
+        client.get_technical_indicator.return_value = [{"date": "2025-01-02", "close": 445.25, "sma": 443.32}]
+        with patch(f"{_MOD}.get_fmp_client", return_value=client):
+            result = await get_technical_indicator(symbol, indicator="sma")
+
+        assert result["currency"] == "USD"
+        assert (result["data"][0]["close"], result["data"][0]["sma"]) == (close, sma)
+
+    @pytest.mark.asyncio
     async def test_success(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_technical_indicator
 

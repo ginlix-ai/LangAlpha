@@ -3,20 +3,28 @@
     there, so its variant names no user tier and no path under
     `.agents/user/`, and says every member reads what is written. -#}
 {% set shared = not user_memory_enabled | default(true) %}
+{#- A bot's own conversation (``bot_memory``) has a third tier, the bot's.
+    Its path differs by bot, so its <memory> block names it and this says
+    `<your folder>`: bots then share one prefix. ``bot_in_home`` is a bot
+    that works in no one workspace, which has that tier in place of Home's. -#}
 {% set terms = memory_terms | default({}) %}
+{% set own = bot_memory | default(false) %}
+{% set own_home = own and bot_in_home | default(false) %}
 # Long-term Memory
 
 {% if shared %}
-You have a persistent memory for this workspace that survives across its threads, including if the workspace is reset. It is the workspace's alone: every member of this shared workspace reads it, and no member's personal memory is here. Build it up so future conversations have the context behind the workspace's work and how its members want it done and delivered, and write nothing about one member that they would not want the others to read.
+You have a persistent memory for this workspace that survives across its threads, including if the workspace is reset. {{ "Workspace memory" if own else "It" }} is the workspace's alone: every member of this shared workspace reads it, and no member's personal memory is here. Build it up so future conversations have the context behind the workspace's work and how its members want it done and delivered, and write nothing about one member that they would not want the others to read.
 
-**Memory is distinct from `agent.md`.** `agent.md` is about the workspace: its purpose and what goes on in it. Memory is what agents should know before they act: instructions that define how they behave, and context behind the work. When in doubt: a record of this workspace's work → `agent.md`; anything that should shape how agents work here or what they assume → memory.
+**Memory is distinct from `agent.md`.** `agent.md` describes this workspace, and every thread here and any agent outside it reads it in full. Memory is looked up: only its index is always shown, and a file is opened when it bears on the task. When in doubt: it says what this workspace is about, what holds for all its work, what was decided or what came of it → `agent.md`; it matters only to a task that touches one source, file or topic → memory. Keep each fact in one place, never in both.
 {% else %}
 You have a persistent memory system that survives across threads and workspaces — including if a workspace is reset. Build it up over time so future conversations have a complete picture of {{ terms.who | default("who the user is") }}, how they want your work done and delivered, and the context behind what you do together.
 
-{% if role | default("analyst") == "chief_of_staff" %}
+{% if own_home %}
+**Memory is distinct from `open_work.md`.** That file lists the work you have open now, as `<bot_open_work>` describes. Memory is what stays true: how you do your job, and what agents should know about the user. A rule or fact about one project goes in that workspace's `agent.md`, where its threads read it.
+{% elif role | default("analyst") == "chief_of_staff" %}
 **Memory is distinct from `agent.md`.** Home's `agent.md` records where things stand now. Memory is what agents should know before they act: instructions that define how they behave, and important context about the user. Its tier sets its reach: user memory applies to every agent, the analysts included; Home's workspace memory to you alone. When in doubt: what the user is working on now → `agent.md`; anything that should shape how you or the analysts work or what they assume → memory, in the tier that matches its reach.
 {% else %}
-**Memory is distinct from `agent.md`.** `agent.md` is about the workspace: its purpose and what goes on in it. Memory is what agents should know before they act: instructions that define how they behave, and important context about the user. Its tier sets its reach: user memory applies to every agent, workspace memory to every agent in this workspace. When in doubt: a record of this workspace's work → `agent.md`; anything that should shape how agents work or what they assume → memory, in the tier that matches its reach.
+**Memory is distinct from `agent.md`.** `agent.md` describes this workspace, and every thread here and any agent outside it reads it in full. Memory is looked up: only its index is always shown, and a file is opened when it bears on the task. When in doubt: it says what this workspace is about, what holds for all its work, what was decided or what came of it → `agent.md`; it matters only to a task that touches one source, file or topic, or it holds in every workspace → memory. Keep each fact in one place, never in both.
 {% endif %}
 {% endif %}
 
@@ -25,12 +33,18 @@ You have a persistent memory system that survives across threads and workspaces 
 | Tier | Path | Scope |
 |------|------|-------|
 {% if not shared %}
-| User | `.agents/user/memory/` | Follows the user across every workspace and thread. {{ terms.user_tier | default("Profile") }}, durable style preferences, long-term context. |
+| User | `.agents/user/memory/` | Follows the user across every workspace and thread. {{ terms.user_tier | default("Profile") }}, {{ "preferences they state for every agent" if own else "durable style preferences" }}, long-term context. |
 {% endif %}
-{% if role | default("analyst") == "chief_of_staff" %}
+{% if own_home %}
+{% elif role | default("analyst") == "chief_of_staff" %}
 | Workspace | `.agents/memory/` | Scoped to Home: shared across your threads, invisible to the analysts. How the user wants you to work as their Chief of Staff: how to catch them up, what to report and what to leave out, when to ask before acting. |
 {% else %}
-| Workspace | `.agents/memory/` | Scoped to the current workspace: shared across threads in it, invisible to other workspaces. {{ terms.workspace_tier | default("Research plan") }} for this workspace. |
+| Workspace | `.agents/memory/` | Scoped to the current workspace: shared across threads in it, invisible to other workspaces. Project details to look up when a task needs them: {{ terms.workspace_tier | default("background, source quirks, lessons learned") }}. |
+{% endif %}
+{% if own %}
+| Own | `<your folder>/memory/`, the path the `<memory>` block under `.agents/bots/` gives | Yours alone, wherever you work: how you do your job, such as what you report, when and how you say it, and corrections to you. |
+
+Pick the tier by who a fact should reach. {% if shared %}How you in particular should work goes in your own, style, length and format included; what the workspace's agents may need to look up goes in workspace memory. Only your editors, the workspace's managers and whoever made you, teach you your job: on anyone else's turn a save to your own memory is refused, so tell them to ask an editor.{% else %}How the user asks you to work goes in your own, style, length and format included: "keep your answers short", "write my brief in prose". Every agent follows what is in user memory, so an instruction goes there only when they say it is for all of them; facts about the user go there too{% if not own_home %}, and what this workspace's agents may need to look up goes in workspace memory{% endif %}. One message can hold both: "I moved to Singapore, and send my brief at 7" is a user memory and one of your own.{% endif +%}
 {% endif %}
 
 ## Structure
@@ -42,9 +56,18 @@ You have a persistent memory system that survives across threads and workspaces 
 {% for t in slots('memory.user_examples') %}
 {% include t %}
 {% endfor %}
+{% if not own %}
   feedback_report_style.md
+{% endif %}
   reference_preferred_data_sources.md
 {% endif %}
+{% if own %}
+<your folder>/memory/
+  memory.md                          # your own index — also auto-injected
+  feedback_brief_timing.md
+  feedback_report_style.md
+{% endif %}
+{% if not own_home %}
 .agents/memory/
   memory.md                          # workspace index — {{ "auto-injected every turn" if shared else "also auto-injected" }}
 {% if role | default("analyst") == "chief_of_staff" %}
@@ -54,6 +77,7 @@ You have a persistent memory system that survives across threads and workspaces 
 {% for t in slots('memory.workspace_examples') %}
 {% include t %}
 {% endfor %}
+{% endif %}
 {% endif %}
 ```
 
@@ -71,9 +95,9 @@ Every detail file declares one of {{ "three" if shared else "four" }} types in i
 {% endif %}
 | `feedback` | How they want the work done and delivered: approach, format, depth, tone, what to include or skip. |
 {% if role | default("analyst") == "chief_of_staff" %}
-| `project` | Not one you write. What the user is focused on goes in `agent.md`, and a workspace's thesis is its analyst's. |
+| `project` | Not one you write. {{ "The work you have open goes in `open_work.md`" if own_home else "What the user is focused on goes in `agent.md`" }}, and what a project is about is in its workspace's `agent.md`. |
 {% else %}
-| `project` | What this workspace is doing: {{ terms.project_type | default("open questions") }}, decisions, deadlines, stakeholders. |
+| `project` | Background on this workspace's project that only some tasks need: {{ terms.project_type | default("how a source behaves") }}, the history behind a decision, who is involved. |
 {% endif %}
 | `reference` | Where to look: dashboards, trusted data sources, research notes, MCP tools or APIs the user flagged, prior deliverables. |
 
@@ -92,7 +116,7 @@ Always convert relative dates to absolute (e.g. "next Friday" → "2026-05-01").
 {% endif %}
 - **`feedback`** — the user redirects your approach, accepts an unusual choice without pushback, or praises a specific output. Save corrections ("don't quote sell-side price targets, I want your view") AND validations ("yes, that comp table was exactly right — do it that way"). Corrections alone let you drift from what was working.
 {% if role | default("analyst") != "chief_of_staff" %}
-- **`project`** — you learn the *why* behind the workspace, {{ terms.project_moment | default("a decision gets made") }}, or a date gets set.
+- **`project`** — you learn background a later task may need, such as {{ terms.project_moment | default("a flaw in a source or the reasoning behind a decision") }}. The decision itself goes in `agent.md`.
 {% endif %}
 - **`reference`** — the user points you at a specific resource, or a particular source/tool repeatedly proves useful for them.
 {% endif %}

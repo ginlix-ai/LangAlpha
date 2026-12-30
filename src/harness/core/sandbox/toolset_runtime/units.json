@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 3,
+  "revision": 4,
   "units": [
     {
       "name": "chrome-policy",
@@ -115,6 +115,72 @@
           "url": "https://files.pythonhosted.org/packages/de/0c/448f89f76cf5e4da35dd6294a1e8155b75daa8839f2f2fa353775855d152/av-19.0.2-cp312-abi3-manylinux_2_28_aarch64.whl",
           "sha256": "04c8e412642c652cb2b1997a9cb2114546ee7d894600c631f4be8ceb26a0d0d2",
           "size": 32683287
+        }
+      }
+    },
+    {
+      "name": "duckdb",
+      "version": "2.0.1",
+      "kind": "wheel",
+      "file": "duckdb.pth",
+      "yields": true,
+      "expose": [
+        "/usr/local/lib/python3.12/dist-packages/langalpha-duckdb.pth"
+      ],
+      "platforms": {
+        "linux-x64": {
+          "url": "https://files.pythonhosted.org/packages/0d/3e/da0560077b09e964a42c9e4ec735610aaf24e8f010aa46d33c3ef62760e1/duckdb-2.0.1-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+          "sha256": "39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647",
+          "size": 24944619
+        },
+        "linux-arm64": {
+          "url": "https://files.pythonhosted.org/packages/2c/d2/65e72713f60b02d93798f012faedf364e9cbc5e6b7ef123392872f779dfe/duckdb-2.0.1-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl",
+          "sha256": "ba06918b64d4061bd9ed722dc10adf66f9a10f96426e2403db93a36f590ba3dc",
+          "size": 22209956
+        }
+      }
+    },
+    {
+      "name": "polars-runtime",
+      "version": "2.2.0",
+      "kind": "wheel",
+      "file": "polars-runtime.pth",
+      "yields": true,
+      "expose": [
+        "/usr/local/lib/python3.12/dist-packages/langalpha-polars-runtime.pth"
+      ],
+      "platforms": {
+        "linux-x64": {
+          "url": "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9",
+          "size": 52143061
+        },
+        "linux-arm64": {
+          "url": "https://files.pythonhosted.org/packages/53/f9/539a01f4088bb874ac2288e9252d05b841c7c41ba2e40c160cbf56f54b66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+          "sha256": "ea23b6151a3b87e575f5ede4cddbc2068d5a08ad371fbe3025ea9445389c8d74",
+          "size": 47778772
+        }
+      }
+    },
+    {
+      "name": "polars",
+      "version": "2.2.0",
+      "kind": "wheel",
+      "file": "polars.pth",
+      "yields": true,
+      "expose": [
+        "/usr/local/lib/python3.12/dist-packages/langalpha-polars.pth"
+      ],
+      "platforms": {
+        "linux-x64": {
+          "url": "https://files.pythonhosted.org/packages/03/bd/f7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75/polars-2.2.0-py3-none-any.whl",
+          "sha256": "892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f",
+          "size": 1031193
+        },
+        "linux-arm64": {
+          "url": "https://files.pythonhosted.org/packages/03/bd/f7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75/polars-2.2.0-py3-none-any.whl",
+          "sha256": "892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f",
+          "size": 1031193
         }
       }
     }

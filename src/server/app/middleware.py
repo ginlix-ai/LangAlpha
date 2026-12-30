@@ -136,6 +136,7 @@ def _gzip_exempt(path: str) -> bool:
     return (
         path.endswith("/files/download")
         or (path.startswith("/api/v1/drive/") and path.endswith("/content"))
+        or path.startswith("/api/v1/drive-pages/")
         or path.startswith(f"{LIVEFS_PREFIX}/")
         or path.startswith(_pack_gzip_exempt)
     )
@@ -154,7 +155,7 @@ class _SelectiveGZip(GZipMiddleware):
 # Origin: null; any origin may read them, and never with credentials, which
 # the app's CORS below would add by echoing that origin back.
 _URL_CREDENTIAL_ROUTES = re.compile(
-    r"/api/v1/(?:wsfiles/g/|artifacts/g/|public/shared/[^/]+/files/serve/)"
+    r"/api/v1/(?:wsfiles/g/|artifacts/g/|drive-pages/|public/shared/[^/]+/files/serve/)"
 )
 
 

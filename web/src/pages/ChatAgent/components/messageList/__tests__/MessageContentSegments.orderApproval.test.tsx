@@ -132,7 +132,7 @@ describe('an approved order in the transcript', () => {
     // accessible-name match would pin the English wording of the link.
     expect(
       within(screen.getByTestId('order-approval-orphaned')).getByRole('link'),
-    ).toHaveAttribute('href', '/orders?detail=order:attempt-1');
+    ).toHaveAttribute('href', '/plugins?tab=brokerages&view=orders&detail=order:attempt-1');
   });
 
   // The answered card defers to its receipt, which owns every state after the
@@ -185,7 +185,7 @@ describe('an approved order in the transcript', () => {
     expect(receipt).toBeVisible();
     expect(within(receipt).getByTestId('order-status-filled')).toBeVisible();
     expect(within(receipt).getByRole('link')).toHaveAttribute(
-      'href', '/orders?detail=order:attempt-1',
+      'href', '/plugins?tab=brokerages&view=orders&detail=order:attempt-1',
     );
   });
 

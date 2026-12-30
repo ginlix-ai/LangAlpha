@@ -91,8 +91,7 @@ def build_update_message(update: DurableUpdate) -> HumanMessage:
 
     A ``HumanMessage`` because it is the only role every provider accepts at
     any position in a conversation, and the row has to survive being replayed
-    to a model the thread did not start on. Ids are deliberately not stamped:
-    the row is returned from a middleware hook, so the Pregel path mints them.
+    to a model the thread did not start on.
     """
     return HumanMessage(
         content=render_update_row(update),

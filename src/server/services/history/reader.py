@@ -339,16 +339,17 @@ class CheckpointHistoryReader:
         return None
 
     async def aget_task_history(
-        self, thread_id: str, task_id: str
+        self, thread_id: str, task_id: str, at: str | None = None
     ) -> TaskHistory:
-        """Materialize replay-relevant state from a ``task:{task_id}`` namespace.
+        """Materialize replay-relevant state from a ``task:{task_id}`` namespace,
+        at its newest checkpoint or the one ``at``.
 
         A fork that carries the task but holds none of its lane reads it
         where it lives, at the carried runs' end, its records naming the
         fork's runs, while its maker can still open it (``forks.tasks``)."""
         from src.server.services.forks.tasks import carried_lane
 
-        snapshot = await self.aget_task_state(thread_id, task_id)
+        snapshot = await self.aget_task_state(thread_id, task_id, at)
         values = snapshot.values
         checkpoint_id = (snapshot.config or {}).get("configurable", {}).get("checkpoint_id")
         if checkpoint_id is None and (lane := await carried_lane(thread_id, task_id)) and await lane.readable():

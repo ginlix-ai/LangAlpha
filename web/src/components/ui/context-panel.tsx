@@ -6,7 +6,6 @@ import { useLocale } from '@/hooks/useLocale';
 import { useContextBreakdown } from '@/pages/ChatAgent/hooks/useContextBreakdown';
 import { hitRate, type TokenUsage } from '@/pages/ChatAgent/session/tokenUsage';
 import type { DueSummary } from '@/pages/ChatAgent/hooks/useNextSummaryHint';
-import { SwapCell } from './crossfade';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip';
 import { SkeletonBar } from './skeleton';
 import { CONTEXT_PARTS, barSegments, contextRows, share, type ContextPart } from './context-panel.model';
@@ -28,13 +27,6 @@ const PART_FILL: Record<ContextPart, string> = {
 
 /** The fill of a window drawn without a breakdown. */
 const USED_FILL = 'bg-(--color-text-primary)/60';
-
-/** Placeholder label widths, uneven so the rows read as words to come. */
-const PLACEHOLDER_WIDTHS = ['w-20', 'w-10', 'w-16', 'w-12', 'w-14', 'w-20', 'w-24'] as const;
-
-/** One legend row's box, shared by the real rows and their placeholders so
- *  the counts land exactly where the placeholders sat. */
-const LEGEND_ROW = 'flex h-4 items-center gap-2';
 
 interface ContextPanelProps {
   /** Null while the window has not been counted: the panel is then the
@@ -109,18 +101,20 @@ function CountedPanel({ tokenUsage, threadId, note }: {
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const breakdown = useContextBreakdown(threadId);
   const { lastInput, lastCached, total, threshold, contextLimit } = tokenUsage;
   // Since a compaction the window is unknown until the next call, and a
   // breakdown of it would read the conversation from that unknown total.
   const compacted = !!tokenUsage.compacted;
+  const breakdown = useContextBreakdown(compacted ? null : threadId);
 
   const pct = share(total, threshold);
-  const rows = breakdown.data?.parts && !compacted ? contextRows(breakdown.data.parts, { total, lastInput }) : [];
+  const rows = breakdown.data?.parts ? contextRows(breakdown.data.parts, { total, lastInput }) : [];
   const segments = barSegments(rows, threshold);
   // Idle while pending means no thread to count, which is the window alone.
-  const counting = !compacted && breakdown.isPending && breakdown.fetchStatus !== 'idle';
-  const stopped = !compacted && breakdown.data?.reason === 'computer_stopped';
+  const counting = breakdown.isPending && breakdown.fetchStatus !== 'idle';
+  // Keep the legend mounted while the counts and bar segments arrive.
+  const legend = counting ? CONTEXT_PARTS.map((key) => ({ key, tokens: null })) : rows;
+  const stopped = breakdown.data?.reason === 'computer_stopped';
 
   const lastRate = hitRate(lastCached, lastInput);
 
@@ -149,33 +143,25 @@ function CountedPanel({ tokenUsage, threadId, note }: {
           : <div className={cn('h-full flex-none', USED_FILL)} style={{ width: `${pct * 100}%` }} />}
       </div>
 
-      <SwapCell as="div" swapKey={rows.length > 0 ? 'rows' : counting ? 'counting' : stopped ? 'stopped' : null}>
-        {rows.length > 0 ? (
-          <ul className="flex flex-col gap-1 pt-2.5">
-            {rows.map(({ key, tokens }) => (
-              <li key={key} className={LEGEND_ROW}>
-                <span aria-hidden="true" className={cn('size-2 flex-none rounded-[2px]', PART_FILL[key])} />
-                <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.contextPanel.parts.${key}`)}</span>
-                <span className="flex-none text-(--color-text-tertiary)">{compactNumber(tokens, locale)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : counting ? (
-          // As many rows as the legend can have, so the panel keeps its
-          // height when the counts land.
-          <ul aria-busy="true" aria-label={t('chatView:chat.contextPanel.counting')} className="flex flex-col gap-1 pt-2.5">
-            {CONTEXT_PARTS.map((key, i) => (
-              <li key={key} aria-hidden="true" className={LEGEND_ROW}>
-                <span className="size-2 flex-none animate-pulse rounded-[2px] bg-(--color-border-default)" />
-                <span className="min-w-0 flex-1"><SkeletonBar className={PLACEHOLDER_WIDTHS[i]} /></span>
-                <span className="flex-none"><SkeletonBar className="w-7" /></span>
-              </li>
-            ))}
-          </ul>
-        ) : stopped ? (
-          <p className="pt-2.5 text-(--color-text-tertiary)">{t('chatView:chat.contextPanel.computerStopped')}</p>
-        ) : null}
-      </SwapCell>
+      {legend.length > 0 ? (
+        <ul
+          aria-busy={counting || undefined}
+          aria-label={counting ? t('chatView:chat.contextPanel.counting') : undefined}
+          className="flex flex-col gap-1 pt-2.5"
+        >
+          {legend.map(({ key, tokens }) => (
+            <li key={key} className="flex h-4 items-center gap-2">
+              <span aria-hidden="true" className={cn('size-2 flex-none rounded-[2px]', PART_FILL[key])} />
+              <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.contextPanel.parts.${key}`)}</span>
+              <span className="flex-none text-(--color-text-tertiary)">
+                {counting ? <SkeletonBar className="w-7" /> : tokens === null ? '—' : compactNumber(tokens, locale)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : stopped ? (
+        <p className="pt-2.5 text-(--color-text-tertiary)">{t('chatView:chat.contextPanel.computerStopped')}</p>
+      ) : null}
 
       {/* The window's own figures. What the thread has used over all its
           runs, and what it cost, is the usage panel's under the composer. */}

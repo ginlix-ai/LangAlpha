@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { app, dialog, ipcMain, BrowserWindow } = require('electron')
+const { t } = require('./language')
 const notify = require('./notify')
 
 // Electron's own enum. A name outside it throws inside printToPDF, and the
@@ -134,7 +135,7 @@ async function renderToBuffer(win, contents, options) {
  */
 async function savePdf(event, request) {
   const win = BrowserWindow.fromWebContents(event.sender)
-  if (!win || win.isDestroyed()) return { error: 'This window is closing.' }
+  if (!win || win.isDestroyed()) return { error: t('dialog.windowClosing') }
   // `canceled`, matching the page's own re-entry answer: nothing was exported,
   // and the caller must not respond by opening a second dialog on top of the
   // one already up.
@@ -147,7 +148,7 @@ async function savePdf(event, request) {
       data = await renderToBuffer(win, event.sender, normalizeOptions(request))
     } catch (err) {
       console.error(`[pdf] render failed: ${err.message}`)
-      return { error: `Could not render the PDF: ${err.message}` }
+      return { error: t('dialog.pdfRender', { error: err.message }) }
     }
 
     const suggestion = safeFileName(request && request.fileName)
@@ -163,7 +164,7 @@ async function savePdf(event, request) {
       })
     } catch (err) {
       console.error(`[pdf] save dialog failed: ${err.message}`)
-      return { error: 'Could not open the save dialog.' }
+      return { error: t('dialog.pdfDialog') }
     }
     if (chosen.canceled || !chosen.filePath) return { canceled: true }
     const filePath = chosen.filePath
@@ -186,7 +187,7 @@ async function savePdf(event, request) {
       // contract says keeps the path on this side.
       console.error(`[pdf] write failed: ${err.message}`)
       await fs.rm(staged, { force: true }).catch(() => {})
-      return { error: `Could not save the file (${err.code || 'unknown error'}).` }
+      return { error: t('dialog.pdfSave', { error: err.code || t('dialog.unknownError') }) }
     }
 
     notify.fileLanded(filePath)

@@ -6,6 +6,7 @@
  */
 
 import type { AssistantMessage } from '@/types/chat';
+import { endOpenCalls } from '../stream/openCalls';
 import type { ThreadMuxSink } from '../stream/threadStreamMux';
 import {
   isTerminalStatus,
@@ -172,6 +173,10 @@ export function createSubagentMuxController(rt: SubagentRuntime, deps: SubagentM
       // Record the exact outcome so every downstream reactivation guard can seed
       // the RIGHT terminal status (a failed task must not resurface as completed).
       rt.terminalTaskOutcomesRef.current.set(shortTaskId, status);
+      // The card settles its own copy; the lane's is what a later run of the
+      // task builds on, and would bring its unanswered calls back running.
+      const lane = rt.subagentStateRefsRef.current[`task:${shortTaskId}`];
+      if (lane) lane.messages = endOpenCalls(lane.messages);
       if (rt.updateSubagentCard) {
         rt.updateSubagentCard(`task:${shortTaskId}`, {
           status,

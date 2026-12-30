@@ -291,6 +291,29 @@ test.describe('quoting a selection', () => {
     expect(sent).toContain('</quote>');
   });
 
+  test('a quote deleted or cut comes back on undo, and a paste carries it', async ({ page }) => {
+    await openWithReply(page);
+    await select(page, SECOND);
+    await page.getByRole('toolbar', { name: 'Selected text' }).getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Add to context' }).click();
+    const token = page.locator('.chat-input-container .draft-token-quote');
+    const draft = page.locator('.chat-input-container textarea');
+    await expect(token).toHaveCount(1);
+    const whole = await draft.inputValue();
+    for (const keys of [['Backspace'], ['ControlOrMeta+a', 'ControlOrMeta+x']]) {
+      for (const key of keys) await draft.press(key);
+      await expect(token).toHaveCount(0);
+      await draft.press('ControlOrMeta+z');
+      await expect(draft).toHaveValue(whole);
+      await expect(token).toHaveCount(1);
+    }
+    await draft.fill('');
+    await draft.press('ControlOrMeta+v');
+    await expect(token).toHaveCount(1);
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
+    expect(await sendAndReadBody(page, draft)).toContain('</quote>');
+  });
+
   test('editing a sent message shows its quote as a token and keeps it', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
     await configureSSE({
@@ -333,7 +356,9 @@ test.describe('quoting a selection', () => {
     await draft.pressSequentially('and a few more words to make this draft wrap at the narrower width');
     const widths = () => page.evaluate(() => {
       const textarea = document.querySelector('.chat-input-container textarea');
-      return [textarea.clientWidth, document.querySelector('.chat-input-container .draft-token-layer').offsetWidth];
+      const layer = document.querySelector('.chat-input-container .draft-token-layer');
+      const { paddingLeft, paddingRight } = getComputedStyle(layer);
+      return [textarea.clientWidth, layer.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)];
     });
     const before = await widths();
     // The column holds its width until the window is narrower than it is.
@@ -639,10 +664,13 @@ test.describe('quoting a selection', () => {
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   });
 
-  test('a skill and a file sit in the draft as tokens and go whole', async ({ page }) => {
+  test('a skill and a thread sit in the draft as tokens and go whole', async ({ page }) => {
     await mockAPI(page, {
       ...chatViewOverrides(),
-      [`GET /workspaces/${WS}/files`]: { files: ['results/notes.md', 'report.pdf'] },
+      'GET /threads': { threads: [
+        { thread_id: 'c0000001-0000-4000-8000-000000000009', workspace_id: WS, title: 'Launch plan', handle: 'launch-plan-4821', updated_at: '2026-12-01T00:00:00Z' },
+      ], total: 1, limit: 50, offset: 0 },
+      'GET /threads/by-handle/launch-plan-4821': { thread_id: 'c0000001-0000-4000-8000-000000000009', workspace_id: WS, handle: 'launch-plan-4821', title: 'Launch plan' },
       'GET /skills': { skills: [
         { name: 'market-watch', description: 'Register tickers and watch them through the session.' },
         { name: 'dcf', command: 'dcf', description: 'Build a discounted cash flow model.' },
@@ -657,7 +685,7 @@ test.describe('quoting a selection', () => {
     await expect(menu).toBeVisible();
     await menu.getByText('/dcf', { exact: true }).click();
     await draft.pressSequentially('compare with @');
-    await menu.getByText('report.pdf', { exact: true }).click();
+    await menu.getByText('Launch plan', { exact: true }).click();
     await expect(page.locator('.draft-token')).toHaveCount(2);
 
     const value = await draft.inputValue();
@@ -665,10 +693,12 @@ test.describe('quoting a selection', () => {
     await expect(page.locator('.draft-token')).toHaveCount(1);
     expect((await draft.inputValue()).length).toBeLessThan(value.length - 1);
     await draft.pressSequentially('@');
-    await menu.getByText('report.pdf', { exact: true }).click();
+    await menu.getByText('Launch plan', { exact: true }).click();
 
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
     await draft.press('Enter');
-    await expect(page.locator('[data-message-role="user"] .draft-token')).toHaveText(['/dcf', '@report.pdf']);
+    const sent = page.locator('[data-message-role="user"]');
+    await expect(sent.locator('.draft-token')).toHaveText(['/dcf']);
+    await expect(sent.getByRole('link', { name: 'Launch plan' })).toBeVisible();
   });
 });

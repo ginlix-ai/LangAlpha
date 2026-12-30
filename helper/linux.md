@@ -1,16 +1,22 @@
 # Linux and WSL helper
 
-Open **New computer → Your machine (SSH) → Linux / WSL helper**.
+Open **New computer → Your machine (SSH)** and run the command it shows on
+the Linux or WSL computer, as the user the agent should work as.
 
-- **Ubuntu / Debian** uses the [signed APT feed](debian/README.md).
-  Expand **Install with APT** to install or update the helper.
-  Then run `langalpha-helper connect` as your regular user. Paste the
-  private pairing link only when prompted. Check the server and Linux
-  username and confirm in the terminal. Enter the pairing code from your
-  own Settings page. Upgrade older packages to 0.3.0 or later before pairing.
-- **Standalone · no sudo** is available when your server hosts the helper
-  download. Copy the command into the target Linux terminal. You can read
-  it first with **View script**.
+- **With Node.js** (20 or newer) runs `npx langalpha@latest connect` with a
+  code the app made for this connection.
+- **Without Node.js** runs the server's script. You can read it first with
+  **View script**.
+
+Then return to the app to add the computer. Both commands work for 15 minutes.
+
+Both leave the same standalone helper: no sudo, updated by the server. The
+app shows them when your server hosts the helper download. Without it, the
+app walks through the [signed APT feed](debian/README.md) and
+`langalpha-helper connect` instead, which asks for a private link and code.
+
+- **Already running the helper from APT?** Either command pairs that helper as
+  it is and leaves it to APT.
 - **Already connected with the standalone helper?** In the existing
   computer’s **System dependencies**, use **Install with APT**, then expand
   **Switch a standalone helper to APT**. Run `langalpha-helper adopt` to keep
@@ -19,6 +25,39 @@ Open **New computer → Your machine (SSH) → Linux / WSL helper**.
 Treat the pairing link or command as a temporary credential. Run the
 helper as the account that will execute the agent's commands. That account
 must be able to reach the pairing API and SSH gateway outbound.
+
+## Windows
+
+On a Windows PC, choose **This PC** and run the command in PowerShell. From
+another computer it is under **Your machine (SSH) → Windows**. It needs WSL
+0.67.6 or newer, and no administrator rights where WSL already works. On a PC
+without WSL it offers to install that, which takes an administrator's approval,
+a restart and then a new command. It asks for that approval once more where the
+network service WSL uses is stopped, as on Windows 10 after that restart.
+
+- **A Linux environment of its own.** The command adds one, named after the
+  product, and runs the helper there as `agent`, who may use `sudo`. Where the
+  PC has other WSL distributions it asks first, and connects one of those
+  instead if you pick it. Nothing in that one's settings is changed.
+- **Kept running.** WSL stops a distribution nothing runs in, so a scheduled
+  task holds it open while you are signed in, and brings it back within a
+  minute if it stops.
+- **Where things are.** Workspaces go in `/home/agent/langalpha`, unless you
+  pick another folder as you add the computer. "<environment> workspaces" in
+  the Start menu opens it. The PC's own drives are at `/mnt/c` and so on. The
+  environment is one disk file under
+  `%LOCALAPPDATA%\langalpha-computers\<server>`. For another drive, run
+  `$env:LANGALPHA_DISK = 'D:\LangAlpha'` before the command.
+- **Reconnect and repair.** The command from **Reconnect** finds the
+  distribution that holds the computer and installs what is missing.
+- **Remove.** Windows Settings → Apps → Installed apps, "<product> on this
+  PC". It offers to copy the workspaces out before it deletes the environment,
+  and keeps the environment if any file could not be copied. A distribution of
+  your own stays, with the workspaces in it. The helper there is removed, or only
+  disconnected where it came from the APT package.
+
+The server shows the command when its release has the environment, `windows`
+in the release manifest. See [Operator rollout](#operator-rollout).
 
 ## Standalone requirements
 
@@ -29,6 +68,33 @@ distribution if the user service manager is unavailable. Keep WSL running,
 for example by leaving a WSL terminal open. A user service does not start a
 stopped distribution. For a Linux server, follow the installer's lingering
 hint if the service must run after logout.
+
+## Updates
+
+A standalone helper is updated by the server it is paired with. Every ten
+minutes the server looks for machines due a check, each at most every six
+hours, and takes only one that is connected and has been idle for ten
+minutes. If it runs another release than the server serves, the server puts
+the archive in `~/.langalpha/downloads`, and a script on the machine verifies
+it and restarts the helper, unless a command is running there; the server then
+tries again later. The script waits up to ten minutes for the new helper to
+connect. If it does not, the script goes back to the release before, which
+stays on the machine. A release that failed is not tried again for a day. A
+machine that restarts during this checks the new helper when it is back.
+
+The script runs as `langalpha-helper-<deployment>-update.service`, which is
+there only until it is done. Follow one with
+`journalctl --user -u 'langalpha-helper-*-update.service'`.
+
+The owner turns this off under **Update the helper automatically** in the
+computer's details. A packaged helper is updated by
+[APT](debian/README.md#update-and-remove).
+
+What a server serves is the `helper` digest in its release manifest, so
+putting the previous manifest back moves machines back too. Change it on every
+backend host together, or two that differ move a machine back and forth. Set
+`helper_version` beside it, as `scripts/linux_release.py` does, for the app
+to say that a newer version exists.
 
 ## Check system programs
 
@@ -87,6 +153,13 @@ copy under `~/.langalpha/runtime/<id>.unreadable.<suffix>` before switching.
 If the copy fails, setup leaves the old environment in place. Check available
 space and file permissions before retrying. Cached downloads stay on disk.
 
+If an update cannot install, because a package you added conflicts with it or
+the disk is too full, the computer keeps running on its former environment
+and its details say why. The next start after a day tries again. **Repair
+installation** tries at once. Setup checks for free space before it downloads
+anything: a Full update on x86_64 needs about 2.8 GB for a few seconds and
+gives most of it back.
+
 Setup also preserves completed Playwright downloads. It can reuse files
 from a retiring runtime through hard links. Shared runtimes or a filesystem
 without hard links may require enough space for a separate copy. If setup
@@ -97,10 +170,10 @@ Free space or correct the cache permissions before retrying.
 
 During pairing, a supported Linux machine has up to two seconds to report
 what it can reuse. This read-only check uses the existing SSH connection.
-Setup shows estimated downloads for both profiles and updates the numbers
-when you select **Reuse Python and local packages**. Full stays selected
-and reuse starts off. Setup recommends reuse for estimated savings of
-at least 25 MiB. While setup is running, the computer shows the transfer
+Setup shows the estimated download for the profile you pick. Full stays
+selected and reuse starts off. **Use Python and packages already on this
+computer** appears when it would save at least 25 MiB, and is always in the
+computer's details while it is stopped. While setup is running, the computer shows the transfer
 size and the number of packages verified locally when progress is available. A timeout, an older release or no system Python
 leaves the typical first-install sizes visible. Pairing can continue.
 
@@ -166,6 +239,83 @@ A file in ~/.langalpha/computers/<computer-id>/ overrides the corresponding
 machine file. New managed shells read these as data and set UV_DEFAULT_INDEX,
 PIP_INDEX_URL and npm_config_registry. Delete the files to revert. No global
 package manager settings change.
+
+### Optional secure WebSocket fallback
+
+The helper tries direct SSH first. When the pairing advertises fallback,
+helper 0.6.1 also tries a secure WebSocket on port 443 if the direct
+connection fails or the gateway's SSH banner has not arrived within four
+seconds. This covers networks that accept TCP and then stay silent.
+Helper 0.6.0 selects the direct route as soon as TCP connects.
+
+The direct attempt can still win while the relay connects. A relay that
+closes after the HTTP upgrade without forwarding SSH data leaves the direct
+attempt running. Once a route wins, the helper checks the pinned SSH host
+key and authenticates on that route only. A stalled key exchange, a key
+mismatch or a rejected login never switches routes. Explicit HTTP proxies
+are unsupported.
+
+1. Enable `SSH_GATEWAY_WSS_LISTEN=1` on the gateway. It binds a machine-only
+   WebSocket listener on 127.0.0.1:8023. Run the TLS proxy in the same
+   trusted network namespace. Keep untrusted processes out of it.
+   Check that no other service owns port 8023. The gateway starts only
+   when all configured listeners bind. If the port is occupied, unset
+   `SSH_GATEWAY_WSS_LISTEN` and restart to restore direct SSH and worker access.
+2. Choose the public TLS endpoint on port 443. For a separate HTTPS host,
+   set `SSH_GATEWAY_WSS_HOST=api.example.com` with step 4 and route
+   exactly `/ws/ssh` on that host to `http://127.0.0.1:8023/langalpha/ssh`.
+   This requires helper 0.6.1 or later. Older helpers continue with direct SSH.
+   Supply only a DNS name. An invalid name disables the offer. With the setting
+   unset, helpers from 0.6.0 use `/langalpha/ssh` on the direct SSH host.
+   In either case, forward the WebSocket upgrade over HTTP/1.1. Replace
+   `X-Real-IP` with the actual client address. Never pass a client-supplied
+   value through. The gateway uses it for the same per-source limits as SSH.
+   Permit long connections and limit both total and per-client connections
+   at the proxy, including upgrades in progress. Each active relay uses
+   three gateway file descriptors. The gateway allows up to 256 relays,
+   or one per 16 open files allowed by its soft limit, whichever is lower.
+   A full relay refuses new connections before SSH can apply per-source
+   limits. Set the proxy’s per-client limit below the relay capacity so
+   one client cannot fill it. Allow for clients sharing a public IP and
+   leave room for direct SSH and workers. Keep the worker dial port private.
+3. Before advertising the route, check the address received by the gateway
+   on a staging connection. Have the test client send an `X-Real-IP` value
+   different from its address. The proxy must discard that value and send
+   exactly one address taken from the client connection. If the gateway
+   sees the supplied value, leave fallback disabled and fix the proxy.
+4. Set `SSH_GATEWAY_WSS=1`, with the host from step 2 if separate, on the
+   pairing API and on the gateway. The API offers the route to new pairings.
+   The gateway tells it to helpers already paired, from 0.6.2, each time they
+   connect. A helper saves it and uses it from its next login, so nobody pairs
+   again and no tunnel drops. A machine that cannot connect at all never hears
+   it and has to pair again. Older helpers keep the route from their pairing,
+   so keep old endpoints available during migration. A helper replaces its saved
+   route with the one it is told, so before moving to another host check that
+   machines on restricted networks can reach it.
+5. Check the route and SSH pin as the pairing user. Replace
+   `tunnel-01234567` with the deployment name under `~/.langalpha/helpers/`.
+   For an APT install, run `langalpha-helper doctor tunnel-01234567`.
+   For a standalone install, use the same bundled SFTP setting as the service.
+
+   ```sh
+   root="$HOME/.langalpha/helpers/tunnel-01234567"
+   LANGALPHA_BUNDLED_SFTP=1 "$root/current/langalpha-helper" doctor --dir "$root/state"
+   ```
+
+To stop offering fallback, unset `SSH_GATEWAY_WSS` on the API and the
+gateway. Helpers keep the last route they were told, so keep the relay
+running for computers that still depend on it. Before
+downgrading a helper, verify direct SSH works on each computer that would
+lose its route.
+
+- Helper 0.6.0 supports same-host fallback only. It ignores
+  `gateway_wss_host` as soon as it loads a pairing.
+- Helpers older than 0.6, including 0.5.0, have no WebSocket support.
+  Both same-host and separate-host pairings rely on direct SSH.
+
+An older helper can drop an unsupported route when it saves the pairing.
+To restore a lost route, upgrade to 0.6.2 or later and let it connect once
+while the gateway offers fallback, or re-pair.
 
 ### Built-in browser
 
@@ -248,10 +398,22 @@ in place. Keep custom code in your workspace because a reinstall can overwrite
 edits under `_internal/src`.
 
 One service per gateway lives under ~/.langalpha/helpers/tunnel-<id>/.
-Rerun a fresh install command to update in place. The service keeps the same
-pairing. Use Reconnect on the existing computer to request a new pairing.
-For an older manually managed helper use Existing helper. Check the named
-service with systemctl --user status and journalctl --user -u. Run the
+Rerun a fresh install command to update or repair it in place. The service
+keeps the same pairing. If the computer is offline and that does not bring it
+back, or the helper is gone, choose **Reconnect** on the computer and run the
+command it shows on the machine. It installs the helper again and connects the
+same computer, with its folder and workspaces. If the machine is connected to
+another of your computers or to another account, the command asks before it
+replaces that connection, and the script leaves it and prints how to replace
+it. If that machine was reset, the app asks before moving the computer there. With file backup on, workspace
+files come back from their last backup.
+
+If you run the helper from a service of your own, that command installs
+another beside it and moves the computer there, so stop and disable your
+service afterwards. Where the server hosts no helper to install, choose
+**Existing helper** to pair the one you run.
+
+Check the named service with systemctl --user status and journalctl --user -u. Run the
 printed uninstall.sh with sh to disable this service and remove its pairing
 state. Workspace data and shared downloads remain.
 
@@ -281,9 +443,12 @@ available while computers have custom selections or pending upgrades.
 1. Inspect each linux-<arch>.json and verify all files against its SHA-256
    values. Review redistribution terms before public hosting. Never add keys,
    credentials, workspace files or private application assets to these archives.
-2. Put the archives, individual wheels and trusted manifests in a read-only directory on each
+   The `<digest>.wsl` file named by `windows` is the environment for Windows
+   PCs, built by `helper/windows/build.sh`. A manifest without it offers no
+   Windows command.
+2. Put the archives, individual wheels, Windows environments and trusted manifests in a read-only directory on each
    backend worker. Set SSH_RELEASE_DIR to that directory. Optionally serve the
-   same archives and wheels under SSH_RELEASE_MIRROR, a public HTTPS base URL. Keep the
+   same files under SSH_RELEASE_MIRROR, a public HTTPS base URL. Keep the
    backend copies for fallback. Stage files before switching manifests.
    Check that both architectures have a nonempty `options` catalog covering
    the extra wheels. A split release without it offers only Minimal and Full.
@@ -337,3 +502,36 @@ available while computers have custom selections or pending upgrades.
    traffic. To return to upstream downloads, unset both release variables
    only after switching all computers to Full with reuse off. Installed
    helpers keep running until explicitly removed or updated.
+
+### Private Ubuntu 22.04 installation kit
+
+For a machine without access to distribution mirrors, use a connected builder
+with Docker and a clean Ubuntu 22.04 target of the same architecture. Verify
+the helper package against its release attestation first. Supply a trusted
+Playwright Chromium directory that you have permission to distribute. Use
+the backend checkout matching the intended browser engine and PyAV pins.
+
+```sh
+uv run python -m scripts.linux_kit amd64 path/to/helper.deb path/to/chromium-1243 .
+```
+
+Use arm64 for an ARM target. The builder resolves dependencies on a clean
+Ubuntu image and prints the archive path and SHA256. Keep this kit private.
+Distribute the installer and checksum through a trusted channel independent
+of the archive. As the pairing user with sudo access, run
+
+```sh
+bash helper/debian/install-kit /path/to/kit.tar "$SHA256"
+langalpha-helper connect
+```
+
+An HTTPS URL also works if the host trusts the certificate. Allow several
+GiB for unpacking. Review APT's proposed changes. A host with different
+package versions may require an internal Ubuntu mirror. The kit keeps an
+existing Chromium revision if its native executable passes `--version`.
+If the installer reports an unusable browser, move that revision directory
+aside and rerun the installer. The kit supplies the browser cache and system
+packages for this OS.
+Pairing and runtime transfers still require connectivity to the deployment.
+Leave the optional Chromium download off when its CDN is blocked.
+Rebuild for browser updates and OS security updates.

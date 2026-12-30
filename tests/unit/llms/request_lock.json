@@ -5,6 +5,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -48,7 +49,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -145,6 +146,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -188,7 +190,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "1c6b30dd5738cd2882e5a67ed3c4869f56a0b0f3ed9ad0259efc6eebf0e100e7",
+   "system_prompt_sha256": "bd33ed3eacdc8af478fce5148ca2b711dd38494825e103f567c794b5a2ae2216",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -229,162 +231,13 @@
   },
   "request": null
  },
- "claude-fable-5-2-oauth": {
-  "client": "ChatAnthropicOAuth",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "TurnEndGuardMiddleware",
-    "PlanCloseOutMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ComputerUnreachableStopMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "AssetGateMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "CommentGuidanceMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "PlanStateMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "FileMountNoticeMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "UpdatePlan",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_layers",
-    "message_agent",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "oauth",
-   "manifest_model": "claude-fable-5-2-oauth",
-   "pricing_model_id": "claude-fable-5-2",
-   "pricing_provider": "claude-oauth",
-   "provider_route": "claude-oauth",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "max_tokens": 128000,
-    "messages": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user"
-     }
-    ],
-    "model": "claude-fable-5-2",
-    "output_config": {
-     "effort": "medium"
-    },
-    "stream": true,
-    "system": [
-     {
-      "text": "You are Claude Code, Anthropic's official CLI for Claude.",
-      "type": "text"
-     },
-     {
-      "text": "You are a lock probe.",
-      "type": "text"
-     }
-    ],
-    "thinking": {
-     "block_binding": {
-      "prefix_mismatch_behavior": "drop_block"
-     },
-     "display": "summarized",
-     "type": "adaptive"
-    },
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "input_schema": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "name": "lock_probe"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
-    "anthropic-version": "2023-06-01",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.anthropic.com",
-    "x-app": "cli"
-   },
-   "method": "POST",
-   "url": "https://api.anthropic.com/v1/messages"
-  }
- },
  "claude-haiku-5-5": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -428,7 +281,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -525,6 +378,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -568,7 +422,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "3dfc5aad49799e7ef2b070a096e9fff0adad4cc24362cc9208df4347f692361a",
+   "system_prompt_sha256": "87f86eeb0e966ab0daaeabdc8458d2b6145a3ee93e4eee4895ffd6eaca323a51",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -609,162 +463,13 @@
   },
   "request": null
  },
- "claude-haiku-5-5-oauth": {
-  "client": "ChatAnthropicOAuth",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "TurnEndGuardMiddleware",
-    "PlanCloseOutMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ComputerUnreachableStopMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "AssetGateMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "CommentGuidanceMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "PlanStateMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "FileMountNoticeMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "UpdatePlan",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_layers",
-    "message_agent",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "oauth",
-   "manifest_model": "claude-haiku-5-5-oauth",
-   "pricing_model_id": "claude-haiku-5-5",
-   "pricing_provider": "claude-oauth",
-   "provider_route": "claude-oauth",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "max_tokens": 128000,
-    "messages": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user"
-     }
-    ],
-    "model": "claude-haiku-5-5",
-    "output_config": {
-     "effort": "medium"
-    },
-    "stream": true,
-    "system": [
-     {
-      "text": "You are Claude Code, Anthropic's official CLI for Claude.",
-      "type": "text"
-     },
-     {
-      "text": "You are a lock probe.",
-      "type": "text"
-     }
-    ],
-    "thinking": {
-     "block_binding": {
-      "prefix_mismatch_behavior": "drop_block"
-     },
-     "display": "summarized",
-     "type": "adaptive"
-    },
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "input_schema": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "name": "lock_probe"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
-    "anthropic-version": "2023-06-01",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.anthropic.com",
-    "x-app": "cli"
-   },
-   "method": "POST",
-   "url": "https://api.anthropic.com/v1/messages"
-  }
- },
- "claude-opus-5-5": {
+ "claude-opus-5-6": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -808,7 +513,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -841,8 +546,8 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "claude-opus-5-5",
-   "pricing_model_id": "claude-opus-5-5",
+   "manifest_model": "claude-opus-5-6",
+   "pricing_model_id": "claude-opus-5-6",
    "pricing_provider": "anthropic",
    "provider_route": "anthropic",
    "reasoning_effort": "medium"
@@ -856,7 +561,7 @@
       "role": "user"
      }
     ],
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "output_config": {
      "effort": "medium"
     },
@@ -889,7 +594,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -899,12 +604,13 @@
    "url": "https://api.anthropic.com/v1/messages"
   }
  },
- "claude-opus-5-5-code": {
+ "claude-opus-5-6-code": {
   "client": "ClaudeCodeTarget",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -948,7 +654,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "1c6b30dd5738cd2882e5a67ed3c4869f56a0b0f3ed9ad0259efc6eebf0e100e7",
+   "system_prompt_sha256": "bd33ed3eacdc8af478fce5148ca2b711dd38494825e103f567c794b5a2ae2216",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -981,170 +687,21 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "claude-opus-5-5-code",
-   "pricing_model_id": "claude-opus-5-5",
+   "manifest_model": "claude-opus-5-6-code",
+   "pricing_model_id": "claude-opus-5-6",
    "pricing_provider": "claude-code",
    "provider_route": "claude-code",
    "reasoning_effort": "medium"
   },
   "request": null
  },
- "claude-opus-5-5-oauth": {
-  "client": "ChatAnthropicOAuth",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "TurnEndGuardMiddleware",
-    "PlanCloseOutMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ComputerUnreachableStopMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "AssetGateMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "CommentGuidanceMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "PlanStateMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "FileMountNoticeMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "UpdatePlan",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_layers",
-    "message_agent",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "oauth",
-   "manifest_model": "claude-opus-5-5-oauth",
-   "pricing_model_id": "claude-opus-5-5",
-   "pricing_provider": "claude-oauth",
-   "provider_route": "claude-oauth",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "max_tokens": 128000,
-    "messages": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user"
-     }
-    ],
-    "model": "claude-opus-5-5",
-    "output_config": {
-     "effort": "medium"
-    },
-    "stream": true,
-    "system": [
-     {
-      "text": "You are Claude Code, Anthropic's official CLI for Claude.",
-      "type": "text"
-     },
-     {
-      "text": "You are a lock probe.",
-      "type": "text"
-     }
-    ],
-    "thinking": {
-     "block_binding": {
-      "prefix_mismatch_behavior": "drop_block"
-     },
-     "display": "summarized",
-     "type": "adaptive"
-    },
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "input_schema": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "name": "lock_probe"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
-    "anthropic-version": "2023-06-01",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.anthropic.com",
-    "x-app": "cli"
-   },
-   "method": "POST",
-   "url": "https://api.anthropic.com/v1/messages"
-  }
- },
- "claude-sonnet-5-5": {
+ "claude-sonnet-5-6": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1188,7 +745,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1221,8 +778,8 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "claude-sonnet-5-5",
-   "pricing_model_id": "claude-sonnet-5-5",
+   "manifest_model": "claude-sonnet-5-6",
+   "pricing_model_id": "claude-sonnet-5-6",
    "pricing_provider": "anthropic",
    "provider_route": "anthropic",
    "reasoning_effort": "medium"
@@ -1236,7 +793,7 @@
       "role": "user"
      }
     ],
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "output_config": {
      "effort": "medium"
     },
@@ -1269,7 +826,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -1279,12 +836,13 @@
    "url": "https://api.anthropic.com/v1/messages"
   }
  },
- "claude-sonnet-5-5-code": {
+ "claude-sonnet-5-6-code": {
   "client": "ClaudeCodeTarget",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1328,7 +886,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "1c6b30dd5738cd2882e5a67ed3c4869f56a0b0f3ed9ad0259efc6eebf0e100e7",
+   "system_prompt_sha256": "bd33ed3eacdc8af478fce5148ca2b711dd38494825e103f567c794b5a2ae2216",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1361,163 +919,13 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "claude-sonnet-5-5-code",
-   "pricing_model_id": "claude-sonnet-5-5",
+   "manifest_model": "claude-sonnet-5-6-code",
+   "pricing_model_id": "claude-sonnet-5-6",
    "pricing_provider": "claude-code",
    "provider_route": "claude-code",
    "reasoning_effort": "medium"
   },
   "request": null
- },
- "claude-sonnet-5-5-oauth": {
-  "client": "ChatAnthropicOAuth",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "TurnEndGuardMiddleware",
-    "PlanCloseOutMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ComputerUnreachableStopMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "AssetGateMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "CommentGuidanceMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "PlanStateMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "FileMountNoticeMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "UpdatePlan",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_layers",
-    "message_agent",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "oauth",
-   "manifest_model": "claude-sonnet-5-5-oauth",
-   "pricing_model_id": "claude-sonnet-5-5",
-   "pricing_provider": "claude-oauth",
-   "provider_route": "claude-oauth",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "max_tokens": 128000,
-    "messages": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user"
-     }
-    ],
-    "model": "claude-sonnet-5-5",
-    "output_config": {
-     "effort": "medium"
-    },
-    "stream": true,
-    "system": [
-     {
-      "text": "You are Claude Code, Anthropic's official CLI for Claude.",
-      "type": "text"
-     },
-     {
-      "text": "You are a lock probe.",
-      "type": "text"
-     }
-    ],
-    "thinking": {
-     "block_binding": {
-      "prefix_mismatch_behavior": "drop_block"
-     },
-     "display": "summarized",
-     "type": "adaptive"
-    },
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "input_schema": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "name": "lock_probe"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
-    "anthropic-version": "2023-06-01",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.anthropic.com",
-    "x-app": "cli"
-   },
-   "method": "POST",
-   "url": "https://api.anthropic.com/v1/messages"
-  }
  },
  "deepseek-flash": {
   "client": "ChatAnthropic",
@@ -1525,6 +933,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1568,7 +977,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1654,12 +1063,13 @@
    "url": "https://api.deepseek.com/anthropic/v1/messages"
   }
  },
- "gemini-3.1-flash-lite": {
-  "client": "ChatGoogleGenerativeAI",
+ "deepseek-v4.1-flash-fireworks": {
+  "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1703,7 +1113,285 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "deepseek-v4.1-flash-fireworks",
+   "pricing_model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+   "pricing_provider": "fireworks",
+   "provider_route": "fireworks",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 384000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "deepseek-v4.1-flash-nexus": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "deepseek-v4.1-flash-nexus",
+   "pricing_model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+   "pricing_provider": "fireworks-nexus",
+   "provider_route": "fireworks-nexus",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 384000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "gemini-3.1-flash-lite": {
+  "client": "ChatGoogleGenerativeAI",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1805,6 +1493,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1848,7 +1537,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1950,6 +1639,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1993,7 +1683,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2095,6 +1785,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2138,7 +1829,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2240,6 +1931,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2283,7 +1975,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2379,6 +2071,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2422,7 +2115,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2518,6 +2211,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2561,7 +2255,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2657,6 +2351,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2700,7 +2395,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2790,12 +2485,13 @@
    "url": "https://open.bigmodel.cn/api/paas/v4/chat/completions"
   }
  },
- "gpt-6-luna": {
-  "client": "ChatOpenAI",
+ "glm-5.4-fireworks": {
+  "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2839,7 +2535,285 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "glm-5.4-fireworks",
+   "pricing_model_id": "accounts/fireworks/models/glm-5p4",
+   "pricing_provider": "fireworks",
+   "provider_route": "fireworks",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/glm-5p4",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "glm-5.4-nexus": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "glm-5.4-nexus",
+   "pricing_model_id": "accounts/fireworks/models/glm-5p4",
+   "pricing_provider": "fireworks-nexus",
+   "provider_route": "fireworks-nexus",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/glm-5p4",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "gpt-6-luna": {
+  "client": "ChatOpenAI",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2936,6 +2910,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2979,7 +2954,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3080,6 +3055,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3123,7 +3099,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3220,6 +3196,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3263,7 +3240,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3364,6 +3341,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3407,7 +3385,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3504,6 +3482,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3547,7 +3526,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3648,6 +3627,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3691,7 +3671,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3788,6 +3768,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3831,7 +3812,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3932,6 +3913,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3975,7 +3957,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4073,6 +4055,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4116,7 +4099,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4214,6 +4197,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4257,7 +4241,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4355,6 +4339,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4398,7 +4383,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4496,6 +4481,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4539,7 +4525,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4635,6 +4621,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4678,7 +4665,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4774,6 +4761,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4817,7 +4805,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4906,6 +4894,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4949,7 +4938,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5037,12 +5026,13 @@
    "url": "https://api.kimi.ai/coding/v1/responses"
   }
  },
- "kimi-k3.1-pro-highspeed": {
+ "kimi-k3.1-pro-fireworks": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5086,7 +5076,146 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "kimi-k3.1-pro-fireworks",
+   "pricing_model_id": "accounts/fireworks/models/kimi-k3p1-pro",
+   "pricing_provider": "fireworks",
+   "provider_route": "fireworks",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/kimi-k3p1-pro",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "kimi-k3.1-pro-highspeed": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5175,6 +5304,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5218,7 +5348,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5306,12 +5436,13 @@
    "url": "https://api.kimi.ai/coding/v1/responses"
   }
  },
- "minimax-m3.1-flash": {
+ "kimi-k3.1-pro-nexus": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5355,7 +5486,146 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "kimi-k3.1-pro-nexus",
+   "pricing_model_id": "accounts/fireworks/models/kimi-k3p1-pro",
+   "pricing_provider": "fireworks-nexus",
+   "provider_route": "fireworks-nexus",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/kimi-k3p1-pro",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "minimax-m3.1-flash": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5444,6 +5714,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5487,7 +5758,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5570,12 +5841,13 @@
    "url": "https://api.minimax.io/anthropic/v1/messages"
   }
  },
- "qwen3.7-plus": {
-  "client": "ChatDashScope",
+ "minimax-m4-fireworks": {
+  "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5619,7 +5891,285 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "minimax-m4-fireworks",
+   "pricing_model_id": "accounts/fireworks/models/minimax-m4",
+   "pricing_provider": "fireworks",
+   "provider_route": "fireworks",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/minimax-m4",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "minimax-m4-nexus": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "message_agent",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "minimax-m4-nexus",
+   "pricing_model_id": "accounts/fireworks/models/minimax-m4",
+   "pricing_provider": "fireworks-nexus",
+   "provider_route": "fireworks-nexus",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/minimax-m4",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "qwen3.7-plus": {
+  "client": "ChatDashScope",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5713,6 +6263,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5756,7 +6307,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5850,6 +6401,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5893,7 +6445,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5987,6 +6539,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6030,7 +6583,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "b7de3d1b234e372de5f5614ee3d111f220ce65924d13d81bcf9ed5513636cd74",
+   "system_prompt_sha256": "285690726bd59c5bf003d37fa37b9ca08a50ce8503bb1dd2ffe3046b0cdb94c2",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6124,6 +6677,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6167,7 +6721,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6261,6 +6815,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6304,7 +6859,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "8e3916fd7d6a1fdc76f99fcd5b1be7bd3f1c45487bd5ad62705b9571b01ad0ee",
+   "system_prompt_sha256": "1392a184dfb48bdc15f229bfe6857504687b306acd083df1b3ec42b712dc1cbc",
    "tools": [
     "AskUserQuestion",
     "Bash",

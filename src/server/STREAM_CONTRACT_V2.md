@@ -62,8 +62,13 @@ No cross-lane total order is promised. The promised causal chain per task run:
    admitted before every run recorded its model has none.
 3. Task content begins.
 4. The terminal CAS commits (ledger).
-5. Cursor-bearing `run_end{outcome, finished?}` is appended. A task run's writer adds
-   `finished` (its CAS's finalized_at, epoch ms); a main-lane `run_end` has none.
+5. Cursor-bearing `run_end{outcome, started?, finished?, sent?}` is appended.
+   `finished` is the settle the CAS saved, epoch ms: a task run's `finalized_at`, a main
+   run's `run_settled_at`. A main run's frame adds `started`, the run's own start, and
+   `sent`, when the message it answers was saved. All are the values replay sends, so a
+   client times the turn by them rather than by when it heard the frame. `started` never
+   comes without `finished`; without them, or without the frame, `GET
+   /threads/{id}/runs/{run_id}/times` answers.
 
 A mux or client must not render task frames before their anchor (2) is delivered or
 present in the snapshot.
@@ -105,6 +110,15 @@ lives inside the stream it announces).
 - A **terminal** run's stream may TTL after a minimum attach-grace window (a client that
   just received `run_end` can still attach/replay); after expiry the snapshot owns the
   transcript.
+- A **task run** closes with a long TTL, cut to a 15-minute grace once Postgres holds what
+  replay needs of it: a final checkpoint that names the run, and the sources and images of
+  a capture read back whole. The proof is per run (`subagent_runs.capture_archived_at`,
+  committed before Redis is touched), so a run that saved nothing or lost part of its
+  capture keeps its own streams and holds back no sibling. The task-keyed stream is reused
+  by a resume, so it is shortened only when its last entry is that run's end sentinel,
+  which names the run only if the stream holds no other's events. A TTL is only ever
+  shortened. If the collector dies between the commit and Redis, the retention sweep
+  finishes from the column.
 - A cursor gap on an active stream returns **`resync_required`** — never
   gap-and-continue. `resync_required` on an active run is preceded by its
   `error(transport_lost)` finalize: a resync target must be a terminal projection.

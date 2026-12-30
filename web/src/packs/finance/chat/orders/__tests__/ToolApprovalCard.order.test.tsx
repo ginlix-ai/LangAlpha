@@ -394,7 +394,7 @@ describe('an approved order whose call never answered', () => {
     );
     expect(
       screen.getByRole('link', { name: /orderReceipt\.viewInOrders/ }),
-    ).toHaveAttribute('href', '/orders?detail=order:attempt-1');
+    ).toHaveAttribute('href', '/plugins?tab=brokerages&view=orders&detail=order:attempt-1');
   });
 
   // Nothing to read and nothing to point at, so the row says only what it knows.

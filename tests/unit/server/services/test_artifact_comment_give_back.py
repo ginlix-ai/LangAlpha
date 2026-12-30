@@ -44,6 +44,13 @@ def test_a_returned_steer_with_no_note_reads_as_its_comments_alone():
     assert entry["artifact_comments"] == shown
 
 
+def test_a_returned_steer_brings_its_cards():
+    cards = [{"type": "widget", "label": "Draw"}]
+    entry = steers._returned_entry({"payload": {"content": "", "request_key": "k", "widget_contexts": cards}})
+
+    assert entry["widget_contexts"] == cards
+
+
 def test_a_plain_steer_reads_as_it_was_sent():
     entry = steers._returned_entry({"payload": {"content": "hello", "request_key": "k"}})
 

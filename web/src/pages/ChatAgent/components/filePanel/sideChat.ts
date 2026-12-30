@@ -86,8 +86,8 @@ export class SideChatSession {
     } else {
       this.opening = { ...start };
     }
-    const { model, reasoningEffort, fastMode } = this.opening?.options ?? {};
-    this.tuning = { model, reasoningEffort, fastMode };
+    const { model, reasoningEffort, speed } = this.opening?.options ?? {};
+    this.tuning = { model, reasoningEffort, speed };
   }
 
   // A remount can recover an unacknowledged send, but text returned by

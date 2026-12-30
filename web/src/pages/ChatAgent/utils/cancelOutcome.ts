@@ -3,6 +3,7 @@
  * anything. Dependency-free (re-exported from `./api`) so a stop path can judge
  * its own outcome even where tests mock `../utils/api`.
  */
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /**
  * Why a cancel stopped nothing — absent exactly when one was dispatched.
@@ -29,9 +30,20 @@ export interface HeldSteer {
   timestamp?: number;
   /** A send carrying file comments: `content` is its note, this its comments. */
   artifact_comments?: unknown;
+  /** The cards sent with it. */
+  widget_contexts?: WidgetContextSnapshot[];
   /** In a shared workspace's thread, the member who queued it
    *  (`{user_id, name}`, as replay names a turn's sender). */
   sender?: unknown;
+  /** Queued for the next turn, which no running turn reads. */
+  next_turn?: boolean;
+  /** It carries what a running turn cannot take, so it cannot be sent now. */
+  needs_own_turn?: boolean;
+  /** Its turn was refused, so it waits for a later turn to end, or for the
+   *  user to change it. */
+  refused?: boolean;
+  /** The files it carries, by name: only the tab that sent it holds them. */
+  files?: { name: string; type: string }[];
 }
 
 export interface CancelOutcome {

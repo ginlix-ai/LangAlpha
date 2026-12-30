@@ -14,37 +14,43 @@ import {
 } from '@/packs/finance/chat/CompanyCharts';
 import { TickerLogo } from '@/components/TickerLogo';
 import { formatMoney } from '@/lib/bars';
-import { compactNumberFixed2, fixed2, signedFixed2 } from '@/lib/format';
+import { chatTime, compactNumberFixed2, fixed2, signedFixed2 } from '@/lib/format';
+import { useNow } from '@/hooks/useNow';
 import { deriveOverviewQuote, type CompanyOverviewArtifact } from '@/lib/quotes/overview';
+import type { StockQuoteModel } from '../hooks/useStockQuoteModel';
 import './CompanyOverviewPanel.css';
 
 const GREEN = 'var(--color-profit)';
 const RED = 'var(--color-loss)';
 const TEXT_COLOR = 'var(--color-text-secondary)';
 const NAME_CLIP: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
-
+const STAT_GRID: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' };
 
 interface QuoteStatProps {
   label: string;
   value: string;
+  /** Two prices, which half a narrow panel would break over lines. */
+  wide?: boolean;
 }
 
 interface QuoteSummaryProps {
   data: CompanyOverviewArtifact;
   symbol: string;
+  live: StockQuoteModel;
 }
 
 interface CompanyOverviewPanelProps {
   symbol: string;
-  visible: boolean;
   onClose: () => void;
+  /** The quote the header prints, so the two never disagree on a price. */
+  quote: StockQuoteModel;
   data: CompanyOverviewArtifact | null;
   loading: boolean;
 }
 
-function QuoteStat({ label, value }: QuoteStatProps) {
+function QuoteStat({ label, value, wide = false }: QuoteStatProps) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0', gridColumn: wide ? '1 / -1' : undefined }}>
       <span style={{ fontSize: '0.75rem', color: TEXT_COLOR, opacity: 0.7 }}>{label}</span>
       <span style={{ fontSize: '0.75rem', color: 'var(--color-text-primary)' }}>{value}</span>
     </div>
@@ -65,13 +71,39 @@ function hasFundamentals(data: CompanyOverviewArtifact): boolean {
   });
 }
 
-function QuoteSummary({ data, symbol }: QuoteSummaryProps) {
+/**
+ * The price and the session's figures come from the live quote. The overview is
+ * cached for minutes and never polled, so what only it carries (the year's
+ * range, the valuation, every chart below) stands under the time it was read.
+ * Without a live price the overview's own figures fill in, under that time too.
+ */
+function QuoteSummary({ data, symbol, live }: QuoteSummaryProps) {
   const { t } = useTranslation();
   const locale = useLocale();
+  const now = useNow();
   const { quote } = data;
-  if (!quote) return null;
+  const priced = live.headline.price != null;
+  const readAt = data.asOfTs != null && (
+    <div className="company-overview-as-of">
+      {t('marketView:overview.asOf', { time: chatTime(data.asOfTs, locale, now) })}
+    </div>
+  );
+  if (!quote && !priced) return readAt;
 
-  const { displayPrice, displayChange, displayChangePct, currency, places, dualName } = deriveOverviewQuote(data, symbol);
+  const read = deriveOverviewQuote(data, symbol);
+  const { dualName } = read;
+  const session = priced
+    ? {
+        price: live.headline.price, change: live.headline.change, pct: live.headline.pct,
+        open: live.open, previousClose: live.previousClose, low: live.low, high: live.high, volume: live.volume,
+        currency: live.currency, places: live.places,
+      }
+    : {
+        price: read.displayPrice, change: read.displayChange, pct: read.displayChangePct,
+        open: quote?.open, previousClose: quote?.previousClose, low: quote?.dayLow, high: quote?.dayHigh, volume: quote?.volume,
+        currency: read.currency, places: read.places,
+      };
+  const { currency, places } = session;
   const money = (n: number): string => formatMoney(n, currency, locale);
   const quoteMoney = (n: number | null): string => formatMoney(n, currency, locale, { upTo: places });
 
@@ -89,39 +121,43 @@ function QuoteSummary({ data, symbol }: QuoteSummaryProps) {
         )}
         {dualName.named && <span style={{ flexShrink: 0, fontSize: '0.8125rem', color: TEXT_COLOR }}>{symbol}</span>}
       </div>
+      {!priced && readAt}
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 10 }}>
         <span style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
-          {quoteMoney(displayPrice)}
+          {quoteMoney(session.price)}
         </span>
-        {displayChange != null && (
-          <span style={{ fontSize: '0.8125rem', color: displayChange >= 0 ? GREEN : RED }}>
-            {formatMoney(displayChange, currency, locale, { signed: true, upTo: places })}
-            {displayChangePct != null && ` (${signedFixed2(displayChangePct, locale)}%)`}
+        {session.change != null && (
+          <span style={{ fontSize: '0.8125rem', color: session.change >= 0 ? GREEN : RED }}>
+            {formatMoney(session.change, currency, locale, { signed: true, upTo: places })}
+            {session.pct != null && ` (${signedFixed2(session.pct, locale)}%)`}
           </span>
         )}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
-        {quote.open != null && <QuoteStat label={t('toolArtifact:open')} value={quoteMoney(quote.open)} />}
-        {quote.previousClose != null && <QuoteStat label={t('toolArtifact:prevClose')} value={quoteMoney(quote.previousClose)} />}
-        {quote.dayLow != null && quote.dayHigh != null && (
-          <QuoteStat label={t('toolArtifact:dayRange')} value={`${quoteMoney(quote.dayLow)} - ${quoteMoney(quote.dayHigh)}`} />
+      <div style={STAT_GRID}>
+        {session.open != null && <QuoteStat label={t('toolArtifact:open')} value={quoteMoney(session.open)} />}
+        {session.previousClose != null && <QuoteStat label={t('toolArtifact:prevClose')} value={quoteMoney(session.previousClose)} />}
+        {session.low != null && session.high != null && (
+          <QuoteStat wide label={t('toolArtifact:dayRange')} value={`${quoteMoney(session.low)} - ${quoteMoney(session.high)}`} />
         )}
-        {quote.yearLow != null && quote.yearHigh != null && (
-          <QuoteStat label={t('toolArtifact:52wRange')} value={`${quoteMoney(quote.yearLow)} - ${quoteMoney(quote.yearHigh)}`} />
-        )}
-        {quote.volume != null && <QuoteStat label={t('toolArtifact:volume')} value={compactNumberFixed2(quote.volume, locale)} />}
-        {quote.marketCap != null && <QuoteStat label={t('toolArtifact:marketCap')} value={formatMoney(quote.marketCap, currency, locale, { compact: true })} />}
-        {quote.pe != null && <QuoteStat label={t('toolArtifact:peRatio')} value={fixed2(quote.pe, locale)} />}
-        {quote.eps != null && <QuoteStat label={t('toolArtifact:eps')} value={money(quote.eps)} />}
+        {session.volume != null && <QuoteStat label={t('toolArtifact:volume')} value={compactNumberFixed2(session.volume, locale)} />}
       </div>
+      {priced && readAt}
+      {quote && (
+        <div style={STAT_GRID}>
+          {quote.yearLow != null && quote.yearHigh != null && (
+            <QuoteStat wide label={t('toolArtifact:52wRange')} value={`${quoteMoney(quote.yearLow)} - ${quoteMoney(quote.yearHigh)}`} />
+          )}
+          {quote.marketCap != null && <QuoteStat label={t('toolArtifact:marketCap')} value={formatMoney(quote.marketCap, currency, locale, { compact: true })} />}
+          {quote.pe != null && <QuoteStat label={t('toolArtifact:peRatio')} value={fixed2(quote.pe, locale)} />}
+          {quote.eps != null && <QuoteStat label={t('toolArtifact:eps')} value={money(quote.eps)} />}
+        </div>
+      )}
     </div>
   );
 }
 
-export default function CompanyOverviewPanel({ symbol, visible, onClose, data, loading }: CompanyOverviewPanelProps) {
+export default function CompanyOverviewPanel({ symbol, onClose, quote, data, loading }: CompanyOverviewPanelProps) {
   const { t } = useTranslation();
-  if (!visible) return null;
-
   const shownSymbol = data?.symbol || symbol;
   // Revenue, earnings and cash flow are in the issuer's reporting currency.
   const { isIndex, statementCurrency, earningsCurrency } = deriveOverviewQuote(data ?? {}, shownSymbol);
@@ -154,7 +190,7 @@ export default function CompanyOverviewPanel({ symbol, visible, onClose, data, l
 
       {data && !empty && !loading && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          <QuoteSummary data={data} symbol={shownSymbol} />
+          <QuoteSummary data={data} symbol={shownSymbol} live={quote} />
           {isIndex && <div className="company-overview-note">{t('marketView:overview.indexNoFundamentals')}</div>}
           <PerformanceBarChart performance={data.performance} />
           <AnalystRatingsChart ratings={data.analystRatings} />

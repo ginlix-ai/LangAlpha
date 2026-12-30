@@ -16,20 +16,19 @@ use anyhow::{Context, Result, bail};
 use russh::client::{self, ChannelOpenHandle, Handle};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{Channel, ChannelMsg};
-use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
 use tracing::{info, warn};
 
 pub use link::{Link, Phase, Since, update};
 
 use crate::clock;
-use crate::control::{self, Parted, Settings, Standing};
-use crate::folder::{Paired, Target, Wait};
+use crate::control::{self, Parted, Standing};
+use crate::folder::{Paired, Settings, Target, Wait};
 use crate::keys::Pinned;
 use crate::marker::RunFacts;
 use crate::power::{Power, PowerHub};
 use crate::server::{self, Machine};
-use crate::socket::{WriteWatch, give_up_unacked};
+use crate::transport;
 
 // The forward the gateway expects, the one `ssh -R langalpha:22:...` asks for.
 const FORWARD_HOST: &str = "langalpha";
@@ -42,11 +41,6 @@ const SUPERSEDE: &str = "supersede";
 const SUPERSEDE_TIMEOUT: Duration = Duration::from_secs(15);
 // How long the gateway may take to answer a login.
 const LOGIN_WAIT: Duration = Duration::from_secs(15);
-// How long the gateway may take none of what is sent before the connection
-// counts as dead. A live link, however saturated, acks within seconds; a
-// connection the gateway has left can otherwise hold until the kernel stops
-// retransmitting, about nine minutes on macOS.
-const STALL: Duration = Duration::from_secs(60);
 // How long the gateway may take to grant the forward.
 const FORWARD_WAIT: Duration = Duration::from_secs(15);
 // How long a login closed on purpose may take to end.
@@ -55,14 +49,14 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 const HELD: Duration = Duration::from_secs(60);
 
 pub struct Gateway {
-    target: Target,
     login: String,
     key: Arc<PrivateKey>,
     // Set once a newer pairing superseded the tunnel, which is then not made
     // again: one made after the gateway recorded that would clear it.
     superseded: AtomicBool,
     power: Arc<PowerHub>,
-    // What the control channel keeps across this tunnel's logins.
+    // What the control channel keeps across this tunnel's logins, where the
+    // gateway is included.
     control: control::Context,
 }
 
@@ -123,12 +117,11 @@ impl Gateway {
         facts: Arc<RunFacts>,
     ) -> Result<Self> {
         Ok(Self {
-            target: paired.target()?,
             login: paired.tunnel_id.clone(),
             key: Arc::new(key),
             superseded: AtomicBool::new(false),
             power,
-            control: control::Context::new(Settings::of(paired), facts),
+            control: control::Context::new(paired, facts)?,
         })
     }
 
@@ -142,8 +135,8 @@ impl Gateway {
         &self.power
     }
 
-    pub(crate) fn target(&self) -> &Target {
-        &self.target
+    pub(crate) fn target(&self) -> Target {
+        self.control.target()
     }
 
     pub(crate) fn tunnel_id(&self) -> &str {
@@ -161,17 +154,19 @@ impl Gateway {
     }
 
     /// A login as the tunnel; None when the gateway refused it.
-    async fn log_in<H>(&self, config: client::Config, handler: H) -> Result<Option<Handle<H>>>
+    async fn log_in<H>(
+        &self,
+        stream: Box<dyn transport::Stream>,
+        config: client::Config,
+        handler: H,
+    ) -> Result<Option<Handle<H>>>
     where
         H: client::Handler<Error = anyhow::Error> + Send + 'static,
     {
-        let mut handle = tokio::time::timeout(LOGIN_WAIT, async {
-            let socket = TcpStream::connect((self.target.host.as_str(), self.target.port)).await?;
-            if let Err(e) = give_up_unacked(&socket, STALL) {
-                warn!("Could not bound the tunnel's retransmissions: {e}");
-            }
-            client::connect_stream(Arc::new(config), WriteWatch::new(socket, STALL), handler).await
-        })
+        let mut handle = tokio::time::timeout(
+            LOGIN_WAIT,
+            client::connect_stream(Arc::new(config), stream, handler),
+        )
         .await
         .context("no answer from the gateway")??;
         let key = PrivateKeyWithHashAlg::new(self.key.clone(), None);
@@ -189,6 +184,17 @@ impl Gateway {
         link: &watch::Sender<Link>,
         woke: u64,
     ) -> Result<Ended> {
+        let route = transport::connect(&self.target()).await?;
+        self.hold_route(route, machine, link, woke).await
+    }
+
+    async fn hold_route(
+        &self,
+        route: transport::Connection,
+        machine: &Arc<Machine>,
+        link: &watch::Sender<Link>,
+        woke: u64,
+    ) -> Result<Ended> {
         let config = client::Config {
             keepalive_interval: Some(Duration::from_secs(15)),
             keepalive_max: 3,
@@ -198,11 +204,11 @@ impl Gateway {
         };
         let (session, session_ended) = oneshot::channel::<()>();
         let client = Client {
-            pin: Pinned::new(self.target.pin.clone()),
+            pin: Pinned::new(self.target().pin),
             machine: machine.clone(),
             _session: session,
         };
-        let Some(mut handle) = self.log_in(config, client).await? else {
+        let Some(mut handle) = self.log_in(route.stream, config, client).await? else {
             return Ok(Ended::Refused);
         };
         if self.superseded() {
@@ -225,7 +231,7 @@ impl Gateway {
             control::open(&handle),
             &self.control,
             &self.power,
-            &self.target,
+            route.websocket,
             woke,
             link.subscribe(),
             machine,
@@ -269,12 +275,14 @@ impl Gateway {
     pub async fn supersede(&self) -> Result<()> {
         self.superseded.store(true, Ordering::Relaxed);
         let ran = async {
-            let pinned = Pinned::new(self.target.pin.clone());
+            let target = self.target();
+            let pinned = Pinned::new(target.pin.clone());
             let config = client::Config {
                 preferred: server::preferred(),
                 ..Default::default()
             };
-            let Some(handle) = self.log_in(config, pinned).await? else {
+            let route = transport::connect(&target).await?;
+            let Some(handle) = self.log_in(route.stream, config, pinned).await? else {
                 bail!("the gateway refused the old tunnel's login");
             };
             let mut channel = handle.channel_open_session().await?;
@@ -344,7 +352,7 @@ pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sen
             .await
             .unwrap_or_else(|e| {
                 warn!(attempt, "Tunnel down: {e:#}");
-                update(&link, |link| link.down(Some(format!("{e:#}"))));
+                update(&link, |link| link.down(Some(transport::health_error(&e))));
                 Ended::Dropped
             });
         if gateway.superseded() {

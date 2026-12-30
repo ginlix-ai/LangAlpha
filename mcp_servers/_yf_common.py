@@ -1,17 +1,15 @@
 """Shared helpers for the yfinance MCP servers.
 
-Synced into sandboxes as a sibling module — keep imports limited to stdlib,
-pandas, and market_protocol.
+Synced into sandboxes alongside data_client and market_protocol.
 """
 
 from __future__ import annotations
 
 import math
-from datetime import tzinfo
+from datetime import date, tzinfo
 from typing import Optional
 
 import pandas as pd
-
 from market_protocol import (
     AssetClass,
     InstrumentRef,
@@ -21,6 +19,9 @@ from market_protocol import (
     vendor_symbol,
 )
 from market_protocol.symbology import UNKNOWN_MIC
+
+from data_client.yfinance.units import minor_unit as minor_unit
+from mcp_servers._envelope import make_error
 
 
 class _CookieCacheWithA3:
@@ -66,30 +67,6 @@ def guard_cookie_cache() -> None:
 guard_cookie_cache()
 
 
-# Minor-unit quote currencies yfinance may declare → (major ISO 4217, divisor).
-# Keyed on the spelling Yahoo reports (case-sensitive); a case-insensitive
-# fallback covers casing drift, except where lowercasing would collide with
-# the major code. e.g. LSE quotes arrive in pence ("GBp"), while "GBP" is pounds.
-_MINOR_UNITS = {
-    "GBp": ("GBP", 100),
-    "GBX": ("GBP", 100),
-    "ZAc": ("ZAR", 100),
-    "ILA": ("ILS", 100),
-}
-_MINOR_UNITS_CI = {
-    code.lower(): conv
-    for code, conv in _MINOR_UNITS.items()
-    if code.lower() != conv[0].lower()
-}
-
-
-def minor_unit(code: Optional[str]) -> Optional[tuple[str, int]]:
-    """(major ISO 4217, divisor) if ``code`` is a minor-unit currency, else None."""
-    if not isinstance(code, str):
-        return None
-    return _MINOR_UNITS.get(code) or _MINOR_UNITS_CI.get(code.lower())
-
-
 def yfinance_symbol(ref: InstrumentRef) -> str:
     """Yahoo's spelling: ``^GSPC`` for a family index, ``600519.SS``, ``EURUSD=X`` for FX."""
     if is_family_index(ref):
@@ -116,16 +93,39 @@ def boundary(ticker: str) -> tuple[str, str, Optional[str]]:
         return cleaned, cleaned, None
 
 
+def unique_tickers(tickers: list[str]) -> list[str]:
+    """One read per output key, retaining the first spelling for retries."""
+    unique: dict[str, str] = {}
+    for ticker in tickers:
+        unique.setdefault(boundary(ticker)[0], ticker)
+    return list(unique.values())
+
+
 def safe_detail(action: str, exc: Exception) -> str:
     """Sanitized error detail — names the operation and exception type only."""
     return f"{action} failed via yfinance ({type(exc).__name__})."
 
 
+def yahoo_error(action: str, exc: Exception, **context) -> dict:
+    from yfinance.exceptions import YFRateLimitError
+
+    code = "rate_limited" if isinstance(exc, YFRateLimitError) else "upstream_error"
+    return make_error(code, safe_detail(action, exc), **context)
+
+
+def parse_day(value: str) -> date:
+    """Yahoo accepts calendar dates, not all spellings supported by fromisoformat."""
+    day = date.fromisoformat(value)
+    if day.isoformat() != value:
+        raise ValueError("Expected YYYY-MM-DD")
+    return day
+
+
 def format_datetime(value) -> str:
-    """YYYY-MM-DD for dates, YYYY-MM-DD HH:MM:SS for datetimes with a time."""
+    """YYYY-MM-DD for dates, YYYY-MM-DDTHH:MM:SS for datetimes with a time."""
     if hasattr(value, "hour"):
         if value.hour or value.minute or value.second:
-            return value.strftime("%Y-%m-%d %H:%M:%S")
+            return value.strftime("%Y-%m-%dT%H:%M:%S")
     if hasattr(value, "strftime"):
         return value.strftime("%Y-%m-%d")
     return str(value)

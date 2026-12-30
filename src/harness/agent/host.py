@@ -10,7 +10,7 @@ does without one.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, fields
 from datetime import datetime
@@ -20,6 +20,25 @@ from harness.agent.provenance.trace import RelayBatch
 
 if TYPE_CHECKING:
     from harness.config.core import MCPServerConfig
+
+
+class ComputerWatch(Protocol):
+    """The server's side of a turn whose computer stops answering."""
+
+    def pauses(self, failure: BaseException) -> bool:
+        """Whether the turn may stop for its computer and be resumed."""
+        ...
+
+    async def back(
+        self, failure: BaseException, reach: Callable[[], Awaitable[Any]]
+    ) -> bool:
+        """Wait a while for the machine, trying ``reach``; whether it answers
+        again."""
+        ...
+
+    async def pause(self, failure: BaseException) -> bool:
+        """Stop the whole turn from a subagent of it; False when it is over."""
+        ...
 
 
 @runtime_checkable
@@ -99,6 +118,17 @@ class JobProgress(Protocol):
     async def unwatch(self, address: JobAddress) -> None:
         """Stop showing the progress of a job that ended, and close it where
         it is shown."""
+
+
+@runtime_checkable
+class CommandOutputs(Protocol):
+    """Where a person still finds what a command printed when no result
+    carries it. Without one, such a call shows no output."""
+
+    async def keep(self, address: JobAddress) -> None:
+        """Remember the job of a call that was cancelled, or of a command
+        still set aside at its run's end: its log is all there is of it. The
+        job may still run, or be the ledger's by now."""
 
 
 @runtime_checkable
@@ -263,6 +293,7 @@ class Host:
     artifacts: ArtifactRecords | None = None
     mcp_words: McpWords | None = None
     mcp_discovery: McpDiscovery | None = None
+    outputs: CommandOutputs | None = None
 
 
 _host = Host()

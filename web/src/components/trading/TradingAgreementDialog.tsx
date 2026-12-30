@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
+import { ordersHref } from '@/packs/finance/ordersHref';
 import { Link } from 'react-router';
 import { AlertTriangle } from 'lucide-react';
 import { CheckboxChoice } from '@/components/ui/choice';
@@ -89,7 +90,7 @@ export function TradingAgreementDialog({
             components={{
               orders: (
                 <Link
-                  to="/orders"
+                  to={ordersHref()}
                   className="underline underline-offset-2"
                   style={{ color: 'var(--color-text-primary)' }}
                 />

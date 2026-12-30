@@ -147,6 +147,14 @@ async def _oauth_credential(grant: Mapping[str, Any]) -> VendorCredential:
         if e.reason == "refresh_in_progress":
             raise RelayRejection(503, RelayError.REFRESH_IN_PROGRESS)
         raise RelayRejection(401, RelayError.NEEDS_REAUTH, e.reason)
+    # A grant no sync has rewritten since the user signed in somewhere else
+    # still dials the old address, where neither this token nor the consent
+    # given with it belongs.
+    if not token.belongs_at(grant.get("destination_url")):
+        raise _unconfigured(
+            connection.server_name if connection is not None else "",
+            "the connection now signs in somewhere else",
+        )
     return VendorCredential(headers={"authorization": token.header()}, token=token)
 
 
@@ -237,6 +245,11 @@ async def _org_credential(
         if e.reason == "refresh_in_progress":
             raise RelayRejection(503, RelayError.REFRESH_IN_PROGRESS)
         raise RelayRejection(401, RelayError.ORG_SIGN_IN_REQUIRED, e.reason)
+    # The mint read the connection again, so it may be a later sign-in's.
+    if not token.belongs_at(grant.get("destination_url")):
+        raise RelayRejection(
+            401, RelayError.ORG_SIGN_IN_REQUIRED, "the connection now signs in somewhere else"
+        )
     return VendorCredential(headers={"authorization": token.header()}, token=token)
 
 

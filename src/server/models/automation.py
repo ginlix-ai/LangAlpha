@@ -8,6 +8,7 @@ automations and their execution history.
 import re
 from datetime import UTC, datetime
 from enum import Enum
+from collections.abc import Mapping
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from src.llms.preferences import Speed
 from src.server.utils.error_sanitization import validation_error_text
 from src.utils.timezone_utils import zone_or_none
 
@@ -48,7 +50,7 @@ class PriceConditionType(str, Enum):
 class PriceCondition(BaseModel):
     """A single price condition to evaluate."""
     type: PriceConditionType
-    value: float = Field(..., gt=0, description="Threshold: dollar amount or percentage")
+    value: float = Field(..., gt=0, description="Threshold: a price in the listing's own currency, or a percentage")
     reference: Literal["previous_close", "day_open"] = Field(
         default="previous_close",
         description="Reference price for percentage conditions",
@@ -420,7 +422,8 @@ class _ScheduleFields(BaseModel):
         # The monitor skips a config it cannot parse without a word, so one
         # stored unchecked leaves an alert that reads as watching and never
         # fires. The config is stored as sent, the monitor parses it again;
-        # only the symbol is stored as the monitor reads it (600519.SH, SPX).
+        # only the symbol is stored as the monitor reads it (600519.SH, SPX),
+        # and its part may add a mark of its own (``automation_saved``).
         if v is not None:
             try:
                 config = PriceTriggerConfig(**v)
@@ -508,6 +511,11 @@ class AutomationCreate(_ScheduleFields):
     llm_model: Optional[str] = Field(
         None, max_length=100, description="LLM model name override"
     )
+    speed: Optional[Speed] = Field(
+        None,
+        description="The speed its runs go at. Null follows the user's setting "
+        "for automations; a model without the speed runs Standard.",
+    )
     additional_context: Optional[List[Dict[str, Any]]] = Field(
         None, description="Additional context items (skills, images, etc.)"
     )
@@ -568,6 +576,7 @@ class AutomationUpdate(_ScheduleFields):
     instruction: Optional[str] = Field(None, min_length=1)
     workspace_id: Optional[UUID] = None
     llm_model: Optional[str] = Field(None, max_length=100)
+    speed: Optional[Speed] = None
     additional_context: Optional[List[Dict[str, Any]]] = None
 
     # Thread strategy
@@ -601,6 +610,14 @@ class AutomationUpdate(_ScheduleFields):
             )
         self._refuse_other_kinds(kind)
         return self
+
+    def saved_fields(self) -> dict[str, Any]:
+        """What this edit writes: a null leaves a field as it is, but a null
+        ``speed`` is a choice, the user's setting for automations."""
+        fields = self.model_dump(exclude_none=True)
+        if "speed" in self.model_fields_set:
+            fields["speed"] = self.speed
+        return fields
 
 
 # =============================================================================
@@ -676,6 +693,7 @@ class AutomationResponse(BaseModel):
     instruction: str
     workspace_id: Optional[UUID] = None
     llm_model: Optional[str] = None
+    speed: Optional[Speed] = None
     additional_context: Optional[List[Dict[str, Any]]] = None
 
     thread_strategy: str
@@ -697,6 +715,17 @@ class AutomationResponse(BaseModel):
     last_execution: Optional[AutomationExecutionResponse] = None
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def show_the_trigger(cls, row: Any) -> Any:
+        """A stored row's trigger as its part shows it. Before the fields are
+        read, so a response held in another is not read as a row again."""
+        if not isinstance(row, Mapping):
+            return row
+        from src.packs import automation_shown
+
+        return {**row, "trigger_config": automation_shown(row.get("trigger_type"), row.get("trigger_config"))}
 
 
 class AutomationsListResponse(BaseModel):

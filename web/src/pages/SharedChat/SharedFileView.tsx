@@ -10,6 +10,7 @@ import { useFileBody, useFileBodyCache } from '../ChatAgent/components/filePanel
 import { buildServeUrl } from '../ChatAgent/components/viewers/html/wsfilesUrl';
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
 import { ShareTopBar, ShareTopBarAction } from './ShareTopBar';
+import { parentOf, versionPath } from '../Drive/drivePaths';
 import { downloadServedFile, servedObjectUrl, servedReaders, type SharedFileMetadata } from './api';
 import './SharePage.css';
 
@@ -19,11 +20,13 @@ interface SharedFileViewProps {
 }
 
 /** Every non-HTML file, read and rendered the way the owner's panel does. */
-export function FileBody({ scope, path, frameBase, onDownload, downloading, onGone }: {
+export function FileBody({ scope, path, frameBase, foldersDropped, onDownload, downloading, onGone }: {
   /** The body cache's scope: the same bytes, whatever prefix renews under it. */
   scope: string;
   path: string;
   frameBase: string;
+  /** A Drive document's, whose images are read as its Drive reads them (`versionPath`); a workspace's from the workspace. */
+  foldersDropped?: number;
   onDownload: () => void;
   downloading: boolean;
   /** The file answered 404: under a version, most likely one an Update just ended. */
@@ -37,7 +40,12 @@ export function FileBody({ scope, path, frameBase, onDownload, downloading, onGo
     if (error?.category === 'not_found') tellGone();
   }, [error]);
   // Markdown images are workspace paths, fetched under the same prefix as the file.
-  const imageDownloader = useCallback((imagePath: string) => servedObjectUrl(frameBase, imagePath), [frameBase]);
+  const imageDownloader = useCallback(
+    (imagePath: string) => servedObjectUrl(
+      frameBase, foldersDropped === undefined ? imagePath : versionPath(parentOf(path), imagePath, foldersDropped),
+    ),
+    [frameBase, foldersDropped, path],
+  );
   // With an anchor handler and no file opener, a link to another workspace
   // file is plain text: a visitor can open only the files listed.
   const scrollToAnchor = useCallback((id: string) => {

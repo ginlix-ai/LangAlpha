@@ -43,7 +43,7 @@ in the backend container, a working key for the user's default model, and the
 user's computer (gate turns name Home's id and run as the Chief of Staff there,
 so they are real LLM calls on a sandbox). Cell 14 needs one manifest model
 whose provider key is **absent** so a run fails deterministically after START
-(default `claude-sonnet-5-5`; override with `GATE_FAIL_MODEL`).
+(default `claude-sonnet-5-6`; override with `GATE_FAIL_MODEL`).
 
 Because worker routing is probabilistic in real deployments, a cell that
 passes once here passes deterministically — the driver pins which worker owns

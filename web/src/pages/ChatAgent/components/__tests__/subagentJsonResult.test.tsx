@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import Markdown from '../Markdown';
 import StructuredResultBlock from '../messageList/StructuredResultBlock';
+import { announceUnclip } from '../../utils/anchoredToggle';
 import { parseResultPreview, parseStructuredResult } from '../../utils/structuredResult';
 
 /**
@@ -88,6 +89,16 @@ describe('StructuredResultBlock', () => {
       .mockReturnValue(999);
     renderWithTheme(<StructuredResultBlock result={result} collapsedMaxHeight={320} />);
     expect(screen.getByRole('button', { name: /show all/i })).toBeInTheDocument();
+    height.mockRestore();
+  });
+
+  it('is drawn whole at once for a jump to words inside it', () => {
+    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(999);
+    renderWithTheme(<StructuredResultBlock result={parseStructuredResult(PAYLOAD)!} collapsedMaxHeight={320} />);
+    const clip = screen.getByTestId('structured-result').firstElementChild as HTMLElement;
+    expect(clip.style.maxHeight).toBe('320px');
+    announceUnclip(clip.querySelector<HTMLElement>('.markdown-root'));
+    expect(clip.style.maxHeight).toBe('');
     height.mockRestore();
   });
 

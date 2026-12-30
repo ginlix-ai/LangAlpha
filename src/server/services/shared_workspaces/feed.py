@@ -19,6 +19,10 @@ A connection whose account stops reaching a workspace says so once
 (``shared_access_ended``), naming only that workspace, which the account
 could see until then; a deleted workspace is told as deleted to those who
 reached it, whether its event or a reach read finds it gone first.
+
+A reach read that fails publishes nothing on the reach held before it, a
+snapshot included (:attr:`SharedFeed.fresh`): that reach may be one the
+account has lost.
 """
 
 from __future__ import annotations
@@ -149,6 +153,10 @@ class SharedFeed:
         #: When the reach was last read (monotonic), for the events that may
         #: pass on an older read. This connection's own execution context.
         self._read_at: Optional[float] = None
+        #: The last reach read succeeded, so :attr:`reach` may be published
+        #: on: a snapshot read on a reach held past a failed read could show
+        #: what the account has since lost.
+        self.fresh = True
 
     def moved_on(self) -> Optional["SharedFeed"]:
         """The feed to listen with from now on, when the account has moved
@@ -185,8 +193,10 @@ class SharedFeed:
             reach = await reach_of(self.user_id, unknown_raises=True)
         except Exception:
             logger.warning("[shared-feed] reach read failed user=%s", self.user_id, exc_info=True)
+            self.fresh = False
             return None
         self._read_at = time.monotonic()
+        self.fresh = True
         if reach is None:
             return Reach(self.reach.org_id, frozenset())
         if reach.org_id != self.reach.org_id:

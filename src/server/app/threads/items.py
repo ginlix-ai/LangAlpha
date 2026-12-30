@@ -75,7 +75,7 @@ def thread_list_item(row: dict[str, Any]) -> WorkspaceThreadListItem:
         latest_run_model=row.get("latest_run_model") or None,
         subagents_allowed=row["subagents_allowed"],
         reasoning_effort=row.get("reasoning_effort"),
-        fast_mode=row.get("fast_mode"),
+        speed=row.get("speed"),
         turn_count=row.get("turn_count"),
         handle=row.get("handle"),
         created_at=row["created_at"],

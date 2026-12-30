@@ -316,6 +316,62 @@ async def test_a_merged_cost_keeps_twelve_significant_digits(mock_cursor, held, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("symbol", "held", "stated", "added", "currency", "merged"), [
+    ("ZCUSX", "440", None, "4.60", None, "4.5"),
+    ("ZCUSX", "440", None, "460", "USX", "4.5"),
+    ("SBUSX", "1.50", "1.50", "1.00", None, "1.25"),
+    ("SBUSX", "1.50", "1.50", "100", "USX", "1.25"),
+])
+async def test_a_lot_on_a_code_quoted_in_cents_merges_in_dollars(mock_cursor, symbol, held, stated, added, currency, merged):
+    existing = _row(symbol=symbol, currency="USD", quantity=Decimal(1), average_cost=Decimal(held),
+                    stated_cost=stated and Decimal(stated))
+    mock_cursor.fetchone.side_effect = [existing, existing]
+
+    await upsert_portfolio_holding(
+        user_id="user-1", symbol=symbol, instrument_type="commodity",
+        quantity=Decimal(1), average_cost=Decimal(added), currency=currency,
+    )
+
+    assert mock_cursor.execute.call_args_list[-1].args[1][1:6:4] == (Decimal(merged), Decimal(merged))
+
+
+@pytest.mark.asyncio
+async def test_a_lot_added_to_gold_held_in_cents_merges_in_dollars(mock_cursor):
+    existing = _row(symbol="GCUSD", currency="USX", quantity=Decimal(1), average_cost=Decimal(355_000))
+    mock_cursor.fetchone.side_effect = [existing, existing]
+
+    await upsert_portfolio_holding(
+        user_id="user-1", symbol="GCUSD", instrument_type="commodity",
+        quantity=Decimal(1), average_cost=Decimal(365_000), currency="USX",
+    )
+
+    assert mock_cursor.execute.call_args_list[-1].args[1][1:6:4] == (Decimal(3600), Decimal(3600))
+
+
+@pytest.mark.asyncio
+async def test_a_new_currency_keeps_a_corn_cost_in_dollars(mock_cursor):
+    held = _row(symbol="ZCUSX", currency="USD", average_cost=Decimal("440"))
+    mock_cursor.fetchone.side_effect = [held, {**held, "currency": "EUR"}]
+
+    await update_portfolio_holding("up-1", "user-1", currency="EUR")
+
+    params = mock_cursor.execute.call_args_list[-1].args[1]
+    assert "EUR" in params and Decimal("4.40") in params
+
+
+@pytest.mark.asyncio
+async def test_a_cost_in_euros_keeps_its_number_when_its_currency_becomes_dollars(mock_cursor):
+    held = _row(symbol="SBUSX", currency="EUR", average_cost=Decimal("1.50"))
+    mock_cursor.fetchone.side_effect = [held, {**held, "currency": "USD", "stated_cost": Decimal("1.50")}]
+
+    result = await update_portfolio_holding("up-1", "user-1", currency="USD")
+
+    update = mock_cursor.execute.call_args_list[-1].args
+    assert "stated_cost" in update[0].split("WHERE")[0] and update[1].count(Decimal("1.50")) == 2
+    assert result["average_cost"] == Decimal("1.50")
+
+
+@pytest.mark.asyncio
 async def test_an_update_in_pence_is_stored_in_pounds(mock_cursor):
     mock_cursor.fetchone.side_effect = [_row(symbol="VOD.L", currency="GBP")]
 

@@ -12,11 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from itertools import zip_longest
+from typing import Any, NamedTuple
 
 from langchain_core.messages import HumanMessage
 
-from harness.agent.transcript.classify import STEERING_MARKERS
+from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from harness.agent.transcript.sender import MemberSender, escape_unrecorded
 
 #: Who sent a steer, named mid-sentence.
@@ -35,6 +36,11 @@ _ON_USERS_BEHALF = frozenset({"chief_of_staff"})
 #: Where a steering message's steers start. What comes before them is reports
 #: owed to the thread, which read the same to every reader.
 STEERS_AT = "steers_at"
+
+#: What was sent beside each entry's words, as the model read it: a list in
+#: step with the ``steering_delivered`` entries, "" where nothing was. It is
+#: kept off the entries, which readers are shown.
+STEERS_ATTACHED = "steers_attached"
 
 # The opening of the first steer block in a message from before the wording
 # above, which carries no ``STEERS_AT``.
@@ -127,6 +133,12 @@ def sender_block(sender: SteerSender, contents: Sequence[str]) -> str:
     return f"{name[:1].upper()}{name[1:]} sent {what}{behalf} while you were working:\n{body}"
 
 
+def with_attached(words: str, attached: str) -> str:
+    """A steer's words with what was sent beside them after, as in a message
+    that opens a turn."""
+    return "\n\n".join(part for part in (words, attached) if part)
+
+
 @dataclass(frozen=True)
 class SentSteer:
     """One steer as its sender wrote it."""
@@ -135,6 +147,14 @@ class SentSteer:
     text: str
     #: The member who wrote it, for a steer in a shared workspace.
     member: MemberSender | None = None
+    #: What was sent beside the words, as the model reads it.
+    attached: str = ""
+    #: Whether the words carry comments left on files.
+    comments: bool = False
+
+    @property
+    def read_as(self) -> str:
+        return with_attached(self.text, self.attached)
 
     @property
     def steer_sender(self) -> SteerSender:
@@ -157,12 +177,19 @@ def sent_steers(message: HumanMessage) -> list[SentSteer]:
             ]
         messages = payload.get("messages")
         if isinstance(messages, list):
+            attached = (message.additional_kwargs or {}).get(STEERS_ATTACHED) or []
             return [
-                SentSteer(_entry_sender(entry), entry["content"], MemberSender.of(entry))
-                for entry in messages
+                SentSteer(
+                    entry_sender(entry),
+                    entry.get("content") or "",
+                    MemberSender.of(entry),
+                    beside,
+                    bool(entry.get("artifact_comments")),
+                )
+                for entry, beside in zip_longest(messages, attached, fillvalue="")
                 # A report's entry carries no text: what it reports is model-facing.
                 if isinstance(entry, dict)
-                and entry.get("content")
+                and (entry.get("content") or beside)
                 and not entry.get("report_source")
             ]
         if isinstance(payload.get("content"), str) and payload["content"]:
@@ -174,7 +201,32 @@ def sent_steers(message: HumanMessage) -> list[SentSteer]:
     return [SentSteer("user", content)] if content else []
 
 
-def _entry_sender(entry: dict[str, Any]) -> str:
+class Written(NamedTuple):
+    """One person's words, and in a shared workspace the member they are."""
+
+    member: MemberSender | None
+    text: str
+
+
+def opens_turn(message: HumanMessage) -> bool:
+    """Whether ``message`` opened a turn. One recorded as a member's did,
+    whatever it says: a delivery records them on its entries instead."""
+    return human_kind(message) == "plain" or MemberSender.of(message) is not None
+
+
+def written(message: HumanMessage) -> list[Written]:
+    """What people wrote in ``message``, each in their own words: the message
+    itself where it opened a turn, or each one it delivers from those sent
+    while the agent worked. What another agent sent is not a person's."""
+    if opens_turn(message):
+        return [Written(MemberSender.of(message), message.text)]
+    if human_kind(message) == "steering":
+        return [Written(s.member, s.text) for s in sent_steers(message) if s.sender == "user" and s.text]
+    return []
+
+
+def entry_sender(entry: dict[str, Any]) -> str:
+    """The kind of sender a delivered steer's entry names."""
     if entry.get("sender"):
         return str(entry["sender"])
     origin = entry.get("origin") or {}

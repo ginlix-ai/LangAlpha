@@ -1,8 +1,8 @@
 """Subagent billing for a run that ends with no collector.
 
-A run the user stopped bills each of its subagents once, on a msg_type='task'
-row, whether the stop killed them or they had already finished; any other
-ending kills them unbilled. Every such ending archives each subagent's lane
+A run the user stopped, or a restart stopped to be resumed, bills each of its
+subagents once, on a msg_type='task' row, whether the stop killed them or they
+had already finished; any other ending kills them unbilled. Every such ending archives each subagent's lane
 once, in the finalize when a stop's drain carried it, else after it. Every
 case drives the real ``_finalize_run`` over a real registry, with the finalize
 CAS answering from a fake row, so the stop is read where production reads it:
@@ -23,8 +23,10 @@ from langchain_core.messages import ToolMessage
 from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
+from src.server.contracts.status import RESTART_INTERRUPTED_META
 from src.server.database.runs.lifecycle import FinalizeResult
 from src.server.services.background_registry_store import BackgroundRegistryStore
+from src.server.services.runs import subagent_collection
 from src.server.services.runs.executor import (
     LocalRunExecution,
     LocalRunExecutor,
@@ -188,8 +190,6 @@ def _archive_writes(btm: LocalRunExecutor, archive: list | None):
 
 async def _settled() -> None:
     """Wait out the archive and bill a run's ending leaves running."""
-    from src.server.services.runs import subagent_collection
-
     await asyncio.gather(*(
         t for t in subagent_collection._collector_tasks
         if t.get_loop() is asyncio.get_running_loop()
@@ -310,6 +310,17 @@ ENDINGS = [
         False,
         set(),
         id="shutdown",
+    ),
+    pytest.param(
+        # Stopped to be resumed, so its work is kept.
+        dict(teardown=True, user_stop=False, kind="cancelled",
+             finalize=FinalizeResult(True, {
+                 "status": "cancelled",
+                 "metadata": {"cancelled_by_user": False, RESTART_INTERRUPTED_META: True},
+             })),
+        False,
+        {"finished", "live"},
+        id="restart",
     ),
     pytest.param(
         dict(teardown=False, user_stop=False, kind="failed",
@@ -751,3 +762,134 @@ class TestTheStopBillsWhateverTheTeardownMeets:
 
         assert billed == [(slow.task_id, [{"call": "slow"}], RUN, "task")]
         assert registry.get_by_tool_call_id("tc-slow") is None
+
+
+class TestAShutdownWaitsForTheBill:
+    @pytest.fixture(autouse=True)
+    def _own_collectors(self):
+        """Not those another test's closed loop left behind."""
+        with patch.object(subagent_collection, "_collector_tasks", set()):
+            yield
+
+    @staticmethod
+    def _ended_run(btm, release: asyncio.Event) -> asyncio.Task:
+        """A run marked ended whose finalize still writes until ``release``."""
+        task = asyncio.create_task(release.wait())
+        btm.executions[(THREAD, RUN)] = LocalRunExecution(
+            thread_id=THREAD, run_id=RUN, status=LocalRunStatus.CANCELLED,
+            created_at=datetime.now(), task=task,
+        )
+        return task
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("what", ["ended_run", "shielded_finalize", "resume_bill"])
+    async def test_it_waits_for_what_is_still_being_written(self, what):
+        btm = _make_btm()
+        release = asyncio.Event()
+        if what == "ended_run":
+            self._ended_run(btm, release)
+        elif what == "shielded_finalize":
+            btm._shielded(release.wait())
+        else:
+            registry = BackgroundTaskRegistry(thread_id=THREAD)
+
+            async def bill(*_args):
+                await release.wait()
+
+            registry.usage_biller = bill
+            resume = asyncio.create_task(registry.bill_usage(MagicMock()))
+            await asyncio.sleep(0)
+            resume.cancel()
+        shutdown = asyncio.create_task(btm.shutdown(timeout=5))
+        await asyncio.sleep(0.05)
+        assert not shutdown.done()
+        release.set()
+        await asyncio.wait_for(shutdown, 3)
+
+    @pytest.mark.asyncio
+    async def test_a_finished_turns_collector_records_before_the_exit(self):
+        """And the cleanup after it, which waits out a stream's readers for
+        up to half a minute, holds nothing."""
+        btm = _make_btm()
+        registry = BackgroundTaskRegistry(thread_id=THREAD)
+        task = await _register(registry, "outlived")
+        stopped = asyncio.Event()
+
+        async def writer():
+            await stopped.wait()
+            task.per_call_records = [{"call": "outlived"}]
+            return {"success": True, "result": "done"}
+
+        task.asyncio_task = asyncio.create_task(writer())
+        billed: list = []
+        with _run(btm, registry, billed, user_stop=False, finalize=None):
+            btm.executions.clear()
+            tasks = await registry.claim_run_subagents(RUN, RUN)
+            subagent_collection.spawn_subagent_collector(
+                THREAD, RUN, tasks, {}, "ws-1", "user-1",
+                collect_for_turn=btm._collect_subagent_results_for_turn,
+            )
+            asyncio.get_running_loop().call_later(0.05, stopped.set)
+            await asyncio.wait_for(btm.shutdown(timeout=5), 3)
+        assert billed == [(task.task_id, [{"call": "outlived"}], RUN, "task")]
+
+    @pytest.mark.asyncio
+    async def test_one_deadline_covers_every_call_and_cuts_no_write_off(self):
+        btm = _make_btm()
+        release = asyncio.Event()
+        ended = self._ended_run(btm, release)
+        orphan = asyncio.create_task(release.wait())
+        btm._track_orphan_collector(THREAD, RUN, orphan)
+        await asyncio.wait_for(btm.shutdown(timeout=0.05), 3)
+        # The first call's time is up, so this one has none of its own.
+        await asyncio.wait_for(btm.shutdown(timeout=60), 3)
+        release.set()
+        assert await asyncio.gather(ended, orphan) == [True, True]
+
+    @pytest.mark.asyncio
+    async def test_a_run_that_ignores_its_stop_is_forced_once(self):
+        """The second call has no grace of its own either."""
+        btm = _make_btm()
+        release, cancels = asyncio.Event(), []
+
+        async def stubborn():
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError as e:
+                    cancels.append(e)
+
+        run = asyncio.create_task(stubborn())
+        btm.executions[(THREAD, RUN)] = LocalRunExecution(
+            thread_id=THREAD, run_id=RUN, status=LocalRunStatus.RUNNING,
+            created_at=datetime.now(), task=run,
+        )
+        await asyncio.sleep(0)
+        loop = asyncio.get_running_loop()
+        # Its deadline and all but a moment of the grace after it are gone.
+        btm._shutdown_deadline = loop.time() - 4.95
+        with patch.object(btm, "signal_cancel", AsyncMock()):
+            began = loop.time()
+            await btm.shutdown(timeout=60)
+            await btm.shutdown(timeout=60)
+        assert loop.time() - began < 3
+        assert cancels and not run.done()
+        release.set()
+        await asyncio.wait_for(run, 2)
+
+    @pytest.mark.asyncio
+    async def test_a_run_admitted_while_it_waits_is_forced_too(self):
+        btm = _make_btm()
+        release = asyncio.Event()
+        ended = self._ended_run(btm, release)
+        shutdown = asyncio.create_task(btm.shutdown(timeout=0.2))
+        await asyncio.sleep(0.05)
+        late = asyncio.create_task(asyncio.Event().wait())
+        btm.executions[(THREAD, "late-run")] = LocalRunExecution(
+            thread_id=THREAD, run_id="late-run", status=LocalRunStatus.RUNNING,
+            created_at=datetime.now(), task=late,
+        )
+        await asyncio.wait_for(shutdown, 3)
+        assert late.cancelled()
+        release.set()
+        assert await ended is True

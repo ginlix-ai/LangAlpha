@@ -39,6 +39,7 @@ from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.agent_profiles import TurnBot
 from src.server.services.forks.carry import ForkTurnStart
 from src.server.services.forks.start import ThreadStart
+from src.server.database import thread_posts as posts_db
 from src.server.database.runs.hook_jobs import BOT_RUN_META
 from src.server.services.report_back import mention as mention_rb
 from src.server.services.thread_posts import bot_copies
@@ -47,6 +48,9 @@ from src.server.services.commands.mirror import mirror_computer
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
 from src.server.services import agent_messages
 from src.server.services.drive import former_memos
+from src.server.services.computer_wait_actions import waited_already
+from src.server.services.computer_wait import ComputerWait
+from src.server.services.computer_watch import TurnComputerWatch
 from src.server.services.computer_usage.causes import computer_cause, turn_cause
 from src.server.services.history.window import runs_held
 from src.server.services.llm.claude_code import run_stamp
@@ -126,12 +130,19 @@ from .request_prep import (
     with_bot_surface,
     user_skill_commands,
 )
-from src.server.contracts.turn_kinds import UNWATCHED_RUN_META, announced
+from src.server.contracts.turn_kinds import (
+    RUN_SPEED_META,
+    UNWATCHED_RUN_META,
+    announced,
+)
 from src.server.services import automation_delivery, automation_settlement
 from src.server.services.credit_gate_port import build_run_credit_gate
 from src.server.services.metered_charges import charge_owed
 from src.server.services.report_back.handoff import carry
 from src.server.contracts.handoff_keys import BOT_HANDS_TO_CONFIG_KEY, ORIGIN_THREAD_META
+from src.server.contracts.group_chat import TEAMMATE_CALL_CONFIG_KEY
+from src.server.database.runs.teammate_runs import TEAMMATE_RUN_META
+from src.server.services.bots.teammate_turns import teammate_behind
 from src.server.services.runs.admission import (
     RunScope,
     begin_run,
@@ -141,7 +152,12 @@ from src.server.services.artifacts.comments import CommentSendScope, stamp_send
 from src.server.services.turn_origin import origin_thread_handles, read_saved_from_thread
 from src.server.services.turn_runtime import TurnRoute
 
-from .admission_gate import agent_steer_of, steer_allowed, wait_or_steer
+from .admission_gate import (
+    agent_steer_of,
+    behind_no_wait,
+    steer_allowed,
+    wait_or_steer,
+)
 from .attachments import attach_request_files
 from .error_handling import handle_workflow_error
 from .agent_change import cancel_tool_calls_it_lacks, opens_afresh, set_aside_card
@@ -151,12 +167,19 @@ from src.server.services.llm.config import apply_fetch_override, resolve_llm_con
 from src.server.services.llm.subagents import run_effort
 from src.server.services.llm import thread_model
 from .thread_picks import ThreadPicks
-from .steering import open_with_steers_ahead, opening_message_ref
+from .steering import (
+    needs_own_turn,
+    open_with_steers_ahead,
+    opening_message_ref,
+    own_turn_fields,
+    reads_stop_as_answer,
+)
 from .run_stream_reader import stream_from_log
 from .computer_acquire import (
+    ParkedForComputer,
     StoppedAwaitingComputer,
     acquire_session,
-    close_stopped_while_acquiring,
+    close_without_computer,
 )
 from .detached import fire_and_forget as _fire_and_forget
 from src.server.handlers.handoff_brief import brief_for_turn, brief_kept_at_head, brief_owed_at
@@ -330,6 +353,7 @@ async def astream_agent_workflow(
     start_time = time.time()
     handler = None
     run_handle = None
+    computer_wait: ComputerWait | None = None
     token_callback = None
     tool_tracker = None
     agent_graph = None
@@ -390,6 +414,7 @@ async def astream_agent_workflow(
             owner_id=route.owner_id,
             chief_of_staff=route.role == "chief_of_staff",
             timezone=request.timezone,
+            reply_model=request.llm_model,
         ) as comments:
             request, user_input = await comments.take(
                 request,
@@ -434,6 +459,15 @@ async def astream_agent_workflow(
             # Who wrote this send, fixed now: the turn it opens and the steer
             # it may become both name them by it.
             written_by = await identity.message_sender(request)
+            widget_ctxs = parse_widget_contexts(request.additional_context)
+            own_turn_only = needs_own_turn(request)
+            # Goes on from the turn that waits for its computer, or edits it.
+            past_wait = bool(
+                request.resumes_run_id
+                or request.retry_of_run_id
+                or request.fork_from_turn is not None
+                or request.hitl_response
+            )
             # Admit a fresh turn, steer the running one, or 409 — see
             # ``wait_or_steer``; who may steer at all is ``steer_allowed``.
             admit = partial(
@@ -455,10 +489,17 @@ async def astream_agent_workflow(
                     request, dispatched=dispatched, steerable=steerable
                 ),
                 artifact_comments=request.artifact_comments,
+                widget_contexts=serialize_widget_contexts_for_metadata(widget_ctxs),
                 shared=identity.shared,
                 written_by=written_by,
                 checked_computer_id=request.checked_computer_id,
                 on_model=(request.llm_model or None) if dispatched else None,
+                own_turn=own_turn_fields(request) if request.next_turn or own_turn_only else None,
+                own_turn_only=own_turn_only,
+                joins_waiting=steerable
+                and not dispatched
+                and not reads_stop_as_answer(request.platform),
+                past_wait=past_wait,
             )
             if held_by is None:
                 ready, steering_event = await admit()
@@ -496,7 +537,8 @@ async def astream_agent_workflow(
             # admission is part of the history this run starts on, and one
             # that starts from here to START refuses it there.
             persistent_horizon = await thread_model.refuse_late_hosted_persistent(
-                thread_id, config, fall_back=from_server or dispatched
+                # A workspace bot's model is its editors', as the route's check reads it.
+                thread_id, config, fall_back=from_server or dispatched or identity.bot_conversation
             )
 
             # =====================================================================
@@ -565,7 +607,9 @@ async def astream_agent_workflow(
             # landed just after START, not as an ordinary agent on a config
             # resolved under the bot's profile.
             if bot is None:
-                bot = await TurnBot.read(prior_thread.bot_id, user_id=identity.owner)
+                bot = await TurnBot.read(
+                    prior_thread.bot_id, user_id=identity.owner, chat=prior_thread.chat
+                )
             if config is None:
                 # Under the bot's profile, as the route's resolve
                 # (``thread_resolver``): the roster names its parts' sets.
@@ -576,7 +620,9 @@ async def astream_agent_workflow(
                         request.llm_model,
                         is_byok,
                         reasoning_effort=getattr(request, "reasoning_effort", None),
-                        fast_mode=getattr(request, "fast_mode", None),
+                        speed=getattr(request, "speed", None),
+                        # A firing resolves here, not in the thread route.
+                        use="automation" if (run_metadata or {}).get("automation_id") else "chat",
                         thread_id=thread_id,
                         enabled_subagents=request.subagents_enabled,
                         workspace_id=workspace_id,
@@ -624,7 +670,6 @@ async def astream_agent_workflow(
             turn_attachments = TurnAttachments()
             # The history's entries and the files they were built from.
             attachment_history: tuple[list, list] | None = None
-            widget_ctxs = parse_widget_contexts(request.additional_context)
             pack_added = pack_context.read(request)
             if request.additional_context and not request.hitl_response:
                 # Resolved once, for this user, before anything reads them; a
@@ -664,7 +709,12 @@ async def astream_agent_workflow(
                 # row shows them from the report, so the query row lists
                 # none of them, and none is an upload to stamp sent.
                 posted = await mention_rb.turn_files(
-                    request.report_source, user_id, prior_thread.bot_id, workspace_id, runs_in
+                    request.report_source,
+                    user_id,
+                    prior_thread.bot_id,
+                    workspace_id,
+                    runs_in,
+                    owner_id=identity.owner,
                 )
                 if posted:
                     await refuse_too_large(posted, user_id, runs_in)
@@ -712,14 +762,39 @@ async def astream_agent_workflow(
             origin_meta = await _resolve_origin_meta(request, thread_id)
             carried = carry.carried_pair(request, prior)
             firing = carry.carried_firing(request, prior)
-            # The group chat call the turn answers: its own, or the one of the
-            # turn it continues.
-            answering = (
-                mention_rb.run_metadata(request.report_source)
-                or carry.carried_mention(request, prior)
-                if prior_thread.bot_id
-                else {}
+            unsent = pending_input_stamp(request)
+            computer_wait = ComputerWait.begin(
+                parks=bool(unsent)
+                and not needs_resend(unsent)
+                and not reads_stop_as_answer(request.platform)
+                and not (
+                    firing or (run_metadata or {}).get("automation_execution_id")
+                ),
+                continues=carry.carried_wait(request, prior),
+                latest=prior.latest,
+                waited=await waited_already(
+                    request,
+                    thread_id,
+                    prior.latest,
+                    retried=prior.retried,
+                    handed_off=dispatched,
+                ),
+                resumes=request.resumes_run_id,
+                without_computer=bool(request.without_computer),
             )
+            # The group chat call the turn answers: its own, or the one of the
+            # turn it continues, whose calls it then takes over. A delivery
+            # of another call continues nothing.
+            answering, calls_of, teammate = {}, None, None
+            if prior_thread.bot_id:
+                carried_call = carry.carried_mention(request, prior)
+                answering = mention_rb.run_metadata(request.report_source) or carried_call
+                if mention_rb.answers(answering) == mention_rb.answers(carried_call):
+                    calls_of = carry.carried_run(request, prior)
+                if not identity.shared:
+                    teammate = await teammate_behind(
+                        request, prior, answering, thread_id=thread_id, owner_id=user_id
+                    )
             # A resume or a retry names no automation run of its own: it sends for
             # the one the turn it continues sent for.
             if automation_delivery.delivery_of_turn(extra_configurable or {}) is None:
@@ -742,6 +817,18 @@ async def astream_agent_workflow(
                 )
                 if turn_attachments
                 else None
+            )
+            if calls_of:
+                admit_files = partial(
+                    posts_db.take_over_calls,
+                    bot_id=prior_thread.bot_id,
+                    from_run=calls_of,
+                    run_id=run_id,
+                    answering=mention_rb.answers(answering),
+                    then=admit_files,
+                )
+            start_wait = computer_wait.in_start(
+                run_id, picks.in_start(thread_id, admit_files)
             )
             run_handle = await begin_run(
                 request,
@@ -776,6 +863,7 @@ async def astream_agent_workflow(
                     # run another model than the turn's query row recorded.
                     **({"llm_model": effective_model} if effective_model else {}),
                     **({"reasoning_effort": effective_effort} if effective_effort else {}),
+                    RUN_SPEED_META: config.run_speed,
                     **(
                         {carry.PERSISTENT_SINCE_META: persistent_since}
                         if persistent_since is not None
@@ -787,11 +875,15 @@ async def astream_agent_workflow(
                     **({BOT_RUN_META: prior_thread.bot_id} if prior_thread.bot_id else {}),
                     # A turn that answers a call owes the group chat an answer.
                     **answering,
+                    **({TEAMMATE_RUN_META: teammate} if teammate else {}),
                     **home.run_metadata(),
+                    **computer_wait.run_metadata(),
                     **identity.stamp(run_metadata),
                 },
                 in_start=home.in_start(
-                    user_id, run_id, picks.in_start(thread_id, admit_files)
+                    user_id,
+                    run_id,
+                    start_wait if past_wait else behind_no_wait(run_id, start_wait),
                 ),
                 runs_in=home.moved_off,
             )
@@ -883,6 +975,7 @@ async def astream_agent_workflow(
                 needs_startup=needs_startup,
                 skills_signature=config.skills_signature,
                 shared=identity.shared,
+                wait=computer_wait,
             )
         ) as acquiring:
             while True:
@@ -952,6 +1045,9 @@ async def astream_agent_workflow(
             fork=prior_thread.fork,
             bot=bot,
             answers=mention_rb.answers(answering),
+            call=mention_rb.call_of(answering),
+            teammate=teammate,
+            ask_every_order=computer_wait.asks_orders,
         )
         from src.server.services.report_back.steer import SteeredReportInbox
 
@@ -986,6 +1082,7 @@ async def astream_agent_workflow(
             user_id=user_id,
             message=user_input,
             timezone=request.timezone,
+            reply_model=config.llm.name if config.llm else None,
         )
 
         # The user's other computers this turn's calls run on, which its end
@@ -1026,6 +1123,15 @@ async def astream_agent_workflow(
             ),
             cancel_notices=ThreadCancelNotices(thread_id, turn_context.tool_timezone),
             reached_computers=reached_computers,
+            computer_watch=(
+                None
+                if computer_wait.offline
+                else TurnComputerWatch(
+                    thread_id=thread_id,
+                    run_id=run_id,
+                    pauses=not reads_stop_as_answer(request.platform),
+                )
+            ),
         )
 
         _mark_phase("graph_build")
@@ -1068,7 +1174,8 @@ async def astream_agent_workflow(
         ) is not None and (handoff_brief := await brief_kept_at_head(agent_graph, thread_id, owed)) is None:
             yield _turn_held({"status": "held", "reason": "brief"})
             handoff_brief = await brief_for_turn(
-                owed, session, inputs, user_id=user_id, route=route, reader=effective_model
+                owed, session, inputs, user_id=user_id, route=route, reader=effective_model,
+                after=prior.latest,
             )
             yield _turn_held({"status": "released"})
 
@@ -1119,9 +1226,14 @@ async def astream_agent_workflow(
 
         # Multimodal Context Injection
         messages = await attach_request_files(
-            messages, turn_attachments, session, effective_model, config, project=project
+            messages, turn_attachments, session, effective_model, config, project=project,
+            saves=not inputs.scope.saves_nothing,
         )
-        if prior_thread.bot_id and isinstance(request.report_source, MentionReport):
+        if (
+            prior_thread.bot_id
+            and isinstance(request.report_source, MentionReport)
+            and not inputs.scope.saves_nothing
+        ):
             await bot_copies.record_copied(turn_attachments, prior_thread.bot_id, runs_in)
 
         # Build input state or resume command
@@ -1246,6 +1358,9 @@ async def astream_agent_workflow(
         if inputs.bot is not None and inputs.bot.hands_to:
             # Where a hand-off naming no workspace goes (``delegate_to_analyst``).
             graph_config["configurable"][BOT_HANDS_TO_CONFIG_KEY] = inputs.bot.hands_to
+        if teammate:
+            # A teammate's call, and what it set off, runs as the owner, with none of their say.
+            graph_config["configurable"][TEAMMATE_CALL_CONFIG_KEY] = teammate
         steer_input_id = await open_with_steers_ahead(
             thread_id, run_id, request, input_state, own_chat
         )
@@ -1270,7 +1385,8 @@ async def astream_agent_workflow(
             turn_index=run_handle.turn_index,
             announced={
                 **announced(query_metadata),
-                **identity.announced(user_profile),
+                # The sender's own name: a workspace bot's prompt states none.
+                **identity.announced(own_profile),
                 **_announced_model(effective_model, effective_effort),
                 # What `la` shows the thread by in the hints it prints.
                 **({"handle": prior_thread.handle} if prior_thread.handle else {}),
@@ -1310,6 +1426,14 @@ async def astream_agent_workflow(
             # backup — the reconcile mutates the skills ledger and dirs, and
             # the file backup should capture the converged state.
             ws_manager = WorkspaceManager.get_instance()
+            # What the Chief of Staff wrote on another computer has no turn of
+            # that computer's own to sweep it, so the mirror is owed until one
+            # succeeds, as a command's end there owes it.
+            for computer_id in sorted(reached_computers):
+                await mirror_computer(computer_id)
+            if computer_wait.offline:
+                # The turn never reached its own, so nothing there moved.
+                return
             if session and session.sandbox:
                 # The run is terminal, so a settle may move the folder now: the
                 # pass reads it under the folder hold, not from the turn start.
@@ -1326,11 +1450,6 @@ async def astream_agent_workflow(
                 logger.warning(
                     f"[AGENT_COMPLETE] file backup failed for {thread_id}: {e}"
                 )
-            # What the Chief of Staff wrote on another computer has no turn of
-            # that computer's own to sweep it, so the mirror is owed until one
-            # succeeds, as a command's end there owes it.
-            for computer_id in sorted(reached_computers):
-                await mirror_computer(computer_id)
             # A turn is what fills the shared disk, so its end is when the
             # reading the warning and the next turn's context rely on moves.
             if session and session.computer_id:
@@ -1375,6 +1494,9 @@ async def astream_agent_workflow(
                 "recorded_as": identity.recorded_as,
                 "sandbox_id": sandbox_id,
                 "sandbox": session.sandbox if session else None,
+                # Its session is its own and never in the cache, whose lack
+                # of one reads as a computer gone from under the run.
+                "own_session": computer_wait.offline,
                 "started_at": datetime.now().isoformat(),
                 "start_time": start_time,
                 "is_byok": is_byok,
@@ -1441,9 +1563,10 @@ async def astream_agent_workflow(
                 setup_over.set()
             yield event
 
-    except StoppedAwaitingComputer:
-        status = await close_stopped_while_acquiring(
-            scope, comments, manager, thread_id, run_id
+    except (StoppedAwaitingComputer, ParkedForComputer):
+        status = await close_without_computer(
+            scope, comments, manager, thread_id, run_id,
+            wait=computer_wait, request=request,
         )
         if status:
             async for event in stream_from_log(thread_id, run_id, last_event_id=None):
@@ -1457,9 +1580,17 @@ async def astream_agent_workflow(
                 f"[AGENT_CHAT] Generator cancelled before workflow started: "
                 f"thread_id={thread_id} workspace_id={workspace_id}"
             )
-            await scope.fail_open("client disconnected during setup")
-            if comments is not None:
-                await comments.run_never_began()
+            if computer_wait is not None and computer_wait.parked:
+                # Its reader left while it waited for a machine that is
+                # away: the message still goes once the machine is back.
+                await close_without_computer(
+                    scope, comments, manager, thread_id, run_id,
+                    wait=computer_wait, request=request,
+                )
+            else:
+                await scope.fail_open("client disconnected during setup")
+                if comments is not None:
+                    await comments.run_never_began()
         else:
             logger.warning(
                 f"[AGENT_CHAT] Generator cancelled (client disconnect?): "

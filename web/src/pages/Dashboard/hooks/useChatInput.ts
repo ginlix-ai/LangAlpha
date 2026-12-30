@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../../components/ui/use-toast';
 import type { ComposerScope, ReadyAttachment } from '../../../components/ui/chat-input.types';
-import type { Workspace } from '@/types/api';
-import { attachmentSendParts, widgetSnapshotsToContexts } from '../../ChatAgent/utils/fileUpload';
+import type { Speed, Workspace } from '@/types/api';
+import { attachmentSendParts } from '../../ChatAgent/utils/fileUpload';
+import { snapshotRouteParts } from '../../ChatAgent/utils/widgetPrompt';
 import { warmWorkspace } from '../../ChatAgent/utils/warmWorkspace';
 import { useWorkspaces } from '../../../hooks/useWorkspaces';
 import { resolveChatWorkspace } from '@/hooks/useHomeWorkspace';
@@ -23,16 +24,14 @@ interface SlashCommand {
 interface SendOptions {
   model?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   widgetSnapshots?: WidgetContextSnapshot[];
   subagentsAllowed?: boolean;
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
 }
 
 const EMPTY_WORKSPACES: Workspace[] = [];
-
-const MAX_LOCATION_STATE_BYTES = 5 * 1024 * 1024; // ~5MB structured-clone safety net
 
 /**
  * Manages dashboard chat input state: scope, workspace selection, loading, and
@@ -94,7 +93,7 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
     // they apply only inside an active chat session, not on the dashboard
     // handoff.
     _slashCommands: SlashCommand[] = [],
-    { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride }: SendOptions = {},
+    { model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride }: SendOptions = {},
   ): Promise<void> => {
     const hasContent = message.trim() || (attachments && attachments.length > 0) || (widgetSnapshots && widgetSnapshots.length > 0);
     if (!hasContent || isLoading) {
@@ -107,29 +106,10 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
       // + optional sibling image item per snapshot), so the backend reads a
       // single uniform `additional_context` array.
       const attached = attachmentSendParts(attachments);
-      const contexts: Array<Record<string, unknown>> = [
-        ...attached.contexts,
-        ...(widgetSnapshots ? widgetSnapshotsToContexts(widgetSnapshots) : []),
-      ];
+      const cards = snapshotRouteParts(widgetSnapshots);
+      const contexts: Array<Record<string, unknown>> = [...attached.contexts, ...cards.contexts];
       const additionalContext = contexts.length > 0 ? contexts : null;
       const attachmentMeta = attached.meta.length > 0 ? attached.meta : null;
-      // Pre-flight size check on the location.state payload before navigate.
-      // Structured clone fails on payloads >50MB and dashboard → chat handoff
-      // would crash silently. We cap at ~5MB; if oversized, drop the local
-      // copy of widget snapshots from state (the additional_context still
-      // carries them via the request body).
-      let stateWidgetSnapshots: WidgetContextSnapshot[] | undefined = widgetSnapshots && widgetSnapshots.length > 0 ? widgetSnapshots : undefined;
-      if (stateWidgetSnapshots) {
-        try {
-          const sz = new Blob([JSON.stringify(stateWidgetSnapshots)]).size;
-          if (sz > MAX_LOCATION_STATE_BYTES) {
-            console.warn('[useChatInput] widgetSnapshots state too large, dropping', sz);
-            stateWidgetSnapshots = undefined;
-          }
-        } catch {
-          stateWidgetSnapshots = undefined;
-        }
-      }
 
       // Home runs the full agent, so the Subagents pick rides there as to any
       // workspace.
@@ -147,12 +127,12 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
-          // The composer's own effort and fast-mode picks, which the thread
+          ...(speed ? { speed } : {}),
+          // The composer's own effort and speed picks, which the thread
           // this send starts keeps as its own.
           ...(reasoningEffortOverride !== undefined ? { reasoningEffortOverride } : {}),
-          ...(fastModeOverride !== undefined ? { fastModeOverride } : {}),
-          ...(stateWidgetSnapshots ? { widgetSnapshots: stateWidgetSnapshots } : {}),
+          ...(speedOverride !== undefined ? { speedOverride } : {}),
+          ...cards.options,
         },
       });
       // Clear the dashboard deck so cards don't linger after navigate.
@@ -165,8 +145,8 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
       console.error('Error with workspace:', error);
       toast({
         variant: 'destructive',
-        title: 'Error',
-        description: 'Failed to access workspace. Please try again.',
+        title: t('common.error'),
+        description: t('dashboard:workspaceFailed'),
       });
     } finally {
       setIsLoading(false);

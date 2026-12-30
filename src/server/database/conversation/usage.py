@@ -1,6 +1,7 @@
 """conversation_usages: the write-once per-run usage record."""
 
 import logging
+from collections.abc import Sequence
 from typing import Any, Dict, Optional, TypedDict
 
 from psycopg import AsyncConnection
@@ -36,6 +37,7 @@ async def create_usage_record(
                 "token_credits": float,
                 "infrastructure_credits": float,
                 "total_credits": float,
+                "credit_exempt": bool (optional; the work is not charged),
                 "created_at": datetime
             }
         conn: Optional connection (for transactions)
@@ -51,7 +53,7 @@ async def create_usage_record(
     (``TurnIdentity.recorded_as``). Who sent it is the ``user_id`` of the
     ``conversation_responses`` row ``conversation_response_id`` names, for a
     turn's row and a subagent's. A model call between turns (a compact, a
-    hand-off brief) is written under an id of its own that names no run row.
+    hand-off brief, a title) is written under an id of its own that names no run row.
     """
     refuse_holder(usage_data["user_id"], "usage record")
 
@@ -72,6 +74,7 @@ async def create_usage_record(
                 infrastructure_credits,
                 total_credits,
                 is_byok,
+                credit_exempt,
                 created_at
             ) VALUES (
                 %(conversation_usage_id)s,
@@ -87,6 +90,7 @@ async def create_usage_record(
                 %(infrastructure_credits)s,
                 %(total_credits)s,
                 %(is_byok)s,
+                %(credit_exempt)s,
                 %(created_at)s
             )
         """,
@@ -104,6 +108,7 @@ async def create_usage_record(
                 "infrastructure_credits": usage_data["infrastructure_credits"],
                 "total_credits": usage_data["total_credits"],
                 "is_byok": usage_data.get("is_byok", False),
+                "credit_exempt": usage_data.get("credit_exempt", False),
                 "created_at": usage_data["created_at"],
             },
         )
@@ -186,9 +191,10 @@ class ThreadUsageBreakdown(TypedDict):
     subagents: list[dict[str, Any]]
     services: list[dict[str, Any]]
     paid_services: list[dict[str, Any]]
+    threads: list[dict[str, Any]]
 
 
-# Each model call of a thread is one row of ``calls``: the per-call records
+# Each model call of the threads is one row of ``calls``: the per-call records
 # where a usage row has them, else its by_model entries (older writers), whose
 # payer is the row's is_byok and whose cache writes went unrecorded. A row
 # with neither adds no call. Non-'task' rows (turns, compacts, briefs between
@@ -197,6 +203,7 @@ _THREAD_USAGE_SQL = """
 WITH thread_rows AS MATERIALIZED (
     SELECT
         u.conversation_usage_id AS row_id,
+        u.conversation_thread_id AS thread_id,
         u.user_id = %(caller)s AS mine,
         u.msg_type = 'task' AS is_task,
         CASE WHEN u.msg_type = 'task' THEN u.token_usage->>'task_id' END AS task_id,
@@ -216,11 +223,12 @@ WITH thread_rows AS MATERIALIZED (
         COALESCE(u.token_usage->>'between_turns' = %(paid_data)s, FALSE) AS paid_data,
         u.created_at
     FROM conversation_usages u
-    WHERE u.conversation_thread_id = %(thread_id)s
+    WHERE u.conversation_thread_id = ANY(%(thread_ids)s::uuid[])
 ),
 recorded_calls AS (
     SELECT
         r.row_id,
+        r.thread_id,
         r.mine,
         r.total_credits - r.infrastructure_credits AS row_model_credits,
         r.is_task,
@@ -249,6 +257,7 @@ recorded_calls AS (
     UNION ALL
     SELECT
         r.row_id,
+        r.thread_id,
         r.mine,
         r.total_credits - r.infrastructure_credits,
         r.is_task,
@@ -271,7 +280,7 @@ recorded_calls AS (
 -- Another member's call counts in tokens only: who paid for it and what it
 -- cost are theirs, so it reads as payer 'member' with no cost or charge.
 calls AS (
-    SELECT c.mine, c.is_task, c.task_id, c.model,
+    SELECT c.thread_id, c.mine, c.is_task, c.task_id, c.model,
            CASE WHEN c.mine THEN c.billing_type ELSE 'member' END AS billing_type,
            c.input, c.cached, c.cache_write, c.output,
            CASE WHEN c.mine THEN c.cost ELSE 0 END AS cost,
@@ -286,27 +295,27 @@ calls AS (
     FROM recorded_calls c
 ),
 task_calls AS (
-    SELECT task_id,
+    SELECT thread_id, task_id,
            SUM(tokens)::bigint AS tokens,
            ROUND(SUM(cost), 6)::float8 AS list_value_usd,
            array_agg(DISTINCT billing_type ORDER BY billing_type) FILTER (WHERE mine)
                AS billing_types
     FROM calls
     WHERE is_task
-    GROUP BY task_id
+    GROUP BY thread_id, task_id
 ),
 task_rows AS (
-    SELECT task_id,
+    SELECT thread_id, task_id,
            COALESCE(ROUND(SUM(total_credits) FILTER (WHERE mine), 6), 0)::float8
                AS charged_credits,
            MIN(created_at) AS first_at,
            MAX(subagent_type) AS subagent_type
     FROM thread_rows
     WHERE is_task AND task_id IS NOT NULL
-    GROUP BY task_id
+    GROUP BY thread_id, task_id
 ),
 subagents AS (
-    SELECT r.task_id,
+    SELECT task_id,
            t.description,
            COALESCE(NULLIF(t.subagent_type, ''), r.subagent_type) AS subagent_type,
            COALESCE(c.tokens, 0) AS tokens,
@@ -315,9 +324,8 @@ subagents AS (
            COALESCE(c.billing_types, '{}'::text[]) AS billing_types,
            r.first_at
     FROM task_rows r
-    LEFT JOIN task_calls c USING (task_id)
-    LEFT JOIN subagent_tasks t
-      ON t.thread_id = %(thread_id)s AND t.task_id = r.task_id
+    LEFT JOIN task_calls c USING (thread_id, task_id)
+    LEFT JOIN subagent_tasks t USING (thread_id, task_id)
 )
 SELECT
     jsonb_build_object(
@@ -357,7 +365,31 @@ SELECT
         CROSS JOIN LATERAL jsonb_each(r.services) AS svc
         WHERE r.mine AND r.paid_data
         GROUP BY svc.key
-    ) d) AS paid_services
+    ) d) AS paid_services,
+    (SELECT COALESCE(jsonb_agg(h), '[]'::jsonb) FROM (
+        SELECT thread_id,
+               COALESCE(c.tokens, 0) AS tokens,
+               r.charged_credits,
+               r.last_at,
+               COALESCE(c.own_value_usd, 0) AS own_value_usd,
+               COALESCE(c.billing_types, '{}'::text[]) AS billing_types
+        FROM (
+            SELECT thread_id,
+                   COALESCE(ROUND(SUM(total_credits) FILTER (WHERE mine), 6), 0)::float8
+                       AS charged_credits,
+                   MAX(created_at) AS last_at
+            FROM thread_rows GROUP BY thread_id
+        ) r
+        LEFT JOIN (
+            SELECT thread_id,
+                   SUM(tokens)::bigint AS tokens,
+                   ROUND(SUM(cost) FILTER (WHERE billing_type NOT IN ('platform', 'member')), 6)
+                       ::float8 AS own_value_usd,
+                   array_agg(DISTINCT billing_type ORDER BY billing_type) FILTER (WHERE mine)
+                       AS billing_types
+            FROM calls GROUP BY thread_id
+        ) c USING (thread_id)
+    ) h) AS threads
 FROM (
     SELECT COALESCE(SUM(fresh_input), 0)::bigint AS input,
            COALESCE(SUM(cached), 0)::bigint AS cached,
@@ -380,27 +412,31 @@ CROSS JOIN (
 
 
 async def get_thread_usage_breakdown(
-    conversation_thread_id: str, *, caller: str, paid_data_verb: str
+    thread_ids: Sequence[str], *, caller: str, paid_data_verb: str
 ) -> ThreadUsageBreakdown:
-    """A thread's usage rows summed into the groups its breakdown shows: token
-    totals, model calls by (model, payer), each subagent task, the agent's
-    tool services, and the paid data calls its code made through the relay
-    (rows marked ``between_turns`` = ``paid_data_verb``), by the service each
-    row counts.
+    """The usage rows of one thread, or of several read as one, summed into
+    the groups a breakdown shows: token totals, model calls by (model, payer),
+    each subagent task, the agent's tool services, and the paid data calls its
+    code made through the relay (rows marked ``between_turns`` =
+    ``paid_data_verb``), by the service each row counts. ``threads`` is each
+    thread's own share, for those that have rows.
 
     A shared thread holds rows of several members, each recorded as its
     sender. Tokens count every row; costs, payers and tool and data calls
     count only ``caller``'s, since what another member spent is theirs.
 
     Summed in the database because a long thread holds thousands of rows,
-    each carrying its every call.
+    each carrying its every call. The planner cannot see how many calls a row
+    holds, so it takes the read for a large one and spends longer compiling it
+    than running it: hence ``jit`` off.
     """
     async with pool.get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
+        async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SET LOCAL jit = off")
             await cur.execute(
                 _THREAD_USAGE_SQL,
                 {
-                    "thread_id": conversation_thread_id,
+                    "thread_ids": list(thread_ids),
                     "caller": caller,
                     "paid_data": paid_data_verb,
                 },

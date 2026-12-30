@@ -41,6 +41,7 @@ from src.server.database.artifacts import (
 from src.server.database.workspace import get_workspace
 from src.server.database.workspace_file_blobs import fetch_blob
 from src.server.preview_proxy.page_bridge import bridge_for, is_html, with_bridge
+from src.server.services.artifacts.drive_links import drive_on
 from src.server.services.artifacts.grants import (
     ArtifactGrantError,
     is_member_grant,
@@ -288,6 +289,10 @@ async def _workspace_member_file(
         raise ArtifactFileUnavailable(f"artifact file lookup failed: {e}") from e
 
 
+async def _drive_on(stored: StoredVersionFile, viewer_id: str | None) -> bool:
+    return not stored.drive or await drive_on(stored.owner_id or "", viewer_id)
+
+
 async def _visitor_file(
     grant: str, seq: int, path: str, host_artifact_id: str | None
 ) -> StoredVersionFile | None:
@@ -323,7 +328,10 @@ async def _visitor_file(
         ) from e
     if stored is None or not await serves_public_links(stored.owner_id):
         return None
-    return stored
+    try:
+        return stored if await _drive_on(stored, None) else None
+    except AccountUnknown as e:
+        raise ArtifactFileUnavailable(f"account unreadable: {e}") from e
 
 
 async def _member_file(
@@ -331,7 +339,8 @@ async def _member_file(
 ) -> StoredVersionFile | None:
     """The file under a member's grant: as a visitor's, while the link still
     opens to members only and the viewer the grant names is still an active
-    member of the owner's organization, both read on every fetch."""
+    member of the owner's organization, and of the one team the link may name,
+    all read on every fetch."""
     try:
         member = await verify_file_grant(grant)
     except MemberGrantError as e:
@@ -361,7 +370,9 @@ async def _member_file(
     if stored is None:
         return None
     try:
-        admitted = await admits_member(member.viewer_id, stored.owner_id)
+        admitted = await admits_member(
+            member.viewer_id, stored.owner_id, stored.team_id
+        ) and await _drive_on(stored, member.viewer_id)
     except (AccountUnknown, HTTPException) as e:
         # Whose organization either account is in cannot be read: refused
         # as unavailable, never guessed.

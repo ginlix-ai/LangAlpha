@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -29,7 +30,7 @@ from harness.agent.tools.context_file_policy import (
 from harness.agent.tools.edit_match import FOLDED_EDIT_NOTE, not_found_error
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
-from harness.core.paths import lexical_path, logged_path
+from harness.core.paths import WSREF_PREFIX, lexical_path, logged_path
 from harness.agent.transcript.reading import READ_CHARS as TRANSCRIPT_READ_CHARS
 from harness.agent.transcript.reading import cut_window, is_segment
 from src.observability.private_errors import failure
@@ -48,12 +49,35 @@ VISUAL_EXTENSIONS = IMAGE_EXTENSIONS | DOCUMENT_EXTENSIONS
 # Type alias for operation callback
 OperationCallback = Callable[[dict[str, Any]], None]
 
-_ARTIFACT_SUFFIXES = (".html", ".htm")
+#: The files the agent writes for a reader, who comments on them: a page or a
+#: Markdown report. Code and data it writes along the way need no record.
+_ARTIFACT_SUFFIXES = (".html", ".htm", ".md", ".markdown")
+
+#: A workspace named in place of a folder, at the start or under one.
+_WSREF = re.compile(rf"(?:^@?|/){WSREF_PREFIX}/([^/]*)")
+
+
+def _refusal(backend: FilesystemBackend, file_path: str) -> str | None:
+    """Why no file tool takes ``file_path``, as its error result, or None."""
+    if named := _WSREF.search(file_path):
+        # The app's links and the files a user adds from another workspace may
+        # name one so. Taken as a path it is a folder nobody made: a read finds
+        # nothing, and a write would make it.
+        workspace_id = named[1]
+        return (
+            f"ERROR: `{WSREF_PREFIX}/{workspace_id}/` stands for a workspace's folder and is not a path. "
+            f"`la workspaces list --include-home` shows the folder and the computer of workspace {workspace_id}: "
+            "use the file's path there."
+        )
+    if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
+        logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
+        return f"ERROR: Access denied: {file_path} is not in allowed directories"
+    return None
 
 
 async def _record_creator(workspace_dir: str, normalized_path: str) -> None:
-    """Name the turn's thread the creator of an HTML file it wrote in its own
-    workspace folder, where comments on the file go by default.
+    """Name the turn's thread the creator of a page or report it wrote in its
+    own workspace folder, where comments on the file go by default.
 
     Never raises: the write already happened, and a file with no creator only
     falls through to the next destination, as every file does on a host that
@@ -96,9 +120,16 @@ def _edited(text: str | None, old_string: str, new_string: str, replace_all: boo
     return resolution.apply(text, new_string)
 
 
-def _with_note(message: str, admission: Admission | None) -> str:
-    note = admission.text if admission is not None else None
-    return f"{message}\n\n{note}" if note else message
+def _with_notes(message: str, admission: Admission | None, *notes: str | None) -> str:
+    said = [message, admission.text if admission is not None else None, *notes]
+    return "\n\n".join(n for n in said if n)
+
+
+def _save_note(backend: FilesystemBackend, normalized_path: str) -> str | None:
+    """What the route that holds the file has said of a save to it, if any."""
+    route_for = getattr(backend, "route_for", None)
+    note_for = getattr(route_for(normalized_path), "save_note_for", None) if route_for else None
+    return note_for(normalized_path) if note_for else None
 
 
 def read_clipped_marker(cap: int, first: int, next_line: int, file_path: str, max_lines: int) -> str:
@@ -125,7 +156,7 @@ def create_filesystem_tools(
     ``CompositeFilesystemBackend`` that adds store-backed memory routing;
     the tools see a uniform interface either way. ``record_creators`` is for
     tools on the turn's own computer, whose workspace folder is the turn's.
-    ``agent_md`` is the notebook this agent keeps (``agent_md_for``).
+    ``agent_md`` is the one this agent keeps (``agent_md_for``).
     """
 
     async def _admit(
@@ -200,10 +231,8 @@ def create_filesystem_tools(
                     normalized_path=logged_path(normalized_path),
                 )
 
-                if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                    error_msg = f"Access denied: {file_path} is not in allowed directories"
-                    logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                    return f"ERROR: {error_msg}"
+                if (refused := _refusal(backend, file_path)) is not None:
+                    return refused
 
                 file_type = "image" if suffix in IMAGE_EXTENSIONS else "document"
                 return f"Loading {file_type}: {file_path}"
@@ -218,10 +247,8 @@ def create_filesystem_tools(
                 limit=limit,
             )
 
-            if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                error_msg = f"Access denied: {file_path} is not in allowed directories"
-                logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                return f"ERROR: {error_msg}"
+            if (refused := _refusal(backend, file_path)) is not None:
+                return refused
 
             start_offset = offset or 0
             max_lines = limit or DEFAULT_READ_LINES
@@ -365,10 +392,8 @@ def create_filesystem_tools(
                 size=len(content),
             )
 
-            if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                error_msg = f"Access denied: {file_path} is not in allowed directories"
-                logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                return f"ERROR: {error_msg}"
+            if (refused := _refusal(backend, file_path)) is not None:
+                return refused
 
             admission = await _admit(normalized_path, file_path, lambda _before: content)
             if admission is not None and admission.refused:
@@ -408,7 +433,7 @@ def create_filesystem_tools(
             else:
                 bytes_written = len(content.encode("utf-8"))
                 message = f"Wrote {bytes_written} bytes to {lexical_path(normalized_path)}"
-            return _with_note(message, admission)
+            return _with_notes(message, admission, _save_note(backend, normalized_path))
 
         except Exception as e:
             mark_sandbox_raised(e)
@@ -440,10 +465,8 @@ def create_filesystem_tools(
                 replace_all=replace_all,
             )
 
-            if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                error_msg = f"Access denied: {file_path} is not in allowed directories"
-                logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                return f"ERROR: {error_msg}"
+            if (refused := _refusal(backend, file_path)) is not None:
+                return refused
 
             # An empty string occurs between every character, so the backends
             # would count it as a match: with replace_all the file came back
@@ -491,7 +514,7 @@ def create_filesystem_tools(
             if result.get("folded"):
                 logger.info("Edit folded old_string", file_path=logged_path(file_path))
                 message = f"{message}\n{FOLDED_EDIT_NOTE}"
-            return _with_note(message, admission)
+            return _with_notes(message, admission, _save_note(backend, normalized_path))
 
         except Exception as e:
             mark_sandbox_raised(e)

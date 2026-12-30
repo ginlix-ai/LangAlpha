@@ -3,7 +3,10 @@
 const { app, Menu, nativeImage } = require('electron')
 
 const { shownBadge } = require('./desktopSettings')
+const language = require('./language')
 const { offers, shownKey } = require('./packItems')
+
+const { t } = language
 
 // What the app wants the user to come back for, said where the OS says it: the
 // Dock badge and Dock menu on macOS, a dot on the taskbar button and a jump list
@@ -34,10 +37,10 @@ function validate(raw) {
   }
 }
 
-function threadLabel(t) {
-  const title = t.title.replace(/\s+/g, ' ').trim() || 'Untitled thread'
+function threadLabel(thread) {
+  const title = thread.title.replace(/\s+/g, ' ').trim() || t('thread.untitled')
   const short = title.length > 48 ? `${title.slice(0, 47)}…` : title
-  return `${PREFIX[t.state]} ${short}`
+  return `${PREFIX[thread.state]} ${short}`
 }
 
 /**
@@ -46,12 +49,14 @@ function threadLabel(t) {
  */
 function dockTemplate(attention, { onNewThread, onGlance, onOpen, packs = null }) {
   const template = [
-    { label: 'New Thread', click: onNewThread },
-    ...(offers('market-glance', packs) ? [{ label: 'Market Glance', click: onGlance }] : []),
+    { label: t('menu.newThread'), click: onNewThread },
+    ...(offers('market-glance', packs) ? [{ label: t('menu.marketGlance'), click: onGlance }] : []),
   ]
   if (attention.threads.length) {
     template.push({ type: 'separator' })
-    for (const t of attention.threads) template.push({ label: threadLabel(t), click: () => onOpen(t.path) })
+    for (const thread of attention.threads) {
+      template.push({ label: threadLabel(thread), click: () => onOpen(thread.path) })
+    }
   }
   return template
 }
@@ -100,7 +105,7 @@ function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen,
     const shown = n > 0 ? shownBadge(badge(), traits) : 'off'
     if (traits.badge === 'overlay') {
       const win = getMainWindow()
-      if (win && !win.isDestroyed()) win.setOverlayIcon(shown === 'off' ? null : overlayDot(), shown === 'off' ? '' : `${n} waiting`)
+      if (win && !win.isDestroyed()) win.setOverlayIcon(shown === 'off' ? null : overlayDot(), shown === 'off' ? '' : t('thread.waiting', { count: n }))
     } else if (shown === 'dot') {
       app.dock.setBadge(DOCK_DOT)
     } else {
@@ -119,15 +124,15 @@ function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen,
     // Rebuilt only when it changed: the page reports on every feed event, and
     // a Dock menu rebuilt under an open menu closes it.
     const offered = packs()
-    const key = JSON.stringify([current.threads, shownKey(offered)])
+    const key = JSON.stringify([current.threads, shownKey(offered), language.current()])
     if (key !== lastDockKey) {
       lastDockKey = key
       app.dock.setMenu(Menu.buildFromTemplate(dockTemplate(current, { onNewThread, onGlance, onOpen, packs: offered })))
     }
   }
 
-  /** The packs offered changed: a Dock menu already set is set again if that moves it. */
-  function packsChanged() {
+  /** The packs offered or the language changed: a Dock menu already set is set again if that moves it. */
+  function refreshMenu() {
     if (lastDockKey !== null) drawDockMenu()
   }
 
@@ -144,12 +149,12 @@ function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen,
       arguments: `${devApp}--command=new-thread`,
       iconPath: process.execPath,
       iconIndex: 0,
-      title: 'New Thread',
-      description: 'Start a new thread',
+      title: t('menu.newThread'),
+      description: t('thread.newDescription'),
     }])
   }
 
-  return { set, drawBadge, installUserTasks, packsChanged }
+  return { set, drawBadge, installUserTasks, refreshMenu }
 }
 
 module.exports = { createAttention, validate, dockTemplate, dotBitmap, threadLabel }

@@ -6,9 +6,8 @@ import { UNSAFE_NavigationContext, useNavigate, type NavigateOptions } from 'rea
  * component last rendered with.
  *
  * react-router's functional `setSearchParams` hands the updater the params of
- * the render it came from, and the router moves its location inside a
- * transition, so a state change made in the same tick renders first, on the
- * old location. Two writers in one page (the market page dropping the link's
+ * the render it came from, which a write made since has already left behind.
+ * Two writers in one page (the market page dropping the link's
  * params as it applies them, and its chat dropping `?thread` for the
  * workspace that link moved to) then each start from the old URL, and the
  * second puts back what the first took out. The router's history always holds

@@ -416,7 +416,7 @@ export async function disconnectMcpOauth(name: string) {
   return data as { ok: boolean };
 }
 
-export interface McpOauthSchemaRefreshResult {
+export interface McpToolRefreshResult {
   server_name: string;
   status: string;
   error: string;
@@ -424,12 +424,12 @@ export interface McpOauthSchemaRefreshResult {
   discovered_at: string | null;
 }
 
-/** Host-side re-discovery of an OAuth server's tool schemas. */
-export async function refreshMcpOauthSchemas(
+/** Ask a remote server for its tool list now, whatever it signs in with. */
+export async function refreshMcpServerTools(
   name: string,
-): Promise<McpOauthSchemaRefreshResult> {
-  const { data } = await api.post<McpOauthSchemaRefreshResult>(
-    `/api/v1/mcp/servers/${name}/oauth/refresh-schemas`,
+): Promise<McpToolRefreshResult> {
+  const { data } = await api.post<McpToolRefreshResult>(
+    `/api/v1/mcp/servers/${name}/refresh-tools`,
   );
   return data;
 }

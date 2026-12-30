@@ -125,7 +125,7 @@ async def test_a_pin_of_another_model_on_a_claude_code_thread_runs_as_before(mon
     runs asked again for a Claude Code turn, or asked at all for a user with
     no Claude Code pin."""
     config, placement = await _resolve(
-        monkeypatch, {"preferred_model": "claude-sonnet-5-5-code"}, [_custom("desk", "claude-haiku-5-5")], placed=None,
+        monkeypatch, {"preferred_model": "claude-sonnet-5-6-code"}, [_custom("desk", "claude-haiku-5-5")], placed=None,
         signed_in={"claude-haiku-5-5"},
     )
     assert config.claude_code and config.subagents.resolved.definitions["desk"].model == "claude-haiku-5-5"
@@ -168,10 +168,10 @@ async def test_a_pin_signs_in_with_whatever_token_runs_the_workspaces_turns(own,
 @pytest.mark.parametrize(
     ("model", "roles", "pinned"),
     [
-        pytest.param("claude-sonnet-5-5-code", None, True, id="a-claude-code-pin"),
+        pytest.param("claude-sonnet-5-6-code", None, True, id="a-claude-code-pin"),
         pytest.param("gpt-6.1-terra", None, False, id="changed-to-another-model"),
         pytest.param(None, None, False, id="removed"),
-        pytest.param("claude-sonnet-5-5-code", ["chief_of_staff"], False, id="moved-off-the-analyst"),
+        pytest.param("claude-sonnet-5-6-code", ["chief_of_staff"], False, id="moved-off-the-analyst"),
     ],
 )
 async def test_a_subagent_counts_as_pinned_only_by_the_pin_it_has_now(model, roles, pinned):

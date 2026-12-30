@@ -493,6 +493,11 @@ class SandboxRuntime(ABC):
             f"{type(self).__name__} does not support replacing the sandbox env"
         )
 
+    # The regular expression a platform Secret's placeholder matches in full,
+    # for a provider that gives each sandbox a placeholder of its own; None
+    # where every sandbox holds the one the rollout registered.
+    platform_secret_pattern: ClassVar[str | None] = None
+
     async def update_secrets(self, secrets: dict[str, str]) -> None:
         """Attach provider-managed secret bindings; providers without support raise."""
         raise NotImplementedError(
@@ -503,6 +508,15 @@ class SandboxRuntime(ABC):
         """Refresh and return lifecycle state; defaults to ``get_state``."""
 
         return await self.get_state()
+
+    async def release_memory(self) -> bool:
+        """Let go of the memory a stopped sandbox still holds, keeping its disk.
+
+        True when nothing is held any more; False, with nothing done, where the
+        sandbox is not at rest, since letting go would end its work. A kind
+        whose stop keeps no memory has nothing to do.
+        """
+        return True
 
     async def note_activity(self) -> None:
         """Count use the provider cannot see, such as an open preview, as activity.
@@ -790,8 +804,8 @@ class SandboxProvider(ABC):
     # Whether its sandboxes see this host's loopback under another name, so a
     # loopback relay base must be rewritten for them to dial it.
     reaches_host_through_alias: ClassVar[bool] = False
-    # False for a backend that caps how long a sandbox runs, so a computer on it
-    # cannot be kept always-on.
+    # Whether a computer on it may be kept always-on, which a hosted provider
+    # bills for around the clock, or cannot do past its cap on one run.
     holds_always_on: ClassVar[bool] = True
     # The environment variable naming this backend's platform-secret namespace,
     # a deployment-unique prefix so two deployments sharing one provider
@@ -888,6 +902,12 @@ class SandboxProvider(ABC):
             f"{type(self).__name__} does not support platform secrets"
         )
 
+    @classmethod
+    def sandbox_id_for(cls, computer_id: str) -> str | None:
+        """The id a sandbox created for *computer_id* takes, known before the
+        create; None where the provider hands one out."""
+        return None
+
     @abstractmethod
     async def create(
         self,
@@ -907,6 +927,9 @@ class SandboxProvider(ABC):
             tier: Resource tier name (provider-resolved; may be ignored by
                 providers without tiered sizing).
             auto_stop_minutes: Auto-stop interval override in minutes (0 disables).
+            kwargs: What only some providers read: ``mcp_packages``, and
+                ``computer_id``, the computer it is for, which a provider with
+                a ``sandbox_id_for`` needs.
         """
         ...
 
@@ -960,13 +983,25 @@ class SandboxProvider(ABC):
         ...
 
     async def remove_abandoned(self, ref: str) -> bool:
-        """Delete *ref*, a sandbox a create of this provider gave up on.
+        """Delete *ref*, a sandbox no computer names any more: one a create of
+        this provider gave up on, or one a computer left when it moved away.
 
         True once nothing answers to *ref*; False while the backend refuses to
-        delete it yet, as it does mid-transition. Only a provider that reports
-        abandoned sandboxes (``harness.core.sandbox.abandoned``) has any.
+        delete it yet, as it does mid-transition. A provider whose creates
+        report a sandbox by another name than its id (``abandoned``) looks up
+        both.
         """
-        raise NotImplementedError(f"{type(self).__name__} reports no abandoned sandboxes")
+        if not self.recreatable:
+            raise NotImplementedError(f"{type(self).__name__} never deletes a machine")
+        try:
+            await (await self.get(ref)).delete()
+        except Exception as e:
+            if self.classify_error(e) is SandboxFailureKind.SANDBOX_GONE:
+                return True
+            if self.is_transition_in_progress(e):
+                return False
+            raise
+        return True
 
     def is_transient_error(self, exc: Exception) -> bool:
         """Return True if *exc* is a transient error that may be retried.

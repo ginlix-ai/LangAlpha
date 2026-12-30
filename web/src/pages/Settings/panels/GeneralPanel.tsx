@@ -8,7 +8,7 @@ import TimezonePicker from '@/components/TimezonePicker';
 import { updateCurrentUser } from '@/api/user';
 import { useUser } from '@/hooks/useUser';
 import { useLocale } from '@/hooks/useLocale';
-import { applyLocale } from '@/hooks/useLocaleChoice';
+import { useChooseLocale } from '@/hooks/useLocaleChoice';
 import { isSupported } from '@/lib/locale';
 import { deviceTimezone } from '@/lib/deviceTimezone';
 import { queryKeys } from '@/lib/queryKeys';
@@ -28,15 +28,16 @@ const LOCALES = [
 /** General: language and timezone, where links open in the desktop app, and
  *  the page tips and getting-started guide. */
 export function GeneralPanel() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { toast } = useToast();
   const reportFailure = useSaveFailureToast();
   const copy = useSettingCopy();
   const queryClient = useQueryClient();
   const { user: authUser } = useUser();
-  // The select shows the language the UI is actually in: a `locale` cookie
-  // outranks the stored value (useSyncUserLocale), so the two can differ.
+  // The select shows the language the UI is actually in, which a pick whose
+  // save failed, or one just made on another device, leaves unlike the stored one.
   const activeLocale = useLocale();
+  const chooseLocale = useChooseLocale();
   const { replayGuides, resetOnboarding } = useOnboarding();
   const languageId = useId();
   // The pick shows at once; the account catches up when the save lands.
@@ -53,7 +54,6 @@ export function GeneralPanel() {
     scope: { id: 'current-user' },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.user.me() }),
   });
-  const saveUser = (fields: Record<string, string>) => reportFailure(updateUser(fields));
 
   return (
     <>
@@ -64,8 +64,7 @@ export function GeneralPanel() {
             value={activeLocale}
             onChange={(e) => {
               const next = e.target.value;
-              if (isSupported(next)) void applyLocale(i18n, next);
-              void saveUser({ locale: next });
+              if (isSupported(next)) chooseLocale(next);
             }}
           >
             {LOCALES.map((item) => (

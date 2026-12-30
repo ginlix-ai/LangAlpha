@@ -57,14 +57,18 @@ export interface ChartThemeColors {
   baselineDownFill2: string;
 }
 
-/** The extended-session washes, the same in a theme's token sources and its literal mirror. */
-const EXT_WASH = {
+/** The session and RSI fills, the same in a theme's token sources and its literal mirror. */
+const CHART_FILLS = {
   dark: {
+    rsiTop: 'rgba(230,230,228,0.2)',
+    rsiBottom: 'rgba(230,230,228,0.02)',
     extBgPre: 'rgba(251,191,36,0.08)',       // amber/yellow pre-market
     extBgPost: 'rgba(59,130,246,0.10)',      // dark blue after-hours
     extBgOvernight: 'rgba(139,92,246,0.10)', // violet overnight
   },
   light: {
+    rsiTop: 'rgba(54,54,53,0.2)',
+    rsiBottom: 'rgba(54,54,53,0.02)',
     extBgPre: 'rgba(217,119,6,0.05)',        // amber/yellow pre-market
     extBgPost: 'rgba(30,64,175,0.06)',       // dark blue after-hours
     extBgOvernight: 'rgba(109,40,217,0.11)', // violet overnight; stronger than after-hours, which it follows with no gap
@@ -89,15 +93,13 @@ const CHART_SOURCES: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '--color-loss',
     volumeUp: 'rgba(63,185,80,0.3)',
     volumeDown: 'rgba(248,81,73,0.3)',
-    ...EXT_WASH.dark,
+    ...CHART_FILLS.dark,
     extVolumeUp: 'rgba(63,185,80,0.15)',
     extVolumeDown: 'rgba(248,81,73,0.15)',
     watermark: 'rgba(230,230,228,0.05)',
     profileBand: '--color-chart-1',
     profilePeak: '--color-chart-5',
     rsiLine: '--color-accent-primary',
-    rsiTop: 'rgba(233,149,74,0.2)',
-    rsiBottom: 'rgba(233,149,74,0.02)',
     baselineUp: '--color-profit',
     baselineUpFill1: 'rgba(63,185,80,0.2)',
     baselineUpFill2: 'rgba(63,185,80,0.02)',
@@ -113,15 +115,13 @@ const CHART_SOURCES: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '--color-loss',
     volumeUp: 'rgba(26,127,55,0.25)',
     volumeDown: 'rgba(207,34,46,0.25)',
-    ...EXT_WASH.light,
+    ...CHART_FILLS.light,
     extVolumeUp: 'rgba(26,127,55,0.12)',
     extVolumeDown: 'rgba(207,34,46,0.12)',
     watermark: 'rgba(31,31,30,0.04)',
     profileBand: '--color-chart-1',
     profilePeak: '--color-chart-5',
     rsiLine: '--color-accent-primary',
-    rsiTop: 'rgba(208,125,51,0.2)',
-    rsiBottom: 'rgba(208,125,51,0.02)',
     baselineUp: '--color-profit',
     baselineUpFill1: 'rgba(26,127,55,0.15)',
     baselineUpFill2: 'rgba(26,127,55,0.02)',
@@ -141,15 +141,13 @@ export const CHART_THEME: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '#F85149',
     volumeUp: 'rgba(63,185,80,0.3)',
     volumeDown: 'rgba(248,81,73,0.3)',
-    ...EXT_WASH.dark,
+    ...CHART_FILLS.dark,
     extVolumeUp: 'rgba(63,185,80,0.15)',
     extVolumeDown: 'rgba(248,81,73,0.15)',
     watermark: 'rgba(230,230,228,0.05)',
     profileBand: '#3987E5',
     profilePeak: '#D55181',
     rsiLine: '#E9954A',
-    rsiTop: 'rgba(233,149,74,0.2)',
-    rsiBottom: 'rgba(233,149,74,0.02)',
     baselineUp: '#3FB950',
     baselineUpFill1: 'rgba(63,185,80,0.2)',
     baselineUpFill2: 'rgba(63,185,80,0.02)',
@@ -165,15 +163,13 @@ export const CHART_THEME: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '#CF222E',
     volumeUp: 'rgba(26,127,55,0.25)',
     volumeDown: 'rgba(207,34,46,0.25)',
-    ...EXT_WASH.light,
+    ...CHART_FILLS.light,
     extVolumeUp: 'rgba(26,127,55,0.12)',
     extVolumeDown: 'rgba(207,34,46,0.12)',
     watermark: 'rgba(31,31,30,0.04)',
     profileBand: '#2A78D6',
     profilePeak: '#E87BA4',
     rsiLine: '#D07D33',
-    rsiTop: 'rgba(208,125,51,0.2)',
-    rsiBottom: 'rgba(208,125,51,0.02)',
     baselineUp: '#1A7F37',
     baselineUpFill1: 'rgba(26,127,55,0.15)',
     baselineUpFill2: 'rgba(26,127,55,0.02)',

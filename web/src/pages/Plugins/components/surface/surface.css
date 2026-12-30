@@ -1,3 +1,5 @@
+@reference '../../../../styles/tokens.css';
+
 /* The Plugins page list and detail vocabulary (Surface.tsx, DetailPage.tsx).
    Plain classes rather than utilities because every list and every
    detail page shares them, and one place to tune a 34px cell beats five. */
@@ -807,13 +809,12 @@
     min-width: 0;
     flex-wrap: nowrap;
     overflow-x: auto;
-    scrollbar-width: none;
+    @apply scrollbar-none;
     padding: 9px 0;
     margin-block: -9px;
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
     mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
   }
-  .list-controls-pills::-webkit-scrollbar { display: none; }
   .list-controls .surface-chip { flex-shrink: 0; }
   /* 44px to the finger, 26px to the eye. */
   .list-controls .surface-chip,

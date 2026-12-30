@@ -653,3 +653,52 @@ def test_a_steers_id_opens_its_words_for_the_model_and_the_record_keeps_their_ow
 def test_a_steer_with_no_id_reads_as_its_words():
     assert _steer("s-1", "hi").read_as == "hi"
     assert _steer("s-1", "hi", ref="#2").read_as == "[#2] hi"
+
+
+def _with_card(content: str) -> SteeredReport:
+    """A steer sent with a card, from the request to the run that takes it."""
+    from src.server.handlers.chat.steering import steer_payload
+    from src.server.models.additional_context import WidgetContext
+    from src.server.services.report_back.steer import _steer_offer
+    from src.server.utils.widget_context import serialize_widget_contexts_for_metadata
+
+    card = WidgetContext(
+        widget_type="chat.mcp_app", widget_id="w1", label="Draw", text="<widget-context>picked 2024</widget-context>",
+        data={"year": 2024},
+    )
+    payload = steer_payload(content, "u-1", widget_contexts=serialize_widget_contexts_for_metadata([card]))
+    return _steer_offer({"hook_outbox_id": "s1", "payload": payload})
+
+
+@pytest.mark.parametrize("words", ["Which year?", ""])
+def test_a_steers_card_is_read_after_its_words_and_shown_beside_them(words):
+    """The words stay the sender's own for whoever shows or searches them,
+    and every later reader of the message still gets the card."""
+    from harness.agent.claude_code.mid_turn import mid_turn_messages
+    from harness.agent.transcript.steer_text import sent_steers, written
+
+    message = steers_ahead_message([_with_card(words), _steer("s2", "Go on.")], "run-A")
+
+    block = "<system-reminder>\n<widget-context>picked 2024</widget-context>\n</system-reminder>"
+    read = f"{words}\n\n{block}" if words else block
+    assert f"1. {read}\n2. Go on." in message.content
+    entry, plain = message.additional_kwargs["steering_delivered"]["messages"]
+    assert entry["content"] == words
+    (card,) = entry["widget_contexts"]
+    # The state keeps what a reader draws, not the card's raw data.
+    assert card["label"] == "Draw" and "data" not in card
+    assert "widget_contexts" not in plain
+    assert [s.read_as for s in sent_steers(message)] == [read, "Go on."]
+    assert mid_turn_messages(message) == [read, "Go on."]
+    assert [w.text for w in written(message)] == [t for t in (words, "Go on.") if t]
+
+
+def test_a_card_stays_with_its_steer_behind_a_report():
+    from harness.agent.middleware.steering import _steering_message
+    from harness.agent.transcript.steer_text import sent_steers
+
+    message, _ = _steering_message([_with_card("Which year?"), _R1], "run-A", 0.0)
+
+    (sent,) = sent_steers(message)
+    assert sent.text == "Which year?"
+    assert "picked 2024" in sent.attached

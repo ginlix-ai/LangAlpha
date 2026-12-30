@@ -122,6 +122,10 @@ class SpecNotChangeable(RuntimeError):
     """The machine's size is its owner's to set, so no tier change applies to it."""
 
 
+class KindMoveRefused(RuntimeError):
+    """The computer cannot be moved to another provider as it is."""
+
+
 class SpecChangeLostError(RuntimeError):
     """Another request took the change over; this runner stops before it touches the machine."""
 

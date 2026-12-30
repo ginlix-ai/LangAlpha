@@ -35,6 +35,7 @@ _SCAN_ROOTS = (
     SRC / "server" / "services" / "home_placement.py",
     SRC / "server" / "app" / "threads",
     SRC / "llms" / "claude_code.py",  # QUEUE_EVENT_TYPE
+    SRC / "harness" / "agent" / "wire.py",  # COMPUTER_WAIT_EVENT_TYPE
 )
 
 CHECKPOINT_PROJECTED = {
@@ -81,6 +82,8 @@ LIVE_ONLY = {
     "workspace_status",  # sandbox bring-up progress
     "turn_held",  # a send waiting behind a thread mutation, before admission
     "warning",
+    "computer_wait",  # a tool call trying its computer again; a turn that
+    # pauses for it says so in its run_end and its thread's status
     "retry",  # recoverable-error notice, run restarts
     "steering_accepted",  # only on the steering POST's own stream; the
     # steer's durable twin is its steering_delivered or steering_returned
@@ -92,6 +95,8 @@ LIVE_ONLY = {
     "run_end",  # post-CAS terminal frame closing the run stream (I6)
     "replay_done",  # replay sentinel
     "history_page",  # paged replay header: oldest turn sent, older remain
+    "task_frames_omitted",  # paged replay stand-in for a settled task's
+    # transcript, built at read time (replay/deferred.py)
     "fork_divider",  # built at read time like history_page: where a fork's
     # borrowed turns end and its own begin, with each source's current state
     "snapshot",  # read-time cursors for the runs replay could not project;

@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AccountTuningDefaults } from '../AccountTuningDefaults';
 import { queryKeys } from '@/lib/queryKeys';
+import { featuresQuery } from '@/hooks/useFeatures';
+import type { FeaturesResponse } from '@/api/features';
 
 /**
  * Summarizing a long thread after a break is on until the user turns it off,
@@ -34,9 +36,13 @@ vi.mock('@/api/user', () => ({
 
 const LABEL = 'Summarize long threads after a break';
 
-function renderDefaults() {
+function renderDefaults({ suggestions = true } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   queryClient.setQueryData(queryKeys.user.preferences(), { model_preference: server.state.stored });
+  queryClient.setQueryData(featuresQuery.queryKey, {
+    packs: [],
+    features: suggestions ? [{ key: 'prompt_suggestions', enabled: true }] : [],
+  } as unknown as FeaturesResponse);
   return render(
     <QueryClientProvider client={queryClient}>
       <AccountTuningDefaults metadata={{}} validModelNames={new Set()} compactionProfiles={null} />
@@ -65,5 +71,30 @@ describe('AccountTuningDefaults: summarizing after a break', () => {
     await waitFor(() => expect(server.updatePreferences).toHaveBeenCalledTimes(2));
     expect(server.updatePreferences.mock.lastCall?.[0]).toEqual({ model_preference: { cold_compaction: null } });
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
+  });
+});
+
+describe('AccountTuningDefaults: what a suggested next message reads', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    server.state.stored = {};
+  });
+
+  it('follows who pays until one is chosen, and again once Automatic is', async () => {
+    renderDefaults();
+    const pick = screen.getByRole('combobox', { name: 'Suggested next message' });
+    expect(pick).toHaveDisplayValue('Automatic');
+
+    fireEvent.change(pick, { target: { value: 'thread' } });
+    await waitFor(() => expect(server.updatePreferences.mock.lastCall?.[0]).toEqual({ model_preference: { suggestion_context: 'thread' } }));
+    await waitFor(() => expect(pick).toHaveDisplayValue('Full conversation'));
+
+    fireEvent.change(pick, { target: { value: '' } });
+    await waitFor(() => expect(server.updatePreferences.mock.lastCall?.[0]).toEqual({ model_preference: { suggestion_context: null } }));
+  });
+
+  it('is not offered with suggestions off', () => {
+    renderDefaults({ suggestions: false });
+    expect(screen.queryByRole('combobox', { name: 'Suggested next message' })).not.toBeInTheDocument();
   });
 });

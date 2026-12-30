@@ -81,7 +81,7 @@ async def test_the_owner_sees_the_dashboards_version_and_the_one_visitors_see():
 
     from src.server.app.artifacts import records
 
-    counts = AsyncMock(return_value=SimpleNamespace(open=0, unread=0))
+    counts = AsyncMock(return_value=SimpleNamespace(open=0, unread=0, total=0))
     with patch.object(records.artifacts_db, "comment_counts", counts):
         answer = await records._response(_record(), "owner", "owner")
     assert (answer.latest_seq, answer.shared_seq) == (5, 3)
@@ -121,7 +121,7 @@ async def test_a_chart_has_one_record_whatever_the_spelling_and_needs_no_compute
         shared_at=None, files=None, kept_at=None, shared_seq=0,
     )
     ensure, find = AsyncMock(return_value=chart), AsyncMock(return_value=None)
-    counts = AsyncMock(return_value=type("C", (), {"open": 0, "unread": 0})())
+    counts = AsyncMock(return_value=type("C", (), {"open": 0, "unread": 0, "total": 0})())
     with (
         patch(_GETWS, AsyncMock(return_value=home)),
         patch.object(records.artifacts_db, "ensure_record", ensure),
@@ -218,7 +218,7 @@ async def test_a_symbols_charts_are_every_timeframe_its_workspace_holds(owner):
     home = {"workspace_id": _WS, "user_id": "owner", "status": "unbound"}
     charts = [_chart("NVDA:1day"), _chart("NVDA:15min")]
     listed = AsyncMock(return_value=charts)
-    counts = AsyncMock(return_value=type("C", (), {"open": 2, "unread": 1})())
+    counts = AsyncMock(return_value=type("C", (), {"open": 2, "unread": 1, "total": 4})())
     with (
         patch(_GETWS, AsyncMock(return_value=home)),
         patch.object(records.artifacts_db, "list_chart_records", listed),
@@ -230,9 +230,12 @@ async def test_a_symbols_charts_are_every_timeframe_its_workspace_holds(owner):
     assert resp.status_code == 200
     body = resp.json()
     assert list(body) == ["charts"]
-    assert [(c["path"], c["kind"], c["open_comments"], c["unread"]) for c in body["charts"]] == [
-        ("NVDA:1day", "chart", 2, 1),
-        ("NVDA:15min", "chart", 2, 1),
+    assert [
+        (c["path"], c["kind"], c["open_comments"], c["unread"], c["comment_count"])
+        for c in body["charts"]
+    ] == [
+        ("NVDA:1day", "chart", 2, 1, 4),
+        ("NVDA:15min", "chart", 2, 1, 4),
     ]
     listed.assert_awaited_once_with(_WS, "NVDA")
 
@@ -292,6 +295,8 @@ async def test_a_new_chief_of_staff_chat_is_offered_only_for_a_file_its_owner_ho
     access = Access("owner", object() if shared else None)
     found = SimpleNamespace(
         default=(None, "new"),
+        automatic=(None, "new"),
+        bots=(),
         artifact=artifact,
         bound=None,
         beside=None,
@@ -301,6 +306,7 @@ async def test_a_new_chief_of_staff_chat_is_offered_only_for_a_file_its_owner_ho
     with (
         patch.object(records, "reached", AsyncMock(return_value=(artifact, access))),
         patch.object(records.artifacts_db, "destinations", AsyncMock(return_value=found)),
+        patch.object(records, "user_feature_enabled", AsyncMock(return_value=False)),
     ):
         resp = await records.get_destinations(artifact.artifact_id, "owner", beside=None)
     assert resp.home_workspace_id == (get_home_workspace_id("owner") if offered else None)

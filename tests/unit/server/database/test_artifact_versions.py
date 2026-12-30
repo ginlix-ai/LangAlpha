@@ -194,7 +194,7 @@ def _wrote(mock_cursor) -> bool:
 
 def _same_as_latest(monkeypatch, *files: artifacts.VersionFile) -> None:
     monkeypatch.setattr(
-        versions, "_hashes", AsyncMock(return_value={f.path: f.sha256 for f in files})
+        versions, "_held", AsyncMock(return_value={f.path: artifacts.HeldFile(f.sha256) for f in files})
     )
 
 
@@ -204,6 +204,7 @@ async def _publish(read: artifacts.ReadBasis, files, **over):
             "user_id": _U,
             "artifact_id": _A,
             "read": read,
+            "shown": artifacts.Shown(read.revision, None, None),
             "files": files,
             "title": None,
             "label": None,
@@ -451,7 +452,7 @@ async def test_stopping_keeping_only_stops_keeping(mock_cursor):
     with pytest.raises(artifacts.ArtifactNotFound):
         await artifacts.stop_keeping(user_id=_U, artifact_id=_A)
 
-    assert "SET kept_at = NULL FROM" in _sql(mock_cursor)[0]
+    assert "SET kept_at = NULL WHERE" in _sql(mock_cursor)[0]
 
 
 @pytest.mark.asyncio

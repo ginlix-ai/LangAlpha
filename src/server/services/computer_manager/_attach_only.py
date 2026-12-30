@@ -29,4 +29,11 @@ def refuse_start(computer_id: str) -> None:
         raise ComputerNotRunning(f"computer {computer_id} is not running")
 
 
-__all__ = ["ComputerNotRunning", "attach_only", "attaching_only", "for_every_acquire", "refuse_start"]
+__all__ = [
+    "ComputerNotRunning",
+    "SandboxNotRunning",
+    "attach_only",
+    "attaching_only",
+    "for_every_acquire",
+    "refuse_start",
+]

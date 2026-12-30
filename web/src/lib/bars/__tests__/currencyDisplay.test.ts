@@ -4,6 +4,7 @@ import type { BarPrice } from 'lightweight-charts';
 import {
   chartPriceFormat,
   currencyForSymbol,
+  currencyMark,
   currencySymbol,
   formatMoney,
   formatPrice,
@@ -203,6 +204,20 @@ describe('quotePlaces', () => {
   it("keeps a CN fund's 0.001 tick, and an index level at two", () => {
     expect(quotePlaces('510300.SH', { currency: 'CNY', assetClass: 'fund', price: 4.092 })).toBe(3);
     expect(quotePlaces('^GSPC', { price: 0.5 })).toBe(2);
+  });
+});
+
+describe('currencyMark', () => {
+  it('is what formatMoney prints ahead of the figure', () => {
+    for (const locale of ['en-US', 'zh-CN']) {
+      for (const code of ['USD', 'HKD', 'CNY', 'GBP', 'JPY', 'CHF', null]) {
+        const [head, tail] = formatMoney(12, code, locale).split('12.00');
+        expect(currencyMark(code, locale)).toBe(head.trim());
+        expect(tail).toBe('');
+      }
+    }
+    expect(currencyMark('CNY', 'en-US')).toBe('CN¥');
+    expect(currencyMark('CNY', 'zh-CN')).toBe('¥');
   });
 });
 

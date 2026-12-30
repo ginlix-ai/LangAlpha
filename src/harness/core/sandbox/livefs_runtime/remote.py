@@ -68,18 +68,30 @@ def fail(code: int) -> OSError:
 
 
 _tls: Any = None
+_tls_stamp: tuple[int, int] | None = None
 _tls_lock = threading.Lock()
+
+
+def _ca_stamp() -> tuple[int, int] | None:
+    try:
+        st = os.stat(os.environ["SSL_CERT_FILE"])
+    except (KeyError, OSError):
+        return None
+    return (st.st_mtime_ns, st.st_size)
 
 
 def tls_context() -> Any:
     """One TLS context for every connection the daemon opens: loading the CA
-    store costs about as much CPU as a handshake."""
-    global _tls
+    store costs about as much CPU as a handshake. Loaded again when the file
+    changes, as it does under a daemon a paused computer brings back on a host
+    whose egress proxy signs with another certificate."""
+    global _tls, _tls_stamp
     with _tls_lock:
-        if _tls is None:
+        stamp = _ca_stamp()
+        if _tls is None or stamp != _tls_stamp:
             import ssl
 
-            _tls = ssl.create_default_context()
+            _tls, _tls_stamp = ssl.create_default_context(), stamp
         return _tls
 
 
@@ -237,9 +249,13 @@ class Remote:
         if wait > 0:
             time.sleep(wait)
 
-    @classmethod
-    def _throttled_for(cls, resp: http.client.HTTPResponse) -> float:
-        return cls.throttle_wait(resp.getheader("Retry-After"))
+    @staticmethod
+    def _throttled_for(resp: http.client.HTTPResponse) -> float:
+        try:
+            after = float(resp.getheader("Retry-After") or "1")
+        except (TypeError, ValueError):
+            after = 1.0
+        return min(max(after, 0.0), 1.0) + random.uniform(0.0, 0.2)
 
     # --- requests -------------------------------------------------------
 
@@ -301,6 +317,7 @@ class Remote:
         headers: dict | None = None,
         call: str | None = None,
         attempts: int = 2,
+        within: float | None = None,
     ) -> tuple[int, http.client.HTTPResponse, bytes]:
         """Send one request, sending it again only where that cannot apply it twice.
 
@@ -309,8 +326,14 @@ class Remote:
         bytes left, the server may have applied it with the answer lost, and
         a copy would meet its own precondition as a conflict, or remove a
         file made since. A 401 or 429 comes before any handler runs, so every
-        method is sent again after one.
+        method is sent again after one. ``within``: seconds from now past
+        which nothing is sent again, for a caller with a deadline of its own.
         """
+        until = None if within is None else time.monotonic() + within
+
+        def late(after: float = 0.0) -> bool:
+            return until is not None and time.monotonic() + after >= until
+
         tries = 0
         throttled = 0.0
         fresh = False
@@ -341,12 +364,12 @@ class Remote:
             except _Failed as failed:
                 conn.http.close()
                 tries += 1
-                if method != "GET" or failed.timeout or tries >= attempts:
+                if method != "GET" or failed.timeout or tries >= attempts or late():
                     raise fail(errno.EIO) from None
                 fresh = True
                 continue
             self._give_back(conn)
-            if resp.status == 401 and tries < attempts - 1:
+            if resp.status == 401 and tries < attempts - 1 and not late():
                 tries += 1
                 with self._lock:
                     self._mtime = None
@@ -356,9 +379,10 @@ class Remote:
             # the answer, not a pace.
             if resp.status == 429 and throttled < THROTTLE_BUDGET_S and code_of(data) is None:
                 wait = self._throttled_for(resp)
-                time.sleep(wait)
-                throttled += wait
-                continue
+                if not late(wait):
+                    time.sleep(wait)
+                    throttled += wait
+                    continue
             return resp.status, resp, data
 
     def prepared(self, action: str, params: dict) -> tuple[str, dict]:
@@ -377,11 +401,3 @@ class Remote:
         """Read the token file again on the next request (a 401)."""
         with self._lock:
             self._mtime = None
-
-    @staticmethod
-    def throttle_wait(retry_after: str | None) -> float:
-        try:
-            after = float(retry_after or "1")
-        except (TypeError, ValueError):
-            after = 1.0
-        return min(max(after, 0.0), 1.0) + random.uniform(0.0, 0.2)

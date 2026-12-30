@@ -7,7 +7,8 @@ they match on the claim. These run the single statements on Postgres: the old
 start is refused and the row stays the new start's.
 """
 
-from unittest.mock import ANY, AsyncMock, patch
+import asyncio
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -479,6 +480,8 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
     async def unavailable(*args, **kwargs):
         raise worker.SSHConnectError("timeout", "offline")
 
+    raced = asyncio.Event()
+
     async def lose_race(key, *, on_start_claimed, claim_guard):
         # A competing start already failed after our read, restoring Minimal.
         claim = await try_claim_computer_for_start(key)
@@ -487,6 +490,7 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
             start_failure={"code": "auth_failed", "message": "denied"},
         )
         assert await try_claim_computer_for_start(key, guard=claim_guard) is None
+        raced.set()
 
     async def fail_fast(key, *, on_start_claimed, claim_guard):
         claim = await try_claim_computer_for_start(key, guard=claim_guard)
@@ -540,6 +544,9 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 policy.side_effect = HTTPException(403)
             elif failure in {"lost_race", "recovered"}:
                 await worker.resume(cid)
+                # The scanner moves on once it sees the competing claim, which
+                # can be before that start has failed.
+                await asyncio.wait_for(raced.wait(), 10)
                 manager.start_computer.assert_awaited_once()
                 assert (await get_computer(cid))["status"] == "stopped"
                 if failure == "recovered":
@@ -569,6 +576,57 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 assert row["status"] == "running"
                 assert cid not in await jobs.outstanding()
                 assert await jobs.enqueue(row, ("documents",))
+
+
+async def test_a_workspace_start_during_a_switch_settles_it(seed_user, test_db_pool):
+    """Opening a workspace can win the claim of a computer stopped to switch its
+    runtime. That start runs the new choice, not the one its caller read before
+    the stop, and its promotion ends the switch: the job is done, and the next
+    stop keeps the choice instead of taking it back."""
+    from contextlib import nullcontext
+
+    from src.server.database import runtime_upgrade as jobs
+    from src.server.services import runtime_upgrade as worker
+    from src.server.services.computer_manager import ComputerManager
+
+    user = seed_user["user_id"]
+    row = await create_computer(
+        user, kind="ssh", name="Opened mid switch", provider_config={"runtime_profile": "minimal"}
+    )
+    cid = str(row["computer_id"])
+    workspace = await create_workspace_on_computer(user, "Opened mid switch", cid)
+    ws_id = str(workspace["workspace_id"])
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='running', provider_ref='machine' WHERE computer_id=%s", (cid,)
+        )
+    manager = ComputerManager(config=MagicMock())
+    before = await manager.resolve_binding(ws_id)
+    assert await jobs.enqueue(await get_computer(cid), ())
+    assert await jobs.advance(cid, jobs.pending(await get_computer(cid)), "switching")
+    assert await update_computer_status(cid, "stopped")
+    full = {"runtime_profile": "full"}
+    assert await update_ssh_runtime(
+        cid, user_id=user, expected=before.provider_config, choice=full, decision_locked=True
+    )
+
+    binding, _ = await manager._claim_machine_for_start(before, from_status="stopped")
+    assert binding.provider_config == full
+    assert (binding.dir_name, binding.files_epoch) == (before.dir_name, before.files_epoch)
+    assert await update_workspace_status(
+        ws_id, "running", expected_computer_always_on=False, start_claim=binding.start_claim
+    )
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
+    ):
+        await worker.resume(cid)
+
+    assert cid not in await jobs.outstanding()
+    assert await update_computer_status(cid, "stopped")
+    settled = await get_computer(cid)
+    assert settled["provider_config"] == full
+    assert not {"runtime_upgrade", "ssh_runtime_before_upgrade"} & set(settled["config"])
 
 
 @pytest.mark.parametrize("locked", [False, True])

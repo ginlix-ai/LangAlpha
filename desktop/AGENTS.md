@@ -107,9 +107,10 @@ postinstall, so `require('electron')` now downloads the binary lazily on first u
 Left alone that turns a missing download into a stall in the middle of whatever
 first touched it; `install-electron` puts the fetch back at install time where a
 failure is a failed install. It is also why `allowBuilds` in `pnpm-workspace.yaml`
-lists only `sharp`: neither electron nor electron-builder has a build script to approve.
+approves only `sharp`: neither electron nor electron-builder has a build script. It turns
+down `electron-winstaller`, which prepares Squirrel.Windows installers and we ship NSIS.
 
-Minimum supported macOS is **12**, raised by Electron 38.
+Minimum supported macOS is **13**, raised by Electron 44.
 
 ## Two editions, one source
 
@@ -192,17 +193,22 @@ edition's output directory and refuses a parent holding several.
 | `src/origins.js` | what counts as ours: **by origin, never by path** |
 | `src/oauth.js` | system-browser OAuth, intercepted (below) |
 | `src/deeplink.js` | `langalpha://` scheme, for magic links clicked with the app closed, and integration logins, installs and console pages the browser hands back |
-| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below), and `setPacks` |
+| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl` / `restartRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below), and `setPacks` |
 | `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `video.js` the shown tab as H.264 for the stream's viewers (its page `encoder.html`, `encoder.js`, `encoderPreload.js`), `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
-| `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, the menu line. **Pure**, like `policy` |
+| `src/remoteControlRecovery.js` | restarting the helper: asked for, by itself when it is gone, and once when an older one is running (below) |
+| `src/remoteControlWindows.js`, `src/windowsPc.js` | the same for a Windows PC, through the server's own scripts (below) |
+| `src/remoteControlConsent.js` | the server a pairing may name and the native questions, for both |
+| `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, what the menu says it is doing, when a helper that is gone or older is restarted. **Pure**, like `policy` |
+| `src/language.js` | the language of the shell's own words, followed from the app's `locale` cookie, then the system's. Text a person reads goes in `src/locales/<locale>.json` and is read with `t()` where it is shown, never at module load. A page or dialog already open keeps the words it opened with, but the menu bar page loads again, since it words the notifications; a menu role goes through `role()`, since Electron words its roles in English only. A failed stack's message stays English, with its logs |
+| `src/pageCopy.js` | puts the words on the two local pages, which main opens with their section of the catalog in the query (`pageQuery`) |
 | `src/sender.js` | the window an IPC call came from, for the channels that answer only some pages; `appSenderWindow` for the ones that answer only the app's own main frame, `oursSenderWindow` for the ones the console's main frame may use too (the connector OAuth trio), `gatedIpc` to register a channel behind such a check |
 | `src/platformTraits.js` | every platform fact the menu bar, notification, login-item and closing code acts on, as one object (below). **Pure** |
 | `src/glance.js` | the menu bar feature's root: composes the menu bar window, its icon, notifications and attention, and answers the menu bar page's IPC |
 | `src/menubar.js` | the menu bar window: the panel on macOS and Windows, the Market Glance window on Linux, and its navigation policy |
 | `src/tray.js` | the menu bar icon and the lines beside it: layout per platform, rotation and refresh timers |
-| `src/trayMenu.js` | the icon's menu. **Pure** |
+| `src/trayMenu.js` | the icon's menu. **Pure**, but for the language it is worded in |
 | `src/panelGeometry.js` | where the panel opens, from the icon's bounds and the display. **Pure** |
 | `src/desktopSettings.js` | the desktop settings' shape, validation, merge and what each platform supports. **Pure** |
 | `src/desktopSettingsService.js` | the live settings: a patch applied and broadcast, `onChange` for each feature that acts on one, and their IPC |
@@ -250,6 +256,12 @@ because a drag region swallows the mouse for everything inside it. **None of thi
 testable from Playwright**: its mouse events are CDP synthesized and never reach the
 hit test that owns `-webkit-app-region`, and posting real CoreGraphics events needs
 macOS Accessibility permission. Changes here are checked by dragging the window.
+
+**The main window reopens as it was left**: size, place, maximized or full screen
+(`windowStatePersistence`, kept by Electron in the profile's `Local State` under the window's
+`name`). Electron moves it back on screen when the display it was on is gone. On Wayland the
+compositor places windows, so the place is not kept there. Two open windows with one name is a
+throw, so no other window takes `main`.
 
 **So the frame is feature-detected, not assumed.** After each app load the shell reads the
 page's own declaration, `<meta name="langalpha-window-chrome" content="reserves">` in
@@ -441,7 +453,7 @@ launchd keeps it up whether or not the app is open, and the app never talks to i
 directly. They share one folder, `~/Library/Application Support/<app name>/helper`:
 the app writes `pairing` there to ask for a pairing and reads `state` to see what the
 helper is doing. All the app does to the process itself is register and unregister
-its login item.
+its login item, and restart it (Recovery, below).
 
 - **Packaging.** `scripts/build.mjs` adds the binary at `Contents/MacOS/langalpha-helper`
   and a plist generated per edition (`scripts/launch-agent.mjs`) at
@@ -481,13 +493,73 @@ its login item.
   or never ends is undone: the item unregistered and the folder deleted, so no helper
   runs unpaired with nothing to turn it off.
 - **The menu** gets a Remote Control submenu with Pause and Resume while the Mac is
-  paired or the helper's item is on, refreshed by a light poll.
+  paired or the helper's item is on, refreshed by a light poll. A helper the app gave up
+  restarting reads Not connected.
+- **Recovery** (`remoteControlRecovery.js`). launchd can leave a helper down, and keeps
+  running one from an app since renamed or thrown away. A restart asks `launchctl
+  kickstart -k` first; where no new helper comes of it, it unregisters the item, waits
+  for the old helper to exit and registers again, which also has launchd use this app's
+  copy. In that order because macOS posts a notification at each register. The folder
+  stays. While the restart has the item off, the status still says `on`, since Finder
+  retires its folder for one that is off. Pause, turning off and a pairing agreed to end
+  a restart, so it never puts back an item the person took away; quitting waits for it
+  to be put back, and `item-away` in the folder has the next launch do it after a kill. On the poll, a paired helper gone for 15 seconds is restarted by
+  itself, three times at most until one has stayed up ten minutes; `recovery` in the
+  status then says `failed`. `restartRemoteControl` is the person's own, not counted. It
+  asks in a native dialog before it resumes a paused Mac, which script in a page must
+  not do alone, and opens Login Items where macOS holds the item.
 - **Updates.** launchd keeps the helper it started running when an update swaps the
   bundle, so the helper watches its own executable: once another file is in its
   place, it exits when no command, forward or pairing is under way (an hour at
-  most), and `KeepAlive` starts the new build. Nothing on the app's side.
+  most), and `KeepAlive` starts the new build. One started from another copy of the app sees
+  no such change, so once per launch the app restarts a helper older than the one it carries
+  (`langalpha-helper --version`): after two minutes, when the helper has no child process
+  (it runs each command as one) but `sftp-server`s with no file open and no CPU time used
+  between two looks, and no connection to a port on this Mac (a forward), or
+  an hour later regardless. Never the same or a newer one.
 - **IPC** answers only a window showing the app's own origin, like the connector
   OAuth channels.
+
+## Remote control of this PC (Preview)
+
+The helper is a Linux program, so on Windows it runs in a Linux environment (WSL). The
+app carries none of that: it runs the setup script the server gives anyone who connects
+a PC (`src/server/services/ssh_pairing/scripts/windows.ps1`), and the fix and uninstaller
+that script leaves in `%LOCALAPPDATA%\langalpha-computers\<deployment>`. A PC connected
+from PowerShell and one connected here are the same, and a fix to the setup needs no
+release. `src/remoteControlWindows.js` answers the same calls as the Mac's module;
+`src/windowsPc.js` is what it reads of the PC.
+
+- **Runs are unseen.** `LANGALPHA_APP`, holding the app's language, keeps a script from
+  asking anything. It prints `@step <name>` as it goes, `@paired` once the PC has the new
+  connection, and ends with `@result <name> [text]`. A result that is a question (`wsl_missing`, `held`,
+  `taken`, `broken`, and `paused` of the fix) is asked in a native dialog, and the
+  script run again with the answer in its environment. A script goes in on PowerShell's
+  input: the setup holds the pairing's code, and arguments are logged on many a PC; the
+  others would not run as files where a company's policy forbids those.
+- **One server's connection is the app's.** Each server a PC was connected to has its
+  own folder. A hosted build looks for its own server's, a self-hosted one for the server it
+  last connected the PC to, so neither shows or turns off another's. A setup for a new
+  server looks at that server's folder alone, and takes its place once it has connected.
+- **A page has to know of PCs.** `getRemoteControl` and `enableRemoteControl` work only for
+  one that passes `{ pc: true }`. A self-hosted server's page can be older than the app.
+- **Status** is read from that folder and, only while the environment runs, from the
+  helper's own state file in it: a look must not start one that is stopped or paused.
+  `last-seen` keeps which computer this is for when it is down. Windows brings the
+  environment back by itself within about a minute, so `recovery` says `restarting` for
+  90 seconds first.
+- **Never half on.** A setup that got as far as `connect` and fails, on a PC not connected
+  before, is disconnected again, which leaves the environment for the next try. Like one that
+  ended sooner it leaves nothing to undo, and answers `not_replaced`. After `@paired` the
+  answer is `failed`, and the page turns it off on leaving.
+- **Turning off** disconnects the PC and keeps its environment with the files in it. The
+  entry in Installed apps deletes those. Uninstalling the app removes neither.
+- **Without WSL** the setup installs it after Windows asks for permission, and answers
+  `needs_restart`. The app opens once by itself after the restart (`RunOnce`), and the
+  page carries on. The yes given before it holds for a day, once, for that server and
+  place, and only after the PC has restarted. Like the question itself, it names the
+  server and not the account.
+- Not on ARM: there is no environment for it yet.
 
 ## LangAlpha Files in Finder
 
@@ -502,7 +574,8 @@ in a dated folder beside it when preserving outstanding edits.
 `file-provider/` contains a sandboxed Swift host and a replicated File Provider
 extension. `scripts/sign-mac.mjs` builds both into Contents/Helpers on signed
 Mac builds with the helper and APPLE_TEAM_ID. Each edition has its own
-bundle identifiers and app group. Keep this tree out of the Electron signing
+bundle identifiers and app group. Finder and System Settings show the
+folder under the app's name (`filesLabel`). Keep this tree out of the Electron signing
 walk so its sandbox and group entitlements survive. The host takes credentials
 over stdin. Only the extension needs network access.
 
@@ -973,6 +1046,12 @@ build. **Supplying a feed is what makes electron-builder emit an update manifest
 at all.** Without it there is no manifest, and a build with no manifest installs
 perfectly and then never updates, which is why the build script fails hard when a
 feed was set but no manifest came out.
+
+**A Mac manifest also names the oldest macOS its app runs on** (`minimumSystemVersion`,
+`scripts/update-floor.mjs`), which electron-builder leaves out. An installed app refuses an
+update that needs a later macOS than it has; with nothing named, it would install one that
+cannot open. The value is read off the packaged app, so an Electron that raises the floor
+stops the build until its Darwin version is listed.
 
 **The feed is https** (`scripts/feed-url.mjs`, checked by both `build.mjs` and
 `write-build-config.mjs`), or `file://` or `http://` on loopback to rehearse an

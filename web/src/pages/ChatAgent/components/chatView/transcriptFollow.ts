@@ -1,6 +1,8 @@
 import { useCallback, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { AT_BOTTOM_PX, NEAR_BOTTOM_PX, createSettleWindow, isNearBottom } from '../../utils/scrollHelpers';
-import { anchorTop, findMessageElement, revealTop, type AnchorPart } from '../../utils/scrollDom';
+import { anchorTop, findMessageElement, revealTop, spotTop, type AnchorPart } from '../../utils/scrollDom';
+import { focusLandedMessage } from '../../utils/focusMessage';
+import { messageAt } from './searchMarks';
 import { INTENT_EVENTS, RELEASE_EVENTS, createStreamFollow, movesView, towardStart, type StreamFollow, type StreamFollowControls } from './streamFollow';
 
 /**
@@ -9,13 +11,19 @@ import { INTENT_EVENTS, RELEASE_EVENTS, createStreamFollow, movesView, towardSta
  * layout cannot strand it. 'bottom' rides the growing end; 'offset' converges
  * on a remembered scrollTop that is not reachable yet; 'anchor' keeps a bubble
  * under the viewport top (`delta` px into it, or its reply's start); 'reveal'
- * keeps a turn's deliverables deck in view as it unfolds.
+ * keeps a turn's deliverables deck in view as it unfolds; 'spot' keeps words
+ * inside a turn in view, with the turn's start where both fit.
  */
 export type PinTarget =
   | { mode: 'bottom' }
   | { mode: 'offset'; top: number }
   | { mode: 'anchor'; id: string; part?: AnchorPart; delta?: number }
-  | { mode: 'reveal'; id: string };
+  | { mode: 'reveal'; id: string }
+  | { mode: 'spot'; id: string; spot: Spot };
+
+/** Where some words of the transcript are now, read afresh each time since a
+ *  redraw replaces their nodes; null once they are gone. */
+export type Spot = () => Range | null;
 
 /** Where a tab was left: an offset, or the end of a transcript the reader was
  *  riding, which may have grown while the tab was away. */
@@ -48,6 +56,10 @@ export function pinTop(c: HTMLElement, pin: PinTarget): number | null {
     case 'offset': return pin.top;
     case 'reveal': return revealTop(c, pin.id);
     case 'anchor': return anchorTop(c, pin.id, pin.part, pin.delta);
+    case 'spot': {
+      const range = pin.spot();
+      return range && spotTop(c, pin.id, range);
+    }
   }
 }
 
@@ -153,6 +165,13 @@ export interface TranscriptFollow {
   /** Re-applies the held place for a resize carrying `growth` px of growth;
    *  false when no place is held. */
   reapply(growth: number): boolean;
+  /** Runs `commit`, which draws an older page above the reader before it
+   *  returns, and moves the view by as much in the same task, so what is on
+   *  screen stays where it is: a glide or a landing under way carries on from
+   *  there. A reader nothing carries or holds is then held on the bubble at
+   *  the view's top while the page's media lays out. A view that is not shown
+   *  cannot be measured, and its host owes the reader their place. */
+  prepend(commit: () => void): void;
   /** Carries a following reader toward the end for growth that is news: a
    *  turn running, its tail, or `chrome` (the main transcript's status lines
    *  and composer, which grow around the transcript rather than in it). */
@@ -195,9 +214,11 @@ export interface TranscriptFollow {
    *  finished under 'follow_start'. */
   landOnReply(id: string): void;
   /** A link's jump to message `id` (or `part` of it), under the viewport top
-   *  as a placement lands it, then focus there. False when this transcript
-   *  does not draw it. */
-  reveal(id: string, part?: AnchorPart): boolean;
+   *  as a placement lands it, then focus there. With a `spot`, those words
+   *  of the turn message `id` starts are brought into view too, and focus
+   *  goes to the message that says them. False when this transcript does not
+   *  draw it. */
+  reveal(id: string, part?: AnchorPart, spot?: Spot): boolean;
   /** The mobile top bar's tap: to the top, which is a place like any other. */
   toTop(): void;
 }
@@ -275,7 +296,7 @@ export function createTranscriptFollow({
     },
     attach(el, hold) {
       engine?.stop();
-      const own = createStreamFollow(el, following);
+      const own = createStreamFollow(el, following, claimed);
       c = el;
       engine = own;
       const releaseView = holdThroughViewResize(el, follow, hold);
@@ -296,6 +317,10 @@ export function createTranscriptFollow({
     },
     setLive(now) {
       const ended = live && !now;
+      // A turn starting takes a reader at the end with it: a place held there
+      // while the transcript was settled (`prepend`) would outlast it, since
+      // each growth of the reply renews the hold.
+      if (now && !live && following.current && pin.current && pin.current.mode !== 'bottom' && !engine?.landing) follow.unpin();
       live = now;
       tailing = ended;
       if (!ended) return tail.clear();
@@ -358,6 +383,18 @@ export function createTranscriptFollow({
       engine.jump(top);
       settle.arm();
       return true;
+    },
+    prepend(commit) {
+      const el = c;
+      const place = el?.clientHeight ? readPlace(el, true) : null;
+      if (!el || !engine || !place) return commit();
+      const top = () => findMessageElement(el, place.id)?.getBoundingClientRect().top;
+      const before = top();
+      const held = pin.current?.mode;
+      if (held === 'offset' || (!held && !follow.carrying)) follow.hold({ mode: 'anchor', ...place });
+      commit();
+      const after = top();
+      if (before !== undefined && after !== undefined && Math.abs(after - before) >= 1) engine.shift(after - before);
     },
     grew(chrome = false) {
       if (!engine || pin.current || !following.current || !(chrome || live || tailing)) return;
@@ -436,15 +473,17 @@ export function createTranscriptFollow({
       if ((pin.current && pin.current.mode !== 'bottom') || !following.current) return;
       follow.place({ mode: 'anchor', id, part: 'reply' }, { smooth: true, newest: true });
     },
-    reveal(id, part) {
+    reveal(id, part, spot) {
       // Only this transcript's own messages count: the threads kept mounted
       // behind it are hidden, and a message loaded from history is named by
       // its place there, so another can share its name.
       const el = c && findMessageElement(c, id);
       if (!c || !el) return false;
       const drawn = c.querySelectorAll('[data-message-id]');
-      if (!follow.place({ mode: 'anchor', id, part }, { smooth: true, newest: drawn[drawn.length - 1] === el })) return false;
-      el.focus({ preventScroll: true });
+      const pin: PinTarget = spot ? { mode: 'spot', id, spot } : { mode: 'anchor', id, part };
+      if (!follow.place(pin, { smooth: true, newest: drawn[drawn.length - 1] === el })) return false;
+      const words = spot?.();
+      focusLandedMessage((words && messageAt(words)) ?? el);
       return true;
     },
     toTop() {
@@ -461,7 +500,9 @@ export function createTranscriptFollow({
  * scroller shows), which opens at the end and holds it through the settle
  * window, as a thread does, or at `openAt`, a tab's place kept across a
  * switch. Growth is followed while `live`, and a history `loading` lands a
- * following reader at the end once it is in. A send pins nothing here: these
+ * following reader at the end once it is in, and any other on the bubble they
+ * were reading; so does the pane's return from hidden, when an older page
+ * landed in it meanwhile. A send pins nothing here: these
  * are narrow columns, where a reader's message under the top would leave most
  * of the view blank.
  */
@@ -474,8 +515,22 @@ export function useStreamFollow(
     view?: string;
     openAt?: () => TabPlace | null;
   },
-): StreamFollowControls & { holdPlace(count: number, commit: () => void): void; reveal(id: string): boolean; toTop(): void } {
+): StreamFollowControls & { holdPlace(count: number, commit: () => void): void; reveal(id: string, part?: AnchorPart, spot?: Spot): boolean; toTop(): void } {
   const followRef = useRef<TranscriptFollow | null>(null);
+  // The bubble at the view's top when the view last moved, and whether the
+  // reader is owed that place: the transcript changed while the pane was
+  // hidden, where nothing can be measured or scrolled.
+  const shownRef = useRef<ReturnType<typeof readPlace>>(null);
+  const owedRef = useRef(false);
+  const putBack = useCallback((follow: TranscriptFollow) => {
+    owedRef.current = false;
+    if (follow.following.current) {
+      follow.place({ mode: 'bottom' });
+    } else if (shownRef.current) {
+      follow.hold({ mode: 'anchor', ...shownRef.current });
+      follow.reapply(0);
+    }
+  }, []);
   useLayoutEffect(() => {
     followRef.current?.setLive(live);
   }, [live]);
@@ -484,12 +539,16 @@ export function useStreamFollow(
     const loaded = wasLoadingRef.current && !loading;
     wasLoadingRef.current = loading;
     const follow = followRef.current;
-    if (loaded && follow?.following.current) follow.place({ mode: 'bottom' });
-  }, [loading]);
+    if (!loaded || !follow) return;
+    if (scroller?.clientHeight) putBack(follow);
+    else owedRef.current = true;
+  }, [loading, scroller, putBack]);
   const opening = useEffectEvent(() => ({ live, saved: openAt?.() ?? null }));
   useLayoutEffect(() => {
     if (!scroller || !content) return;
     const follow = createTranscriptFollow();
+    shownRef.current = null;
+    owedRef.current = false;
     followRef.current = follow;
     const detach = follow.attach(scroller);
     const { live: liveNow, saved } = opening();
@@ -504,10 +563,12 @@ export function useStreamFollow(
       follow.engine?.resized();
       const growth = lastHeight >= 0 ? Math.max(0, height - lastHeight) : 0;
       lastHeight = height;
+      if (owedRef.current) return putBack(follow);
       if (!follow.reapply(growth) && growth > 0) follow.grew();
     });
     const onScroll = () => {
       follow.scrolled();
+      if (scroller.clientHeight && !owedRef.current) shownRef.current = readPlace(scroller, true);
     };
     const onIntent = (e: Event) => follow.intent(e);
     scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -521,18 +582,16 @@ export function useStreamFollow(
       for (const type of INTENT_EVENTS) scroller.removeEventListener(type, onIntent);
       ro.disconnect();
     };
-  }, [scroller, content, view]);
+  }, [scroller, content, view, putBack]);
   const rejoin = useCallback(() => followRef.current?.rejoin(), []);
   const landOnReply = useCallback((id: string) => followRef.current?.landOnReply(id), []);
-  const reveal = useCallback((id: string) => followRef.current?.reveal(id) ?? false, []);
+  const reveal = useCallback((id: string, part?: AnchorPart, spot?: Spot) => followRef.current?.reveal(id, part, spot) ?? false, []);
   const toTop = useCallback(() => followRef.current?.toTop(), []);
   const holdPlace = useCallback((_count: number, commit: () => void) => {
     const follow = followRef.current;
-    if (!follow || !scroller?.clientHeight || follow.following.current) return commit();
-    const place = readPlace(scroller, true);
-    if (place) follow.hold({ mode: 'anchor', ...place });
-    commit();
-    follow.reapply(0);
+    if (!follow) return commit();
+    if (!scroller?.clientHeight) owedRef.current = true;
+    follow.prepend(commit);
   }, [scroller]);
   return { rejoin, landOnReply, reveal, toTop, holdPlace };
 }

@@ -227,7 +227,7 @@ class Session:
                         sandbox_id, on_state_observed=on_state_observed
                     ),
                 )
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 if self.mcp_registry and self._owns_mcp_registry:
                     try:
                         await self.mcp_registry.disconnect_all()
@@ -272,7 +272,11 @@ class Session:
                         pass
                 self.mcp_registry = None
                 self._owns_mcp_registry = False
-                self.sandbox = None
+                failed, self.sandbox = self.sandbox, None
+                if failed.runtime is not None:
+                    # Created, then failed before any row named it: once
+                    # dropped here, nothing else would delete it.
+                    await failed.cleanup()
                 raise
 
             self.sandbox.mcp_registry = self.mcp_registry
@@ -282,6 +286,27 @@ class Session:
         self._initialized = True
 
         logger.debug("Session initialized", session=self.session_label)
+
+    async def open_unreachable(self, sandbox_id: str | None, error: Exception) -> None:
+        """Open for a turn that runs while the machine is away
+        (``Sandbox.open_unreachable``): the servers' tools are there and
+        every call on the computer fails at once. Nothing is dialed."""
+        global_registry = get_global_registry()
+        self._owns_mcp_registry = global_registry is None
+        self.mcp_registry = global_registry or MCPRegistry(self.config)
+        self._builtin_mcp_registry = self.mcp_registry
+        if self._owns_mcp_registry:
+            await self.mcp_registry.connect_all()
+        self.sandbox = Sandbox(
+            self.config,
+            None,
+            resource_tier=self.resource_tier,
+            computer_id=self.computer_id,
+        )
+        self.sandbox.sandbox_id = sandbox_id
+        self.sandbox.mcp_registry = self.mcp_registry
+        self.sandbox.open_unreachable(error)
+        self._initialized = True
 
     async def initialize_lazy(
         self,
@@ -598,7 +623,9 @@ class SessionManager:
         cls._sessions.pop(session_key, None)
 
     @classmethod
-    async def cleanup_session(cls, session_key: str) -> None:
+    async def cleanup_session(
+        cls, session_key: str, session: Session | None = None
+    ) -> None:
         """Clean up a specific session.
 
         Safe under concurrent callers: the final pop is identity-guarded
@@ -607,8 +634,10 @@ class SessionManager:
 
         Args:
             session_key: The machine whose session to clean up.
+            session: The one its caller means, cached still or not; without it,
+                whichever the machine has now.
         """
-        session = cls._sessions.get(session_key)
+        session = session or cls._sessions.get(session_key)
         if session is None:
             return
 

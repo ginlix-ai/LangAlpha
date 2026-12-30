@@ -245,6 +245,9 @@ class CompanyOverviewResponse(BaseModel):
     assetClass: Optional[str] = Field(
         None, description="Set to 'index' for an index, which has a level but no company fundamentals"
     )
+    asOfTs: Optional[int] = Field(
+        None, description="When these figures were read from the providers, Unix ms; earlier than the response on a cache hit"
+    )
     quote: Optional[Dict[str, Any]] = Field(None, description="Real-time quote data")
     performance: Optional[Dict[str, Any]] = Field(None, description="Price performance by period")
     analystRatings: Optional[Dict[str, Any]] = Field(None, description="Analyst rating distribution")

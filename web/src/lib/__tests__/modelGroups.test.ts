@@ -10,12 +10,12 @@ function groups(payers: Record<string, Payer>, models: Record<string, { models?:
 describe('modelGroups', () => {
   it("splits a brand's subscription models from its keyed ones, each a tab of its own", () => {
     const [anthropic] = groups(
-      { opus: 'credits', 'opus-oauth': 'subscription:claude-oauth' },
+      { opus: 'credits', 'opus-oauth': 'subscription:grok-oauth' },
       { anthropic: { display_name: 'Anthropic', models: ['opus', 'opus-oauth'] } },
     );
     expect(anthropic.label).toBe('Anthropic');
     expect(anthropic.connections).toEqual([
-      { id: 'subscription:claude-oauth', models: ['opus-oauth'], payer: 'subscription:claude-oauth' },
+      { id: 'subscription:grok-oauth', models: ['opus-oauth'], payer: 'subscription:grok-oauth' },
       { id: 'credits', models: ['opus'], payer: 'credits' },
     ]);
   });
@@ -30,7 +30,7 @@ describe('modelGroups', () => {
 
   it('puts the brands the user pays for themselves first, keeping catalog order otherwise', () => {
     const order = groups(
-      { opus: 'credits', glm: 'credits', grok: 'own_key', 'opus-oauth': 'subscription:claude-oauth' },
+      { opus: 'credits', glm: 'credits', grok: 'own_key', 'opus-oauth': 'subscription:grok-oauth' },
       { anthropic: { models: ['opus'] }, 'z-ai': { models: ['glm'] }, xai: { models: ['grok'] }, sub: { models: ['opus-oauth'] } },
     ).map((g) => g.id);
     expect(order).toEqual(['sub', 'xai', 'anthropic', 'z-ai']);

@@ -169,7 +169,7 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: helper
         run: |
-          rustup toolchain install
+          scripts/install-toolchain.sh
           scripts/build-macos.sh
 
       # notarytool takes the App Store Connect key as a file: @electron/notarize
@@ -261,7 +261,13 @@ jobs:
             exit 0
           fi
           spctl -a -vv -t exec "$app"
-          xcrun stapler validate "$app"
+          # Validating asks Apple for the ticket as well, and that request times out
+          # now and then.
+          for wait in 15 30 60 0; do
+            xcrun stapler validate "$app" && break
+            if [ "$wait" = 0 ]; then exit 1; fi
+            sleep "$wait"
+          done
           spctl -a -vv -t open --context context:primary-signature "$dmg"
 
       # "This build cannot update itself" is not something to learn from a user.

@@ -2,11 +2,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/utils';
-import { checkComputerRuntime, getBrowserInstallation, installComputerBrowser, repairComputerRuntime } from '../../utils/api';
+import { checkComputerRuntime, getBrowserInstallation, installComputerBrowser, repairComputerRuntime, turnOnAutomaticStart } from '../../utils/api';
 import { RuntimeHealth } from '../RuntimeHealth';
 
 vi.mock('../../utils/api', () => ({
-  checkComputerRuntime: vi.fn(), repairComputerRuntime: vi.fn(),
+  checkComputerRuntime: vi.fn(), repairComputerRuntime: vi.fn(), turnOnAutomaticStart: vi.fn(),
   getBrowserInstallation: vi.fn(), installComputerBrowser: vi.fn(),
 }));
 
@@ -35,6 +35,53 @@ it('only repairs after confirmation and reports active work', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Repair and restart' }));
   expect(repairComputerRuntime).toHaveBeenCalledWith('wsl');
   expect(await screen.findByRole('alert')).toHaveTextContent('Wait for work');
+});
+
+const WHOLE = { python: true, packages: true, files: true, browser: true, tools: true };
+
+it('turns automatic start back on without a restart or a question', async () => {
+  vi.mocked(checkComputerRuntime).mockResolvedValue({ ...WHOLE, automatic_start: false });
+  vi.mocked(turnOnAutomaticStart).mockResolvedValue({ automatic_start: true });
+  renderWithProviders(<RuntimeHealth id="pc" windows />);
+  await userEvent.click(screen.getByRole('button', { name: 'Check installation' }));
+  expect(await screen.findByText('1 thing needs fixing')).toBeVisible();
+  expect(screen.getByText('Turned off')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Fix 1 problem' }));
+  expect(await screen.findByText('Installation healthy')).toBeVisible();
+  expect(repairComputerRuntime).not.toHaveBeenCalled();
+});
+
+it('says where to go when the PC did not turn it back on', async () => {
+  vi.mocked(checkComputerRuntime).mockResolvedValue({ ...WHOLE, automatic_start: false });
+  vi.mocked(turnOnAutomaticStart).mockResolvedValue({ automatic_start: null });
+  renderWithProviders(<RuntimeHealth id="pc" windows />);
+  await userEvent.click(screen.getByRole('button', { name: 'Check installation' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Fix 1 problem' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('open the Start menu');
+  expect(screen.getByRole('button', { name: 'Fix 1 problem' })).toBeEnabled();
+});
+
+it('confirms a repair, and turns automatic start on before it cuts the connection', async () => {
+  vi.mocked(checkComputerRuntime).mockResolvedValue({ ...WHOLE, packages: false, automatic_start: false });
+  vi.mocked(turnOnAutomaticStart).mockResolvedValue({ automatic_start: true });
+  vi.mocked(repairComputerRuntime).mockResolvedValue({ computer_id: 'pc', status: 'starting', message: '' } as never);
+  renderWithProviders(<RuntimeHealth id="pc" windows />);
+  await userEvent.click(screen.getByRole('button', { name: 'Check installation' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Fix 2 problems' }));
+  expect(turnOnAutomaticStart).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Repair and restart' }));
+  await vi.waitFor(() => expect(repairComputerRuntime).toHaveBeenCalledWith('pc'));
+  expect(vi.mocked(turnOnAutomaticStart).mock.invocationCallOrder[0])
+    .toBeLessThan(vi.mocked(repairComputerRuntime).mock.invocationCallOrder[0]);
+});
+
+it('counts a PC that did not answer as not checked', async () => {
+  vi.mocked(checkComputerRuntime).mockResolvedValue({ ...WHOLE, automatic_start: null });
+  renderWithProviders(<RuntimeHealth id="pc" windows />);
+  await userEvent.click(screen.getByRole('button', { name: 'Check installation' }));
+  expect(await screen.findByText('Installation healthy')).toBeVisible();
+  expect(screen.getByText('Not checked')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Fix/ })).toBeNull();
 });
 
 it('installs from the optional row and refreshes the report without repairing Python', async () => {

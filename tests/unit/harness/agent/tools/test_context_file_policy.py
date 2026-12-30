@@ -28,6 +28,7 @@ from harness.agent.tools.context_file_policy import (
     weighted_prefix,
     weighted_size,
 )
+from harness.agent.filesystem_routes import refusing
 from harness.agent.tools.file_ops import create_filesystem_tools
 
 WORK_DIR = "/home/workspace"
@@ -290,24 +291,40 @@ async def test_a_split_computer_still_caps_both_tiers():
     assert "Note:" not in plain
 
 
-_MAPPED = "# Notes\n\n## Purpose\nx\n\n## Reusable\n\n## Deliverables\n- a\n\n## Open\n"
+_MAPPED = "# Notes\n\n## Goal\nx\n\n## Need to know\n- a\n\n## Ground rules\n"
 _LEGACY = "# 笔记\n\n## 用途与执行约定\nx\n\n## Key Findings\n- a\n"
 
 
 @pytest.mark.asyncio
-async def test_an_analyst_notebook_in_another_layout_is_asked_to_move():
+async def test_what_the_turn_may_not_save_to_is_never_written():
+    """Another workspace's memory has no route here, so without the backend's
+    own check the save reaches the mount, which cannot tell whose it is."""
+    backend = _make_backend(current="x", dir_name="Home")
+    write, edit = _tools(refusing(backend, {"workspace": "Not yours."}))
+    path = f"{WORK_DIR}/Macro/.agents/memory/a.md"
+
+    wrote = await write.ainvoke({"file_path": path, "content": "y"})
+    edited = await edit.ainvoke({"file_path": path, "old_string": "x", "new_string": "y"})
+
+    assert "Not yours." in wrote and "Not yours." in edited
+    backend.awrite_text.assert_not_awaited()
+    backend.aedit_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_analyst_agent_md_in_another_layout_is_asked_to_move():
     write, edit = _tools(_make_backend(current=_LEGACY + "END"), agent_md=WORKSPACE_AGENT_MD)
 
     wrote = await write.ainvoke({"file_path": "agent.md", "content": _LEGACY})
     edited = await edit.ainvoke({"file_path": "agent.md", "old_string": "END", "new_string": "end"})
 
     for result in (wrote, edited):
-        assert "Note: agent.md is not in the layout Workspace Notes gives" in result
-        assert "## Purpose, ## Reusable, ## Open, ## Deliverables" in result
+        assert "Note: agent.md is not in the layout your instructions give" in result
+        assert "## Goal, ## Ground rules, ## Need to know" in result
 
 
 @pytest.mark.asyncio
-async def test_a_notebook_in_the_four_sections_carries_no_layout_note():
+async def test_an_agent_md_in_the_three_sections_carries_no_layout_note():
     write, _edit = _tools(_make_backend(), agent_md=WORKSPACE_AGENT_MD)
 
     result = await write.ainvoke({"file_path": "agent.md", "content": _MAPPED})
@@ -316,7 +333,7 @@ async def test_a_notebook_in_the_four_sections_carries_no_layout_note():
 
 
 @pytest.mark.asyncio
-async def test_homes_notebook_keeps_its_own_layout():
+async def test_homes_agent_md_keeps_its_own_layout():
     """Home's agent.md is laid out by the Chief of Staff role, not the four sections."""
     write, _edit = _tools(_make_backend())
 
@@ -326,7 +343,7 @@ async def test_homes_notebook_keeps_its_own_layout():
 
 
 @pytest.mark.asyncio
-async def test_a_refused_notebook_in_another_layout_is_told_both():
+async def test_a_refused_agent_md_in_another_layout_is_told_both():
     backend = _make_backend(current=_LEGACY)
     write, _edit = _tools(backend, agent_md=WORKSPACE_AGENT_MD)
 
@@ -342,7 +359,7 @@ async def test_a_refused_notebook_in_another_layout_is_told_both():
 @pytest.mark.asyncio
 async def test_an_edit_that_keeps_an_over_limit_file_the_same_size_goes_through():
     """Only growth is refused, as every message says: renaming a heading in a
-    notebook still past the limit is how its rewrite starts."""
+    file still past the limit is how its rewrite starts."""
     current = _lines(MAX_AGENT_MD_SIZE + 500) + "## Key Findings"
     backend = _make_backend(current=current, edit_result={"success": True, "message": "Edited agent.md"})
     _write, edit = _tools(backend)
@@ -381,3 +398,21 @@ async def test_a_failed_read_leaves_the_write_unmeasured():
     backend.aedit_text.assert_awaited_once()
     assert not wrote.startswith("ERROR")
     assert edited == "Edited agent.md"
+
+
+@pytest.mark.asyncio
+async def test_a_save_carries_what_the_files_route_says_of_it():
+    """A shared workspace's memory asks for the save to be said in the reply."""
+    detail = f"{WORK_DIR}/.agents/memory/no_friday_launches.md"
+    backend = _make_backend(current="x")
+    backend.route_for = lambda p: (
+        SimpleNamespace(save_note_for=lambda _p: "Say it.") if p == detail else None
+    )
+    write, edit = _tools(backend)
+    for result in (
+        await write.ainvoke({"file_path": detail, "content": "rule"}),
+        await edit.ainvoke({"file_path": detail, "old_string": "x", "new_string": "y"}),
+    ):
+        assert result.endswith("\n\nSay it.")
+    plain = await write.ainvoke({"file_path": f"{WORK_DIR}/report.md", "content": "x"})
+    assert "Say it." not in plain

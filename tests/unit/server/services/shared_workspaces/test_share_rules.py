@@ -111,15 +111,16 @@ async def test_a_member_shares_a_thread_with_members_and_never_with_anyone(accou
 async def test_a_files_first_publish_takes_the_members_audience(accounts):
     from src.server.app.artifacts.models import PublishRequest
     from src.server.app.artifacts.records import publish_artifact
+    from src.server.database.artifacts import Shown
 
-    artifact = MagicMock(artifact_id="a1", audience=None)
+    artifact = MagicMock(artifact_id="a1", audience=None, audience_team_id=None, revision=4)
     set_audience = AsyncMock(return_value=MagicMock(artifact_id="a1", audience=ORGANIZATION))
     publish = AsyncMock(side_effect=RuntimeError("published"))
     with (
         patch(
-            "src.server.app.artifacts.records.reached_file",
+            "src.server.app.artifacts.records.reached_link",
             new_callable=AsyncMock,
-            return_value=(artifact, Access(HOLDER, SharedAccess(SHARED, OWNER, "member"))),
+            return_value=(artifact, Access(HOLDER, SharedAccess(SHARED, OWNER, "member")), None),
         ),
         patch("src.server.app.artifacts.records.artifacts_db.set_audience", set_audience),
         patch("src.server.app.artifacts.records.snapshot.publish", publish),
@@ -130,6 +131,7 @@ async def test_a_files_first_publish_takes_the_members_audience(accounts):
         "user_id": HOLDER,
         "artifact_id": "a1",
         "audience": ORGANIZATION,
+        "shown": Shown(4, None, None),
     }
     assert publish.await_args.args[0].audience == ORGANIZATION
     assert publish.await_args.kwargs["user_id"] == HOLDER

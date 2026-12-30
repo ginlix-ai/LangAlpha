@@ -19,11 +19,12 @@ from typing import Any, Iterable
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
-from harness.agent.transcript.classify import human_kind, is_run_boundary_message
+from harness.agent.transcript.classify import human_kind, is_close_out_reply, is_run_boundary_message
 from harness.agent.transcript.sender import MemberSender
 from harness.agent.transcript.steer_text import report_text, sent_steers
 from src.llms.attachment_payload import FILE_BLOCK_TYPES, IMAGE_BLOCK_TYPES
 from src.llms.model_identity import CATALOG_MODEL_KEY
+from src.llms.reply_end import noted_text, replies
 
 SCHEMA_VERSION = 2
 
@@ -103,11 +104,18 @@ def _emit_steering(message: HumanMessage, emit: Any) -> None:
         event = {"type": "user", "id": message.id, "text": reports, "steering": True, "report": True}
         emit(event, message)
     for steer in sent_steers(message):
-        event = {"type": "user", "id": message.id, "text": steer.text, "steering": True}
+        event = {"type": "user", "id": message.id, "text": steer.read_as, "steering": True}
         if steer.sender != "user":
             event["from"] = steer.sender
         if steer.member is not None:
             event["sender"] = steer.member.name
+        # Only where a reader could take the sender's words for what goes with
+        # them, or the reverse: how much of the text is theirs, and whether it
+        # carries comments.
+        if "<system-reminder>" in steer.read_as:
+            event["said_chars"] = len(steer.text)
+        if "<file-comments>" in steer.text:
+            event["comments"] = steer.comments
         emit(event, message)
 
 
@@ -180,6 +188,7 @@ def render_segment(
         segment.first_id = segment.first_id or message.id
         segment.last_id = message.id
 
+    ends = _ends(messages)
     for message in messages:
         if isinstance(message, HumanMessage):
             at = _turn_opened_at(message)
@@ -198,7 +207,7 @@ def render_segment(
             emit(event, message)
         elif isinstance(message, AIMessage):
             events: list[dict[str, Any]] = []
-            text = visible_text(message.content, attachments=False)
+            text = _said(message, ends)
             if text.strip():
                 events.append({"type": "assistant", "id": message.id, "text": text})
             for call in message.tool_calls or ():
@@ -253,6 +262,18 @@ def render_segment(
     return segment
 
 
+def _ends(messages: list[AnyMessage]) -> set[int]:
+    """The ``id()`` of each message a reply ends at. A hidden close-out's is
+    left out: that end is not the answer's."""
+    return {id(reply[-1]) for reply in replies(messages) if not is_close_out_reply(reply[-1])}
+
+
+def _said(message: AIMessage, ends: set[int]) -> str:
+    """The message's text, under a note where a reply ends there and stopped short."""
+    text = visible_text(message.content, attachments=False)
+    return noted_text(message, text) if id(message) in ends else text
+
+
 def segment_shape(
     number: int,
     messages: list[AnyMessage],
@@ -273,10 +294,11 @@ def segment_shape(
     segment needs.
     """
     parts = [f"{SCHEMA_VERSION}|{unit}|{number}|{previous}"]
+    ends = _ends(messages)
     for message in messages:
         part = f"{type(message).__name__}|{message.id}"
         if isinstance(message, AIMessage):
-            part += "|" + _checksum(visible_text(message.content, attachments=False))
+            part += "|" + _checksum(_said(message, ends))
             # Only when stamped, so a segment rendered before the stamp keeps
             # its shape and is not rendered again.
             if model := answered_on(message):

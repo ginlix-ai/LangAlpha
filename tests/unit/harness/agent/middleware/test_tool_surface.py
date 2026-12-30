@@ -69,7 +69,7 @@ def _summary(tool_changes: list | None = None) -> HumanMessage:
 
 _KEPT = AIMessage(
     content=[{"type": "thinking", "thinking": "", "signature": "sig-1"}, {"type": "text", "text": "ok"}],
-    response_metadata={"model_name": "claude-opus-5-5"},
+    response_metadata={"model_name": "claude-opus-5-6"},
 )
 _ADD_ORDER = {"type": "tool_addition", "tool": {"type": "tool_reference", "name": "place_order"}}
 
@@ -82,7 +82,7 @@ async def _call(messages, tools, surface, settings=None):
         return ModelResponse(result=[AIMessage("answer")])
 
     request = ModelRequest(
-        model=anthropic_model("claude-opus-5-5"),
+        model=anthropic_model("claude-opus-5-6"),
         messages=messages,
         system_prompt="You are a test agent.",
         state={TOOL_SURFACE_KEY: surface},
@@ -157,7 +157,7 @@ async def test_changes_a_compaction_block_does_not_record_are_stated_again():
 
 @pytest.mark.asyncio
 async def test_the_compaction_request_carries_the_array_and_nothing_new():
-    model = anthropic_model("claude-opus-5-5")
+    model = anthropic_model("claude-opus-5-6")
     surface = {"tools": [_wire(get_data)], "epoch": None, "offered": ["get_data"]}
     sent, update = await _call(
         [HumanMessage("first"), _KEPT, HumanMessage("second")],

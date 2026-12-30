@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
+import { rereadQueries } from '../lib/rereadQueries';
 
 /**
  * One blast radius for every mutation that changes what an MCP row looks like:
@@ -13,8 +14,8 @@ import { queryKeys } from '../lib/queryKeys';
  *
  * Exported because callers outside this module need the same radius without
  * re-deciding it: a bulk MCP action on the Plugins page reaching for the
- * plugin-wide fan-out instead would drop the skills and vault caches too, which
- * an MCP change cannot have altered.
+ * plugin-wide fan-out instead would drop the vault caches too, which an MCP
+ * change cannot have altered.
  *
  * The radius covers the cached probe verdicts (`queryKeys.mcp.probes`) on
  * purpose: a vault mutation answers their `missing_secrets`.
@@ -28,6 +29,8 @@ export function invalidateMcpFanout(qc: QueryClient) {
   // the list: the catalog beside it marks installed from plugin rows, which no
   // server or key change touches, and each read of it is the whole listing.
   qc.invalidateQueries({ queryKey: queryKeys.plugins.list() });
+  // A skill that needs a server is withheld where that server is off.
+  rereadQueries(qc, queryKeys.skills.all);
   // The subagents list says which preferred connectors are off or gone and
   // whether a brokerage is connected.
   qc.invalidateQueries({ queryKey: queryKeys.subagents.all });

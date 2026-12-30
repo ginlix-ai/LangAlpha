@@ -286,7 +286,9 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
       await m.explain.mutateAsync({ entryId: entry.id, seq, note });
       return true;
     } catch (err) {
-      say(refused(err, entry.name, t('drive:record.whyFailed')));
+      // What is already there is a reason, not a file of that name.
+      if (driveErrorType(err) === 'exists') toast({ variant: 'destructive', title: t('drive:record.whyGiven') });
+      else say(refused(err, entry.name, t('drive:record.whyFailed')));
       return false;
     }
   };

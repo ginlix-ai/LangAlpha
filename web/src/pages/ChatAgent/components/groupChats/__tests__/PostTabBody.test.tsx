@@ -31,11 +31,11 @@ vi.mock('../PostsPane', () => ({
 const ME = 'u-alan';
 const brief: ThreadPostFile = { file_id: 'f1', name: 'brief.md', mime_type: 'text/markdown', size: 10 };
 const message: ThreadPost = {
-  post_id: 'm1', thread_id: 'g1', text: 'Notes', to_bot: null, created_at: '2026-12-16T15:00:00Z', files: [brief],
+  post_id: 'm1', thread_id: 'g1', text: 'Notes', to_bots: [], created_at: '2026-12-16T15:00:00Z', files: [brief],
   author: { kind: 'member', user_id: 'u-bo', name: 'Bo' },
 };
 const comment = (id: string, author: ThreadPost['author'], extra: Partial<ThreadPost> = {}): ThreadPost => ({
-  post_id: id, thread_id: 'g1', text: `said ${id}`, to_bot: null, created_at: '2026-12-16T15:01:00Z', parent_id: 'm1', author, ...extra,
+  post_id: id, thread_id: 'g1', text: `said ${id}`, to_bots: [], created_at: '2026-12-16T15:01:00Z', parent_id: 'm1', author, ...extra,
 });
 const kit = { kind: 'bot' as const, user_id: ME, name: 'Alan', bot_id: 'kit', bot_name: 'Kit' };
 const bo = { kind: 'member' as const, user_id: 'u-bo', name: 'Bo' };

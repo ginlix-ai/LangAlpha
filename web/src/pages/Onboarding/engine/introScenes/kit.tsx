@@ -102,7 +102,7 @@ export function Region({
  * The chat composer (`ChatInput`), as the app draws it: a rounded card with
  * the text on top and attach / model / mic / send below. `text` replaces the
  * `placeholder` (a `Typed` while the user writes) and wraps, the box growing
- * a line at a time; `focused` gives it the accent edge the real one takes on
+ * a line at a time; `focused` gives it the graphite edge the real one takes on
  * focus; `chip` sits at its top, over the text (what the send carries: an
  * attached widget, the queued comments); the send button fills once there
  * is text, or once the message is `ready` without any (a queued comment can
@@ -138,7 +138,7 @@ export function InputDock({
       style={{
         ...(delay != null ? rv(delay) : null),
         background: 'var(--color-bg-card)',
-        borderColor: focused ? 'var(--color-accent-primary)' : 'var(--color-border-input)',
+        borderColor: focused ? 'var(--color-graphite)' : 'var(--color-border-input)',
       }}
     >
       {chip}

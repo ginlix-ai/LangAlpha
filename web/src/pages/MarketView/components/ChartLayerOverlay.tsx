@@ -310,7 +310,7 @@ export const ChartLayerOverlay = React.memo(function ChartLayerOverlay({
   };
 
   const ask = (info: LayerElementInfo) => {
-    const handled = composer.ask({
+    const handled = composer.ask?.({
       symbol: info.symbol,
       timeframe: info.timeframe,
       layerId: info.ref.layerId,
@@ -365,7 +365,7 @@ export const ChartLayerOverlay = React.memo(function ChartLayerOverlay({
           </div>
           <div className="chart-layer-card-title">{title}</div>
           {info.ref.note && <p className="chart-layer-card-note">{info.ref.note}</p>}
-          {pin ? (
+          {pin ? composer.ask && (
             <div className="chart-layer-card-actions">
               <button
                 type="button"

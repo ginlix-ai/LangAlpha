@@ -128,6 +128,8 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
   // Tracks the signed-in user across auth events so an account switch (e.g.
   // an email link for account B opened while A is logged in) can be detected.
   const lastUserIdRef = useRef<string | null>(null);
+  // Clears the drafts of whoever asked to log out, once they are signed out.
+  const clearDraftsRef = useRef<(() => void) | null>(null);
   const queryClient = useQueryClient();
 
   /** Sync user on actual sign-in: create/migrate + backfill fields. Seed React Query cache. */
@@ -217,6 +219,7 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
         resetStableNavOrder();
         resetSharedWorkspaceThreads();
         runAuthResets();
+        clearDraftsRef.current = null;
       }
       lastUserIdRef.current = sess?.user?.id ?? null;
       setSession(sess);
@@ -240,6 +243,10 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
         resetSharedWorkspaceThreads();
         runAuthResets();
         clearAuthToken();
+        // Here and not after signOut() resolves: a local one waits on the
+        // server after this, long enough for the next account to come in.
+        clearDraftsRef.current?.();
+        clearDraftsRef.current = null;
       }
     });
 
@@ -354,15 +361,25 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
   }, [sb]);
 
   const logout = useCallback(async () => {
-    // Taken while the user is still known, whose drafts these are, and run
-    // only once they are signed out: a failed sign-out leaves them signed in
-    // with their drafts. Only here, on a sign-out the user asked for: a
-    // session that lapses keeps them for the same user's return.
+    // Taken while the user is still known, whose drafts these are. Only here,
+    // on a sign-out the user asked for: a session that lapses keeps them for
+    // the same user's return.
+    const leaving = authGeneration();
     const clearDrafts = await composerDraftsClearer();
+    // The client signs out whatever session is stored when it is asked, so an
+    // account that came in meanwhile, from another tab, must stop this.
+    if (leaving !== authGeneration()) {
+      // Or nobody did: the session was refused as it was read, which signed
+      // them out before the drafts could be waiting on it.
+      if (!lastUserIdRef.current) clearDrafts();
+      return;
+    }
+    clearDraftsRef.current = clearDrafts;
     const { error } = await sb.auth.signOut();
-    if (!error) clearDrafts();
-    queryClient.clear();
-  }, [sb.auth, queryClient]);
+    // The server never heard it, so the client keeps this session. Whoever
+    // asked to log out still leaves this device, which needs no server.
+    if (error && leaving === authGeneration()) await sb.auth.signOut({ scope: 'local' });
+  }, [sb.auth]);
 
   // One check at a time: the portal may say it again while one is asking. Not
   // shared across a change of user, whose session the earlier check never saw.

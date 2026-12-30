@@ -1,4 +1,29 @@
 {
+  "computerWait": {
+    "reconnectingMac": "Reconnecting to your Mac",
+    "reconnectingNamed": "Reconnecting to {{name}}",
+    "reconnecting": "Reconnecting to the computer",
+    "offlineMac": "Your Mac is offline",
+    "offlineNamed": "{{name}} is offline",
+    "offline": "The computer is offline",
+    "offlineService": "Can't reach your computers",
+    "parked": "Your message sends when it's back",
+    "parkedService": "Your message sends when the connection is back",
+    "parkedOther": "The message sends when it's back",
+    "parkedOtherService": "The message sends when the connection is back",
+    "paused": "Paused until it's back",
+    "pausedService": "Paused until the connection is back",
+    "waitedMac": "Waited {{duration}} for your Mac",
+    "waitedNamed": "Waited {{duration}} for {{name}}",
+    "waited": "Waited {{duration}} for the computer",
+    "notSent": "Not sent. The computer was offline",
+    "answerNow": "Answer without it",
+    "answering": "Starting without the computer…",
+    "answerFailed": "Couldn't start it. It may already be running.",
+    "useCloud": "Use the cloud",
+    "cancel": "Cancel",
+    "stop": "Stop"
+  },
   "chat": {
     "statusBar": {
       "computer": "Computer: {{name}}",
@@ -11,7 +36,35 @@
       "restoring": "Restoring from storage"
     },
     "usagePanel": {
-      "tokens": "tokens",
+      "own": {
+        "whose": {
+          "oauth": "Your subscription",
+          "byok": "Your API key",
+          "mixed": "Your subscription and API key"
+        },
+        "value": "≈ {{amount}} at API prices",
+        "share": "{{whose}}: {{value}}",
+        "notCredits": "Separate from your credits",
+        "notCost": "Not part of the cost above",
+        "note": {
+          "oauth": "These calls ran on your own subscription, so {{brand}} didn't charge for them. The amount isn't a bill: it's what the same tokens would cost at API prices.",
+          "byok": "These calls ran on your own API key. Your provider bills you for them, not {{brand}}. The amount is an estimate at API prices.",
+          "mixed": "These calls ran on your own subscription and API key, so {{brand}} didn't charge for them. The amount is what the same tokens would cost at API prices. Your provider bills you only for the API key's part."
+        }
+      },
+      "bot": {
+        "scope": "Everything {{name}} has used",
+        "chat": "This chat",
+        "threads_one": "{{amount}} thread it started",
+        "threads_other": "{{amount}} threads it started",
+        "byThread": "By thread",
+        "untitled": "Untitled thread",
+        "unnamed_one": "and {{amount}} smaller thread",
+        "unnamed_other": "and {{amount}} smaller threads",
+        "deleted_one": "{{amount}} deleted thread",
+        "deleted_other": "{{amount}} deleted threads",
+        "computerNote": "How long computers were on while this chat or a thread it started was working. Threads deleted since aren't counted here. They also stay on for a while after, and for other threads, so their total running time is longer."
+      },
       "cacheHit": "{{percent}} cache hit",
       "runningNote": "The turn under way is added once it ends.",
       "loading": "Loading usage",
@@ -22,25 +75,10 @@
         "input": "Input",
         "output": "Output"
       },
-      "paidBy": "Paid by",
-      "estimate": "≈ {{amount}}",
-      "estimateNote": "Billed by your provider. ≈ is the API list price.",
-      "charged": "Charged",
-      "spent": "Spent",
-      "listValue": "Est. API value",
       "credits": "{{amount}} credits",
-      "spentAmount": "{{amount}} spent",
-      "chargedAmount": "{{amount}} charged",
-      "view": "Usage view",
-      "breakdown": "Breakdown",
-      "subagents": "Subagents",
       "empty": "Nothing used yet.",
       "subagent": "Subagent",
       "sections": {
-        "credits": "{{brand}} credits",
-        "serverKey": "Server keys",
-        "ownKeys": "Your keys",
-        "plans": "Your plans",
         "members": "Other members",
         "tools": "Web search and fetch"
       },
@@ -48,8 +86,6 @@
         "oauth": "Your plan",
         "mixed": "Several payers"
       },
-      "web": "Web",
-      "models": "Models",
       "calls_one": "{{amount}} call",
       "calls_other": "{{amount}} calls",
       "toolKinds": {
@@ -66,7 +102,50 @@
         "firecrawl_crawl": "Crawls",
         "firecrawl_map": "Site maps",
         "run_channel": "Channel runs"
-      }
+      },
+      "usage": "Usage",
+      "cost": "Cost",
+      "computer": "Computer",
+      "computerNote": "How long the computer was on while this thread was working. It also stays on for a while after, and for other threads, so its total running time is longer.",
+      "time": {
+        "underMinute": "<1 min",
+        "minutes": "{{amount}} min",
+        "hours": "{{amount}} hr"
+      },
+      "countOf": "{{name}} {{amount}}",
+      "estimate": "≈ {{amount}}",
+      "item": "Item",
+      "subagentCount_one": "{{amount}} subagent",
+      "subagentCount_other": "{{amount}} subagents",
+      "included": "{{amount}} of the total",
+      "dataChannels": {
+        "appstore": "App Store",
+        "company": "Company data",
+        "congress": "Congress trades",
+        "crypto": "Crypto",
+        "feargreed": "Fear & Greed",
+        "finviz": "Finviz",
+        "glassdoor": "Glassdoor",
+        "googleplay": "Google Play",
+        "jobs": "Job postings",
+        "kalshi": "Kalshi",
+        "nasdaq": "Nasdaq",
+        "polymarket": "Polymarket",
+        "prediction-markets": "Prediction markets",
+        "reddit": "Reddit",
+        "traffic": "Web traffic",
+        "trends": "Google Trends",
+        "trustpilot": "Trustpilot",
+        "truthsocial": "Truth Social",
+        "wechat": "WeChat",
+        "weibo": "Weibo",
+        "x": "X",
+        "xiaohongshu": "Xiaohongshu",
+        "zhihu": "Zhihu"
+      },
+      "details": "Details in Usage",
+      "moreModels_one": "{{amount}} more model",
+      "moreModels_other": "{{amount}} more models"
     },
     "contextPanel": {
       "trigger": "Context window, {{percent}} used",
@@ -154,6 +233,7 @@
     },
     "forkFailed": "Couldn't open a new chat from here. Try again.",
     "requestFailed": "Failed to process request",
+    "queuedFilesNotReturned": "A queued message came back without its files. Attach them again.",
     "steeringNotEditable": "Steering messages can't be edited",
     "forkTitle": "{{title}} (fork)",
     "forkDivider": {
@@ -187,7 +267,7 @@
       "subagentsOff": "Subagents off",
       "subagentsFailed": "Couldn't change this thread's subagents setting",
       "effortFailed": "Couldn't change this thread's reasoning effort",
-      "fastModeFailed": "Couldn't change this thread's speed",
+      "speedFailed": "Couldn't change this thread's speed",
       "watch": "Market watch",
       "watchOn": "Market watch on",
       "watchOff": "Market watch off",
@@ -202,7 +282,9 @@
       "captureChart": "Capture chart",
       "chartAlt": "Chart",
       "send": "Send message",
+      "suggestions": "Suggestions",
       "messageLabel": "Message to the agent",
+      "useSuggestion": "Use this suggestion",
       "dropFiles": "Drop files to upload",
       "attachment": {
         "retry": "Retry",
@@ -223,16 +305,31 @@
       }
     },
     "mention": {
-      "noMatching": "No matching files",
+      "workspaceThreads": "In this workspace",
+      "botThreads": "{{name}}'s threads",
+      "recentThreads": "Recent threads",
+      "bots": "Bots",
+      "searching": "Searching…",
+      "noMatching": "No matching threads or bots",
+      "nothing": "No threads or bots yet",
+      "files": "Files",
+      "filesPlaceholder": "Type / for skills, @ for files",
+      "filesPlaceholderShared": "Type / for commands, @ for files",
+      "noMatchingFiles": "No matching files",
       "noFiles": "No files available",
-      "onlyOwner": "Only {{owner}} can call {{name}}",
-      "onePerMessage": "One bot per message",
+      "ownerNotLetting": "Its owner hasn't let others call it",
+      "ruleNotLetting": {
+        "organization": "Blocked by your organization",
+        "deployment": "Blocked by this deployment"
+      },
+      "callsFull": "Up to {{max}} bots per message",
       "inThisChat": "In this group chat",
       "otherBots": "Your other bots",
       "joinsOnSend": "Joins when you send",
       "keepTyping_one": "Keep typing to find one of your {{count}} bots",
       "keepTyping_other": "Keep typing to find one of your {{count}} bots",
-      "joinsNote": "{{name}} joins this group chat when you send.",
+      "joinsNote_one": "{{name}} joins this group chat when you send.",
+      "joinsNote_other": "{{name}} join this group chat when you send.",
       "noBots": "No bot of yours by that name"
     },
     "widgetContext": {
@@ -245,8 +342,11 @@
     },
     "worker": "Worker",
     "agentNotFound": "Agent not found",
+    "transcriptLoadFailed": "Couldn't load this agent's work.",
     "stoppedChip": "Stopped",
-    "computerLostChip": "Stopped: the computer went offline",
+    "computerLostChip": "The computer went offline",
+    "cutOffChip": "Cut off at the model's length limit",
+    "declinedChip": "The model declined this request",
     "workingFor": "Working for {{duration}}",
     "workedFor": "Worked for {{duration}}",
     "worked": "Worked",
@@ -263,7 +363,17 @@
       "checkMac": "Wake your Mac and check that it's online, then try again.",
       "checkNamed": "Check that {{name}} is on and online, then try again.",
       "check": "Check that the computer is on and online, then try again.",
-      "checkService": "The service that connects your computers isn't answering right now. Try again in a moment."
+      "checkService": "The service that connects your computers isn't answering right now. Try again in a moment.",
+      "sinceMac": "Your Mac has been offline since {{time}}",
+      "sinceNamed": "{{name}} has been offline since {{time}}",
+      "backMac": "Your Mac is connected again",
+      "backNamed": "{{name}} is connected again",
+      "backDetail": "Send your message again to continue.",
+      "sendAgain": "Send again",
+      "elsewhereMac": "Your Mac is connected to another account",
+      "elsewhereNamed": "{{name}} is connected to another account",
+      "elsewhereDetail": "Reconnect it to use it here.",
+      "openDetails": "Open details"
     },
     "autoRetryExhausted": "This reply didn't go through after a few tries. Try again in a moment.",
     "forkStaleEdit": "This chat changed somewhere else, so it was refreshed. Your edited message is ready to send again.",
@@ -278,6 +388,7 @@
     "busyRunningSend": "Another reply was still running in this chat, so this message wasn't sent. Retry once it finishes.",
     "reconnectFailed": "Couldn't reconnect to this reply. Refresh to see where it stands.",
     "reconnectSignedOut": "You've been signed out. Sign in again to keep following this reply.",
+    "sendTooLarge": "Files too large. Try smaller files or fewer attachments.",
     "sendBlocked": "A firewall blocked this message, most likely because of something in it, such as pasted code or HTML.",
     "sendChallenged": "A firewall stopped this message until the page is reloaded. Reload it and send again.",
     "historyLoadFailed": "This chat couldn't be loaded. Refresh to try again.",
@@ -328,6 +439,8 @@
     "modelFallingBackPaid": "Falling back to {{model}} ({{payer}})…",
     "modelFallbackNotification": "{{from}} failed — switched to {{to}}",
     "modelFallbackNotificationPaid": "{{from}} failed — switched to {{to}} ({{payer}})",
+    "fastUnavailableNotification": "Fast wasn't available · switched to standard speed",
+    "flexUnavailableNotification": "Flex wasn't available · switched to standard speed",
     "modelFallbackAttempts_one": "{{count}} attempt",
     "modelFallbackAttempts_other": "{{count}} attempts",
     "viewErrorDetail": "View error",
@@ -382,6 +495,16 @@
       "stopped": "Stopped",
       "offline": "Not running",
       "private": "Private · only the owner can open it"
+    },
+    "mcpApp": {
+      "expand": "Full screen",
+      "close": "Exit full screen",
+      "loading": "Loading {{name}}",
+      "wantsLink": "{{name}} wants to open {{host}}",
+      "openLink": "Open",
+      "dismiss": "Dismiss",
+      "unavailable": "Couldn’t load this view. Open the result instead.",
+      "private": "Interactive view · only the owner can use it"
     },
     "modelTroubleTitle": "{{from}} couldn’t respond",
     "modelFallbackAnswer": "{{to}} answered instead.",
@@ -502,7 +625,8 @@
         "loop_limit": "too many messages back and forth",
         "report_back_cap_thread": "too many report-backs due here",
         "report_back_cap_user": "too many report-backs due",
-        "failed": "couldn't be saved"
+        "failed": "couldn't be saved",
+        "teammate_call": "asked by a teammate"
       },
       "open": "Open",
       "openConversation": "Open conversation"
@@ -703,6 +827,7 @@
     "loadingOlderHistory": "Loading earlier messages",
     "olderHistoryFailed": "Couldn't load earlier messages.",
     "workspaceFiles": "Workspace Files",
+    "workspaceSettings": "Workspace settings",
     "computerSettings": "Computer settings",
     "questionStarted": "Question started",
     "questionDeclined": "Question declined",
@@ -750,6 +875,17 @@
     "stopping": "Stopping…",
     "placeholderStopped": "Stopped — send a message to continue",
     "placeholderLoading": "Type a follow-up to steer the agent...",
+    "placeholderLoadingKeys": "Steer the agent, or press {{keys}} to queue...",
+    "queue": {
+      "label": "Queued messages",
+      "hint": "Goes out as its own message once the agent finishes",
+      "refused": "Couldn't send",
+      "refusedStatus": "A queued message couldn't be sent",
+      "actionFailed": "That didn't go through. The message is still queued.",
+      "refusedHint": "Edit it and send it again, or it goes out after the next turn",
+      "edit": "Edit",
+      "cancel": "Cancel"
+    },
     "placeholderSubagentsRunning": "Workers still running. Send a message or click a worker to instruct it.",
     "sideChat": {
       "title": "Side chat",
@@ -812,7 +948,14 @@
       "speed": "Speed",
       "speedStandard": "Standard",
       "speedFast": "Fast",
-      "speedFastHint": "2× usage",
+      "speedFlex": "Flex",
+      "speedFlexNote": "Flex is cheaper, but can take minutes longer",
+      "speedFastNote": "Fast answers sooner, but costs more",
+      "speedCostUsage": "{{multiple}}× usage",
+      "speedCostCredits": "{{multiple}}× credits",
+      "speedCostPrice": "{{multiple}}× price",
+      "speedCostInput": "{{multiple}}× input price",
+      "speedNeedsPlan": "Needs a higher plan",
       "select": "Select model",
       "fallbackName": "Model",
       "search": "Search models",
@@ -1001,7 +1144,35 @@
     "dockRestore": "Message",
     "dockWorking": "Working",
     "dockPillHint": "Click to open, drag to move",
-    "dockWaiting": "Waiting for you"
+    "dockWaiting": "Waiting for you",
+    "emptyConversation": "Start a conversation by typing a message below",
+    "sendFailed": "Failed to send message",
+    "sendFailedRetry": "Failed to send message. Please try again.",
+    "resumeFailedRetry": "Failed to resume this turn. Please try again.",
+    "requestFailedRetry": "Failed to process request. Please try again.",
+    "turnError": "An error occurred while processing your request.",
+    "errorLinkConfigureProviders": "Configure providers",
+    "errorTitle": {
+      "generic": "An error occurred",
+      "accessDenied": "Access denied.",
+      "status": "Error {{code}}",
+      "request": "Request failed",
+      "model": "Model error",
+      "rateLimit": "Rate limit exceeded",
+      "auth": "Authentication error",
+      "unknown": "Something went wrong"
+    },
+    "sourceAria": "Source: {{name}}",
+    "shared": {
+      "back": "Back to {{brand}}",
+      "untitled": "Shared Conversation",
+      "loadingHistory": "Loading history...",
+      "loading": "Loading conversation...",
+      "files": "Workspace Files",
+      "readOnly": "This is a read-only shared conversation",
+      "poweredBy": "Powered by <1>{{brand}}</1>"
+    },
+    "openChat": "Open chat"
   },
   "report": {
     "bannerAction": "Report this",
@@ -1048,5 +1219,23 @@
       "reviewSent": "Human review requested. Our team will look at this conversation.",
       "withdrawn": "Report withdrawn."
     }
+  },
+  "find": {
+    "label": "Find in this thread",
+    "position_one": "{{at}} of {{total}} message",
+    "position_other": "{{at}} of {{total}} messages",
+    "total_one": "{{total}} message",
+    "total_other": "{{total}} messages",
+    "announce": "Message {{at}} of {{total}}.",
+    "busy": "Searching",
+    "going": "Finding that message",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close find",
+    "none": "No matches",
+    "search": "Couldn't search this thread.",
+    "missing": "That message is no longer in this thread.",
+    "failed": "Couldn't load that message.",
+    "corrected": "No matches for “{{query}}”. Showing results for “{{corrected}}”."
   }
 }

@@ -417,7 +417,8 @@ class TestCancelDuringTheHandOff:
     async def test_a_row_that_does_not_commit_stops_the_job(self):
         backend = await self._cancel_mid_write(commits=False)
         backend.stop_job.assert_awaited_once()
-        assert backend.stop_job.await_args.kwargs == {"discard": True}
+        # Its log is all there is of what it printed.
+        assert backend.stop_job.await_args.kwargs == {"discard": False}
 
     @pytest.mark.asyncio
     async def test_cancelling_the_follow_up_does_not_cut_the_write(self):

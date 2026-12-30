@@ -3,6 +3,12 @@
     "prompt_guidance": "lean",
     "model_id": "gpt-6.1-terra",
     "provider": "openai",
+    "fast": {
+      "service_tier": "priority"
+    },
+    "flex": {
+      "service_tier": "flex"
+    },
     "display_name": "GPT-6.1 Terra",
     "visible": true,
     "speed": 3,
@@ -39,6 +45,9 @@
     "prompt_guidance": "lean",
     "model_id": "gpt-6.3-astra",
     "provider": "openai",
+    "fast": {
+      "service_tier": "priority"
+    },
     "display_name": "GPT-6.3 Astra",
     "visible": true,
     "speed": 2,
@@ -75,6 +84,9 @@
     "prompt_guidance": "lean",
     "model_id": "gpt-6.2-sol",
     "provider": "openai",
+    "fast": {
+      "service_tier": "priority"
+    },
     "display_name": "GPT-6.2 Sol",
     "visible": true,
     "speed": 3,
@@ -109,6 +121,12 @@
   "gpt-6-luna": {
     "model_id": "gpt-6-luna",
     "provider": "openai",
+    "fast": {
+      "service_tier": "priority"
+    },
+    "flex": {
+      "service_tier": "flex"
+    },
     "display_name": "GPT-6 Luna",
     "visible": true,
     "speed": 4,
@@ -145,6 +163,12 @@
     "prompt_guidance": "lean",
     "model_id": "claude-fable-5-2",
     "provider": "anthropic",
+    "fast": {
+      "speed": "fast",
+      "betas": [
+        "fast-mode-2026-02-01"
+      ]
+    },
     "display_name": "Claude Fable 5.2",
     "visible": true,
     "speed": 3,
@@ -182,11 +206,11 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-opus-5-5": {
+  "claude-opus-5-6": {
     "prompt_guidance": "lean",
-    "model_id": "claude-opus-5-5",
+    "model_id": "claude-opus-5-6",
     "provider": "anthropic",
-    "display_name": "Claude Opus 5.5",
+    "display_name": "Claude Opus 5.6",
     "visible": true,
     "speed": 3,
     "intelligence": 5,
@@ -209,7 +233,8 @@
     },
     "additional_betas": [
       "thinking-binding-controls-2026-08-01",
-      "compact-2026-09-04"
+      "compact-2026-09-04",
+      "thinking-token-count-2026-05-13"
     ],
     "reasoning": {
       "efforts": [
@@ -223,14 +248,14 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-sonnet-5-5": {
+  "claude-sonnet-5-6": {
     "prompt_guidance": "lean",
-    "model_id": "claude-sonnet-5-5",
+    "model_id": "claude-sonnet-5-6",
     "provider": "anthropic",
-    "display_name": "Claude Sonnet 5.5",
+    "display_name": "Claude Sonnet 5.6",
     "visible": true,
     "speed": 4,
-    "intelligence": 4,
+    "intelligence": 5,
     "context": 1000000,
     "compaction_profile": "expansive",
     "input_modalities": [
@@ -250,7 +275,8 @@
     },
     "additional_betas": [
       "thinking-binding-controls-2026-08-01",
-      "compact-2026-09-04"
+      "compact-2026-09-04",
+      "thinking-token-count-2026-05-13"
     ],
     "reasoning": {
       "efforts": [
@@ -892,6 +918,10 @@
     "prompt_guidance": "lean",
     "model_id": "gpt-6.1-terra",
     "provider": "codex-oauth",
+    "fast": {
+      "service_tier": "priority",
+      "cost": 2.5
+    },
     "display_name": "GPT-6.1 Terra",
     "oauth_plans": [
       "plus",
@@ -950,6 +980,10 @@
     "prompt_guidance": "lean",
     "model_id": "gpt-6.3-astra",
     "provider": "codex-oauth",
+    "fast": {
+      "service_tier": "priority",
+      "cost": 2
+    },
     "display_name": "GPT-6.3 Astra",
     "oauth_plans": [
       "plus",
@@ -1008,6 +1042,10 @@
     "prompt_guidance": "lean",
     "model_id": "gpt-6.2-sol",
     "provider": "codex-oauth",
+    "fast": {
+      "service_tier": "priority",
+      "cost": 2
+    },
     "display_name": "GPT-6.2 Sol",
     "oauth_plans": [
       "plus",
@@ -1064,6 +1102,10 @@
   "gpt-6-luna-oauth": {
     "model_id": "gpt-6-luna",
     "provider": "codex-oauth",
+    "fast": {
+      "service_tier": "priority",
+      "cost": 2.5
+    },
     "display_name": "GPT-6 Luna",
     "visible": true,
     "speed": 4,
@@ -1273,169 +1315,6 @@
       "store": false
     }
   },
-  "claude-fable-5-2-oauth": {
-    "prompt_guidance": "lean",
-    "model_id": "claude-fable-5-2",
-    "provider": "claude-oauth",
-    "display_name": "Claude Fable 5.2",
-    "visible": true,
-    "speed": 3,
-    "intelligence": 5,
-    "context": 1000000,
-    "compaction_profile": "expansive",
-    "input_modalities": [
-      "text",
-      "image",
-      "pdf"
-    ],
-    "parameters": {
-      "max_tokens": 128000,
-      "thinking": {
-        "type": "adaptive",
-        "display": "summarized",
-        "block_binding": {
-          "prefix_mismatch_behavior": "drop_block"
-        }
-      }
-    },
-    "additional_betas": [
-      "thinking-binding-controls-2026-08-01",
-      "compact-2026-09-04"
-    ],
-    "reasoning": {
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "default": "medium",
-      "write": "parameters.output_config.effort"
-    }
-  },
-  "claude-opus-5-5-oauth": {
-    "prompt_guidance": "lean",
-    "model_id": "claude-opus-5-5",
-    "provider": "claude-oauth",
-    "display_name": "Claude Opus 5.5",
-    "visible": true,
-    "speed": 3,
-    "intelligence": 5,
-    "context": 1000000,
-    "compaction_profile": "expansive",
-    "input_modalities": [
-      "text",
-      "image",
-      "pdf"
-    ],
-    "parameters": {
-      "max_tokens": 128000,
-      "thinking": {
-        "type": "adaptive",
-        "display": "summarized",
-        "block_binding": {
-          "prefix_mismatch_behavior": "drop_block"
-        }
-      }
-    },
-    "additional_betas": [
-      "thinking-binding-controls-2026-08-01",
-      "compact-2026-09-04"
-    ],
-    "reasoning": {
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "default": "medium",
-      "write": "parameters.output_config.effort"
-    }
-  },
-  "claude-sonnet-5-5-oauth": {
-    "prompt_guidance": "lean",
-    "model_id": "claude-sonnet-5-5",
-    "provider": "claude-oauth",
-    "display_name": "Claude Sonnet 5.5",
-    "visible": true,
-    "speed": 4,
-    "intelligence": 4,
-    "context": 1000000,
-    "compaction_profile": "expansive",
-    "input_modalities": [
-      "text",
-      "image",
-      "pdf"
-    ],
-    "parameters": {
-      "max_tokens": 128000,
-      "thinking": {
-        "type": "adaptive",
-        "display": "summarized",
-        "block_binding": {
-          "prefix_mismatch_behavior": "drop_block"
-        }
-      }
-    },
-    "additional_betas": [
-      "thinking-binding-controls-2026-08-01",
-      "compact-2026-09-04"
-    ],
-    "reasoning": {
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "default": "medium",
-      "write": "parameters.output_config.effort"
-    }
-  },
-  "claude-haiku-5-5-oauth": {
-    "model_id": "claude-haiku-5-5",
-    "provider": "claude-oauth",
-    "display_name": "Claude Haiku 5.5",
-    "visible": true,
-    "speed": 5,
-    "intelligence": 2,
-    "context": 1000000,
-    "compaction_profile": "expansive",
-    "input_modalities": [
-      "text",
-      "image",
-      "pdf"
-    ],
-    "parameters": {
-      "max_tokens": 128000,
-      "thinking": {
-        "type": "adaptive",
-        "display": "summarized",
-        "block_binding": {
-          "prefix_mismatch_behavior": "drop_block"
-        }
-      }
-    },
-    "additional_betas": [
-      "thinking-binding-controls-2026-08-01",
-      "compact-2026-09-04"
-    ],
-    "reasoning": {
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "default": "medium",
-      "write": "parameters.output_config.effort"
-    }
-  },
   "claude-fable-5-2-code": {
     "prompt_guidance": "lean",
     "model_id": "claude-fable-5-2",
@@ -1466,11 +1345,11 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-opus-5-5-code": {
+  "claude-opus-5-6-code": {
     "prompt_guidance": "lean",
-    "model_id": "claude-opus-5-5",
+    "model_id": "claude-opus-5-6",
     "provider": "claude-code",
-    "display_name": "Claude Opus 5.5",
+    "display_name": "Claude Opus 5.6",
     "visible": true,
     "speed": 3,
     "intelligence": 5,
@@ -1496,14 +1375,14 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-sonnet-5-5-code": {
+  "claude-sonnet-5-6-code": {
     "prompt_guidance": "lean",
-    "model_id": "claude-sonnet-5-5",
+    "model_id": "claude-sonnet-5-6",
     "provider": "claude-code",
-    "display_name": "Claude Sonnet 5.5",
+    "display_name": "Claude Sonnet 5.6",
     "visible": true,
     "speed": 4,
-    "intelligence": 4,
+    "intelligence": 5,
     "context": 1000000,
     "compaction_profile": "expansive",
     "input_modalities": [
@@ -1552,6 +1431,264 @@
         "max"
       ],
       "default": "medium",
+      "write": "parameters.output_config.effort"
+    }
+  },
+  "deepseek-v4.1-flash-fireworks": {
+    "model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+    "provider": "fireworks",
+    "fast": {
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast"
+    },
+    "flex": {
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex"
+    },
+    "display_name": "DeepSeek-V4.1-Flash 1214 (Fireworks)",
+    "visible": true,
+    "speed": 5,
+    "intelligence": 2,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 384000
+    },
+    "reasoning": {
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort",
+      "on": {
+        "parameters.thinking.type": "adaptive"
+      },
+      "off": {
+        "parameters.thinking.type": "disabled"
+      }
+    }
+  },
+  "glm-5.4-fireworks": {
+    "prompt_guidance": "lean",
+    "model_id": "accounts/fireworks/models/glm-5p4",
+    "provider": "fireworks",
+    "display_name": "GLM-5.4 (Fireworks)",
+    "visible": true,
+    "speed": 4,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
+  "kimi-k3.1-pro-fireworks": {
+    "prompt_guidance": "lean",
+    "model_id": "accounts/fireworks/models/kimi-k3p1-pro",
+    "provider": "fireworks",
+    "fast": {
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast"
+    },
+    "display_name": "Kimi K3.1 Pro (Fireworks)",
+    "visible": true,
+    "speed": 2,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
+  "minimax-m4-fireworks": {
+    "model_id": "accounts/fireworks/models/minimax-m4",
+    "provider": "fireworks",
+    "display_name": "MiniMax M4 (Fireworks)",
+    "visible": true,
+    "speed": 3,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
+  "deepseek-v4.1-flash-nexus": {
+    "model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+    "provider": "fireworks-nexus",
+    "fast": {
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast"
+    },
+    "flex": {
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex"
+    },
+    "display_name": "DeepSeek-V4.1-Flash 1214",
+    "visible": true,
+    "speed": 5,
+    "intelligence": 2,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 384000
+    },
+    "reasoning": {
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort",
+      "on": {
+        "parameters.thinking.type": "adaptive"
+      },
+      "off": {
+        "parameters.thinking.type": "disabled"
+      }
+    }
+  },
+  "glm-5.4-nexus": {
+    "prompt_guidance": "lean",
+    "model_id": "accounts/fireworks/models/glm-5p4",
+    "provider": "fireworks-nexus",
+    "display_name": "GLM-5.4",
+    "visible": true,
+    "speed": 4,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
+  "kimi-k3.1-pro-nexus": {
+    "prompt_guidance": "lean",
+    "model_id": "accounts/fireworks/models/kimi-k3p1-pro",
+    "provider": "fireworks-nexus",
+    "fast": {
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast"
+    },
+    "display_name": "Kimi K3.1 Pro",
+    "visible": true,
+    "speed": 2,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
+  "minimax-m4-nexus": {
+    "model_id": "accounts/fireworks/models/minimax-m4",
+    "provider": "fireworks-nexus",
+    "display_name": "MiniMax M4",
+    "visible": true,
+    "speed": 3,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high",
       "write": "parameters.output_config.effort"
     }
   }

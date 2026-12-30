@@ -29,7 +29,7 @@ MANAGED = (
 
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch):
-    for name in (*MANAGED, "LANGALPHA_DOCKER_COMPUTERS", "LANGALPHA_LOCAL_COMPUTER", "LANGALPHA_OWNER_SECRET"):
+    for name in (*MANAGED, "DAYTONA_V2_API_KEY", "LANGALPHA_DOCKER_COMPUTERS", "LANGALPHA_LOCAL_COMPUTER", "LANGALPHA_OWNER_SECRET"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(environment, "_at_start", None)
     yield
@@ -166,7 +166,7 @@ class TestNeedsSetup:
     async def test_a_deployment_with_a_computer_predates_it(self):
         assert (await self._status({}, computers=True))["needs_setup"] is False
 
-    @pytest.mark.parametrize("name", ["SANDBOX_PROVIDER", "DAYTONA_API_KEY", "E2B_API_KEY"])
+    @pytest.mark.parametrize("name", ["SANDBOX_PROVIDER", "DAYTONA_API_KEY", "DAYTONA_V2_API_KEY", "E2B_API_KEY"])
     async def test_a_sandbox_chosen_in_the_environment_predates_it(self, monkeypatch, name):
         monkeypatch.setenv(name, "docker")
         assert (await self._status({}))["needs_setup"] is False
@@ -320,6 +320,15 @@ class TestRefresh:
             mcp=MCPConfig(servers=[], tool_discovery_enabled=False),
             search_api="tavily",
         )
+
+    @pytest.mark.parametrize("names", [("DAYTONA_V2_API_KEY",), ("DAYTONA_API_KEY", "DAYTONA_V2_API_KEY")])
+    async def test_either_daytona_key_mints_the_namespace_they_share(self, monkeypatch, names):
+        for name in names:
+            monkeypatch.setenv(name, "key")
+        monkeypatch.setattr(apply, "_platform_secrets_declared", lambda: True)
+        with patch.object(apply, "add_deployment_setting", AsyncMock()) as add:
+            assert await apply._mint_namespaces({})
+        assert [c.args[0] for c in add.await_args_list] == ["DAYTONA_SECRET_NAMESPACE"]
 
     async def test_a_saved_key_and_choice_reach_a_new_sandbox_config(self, monkeypatch):
         config = self._config()

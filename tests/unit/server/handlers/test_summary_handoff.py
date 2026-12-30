@@ -19,6 +19,8 @@ from langchain_openai import ChatOpenAI
 from harness.agent.middleware.compaction.utils import build_summary_message, with_summary_text
 from src.llms.provider_compaction import COMPACTION_BETA
 
+from tests.unit.server.thread_rows import thread_row
+
 HANDLER = "src.server.handlers.thread_maintenance"
 LLM_HANDLER = "src.server.services.llm.config"
 ASK = "harness.agent.middleware.compaction.ask_between_turns"
@@ -83,12 +85,9 @@ class _Thread:
         self.values = {"_summarization_event": _event(summary) if summary else None}
         self.models = models
         self.interrupts = list(interrupts)
-        self.meta = {
-            "workspace_id": "ws-1",
-            "llm_model": llm_model,
-            "reasoning_effort": "high",
-            "fast_mode": None,
-        }
+        self.meta = thread_row(
+            workspace_id="ws-1", llm_model=llm_model, reasoning_effort="high"
+        )
         self.saver = MagicMock()
         self.saver.aget_tuple = AsyncMock(
             side_effect=lambda _cfg: SimpleNamespace(

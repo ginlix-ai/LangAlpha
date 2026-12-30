@@ -16,7 +16,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { vi } from 'vitest';
 import type { ChatInputHandle, ChatInputProps } from '@/components/ui/chat-input';
-import type { ModelOptions, ReadyAttachment } from '@/components/ui/chat-input.types';
+import type { HeldFile, ModelOptions, ReadyAttachment } from '@/components/ui/chat-input.types';
 import { queryKeys } from '@/lib/queryKeys';
 import type { WelcomeFlow } from '../Welcome';
 import { welcomeSteps } from '../paths';
@@ -55,12 +55,12 @@ export const CHART: ReadyAttachment = {
 export const composerSend: {
   attachments: ReadyAttachment[];
   options: ModelOptions;
-  givenBack: ReadyAttachment[];
+  givenBack: HeldFile[];
   /** Files still uploading, or failed, hold the send. */
   holding: boolean;
 } = {
   attachments: [],
-  options: { model: null, reasoningEffort: null, fastMode: false },
+  options: { model: null, reasoningEffort: null, speed: 'standard' },
   givenBack: [],
   holding: false,
 };
@@ -91,7 +91,7 @@ export function resetWelcomeMocks() {
   resolveChatWorkspace.mockResolvedValue('home-1');
   getPreferences.mockReset();
   composerSend.attachments = [];
-  composerSend.options = { model: null, reasoningEffort: null, fastMode: false };
+  composerSend.options = { model: null, reasoningEffort: null, speed: 'standard' };
   composerSend.givenBack = [];
   composerSend.holding = false;
   warmWorkspace.mockClear();
@@ -126,7 +126,7 @@ export function composerMock() {
     };
     useImperativeHandle(ref, () => ({
       setValue,
-      giveBack: (text: string, files: ReadyAttachment[] = []) => {
+      giveBack: (text: string, files: HeldFile[] = []) => {
         if (text) setValue((v) => (v ? `${v}\n\n${text}` : text));
         composerSend.givenBack.push(...files);
       },
@@ -212,7 +212,7 @@ export const homeWorkspaceMock = () => ({
 
 export const marketBriefMock = () => ({
   fetchMarketBrief: () => readBrief(),
-  marketBriefQuery: { queryKey: ['test-brief'], queryFn: () => readBrief(), retry: false, staleTime: Infinity },
+  marketBriefQuery: (locale: string) => ({ queryKey: ['test-brief', locale], queryFn: () => readBrief(), retry: false, staleTime: Infinity }),
 });
 
 export const themeMock = () => ({ useTheme: () => ({ theme: 'light' }) });
@@ -229,7 +229,6 @@ export async function userApiMock(importOriginal: () => Promise<typeof import('@
   };
 }
 
-export const syncUserLocaleMock = () => ({ useSyncUserLocale: () => {} });
 export const userMock = () => ({ useUser: () => ({ user: { user_id: 'u1' } }) });
 export const onboardingProviderMock = () => ({ useOnboarding: () => ({ skipWelcome: () => {} }) });
 

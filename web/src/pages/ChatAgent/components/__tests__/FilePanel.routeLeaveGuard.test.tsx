@@ -80,16 +80,18 @@ const app = (target: PanelTarget) => (
   </Routes>
 );
 
+// The editor and the tool tab's body are lazy chunks, slower to land under a loaded suite than the default wait.
+const LAZY = { timeout: 10_000 };
+
 /** Opens the file, enters edit mode and changes a line. */
 async function dirtyTheDraft(): Promise<void> {
   await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });
-  fireEvent.click(await screen.findByTitle('Edit file'));
-  const editor = await screen.findByTestId('editor');
+  fireEvent.click(await screen.findByTitle('Edit file', {}, LAZY));
+  const editor = await screen.findByTestId('editor', {}, LAZY);
   await act(async () => { fireEvent.change(editor, { target: { value: '# Notes, revised' } }); });
 }
 
-// The tool tab's body is a lazy chunk, slower to land under a loaded suite than the default wait.
-const findAutomationsLink = () => screen.findByRole('button', { name: 'View in Automations' }, { timeout: 5000 });
+const findAutomationsLink = () => screen.findByRole('button', { name: 'View in Automations' }, LAZY);
 
 /** Dirties the file tab, then brings a tool tab in front of it and finds its link off the route. */
 async function dirtyThenOpenToolTab() {
@@ -109,7 +111,7 @@ async function answer(choice: 'Discard' | 'Cancel') {
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
-describe('FilePanel tool-tab links under an unsaved edit', () => {
+describe('FilePanel tool-tab links under an unsaved edit', { timeout: 30_000 }, () => {
   it('stays on the route when the edit is not discarded', async () => {
     const link = await dirtyThenOpenToolTab();
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
-from typing import Protocol
+from typing import Iterator, Protocol
 from zoneinfo import ZoneInfo
 
 from market_protocol import InstrumentRef, index_families, to_canonical
@@ -72,6 +72,8 @@ class InstrumentClock(Protocol):
     def expected_latest_daily_date(self, now: datetime | None = None) -> str: ...
 
     def expected_latest_bar_ms(self, interval: str, now: datetime | None = None) -> int: ...
+
+    def bar_windows_ms(self, start_ms: int, end_ms: int) -> Iterator[tuple[int, int]]: ...
 
     def seconds_until_next_open(self, now: datetime | None = None) -> int: ...
 
@@ -197,9 +199,34 @@ class CalendarClock:
         epoch_s = anchor_ms // 1000
         return (epoch_s - (epoch_s % period)) * 1000
 
+    def bar_windows_ms(self, start_ms: int, end_ms: int) -> Iterator[tuple[int, int]]:
+        """The stretches of [start_ms, end_ms) in which bars form, oldest first.
+
+        A lunch break, a closed night and the thin US overnight session are
+        gaps between them. Pre-market, regular and after-hours run on without
+        one, so they are a single stretch.
+        """
+        opened: int | None = None
+        at_ms = start_ms
+        while at_ms < end_ms:
+            at = datetime.fromtimestamp(at_ms / 1000, tz=timezone.utc)
+            if self.phase(at) in _ACTIVE_PHASES:
+                opened = at_ms if opened is None else opened
+            elif opened is not None:
+                yield opened, at_ms
+                opened = None
+            edge = self.next_phase_change_ms(at)
+            if edge is None:
+                break
+            at_ms = edge
+        if opened is not None:
+            yield opened, end_ms
+
     def _lunch_anchor_ms(self, now: datetime) -> int:
-        local_date = now.astimezone(self.tz).date()
-        bounds = session_bounds(self._cal.calendar_id, local_date.isoformat())
+        # The running session's date, not the local one: rice breaks at 22:00
+        # for a session dated the next day.
+        day = self._cal.latest_trading_date(now)
+        bounds = session_bounds(self._cal.calendar_id, day.isoformat())
         if bounds and bounds[2] is not None:
             return bounds[2]
         return int(now.timestamp()) * 1000

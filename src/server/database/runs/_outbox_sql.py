@@ -6,6 +6,7 @@ outbox's modules use (``outbox``, ``steers``, ``task_steers``,
 
 from typing import Any, Dict, List, Sequence
 
+from src.server.contracts.status import WAITED_STEER_KEY
 from src.server.database import pool
 from src.server.database.agent_messages import AGENT_MESSAGE_HOOK, AUTOMATION_STOPPED_HOOK
 from src.server.database.runs.alerts import REPORT_HOOK_TYPES
@@ -99,10 +100,12 @@ _STEER_HELD_SQL = """({a}.payload ? 'steered_run_id' AND (
 # A hand-off from one Home thread is never taken by a run that reports back
 # to another: that run's report would go to the wrong Home. Nor is a hand-off
 # naming a model taken by a run on another, which keeps the model it started
-# on; left untaken, it starts a turn of its own on its model.
+# on; left untaken, it starts a turn of its own on its model. Nor is a message
+# its sender queued for the next turn (``own_turn``) taken by any run.
 _TAKEABLE_STEER_SQL = (
     "(" + _LIVE_STEER_SQL + " AND NOT " + _STEER_HELD_SQL
     + " AND NOT ({a}.payload ? 'dispatched_run_id')"
+    " AND NOT ({a}.payload ? 'own_turn')"
     " AND (NOT COALESCE(({a}.payload->>'chat_app')::boolean, false)"
     " OR {a}.run_id = %(run_id)s::uuid)"
     " AND NOT EXISTS (SELECT 1 FROM conversation_responses fr"
@@ -224,6 +227,20 @@ async def _repark_thread_steers(
           AND NOT (o.payload ? 'dispatched_run_id')
         """,
         {**params, "due": due, "exhausted": exhausted},
+    )
+
+
+async def _mark_waited(cur, params: Dict[str, Any], where: str) -> None:
+    """Mark the rows as waiting for the thread's computer
+    (``WAITED_STEER_KEY``), one just claimed too: its turn is refused while
+    the thread waits, and its executor parks it again."""
+    await cur.execute(
+        f"""
+        UPDATE hook_outbox o
+        SET payload = o.payload || jsonb_build_object('{WAITED_STEER_KEY}', true)
+        WHERE {_THREAD_STEERS_SQL} AND {where}
+        """,
+        params,
     )
 
 

@@ -99,7 +99,11 @@ async def _run(
     """Drive _post_report_back over ``steps`` with sleeps stubbed out."""
     session, sess_patch = _patch_session(steps)
     owed = _owed(final_status, origin, run_id=run_id)
-    with sess_patch, patch("asyncio.sleep", new=AsyncMock()):
+    with (
+        sess_patch,
+        patch("asyncio.sleep", new=AsyncMock()),
+        patch("src.server.database.runs.lifecycle.get_run", new=AsyncMock(return_value=None)),
+    ):
         outcome = await executor._post_report_back(None, owed, **kwargs)
     return outcome, session
 

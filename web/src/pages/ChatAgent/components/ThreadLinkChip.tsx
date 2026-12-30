@@ -8,10 +8,12 @@ import { useThreadHandleLookup } from '../hooks/useThreadHandles';
 import { threadPath } from '../utils/chatRoutes';
 
 /** The thread mark and the link's words, in the ink of the text around them. */
-// A finger's width under a coarse pointer, and one line tall, so the box
-// never lies over a link on the lines above and below.
+// It wraps as the words around it do, so a long title fills the line it starts
+// on, each part with round ends. It takes no height past its words': the parts
+// sit on neighbouring lines and would touch. A clear border over the line's
+// leading gives a finger the rest of the line's height.
 const CHIP = cn(
-  'tap-target [--tap-target-h:1.6em] inline-flex max-w-full items-center gap-1 rounded-md px-1.5 align-baseline leading-[1.45] no-underline',
+  'box-decoration-clone border-y-2 border-transparent bg-clip-padding [border-radius:6px/8px] px-1.5 no-underline',
   'bg-(--color-bg-hover) text-(--color-text-primary) transition-colors',
   '[overflow-wrap:anywhere] hover:bg-(--color-border-muted)',
   'outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
@@ -33,6 +35,7 @@ export function ThreadLinkChip({
   route,
   pasted,
   plain,
+  mark = <MessagesSquare aria-hidden className="h-[0.85em] w-[0.85em] shrink-0 text-(--color-text-tertiary)" />,
   children,
 }: {
   threadId: string;
@@ -43,6 +46,8 @@ export function ThreadLinkChip({
   /** The link's words are its address, as a pasted link's are. */
   pasted: boolean;
   plain: boolean;
+  /** What stands before the words: the thread mark, or a bot's face for its chat. */
+  mark?: React.ReactNode;
   children: React.ReactNode;
 }): React.ReactElement {
   const { t } = useTranslation();
@@ -64,8 +69,13 @@ export function ThreadLinkChip({
         openThread(threadId, workspaceId, undefined, search || hash ? { search, hash } : undefined);
       }}
     >
-      <MessagesSquare aria-hidden className="h-[0.85em] w-[0.85em] shrink-0 text-(--color-text-tertiary)" />
-      <span className="min-w-0">{words}</span>
+      {/* The joiner after the mark keeps it on the line of the first word. A
+          finger's width is measured from the mark, 9px off its center to begin
+          where the chip does, since the chip itself may be in two parts. */}
+      <span aria-hidden className="mr-1 after:content-['\2060']">
+        <span className="tap-target inline-flex align-[-0.125em] [--tap-target-h:1.6em] [--tap-target-x:9px]">{mark}</span>
+      </span>
+      {words}
     </Link>
   );
 }

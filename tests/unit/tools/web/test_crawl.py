@@ -571,6 +571,18 @@ class TestWebCrawlTool:
         assert content.startswith("output_dir .agents/threads is not a folder you can write to.")
         assert adapter.started is None
 
+    async def test_an_output_dir_the_turn_may_not_save_to_is_refused_before_the_crawl(
+        self, monkeypatch
+    ):
+        """Another workspace's memory, on a teammate's call: no route of the
+        turn's covers it, so only the backend's own rule can say."""
+        adapter = FakeAdapter()
+        tools, backend = _make_tools(monkeypatch, adapter)
+        backend.write_refusal = lambda p: "Not saved." if "/.agents/memory/" in p else None
+        content, _ = await tools[0].coroutine(url=SITE, output_dir="../Macro/.agents/memory")
+        assert content.startswith("output_dir ../Macro/.agents/memory is not a folder you can write to.")
+        assert adapter.started is None
+
     async def test_a_job_the_provider_failed_keeps_its_reason(self, monkeypatch):
         adapter = FakeAdapter(
             statuses=[
@@ -696,6 +708,21 @@ class TestWebCrawlTool:
         with pytest.raises(asyncio.CancelledError):
             await tools[0].coroutine(url=SITE)
         assert adapter.cancelled
+
+    async def test_a_stop_while_a_batch_is_written_still_counts_it(self, monkeypatch):
+        tools, backend = _make_tools(monkeypatch, FakeAdapter(statuses=self._statuses()))
+
+        async def stopped_write(p, content):
+            raise asyncio.CancelledError()
+
+        backend.awrite_text = stopped_write
+        tracker = start_tool_tracking()
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await tools[0].coroutine(url=SITE)
+        finally:
+            set_tool_tracker(None)
+        assert tracker.get_summary() == {"FirecrawlCrawlTool": 1}
 
     async def test_repeated_poll_failures_abort_and_cancel(self, monkeypatch):
         adapter = FakeAdapter()

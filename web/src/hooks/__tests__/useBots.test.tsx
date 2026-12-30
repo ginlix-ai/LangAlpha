@@ -9,10 +9,11 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { cachedThreadRow, patchThreadTuning } from '@/lib/threadListCache';
 import type { Thread } from '@/types/api';
+import type { Bot } from '@/types/bots';
 import { botsClient, makeBot } from '@/pages/ChatAgent/components/bots/__tests__/fixtures';
 import { queryKeys } from '@/lib/queryKeys';
 import {
-  botsQuery, useBotConversation, useBotOptions, useBots, useCreateBot, useUpdateBot, useUploadBotPhoto,
+  botsQuery, useBotConversation, useBotOptions, useBots, useCreateBot, useOwnBots, useUpdateBot, useUploadBotPhoto,
 } from '../useBots';
 
 vi.mock('@/api/bots', () => ({
@@ -26,6 +27,16 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => { resolve = r; });
   return { promise, resolve };
 }
+
+describe("the person's own bots", () => {
+  const shared: Bot['shared'] = { workspace_id: 'ws', workspace_name: null, may_edit: false };
+  it.each([[true, ['b1']], [false, []]])('are listed only with the feature on (%s), without a shared one', (on, ids) => {
+    const client = botsClient({ on, bots: [makeBot({ bot_id: 'b1' }), makeBot({ bot_id: 'b2', shared })] });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useOwnBots(), { wrapper });
+    expect(result.current.map((bot) => bot.bot_id)).toEqual(ids);
+  });
+});
 
 describe("the bots' conversations", () => {
   it('are read with the list, and take a thread patch', async () => {
@@ -43,7 +54,7 @@ describe("the bots' conversations", () => {
 
     await waitFor(() => expect(result.current?.handle).toBe('scout-1'));
     expect(cachedThreadRow(client, (r) => r.handle === 'scout-1')?.thread_id).toBe('t-bot');
-    act(() => patchThreadTuning(client, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', fast_mode: null }));
+    act(() => patchThreadTuning(client, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', speed: null }));
     await waitFor(() => expect(result.current).toMatchObject({ llm_model: 'deepseek-flash', reasoning_effort: 'low' }));
   });
 });
@@ -214,6 +225,28 @@ describe("a bot's options and photo", () => {
     const { result } = renderHook(() => useUploadBotPhoto('b1'), { wrapper: wrapperFor(client) });
     await act(() => result.current.mutateAsync(new File(['x'], 'a.png', { type: 'image/png' })));
     expect(client.getQueryData<ReturnType<typeof makeBot>[]>(queryKeys.bots.list())?.[0].settings.avatar).toEqual(photo);
+  });
+});
+
+describe('what names a bot elsewhere', () => {
+  it("reads every file's destinations again once a bot is renamed or made", async () => {
+    vi.mocked(listBots).mockResolvedValue([makeBot()]);
+    vi.mocked(updateBot).mockResolvedValue(makeBot({ name: 'Wrenna' }));
+    vi.mocked(createBot).mockResolvedValue(makeBot({ bot_id: 'b2' }));
+    const client = botsClient();
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const key = queryKeys.artifacts.destinations('art-1', null);
+    const stale = () => client.getQueryState(key)?.isInvalidated;
+    const { result } = renderHook(() => ({ update: useUpdateBot('b1'), create: useCreateBot() }), { wrapper });
+
+    client.setQueryData(key, {});
+    await act(async () => { await result.current.update.mutateAsync({ name: 'Wrenna' }); });
+    expect(stale()).toBe(true);
+
+    client.setQueryData(key, {});
+    expect(stale()).toBe(false);
+    await act(async () => { await result.current.create.mutateAsync({} as Parameters<typeof createBot>[0]); });
+    expect(stale()).toBe(true);
   });
 });
 

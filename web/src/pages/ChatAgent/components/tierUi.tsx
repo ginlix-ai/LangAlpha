@@ -25,7 +25,7 @@ export const TIER_ORDER: ResourceTier[] = ['standard', 'performance', 'max', 'xl
 /**
  * What a picker offers when the provider's own list is unknown: still
  * loading, an older server, or a computer on a provider no longer offered.
- * The sizes every hosted provider runs, so xlarge (E2B's alone) is not one.
+ * The sizes every hosted provider runs, so xlarge is not one.
  */
 const BASE_TIERS: readonly ResourceTier[] = ['standard', 'performance', 'max'];
 

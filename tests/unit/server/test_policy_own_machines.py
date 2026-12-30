@@ -141,7 +141,7 @@ class TestUsingAnOwnMachine(_Base):
         manager.resolve_binding = AsyncMock(
             return_value=_make_binding(kind=kind, user_id=user_id)
         )
-        manager._take_valid_cached_session = AsyncMock(return_value=session)
+        manager._take_valid_cached_session = AsyncMock(return_value=(MagicMock(), session))
         return session
 
     @pytest.mark.asyncio

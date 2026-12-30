@@ -83,7 +83,7 @@ def the_drive(monkeypatch):
     monkeypatch.setattr(
         records.artifacts_db,
         "comment_counts",
-        AsyncMock(return_value=SimpleNamespace(open=0, unread=0)),
+        AsyncMock(return_value=SimpleNamespace(open=0, unread=0, total=0)),
     )
     monkeypatch.setattr(
         "src.server.database.workspace.get_or_create_home_workspace", state.home

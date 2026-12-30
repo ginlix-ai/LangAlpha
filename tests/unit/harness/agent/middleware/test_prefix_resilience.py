@@ -47,7 +47,7 @@ def _agent(saver: InMemorySaver):
         system_prompt="Answer plainly and briefly.",
         middleware=[
             ModelResilienceMiddleware(
-                primary_name="claude-opus-5-5", primary_client=model, max_retries=0, initial_delay=0.0
+                primary_name="claude-opus-5-6", primary_client=model, max_retries=0, initial_delay=0.0
             ),
             ReasoningCompatibilityMiddleware(),
         ],

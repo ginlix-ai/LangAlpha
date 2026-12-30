@@ -34,8 +34,8 @@
 }
 
 .row-attach:hover {
-  background: var(--color-accent-soft, rgba(184, 138, 44, 0.12));
-  color: var(--color-accent-primary, #b88a2c);
+  background: var(--color-bg-hover);
+  color: var(--color-graphite);
 }
 
 @media (hover: none) {

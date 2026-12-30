@@ -23,7 +23,13 @@ from src.server.database.mcp_oauth import get_connection
 from src.server.database.pool import get_db_connection
 from src.server.database.org_keys import org_key
 from src.server.services.account_contract import OrgConnector
-from src.server.services.mcp_oauth.discovery import land_verdict, verdict_write
+from src.server.services.mcp_discovery import RELIST_AFTER_S
+from src.server.services.mcp_oauth.discovery import (
+    land_verdict,
+    list_to_replace,
+    surface_moved,
+    verdict_write,
+)
 from src.server.services.mcp_oauth.lifecycle import (
     TokenUnavailable,
     ensure_fresh_access_token,
@@ -142,19 +148,28 @@ async def _credential_headers(
     return {"Authorization": token.header()}, connection.connection_id, None
 
 
-async def discover_org_connector(user_id: str, connector: OrgConnector) -> dict | None:
+async def discover_org_connector(
+    user_id: str, connector: OrgConnector, *, relist: bool = False
+) -> dict | None:
     """Discover one organization connector's tools for one member and cache
     them; the cache row, or None when there was nothing to discover or the
     connector changed while the probe was out.
 
     A write that makes the snapshot usable, or moves its tools, bumps the
-    member's workspaces so a warm computer builds them in.
+    member's workspaces so a warm computer builds them in. A ``relist`` writes
+    only a success, only over the list it set out to replace, and returns None
+    unless the tools moved.
     """
     from src.server.services.mcp_config import org_server_config
     from src.server.services.mcp_discovery import mcp_discovery_fingerprint
     from src.server.services.org_connectors import org_connectors_for
 
     fingerprint = mcp_discovery_fingerprint(org_server_config(connector))
+    replaces = (
+        await list_to_replace(user_id, org_key(connector.id), fingerprint) if relist else None
+    )
+    if relist and replaces is None:
+        return None
     headers, connection_id, outcome = await _credential_headers(user_id, connector)
     if headers is None and outcome is None:
         return None
@@ -172,6 +187,14 @@ async def discover_org_connector(user_id: str, connector: OrgConnector) -> dict 
             headers,
         )
 
+    if relist and not outcome.ok:
+        logger.info(
+            "[org_discovery] kept the last tool list of connector id=%s for "
+            "user_id=%s, a relist failed: %s",
+            connector.id, user_id, outcome.error,
+        )
+        return None
+
     # The definition this probe dialled has to be the one still listed, or
     # its snapshot would stand for a connector the member no longer has.
     current = await org_connectors_for(user_id)
@@ -183,27 +206,34 @@ async def discover_org_connector(user_id: str, connector: OrgConnector) -> dict 
         )
         return None
 
+    landed = verdict_write(probe_result(outcome), outcome)
     async with get_db_connection() as conn, conn.transaction():
         write = await land_verdict(
             conn, user_id=user_id, server_name=org_key(connector.id),
             fingerprint=fingerprint, connection_id=connection_id,
             # An organization connector's description comes with its definition.
-            describe=False, **verdict_write(probe_result(outcome), outcome),
+            describe=False, replaces=replaces, **landed,
         )
     if not outcome.ok:
         logger.warning(
             "[org_discovery] discovery of connector id=%s for user_id=%s failed: %s",
             connector.id, user_id, outcome.error,
         )
+    if relist and not surface_moved(write, **landed):
+        return None
     return write.row
 
 
-async def claim_probe(user_id: str, connector: OrgConnector) -> bool:
+async def claim_probe(
+    user_id: str, connector: OrgConnector, *, relist: bool = False
+) -> bool:
     """Whether this worker may probe now; one probe per window across workers.
 
     Redis unavailable lets the probe go: the window only spares the vendor and
     the auth service repeated dials, and a member left without tools would be
-    the worse failure.
+    the worse failure. A ``relist`` waits instead, since its member has tools,
+    and holds a key of its own, so its day-long window never holds off the
+    probe a connector with no list needs.
     """
     from src.server.services.mcp_config import org_server_config
     from src.server.services.mcp_discovery import mcp_discovery_fingerprint
@@ -212,19 +242,21 @@ async def claim_probe(user_id: str, connector: OrgConnector) -> bool:
     key = org_probe_key(
         user_id, connector.id, mcp_discovery_fingerprint(org_server_config(connector))
     )
-    claimed = await get_cache_client().acquire_lock(
-        key, "1", ORG_PROBE_THROTTLE_S * 1000
-    )
-    return claimed is not False
+    cache = get_cache_client()
+    if relist:
+        return await cache.acquire_lock(f"{key}:relist", "1", RELIST_AFTER_S * 1000) is True
+    return await cache.acquire_lock(key, "1", ORG_PROBE_THROTTLE_S * 1000) is not False
 
 
-async def _org_discovery_pass(user_id: str, connector: OrgConnector) -> None:
+async def _org_discovery_pass(
+    user_id: str, connector: OrgConnector, *, relist: bool = False
+) -> None:
     from src.server.services.mcp_oauth.connect import resync_live_sandboxes
 
     try:
-        if not await claim_probe(user_id, connector):
+        if not await claim_probe(user_id, connector, relist=relist):
             return
-        row = await discover_org_connector(user_id, connector)
+        row = await discover_org_connector(user_id, connector, relist=relist)
     except Exception:
         logger.warning(
             "[org_discovery] discovery of connector id=%s for user_id=%s failed",
@@ -235,12 +267,14 @@ async def _org_discovery_pass(user_id: str, connector: OrgConnector) -> None:
         await resync_live_sandboxes(user_id)
 
 
-def schedule_org_discovery(user_id: str, connectors: list[OrgConnector]) -> None:
+def schedule_org_discovery(
+    user_id: str, connectors: list[OrgConnector], *, relist: bool = False
+) -> None:
     """Discover the given connectors in the background, each at most once per
     throttle window across every worker."""
     for connector in connectors:
         task = asyncio.create_task(
-            _org_discovery_pass(user_id, connector),
+            _org_discovery_pass(user_id, connector, relist=relist),
             name=f"org-discover-{connector.id}",
         )
         _tasks.add(task)

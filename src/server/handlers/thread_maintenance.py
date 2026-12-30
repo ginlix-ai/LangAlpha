@@ -10,20 +10,23 @@ services/thread_status.py.
 
 import asyncio
 import logging
-from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager
+from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Mapping
 
 from fastapi import HTTPException
 
 from harness.agent import parts
+from harness.agent.bot_memory import BotMemory
 from harness.agent.parts import AgentPart
 from harness.agent.subagents.ceiling import ToolCeiling
+from harness.agent.middleware import compaction as between_turns
 from harness.agent.middleware.runtime_context import TurnContext
 from harness.core.project_context import ProjectContext
 from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed, claude_replied_last, is_claude_code_model
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.run_times import run_settled_at
+from src.server.contracts.turn_kinds import RUN_SPEED_META
 from src.server.handlers.cancellation import cancellation_as_http
 from src.server.handlers.claude_code_refusals import (
     claude_code_failure,
@@ -78,20 +81,23 @@ class ThreadAgent:
     #: The tool ceiling its turns run under, bound beside the parts so a
     #: call's pin reads the configuration the turn's does.
     ceiling: ToolCeiling | None = None
+    #: Its bot's own memory (``AgentInputs.scope``), bound for the same reason.
+    bot_memory: BotMemory | None = None
 
     def _scope(self) -> AbstractContextManager[None]:
-        return parts.scope(self.parts_scope, ceiling=self.ceiling)
+        return parts.scope(
+            self.parts_scope, ceiling=self.ceiling, bot_memory=self.bot_memory
+        )
 
     async def ask(self, ask, values: dict | None = None):
         """``ask`` answered by the agent's own model chain
         (``ask_between_turns``), with the project bound as a run binds it, on
         ``values``, the thread's state by default. Raises ``NoCompaction`` when
         the agent compacts nothing (compaction off in its config)."""
-        from harness.agent.middleware.compaction import ask_between_turns
         from harness.core.project_context import project_bound
 
         with self._scope(), project_bound(self.project):
-            return await ask_between_turns(
+            return await between_turns.ask_between_turns(
                 self.graph.agent,
                 self.state.values if values is None else values,
                 ask,
@@ -99,28 +105,38 @@ class ThreadAgent:
                 store=runtime.store,
             )
 
-    async def compact_claude_code(self):
-        """The CLI's own compaction of the thread's Claude Code session
-        (``ClaudeTurn.compact_between_turns``), with the project bound as a
-        run binds it; None when there is nothing to compact."""
+    @contextmanager
+    def _claude_turn(self):
+        """The thread's Claude Code turn, with the project bound as a run
+        binds it."""
         from harness.core.project_context import project_bound
 
         with self._scope(), project_bound(self.project):
-            turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
+            yield self.graph.turn({"configurable": {"thread_id": self.thread_id}})
+
+    async def reply(self, prompt: str) -> between_turns.Replied:
+        """The agent's own answer to one more message, off the prompt cache
+        the thread's last turn left, with nothing of it kept (``Reply``, and
+        on a Claude Code thread ``ClaudeTurn.reply_between_turns``). Raises
+        ``CacheCold``, with nothing sent, when that cache may be cold."""
+        if not self.claude_code:
+            return await self.ask(between_turns.Reply(prompt))
+        with self._claude_turn() as turn:
+            return await turn.reply_between_turns(self.state.values, prompt)
+
+    async def compact_claude_code(self):
+        """The CLI's own compaction of the thread's Claude Code session
+        (``ClaudeTurn.compact_between_turns``); None when there is nothing to
+        compact."""
+        with self._claude_turn() as turn:
             return await turn.compact_between_turns(self.state.values)
 
     async def ahead_parts(self) -> dict[str, int]:
-        """What the thread's next call sends ahead of its messages, in tokens
-        by part: its Claude Code session's (``ClaudeTurn.ahead_parts``), else
-        as the agent's own model chain counts them (``Parts``)."""
-        from harness.agent.middleware.compaction import Parts
-        from harness.core.project_context import project_bound
-
+        """The prefix held by a Claude Code session or planned for its first
+        launch. Other agents count the next call through their model chain."""
         if not self.claude_code:
-            return await self.ask(Parts())
-        with self._scope():
-            with project_bound(self.project):
-                turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
+            return await self.ask(between_turns.Parts())
+        with self._claude_turn() as turn:
             return await turn.ahead_parts(self.state.values)
 
     async def write(self, values: dict, verb: str, *, saver: Any = None) -> bool:
@@ -246,13 +262,14 @@ async def _thread_agent(
         raise HTTPException(
             status_code=500, detail="Agent configuration not initialized"
         )
-    from src.server.models.bot import conversation_bot_id
     from src.server.database.conversation.threads_read import get_thread_metadata
     from src.server.services.forks.model import ForkLineage
     from src.server.services.agent_profiles import TurnBot
     from src.server.services.thread_agent import AgentInputs
 
-    identity = await TurnIdentity.of(user_id, route.owner_id if route else user_id)
+    identity = await TurnIdentity.of(
+        user_id, route.owner_id if route else user_id, thread_id=thread_id
+    )
     inputs = await AgentInputs.read(
         session,
         identity=identity,
@@ -262,7 +279,7 @@ async def _thread_agent(
         user_profile=await identity.profile(),
         acting_for=workspace_id,
         fork=ForkLineage.of(await get_thread_metadata(thread_id)),
-        bot=await TurnBot.read(conversation_bot_id(thread_info), user_id=identity.owner),
+        bot=await TurnBot.of_thread(thread_info, user_id=identity.owner),
     )
     # A summary written here points at the transcript where the turns' agent finds it.
     backend = layout and SandboxBackend(
@@ -270,6 +287,7 @@ async def _thread_agent(
         layout.workspace,
         history=inputs.thread_history,
         transcript_origin=inputs.transcript_origin,
+        saves_nothing=inputs.scope.saves_nothing,
     )
     graph = await build_agent_graph_with_session(
         session=session,
@@ -312,6 +330,7 @@ async def _thread_agent(
         project=inputs.project,
         parts_scope=inputs.parts_scope,
         ceiling=inputs.scope.ceiling,
+        bot_memory=inputs.scope.bot_memory,
         claude_code=isinstance(getattr(effective_config, "llm_client", None), ClaudeCodeTarget),
         recorded_as=identity.recorded_as,
         shared=identity.shared,
@@ -486,32 +505,39 @@ async def _previous_run(thread_id: str) -> TurnContext:
 
 
 async def _resolver(
-    user_id: str, thread_id: str, meta: dict, route, identity: TurnIdentity | None = None
+    user_id: str, thread_id: str, meta: dict, route, identity: TurnIdentity | None = None,
+    after: Mapping[str, Any] | None = None,
 ):
     """``thread_resolver`` for a call between turns, which no composer
-    started, so the thread's row sets its effort and fast mode, and its
-    latest run the subagents its tools name, as that run's build was given
-    them: tools that differ from the turn's miss its whole cached prefix. A
-    failed read builds the default subagents. A call made inside a turn
+    started, so the thread's row sets its effort, and its latest run the
+    speed and the subagents its tools name, as that run's build was given
+    them: another speed or other tools miss the turn's whole cached prefix. A
+    failed read takes the row's speed and builds the default subagents. A call made inside a turn
     hands that turn's ``identity``, which may carry the account an earlier
-    run was started for; one between turns reads the sender's own."""
+    run was started for, and ``after``, the run before it, since the latest is
+    then the turn itself; one between turns reads the sender's own."""
     from src.server.database.runs import lifecycle as tl_db
     from src.server.services.account import own_access
+    from src.server.services.runs.pending_input import cache_clock_attempt
     from src.server.services.thread_agent import thread_resolver
 
     try:
-        latest = await tl_db.get_latest_attempt(thread_id)
+        latest = await cache_clock_attempt(
+            thread_id, after or await tl_db.get_latest_attempt(thread_id)
+        )
     except Exception:
         logger.debug("latest run read failed for thread %s", thread_id, exc_info=True)
         latest = None
+    ran = (latest or {}).get("metadata") or {}
     return thread_resolver(
         user_id,
         thread_id,
         route,
-        identity=identity or await TurnIdentity.of(user_id, route.owner_id),
+        identity=identity or await TurnIdentity.of(user_id, route.owner_id, thread_id=thread_id),
         thread=meta,
         is_byok=(await own_access(user_id, sign_ins=False)).api_keys,
-        enabled_subagents=((latest or {}).get("metadata") or {}).get("subagents_enabled"),
+        speed=ran.get(RUN_SPEED_META),
+        enabled_subagents=ran.get("subagents_enabled"),
     )
 
 
@@ -525,7 +551,7 @@ async def _summarize(agent: ThreadAgent, config):
     logger.info(f"[compact] thread {agent.thread_id}: the agent compacts nothing")
     scratchpad = (
         ThreadScratchpad.resolve(config, agent.backend.workspace_dir, agent.thread_id)
-        if agent.backend is not None and config is not None
+        if agent.backend is not None and config is not None and not agent.backend.saves_nothing
         else None
     )
     return await compact_messages(
@@ -542,65 +568,24 @@ async def _summarize(agent: ThreadAgent, config):
 
 
 @asynccontextmanager
-async def _recorded(agent: ThreadAgent, verb: str):
+async def _recorded(agent: ThreadAgent, verb: str, *, charged: bool = True):
     """Record the model calls made inside in the usage records, as a turn's
-    are. They find the token tracker a turn gets on the runnable config around
-    them, which ``ask_between_turns`` and the summarizer both call the model
-    under, and land on a row of their own: no run is open between turns to
-    hold them. The row is the thread's, under ``agent.recorded_as``, with ``verb`` on
-    its token usage to tell it from a turn's, and is written once the
-    operation has ended, so its status is the operation's. Yields the
-    tracker, whose records the caller may read as the calls end."""
-    from langchain_core.callbacks import BaseCallbackManager
-    from langchain_core.runnables.config import var_child_runnable_config
+    are, on a row of their own: no run is open between turns to hold them.
+    The row is the thread's, under ``agent.recorded_as``, with ``verb`` on its
+    token usage to tell it from a turn's. ``ask_between_turns`` and the
+    summarizer both call the model under the tracker it sets
+    (``tracked_calls``), which it yields."""
+    from src.server.services.persistence.between_turns import tracked_calls, write_calls
 
-    from src.utils.tracking import TokenTrackingManager
+    async def write(records: list, status: str) -> None:
+        if agent.recorded_as:
+            await write_calls(
+                thread_id=agent.thread_id, workspace_id=agent.workspace_id, recorded_as=agent.recorded_as,
+                verb=verb, records=records, status=status, charged=charged,
+            )
 
-    tracker = TokenTrackingManager.initialize_tracking(thread_id=agent.thread_id)
-    ambient = var_child_runnable_config.get() or {}
-    callbacks = ambient.get("callbacks")
-    if isinstance(callbacks, BaseCallbackManager):
-        callbacks = callbacks.copy()
-        callbacks.add_handler(tracker)
-    else:
-        callbacks = [*(callbacks or ()), tracker]
-    token = var_child_runnable_config.set({**ambient, "callbacks": callbacks})
-    status = "error"
-    try:
+    async with tracked_calls(agent.thread_id, write) as tracker:
         yield tracker
-        status = "completed"
-    except asyncio.CancelledError:
-        status = "cancelled"
-        raise
-    finally:
-        var_child_runnable_config.reset(token)
-        records = tracker.get_per_call_records()
-        if records and agent.recorded_as:
-            # A Stop landing here still owes the calls that answered.
-            await asyncio.shield(_record_usage(agent, verb, records, status))
-
-
-async def _record_usage(agent: ThreadAgent, verb: str, records: list, status: str) -> None:
-    from src.server.services.persistence.usage import persist_between_turns
-
-    # The calls' own billing types, for when pricing fails and the row
-    # falls back to the hint, as a turn's falls back to its key's.
-    is_byok = not any(r.get("billing_type", "platform") == "platform" for r in records)
-    if not await persist_between_turns(
-        thread_id=agent.thread_id,
-        workspace_id=agent.workspace_id,
-        user_id=agent.recorded_as,
-        verb=verb,
-        records=records,
-        status=status,
-        is_byok=is_byok,
-    ):
-        logger.error(
-            "[usage] %s row not written for thread_id=%s; %d record(s) are unrecoverable",
-            verb,
-            agent.thread_id,
-            len(records),
-        )
 
 
 async def _compaction_config(

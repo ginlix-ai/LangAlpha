@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -138,7 +138,9 @@ async def test_a_cancel_ends_the_wait_and_the_turn_through_its_terminal(ready):
     wm = _hung_workspace_manager(ready=ready)
     events, fail_open_run, run_end = await _turn(wm, _local_stop)
     assert events[-1] == RUN_END
-    assert fail_open_run.await_args.kwargs == {"status": "cancelled", "metadata": None}
+    assert fail_open_run.await_args.kwargs == {
+        "status": "cancelled", "metadata": None, "sent_beside": None,
+    }
     run_end.assert_awaited_once_with("t-1", "r-1", "cancelled", stopped_by=None)
     # The provider call is abandoned, and the wait leaves nothing behind.
     assert wm[2].is_set()
@@ -259,6 +261,8 @@ async def _drain(manager):
 # What the settle asks the finalize for when the drain ended the wait; a stop
 # already on the row overrides it there (tests/integration/
 # test_restart_waiting_turn_db.py).
+# The resume answers in the language and the zone the message was sent in.
+SENT_IN = {"locale": "en-US", "timezone": "UTC"}
 DRAIN_STOP = {"cancelled_by_user": False, "interrupted_by_restart": True}
 # A send's text is on its query row, so the resume can run it again.
 RESUMABLE = {
@@ -286,7 +290,7 @@ async def test_the_drain_ends_the_wait_and_leaves_the_turn_to_the_next_process(
     )
     assert events[-1] == RUN_END
     assert fail_open_run.await_args.kwargs == {
-        "status": "cancelled", "metadata": DRAIN_STOP,
+        "status": "cancelled", "metadata": {**DRAIN_STOP, **SENT_IN}, "sent_beside": ANY,
     }
     run_end.assert_awaited_once_with("t-1", "r-1", "cancelled", stopped_by=None)
     assert wm[2].is_set()
@@ -296,16 +300,15 @@ async def test_the_drain_ends_the_wait_and_leaves_the_turn_to_the_next_process(
     assert LocalRunExecutor.get_instance()._awaiting_computer == {}
 
 
-@pytest.mark.parametrize("only_the_client_holds", ["resend", "context"])
 async def test_a_drained_wait_the_resume_will_decline_gives_the_comments_back(
-    drain_file, only_the_client_holds
+    drain_file,
 ):
-    """The resume runs only input a row holds whole. A send with more than
-    that is left for its client to send again, so its comments wait again
+    """The resume runs only input the server's rows hold. A send with more
+    than that is left for its client to send again, so its comments wait again
     rather than staying sent with no turn that read them."""
     row = {
         "status": "cancelled",
-        "metadata": {**DRAIN_STOP, "pending_input": {only_the_client_holds: True}},
+        "metadata": {**DRAIN_STOP, "pending_input": {"resend": True}},
     }
     gave_back = AsyncMock()
     await _turn(
@@ -328,7 +331,7 @@ async def test_a_turn_that_reaches_the_wait_on_a_draining_process_does_not_wait(
         _hung_workspace_manager(ready=True), _nothing, settled=RESUMABLE
     )
     assert events[-1] == RUN_END
-    assert fail_open_run.await_args.kwargs["metadata"] == DRAIN_STOP
+    assert fail_open_run.await_args.kwargs["metadata"] == {**DRAIN_STOP, **SENT_IN}
     run_end.assert_awaited_once()
 
 
@@ -437,7 +440,9 @@ async def test_a_suspensions_stop_ends_the_wait_as_the_suspensions():
     # the row (tests/integration/test_suspension_stop_db.py).
     assert request.await_args.kwargs == {"thread_id": "t-1", "by": "suspension"}
     assert events[-1] == RUN_END
-    assert fail_open_run.await_args.kwargs == {"status": "cancelled", "metadata": None}
+    assert fail_open_run.await_args.kwargs == {
+        "status": "cancelled", "metadata": None, "sent_beside": None,
+    }
     # This finalize returns no stamped row, so the close names no stopper;
     # the drain test above reads it from a stamped one.
     run_end.assert_awaited_once_with("t-1", "r-1", "cancelled", stopped_by=None)

@@ -70,6 +70,15 @@ def _is_enabled() -> bool:
     return bool(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip())
 
 
+def metrics_enabled() -> bool:
+    """Whether this worker exports metrics now, for a caller about to ask a
+    client to measure something for it. Read from the provider rather than the
+    setting: an install that failed, or the SDK's own off switch, records
+    nothing."""
+    disabled = os.environ.get("OTEL_SDK_DISABLED", "").strip().lower() == "true"
+    return _meter_provider is not None and not disabled
+
+
 def _install_classpatches() -> None:
     """Phase-1 work: install instrumentor patches that mutate class-level state.
 
@@ -184,6 +193,14 @@ def _install_runtime() -> None:
             aggregation=ExplicitBucketHistogramAggregation(boundaries=long_buckets),
         ),
         View(
+            instrument_name="langalpha.chat.replay.build.duration_ms",
+            aggregation=ExplicitBucketHistogramAggregation(boundaries=long_buckets),
+        ),
+        View(
+            instrument_name="langalpha.chat.thread_open.duration_ms",
+            aggregation=ExplicitBucketHistogramAggregation(boundaries=long_buckets),
+        ),
+        View(
             instrument_name="langalpha.chat.replay.events_distribution",
             aggregation=ExplicitBucketHistogramAggregation(boundaries=event_count_buckets),
         ),
@@ -207,11 +224,20 @@ def _instrumentor_installers() -> dict[str, callable]:
     """
 
     def _httpx() -> None:
-        from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-
-        HTTPXClientInstrumentor().instrument(
-            request_hook=redact_client_span, async_request_hook=redact_client_span_async
+        from opentelemetry.instrumentation.httpx import (
+            HTTPX2ClientInstrumentor,
+            HTTPXClientInstrumentor,
         )
+
+        # The OpenAI and Anthropic SDKs send on httpx2, and each instrumentor
+        # sees only its own library's clients.
+        for instrumentor in (HTTPXClientInstrumentor, HTTPX2ClientInstrumentor):
+            instrumentor().instrument(
+                request_hook=redact_client_span, async_request_hook=redact_client_span_async
+            )
+        # The Anthropic SDK opens a span of its own around each call by default,
+        # a second one over the request's. A deployment's own setting wins.
+        os.environ.setdefault("ANTHROPIC_OPEN_TELEMETRY", "false")
 
     def _psycopg() -> None:
         from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor

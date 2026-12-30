@@ -28,6 +28,8 @@ from src.server.services.shared_workspaces.access import (
     workspace_access,
 )
 
+from tests.unit.server.thread_rows import thread_row
+
 pytestmark = pytest.mark.asyncio
 
 ORG = "org-n"
@@ -222,7 +224,7 @@ def _reach(*reachers: str):
 
 
 async def test_thread_access_follows_its_workspace():
-    meta = {"user_id": HOLDER, "workspace_id": WS}
+    meta = thread_row(user_id=HOLDER, workspace_id=WS)
     with _World(roles={"m": "member"}), _reach("m", "x"):
         assert (await thread_access("t", "m", meta=meta)).owner_id == HOLDER
         # Not in the workspace: answered as no thread, whatever the thread is.
@@ -231,7 +233,7 @@ async def test_thread_access_follows_its_workspace():
         "src.server.database.conversation.get_thread_auth_meta", AsyncMock(return_value=None)
     ):
         assert await _status(thread_access("t", "m")) == 404
-    personal = {"user_id": "alice", "workspace_id": WS}
+    personal = thread_row(user_id="alice", workspace_id=WS)
     assert (await thread_access("t", "alice", meta=personal)).shared is None
     assert await _status(thread_access("t", "bob", meta=personal)) == 403
 
@@ -244,7 +246,7 @@ async def _refusal(coro) -> tuple[int, object]:
 
 async def test_a_thread_someone_else_keeps_private_answers_as_no_thread():
     """The same status and body as an id no thread has, so an id says nothing."""
-    meta = {"user_id": HOLDER, "workspace_id": WS}
+    meta = thread_row(user_id=HOLDER, workspace_id=WS)
     with _World(roles={"m": "member"}), _reach():
         private = await _refusal(thread_access("t", "m", meta=meta))
     with patch(
@@ -255,15 +257,15 @@ async def test_a_thread_someone_else_keeps_private_answers_as_no_thread():
 
 
 async def test_turn_access_passes_a_regular_thread_as_thread_access_does():
-    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": False}
+    meta = thread_row(user_id=HOLDER, workspace_id=WS, group_chat=False)
     with _World(roles={"m": "member"}), _reach("m"):
         assert (await turn_access("t", "m", meta=meta)).owner_id == HOLDER
-    personal = {"user_id": "alice", "workspace_id": WS}
+    personal = thread_row(user_id="alice", workspace_id=WS)
     assert (await turn_access("t", "alice", meta=personal)).shared is None
 
 
 async def test_turn_access_refuses_a_group_chat_the_caller_reaches():
-    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": True}
+    meta = thread_row(user_id=HOLDER, workspace_id=WS, group_chat=True)
     with _World(roles={"m": "member"}), _reach("m"):
         status, detail = await _refusal(turn_access("t", "m", meta=meta))
     assert status == 409
@@ -272,13 +274,13 @@ async def test_turn_access_refuses_a_group_chat_the_caller_reaches():
 
 async def test_turn_access_says_nothing_of_a_group_chat_the_caller_does_not_reach():
     """Reach is asked first, so a refusal to a stranger is the plain 404."""
-    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": True}
+    meta = thread_row(user_id=HOLDER, workspace_id=WS, group_chat=True)
     with _World(roles={"m": "member"}), _reach():
         assert await _refusal(turn_access("t", "m", meta=meta)) == (404, "Thread not found")
 
 
 async def test_turn_access_reads_the_thread_once_when_given_none():
-    read = AsyncMock(return_value={"user_id": "alice", "workspace_id": WS, "group_chat": True})
+    read = AsyncMock(return_value=thread_row(user_id="alice", workspace_id=WS, group_chat=True))
     with patch("src.server.database.conversation.get_thread_auth_meta", read):
         status, _ = await _refusal(turn_access("t", "alice"))
     assert status == 409
@@ -287,7 +289,7 @@ async def test_turn_access_reads_the_thread_once_when_given_none():
 
 @pytest.mark.parametrize("manage", [False, True])
 async def test_a_manager_reaches_no_further_into_a_thread(manage):
-    meta = {"user_id": HOLDER, "workspace_id": WS}
+    meta = thread_row(user_id=HOLDER, workspace_id=WS)
     with _World(roles={"boss": "manager"}), _reach():
         assert await _status(thread_access("t", "boss", meta=meta, manage=manage)) == 404
     with _World(roles={"boss": "manager"}), _reach("boss"):
@@ -295,7 +297,7 @@ async def test_a_manager_reaches_no_further_into_a_thread(manage):
 
 
 async def test_a_member_managing_a_thread_they_reach_is_still_refused_as_before():
-    meta = {"user_id": HOLDER, "workspace_id": WS}
+    meta = thread_row(user_id=HOLDER, workspace_id=WS)
     with _World(roles={"m": "member", "boss": "manager"}), _reach("m"):
         assert await _status(thread_access("t", "m", meta=meta, manage=True)) == "manager_only"
 
@@ -303,7 +305,7 @@ async def test_a_member_managing_a_thread_they_reach_is_still_refused_as_before(
 async def test_a_personal_thread_never_asks_who_reaches_it():
     reaches = AsyncMock()
     with patch("src.server.database.conversation.thread_reach.hidden", reaches):
-        personal = {"user_id": "alice", "workspace_id": WS}
+        personal = thread_row(user_id="alice", workspace_id=WS)
         assert (await thread_access("t", "alice", meta=personal)).shared is None
         assert await _status(thread_access("t", "bob", meta=personal)) == 403
     reaches.assert_not_called()

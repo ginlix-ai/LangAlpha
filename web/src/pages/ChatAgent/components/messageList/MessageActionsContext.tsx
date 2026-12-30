@@ -22,6 +22,7 @@ import type { OpenFileHandler } from '../../utils/fileLocation';
 import type { PackTarget } from '../filePanel/types';
 import type { ArtifactCommentOpeners } from '../artifactComments/artifactCommentReply';
 import type { EditDraftStore } from '../../hooks/utils/editDrafts';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import type { WidgetPrompts } from '../../utils/widgetPrompt';
 
 export interface MessageActions {
@@ -119,6 +120,10 @@ export interface MessageActions {
    *  object (`useWidgetPromptActions`). A call left out does nothing: a shared
    *  view answers none. */
   widgetPrompts?: WidgetPrompts;
+  /** Puts what the user did in a connector's page in the message box, as a
+   *  card that goes with the next message, in place of that page's last one;
+   *  null takes it out. Absent where nothing can be sent. */
+  onAppContext?: (widgetId: string, snapshot: WidgetContextSnapshot | null) => void;
   /** Asks for the reader's own waiting message to be read now, by the id it
    *  went out under: a steer's `requestKey` in the main transcript, an
    *  instruction's `inputId` in a task's. Resolves false when there was

@@ -13,6 +13,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage
 
+from src.llms.content_utils import raw_reasoning_text
 from src.llms.persistent_items import is_persistent_item
 from src.llms.provider_compaction import without_blocks
 
@@ -36,6 +37,14 @@ ITEM_ID_BLOCK_TYPES = frozenset({"function_call"})
 # Carries no reasoning: it only fills the place an API requires a reasoning
 # block to hold, so nothing is invented and no other model's reasoning is sent.
 EMPTY_THINKING_BLOCK = {"type": "thinking", "thinking": ""}
+
+# The same for a Responses API that takes raw reasoning: it refuses an empty
+# text where the Messages shape accepts one, so this holds a space.
+EMPTY_REASONING_ITEM = {
+    "type": "reasoning",
+    "summary": [],
+    "content": [{"type": "reasoning_text", "text": " "}],
+}
 
 
 def is_reasoning_block(block: Any) -> bool:
@@ -126,31 +135,36 @@ def strip_item_ids(msg: AIMessage) -> AIMessage:
     return msg.model_copy(update={"content": blocks})
 
 
-def pad_tool_turn(msg: AIMessage) -> AIMessage:
+def pad_tool_turn(msg: AIMessage, *, raw: bool = False) -> AIMessage:
     """Put an empty thinking block first on a tool-calling turn that has none.
 
     A call whose arguments failed to parse is still a tool-calling turn on the
     wire: its ``tool_use`` block stays in content and is sent with empty input.
+    ``raw`` pads for a Responses client that sends raw reasoning, whose API
+    reads only the text: a reasoning item without any leaves the turn as bare
+    as none.
     """
     if not (msg.tool_calls or msg.invalid_tool_calls):
         return msg
     content = msg.content
     if isinstance(content, list):
-        if any(is_reasoning_block(b) for b in content):
+        if any(raw_reasoning_text(b) if raw else is_reasoning_block(b) for b in content):
             return msg
         blocks = list(content)
     else:
         blocks = [{"type": "text", "text": content}] if content else []
-    return msg.model_copy(update={"content": [dict(EMPTY_THINKING_BLOCK), *blocks]})
+    placeholder = EMPTY_REASONING_ITEM if raw else EMPTY_THINKING_BLOCK
+    return msg.model_copy(update={"content": [dict(placeholder), *blocks]})
 
 
 def strip_reasoning_references(messages: list[AnyMessage]) -> list[AnyMessage]:
     """Drop the Responses reasoning items a history sends by id alone.
 
-    An item with its ``encrypted_content`` carries itself; one without is sent
-    as a reference the server has to resolve, so it is the only kind a server
-    can answer "not found". Every other reasoning payload is kept. Returns the
-    original list when there was nothing to drop, as ``strip_all_reasoning`` does.
+    An item with its ``encrypted_content`` or its raw text carries itself; one
+    with neither is sent as a reference the server has to resolve, so it is the
+    only kind a server can answer "not found". Every other reasoning payload is
+    kept. Returns the original list when there was nothing to drop, as
+    ``strip_all_reasoning`` does.
     """
     result: list[AnyMessage] = []
     changed = False
@@ -167,6 +181,7 @@ def strip_reasoning_references(messages: list[AnyMessage]) -> list[AnyMessage]:
                 and b.get("type") == "reasoning"
                 and b.get("id")
                 and not b.get("encrypted_content")
+                and not raw_reasoning_text(b)
             )
         ]
         if len(kept) == len(content):

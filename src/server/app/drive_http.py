@@ -60,6 +60,34 @@ def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
     return start, end
 
 
+def asked_part(
+    request: Request, headers: dict[str, str], *, tag: str, size: int
+) -> tuple[int, int, int]:
+    """How a read of a file of ``size`` bytes tagged ``tag`` is answered: the
+    status (304, 206 for a range of it, else 200) and the bytes it sends, start
+    to end, exclusive. ``headers`` get what says so.
+
+    Raises:
+        HTTPException: 416, for a range wholly past the end.
+    """
+    headers |= {"ETag": f'"{tag}"', "Accept-Ranges": "bytes"}
+    if etag_of(request.headers.get("if-none-match")) == tag:
+        return 304, 0, 0
+    span = None
+    if_range = request.headers.get("if-range")
+    if if_range is None or etag_of(if_range) == tag:
+        try:
+            span = byte_range(request.headers.get("range"), size)
+        except DriveError as e:
+            raise http_error(e, {**headers, "Content-Range": f"bytes */{size}"}) from None
+    start, end = span if span is not None else (0, size)
+    headers["Content-Length"] = str(end - start)
+    if span is None:
+        return 200, start, end
+    headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
+    return 206, start, end
+
+
 @asynccontextmanager
 async def receive(request: Request, bounds: Limits) -> AsyncIterator[bytes]:
     """A save's body, read once room for it is held (``drive.holding``) and

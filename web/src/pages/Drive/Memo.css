@@ -1,3 +1,5 @@
+@reference '../../styles/tokens.css';
+
 /* A memo's band, record, changes, who wrote what, the memo list and the
    memo dialog. Loaded right after Drive.css, so a rule here still wins over
    a shared rule of the same weight there (a ticker's pill, a link button). */
@@ -64,7 +66,7 @@
   /* Scrolls sideways at phone width; never down, which drew a scrollbar beside the tabs. */
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
+  @apply scrollbar-none;
 }
 .drive-tab {
   padding: 6px 8px 7px;

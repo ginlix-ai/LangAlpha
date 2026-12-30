@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { formatTook } from '@/lib/elapsed';
-import { clockTime, fixed2, formatTimezoneName, relativeTime, signedFixed2 } from '@/lib/format';
+import { clockTime, createFormatter, fixed2, formatTimezoneName, relativeTime, signedFixed2 } from '@/lib/format';
 import {
   cronToHuman,
   DEFAULT_CRON,
@@ -26,6 +26,8 @@ const BRIEF_CRON = '0 8 * * 1-5';
 const REVIEW_CRON = '0 22 * * 5';
 const MARKET_ZONE = 'America/New_York';
 export const NVDA = { price: 182.42, previous_close: 179.53 };
+/** NVDA's prices, in the currency style the page prints them in. */
+export const usd = createFormatter({ style: 'currency', currency: 'USD' });
 /** The level the price alert fires at. */
 export const ALERT_LEVEL = 190;
 /** The schedule chip's strip on a form not set to a schedule: the
@@ -59,7 +61,7 @@ export const PREVIEW = {
 export function useBook(now = NOW) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const alertLine = t('automation:price.above', { symbol: 'NVDA', price: `$${ALERT_LEVEL.toFixed(2)}` });
+  const alertLine = t('automation:price.above', { symbol: 'NVDA', price: usd(ALERT_LEVEL, locale) });
   const briefLine = cronToHuman(BRIEF_CRON, t, locale);
   const zone = formatTimezoneName(MARKET_ZONE, locale);
   const nextBrief = on(new Date(now).getDate() + 1, 8, 0);
@@ -99,7 +101,9 @@ export function useBook(now = NOW) {
       ].join(' · '),
     /** How far the price is below the level, as a share of the price. */
     away: t('automation:awayPct', { value: fixed2(((ALERT_LEVEL - NVDA.price) / NVDA.price) * 100, locale) }),
-    price: fixed2(NVDA.price, locale),
+    price: usd(NVDA.price, locale),
+    /** The level field's mark, `$` or `US$` as the locale writes it. */
+    mark: usd(0, locale).replace('0.00', ''),
     move: signedFixed2(((NVDA.price - NVDA.previous_close) / NVDA.previous_close) * 100, locale),
     time: (hour: number, minute: number) => clockTime(on(21, hour, minute), locale),
     ago: (d: Date) => relativeTime(d, locale, now),

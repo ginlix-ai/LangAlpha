@@ -18,9 +18,9 @@ export interface TriggerKindEntry {
    */
   listens?: boolean;
   /** The compact line under an automation's name. */
-  line(config: unknown, t: TFunction): string;
+  line(config: unknown, t: TFunction, locale: string): string;
   /** The inspector's sentence for it. */
-  sentence(config: unknown, t: TFunction): string;
+  sentence(config: unknown, t: TFunction, locale: string): string;
 }
 
 /**

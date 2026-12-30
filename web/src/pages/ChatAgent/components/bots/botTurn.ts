@@ -33,7 +33,8 @@ export interface BotTurnInfo {
  * How a turn of a bot's chat ended, for the one line its foot keeps: a
  * failure, unless it is one whose card stands instead (`failureKeepsCard`),
  * else a stop. The line carries the retry the bubble's actions would offer
- * (a failure's retry, a stop's regenerate), so the actions leave it out.
+ * (a failure's retry, a stop's regenerate, or for a message that was never
+ * sent the retry that sends it whole), so the actions leave it out.
  * `ended` says the turn has settled; otherwise nothing ended and the
  * actions stand as offered.
  */
@@ -48,6 +49,6 @@ export function botTurnEnd<A extends { retry: boolean; regenerate: boolean }>(
   const failed = ended && failure && !failureKeepsCard(failure) ? failure : null;
   const stop = ended && !failure && stopped ? stopped : null;
   const onRetry = failed ? (offered.retry ? retry : undefined)
-    : stop && offered.regenerate ? regenerate : undefined;
+    : stop && offered.regenerate ? (stop === 'not_sent' ? retry : regenerate) : undefined;
   return { failure: failed, stopped: stop, onRetry, actions: onRetry ? { ...offered, retry: false, regenerate: false } : offered };
 }

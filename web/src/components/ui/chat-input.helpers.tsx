@@ -1,5 +1,5 @@
 import { Bot, HardDriveDownload, MessageCircleDashed, Shrink, Terminal } from 'lucide-react';
-import type { ChipContext, FileMention, QuoteContext, MentionedFile, SlashCommand } from './chat-input.types';
+import type { BotMention, ChipContext, FileMention, QuoteContext, MentionedFile, SlashCommand, ThreadMention } from './chat-input.types';
 import type { ComposerNotice } from './chat-input.notices';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { TWEEN } from '@/lib/motion';
@@ -48,6 +48,9 @@ export const MENU_PRESENCE = {
   exit: { opacity: 0, scale: 0.95, transition: TWEEN.exit },
 };
 
+/** The same menus under a composer that sits high on its page. */
+export const MENU_PRESENCE_BELOW = { ...MENU_PRESENCE, initial: { opacity: 0, y: -8, scale: 0.95 } };
+
 /** One passage from one place: the same words on other lines are another quote. */
 const quotedFrom = ({ from }: QuoteContext) => (from.kind === 'file' ? `@${from.path}:${from.lineStart ?? ''}-${from.lineEnd ?? ''}` : from.speaker);
 
@@ -62,7 +65,11 @@ const sameMessage = ({ from: a }: QuoteContext, { from: b }: QuoteContext) => (
   a.kind !== 'message' || b.kind !== 'message' || !a.message || !b.message || a.message === b.message
 );
 
-export function sameMention(a: FileMention | QuoteContext | ChipContext, b: FileMention | QuoteContext | ChipContext): boolean {
+type Mention = FileMention | ThreadMention | BotMention | QuoteContext | ChipContext;
+
+export function sameMention(a: Mention, b: Mention): boolean {
+  if (a.kind === 'thread') return b.kind === 'thread' && a.ref === b.ref;
+  if (a.kind === 'bot') return b.kind === 'bot' && a.handle === b.handle;
   if (a.kind === 'file') return b.kind === 'file' && a.path === b.path;
   if (a.kind === 'quote') return b.kind === 'quote' && a.snippet === b.snippet && quotedFrom(a) === quotedFrom(b) && sameMessage(a, b);
   if (a.source === 'side-chat') {
@@ -202,6 +209,7 @@ export function getModelDisplayName(key: string | null, metadata?: Record<string
 
 /** An empty prompt opens the composer. Only a leading command changes the destination. */
 export function sideChatPrompt(text: string): string | null {
-  const command = /^\s*\/(?:btw|side)(?:\s+|$)/i.exec(text);
+  // The space a mention's token starts with (`TOKEN_LEAD`) is the token's.
+  const command = /^\s*\/(?:btw|side)(?:[^\S\u2003]+|(?=\u2003)|$)/i.exec(text);
   return command ? text.slice(command[0].length) : null;
 }

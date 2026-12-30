@@ -99,11 +99,11 @@ def source_digest() -> str:
 
 def configuration() -> str:
     """The turn's configuration, which a pin records beside the digest: the
-    names of the parts its scope keeps (None for every installed part) and
-    its tool ceiling's off lists. The same for every turn outside a bot's
-    scope; a change is a deliberate one (a bot's profile or switches, a
-    fork out of a bot's conversation), which rebuilds the prompt once at the
-    next turn start (``frozen_prompt.reconfigured``)."""
+    names of the parts its scope keeps (None for every installed part), its
+    tool ceiling's off lists and which memory its bot keeps. The same for
+    every turn outside a bot's scope; a change is a deliberate one (a bot's
+    profile or switches, a fork out of a bot's conversation), which rebuilds
+    the prompt once at the next turn start (``frozen_prompt.reconfigured``)."""
     names = (
         tuple(part.name for part in agent_parts.installed()) if agent_parts.left_out() else None
     )
@@ -111,6 +111,13 @@ def configuration() -> str:
     words, switches = (
         (sorted(ceiling.words_off), sorted(ceiling.switches_off)) if ceiling is not None else ([], [])
     )
+    if ceiling is not None and ceiling.saves_nothing:
+        # Only here, so every other turn's configuration reads as it was stored.
+        words = [*words, "saves_nothing"]
+    if (own := agent_parts.bot_memory()) is not None:
+        # Which memory its prompt describes: a conversation from before bots
+        # had one of their own rebuilds once, rather than keep Home's.
+        words = [*words, *(name for name, on in own.prompt_vars().items() if on), "bot_memory"]
     return _configuration(names, words, switches)
 
 

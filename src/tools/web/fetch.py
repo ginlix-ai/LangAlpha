@@ -20,6 +20,7 @@ from typing import Annotated, Any, List, Optional
 from langchain_core.tools import StructuredTool
 
 from src.llms import LLM, format_llm_content, make_api_call, maybe_disable_streaming
+from src.llms.api_call import ask_at_its_speed
 from src.tools.web.inhouse.sitemap import get_sitemap_summary
 from src.utils.tracking.tool_usage import log_io
 from src.tools.web.router import FetchRouter
@@ -281,9 +282,10 @@ async def _extract_with_llm(
     maybe_disable_streaming(llm)
 
     # Apply timeout for extraction
-    result = await asyncio.wait_for(
-        make_api_call(
-            llm=llm,
+    result = await ask_at_its_speed(
+        llm,
+        lambda client: make_api_call(
+            llm=client,
             system_prompt=EXTRACTION_SYSTEM_PROMPT,
             user_prompt=user_prompt,
         ),

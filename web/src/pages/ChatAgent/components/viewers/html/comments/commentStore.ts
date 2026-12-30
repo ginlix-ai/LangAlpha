@@ -1,7 +1,7 @@
 import { createContext, use, type ComponentType, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { TFunction } from 'i18next';
 import type { MentionBot } from '@/components/ui/chat-input.botMentions';
-import type { Artifact, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentMessage, ArtifactKind, ArtifactTarget } from '@/types/api';
+import type { Artifact, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentMessage, TargetKind, ArtifactTarget } from '@/types/api';
 import { targetFor } from '@/lib/artifactTarget';
 import type { OtherTimeframes } from '../../../artifactComments/useOtherTimeframes';
 import type { ComposerMode } from './CommentComposer';
@@ -14,7 +14,7 @@ import type { CommentTarget } from '../../../../utils/api/artifacts';
  * (`ArtifactTarget`); `post` is a file on a group chat's message, named by
  * the store that keeps its comments, which nothing else reads.
  */
-export type CommentPlaceKind = ArtifactKind | 'post';
+export type CommentPlaceKind = TargetKind | 'post';
 
 export interface CommentPlace {
   kind: CommentPlaceKind;
@@ -61,8 +61,8 @@ export interface CommentTally {
   /** The comments it counts, the surface's filter not yet applied; undefined until read. */
   comments: readonly ArtifactComment[] | undefined;
   failed: boolean;
-  /** The owner's record, which Send all reads, and the open and unread comments of a chart's other timeframes. */
-  record?: { artifact: Artifact | null | undefined; target: ArtifactTarget; extraOpen: number; extraUnread: number };
+  /** The owner's record, which Send all reads, and a chart's other timeframes: their open and unread comments, and whether any holds a comment. */
+  record?: { artifact: Artifact | null | undefined; target: ArtifactTarget; extraOpen: number; extraUnread: number; elsewhere: boolean };
 }
 
 export interface SendingAsk {
@@ -76,10 +76,10 @@ export interface SendingAsk {
   onTo: (to: CommentTarget | null) => void;
 }
 
-/** What a store's own box submits: the words to post and the bot they call, null for none. */
+/** What a store's own box submits: the words to post and the bots they call, empty for none. */
 export interface CommentCall {
   text: string;
-  bot: MentionBot | null;
+  bots: readonly MentionBot[];
 }
 
 /** Props a store's own box takes: the layer's (`CommentComposer`), and the comment a reply is under. */
@@ -108,7 +108,7 @@ export interface CommentCalls {
  */
 export type StoreSending = { moves: OwnerMoves; calls?: never } | { calls: CommentCalls; moves?: never };
 
-export type OwnerMoves = LayerSending & { kind: ArtifactKind };
+export type OwnerMoves = LayerSending & { kind: TargetKind };
 
 /** How a card names who wrote a message, where a store's writers are not only the owner and the agent. */
 export interface CommentWriter {

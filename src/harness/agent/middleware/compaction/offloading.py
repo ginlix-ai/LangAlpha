@@ -3,6 +3,7 @@ the choice of what Tier 1 hides, and the backend files that keep what inline
 attachments cut."""
 
 import base64
+import hashlib
 import logging
 import uuid
 from collections.abc import Mapping
@@ -300,6 +301,14 @@ def extract_base64_info(block: dict) -> tuple[str, str, str] | None:
     return None
 
 
+def _upload_error(result: Any) -> str | None:
+    """Why ``aupload_files`` (one answer per file) did not save, or None."""
+    if result is None:
+        return "backend returned None"
+    answers = result if isinstance(result, list) else [result]
+    return next((str(e) for a in answers if (e := getattr(a, "error", None))), None)
+
+
 async def aoffload_base64_content(
     backend: Any,
     messages: list[AnyMessage],
@@ -341,7 +350,8 @@ async def aoffload_base64_content(
 
         new_blocks: list = []
         msg_changed = False
-        msg_id = (msg.id or uuid.uuid4().hex)[:8]
+        # A digest, since ids share their first characters by who made them.
+        msg_id = hashlib.sha256((msg.id or uuid.uuid4().hex).encode()).hexdigest()[:16]
 
         for idx, block in enumerate(content):
             if not isinstance(block, dict):
@@ -362,14 +372,8 @@ async def aoffload_base64_content(
                 raw_bytes = base64.b64decode(b64_data)
                 upload_result = await backend.aupload_files([(path, raw_bytes)])
 
-                if upload_result is None or (
-                    hasattr(upload_result, "error") and upload_result.error
-                ):
-                    error_msg = (
-                        upload_result.error
-                        if upload_result and hasattr(upload_result, "error")
-                        else "backend returned None"
-                    )
+                error_msg = _upload_error(upload_result)
+                if error_msg is not None:
                     logger.warning(
                         "Failed to offload base64 block %d of message %s: %s",
                         idx,

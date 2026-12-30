@@ -35,6 +35,28 @@ describe('useBotChat', () => {
     expect(result.current).toMatchObject({ botId: 'b1', name: 'Scout' });
   });
 
+  it("finds the person's private chat with a workspace bot in the same list, with its workspace", () => {
+    const sage = makeBot({
+      bot_id: 'b-sage', name: 'Sage', thread_id: 't-sage',
+      shared: { workspace_id: 'ws-desk', workspace_name: 'Desk', may_edit: false },
+    });
+    const result = hook(botsClient({ bots: [makeBot(), sage] }), 't-sage');
+    expect(result.current).toMatchObject({ botId: 'b-sage', name: 'Sage', groupChat: null, bot: { shared: { workspace_name: 'Desk' } } });
+  });
+
+  it("knows a workspace bot's work for a group chat by the thread's own record, though no list holds it", () => {
+    const sage = makeBot({
+      bot_id: 'b-sage', name: 'Sage', thread_id: null,
+      shared: { workspace_id: 'ws-acme', workspace_name: 'Acme', may_edit: false },
+    });
+    const client = botsClient({ bots: [sage] });
+    const groupChat = { thread_id: 't-chat', title: 'Close', workspace_id: 'ws-acme', workspace_name: 'Acme' };
+    client.setQueryData(queryKeys.threads.detail('t-work'), {
+      thread_id: 't-work', title: 'Sage', bot_id: 'b-sage', bot_role: 'conversation', bot_chat: groupChat,
+    });
+    expect(hook(client, 't-work').current).toMatchObject({ botId: 'b-sage', name: 'Sage', groupChat, bot: { handle: sage.handle } });
+  });
+
   it("reads the thread's own record before the bots list lands", () => {
     const client = botsClient();
     client.setQueryData(queryKeys.threads.detail('t-bot'), {

@@ -196,63 +196,86 @@ export function messageTimeMs(value: unknown): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
-/**
- * When each turn started, epoch ms. A turn's clock starts at the message that
- * opened it, the later of two on one count; a steer rides a turn it did not
- * open, and its replayed time is not history time. A turn with no row of its
- * own to take its clock from (a report-back whose row names no source, or one
- * attached live) starts at its first reply, the nearest thing.
- */
-export function turnStartTimes(entries: readonly ProjectedMessage<TurnLike & { timestamp?: unknown }>[]): Map<number, number> {
-  const opened = new Map<number, number>();
-  const firstReply = new Map<number, number>();
-  for (const { message, turnIndex } of entries) {
-    if (turnIndex === null) continue;
-    if (message.role === 'user') {
-      if (!opensTurn(message)) continue;
-      const ts = messageTimeMs(message.timestamp);
-      if (ts !== undefined) opened.set(turnIndex, ts);
-      else opened.delete(turnIndex);
-      firstReply.delete(turnIndex);
-    } else if (message.role === 'assistant' && !firstReply.has(turnIndex)) {
-      const ts = messageTimeMs(message.timestamp);
-      if (ts !== undefined) firstReply.set(turnIndex, ts);
-    }
-  }
-  for (const [turnIndex, ts] of firstReply) {
-    if (!opened.has(turnIndex)) opened.set(turnIndex, ts);
-  }
-  return opened;
+type Timed = TurnLike & {
+  replayRunId?: string;
+  timestamp?: unknown; startedAt?: number; clockFrom?: number; completedAt?: number; completionObservedAt?: number;
+};
+
+export interface TurnTimes {
+  startedAt?: number;
+  endedAt?: number;
 }
 
-/** When the newest turn started, by {@link turnStartTimes}; undefined with no turn. */
-export function newestTurnStart(messages: readonly (TurnLike & { timestamp?: unknown })[]): number | undefined {
+/**
+ * When each turn began and ended, epoch ms, both ends always by one clock and
+ * of one run.
+ *
+ * A turn the server timed reads the newest reply that says so: its run's own
+ * start and end. An earlier reply can be of a run that failed before a retry,
+ * and its end is no end of the retry's.
+ * An older server names no start, and the turn then begins at its message.
+ *
+ * Any other turn, one of `running` or one whose end only this browser saw, is
+ * on this browser's clock, which can be minutes from the server's: from where
+ * its newest reply says its run began (`clockFrom`), else from its message.
+ *
+ * The message is the one that opened the turn, the later of two on one count;
+ * a steer rides a turn it did not open, and its replayed time is not history
+ * time. A turn with no row of its own (a report-back whose row names no
+ * source, or one attached live) begins at its first reply, the nearest thing.
+ */
+export function turnTimes(entries: readonly ProjectedMessage<Timed>[], running: ReadonlySet<number>): Map<number, TurnTimes> {
+  const turns = new Map<number, { opened?: number; runId?: string; clockFrom?: number; end?: Timed }>();
+  for (const { message, turnIndex } of entries) {
+    if (turnIndex === null) continue;
+    const at = messageTimeMs(message.timestamp);
+    if (message.role === 'user') {
+      if (opensTurn(message)) turns.set(turnIndex, { opened: at });
+    } else if (message.role === 'assistant') {
+      let turn = turns.get(turnIndex) ?? {};
+      if (message.replayRunId && turn.runId && message.replayRunId !== turn.runId) turn = { opened: turn.opened };
+      turns.set(turnIndex, {
+        opened: turn.opened ?? at,
+        runId: message.replayRunId ?? turn.runId,
+        clockFrom: message.clockFrom ?? turn.clockFrom,
+        end: message.completedAt !== undefined || message.completionObservedAt !== undefined ? message : turn.end,
+      });
+    }
+  }
+  return new Map([...turns].map(([turnIndex, { opened, clockFrom, end }]) => {
+    const timed = end?.completedAt !== undefined && !running.has(turnIndex);
+    return [turnIndex, timed
+      ? { startedAt: end.startedAt ?? opened, endedAt: end.completedAt }
+      : { startedAt: clockFrom ?? opened, endedAt: end?.completionObservedAt }];
+  }));
+}
+
+/** When the newest turn started on this browser's clock, by
+ *  {@link turnTimes}; undefined with no turn. */
+export function newestTurnStart(messages: readonly Timed[]): number | undefined {
   const projected = projectTurns(messages);
   const newest = newestProjected(projected);
-  return newest === null ? undefined : turnStartTimes(projected).get(newest);
+  return newest === null ? undefined : turnTimes(projected, new Set([newest])).get(newest)?.startedAt;
 }
 
 /**
  * The turns still working, which the fold rows and the quiet fold both read.
  * The newest turn while the session streams: a bubble's own `isStreaming` is
  * per model call, and the session's `isLoading` spans the whole turn, tool
- * execution included. Any turn with a bubble streaming. And any turn with a
- * call pinned live past the stream that launched it (a background task),
- * whose process row is the only sign the work is still going. Read from the
- * raw projection, as the newest turn is: between two model calls a running
+ * execution included. And any turn with a bubble streaming. Read from the raw
+ * projection, as the newest turn is: between two model calls a running
  * turn may paint no bubble at all.
  */
 export function liveTurns<M extends TurnLike & { isStreaming?: unknown }>(
   projected: readonly ProjectedMessage<M>[],
   newest: number | null,
   isLoading: boolean,
-  pinnedLive: (message: M) => boolean,
 ): Set<number> {
   const live = new Set<number>();
   if (isLoading && newest !== null) live.add(newest);
   for (const { message, turnIndex } of projected) {
     if (message.role !== 'assistant' || turnIndex === null || live.has(turnIndex)) continue;
-    if (message.isStreaming || pinnedLive(message)) live.add(turnIndex);
+    if (message.isStreaming) live.add(turnIndex);
   }
   return live;
 }
@@ -267,7 +290,7 @@ export interface TurnSpan {
 /**
  * Each turn's span in `entries`. A steer is projected onto the turn it lands
  * in and opens none; of two openers on one count the later is the turn's, and
- * its replies start over there, as its clock does (`turnStartTimes`).
+ * its replies start over there, as its clock does (`turnTimes`).
  */
 export function turnSpans<M extends TurnLike>(entries: readonly ProjectedMessage<M>[]): Map<number, TurnSpan> {
   const spans = new Map<number, TurnSpan>();

@@ -31,10 +31,25 @@ export interface ServerSwitches {
 /** The places on the Plugins page that draw a pack's block. */
 export type PluginBlockPlace = 'brokeragesAside';
 
+/** A tab of the Brokerages section, before the connections themselves. */
+export interface BrokerageTab {
+  /** Its `?view=` value. */
+  id: string;
+  labelKey: string;
+  Body: ComponentType;
+  /** Offered only on a settled `true` for this name from the pack's `useGates` (`slots/shell`). */
+  gate?: string;
+  /** The section opens on this tab, where a link names none, on a settled `true` for this name, which it waits a moment for. */
+  landsOn?: string;
+  /** Once opened, it stays mounted and hidden behind the other tabs, for one whose state costs something to load again. */
+  keepMounted?: boolean;
+}
+
 /** What a pack adds to the Plugins page, from `src/packs/<name>/slots/plugins.ts(x)`. */
 export interface PluginsPart {
   toolBadges?: readonly ToolBadge[];
   serverSwitches?: readonly ServerSwitches[];
   /** At most one block per place across the selected packs. */
   blocks?: Readonly<Partial<Record<PluginBlockPlace, ComponentType>>>;
+  brokerageTabs?: readonly BrokerageTab[];
 }

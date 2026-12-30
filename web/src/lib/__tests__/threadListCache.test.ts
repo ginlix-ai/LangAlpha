@@ -221,7 +221,7 @@ describe("the bots' conversations, which the bots list carries", () => {
     const qc = seeded();
     const before = rowsOf(qc);
     patchThreadHandle(qc, 't-bot', 'ada-ops-2210');
-    patchThreadTuning(qc, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', fast_mode: null });
+    patchThreadTuning(qc, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', speed: null });
     expect(rowsOf(qc)[0]).toMatchObject({ handle: 'ada-ops-2210', llm_model: 'deepseek-flash', reasoning_effort: 'low' });
     expect(rowsOf(qc)[1]).toBe(before[1]);
   });

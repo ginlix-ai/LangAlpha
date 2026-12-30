@@ -48,6 +48,7 @@ const mockPublishSession = vi.fn();
 const mockAdopt = vi.fn();
 const mockClearAuthToken = vi.fn();
 const mockGetAccessToken = vi.fn();
+let mockGeneration = 0;
 
 vi.mock('../../lib/authToken', () => ({
   publishSession: (...args: unknown[]) => mockPublishSession(...args),
@@ -56,7 +57,7 @@ vi.mock('../../lib/authToken', () => ({
   // changed; here it only has to record what was adopted.
   sessionAdopter: () => (session: unknown) => mockAdopt(session),
   clearAuthToken: () => mockClearAuthToken(),
-  authGeneration: () => 0,
+  authGeneration: () => mockGeneration,
   getAccessToken: () => mockGetAccessToken(),
 }));
 
@@ -64,6 +65,16 @@ vi.mock('../../lib/authToken', () => ({
 const mockApiPost = vi.fn();
 vi.mock('@/api/client', () => ({
   api: { post: (...args: unknown[]) => mockApiPost(...args) },
+}));
+
+const mockClearDrafts = vi.fn();
+const mockWhileReadingHeaders = vi.fn();
+vi.mock('../../lib/composerDrafts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/composerDrafts')>()),
+  composerDraftsClearer: async () => {
+    mockWhileReadingHeaders();
+    return mockClearDrafts;
+  },
 }));
 
 // Spy on the module-level nav stores so we can assert sign-out resets them.
@@ -375,6 +386,99 @@ describe('AuthContext', () => {
       });
 
       expect(mockClearAuthToken).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('logging out', () => {
+    const down = { error: new AuthApiError('down', 503, undefined) };
+    const as = (id: string) => ({ user: { id }, access_token: `tok-${id}`, expires_at: 4102444800 });
+    let auth: AuthContextValue;
+    let emit: (event: string, session: unknown) => void;
+    let queryClient: QueryClient;
+    function Capture() {
+      auth = useAuth();
+      return null;
+    }
+
+    beforeEach(async () => {
+      queryClient = new QueryClient();
+      render(
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <Capture />
+          </AuthProvider>
+        </QueryClientProvider>
+      );
+      await waitFor(() => expect(auth?.isInitialized).toBe(true));
+      const handler = mockOnAuthStateChange.mock.calls[0][0] as typeof emit;
+      emit = (event, session) => act(() => {
+        mockGeneration += 1;
+        handler(event, session);
+      });
+      emit('INITIAL_SESSION', as('a'));
+    });
+
+    it('signs out every device, and clears the drafts as the session goes', async () => {
+      mockSignOut.mockImplementationOnce(async () => {
+        expect(mockClearDrafts).not.toHaveBeenCalled();
+        emit('SIGNED_OUT', null);
+        return { error: null };
+      });
+      await auth.logout();
+      expect(mockSignOut.mock.calls).toEqual([[]]);
+      expect(mockClearDrafts).toHaveBeenCalledTimes(1);
+    });
+
+    it('still leaves this device when the server cannot be reached', async () => {
+      mockSignOut.mockResolvedValueOnce(down).mockImplementationOnce(async () => {
+        emit('SIGNED_OUT', null);
+        return down;
+      });
+      await auth.logout();
+      expect(mockSignOut.mock.calls).toEqual([[], [{ scope: 'local' }]]);
+      expect(mockClearDrafts).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves alone an account that came in while the server was failing', async () => {
+      mockSignOut.mockImplementationOnce(async () => {
+        emit('SIGNED_IN', as('b'));
+        return down;
+      });
+      await auth.logout();
+      expect(mockSignOut).toHaveBeenCalledTimes(1);
+      // Nor does that account's own lapsed session clear what the first one left.
+      emit('SIGNED_OUT', null);
+      expect(mockClearDrafts).not.toHaveBeenCalled();
+    });
+
+    it('clears the drafts of a session refused on the way out', async () => {
+      mockWhileReadingHeaders.mockImplementationOnce(() => emit('SIGNED_OUT', null));
+      await auth.logout();
+      expect(mockSignOut).not.toHaveBeenCalled();
+      expect(mockClearDrafts).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops when another account came in before it could sign anyone out', async () => {
+      mockWhileReadingHeaders.mockImplementationOnce(() => emit('SIGNED_IN', as('b')));
+      await auth.logout();
+      expect(mockSignOut).not.toHaveBeenCalled();
+      expect(mockClearDrafts).not.toHaveBeenCalled();
+    });
+
+    it('touches nothing of the next account when the server answers late', async () => {
+      let answer: (value: typeof down) => void = () => {};
+      mockSignOut.mockResolvedValueOnce(down).mockImplementationOnce(() => {
+        emit('SIGNED_OUT', null);
+        return new Promise((resolve) => (answer = resolve));
+      });
+      const done = auth.logout();
+      await waitFor(() => expect(mockClearDrafts).toHaveBeenCalledTimes(1));
+      emit('SIGNED_IN', as('b'));
+      queryClient.setQueryData(['b'], 'kept');
+      answer(down);
+      await done;
+      expect(queryClient.getQueryData(['b'])).toBe('kept');
+      expect(mockClearDrafts).toHaveBeenCalledTimes(1);
     });
   });
 

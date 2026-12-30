@@ -275,9 +275,9 @@ def _told_name(att: TurnAttachment | MissingAttachment) -> str:
     return quote_name(att.name)
 
 
-def file_note(att: TurnAttachment) -> str:
+def file_note(att: TurnAttachment, *, saves: bool = True) -> str:
     """A file the agent reaches by path, or is only told of when it could not
-    be saved."""
+    be saved, or when the turn saves none (``saves`` off)."""
     mime = att.mime_type or "unknown"
     who = att.attached_by or "The user"
     name = _told_name(att)
@@ -291,6 +291,11 @@ def file_note(att: TurnAttachment) -> str:
             f"{who} attached a file ({name}, {mime}). "
             f"It has been saved to {att.path}. "
             f"Use Python to process it."
+        )
+    if not saves:
+        return (
+            f"{who} attached a file ({name}, {mime}), which was left out: "
+            "no file can be saved in this conversation."
         )
     # Not just "attached": told only that, the agent looks for the file, or
     # answers as if it had read it.

@@ -3,7 +3,7 @@
 //! and only as far as the scheme and the authority, so that the host checked
 //! is exactly the text that was given.
 
-pub const WRONG_FORM: &str = "The pairing address must be the one LangAlpha shows, in the form \
+pub const WRONG_FORM: &str = "The pairing address must be the one Settings shows, in the form \
     https://example.com/api/v1/computers/ssh/pairings/<id>/script";
 
 /// `url`'s scheme, if it names one, and its authority: what follows `://` (or

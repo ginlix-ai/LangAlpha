@@ -17,7 +17,7 @@ import {
   ORDER_TIME_IN_FORCE_KEY,
   ORDER_TYPE_KEY,
 } from '@/components/orders/labels';
-import { ORDER_ACTION_KEY } from '../utils/labels';
+import { AMENDMENT_KEY, ORDER_ACTION_KEY, ORDER_STATE_KEY } from '../utils/labels';
 import { ORDER_STATUSES } from '@/pages/ChatAgent/utils/api';
 
 /**
@@ -33,6 +33,8 @@ const MAPS: Record<string, Record<string, string>> = {
   status: ORDER_STATUS_KEY,
   statusShort: ORDER_STATUS_SHORT_KEY,
   action: ORDER_ACTION_KEY,
+  state: ORDER_STATE_KEY,
+  amendment: AMENDMENT_KEY,
   side: ORDER_SIDE_KEY,
   orderType: ORDER_TYPE_KEY,
   assetClass: ORDER_ASSET_CLASS_KEY,

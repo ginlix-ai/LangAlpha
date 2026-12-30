@@ -5,7 +5,7 @@ import { freshStrips, tabsStorageKey, threadTabsStorageKey } from './freshStrips
 import { blankStrip, emptyTab, newId, readPersisted, saveStrip } from './storedStrip';
 import { drivePathKey } from '@/pages/Drive/drivePaths';
 import type { DriveLocation } from '@/lib/driveLinks';
-import { packTabKind } from './tabKinds';
+import { packTabKind } from '@/lib/packTabs';
 import type {
   BaseTabKind, ChatTabSpec, DriveTabSpec, PostFileTabSpec, PostTabSpec, PreviewSpec, TabKindName, ToolTabSpec,
 } from './types';
@@ -41,7 +41,7 @@ import type {
  * comes back only looks: it starts nothing.
  *
  * A pack's tab holds its kind's name and what the kind says it shows (`spec`),
- * which only that kind reads (`tabKinds`).
+ * which only that kind reads (`@/lib/packTabs`).
  *
  * A group chat's tabs point into the chat its host holds and are never
  * stored. `post` is one slot: opening another message's comments turns it
@@ -204,10 +204,12 @@ function sameView(a: TabBody, b: TabBody): boolean {
 /**
  * One place in a Drive, its path matched as the server matches names, read
  * as the page reads its address: the trash over all, else a file wherever it
- * was opened from, else the memo list or a folder.
+ * was opened from, else the memo list or a folder; a file shared by link, or
+ * the list of them, is of no space.
  */
 function drivePlaceKey(loc: DriveLocation): string {
   const where = loc.trash ? 'trash'
+    : loc.shared ? `shared:${loc.link ?? ''}`
     : loc.file ? `file:${drivePathKey(loc.file)}`
     : loc.memos ? 'memos'
     : `dir:${drivePathKey(loc.dir ?? '')}`;
@@ -382,10 +384,7 @@ function closeIn(state: TabsState, id: string): TabsState {
  * strip is held under the chat, so it outlives this mount.
  *
  * `persist: false` keeps a strip in memory for the life of the mount: it reads
- * and writes nothing, nor tells a pack's kind the views picked. Its identity still
- * follows the real workspace, so it is rebuilt when the panel is pointed at
- * another one rather than showing the first workspace's tabs under the
- * second's id.
+ * and writes nothing, nor tells a pack's kind the views picked.
  *
  * `active: false` is a panel that is mounted but not on screen: it reads its
  * strip and keeps it, but writes nothing while hidden. It writes again once it
@@ -423,10 +422,9 @@ export function useFileTabs(
   // empty. The thread a fresh chat in this workspace just became keeps what is
   // on screen instead (and its locations with it); the chat keys the panel by
   // instance, so the mount lives through that change. Switched during render, not in an effect: the
-  // panel's target opens its file in a layout effect of the same update (a
-  // link to another workspace's file moves the panel and opens the file at
-  // once), and a switch landing after it would replace that tab with the new
-  // workspace's empty strip.
+  // panel's target opens its file in a layout effect of the same update, and a
+  // switch landing after it would replace that tab with the new thread's
+  // empty strip.
   const [shownKey, setShownKey] = useState(key);
   if (shownKey !== key) {
     const minted = shownKey === freshKey;
@@ -559,7 +557,7 @@ export function useFileTabs(
     setState((prev) => place(prev, (t) => showsPackView(t, packKind, view), (existing) => ({
       kind: 'pack',
       packKind,
-      spec: kind.open(ask, existing?.kind === 'pack' ? existing.spec : null),
+      spec: kind.open(ask, existing?.kind === 'pack' ? existing.spec : null, workspaceId),
     })));
   }, [workspaceId, persist]);
 

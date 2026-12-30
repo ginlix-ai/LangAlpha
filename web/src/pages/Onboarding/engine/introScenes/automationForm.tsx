@@ -91,7 +91,7 @@ export function FormRow({
 }
 
 /** A field on the form: the input fill on the page, the hairline edge, the
-    accent edge while focused; `chevron` makes it a select. */
+    graphite edge while focused; `chevron` makes it a select. */
 export function Field({
   focus = false,
   chevron = false,
@@ -112,7 +112,7 @@ export function Field({
       )}
       style={{
         background: 'var(--color-bg-input)',
-        borderColor: focus ? 'var(--color-accent-primary)' : 'var(--color-border-muted)',
+        borderColor: focus ? 'var(--color-graphite)' : 'var(--color-border-muted)',
         color: 'var(--color-text-primary)',
         transition: 'border-color var(--motion-quick) var(--ease-out)',
       }}

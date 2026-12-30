@@ -4,7 +4,8 @@ import { withoutStreamDrafts } from './toolCallChunks';
 type MessageEnd = 'completed' | 'stopped' | 'failed' | 'paused' | 'disconnected';
 
 /** Ending a client stream is not proof of server settlement. Only terminal
- * observations get a local clock; replay's completedAt remains authoritative. */
+ * observations get a local clock; the server's completedAt, from the run's
+ * `run_end`, a read of its times (runTimes.ts) or replay, wins over it. */
 export function finalizeAssistantMessage<T extends object>(
   message: T,
   end: MessageEnd,

@@ -1,9 +1,14 @@
 """Disk levels and the df/du parsing the stored reading depends on."""
 
+import os
+import subprocess
+import time
 from datetime import datetime, timezone
 
 import pytest
 
+from harness.core.sandbox.livefs_runtime.protocol import DRIVE_RECLAIMABLE
+from src.server.services import computer_disk
 from src.server.services.computer_disk import (
     CRITICAL_FREE_BYTES,
     NOTICE_FREE_BYTES,
@@ -43,6 +48,53 @@ def test_parse_df_reads_the_numbers_line():
         3124424704,
     )
     assert parse_df("df: /nope: No such file or directory\n") is None
+
+
+def test_what_the_drive_cache_gives_back_counts_as_free():
+    """A computer that read a 30 GB dataset is not a full one: the mount
+    returns that room as soon as something else needs it."""
+    df = (
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+        "/dev/root 1000 900 100 90% /\n"
+    )
+    reading = parse_df(f"{df}drive-cache {600 * 1024}\n")
+    assert (reading.total_bytes, reading.used_bytes, reading.free_bytes) == (
+        1000 * 1024,
+        300 * 1024,
+        700 * 1024,
+    )
+    assert parse_df(f"{df}drive-cache\n") == parse_df(df), "no mount, no number"
+    stale = parse_df(f"{df}drive-cache {5000 * 1024}\n")
+    assert (stale.used_bytes, stale.free_bytes) == (0, 1000 * 1024)
+
+
+def _read_disk(root) -> str:
+    command, _ = disk_command(str(root), breakdown=False)
+    done = subprocess.run(["sh", "-c", command], capture_output=True, text=True)
+    assert done.returncode == 0 and done.stderr == ""
+    return done.stdout
+
+
+def test_the_cache_is_read_only_while_a_mount_keeps_its_number_fresh(tmp_path, monkeypatch):
+    number = tmp_path / "reclaimable"
+    monkeypatch.setattr(computer_disk, "_CACHE_COMMAND",
+                        computer_disk._CACHE_COMMAND.replace(DRIVE_RECLAIMABLE, str(number)))
+    assert _read_disk(tmp_path).endswith("drive-cache\n"), "no mount"
+    assert parse_df(_read_disk(tmp_path)).total_bytes > 0
+    number.write_text("4096\n")
+    assert _read_disk(tmp_path).endswith("drive-cache 4096\n")
+    old = time.time() - 180
+    os.utime(number, (old, old))
+    assert _read_disk(tmp_path).endswith("drive-cache\n"), "left by a mount that is gone"
+    number.write_text("7" * 4096)
+    assert _read_disk(tmp_path).endswith(f"drive-cache {'7' * 20}\n"), "no more than a number is read"
+    number.unlink()
+    number.symlink_to(__file__)
+    assert _read_disk(tmp_path).endswith("drive-cache\n"), "only the mount's own file"
+    number.unlink()
+    number.mkdir()
+    (number / "other").write_text("123")
+    assert _read_disk(tmp_path).endswith("drive-cache\n"), "nor what is in a folder of its name"
 
 
 def test_parse_du_keeps_direct_children_only():

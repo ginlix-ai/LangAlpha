@@ -74,7 +74,7 @@
   "methodTitle": "你想如何连接？",
   "methodSubtitle": "选择访问 AI 模型的方式。你可以稍后添加更多提供商。",
   "methodOAuth": "使用订阅",
-  "methodOAuthDesc": "使用 Claude Code，登录 ChatGPT 或 Grok，或添加 Kimi、GLM、MiniMax 或 OpenCode 的编程套餐。",
+  "methodOAuthDesc": "使用 Claude Code，登录 ChatGPT 或 Grok，或添加 Kimi、GLM、MiniMax、OpenCode 或 Fireworks Nexus 的编程套餐。",
   "methodApiKey": "我有 API 密钥",
   "methodApiKeyDesc": "按用量付费，支持任意提供商。",
   "methodLocal": "我在本地运行模型",
@@ -250,6 +250,7 @@
       "hostedApp": "获取 LangAlpha.ai 应用",
       "hostedCompare": "托管还是自托管？",
       "homeStays": "Home 会留在这台 Mac 上。可在设置中迁移。",
+      "homeStays_pc": "Home 会留在这台电脑上。可在设置中迁移。",
       "own": "在你自己的计算机上",
       "ownDesc": "你的 Mac，或任意可通过 SSH 连接的 Mac 或 Linux 计算机。",
       "saveFailed": "你的回答没能保存，请重试。"
@@ -259,8 +260,10 @@
       "leadClaudeCode": "Claude Code 和你的任务都在这台计算机上运行。{{brand}} 以你选定的账户登录。",
       "lead": "你的任务在这台计算机上运行。{{brand}} 以你选定的账户登录。",
       "macDesktop": "配对这台 Mac 后，Home 和新工作区都会放在它上面。",
+      "macDesktop_pc": "配对这台电脑后，Home 和新工作区都会放在它上面。",
       "continueOnMac": "在你的 Mac 上继续",
       "pairThisMac": "配对这台 Mac",
+      "pairThisMac_pc": "配对这台电脑",
       "accountNote": "Agent 能做你所连接账户能做的任何事，所以请连接一个专门为它创建的账户，而不是你自己的。",
       "onlineNote": "Home 会放在你连接的计算机上，你的对话也在那里运行，所以运行期间它需要保持开机并联网。",
       "onlineNoteNamed": "Home 会放在 {{name}} 上，你的对话也在那里运行，所以运行期间它需要保持开机并联网。",
@@ -361,24 +364,34 @@
     "kicker": "登录之后",
     "ask": {
       "title": "要在 {{brand}} 中使用这台 Mac 吗？",
+      "title_pc": "要在 {{brand}} 中使用这台电脑吗？",
       "lead": "配对后，{{brand}} 就能在这里运行你的任务。",
-      "leadHome": "配对后，Home 和新工作区都会放在这台 Mac 上。"
+      "leadHome": "配对后，Home 和新工作区都会放在这台 Mac 上。",
+      "leadHome_pc": "配对后，Home 和新工作区都会放在这台电脑上。"
     },
     "art": {
       "thisMac": "这台 Mac",
+      "thisMac_pc": "这台电脑",
       "notPaired": "未配对"
     },
     "point": {
       "run": "你的任务和 Claude Code 可以在这台 Mac 上运行，没有规格限制。",
+      "run_pc": "你的任务和 Claude Code 可以在这台电脑上的 Linux 环境中运行，没有规格限制。",
       "closed": "无论应用是否打开都能工作，只要 Mac 处于唤醒并联网状态。",
-      "off": "随时可以在 {{brand}} 菜单中关闭。"
+      "closed_pc": "无论应用是否打开都能工作，只要你已登录 Windows，且电脑处于唤醒并联网状态。",
+      "off": "随时可以在 {{brand}} 菜单中关闭。",
+      "off_pc": "随时可以通过通知区域中的 {{brand}} 图标暂停。"
     },
     "account": "Agent 可以以 {{account}}（你当前使用的 macOS 账户）的身份运行命令并修改文件。",
+    "account_pc": "Agent 可以以 {{account}}（你当前使用的 Windows 账户）的身份运行命令、读取并修改文件。",
     "accountUnnamed": "Agent 可以以你当前使用的 macOS 账户的身份运行命令并修改文件。",
+    "accountUnnamed_pc": "Agent 可以以你当前使用的 Windows 账户的身份运行命令、读取并修改文件。",
     "notNow": "暂不",
     "pairing": {
       "title": "正在配对这台 Mac",
-      "lead": "应用会自己完成每一步，你只需回应 macOS 的提示。"
+      "title_pc": "正在配对这台电脑",
+      "lead": "应用会自己完成每一步，你只需回应 macOS 的提示。",
+      "lead_pc": "应用会自己完成每一步，你只需回应 Windows 的提示。"
     },
     "step": {
       "on": "远程控制已开启",
@@ -390,22 +403,33 @@
     },
     "openLoginItems": "打开登录项",
     "timeout": "配对没有在 80 秒内完成，请再试一次。",
+    "timeout_pc": "这台电脑没有及时连上，请再试一次。已完成的步骤不会重复。",
     "paired": {
       "title": "这台 Mac 已配对",
+      "title_pc": "这台电脑已配对",
       "home": "Home 和新工作区都会放在这台 Mac 上。",
+      "home_pc": "Home 和新工作区都会放在这台电脑上。",
       "homeMoving": "Home 正在迁移到这台 Mac。云端计算机会保留，在 Mac 睡眠时接替工作。",
-      "homeMovingFromMachine": "Home 正在从 {{name}} 迁移到这台 Mac。"
+      "homeMoving_pc": "Home 正在迁移到这台电脑。云端计算机会保留，在电脑睡眠时接替工作。",
+      "homeMovingFromMachine": "Home 正在从 {{name}} 迁移到这台 Mac。",
+      "homeMovingFromMachine_pc": "Home 正在从 {{name}} 迁移到这台电脑。"
+    },
+    "restart": {
+      "title": "还需重启一次"
     }
   },
   "continueMac": {
     "appTitle": "要在这个应用中继续设置吗？",
     "kickerNotPaired": "这台 Mac 尚未配对",
+    "kickerNotPaired_pc": "这台电脑尚未配对",
     "title": "要在这台 Mac 上继续设置吗？",
+    "title_pc": "要在这台电脑上继续设置吗？",
     "leadPaired": "从你在浏览器中停下的地方继续。还剩这些：",
     "leadNotPaired": "你可以稍后在“计算机”中配对。从你在浏览器中停下的地方继续。还剩这些：",
     "left": {
       "computer": "一台运行任务的计算机",
       "tokenThisMac": "这台 Mac 的 Claude setup token",
+      "tokenThisMac_pc": "这台电脑的 Claude setup token",
       "token": "你的 Claude setup token",
       "subscription": "你的订阅或 API key",
       "default": "你的默认模型",

@@ -45,14 +45,18 @@ const NO_PACKS_SPEC = /no-packs\.spec\.js/;
  * answers the chunks without a directory listing per request). Each app
  * builds into its own directory, since the env it bakes in differs.
  *
+ * Vite refuses a second dev server or build of one checkout. The two apps here
+ * have their own ports and directories, and may run beside a dev server you
+ * already have open, so they pass that check by.
+ *
  * @param {number} port
  * @param {string | null} outDir
  * @param {string} [buildArgs]
  */
 function serve(port, outDir, buildArgs = '') {
-  if (!outDir) return { command: `npm run dev -- --port ${port}`, timeout: 60_000 };
+  if (!outDir) return { command: `npm run dev -- --port ${port} --bypass-lock`, timeout: 60_000 };
   return {
-    command: `npx vite build --outDir ${outDir} --logLevel error${buildArgs}`
+    command: `npx vite build --outDir ${outDir} --logLevel error --bypass-lock${buildArgs}`
       + ` && node e2e/preview-server.js --port ${port} --outDir ${outDir}`,
     // Playwright starts the servers one after the other, so each build has
     // its own budget, and a 4-vCPU runner builds several times slower than
@@ -80,7 +84,11 @@ export default defineConfig({
   // before workers race to. A build has nothing left to compile.
   globalSetup: './e2e/global-setup.js',
   metadata: { devServerOrigins },
-  timeout: 30_000,
+  // On a loaded CI runner a page can take over the default 5 seconds to draw its
+  // first content, and which test met such a page changed with every run. A
+  // wait that succeeds costs no more for being allowed longer.
+  timeout: CI ? 60_000 : 30_000,
+  expect: { timeout: CI ? 15_000 : 5_000 },
   retries: CI ? 1 : 0,
   // Workers never share scenario state (each owns a mock server, and every
   // test sets the scenario it reads), so tests run in parallel one by one, not

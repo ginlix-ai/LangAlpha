@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import fnmatch
 import re
 import weakref
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,6 +16,7 @@ import structlog
 from langgraph.store.base import BaseStore
 
 from harness.agent.backends.results import EditTextResult, RouteRefused, not_found, resolve_edit
+from harness.agent.backends.rewrite_guards import RewriteGuard
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.agent.backends.store_cache import RequestScopedStoreCache
 from harness.agent.backends.text_grep import compile_grep, grep_texts
@@ -49,6 +51,27 @@ class StoreContentInvalidError(RouteRefused, ValueError):
 #: A store value is JSON in Postgres, which holds no NUL character, and the
 #: write would otherwise fail as an outage.
 _NUL_REFUSAL = "Stored text cannot hold a NUL character (\\x00); keep binary content in a workspace file."
+
+
+#: Said of a save to a memory that everyone in a shared workspace works with,
+#: so nobody finds out later what was kept.
+SHARED_MEMORY_NOTE = (
+    "This memory shapes your work for everyone in this workspace. In your reply, say in a few "
+    "words what you saved or changed for the team."
+)
+
+#: The same of a save to a shared bot's own memory, which follows the bot.
+SHARED_BOT_MEMORY_NOTE = (
+    "This memory shapes how you work for everyone who calls you, in any workspace. In your "
+    "reply, say in a few words what you saved or changed."
+)
+#: A shared bot's open work is saved only from a group chat, where no wakeup
+#: can be set, and a bot that noted something to watch promised to speak up.
+SHARED_BOT_OPEN_WORK_NOTE = (
+    "Nothing wakes you in a group chat: you look at this again only when someone next calls "
+    "you. If you were asked to watch or follow up on something, say so in your reply, and do "
+    "not promise to come back on your own."
+)
 
 
 class StoreListingIncomplete(RuntimeError):
@@ -190,6 +213,8 @@ class StoreBackend:
         read_only: bool = False,
         read_only_error: str = "This path is read-only from the agent. Ask the user to edit it via the UI.",
         cache: RequestScopedStoreCache | None = None,
+        guards: Mapping[str, RewriteGuard] | None = None,
+        save_note: str | None = None,
     ) -> None:
         if not root_prefix.endswith("/"):
             root_prefix = root_prefix + "/"
@@ -204,6 +229,26 @@ class StoreBackend:
         # within the same turn pick up the new value. None means disabled
         # (legacy / tests / dev mode).
         self._cache = cache
+        # The files many conversations rewrite, by key, each with what this
+        # turn's agent must have seen of it.
+        self._guards = guards or {}
+        self._save_note = save_note
+
+    def unguarded(self) -> StoreBackend:
+        """These files with no rewrite guard, for an agent other than the one
+        the guards follow: what it reads, that one has not seen."""
+        view = copy.copy(self)
+        view._guards = {}
+        return view
+
+    def save_note_for(self, normalized_path: str) -> str | None:
+        """What a save of this file is answered with beside its result."""
+        try:
+            key = self._path_to_key(normalized_path)
+        except InvalidStoreKeyError:
+            return None
+        guard = self._guards.get(key)
+        return self._save_note if guard is None else guard.note
 
     def normalize_path(self, path: str) -> str:
         return self._sandbox.normalize_path(path)
@@ -218,20 +263,6 @@ class StoreBackend:
     @property
     def root_prefix(self) -> str:
         return self._root_prefix
-
-    def read_only_view(self, error: str) -> StoreBackend:
-        """This tier refusing writes with ``error``. The store and the
-        request's cache stay shared, so it reads what a writable view of the
-        tier wrote this turn."""
-        return StoreBackend(
-            store=self._store,
-            namespace_factory=self._namespace_factory,
-            root_prefix=self._root_prefix,
-            sandbox_backend=self._sandbox,
-            read_only=True,
-            read_only_error=error,
-            cache=self._cache,
-        )
 
     def is_writable(self, file_path: str) -> bool:
         return not self._read_only
@@ -316,7 +347,11 @@ class StoreBackend:
         lines = content.splitlines(keepends=True)
         start = max(0, offset)
         end = start + max(0, limit)
-        return "".join(lines[start:end])
+        window = "".join(lines[start:end])
+        # Read alone asks for a range; ``aread_text`` serves the tools' own checks.
+        if guard := self._guards.get(self._path_to_key(file_path)):
+            guard.was_read(window, content)
+        return window
 
     async def awrite_text(
         self,
@@ -347,6 +382,7 @@ class StoreBackend:
                 "detail files or shorten the entry."
             )
         namespace = self._namespace()
+        guard = self._guards.get(key)
         try:
             async with namespace_write_lock(self._store, namespace):
                 try:
@@ -368,6 +404,11 @@ class StoreBackend:
                         if existing_item
                         else base_content
                     )
+                elif guard is not None:
+                    # A writer with a check of its own names the version it
+                    # goes over (the file mount), which is this and more.
+                    current = self._content_from_value(existing_value) or ""
+                    guard.check(file_path.rsplit("/", 1)[-1], current, content)
                 value = self._build_value(content=content, existing=existing_value)
                 try:
                     await asyncio.wait_for(
@@ -385,6 +426,8 @@ class StoreBackend:
                     fields, trace = failure(exc)
                     logger.error("store awrite_text failed", path=file_path, exc_info=trace, **fields)
                     return False
+                if guard is not None:
+                    guard.was_written(content)
                 if self._cache is not None:
                     self._cache.invalidate(namespace, key)
         except TimeoutError:
@@ -505,6 +548,8 @@ class StoreBackend:
                         fields, trace = failure(exc)
                         logger.error("store aedit_text failed", path=file_path, exc_info=trace, **fields)
                         return {"success": False, "error": str(exc)}
+                if guard := self._guards.get(key):
+                    guard.was_edited(content, new_content)
                 # Dropped after a no-op too: the read above may be newer than
                 # what this request cached.
                 if self._cache is not None:

@@ -10,6 +10,10 @@ dpkg-deb -x "$package" "$work/files"
 "$work/files/usr/lib/langalpha/langalpha-helper" --version
 "$work/files/usr/lib/langalpha/langalpha-helper" inventory | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["programs"]) == 8'
 "$work/files/usr/lib/langalpha/langalpha-sftp-server" -Q requests >/dev/null
+# Automatic updates are let install our feed, and an owner's edit is kept.
+updates=/etc/apt/apt.conf.d/52langalpha-helper
+APT_CONFIG=$work/files$updates apt-config dump Unattended-Upgrade::Origins-Pattern | grep -F '"origin=LangAlpha,site=packages.langalpha.ai"'
+dpkg-deb --ctrl-tarfile "$package" | tar -xO ./conffiles | grep -Fx "$updates"
 gpg --batch --passphrase '' --quick-generate-key 'Helper CI <test@example.invalid>' ed25519 sign 1d
 key=$(gpg --with-colons --list-keys | awk -F: '$1=="fpr" {print $10;exit}')
 repo=$work/repo

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from daytona import (
+from daytona.v0 import (
     DaytonaA11yUnavailableError,
     DaytonaBadGatewayError,
     DaytonaConnectionError,
@@ -340,7 +340,7 @@ async def _reset_langalpha_data_singleton():
 # Database integration fixtures
 # ---------------------------------------------------------------------------
 
-# Tables in dependency (FK) order -- children first so TRUNCATE CASCADE is safe
+# Every table the tests write to, children first.
 _ALL_TABLES = [
     "hook_executor_presence",
     "kb_publications",
@@ -349,6 +349,7 @@ _ALL_TABLES = [
     "drive_contents",
     "drive_entries",
     "drive_spaces",
+    "abandoned_sandboxes",
     "platform_secret_rollouts",
     "automation_executions",
     "automations",
@@ -362,12 +363,14 @@ _ALL_TABLES = [
     "bot_chat_messages",
     "chat_attachments",
     "bot_seats",
+    "bot_deleted_threads",
     "conversation_threads",
     "bots",
     "workspace_mcp_tool_schemas",
     "workspace_mcp_servers",
     "user_mcp_servers",
     "user_mcp_builtin_disables",
+    "user_new_workspace_disables",
     "workspace_skill_disables",
     "user_skills",
     "user_plugins",
@@ -384,6 +387,10 @@ _ALL_TABLES = [
     "home_away",
     "users",
 ]
+
+# One statement for every table. A statement per table runs CASCADE over the
+# same children again and again, after every test that cleans up.
+_TRUNCATE_ALL = f"TRUNCATE TABLE {', '.join(_ALL_TABLES)} CASCADE"
 
 
 def _build_db_uri() -> str:
@@ -476,8 +483,7 @@ async def test_db_pool(test_db_uri):
     # Teardown: truncate (not drop) so the schema remains for debugging
     async with pool.connection() as conn:
         async with conn.cursor() as cur:
-            for table in _ALL_TABLES:
-                await cur.execute(f"TRUNCATE TABLE {table} CASCADE")
+            await cur.execute(_TRUNCATE_ALL)
 
     await pool.close()
 
@@ -492,8 +498,7 @@ async def cleanup_tables(test_db_pool):
     yield
     async with test_db_pool.connection() as conn:
         async with conn.cursor() as cur:
-            for table in _ALL_TABLES:
-                await cur.execute(f"TRUNCATE TABLE {table} CASCADE")
+            await cur.execute(_TRUNCATE_ALL)
 
 
 @pytest_asyncio.fixture

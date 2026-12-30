@@ -26,6 +26,8 @@ import {
   resetThreadLifecycle,
 } from '../store';
 import { isThreadRemoved } from '@/lib/deletedThreads';
+import * as workflowStatus from '@/pages/ChatAgent/utils/api/workflowStatus';
+import { putComputerWait, rereadComputerWaits, type KnownWait } from '../computerWait';
 import { CACHE_ONLY_META, queryKeys } from '@/lib/queryKeys';
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import {
@@ -232,6 +234,87 @@ describe('threadLifecycleFeed — thread_archived', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.threads.byWorkspace('w1'),
     });
+  });
+
+  it.each([
+    ['another run of the thread', { type: 'run_started', run_id: 'r2', run_seq: 6 }, true],
+    ['its end without one', { type: 'turn_wait_ended', run_id: 'r1' }, true],
+    ['the end of an earlier wait', { type: 'turn_wait_ended', run_id: 'r0' }, false],
+    ['the late word of its own start', { type: 'run_started', run_id: 'r1', run_seq: 5 }, false],
+  ])('ends a thread\'s wait for its computer on %s', async (_name, event, ends) => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const wait = {
+      runId: 'r1', userId: 'u1', computerId: 'c1', computerName: null, began: false, answersWithout: true, outage: false,
+    };
+    putComputerWait(queryClient, 't-w', wait);
+    conns[0].emit({ event: 'thread_lifecycle', thread_id: 't-w', workspace_id: 'w1', ...event });
+    await flush();
+    expect(queryClient.getQueryData(queryKeys.threads.computerWait('t-w'))).toEqual(ends ? { ...wait, ended: true } : wait);
+  });
+
+  it('loads a thread again whose wait ended though this page knew of none', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const entry = (tid: string) => queryClient.getQueryData<KnownWait>(queryKeys.threads.computerWait(tid));
+    const over = (tid: string, runId = 'r1') => conns[0].emit({ event: 'thread_lifecycle', type: 'turn_wait_ended', thread_id: tid, workspace_id: 'w1', run_id: runId });
+    // Opened as the day ran out: no wait any more, and not yet never sent.
+    over('t-late');
+    // This page stopped the wait itself, and has shown that already.
+    putComputerWait(queryClient, 't-own', { runId: 'r1', userId: 'u1', computerId: null, computerName: null, began: false, answersWithout: true, outage: false });
+    putComputerWait(queryClient, 't-own', null);
+    over('t-own');
+    await flush();
+    expect(entry('t-late')).toMatchObject({ runId: 'r1', ended: true });
+    expect(entry('t-own')).toMatchObject({ runId: 'r1', shown: true });
+    // A later wait of the same thread, on another device.
+    over('t-own', 'r2');
+    await flush();
+    expect(entry('t-own')).toMatchObject({ runId: 'r2', ended: true });
+    expect(entry('t-own')?.shown).toBeUndefined();
+  });
+
+  it('lets nothing said before a wait changed undo the change', async () => {
+    const wait = (runId: string) => ({
+      runId, userId: 'u1', computerId: 'c1', computerName: null, began: false, answersWithout: true, outage: false,
+    });
+    const entry = () => queryClient.getQueryData<KnownWait>(queryKeys.threads.computerWait('t-w'));
+    let answer: (status: unknown) => void = () => {};
+    vi.spyOn(workflowStatus, 'getWorkflowStatus').mockImplementation(() => new Promise((r) => { answer = r as never; }));
+    const askedThen = async (meanwhile: () => void, told: unknown) => {
+      const read = rereadComputerWaits(queryClient, 't-w');
+      meanwhile();
+      answer({ waiting_for_computer: told });
+      await read;
+    };
+    putComputerWait(queryClient, 't-w', wait('r1'));
+    // Stopped while the status that still names it was on its way.
+    await askedThen(() => putComputerWait(queryClient, 't-w', null), { run_id: 'r1' });
+    expect(entry()).toMatchObject({ runId: 'r1', shown: true });
+    // So does the frame that parked it, when it comes late.
+    putComputerWait(queryClient, 't-w', wait('r1'));
+    expect(entry()).toMatchObject({ runId: 'r1', ended: true });
+    // The next turn waits, and the read that knew of none came before it did.
+    putComputerWait(queryClient, 't-w', wait('r2'));
+    await askedThen(() => putComputerWait(queryClient, 't-w', wait('r3')), null);
+    expect(entry()).toEqual(wait('r3'));
+  });
+
+  it('asks about the waits it shows after it was cut off, when one may have ended', async () => {
+    const status = vi.spyOn(workflowStatus, 'getWorkflowStatus').mockImplementation(async (tid) => (
+      { waiting_for_computer: tid === 't-on' ? { run_id: 'r1' } : null } as never));
+    const wait = {
+      runId: 'r1', userId: 'u1', computerId: 'c1', computerName: null, began: false, answersWithout: true, outage: false,
+    };
+    putComputerWait(queryClient, 't-on', wait);
+    putComputerWait(queryClient, 't-over', wait);
+    await rereadComputerWaits(queryClient);
+    const ended = (tid: string) => !!queryClient.getQueryData<KnownWait>(queryKeys.threads.computerWait(tid))?.ended;
+    expect([ended('t-on'), ended('t-over')]).toEqual([false, true]);
+    // One known to be over is not asked about again.
+    status.mockClear();
+    await rereadComputerWaits(queryClient);
+    expect(status.mock.calls.map(([tid]) => tid)).toEqual(['t-on']);
   });
 
   it.each(['thread_archived', 'thread_deleted', 'thread_unarchived'])(
@@ -584,13 +667,13 @@ describe('threadLifecycleFeed — thread_compacted', () => {
 });
 
 describe('threadLifecycleFeed — thread_tuning', () => {
-  it('rereads an open thread whose effort or fast mode moved, and skips one that already agrees', async () => {
+  it('rereads an open thread whose effort or speed moved, and skips one that already agrees', async () => {
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     startThreadLifecycleFeed(queryClient);
     await flush();
 
-    queryClient.setQueryData(queryKeys.threads.detail('t1'), { thread_id: 't1', reasoning_effort: 'low', fast_mode: null });
-    queryClient.setQueryData(queryKeys.threads.detail('t2'), { thread_id: 't2', reasoning_effort: 'high', fast_mode: null });
+    queryClient.setQueryData(queryKeys.threads.detail('t1'), { thread_id: 't1', reasoning_effort: 'low', speed: null });
+    queryClient.setQueryData(queryKeys.threads.detail('t2'), { thread_id: 't2', reasoning_effort: 'high', speed: null });
     // From a server that predates the fields: absent follows Settings, as null does.
     queryClient.setQueryData(queryKeys.threads.detail('t3'), { thread_id: 't3' });
 
@@ -602,7 +685,7 @@ describe('threadLifecycleFeed — thread_tuning', () => {
         thread_id,
         workspace_id: 'w1',
         reasoning_effort: thread_id === 't3' ? null : 'high',
-        fast_mode: null,
+        speed: null,
       });
     }
     await flush(400);
@@ -617,7 +700,7 @@ describe('threadLifecycleFeed — thread_tuning', () => {
     startThreadLifecycleFeed(queryClient);
     await flush();
     const key = queryKeys.threads.detail('t1');
-    const tuning = { reasoning_effort: 'low', fast_mode: null };
+    const tuning = { reasoning_effort: 'low', speed: null };
     queryClient.setQueryData(key, { thread_id: 't1', llm_model: 'old', ...tuning });
     invalidate.mockClear();
     conns[0].emit({
@@ -648,7 +731,7 @@ describe('threadLifecycleFeed — thread_tuning', () => {
       thread_id: 't1',
       workspace_id: 'w1',
       reasoning_effort: 'high',
-      fast_mode: true,
+      speed: 'fast',
     });
     await flush(400);
 
@@ -1290,6 +1373,34 @@ describe("threadLifecycleFeed — a bot's conversation", () => {
     expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
   });
 
+  it('rereads a bot\'s usage as a turn settles, which its own chat may not have run', async () => {
+    const usage = queryKeys.threads.botUsage('b1');
+    queryClient.setQueryData(usage, {});
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const event = { event: 'thread_lifecycle', thread_id: 't-work', workspace_id: 'w1', run_id: 'r5', run_seq: 5 };
+    conns[0].emit({ ...event, type: 'run_started', status: 'in_progress' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(false);
+    conns[0].emit({ ...event, type: 'run_settled', status: 'completed' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(true);
+  });
+
+  it('rereads a bot\'s usage as a thread is deleted, but not as one is archived', async () => {
+    const usage = queryKeys.threads.botUsage('b1');
+    queryClient.setQueryData(usage, {});
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const event = { event: 'thread_lifecycle', thread_id: 't-work', workspace_id: 'w1' };
+    conns[0].emit({ ...event, type: 'thread_archived' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(false);
+    conns[0].emit({ ...event, type: 'thread_deleted' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(true);
+  });
+
   it('refreshes the bot list that supplies the conversation metadata after a turn', async () => {
     queryClient.setQueryData(key, bots());
     queryClient.setQueryData(queryKeys.bots.list(), []);
@@ -1319,5 +1430,90 @@ describe("threadLifecycleFeed — a bot's conversation", () => {
     await flush();
     const list = queryClient.getQueryData(key) as { threads: Array<{ handle: string }> };
     expect(list.threads[0].handle).toBe('ada-ops-2210');
+  });
+
+  it("reads the bots list again when another person renames a workspace bot, and not for any other thread's title", async () => {
+    queryClient.setQueryData(key, bots());
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'thread_title', thread_id: 't-other', workspace_id: 'ws-home', title: 'Notes' });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(false);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'thread_title', thread_id: 't-bot', workspace_id: 'ws-home', title: 'Grace' });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
+  it("reads a bot's calls again on a call, an answer, a run and an archive, and only while they are cached", async () => {
+    const calls = queryKeys.workspaceBots.calls('b-sage');
+    const post = (over: object) => ({
+      event: 'thread_lifecycle', type: 'thread_post', thread_id: 't-chat', workspace_id: 'ws-acme',
+      post: { post_id: 'p1', thread_id: 't-chat', author: { kind: 'member', user_id: 'u1', name: 'Bo' }, text: 'hi', to_bots: [], created_at: '2026-12-20T00:00:00Z', ...over },
+    });
+    const run = { event: 'thread_lifecycle', thread_id: 't-work', workspace_id: 'ws-acme', run_id: 'r1', run_seq: 1 };
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    const reads = async (event: Record<string, unknown>) => {
+      queryClient.setQueryData(calls, { calls: [], older: null });
+      conns[0].emit(event);
+      await flush(400);
+      return queryClient.getQueryState(calls)?.isInvalidated;
+    };
+    expect(await reads(post({}))).toBe(false);
+    expect(await reads(post({ to_bots: [{ bot_id: 'b-sage', name: 'Sage', handle: 'sage' }] }))).toBe(true);
+    expect(await reads(post({ author: { kind: 'bot', user_id: 'h', name: null, bot_id: 'b-sage' } }))).toBe(true);
+    expect(await reads({ ...run, type: 'run_started', status: 'running' })).toBe(true);
+    expect(await reads({ ...run, type: 'run_settled', status: 'completed' })).toBe(true);
+    expect(await reads({ event: 'thread_lifecycle', type: 'thread_archived', thread_id: 't-work', workspace_id: 'ws-acme' })).toBe(true);
+  });
+
+  it("takes a deleted group chat's calls out of the calls held, older pages included", async () => {
+    const calls = queryKeys.workspaceBots.calls('b-sage');
+    const of = (post_id: string, thread_id: string) => ({ post_id, chat: { thread_id } });
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    queryClient.setQueryData(calls, { calls: [of('p2', 't-kept'), of('p1', 't-gone')], older: 'c1' });
+    conns[0].emit({ event: 'thread_lifecycle', type: 'thread_deleted', thread_id: 't-gone', workspace_id: 'ws-acme' });
+    await flush(400);
+    expect(queryClient.getQueryData(calls)).toEqual({ calls: [of('p2', 't-kept')], older: 'c1' });
+    expect(queryClient.getQueryState(calls)?.isInvalidated).toBe(true);
+  });
+
+  it("patches its row from a run's start without reading the bots list, which its settle reads", async () => {
+    queryClient.setQueryData(key, bots());
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'run_started', thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r4', run_seq: 4, status: 'running' });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(false);
+    const row = (queryClient.getQueryData(key) as { threads: Array<{ run_status: string; latest_run_seq: number }> }).threads[0];
+    expect(row).toMatchObject({ run_status: 'running', latest_run_seq: 4 });
+
+    // A snapshot that agrees with the patched row reads nothing either.
+    conns[0].emit({
+      event: 'snapshot', as_of_seq: 4, oldest_included_unseen_seq: 0, unseen: [],
+      live: [{ thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r4', run_seq: 4, status: 'running', last_seen_run_seq: 2 }],
+    });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(false);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'run_settled', thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r4', run_seq: 4, status: 'completed' });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
   });
 });

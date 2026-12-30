@@ -62,6 +62,7 @@ import {
 } from '@/pages/ChatAgent/utils/api';
 import { updateCurrentUser } from '@/api/user';
 import { markAskedOnThisMac } from '@/pages/ThisMac/computerChoiceGate';
+import { setupUnderWay } from '@/pages/ThisMac/setupUnderWay';
 import ThisMacStep from '../ThisMacStep';
 
 const MAC_KEY = 'SHA256:helperHostKey';
@@ -311,6 +312,18 @@ describe('the pair prompt', () => {
     expect(createComputer).not.toHaveBeenCalled();
     expect(record.update).not.toHaveBeenCalledWith(expect.objectContaining({ this_mac: 'paired' }));
   }, 10_000);
+
+  it('does not carry on after a restart past a Not now, even where saving that was refused', async () => {
+    shell.enableRemoteControl.mockResolvedValue({ ok: false, error: 'needs_restart', status: UNPAIRED });
+    record.update.mockRejectedValue(new Error('refused'));
+    const user = userEvent.setup();
+    open();
+    await user.click(await pairButton());
+    await waitFor(() => expect(setupUnderWay()).not.toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(setupUnderWay()).toBeNull();
+  });
 
   it('starts over for another account signing in here, clearing the last one\'s refused Not now', async () => {
     record.update.mockRejectedValue(new Error('refused'));

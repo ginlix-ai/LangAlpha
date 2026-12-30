@@ -9,6 +9,7 @@ agent_config.yaml via AgentConfig (harness.config).
 import logging
 import math
 import os
+import re
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
@@ -56,6 +57,33 @@ def background_dispatch_requires_token() -> bool:
     must not fire one. In oss mode the self-dispatch is trusted without a token.
     """
     return HOST_MODE != "oss" and not os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
+
+
+def ssh_gateway_wss_listen_enabled() -> bool:
+    """Bind the loopback WebSocket listener behind the deployment's TLS proxy."""
+    return os.getenv("SSH_GATEWAY_WSS_LISTEN") == "1"
+
+
+def ssh_gateway_wss_offer() -> tuple[str, str] | None:
+    """The WebSocket route machines are told, as the word and value both a
+    pairing's answer and the gateway's ``settings`` say it with. Offer only one
+    route. Old helpers ignore a separate HTTPS host."""
+    if os.getenv("SSH_GATEWAY_WSS") != "1":
+        return None
+    host = os.getenv("SSH_GATEWAY_WSS_HOST", "").strip()
+    if not host:
+        return "gateway_wss", "1"
+    if (
+        len(host) > 253
+        or not re.search("[a-zA-Z]", host.rpartition(".")[2])
+        or not all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+            for label in host.split(".")
+        )
+    ):
+        logger.error("Invalid SSH_GATEWAY_WSS_HOST, offering direct SSH only")
+        return None
+    return "gateway_wss_host", host
 
 
 def channel_gateway_configured() -> bool:

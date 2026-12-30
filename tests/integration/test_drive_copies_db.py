@@ -18,6 +18,8 @@ from tests.integration.drive_helpers import (
     agent_save,
     counts_of,
     mark,
+    mark_from_link,
+    marked_from_link,
     person_of,
     ref_of,
     save_text,
@@ -175,6 +177,39 @@ async def test_a_memo_moved_away_drops_the_note_that_would_take_it_back(space, d
         (source.entry_id,),
     )
     assert next(iter(dict(await cur.fetchone()).values())) == 0
+
+
+async def test_what_came_from_a_link_is_still_marked_wherever_it_goes(space):  # noqa: F811
+    team = await _team()
+    for path in ("page/a.html", "page/img/c.png", "own.md"):
+        await save_text(space, path, path)
+    await mark_from_link(space, "page")
+    page = {"page", "page/a.html", "page/img", "page/img/c.png"}
+
+    await _copy(space, "page", "copies/page")
+    assert await marked_from_link(space) == page | {f"copies/{p}" for p in page}
+    await _copy(space, "page/a.html", "in/a.html", into=team)
+    await _copy(space, "own.md", "in/own.md", into=team)
+    await _copy(space, "page", "in/page", into=team, move=True)
+    assert await marked_from_link(team) == {"in/a.html", *(f"in/{p}" for p in page)}
+    assert await marked_from_link(space) == {f"copies/{p}" for p in page}
+
+
+async def test_a_file_saved_by_rename_keeps_the_mark_of_either(space):  # noqa: F811
+    """A program saves by renaming its new bytes over the file: what they hold
+    may still be the page from the link, whichever of the two was marked."""
+    for path in ("theirs.html", "theirs.html.tmp", "copy.html", "mine.html", "mine.tmp"):
+        await save_text(space, path, path)
+    await mark_from_link(space, "theirs.html")
+    await mark_from_link(space, "copy.html")
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.rename("theirs.html.tmp", "theirs.html", person_of(space), replace=True)
+        await tx.rename("copy.html", "mine.html", person_of(space), replace=True)
+    assert await marked_from_link(space) == {"theirs.html", "mine.html"}
+    await save_text(space, "plain.html", "plain")
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.rename("mine.tmp", "plain.html", person_of(space), replace=True)
+    assert "plain.html" not in await marked_from_link(space)
 
 
 async def test_a_folder_is_not_copied_into_itself(space):  # noqa: F811

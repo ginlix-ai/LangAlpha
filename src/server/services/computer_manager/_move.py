@@ -33,15 +33,18 @@ from harness.core.sandbox.providers import provider_class
 
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,
+    RemovalClaim,
     end_make_primary_intent,
     get_computer,
     get_home_computer,
     list_pending_make_primary,
+    removal_waits_on,
     take_make_primary_intent,
     update_computer_activity,
 )
 from src.server.database.sql_fences import MOVE_EARLY_PHASES, MOVE_HEARTBEAT_SECONDS
 from src.server.database.workspace import get_workspace_dir_name
+from src.server.database.workspace_file import list_files_over
 from src.server.database.workspace_folders import (
     LEFTOVERS_DIR,
     hold_workspace_folder,
@@ -73,7 +76,8 @@ from src.server.models.computer import ComputerStatus
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.services.computer_manager._folders import _run_folder_script
-from src.server.services.persistence.transfer import SYNC_MARKER_NAME
+from src.server.services.persistence.sync_result import BackupIncomplete, UnsavedFile
+from src.server.services.persistence.transfer import SYNC_MARKER_NAME, restore_cap_bytes
 from src.server.services.background_starts import schedule_start
 from src.server.services.workspace_move import (
     MoveNoRoom,
@@ -176,6 +180,40 @@ def _running_ref(computer: Optional[Mapping[str, Any]]) -> Optional[str]:
     return str(computer["provider_ref"]) if computer.get("provider_ref") else None
 
 
+def _run_claimed_move(
+    manager: "WorkspaceMoveMixin",
+    move: Mapping[str, Any],
+    then: Optional[Callable[[], Awaitable[Any]]],
+) -> None:
+    """Run the move in the background, and ``then`` once it ends, however it ended."""
+
+    async def run() -> None:
+        await manager.run_accepted_move(move)
+        if then is not None:
+            await then()
+
+    schedule_start(f"workspace-move:{move['move_id']}", run)
+
+
+async def _check_target_takes(workspace_id: str, target_computer_id: str) -> None:
+    """Refuse a backup holding a file the target could never be given, where
+    no other copy stays. Asked of the backup, not the folder: it may hold a
+    file this computer never laid.
+
+    Raises:
+        BackupIncomplete: naming those files.
+    """
+    target = await get_computer(target_computer_id)
+    cap = restore_cap_bytes(target["kind"] if target else None)
+    over = [] if cap is None else await list_files_over(workspace_id, cap)
+    if over:
+        raise BackupIncomplete(
+            f"{len(over)} file(s) of workspace {workspace_id} are over the {cap} "
+            f"bytes computer {target_computer_id} can be given",
+            [UnsavedFile(path, "too_large", size) for path, size in over],
+        )
+
+
 class WorkspaceMoveMixin:
     """Workspace moves for ComputerManager."""
 
@@ -245,7 +283,7 @@ class WorkspaceMoveMixin:
         *,
         from_backup: Optional[bool] = None,
         then: Optional[Callable[[], Awaitable[Any]]] = None,
-        removal: Optional[tuple[str, Dict[str, Any]]] = None,
+        removal: Optional[RemovalClaim] = None,
         intent_taken_at: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Make the computer the user's primary, where Home lives.
@@ -292,18 +330,44 @@ class WorkspaceMoveMixin:
             intent_taken_at=intent_taken_at,
         )
 
-        async def run() -> None:
-            await self.run_accepted_move(move)
-            if then is not None:
-                await then()
-
-        schedule_start(f"workspace-move:{move['move_id']}", run)
+        _run_claimed_move(self, move, then)
         logger.info(
             "Accepted Home's move %s to computer %s for user %s",
             move["move_id"],
             computer_id,
             user_id,
         )
+        return move
+
+    async def move_for_removal(
+        self,
+        user_id: str,
+        workspace_id: str,
+        target_computer_id: str,
+        *,
+        from_backup: bool,
+        then: Callable[[], Awaitable[Any]],
+        removal: RemovalClaim,
+    ) -> Dict[str, Any]:
+        """Move a workspace off the computer ``removal`` names, in the
+        background, and return the move's row; ``then`` runs once the run
+        ends, however it ended.
+
+        Raises:
+            MoveRefused: as any move would refuse, or ``target_unreachable``.
+        """
+        from src.server.services.ssh_tunnel_reach import computer_unreachable
+
+        if await computer_unreachable(await get_computer(target_computer_id)):
+            raise MoveRefused("target_unreachable")
+        move = await claim_workspace_move(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            target_computer_id=target_computer_id,
+            from_backup=from_backup,
+            removal=removal,
+        )
+        _run_claimed_move(self, move, then)
         return move
 
     async def apply_make_primary_intent(self, computer_id: str, user_id: str) -> None:
@@ -444,15 +508,27 @@ class WorkspaceMoveMixin:
             expected_sandbox_id=provider_ref,
             session=session,
         )
-        if not await self._unless_lost(back_up(), lost):
+
+        async def back_up_last_copy(**kwargs: Any) -> bool:
+            backed_up = await back_up(last_copy=True, **kwargs)
+            await _check_target_takes(workspace_id, str(move["target_computer_id"]))
+            return backed_up
+
+        owner_machine = not provider_class(computer["kind"]).recreatable
+        # A sandbox about to be removed takes the leftovers with it; an
+        # owner's machine keeps the folder.
+        source_goes = removal_waits_on(computer, move_id) and not owner_machine
+        first = back_up_last_copy() if source_goes else back_up()
+        if not await self._unless_lost(first, lost):
             return None
         return await self._set_folder_aside(
             move,
             session.sandbox.runtime,
             computer.get("root_dir") or DEFAULT_ROOT_DIR,
-            back_up,
+            back_up_last_copy,
             lost,
-            owner_machine=not provider_class(computer["kind"]).recreatable,
+            owner_machine=owner_machine,
+            source_goes=source_goes,
         )
 
     async def _stage_from_backup(
@@ -485,6 +561,7 @@ class WorkspaceMoveMixin:
         lost: asyncio.Event,
         *,
         owner_machine: bool,
+        source_goes: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Move the folder under ``_internal/leftovers`` on the source.
 
@@ -492,7 +569,9 @@ class WorkspaceMoveMixin:
         settle moves a folder, so no file change lands in between. The row is
         staged before the script runs: a runner that dies mid-script leaves a
         row the sweep rolls back, and a cancel can no longer reach a move whose
-        folder may be gone.
+        folder may be gone. ``source_goes`` is a source removed once this
+        commits, its leftovers with it. ``back_up`` is called only where the
+        backup is then all that is kept (``last_copy``).
         """
         move_id = str(move["move_id"])
         runner = str(move["runner_id"])
@@ -508,6 +587,12 @@ class WorkspaceMoveMixin:
             )
             if staged is None:
                 return None
+            if source_goes:
+                # Taken again here: a file change begun before this hold may
+                # have landed after the first one read the folder. One that
+                # fails puts the folder back.
+                if not await self._unless_lost(back_up(held_folder=folder), lost):
+                    return None
             moved = await _clear_move_folder(
                 runtime, root, tombstone, folder, "copy", workspace_id=workspace_id
             )

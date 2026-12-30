@@ -312,11 +312,11 @@ class TestExtractProvenance:
         assert by_id["c"]["source_timestamp"] is None
 
     def test_caps_records_per_response(self):
-        from src.server.database.provenance import _MAX_RECORDS_PER_RESPONSE
+        from src.server.database.provenance import MAX_RECORDS_PER_RESPONSE
 
         events = [
             _provenance_event(identifier=f"https://example.test/{i}", result_sha256=str(i))
-            for i in range(_MAX_RECORDS_PER_RESPONSE + 50)
+            for i in range(MAX_RECORDS_PER_RESPONSE + 50)
         ]
         records = extract_provenance(events)
-        assert len(records) == _MAX_RECORDS_PER_RESPONSE
+        assert len(records) == MAX_RECORDS_PER_RESPONSE

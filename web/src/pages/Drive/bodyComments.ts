@@ -11,8 +11,8 @@ import type { BodyView } from './components/FileBody';
  * bridge, or a first read still on its way. The file's comments still count
  * in the lists either way.
  *
- * Unlike the panel, which frames an HTML file by its address, a document here
- * is drawn from its bytes alone, so it is `read` only once it holds them.
+ * An HTML page is framed by its address; any other document here is drawn from
+ * its bytes alone, so it takes comments only once it holds them.
  */
 export function bodyTakesComments(view: BodyView, viewerFailed: boolean): boolean {
   if (view.kind === 'html') return !viewerFailed;

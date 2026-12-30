@@ -1,8 +1,7 @@
 {
   "sidebar": {
     "dashboard": "仪表盘",
-    "marketView": "行情中心",
-    "orders": "订单"
+    "marketView": "行情中心"
   },
   "onboarding": {
     "gettingStarted": {

@@ -7,16 +7,24 @@
  * messages run up to its edge. Both places draw through this, so they scroll,
  * quote and send alike.
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
+import { toast } from '@/components/ui/use-toast';
+import { callKey } from '@/lib/threadPostCalls';
 import { postsAwaitingBot } from '@/lib/threadPosts';
 import { cn } from '@/lib/utils';
 import type { MentionBot } from '@/components/ui/chat-input.botMentions';
+import type { ThreadPostCall } from '@/types/bots';
 import JumpToLatestPill from '../JumpToLatestPill';
 import { BotTimeDivider } from '../bots/BotTimeDivider';
+import { useArrival } from '../../hooks/useArrival';
+import { readPostFind } from '../../utils/findRoute';
+import { markWords, uncover, useWordMarks } from '../chatView/searchMarks';
 import { ComposerGround } from '../chatView/ComposerGround';
 import { publishComposerHeight } from '../chatView/composerHeight';
+import { DRAW_BUDGET_MS } from '../chatView/useTurnJump';
 import { BotAtWork } from '../threadPosts/BotRow';
 import type { Awaiting } from '../threadPosts/ThreadPostRow';
 import { GroupChatComposer, type GroupChatComposerHandle, type GroupChatSend } from './GroupChatComposer';
@@ -80,9 +88,21 @@ export function PostsPane({
   );
   const unanswered = useMemo(() => postsAwaitingBot(posts), [posts]);
   const { calls } = place;
+  // Each bot a post called stands on its own: one at work is shown as such,
+  // one done without answering is named on the post, and one whose turn was
+  // refused says why under it, to its caller.
   const awaitingOf = (post: ShownPost): Awaiting => {
-    if (post.pending || !unanswered.has(post.post_id) || calls.open?.has(post.post_id)) return null;
-    return calls.open ? 'unanswered' : 'sent';
+    if (post.pending) return null;
+    const bots: string[] = [];
+    const refused: ThreadPostCall[] = [];
+    for (const { bot_id: botId } of post.to_bots) {
+      const key = callKey(post.post_id, botId);
+      const refusal = calls.refused.get(key);
+      if (refusal) refused.push(refusal);
+      else if (unanswered.has(key) && !calls.open?.has(key)) bots.push(botId);
+    }
+    if (!bots.length && !refused.length) return null;
+    return { state: calls.open ? 'unanswered' : 'sent', bots, ...(refused.length ? { refused } : {}) };
   };
   const first = posts[0];
   const last = posts[posts.length - 1];
@@ -130,20 +150,61 @@ export function PostsPane({
   const keys = useMemo(() => [...(lead ? [lead.key] : []), ...posts.filter((p) => !p.pending).map((p) => p.key)], [lead, posts]);
   const tabKey = focusKey && keys.includes(focusKey) ? focusKey : keys[keys.length - 1] ?? null;
 
-  const openQuote = async (postId: string) => {
-    if (!(await place.reveal(postId))) return;
-    // Drawn on the next frame once an older page joined on.
-    requestAnimationFrame(() => {
-      const row = scrollRef.current?.querySelector<HTMLElement>(`[data-post-id="${CSS.escape(postId)}"]`)?.closest<HTMLElement>('[data-post-row]');
-      if (!row) return;
-      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  // Which ask is the newest: one still being read back to gives way to it, to
+  // another address, and to the pane being left.
+  const askRef = useRef(0);
+  useEffect(() => (active ? () => { askRef.current++; } : undefined), [active]);
+  const { hold } = useWordMarks(active);
+  /** Goes to a message, with any words a search found in it marked. It takes
+   *  focus, unless what was asked for is a comment, which its own pane focuses. */
+  const openPost = async (postId: string, { query = '', focus = true } = {}) => {
+    const ask = ++askRef.current;
+    const scrolls = scroll.readerScrolls();
+    const found = await place.reveal(postId);
+    if (askRef.current !== ask || scroll.readerScrolls() !== scrolls) return;
+    if (found !== 'shown') {
+      toast({ title: t(`chatView:find.${found}`) });
+      return;
+    }
+    const deadline = performance.now() + DRAW_BUDGET_MS;
+    const land = () => {
+      const pane = scrollRef.current;
+      if (!pane || askRef.current !== ask || scroll.readerScrolls() !== scrolls) return;
+      const posts = () => [...pane.querySelectorAll<HTMLElement>(`[data-post-id="${CSS.escape(postId)}"]`)];
+      const row = posts()[0]?.closest<HTMLElement>('[data-post-row]');
+      if (!row) {
+        // An older page just joined on may be drawn some frames after it is read.
+        if (performance.now() < deadline) requestAnimationFrame(land);
+        else toast({ title: t('chatView:find.failed') });
+        return;
+      }
       row.removeAttribute('data-post-flash');
       void row.offsetWidth;
       row.setAttribute('data-post-flash', '');
       setTimeout(() => row.removeAttribute('data-post-flash'), FLASH_MS);
-      row.focus({ preventScroll: true });
-    });
+      if (focus) row.focus({ preventScroll: true });
+      const marks = query ? markWords(pane, posts, query) : null;
+      hold(marks);
+      const at = marks?.at();
+      if (at) uncover(at);
+      scroll.toRow(row, marks?.at);
+    };
+    requestAnimationFrame(land);
   };
+
+  // An address naming a message (a search's hit) goes to it. A comment is in
+  // its message's own pane; the chat goes to the message.
+  const { search } = useLocation();
+  useArrival(active && !place.isPending && !place.isError, () => {
+    askRef.current++;
+    // Back to the chat as it was before a hit leaves no marks of one.
+    hold(null);
+    const asked = readPostFind(search);
+    if (!asked) return;
+    const { postId, commentId, words } = asked;
+    if (kind === 'chat') void openPost(postId, commentId ? { focus: false } : { query: words });
+    else if (commentId && lead?.post_id === postId) void openPost(commentId, { query: words });
+  });
 
   const rowOf = (post: ShownPost, continues: boolean) => (
     <PaneRow
@@ -158,7 +219,7 @@ export function PostsPane({
       onClearTarget={done}
       onQuote={quotePost}
       onComment={commentOn && !post.parent_id ? commentOn : undefined}
-      onOpenQuote={(id) => void openQuote(id)}
+      onOpenQuote={(id) => void openPost(id)}
       renderPost={renderPost}
     />
   );
@@ -246,7 +307,11 @@ export function PostsPane({
         visible={scroll.pill.visible}
         hasNew={scroll.pill.newCount > 0}
         newCount={scroll.pill.newCount}
-        onJump={() => scroll.toBottom('smooth')}
+        onJump={() => {
+          // One still on its way to a message is wanted no more.
+          askRef.current++;
+          scroll.toBottom('smooth');
+        }}
       />
       {overlay}
       <div

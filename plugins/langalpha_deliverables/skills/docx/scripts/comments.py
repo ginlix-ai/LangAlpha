@@ -37,6 +37,7 @@ from lxml import etree
 from docx_parts import (
     CT_COMMENTS,
     CT_COMMENTS_EXTENDED,
+    DEFAULT_AUTHOR,
     NS,
     RT_COMMENTS,
     RT_COMMENTS_EXTENDED,
@@ -456,7 +457,7 @@ def cmd_add(pkg: Package, flags: dict) -> dict:
     exroot = extended_root(pkg, create=True)
     taken = used_para_ids(croot, exroot, pkg.tree(IDS) if pkg.has(IDS) else None, root)
     cid = next_id(croot)
-    author = flags.get("--author", "LangAlpha")
+    author = flags.get("--author", DEFAULT_AUTHOR)
     comment, para_id = build_comment(pkg, cid, text, author,
                                      flags.get("--initials", initials_for(author)),
                                      flags.get("--date", now_stamp()), taken)
@@ -499,7 +500,7 @@ def cmd_reply(pkg: Package, flags: dict) -> dict:
     root_para = thread_root(parent_map(exroot), parent_para)
     ex_entry(exroot, root_para)
     cid = next_id(croot)
-    author = flags.get("--author", "LangAlpha")
+    author = flags.get("--author", DEFAULT_AUTHOR)
     comment, para_id = build_comment(pkg, cid, text, author,
                                      flags.get("--initials", initials_for(author)),
                                      flags.get("--date", now_stamp()), taken)

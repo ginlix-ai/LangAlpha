@@ -242,3 +242,38 @@ describe('Drive addresses: the kept pane', () => {
     expect(showsPane({ file: 'x.md' }, true)).toBe(true);
   });
 });
+
+describe('Drive addresses: the files shared with the person', () => {
+  const read = (href: string) => readDriveLocation(new URL(href, 'http://x').searchParams);
+
+  it('writes the list and the link open beside it, and reads both back', () => {
+    expect(driveHref({ shared: true })).toBe('/drive?shared=1');
+    expect(driveHref({ shared: true, pane: true })).toBe('/drive?shared=1&pane=1');
+    // Open, the link fills the pane.
+    const href = driveHref({ shared: true, link: 'TnVf-_XfU0nN', pane: true });
+    expect(href).toBe('/drive?shared=1&link=TnVf-_XfU0nN');
+    expect(read(href)).toMatchObject({ shared: true, link: 'TnVf-_XfU0nN', pane: false });
+  });
+
+  it('names no space, folder or file: the shared files are of none', () => {
+    expect(driveHref({ shared: true, space: 'sp-team', file: 'a.md', dir: 'a', memos: true })).toBe('/drive?shared=1');
+    expect(read('/drive?shared=1&space=sp-team&file=a.md&memos=1')).toMatchObject({ shared: true, space: null, file: null, memos: false });
+  });
+
+  it('reads a link only beside that list', () => {
+    expect(read('/drive?link=TnVftlXfU0nN')).toMatchObject({ shared: false, link: null });
+  });
+
+  it('lets the trash win, which is of a space', () => {
+    expect(driveHref({ trash: true, shared: true, link: 'TnVftlXfU0nN', space: 'sp-team' })).toBe('/drive?space=sp-team&trash=1');
+    expect(read('/drive?trash=1&shared=1&link=TnVftlXfU0nN&space=sp-team')).toMatchObject({ trash: true, shared: false, link: null, space: 'sp-team' });
+  });
+
+  it('lays an open link out beside its list as a file is, and a file named with the list as nothing open', () => {
+    expect(showsPane({ shared: true, link: 'TnVftlXfU0nN' }, false)).toBe(true);
+    expect(showsPane({ shared: true, link: 'TnVftlXfU0nN' }, true)).toBe(true);
+    expect(showsPane({ shared: true }, false)).toBe(false);
+    expect(showsPane({ shared: true, file: 'a.md' }, false)).toBe(false);
+    expect(showsPane({ trash: true, shared: true, link: 'TnVftlXfU0nN' }, false)).toBe(false);
+  });
+});

@@ -24,17 +24,31 @@ async def record(kind: str, ref: str, reason: str) -> None:
         )
 
 
+async def is_recorded(kind: str, ref: str) -> bool:
+    """Whether *ref* is up for deletion, so nothing may take it on."""
+    async with get_db_connection() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM abandoned_sandboxes WHERE kind = %s AND ref = %s", (kind, ref)
+        )
+        return await cur.fetchone() is not None
+
+
 async def claim_due(*, retry_after: timedelta, limit: int) -> list[dict[str, Any]]:
     """Take up to ``limit`` rows no worker tried within ``retry_after``,
-    marking each tried so no other worker takes it meanwhile."""
+    marking each tried so no other worker takes it meanwhile. One a live
+    computer names is left alone, however it came to be here."""
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 WITH due AS (
-                    SELECT kind, ref FROM abandoned_sandboxes
-                    WHERE attempted_at IS NULL
-                       OR attempted_at < NOW() - %(retry_after)s
+                    SELECT kind, ref FROM abandoned_sandboxes AS s
+                    WHERE (attempted_at IS NULL
+                           OR attempted_at < NOW() - %(retry_after)s)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM computers c
+                          WHERE c.kind = s.kind AND c.provider_ref = s.ref
+                            AND c.status <> 'deleted')
                     ORDER BY attempted_at ASC NULLS FIRST, created_at ASC
                     LIMIT %(limit)s
                     FOR UPDATE SKIP LOCKED

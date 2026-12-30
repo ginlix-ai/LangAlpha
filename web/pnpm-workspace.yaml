@@ -8,6 +8,11 @@ overrides:
 
 patchedDependencies:
   exceljs@4.4.0: patches/exceljs@4.4.0.patch
+  # Without this, an animation that starts during a long task begins partway
+  # through. It is motion's own open fix (motiondivision/motion#4200), plus one
+  # check in retime.mjs that kept a transform on the old start time. Drop it once
+  # a release starts animations from their first painted frame.
+  motion-dom@15.0.3: patches/motion-dom@15.0.3.patch
 
 allowBuilds:
   core-js: false

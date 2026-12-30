@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { SubagentRuntime } from '../runtime';
+import { useStableHandler } from '@/hooks/useStableHandler';
 import {
   EMPTY_SUBAGENT_HISTORY, createSubagentHistoryStore, readSubagentHistory, resolveHistoryAgentId,
 } from './historyStore';
@@ -18,7 +18,7 @@ import { runsOfTask } from './taskRuns';
  */
 export function useSubagentHistory(
   beforePublish: () => void,
-  { t, threadId, subagentStateRefsRef }: Pick<SubagentRuntime, 't' | 'subagentStateRefsRef'> & { threadId: string },
+  { threadId, ...rt }: Omit<Parameters<typeof hydrateTaskTranscript>[0], 'subagentHistory'> & { threadId: string },
 ) {
   const [view, setView] = useState(EMPTY_SUBAGENT_HISTORY);
   const [store] = useState(() => createSubagentHistoryStore((next) => {
@@ -43,11 +43,8 @@ export function useSubagentHistory(
   );
   // Resolves to the landed entry itself: a caller continuing after the await
   // holds getters from before the fetch, which cannot see it yet.
-  const hydrate = useCallback(
-    (subagentId: string, meta?: TaskTranscriptMeta) =>
-      hydrateTaskTranscript({ t, subagentHistory: store, subagentStateRefsRef }, threadId, subagentId, meta),
-    [t, store, subagentStateRefsRef, threadId],
-  );
+  const hydrate = useStableHandler((subagentId: string, meta?: TaskTranscriptMeta) =>
+    hydrateTaskTranscript({ ...rt, subagentHistory: store }, threadId, subagentId, meta));
 
   return {
     store,

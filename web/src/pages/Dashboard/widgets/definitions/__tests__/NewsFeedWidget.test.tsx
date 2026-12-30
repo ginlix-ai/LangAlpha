@@ -20,10 +20,14 @@ vi.mock('@/pages/Dashboard/components/RowAttachButton', () => ({
 
 const openNews = vi.fn();
 vi.mock('@/pages/Dashboard/widgets/framework/DashboardDataContext', () => ({
-  useDashboardContext: () => ({ portfolio: { rows: [] }, watchlist: { rows: [] }, modals: { openNews } }),
+  useDashboardContext: () => ({
+    portfolio: { rows: [], loaded: true },
+    watchlist: { rows: [], loaded: true },
+    modals: { openNews },
+  }),
 }));
 vi.mock('@/pages/Dashboard/hooks/useTickerNews', () => ({
-  useTickerNews: () => ({ items: [], loading: false }),
+  useListNews: () => listNews,
 }));
 vi.mock('@/pages/Dashboard/hooks/useDashboardData', () => ({
   useDashboardNews: () => feeds,
@@ -44,6 +48,7 @@ function baseFeeds() {
 }
 
 let feeds: ReturnType<typeof baseFeeds>;
+let listNews: { items: unknown[]; loading: boolean; failed: boolean; noSymbols: boolean };
 
 function renderWidget(config: { source?: string }) {
   const def = getWidget('news.feed');
@@ -58,6 +63,17 @@ describe('NewsFeedWidget', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     feeds = baseFeeds();
+    listNews = { items: [], loading: false, failed: false, noSymbols: true };
+  });
+
+  it.each([
+    ['no symbols', { noSymbols: true }, 'emptyAddTo'],
+    ['symbols without a story', { noSymbols: false }, 'emptyList'],
+    ['a feed that could not be read', { noSymbols: false, failed: true }, 'emptyFailed'],
+  ])('an empty watchlist tab says why: %s', (_case, state, key) => {
+    listNews = { ...listNews, ...state };
+    renderWidget({ source: 'watchlist' });
+    expect(screen.getByText(`dashboard:widgets.newsFeed.${key}`)).toBeInTheDocument();
   });
 
   it('Top tab renders TickerTick curated items', () => {

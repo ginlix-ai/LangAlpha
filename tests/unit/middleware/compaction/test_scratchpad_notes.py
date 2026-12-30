@@ -585,6 +585,15 @@ async def test_a_call_naming_the_notes_folder_resets_the_count(name, args):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [{"status": "error"}, {"content": "ERROR: Write operation failed"}])
+async def test_a_write_to_the_notes_that_failed_is_no_write(failed):
+    asked, result = _step(("Write", {"file_path": f"{NOTES}/plan.md", "content": "- half"}))
+    result = result.model_copy(update=failed)
+
+    assert _counted(30) in _row(await _ask(None, [HumanMessage("go"), *_steps(29), asked, result])).text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("name", "args"),
     [
@@ -711,7 +720,7 @@ def _thought() -> AIMessage:
         (_pin(BEFORE), _thought(), False),
         (_pin(AFTER), _thought(), True),
         (_pin(BEFORE), AIMessage("On it.", id="msg_01"), True),
-        (_pin(BEFORE, "claude-opus-5-5"), _thought(), True),
+        (_pin(BEFORE, "claude-opus-5-6"), _thought(), True),
         ({}, _thought(), True),
     ],
     ids=["pinned-before", "pinned-after", "no-bound-thinking", "pinned-for-another-model", "no-pin"],
@@ -828,7 +837,7 @@ def test_the_reminder_measures_as_the_main_compaction_does():
     assert notes_due._token_threshold == 123_000
     assert notes_due._estimate.counter is _chars
     # And counts as the turn's model does, as the trigger counts it.
-    assert _middleware(model="claude-sonnet-5-5")._estimate.counter is count_tokens_claude
+    assert _middleware(model="claude-sonnet-5-6")._estimate.counter is count_tokens_claude
 
 
 def test_only_the_main_agents_copy_names_the_notes():

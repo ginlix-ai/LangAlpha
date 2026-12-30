@@ -1,4 +1,5 @@
 /** Shapes of the Drive API (`/api/v1/drive`). */
+import type { FileAudience } from './artifacts';
 
 export type DriveActorKind = 'person' | 'agent' | 'system';
 
@@ -51,6 +52,18 @@ export interface DriveCommentCount {
   open: number;
   unread: number;
 }
+
+/** A file shared by link, as its row marks it. */
+export interface DriveLinkMark {
+  artifact_id: string;
+  /** App-relative, `/a/<code>`. */
+  url: string;
+  path: string;
+  audience: FileAudience;
+}
+
+/** By entry id; a file with no shared link is not in it. */
+export type DriveLinks = Record<string, DriveLinkMark>;
 
 /** `GET /drive/{space}/comment-counts`, by entry id: only files with one of the two above zero. */
 export type DriveCommentCounts = Record<string, DriveCommentCount>;

@@ -1,4 +1,5 @@
-"""Filling ``thread_search_turns``, and finding the turns it is missing.
+"""Filling ``thread_search_turns``, and finding what it and
+``thread_search_tasks`` (``tasks``) are missing.
 
 A turn's row is written only from its current response, the newest settled
 attempt at its turn index, which is the row every history reader shows. The
@@ -17,8 +18,14 @@ read counts in ``read_failures`` and sets ``retry_at`` further off, up to
 retry, until a read of the turn (its turn end, a later attempt) succeeds,
 which clears both. A turn that committed no text is read, and empty.
 
-A turn is stale when its current response has no row, or its row was read
-from another one (an older attempt, before a retry settled). An unread
+What people sent while the turn ran (``sent_during``) is read with the answer
+and written with it.
+
+A turn is stale when its current response has no row, its row was read from
+another one (an older attempt, before a retry settled), its row holds no
+word of whether anything was sent while it ran and the response archived that
+something was (``steering_inputs``), or a comment was sent to its thread and
+its last write did not read a send's words (``words_read_at``). An unread
 answer is not stale: its retries are its own (``due_retries``).
 
 The backfill's walk over every thread keeps its place in
@@ -27,8 +34,9 @@ The backfill's walk over every thread keeps its place in
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -38,6 +46,7 @@ from src.server.contracts.status import POSTED_NOTHING_META
 from src.server.database import pool
 from src.server.database.conversation import _sql
 from src.server.database.search.sql import Keyset
+from src.server.database.search.tasks import stale_tasks_sql
 from src.server.utils.pg_sanitize import normalize_uuid
 
 # The current response of each settled turn of a thread, as history reads it.
@@ -46,7 +55,9 @@ _CURRENT_ATTEMPTS = _sql.settled_attempts(
 )
 
 # A response ``r`` that is its turn's current one, joined to its turn's row
-# ``s``, which is missing or was read from another response.
+# ``s``, which is missing, was read from another response, or was written
+# before what was sent during the turn, or the words of a send of comments,
+# were read.
 _STALE_TURN = """
     LEFT JOIN thread_search_turns s
       ON s.conversation_thread_id = r.conversation_thread_id
@@ -59,7 +70,18 @@ _STALE_TURN = """
             AND n.status <> 'in_progress'
             AND n.attempt_no > r.attempt_no
       )
-      AND s.conversation_response_id IS DISTINCT FROM r.conversation_response_id
+      AND (s.conversation_response_id IS DISTINCT FROM r.conversation_response_id
+           OR (s.sent_during IS NULL AND s.answer_read AND r.metadata ? 'steering_inputs')
+           OR (s.words_read_at IS DISTINCT FROM s.read_at AND (
+               EXISTS (
+                   SELECT 1 FROM conversation_queries q
+                   WHERE q.conversation_thread_id = r.conversation_thread_id
+                     AND q.turn_index = r.turn_index
+                     AND q.metadata ? 'artifact_comments')
+               -- One sent while a turn ran leaves only its note on the turn.
+               OR EXISTS (
+                   SELECT 1 FROM artifact_comment_messages m
+                   WHERE m.thread_id = r.conversation_thread_id AND m.sent_at IS NOT NULL))))
 """
 
 # An unread answer's retries: the first after ``RETRY_BASE_S``, each after
@@ -108,6 +130,20 @@ class TurnSource:
     #: chat draws nothing of it (``drew_nothing``).
     status: str = "completed"
     stamps: dict | None = None
+    #: The ``ShownSend`` of a message sent with comments, whose ``user_text``
+    #: is the block written for the agent.
+    comments: dict | None = None
+
+
+@dataclass(frozen=True)
+class SentMessage:
+    """One a person sent while the turn ran, as ``sent_during`` holds it."""
+
+    id: str
+    text: str
+    user_id: str | None
+    #: None for one whose time is not known, which takes the turn's.
+    at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -115,15 +151,17 @@ class IndexedTurn:
     response_id: str
     user_text: str
     answer_text: str
-    #: False when the answer exists but its read failed.
+    #: False when the answer exists but its read failed, which reads what was
+    #: sent during the turn too.
     answer_read: bool
     turn_at: datetime
+    sent_during: Sequence[SentMessage] = ()
 
 
 @dataclass(frozen=True)
 class StaleThread:
     thread_id: str
-    #: Its stale turns, in order.
+    #: Its stale turns, in order; empty when only a task's report is stale.
     turns: list[int]
 
 
@@ -133,6 +171,8 @@ class WalkedThread:
     created_at: datetime
     #: Its stale turns, in order; empty for most.
     turns: list[int]
+    #: Whether a background task's report is not indexed (``tasks``).
+    stale_tasks: bool = False
 
     @property
     def key(self) -> tuple[datetime, str]:
@@ -170,6 +210,7 @@ async def turns_to_index(
                 f"""
                 SELECT r.turn_index, r.conversation_response_id::text AS response_id,
                        q.content AS user_text, q.type AS query_type,
+                       q.metadata->'artifact_comments' AS comments,
                        COALESCE(q.created_at, r.created_at) AS turn_at,
                        r.status,
                        jsonb_build_object(
@@ -189,6 +230,12 @@ async def turns_to_index(
     return sources, read_at
 
 
+def _sent_json(sent: Sequence[SentMessage]) -> str:
+    return json.dumps(
+        [{**asdict(one), "at": one.at.isoformat() if one.at else None} for one in sent]
+    )
+
+
 async def write_turns(
     thread_id: str, rows: Sequence[IndexedTurn], *, read_at: datetime | None
 ) -> int:
@@ -205,19 +252,21 @@ async def write_turns(
                 INSERT INTO thread_search_turns AS s (
                     conversation_thread_id, turn_index,
                     conversation_response_id, attempt_no, user_text,
-                    answer_text, answer_read, read_failures, retry_at,
-                    turn_at, read_at
+                    answer_text, sent_during, answer_read, read_failures,
+                    retry_at, turn_at, read_at, words_read_at
                 )
                 SELECT r.conversation_thread_id, r.turn_index,
                        r.conversation_response_id, r.attempt_no, u.user_text,
-                       u.answer_text, u.answer_read,
+                       u.answer_text,
+                       CASE WHEN u.answer_read THEN u.sent_during END,
+                       u.answer_read,
                        CASE WHEN u.answer_read THEN 0 ELSE 1 END,
                        {_retry_at("CASE WHEN u.answer_read THEN 0 ELSE 1 END")},
-                       u.turn_at, %(read_at)s
+                       u.turn_at, %(read_at)s, %(read_at)s
                 FROM unnest(%(response_ids)s::uuid[], %(user_texts)s::text[],
-                            %(answer_texts)s::text[], %(answer_reads)s::boolean[],
-                            %(turn_ats)s::timestamptz[])
-                     AS u(response_id, user_text, answer_text, answer_read, turn_at)
+                            %(answer_texts)s::text[], %(sent_during)s::jsonb[],
+                            %(answer_reads)s::boolean[], %(turn_ats)s::timestamptz[])
+                     AS u(response_id, user_text, answer_text, sent_during, answer_read, turn_at)
                 JOIN conversation_responses r
                   ON r.conversation_response_id = u.response_id
                 WHERE r.conversation_thread_id = %(thread_id)s
@@ -239,6 +288,10 @@ async def write_turns(
                         WHEN EXCLUDED.answer_read
                           OR s.conversation_response_id <> EXCLUDED.conversation_response_id
                         THEN EXCLUDED.answer_text ELSE s.answer_text END,
+                    sent_during = CASE
+                        WHEN EXCLUDED.answer_read
+                          OR s.conversation_response_id <> EXCLUDED.conversation_response_id
+                        THEN EXCLUDED.sent_during ELSE s.sent_during END,
                     -- Whether the latest read reached the answer: a failed
                     -- reread of a read answer keeps its text searchable and
                     -- is retried, since the response may hold more now (an
@@ -247,21 +300,25 @@ async def write_turns(
                     read_failures = {_FAILURES_AFTER},
                     retry_at = {_retry_at(_FAILURES_AFTER)},
                     turn_at = EXCLUDED.turn_at,
-                    read_at = EXCLUDED.read_at
+                    read_at = EXCLUDED.read_at,
+                    words_read_at = EXCLUDED.words_read_at
                 WHERE (EXCLUDED.attempt_no, EXCLUDED.read_at) >= (s.attempt_no, s.read_at)
                   AND (s.conversation_response_id <> EXCLUDED.conversation_response_id
                        OR s.user_text IS DISTINCT FROM EXCLUDED.user_text
                        OR s.turn_at IS DISTINCT FROM EXCLUDED.turn_at
+                       OR s.words_read_at IS DISTINCT FROM s.read_at
                        -- A failed read always counts.
                        OR NOT EXCLUDED.answer_read
                        OR (EXCLUDED.answer_read
                            AND (NOT s.answer_read
-                                OR s.answer_text IS DISTINCT FROM EXCLUDED.answer_text)))
+                                OR s.answer_text IS DISTINCT FROM EXCLUDED.answer_text
+                                OR s.sent_during IS DISTINCT FROM EXCLUDED.sent_during)))
                 """,
                 {
                     "response_ids": [row.response_id for row in rows],
                     "user_texts": [row.user_text for row in rows],
                     "answer_texts": [row.answer_text for row in rows],
+                    "sent_during": [_sent_json(row.sent_during) for row in rows],
                     "answer_reads": [row.answer_read for row in rows],
                     "turn_ats": [row.turn_at for row in rows],
                     "read_at": read_at,
@@ -330,6 +387,8 @@ class Walk:
 
 
 async def read_walk() -> Walk:
+    """The walk as last saved, or one starting now where a build that does not
+    read the words sent with comments saved it: what it passed is unread."""
     async with pool.get_db_connection() as conn:
         row = await (
             await conn.execute(
@@ -337,6 +396,7 @@ async def read_walk() -> Walk:
                 SELECT after_created_at, after_thread_id::text, finished_at IS NOT NULL,
                        GREATEST(0, EXTRACT(EPOCH FROM next_slice_at - now()))::float8
                 FROM thread_search_walk
+                WHERE words_slice_at = next_slice_at
                 """
             )
         ).fetchone()
@@ -357,15 +417,18 @@ async def save_walk(
         await conn.execute(
             """
             INSERT INTO thread_search_walk AS w (
-                one, after_created_at, after_thread_id, next_slice_at, finished_at
+                one, after_created_at, after_thread_id, next_slice_at, words_slice_at,
+                finished_at
             )
             VALUES (TRUE, %(created_at)s, %(thread_id)s::uuid,
+                    now() + make_interval(secs => %(rest_s)s),
                     now() + make_interval(secs => %(rest_s)s),
                     CASE WHEN %(finished)s THEN now() END)
             ON CONFLICT (one) DO UPDATE
             SET after_created_at = EXCLUDED.after_created_at,
                 after_thread_id = EXCLUDED.after_thread_id,
                 next_slice_at = EXCLUDED.next_slice_at,
+                words_slice_at = EXCLUDED.words_slice_at,
                 finished_at = EXCLUDED.finished_at
             """,
             {
@@ -380,7 +443,7 @@ async def save_walk(
 _BY_THREAD = Keyset((("r.conversation_thread_id", UUID),))
 
 
-async def stale_since(
+async def stale_turns_since(
     since: datetime, *, limit: int, after: str | None = None
 ) -> list[StaleThread]:
     """Threads with a stale turn whose response settled since ``since``, each
@@ -411,6 +474,39 @@ async def stale_since(
             return await cur.fetchall()
 
 
+async def stale_tasks_since(
+    since: datetime, *, limit: int, after: str | None = None
+) -> list[StaleThread]:
+    """As :func:`stale_turns_since`, the threads with a stale task among those
+    where a run, or a turn that may have launched one, ended since ``since``."""
+    params: dict = {"since": since, "limit": limit}
+    keyset = _BY_THREAD.after((after,) if after else None, params)
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=class_row(StaleThread)) as cur:
+            await cur.execute(
+                f"""
+                SELECT r.conversation_thread_id::text AS thread_id, '{{}}'::int[] AS turns
+                FROM (
+                    SELECT thread_id AS conversation_thread_id FROM subagent_runs
+                    WHERE finalized_at >= %(since)s
+                    UNION
+                    SELECT conversation_thread_id FROM conversation_responses
+                    WHERE usage_settled_at >= %(since)s
+                ) r
+                JOIN conversation_threads t
+                  ON t.conversation_thread_id = r.conversation_thread_id
+                JOIN workspaces w ON w.workspace_id = t.workspace_id
+                WHERE w.status <> 'deleted'
+                  AND EXISTS ({stale_tasks_sql("t.conversation_thread_id")})
+                  {keyset}
+                ORDER BY {_BY_THREAD.order_by}
+                LIMIT %(limit)s
+                """,
+                params,
+            )
+            return await cur.fetchall()
+
+
 # Thread creation: never changes, so a walk by it passes every thread once.
 # The column defaults to NOW() and nothing clears it.
 _BY_CREATION = Keyset(
@@ -422,8 +518,9 @@ async def walk_threads(
     *, limit: int, after: tuple[datetime, str] | None = None
 ) -> list[WalkedThread]:
     """The next ``limit`` threads, newest created first, each with its stale
-    turns (none for most); ``after`` is the ``key`` of the last thread of the
-    page before. Threads in a deleted workspace are left out."""
+    turns (none for most) and whether it has a stale task; ``after`` is the
+    ``key`` of the last thread of the page before. Threads in a deleted
+    workspace are left out."""
     params: dict = {"limit": limit}
     keyset = _BY_CREATION.after(after, params)
     async with pool.get_db_connection() as conn:
@@ -440,7 +537,8 @@ async def walk_threads(
                     LIMIT %(limit)s
                 )
                 SELECT p.conversation_thread_id::text AS thread_id, p.created_at,
-                       COALESCE(stale.turns, '{{}}') AS turns
+                       COALESCE(stale.turns, '{{}}') AS turns,
+                       EXISTS ({stale_tasks_sql("p.conversation_thread_id")}) AS stale_tasks
                 FROM page p
                 CROSS JOIN LATERAL (
                     SELECT array_agg(r.turn_index ORDER BY r.turn_index) AS turns

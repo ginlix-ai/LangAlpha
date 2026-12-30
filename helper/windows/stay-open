@@ -1,0 +1,15 @@
+#!/bin/sh
+# What Windows holds the environment open with. A Windows program started by a
+# service would run in the session that first started WSL, which can be an
+# administrator's. WSL looks for a session by the process's parents, so this
+# gives the one all of the account's services share the session this runs in,
+# and again should that one start anew.
+while :; do
+  services=$(systemctl show --value -p MainPID "user@$(id -u).service")
+  if [ "${services:-0}" = 0 ]; then sleep 1; continue; fi
+  link=/run/WSL/${services}_interop
+  if [ "$(readlink "$link")" != "$WSL_INTEROP" ]; then
+    sudo -n ln -sfn "$WSL_INTEROP" "$link"
+  fi
+  sleep 30
+done
