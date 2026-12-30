@@ -5,6 +5,7 @@ const { app, Menu } = require('electron')
 const { COMMANDS } = require('./commands')
 const { role, t } = require('./language')
 const { offers } = require('./packItems')
+const { remoteControlItems } = require('./remoteControlMenu')
 
 const separator = { type: 'separator' }
 
@@ -100,20 +101,7 @@ function buildMenu({
   // signed-out or unreachable app must still leave a way to stop it. The status
   // line is a disabled item, so it is rebuilt rather than relabelled: Electron
   // does not carry a label change to a menu macOS already shows.
-  const remoteItems = remoteControl
-    ? [
-      {
-        label: t('menu.remoteControl'),
-        submenu: [
-          { label: t(`remote.${remoteControl}`), enabled: false },
-          separator,
-          remoteControl === 'paused'
-            ? { label: t('menu.resumeRemoteControl'), click: () => onResumeRemoteControl() }
-            : { label: t('menu.pauseRemoteControl'), click: () => onPauseRemoteControl() },
-        ],
-      },
-    ]
-    : []
+  const remoteItems = remoteControlItems(remoteControl, { onPause: onPauseRemoteControl, onResume: onResumeRemoteControl })
 
   const settingsItem = command(t('menu.settings'), 'open-settings', 'CmdOrCtrl+,')
   const updatesItem = { label: t('menu.checkForUpdates'), click: (_item, win) => onCheckForUpdates(win) }
@@ -176,6 +164,7 @@ function buildMenu({
         ...channelItems,
         accountItem,
         ...stackLogsItems,
+        ...remoteItems,
         separator,
         role('quit'),
       ]),

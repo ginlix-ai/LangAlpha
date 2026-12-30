@@ -143,7 +143,6 @@ describe('which Macs can run it', () => {
   test('macOS 13 and up, from a bundle that carries the agent', () => {
     for (const [mac, reason] of [
       [{ platform: 'linux', systemVersion: '14.5', packaged: true }, 'platform'],
-      [{ platform: 'win32', systemVersion: '14.5', packaged: true }, 'platform'],
       [{ platform: 'darwin', systemVersion: '12.7.4', packaged: true }, 'os_version'],
       [{ platform: 'darwin', systemVersion: '', packaged: true }, 'os_version'],
       [{ platform: 'darwin', systemVersion: '13.0', packaged: false }, 'not_packaged'],

@@ -93,6 +93,17 @@ const DEFAULTS = {
    * the app running in the notification area. Told every time, it is noise.
    */
   trayNoticeShown: false,
+  /**
+   * Windows: the yes to remote control that a restart cut short, as
+   * `{ host, linux, at, boot }`, so the setup carries on after it without asking
+   * again. For that server and that place alone, and used up by the next try.
+   */
+  remoteControlAgreed: null,
+  /**
+   * Windows, self-hosted: the origin of the server this app last connected the
+   * PC to. A hosted build has its one server in its config.
+   */
+  remoteControlServer: null,
 }
 
 // Keys whose value is a structure rather than a scalar, each with the function
@@ -103,6 +114,8 @@ const NORMALIZE = {
   // A number is not enough: a port no socket can take makes every launch fail to
   // bind it, where 0 lets the stack pick a new one.
   stackPort: (value) => (Number.isInteger(value) && value >= 1 && value <= 65535 ? value : 0),
+  remoteControlAgreed: (value) => (typeof value?.host === 'string' && Number.isFinite(value.at)
+    && [value.linux, value.boot].every((v) => v === null || typeof v === 'string') ? value : null),
 }
 
 let cache = null

@@ -198,6 +198,8 @@ edition's output directory and refuses a parent holding several.
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
 | `src/remoteControlRecovery.js` | restarting the helper: asked for, by itself when it is gone, and once when an older one is running (below) |
+| `src/remoteControlWindows.js`, `src/windowsPc.js` | the same for a Windows PC, through the server's own scripts (below) |
+| `src/remoteControlConsent.js` | the server a pairing may name and the native questions, for both |
 | `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, what the menu says it is doing, when a helper that is gone or older is restarted. **Pure**, like `policy` |
 | `src/language.js` | the language of the shell's own words, followed from the app's `locale` cookie, then the system's. Text a person reads goes in `src/locales/<locale>.json` and is read with `t()` where it is shown, never at module load. A page or dialog already open keeps the words it opened with, but the menu bar page loads again, since it words the notifications; a menu role goes through `role()`, since Electron words its roles in English only. A failed stack's message stays English, with its logs |
 | `src/pageCopy.js` | puts the words on the two local pages, which main opens with their section of the catalog in the query (`pageQuery`) |
@@ -517,6 +519,47 @@ its login item, and restart it (Recovery, below).
   an hour later regardless. Never the same or a newer one.
 - **IPC** answers only a window showing the app's own origin, like the connector
   OAuth channels.
+
+## Remote control of this PC (Preview)
+
+The helper is a Linux program, so on Windows it runs in a Linux environment (WSL). The
+app carries none of that: it runs the setup script the server gives anyone who connects
+a PC (`src/server/services/ssh_pairing/scripts/windows.ps1`), and the fix and uninstaller
+that script leaves in `%LOCALAPPDATA%\langalpha-computers\<deployment>`. A PC connected
+from PowerShell and one connected here are the same, and a fix to the setup needs no
+release. `src/remoteControlWindows.js` answers the same calls as the Mac's module;
+`src/windowsPc.js` is what it reads of the PC.
+
+- **Runs are unseen.** `LANGALPHA_APP`, holding the app's language, keeps a script from
+  asking anything. It prints `@step <name>` as it goes, `@paired` once the PC has the new
+  connection, and ends with `@result <name> [text]`. A result that is a question (`wsl_missing`, `held`,
+  `taken`, `broken`, and `paused` of the fix) is asked in a native dialog, and the
+  script run again with the answer in its environment. A script goes in on PowerShell's
+  input: the setup holds the pairing's code, and arguments are logged on many a PC; the
+  others would not run as files where a company's policy forbids those.
+- **One server's connection is the app's.** Each server a PC was connected to has its
+  own folder. A hosted build looks for its own server's, a self-hosted one for the server it
+  last connected the PC to, so neither shows or turns off another's. A setup for a new
+  server looks at that server's folder alone, and takes its place once it has connected.
+- **A page has to know of PCs.** `getRemoteControl` and `enableRemoteControl` work only for
+  one that passes `{ pc: true }`. A self-hosted server's page can be older than the app.
+- **Status** is read from that folder and, only while the environment runs, from the
+  helper's own state file in it: a look must not start one that is stopped or paused.
+  `last-seen` keeps which computer this is for when it is down. Windows brings the
+  environment back by itself within about a minute, so `recovery` says `restarting` for
+  90 seconds first.
+- **Never half on.** A setup that got as far as `connect` and fails, on a PC not connected
+  before, is disconnected again, which leaves the environment for the next try. Like one that
+  ended sooner it leaves nothing to undo, and answers `not_replaced`. After `@paired` the
+  answer is `failed`, and the page turns it off on leaving.
+- **Turning off** disconnects the PC and keeps its environment with the files in it. The
+  entry in Installed apps deletes those. Uninstalling the app removes neither.
+- **Without WSL** the setup installs it after Windows asks for permission, and answers
+  `needs_restart`. The app opens once by itself after the restart (`RunOnce`), and the
+  page carries on. The yes given before it holds for a day, once, for that server and
+  place, and only after the PC has restarted. Like the question itself, it names the
+  server and not the account.
+- Not on ARM: there is no environment for it yet.
 
 ## LangAlpha Files in Finder
 

@@ -25,7 +25,7 @@ const { alive, appSenderWindow, gatedIpc } = require('./sender')
  * `host` is what main owns: `mainWindow()`, `showMain(url?)`,
  * `openInitialWindow()`, `route(url)` (a navigation out of the menu bar page),
  * `recordFacts(win)` and `packs()` (what the app's page offers, null until it
- * says; packItems.js). `commands` is commands.js's, `settings` the settings
+ * says; packItems.js) and `remote` (remoteControl.js). `commands` is commands.js's, `settings` the settings
  * service, `lifecycle` lifecycle.js's.
  */
 function createGlance({ traits, settings, commands, lifecycle, store, host, timers }) {
@@ -38,7 +38,10 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
       traits,
       appName: config.appName,
       packs: host.packs(),
+      remote: traits.remoteInTray ? host.remote.menuState() : null,
       actions: {
+        pauseRemote: () => host.remote.pause(),
+        resumeRemote: () => host.remote.resume(),
         showGlance: () => show(),
         showMain: () => host.showMain(),
         edit: (patchFor) => settings.update(patchFor(settings.get())),

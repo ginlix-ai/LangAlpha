@@ -5,16 +5,18 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
-const { app, dialog, shell, ipcMain } = require('electron')
+const { app, shell, ipcMain } = require('electron')
 
 const config = require('./config')
 const { t } = require('./language')
 const { forDisplay } = require('./redact')
 const { appSenderWindow } = require('./sender')
 const {
-  unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuState,
+  unsupportedReason, serviceOf, parseState, pidOf, toStatus, unsupportedStatus, menuState,
 } = require('./remoteControlState')
 const { createRecovery, helperIn, HELPER_BINARY } = require('./remoteControlRecovery')
+const { account, pairingUrl, askNatively, createConsent } = require('./remoteControlConsent')
+const { createWindowsRemoteControl } = require('./remoteControlWindows')
 
 // ---------------------------------------------------------------------------
 // Remote control of this Mac (Preview).
@@ -197,36 +199,12 @@ function isHelper(pid) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-function account() {
-  try {
-    return os.userInfo().username
-  } catch {
-    return ''
-  }
-}
-
 function openLoginItems() {
   // A URL main picked itself, so it does not go through `openExternally`, whose
   // scheme allowlist is for URLs a page chose.
   shell.openExternal(LOGIN_ITEMS_URL).catch((err) => {
     console.warn(`[remote] could not open Login Items: ${err.code || err.message}`)
   })
-}
-
-/**
- * A native yes or no, attached to `win`, with Cancel the default, so a stray
- * Return turns nothing on.
- */
-async function askNatively(win, { title, message, detail, yes }) {
-  // No `type`: macOS then shows the app's icon. 'warning' swaps in the
-  // system caution triangle, and the page has already shown the warning.
-  const options = {
-    title, message, detail, buttons: [yes, t('dialog.cancel')], defaultId: 1, cancelId: 1, noLink: true,
-  }
-  const { response } = win && !win.isDestroyed()
-    ? await dialog.showMessageBox(win, options)
-    : await dialog.showMessageBox(options)
-  return response === 0
 }
 
 /**
@@ -270,6 +248,7 @@ function unsupported(dir, reason) {
   return {
     dir,
     status,
+    look: status,
     enable: async () => ({ ok: false, error: 'unsupported', status: status() }),
     disable: async () => status(),
     restart: async () => status(),
@@ -282,7 +261,8 @@ function unsupported(dir, reason) {
 }
 
 /**
- * The remote-control half of the shell for one helper folder.
+ * The remote-control half of the shell for one helper folder. Of a PC it is
+ * another module's, behind the same calls (remoteControlWindows.js).
  *
  * The options are the parts of this machine a test has to stand in for: the
  * folder, the OS, the bundle, this Mac's hardware UUID, how long to wait, what
@@ -301,18 +281,19 @@ function createRemoteControl({
   isHelper: tellsHelper = isHelper,
   run,
   now,
+  arch = app.runningUnderARM64Translation ? 'arm64' : process.arch,
 } = {}) {
-  const reason = unsupportedReason({ platform, systemVersion, packaged: !!agentPlist && fs.existsSync(agentPlist) })
+  const packaged = platform === 'win32' ? app.isPackaged : !!agentPlist && fs.existsSync(agentPlist)
+  const reason = unsupportedReason({ platform, systemVersion, packaged, arch })
   if (reason) return unsupported(dir, reason)
+  if (platform === 'win32') return createWindowsRemoteControl({ onMenuChange })
   if (machine === undefined) machine = thisMachine()
 
   // Replaced by every enable the user agreed to and every disable, so a wait
   // still running stands down once a newer call has replaced its file or D has
   // gone, and leaves what it finds to that call.
   let current = new AbortController()
-  // One confirmation at a time. A page can call enable in a loop, and each call
-  // is a native dialog.
-  let confirming = false
+  const consent = createConsent()
   // Enables under way: the pairing each writes is its own to settle.
   let enabling = 0
   let disabling = 0
@@ -424,25 +405,11 @@ function createRemoteControl({
     liveState,
     isServing,
     waitFor,
-    busy: () => confirming || enabling > 0 || reconciling,
+    busy: () => consent.open || enabling > 0 || reconciling,
     onChange: notify,
     run,
     now,
   })
-
-  /** What the user answered `ask`, a native dialog; no while another is open, or where it did not open. */
-  async function consent(ask) {
-    if (confirming) return false
-    confirming = true
-    try {
-      return await ask()
-    } catch (err) {
-      console.warn(`[remote] the confirmation did not open: ${err.message}`)
-      return false
-    } finally {
-      confirming = false
-    }
-  }
 
   /**
    * Turn the helper off and delete D, the pairing, keys and tunnel with it.
@@ -512,20 +479,9 @@ function createRemoteControl({
   }
 
   async function pair(scriptUrl, win) {
-    const url = scriptUrlFrom(scriptUrl)
-    if (!url) {
-      console.warn(`[remote] refusing to pair with '${forDisplay(String(scriptUrl)).slice(0, 120)}'`)
-      return failure('bad_url')
-    }
-    // A hosted build pairs only with its own deployment, so script running in
-    // the app, an injected one included, cannot hand this Mac to another
-    // server with one click on a dialog. A self-hosted build takes any host:
-    // its server may be reached through a tunnel or a Docker host name.
-    if (config.isSaas && new URL(url).origin !== config.pairingOrigin) {
-      console.warn(`[remote] refusing to pair with ${new URL(url).host}, which is not this build's server`)
-      return failure('bad_url')
-    }
-    if (confirming) return failure('cancelled')
+    const url = pairingUrl(scriptUrl)
+    if (!url) return failure('bad_url')
+    if (consent.open) return failure('cancelled')
     // Asked of the folder before the dialog, so the user is told what a yes
     // undoes. A pairing file alone is not a paired Mac: that is a pairing still
     // waiting for approval, which a new one simply replaces.
@@ -537,7 +493,7 @@ function createRemoteControl({
     // fails changes nothing. Any other helper (one from before, or none
     // running to say) has the folder taken down first.
     const inPlace = replacing && held.supersedes === '1' && toStatus(recovery.service(), held, isServing).helper !== null
-    const agreed = await consent(() => confirm(win, new URL(url).host, account(), { replacing }))
+    const agreed = await consent.ask(() => confirm(win, new URL(url).host, account(), { replacing }))
     if (!agreed) return failure('cancelled')
 
     const signal = supersede()
@@ -631,7 +587,7 @@ function createRemoteControl({
    * this asks only what the folder still holds.
    */
   async function reconcile() {
-    if (confirming || enabling || reconciling || service() !== 'on') return
+    if (consent.open || enabling || reconciling || service() !== 'on') return
     const state = stateOf()
     if (state?.tunnel_id || state?.pairing === 'running') return
     if (['paired', 'pairing', 'pairing.taken'].some((name) => fs.existsSync(path.join(dir, name)))) return
@@ -683,7 +639,7 @@ function createRemoteControl({
       // Ended by a disable or a pairing agreed to in another window, whose own
       // work on the item and D may still be under way when the answer comes.
       const { signal } = current
-      const agreed = await consent(() => confirmResume(win, account()))
+      const agreed = await consent.ask(() => confirmResume(win, account()))
       return agreed && !signal.aborted ? resume() : status()
     }
     if (service() !== 'needs_approval') await recovery.restart()
@@ -713,7 +669,7 @@ function createRemoteControl({
     return recovery.close()
   }
 
-  return { dir, status, enable, disable, restart, pause, resume, menuState: shownState, watch, unwatch, onStatus }
+  return { dir, status, look: status, enable, disable, restart, pause, resume, menuState: shownState, watch, unwatch, onStatus }
 }
 
 /**
@@ -732,11 +688,22 @@ function appWindowOf(event) {
 }
 
 function registerIpc(remote) {
-  ipcMain.handle('shell:remote-control-status', (event) => (appWindowOf(event) ? remote.status() : null))
+  // A server's own page can be older than this shell, and takes a PC for a Mac.
+  const isStranger = (options) => !!remote.pc && options?.pc !== true
 
-  ipcMain.handle('shell:remote-control-enable', (event, scriptUrl) => {
+  ipcMain.handle('shell:remote-control-status', (event, options) => {
+    if (!appWindowOf(event)) return null
+    return isStranger(options) ? unsupportedStatus('platform') : remote.look()
+  })
+
+  ipcMain.handle('shell:remote-control-enable', (event, scriptUrl, options) => {
     const win = appWindowOf(event)
-    return win ? remote.enable(scriptUrl, { win }) : null
+    const onProgress = (progress) => {
+      if (!win.isDestroyed()) win.webContents.send('shell:remote-control-progress', progress)
+    }
+    if (!win) return null
+    if (isStranger(options)) return { ok: false, error: 'unsupported', status: unsupportedStatus('platform') }
+    return remote.enable(scriptUrl, { win, linux: options?.linux, onProgress })
   })
 
   ipcMain.handle('shell:remote-control-disable', (event) => (appWindowOf(event) ? remote.disable() : null))
@@ -744,6 +711,11 @@ function registerIpc(remote) {
   ipcMain.handle('shell:remote-control-restart', (event) => {
     const win = appWindowOf(event)
     return win ? remote.restart({ win }) : null
+  })
+
+  ipcMain.handle('shell:restart-computer', (event) => {
+    const win = appWindowOf(event)
+    return win && remote.restartComputer ? remote.restartComputer({ win }) : false
   })
 }
 

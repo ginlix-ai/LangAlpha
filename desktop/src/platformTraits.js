@@ -22,6 +22,8 @@
  *   area when the icon is on and the user wants it), or `'quit'`.
  * - `globalShortcut`: Wayland gives an app no way to grab a key outside its
  *   own windows.
+ * - `remoteInTray`: the icon's menu can pause remote control too, where the app's
+ *   own menu goes with its window.
  * - `loginItem`: which mechanism opens the app at login.
  * - `badge`: where the count of what needs the user is drawn: the Dock
  *   (`'dock'`, any text), an overlay on the taskbar button (`'overlay'`, a dot
@@ -54,6 +56,7 @@ function traits(platform = process.platform, env = process.env) {
     jumpList: win,
     lastWindowClosed: mac ? 'stay' : win ? 'tray' : 'quit',
     globalShortcut: !linux || env.XDG_SESSION_TYPE !== 'wayland',
+    remoteInTray: win,
     loginItem: mac ? 'login-items' : win ? 'run-key' : 'xdg-autostart',
     // electron-updater hands a macOS install to Squirrel, whose quit closes the
     // windows before `before-quit` fires.
