@@ -22,7 +22,7 @@ const importMermaid = importAgain(() => import('mermaid'));
 export default function MermaidDiagram({ code, theme, fallback }: MermaidDiagramProps): ReactNode {
   const { t } = useTranslation();
   const id = `mermaid-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-  const [drawn, setDrawn] = useState<{ code: string; svg: string } | null>(null);
+  const [drawn, setDrawn] = useState<{ code: string; svg: string | null } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,11 +38,15 @@ export default function MermaidDiagram({ code, theme, fallback }: MermaidDiagram
       });
       const { svg } = await mermaid.render(id, code);
       if (!cancelled) setDrawn({ code, svg });
-    })().catch(() => undefined);
+    })().catch(() => { if (!cancelled) setDrawn({ code, svg: null }); });
     return () => { cancelled = true; };
   }, [code, id, theme]);
 
-  if (drawn?.code !== code) return fallback;
+  const pending = drawn?.code !== code;
+  if (pending || drawn.svg === null) {
+    // An export waits for this mark to go (diagramsDrawn.ts).
+    return <div data-diagram-pending={pending ? '' : undefined} style={{ display: 'contents' }}>{fallback}</div>;
+  }
   return (
     <div className="markdown-mermaid" role="img" aria-label={t('chatView:chat.diagram')}>
       <div inert dangerouslySetInnerHTML={{ __html: drawn.svg }} />

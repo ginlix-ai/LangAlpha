@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useEffectEvent, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Previewer } from 'pagedjs';
@@ -14,6 +14,7 @@ import { stripLineNumbers } from './toolDisplayConfig';
 import { LARGE_TOOL_RESULTS_PREFIX } from './filePanel/fileMeta';
 import { PRINT_PAGE_STYLE } from './printPageStyle';
 import { renderToPdf } from '@/lib/shellPdf';
+import { diagramsDrawn } from './markdown/diagramsDrawn';
 import './ExportPreviewModal.css';
 
 // ---------------------------------------------------------------------------
@@ -102,6 +103,13 @@ export default function ExportPreviewModal({
   const isMobile = useIsMobile();
   const printRef = useRef<HTMLDivElement>(null);
   const pagedContainerRef = useRef<HTMLDivElement>(null);
+  // The same element, as state: each layout mounts one of its own, and the
+  // dialog mounts its content a render late, so the preview starts from this.
+  const [pagedContainer, setPagedContainer] = useState<HTMLDivElement | null>(null);
+  const mountPagedContainer = useCallback((el: HTMLDivElement | null) => {
+    pagedContainerRef.current = el;
+    setPagedContainer(el);
+  }, []);
   const abortRef = useRef<AbortController | null>(null);
 
   // ---- Typography settings ----
@@ -207,7 +215,8 @@ export default function ExportPreviewModal({
   // crashes from Paged.js trying to layout elements that were removed from
   // the DOM by a newer render clearing the container.
   const renderGenRef = useRef(0);
-  useEffect(() => {
+  // Before paint: Save must not show as ready between the file and its preview.
+  useLayoutEffect(() => {
     if (!fullContent || loading || error) return;
     const sourceEl = printRef.current;
     const container = pagedContainerRef.current;
@@ -221,6 +230,8 @@ export default function ExportPreviewModal({
       // Wait two frames for Markdown component to render into sourceEl
       await new Promise((r) => requestAnimationFrame(r));
       await new Promise((r) => requestAnimationFrame(r));
+      // Save waits for this preview, so its copy has them too.
+      await diagramsDrawn(sourceEl);
       if (gen !== renderGenRef.current) return;
 
       // Hide container during rendering to prevent layout flash.
@@ -288,7 +299,7 @@ export default function ExportPreviewModal({
     };
 
     renderPreview();
-  }, [fullContent, loading, error, debouncedTypo]);
+  }, [fullContent, loading, error, debouncedTypo, pagedContainer]);
 
   // ---- Apply zoom changes without re-rendering Paged.js ----
   useEffect(() => {
@@ -507,12 +518,15 @@ export default function ExportPreviewModal({
     debouncedTypo.size !== printFontSize ||
     debouncedTypo.height !== printLineHeight;
 
+  // Until the whole file is read, the source holds only what the viewer had.
+  const saveWaits = fullContent === null || rendering || typoPending || saving;
+
   const saveBtn = (
     <button
       className="export-preview-save-btn"
       onClick={() => void handleSave()}
-      disabled={rendering || typoPending || saving}
-      style={rendering || typoPending || saving ? { opacity: 0.6, cursor: 'wait' } : undefined}
+      disabled={saveWaits}
+      style={saveWaits ? { opacity: 0.6, cursor: 'wait' } : undefined}
     >
       {saving ? t('filePanel:pdfGenerating') : t('filePanel:saveAsPdf')}
     </button>
@@ -623,7 +637,7 @@ export default function ExportPreviewModal({
             document.body,
           )}
           {/* Paged.js renders paginated page sheets here */}
-          <div ref={pagedContainerRef} className="export-preview-paged" />
+          <div ref={mountPagedContainer} className="export-preview-paged" />
         </>
       )}
     </div>

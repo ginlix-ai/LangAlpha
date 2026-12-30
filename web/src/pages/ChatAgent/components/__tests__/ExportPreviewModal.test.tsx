@@ -388,6 +388,10 @@ describe('ExportPreviewModal', () => {
 describe('ExportPreviewModal — save', () => {
   const saveButton = () =>
     screen.getByText('filePanel:saveAsPdf').closest('button') as HTMLButtonElement;
+  const clickSave = async () => {
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(saveButton());
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -406,7 +410,7 @@ describe('ExportPreviewModal — save', () => {
       renderToPdfMock.mockResolvedValue(answer);
       renderModal();
 
-      fireEvent.click(saveButton());
+      await clickSave();
 
       await waitFor(() => expect(renderToPdfMock).toHaveBeenCalledTimes(1));
       expect(renderToPdfMock).toHaveBeenCalledWith(expect.any(Function), 'report');
@@ -422,7 +426,7 @@ describe('ExportPreviewModal — save', () => {
     renderToPdfMock.mockResolvedValue({ saved: true });
     renderModal({ fileName: 'results/q3 report.md' });
 
-    fireEvent.click(saveButton());
+    await clickSave();
 
     await waitFor(() =>
       expect(renderToPdfMock).toHaveBeenCalledWith(expect.any(Function), 'q3 report'),
@@ -437,7 +441,7 @@ describe('ExportPreviewModal — save', () => {
     renderToPdfMock.mockReturnValue(new Promise((r) => { release = r; }));
     renderModal();
 
-    fireEvent.click(saveButton());
+    await clickSave();
 
     // Without this the control stays live throughout and a second click is
     // swallowed by the re-entry guard, which shows nothing: the button reads as
