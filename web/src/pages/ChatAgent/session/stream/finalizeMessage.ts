@@ -3,6 +3,11 @@ import { withoutStreamDrafts } from './toolCallChunks';
 
 type MessageEnd = 'completed' | 'stopped' | 'failed' | 'paused' | 'disconnected';
 
+/** Whether a bubble shows anything of its own. */
+export function holdsContent(msg: { content?: unknown; contentSegments?: unknown }): boolean {
+  return ((msg.contentSegments as unknown[] | undefined)?.length ?? 0) > 0 || !!msg.content;
+}
+
 /** Ending a client stream is not proof of server settlement. Only terminal
  * observations get a local clock; the server's completedAt, from the run's
  * `run_end`, a read of its times (runTimes.ts) or replay, wins over it. */

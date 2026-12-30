@@ -1753,14 +1753,11 @@ describe('useChatMessages: report-back watch (hand-off → report-back)', () => 
     // The same run, after the frames the attach delivered.
     expect(mockReconnect.mock.calls[1][1]).toBe('rb-1');
     expect(mockReconnect.mock.calls[1][2]).toBe(2);
-    // The rest lands on the bubble right after the first part, in the same turn.
+    // The rest lands in the bubble that holds the first part.
     const messages = result.current.messages as unknown as Record<string, unknown>[];
-    const first = messages.findIndex((m) => String(m.content ?? '').includes('summary so far'));
-    expect(String(messages[first + 1]?.content ?? '')).toContain('and the rest');
-    expect(messages[first].turnIndex).toBe(3);
-    expect(messages[first + 1].turnIndex).toBe(3);
+    expect(messages.at(-1)).toMatchObject({ content: 'summary so far and the rest', turnIndex: 3 });
     expect(messages.filter((m) => m.isStreaming)).toEqual([]);
-    expect(typeof messages[first + 1].completionObservedAt).toBe('number');
+    expect(typeof messages.at(-1)?.completionObservedAt).toBe('number');
   });
 
   it('a report-back attach cut right after its run frame retries from it, so the answer takes the turn it names', async () => {

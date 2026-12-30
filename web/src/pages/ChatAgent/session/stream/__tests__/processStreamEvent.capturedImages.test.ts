@@ -76,7 +76,7 @@ describe('live: where a run\'s images were captured', () => {
     process({ event: 'run_end', thread_id: 'thread-1', run_id: 'run-1', outcome: 'completed', images: IMAGES } as SSEEvent);
 
     expect(captured('live')).toEqual(IMAGES);
-    // A reconnect left the start of the reply in a bubble of its own.
+    // A steer left the start of the reply in a bubble of its own.
     expect(captured('dropped')).toEqual(IMAGES);
     // An earlier turn showed its own copy of the same path.
     expect(captured('earlier')).toBeUndefined();

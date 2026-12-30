@@ -1,10 +1,10 @@
 /**
- * A bubble that continues another one (a reconnect after a dropped stream, a
- * steering continuation) belongs to the turn of the bubble it continues. A
- * report-back run attaches on a bubble with no stamped turn, since its turn is
- * the one after the last the transcript shows, so its continuations cannot
- * copy a stamp off it: they have to take the turn the transcript projects for
- * it, or the count puts them on the turn after.
+ * What continues a bubble (a reconnect after a dropped stream, a steering
+ * continuation) belongs to its turn. A report-back run attaches on a bubble
+ * with no stamped turn, since its turn is the one after the last the
+ * transcript shows, so a steering continuation cannot copy a stamp off it: it
+ * has to take the turn the transcript projects for it, or the count puts it on
+ * the turn after.
  *
  * Real hook internals; only the api module (the transport) is mocked.
  */
@@ -128,8 +128,7 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     expect(turnOfAnswer(result.current.messages, 'summary so far')).toBe(3);
 
     // The tab is frozen and comes back while the run is still going: the reader
-    // is dropped and the same run resumes from its cursor on a new bubble. The
-    // status read is a round trip, so the new bubble is minted later.
+    // is dropped and the same run resumes from its cursor on the same bubble.
     mockStatus.mockImplementation(async () => {
       await new Promise((r) => setTimeout(r, 5));
       return threadStatus({ can_reconnect: true, status: 'running', run_id: 'rb-run-1', latest_turn_index: 3 });

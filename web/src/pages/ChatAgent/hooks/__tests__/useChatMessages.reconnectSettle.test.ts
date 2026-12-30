@@ -1,8 +1,8 @@
 /**
  * A stream that drops mid-answer leaves its bubble streaming, and the reconnect
- * resumes the run on a bubble of its own: the rest of the model call, and its
- * finish, land there. The bubble it continues must still settle, or it reads
- * as live after the turn has ended.
+ * resumes the run on it: the rest of the model call, and its finish, land there
+ * as if nothing had dropped. The bubble must still settle, or it reads as live
+ * after the turn has ended.
  *
  * Real hook internals; only the api module (the transport) is mocked.
  */
@@ -222,6 +222,28 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     vi.clearAllMocks();
   });
 
+  it('a reply cut twice mid-word goes on where it stopped, as one text in one bubble', async () => {
+    const hook = await mount();
+    await dropThenReconnect(hook, inTurn(
+      failsAfter([{ ...chunk(' of the sen'), _eventId: 3 }], 'drops'),
+      endsAfter([
+        { ...chunk('tence, whole'), _eventId: 4 },
+        { ...chunk('', { finish_reason: 'stop' }), _eventId: 5 },
+      ]),
+    ));
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false), { timeout: 3000 });
+
+    expect(mockReconnect).toHaveBeenCalledTimes(2);
+    const whole = 'the first half of the sentence, whole';
+    const messages = hook.result.current.liveMessages.get() as MessageRecord[];
+    const reply = bubbleShowing(hook, 'the first half');
+    expect(messages.at(-1)).toBe(reply);
+    expect(messages.at(-2)).toMatchObject({ role: 'user', content: 'go on' });
+    expect(reply).toMatchObject({ content: whole, isStreaming: false });
+    // One segment, or the cut would still break the markdown around it.
+    expect((reply.contentSegments as { type: string; content: string }[]).map((s) => [s.type, s.content])).toEqual([['text', whole]]);
+  });
+
   it('the dropped bubble settles when the reconnected turn ends', async () => {
     const hook = await mount();
     await dropThenReconnect(hook, endsAfter([
@@ -230,9 +252,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     ]));
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
 
-    const continued = bubbleShowing(hook, 'the first half');
-    expect(continued.isStreaming).toBe(false);
-    expect(bubbleShowing(hook, 'and the rest').isStreaming).toBe(false);
+    expect(bubbleShowing(hook, 'the first half and the rest').isStreaming).toBe(false);
     const streaming = (hook.result.current.liveMessages.get() as MessageRecord[]).filter((m) => m.isStreaming);
     expect(streaming).toEqual([]);
   });
@@ -257,10 +277,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       await hook.result.current.stopWorkflow();
     });
 
-    expect(bubbleShowing(hook, 'the first half').isStreaming).toBe(false);
-    // The stop belongs to the turn's tail, the bubble the run was writing to.
-    expect(bubbleShowing(hook, 'the first half').stopped).toBeUndefined();
-    expect(bubbleShowing(hook, 'still going').stopped).toBe(true);
+    expect(bubbleShowing(hook, 'the first half still going')).toMatchObject({ isStreaming: false, stopped: true });
   });
 
   it('no bubble stays live when the attach a load opened fails', async () => {
@@ -496,7 +513,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
 
     const messages = hook.result.current.liveMessages.get() as MessageRecord[];
-    // The bubble it continued, its own, and the steer's continuation.
+    // The bubble it continued, and the steer's continuation.
     for (const text of ['the first half', 'then more', 'after the steer']) {
       expect(endedOn(messages, text)).toEqual(SETTLED);
     }
@@ -534,7 +551,6 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       await waitFor(() => expect(hook.result.current.isLoading).toBe(false), { timeout: 3000 });
 
       expect(mockReconnect).toHaveBeenCalledTimes(2);
-      // Two hops back from the reconnect that ended the turn.
       expect(endedOn(hook.result.current.liveMessages.get() as MessageRecord[], 'the first half')).toEqual(SETTLED);
     },
   );
@@ -543,7 +559,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     const hook = await mount();
     const { atReload, seeing } = watchReload(hook);
     let reconnectDropped = false;
-    // The list is on the reconnect's own bubble; a steer moved it on before the drop.
+    // The list is on the bubble before the steer, which moved it on before the drop.
     const dropsOnce: Attempt = failsAfter([
       { ...chunk(' then more'), _eventId: 3 },
       { ...planUpdate, _eventId: 4 },

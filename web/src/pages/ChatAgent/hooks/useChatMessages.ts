@@ -4,7 +4,7 @@
  * and streaming updates.
  */
 
-import { failAssistantMessage, finalizeAssistantMessage } from '../session/stream/finalizeMessage';
+import { failAssistantMessage, finalizeAssistantMessage, holdsContent } from '../session/stream/finalizeMessage';
 import { endCalls, endOpenCalls, reopenReplayedCalls } from '../session/stream/openCalls';
 import type React from 'react';
 import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
@@ -111,7 +111,6 @@ import {
   type RecoveryDeps, type ReconnectOptions, type RetryOptions,
 } from '../session/stream/lifecycle';
 import { fetchRunTimes } from '../session/stream/fetchRunTimes';
-import { holdsContent } from '../session/stream/continuedBubbles';
 import { collectRenderedInterruptIds } from './utils/messageFinalizers';
 export { mapToolCallIdToAgentId } from './utils/messageFinalizers';
 
@@ -4191,8 +4190,7 @@ export function useChatMessages(
     if (hiddenOpenerTurns(projected).has(turnIndex)) return;
 
     // A turn can render as several bubbles (a steered turn's pre-steering half
-    // and continuations, the halves of a stream a reconnect resumed) but has
-    // only one regenerate: the whole turn re-runs from its input checkpoint,
+    // and continuations) but has only one regenerate: the whole turn re-runs from its input checkpoint,
     // without the mid-run steering. Normalize truncation back to the turn's
     // first assistant bubble so the stale halves and the steering bubbles leave
     // the transcript together with the re-run. Not past the message the turn

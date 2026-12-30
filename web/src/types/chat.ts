@@ -797,9 +797,6 @@ export type AssistantMessage = {
   turnIndex?: number;
   /** Run identified by replay or a stream attach, used only to verify turn links. */
   replayRunId?: string;
-  /** The bubble a reconnect's bubble continues: where the same run's stream
-   *  was writing when it dropped (`session/stream/continuedBubbles.ts`). */
-  continues?: string;
   contentSegments: ContentSegment[];
   /** Where each sandbox image path the reply streamed was captured, from its
    *  run's `run_end`; a replayed reply has the URLs in its text instead. */

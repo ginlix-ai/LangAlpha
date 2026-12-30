@@ -1,10 +1,9 @@
 /**
  * A turn that fails, or is stopped from elsewhere, after its stream dropped.
- * The reconnect resumes the run on a bubble of its own, which stays empty when
- * nothing but the end follows (a tool's result goes to the bubble that made
- * the call), and a reconnect drops its own bubble when it ends empty. So the
- * end has to land on the bubble that holds the turn, where its card, chip and
- * Retry belong, and a bubble that holds nothing but the end has to stay.
+ * The reconnect resumes the run on the bubble the drop left, where the end's
+ * card, chip and Retry belong, though nothing but the end may follow. An
+ * attach from a page load has a bubble of its own, which it drops when it ends
+ * empty: one that holds nothing but the end has to stay.
  *
  * Real hook internals; only the api module (the transport) is mocked.
  */

@@ -145,12 +145,12 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
   }
 
   it('gives way to the replay when the reconnect was refused', () => {
-    // A send streamed partway, its reconnect bubble came after, and the
-    // reconnect was refused, so nothing marked either for the replay.
+    // A send streamed partway, a steer moved it on, and its reconnect was
+    // refused, so nothing marked either bubble for the replay.
     const state = replayTurn([
       live({ id: 'user-1', role: 'user', content: 'go on', turnIndex: 1 }),
       live({ id: 'assistant-1', content: 'The Nile', turnIndex: 1 }),
-      live({ id: 'assistant-reconnect-1', content: 'The Nile has', turnIndex: 1 }),
+      live({ id: 'assistant-2', content: 'The Nile has', turnIndex: 1 }),
     ], 'go on', 1);
 
     expect(state.map((m) => m.id)).toEqual(['history-user-1', 'history-assistant-1']);

@@ -7,12 +7,11 @@
  * an automation, a channel message, a report-back) leave that count behind, so
  * the run's `metadata` frame names its turn and the run's bubbles take it. The
  * frame is the run's first, so those bubbles are still the transcript's tail:
- * the one the stream writes to and any a dropped stream left it to continue,
- * the message that opened it, and any steering the user sent while the run
- * was being admitted. A steer also names the run it was sent to, and takes
- * that run's turn wherever it sits: a reload places one it kept by the turn
- * its status counts live, and without that count leaves it under the count
- * the view had when it was sent.
+ * the one the stream writes to, the message that opened it, and any steering
+ * the user sent while the run was being admitted. A steer also names the run it
+ * was sent to, and takes that run's turn wherever it sits: a reload places one
+ * it kept by the turn its status counts live, and without that count leaves it
+ * under the count the view had when it was sent.
  */
 import type { ChatMessage, TurnModel } from '@/types/chat';
 import { opensTurn } from '../../components/messageList/messagePredicates';
@@ -23,11 +22,10 @@ export function stampRunTurn(messages: ChatMessage[], assistantId: string, turnI
   if (!bubble || bubble.role !== 'assistant') return messages;
   const counted = bubble.turnIndex;
 
-  // A send or an edit put its own message before the bubble,
-  // under the same count. A reconnect the frame reached first sits after the
-  // bubbles it continues, and any steer sent meanwhile, delivered or failed,
-  // all under that count too. A resume or an attach has no message, and the
-  // bubble before it closed an earlier turn.
+  // A send or an edit put its own message before the bubble, under the same
+  // count. A steer sent meanwhile, delivered or failed, sits under that count
+  // too. A resume or an attach has no message, and the bubble before it closed
+  // an earlier turn.
   let from = at;
   if (counted !== undefined) {
     for (let i = at - 1; i >= 0; i--) {

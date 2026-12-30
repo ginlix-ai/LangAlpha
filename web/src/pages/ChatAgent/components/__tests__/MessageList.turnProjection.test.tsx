@@ -262,11 +262,10 @@ describe('turnProjection — stamped turns on a paged transcript', () => {
     expect(turns([...page.slice(0, 2), assistant('a75-cont', { isSteering: true })])).toEqual([75, 75, 75]);
   });
 
-  it('ends a turn a reconnect continued on its last bubble, not on each', () => {
-    // A dropped stream resumes on a bubble of its own, on the turn it continues.
+  it('ends a turn of several stamped bubbles on its last, not on each', () => {
     const continued: Msg[] = [
       ...page.slice(0, 2),
-      assistant('assistant-reconnect-75', { turnIndex: 75 }),
+      assistant('a75-more', { turnIndex: 75 }),
       ...page.slice(2),
     ];
     const visible = visibleProjection(projectTurns(continued as MessageRecord[]));

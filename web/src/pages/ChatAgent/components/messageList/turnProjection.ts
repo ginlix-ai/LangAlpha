@@ -138,11 +138,9 @@ export function turnOf(messages: readonly TurnLike[], id: string): number | unde
 /**
  * Per-bubble "is this the LAST bubble of its backend turn", over the VISIBLE
  * list. A turn can render as several assistant bubbles (a steering
- * continuation, the bubble a reconnect after a dropped stream continues on)
- * but has one regenerate target, so only the turn's last bubble offers the
- * affordance. Read from the projected turn, not the steering flag: a reconnect
- * bubble is no steering continuation and still shares its turn. Computed over
- * the visible list on purpose: a continuation that settled empty is never
+ * continuation) but has one regenerate target, so only the turn's last bubble
+ * offers the affordance. Read from the projected turn, not the steering flag.
+ * Computed over the visible list on purpose: a continuation that settled empty is never
  * painted, so it must not steal regenerate from the bubble the user can
  * actually see.
  */

@@ -41,32 +41,29 @@ describe('a finish on the last piece of text', () => {
   });
 });
 
-describe('a finish that arrives after a drop', () => {
-  // The reconnect's bubble is empty, and goes when its stream ends.
-  const finish = (earlier: MessageRecord, finishReason: string) => {
-    let messages: MessageRecord[] = [earlier, { id: 'a2', role: 'assistant', continues: 'a1', isStreaming: true }];
+describe('a finish that brings no text', () => {
+  const finish = (msg: MessageRecord, finishReason: string) => {
+    let messages: MessageRecord[] = [msg];
     handleTextContent({
-      assistantMessageId: 'a2', content: '', finishReason,
+      assistantMessageId: 'a1', content: '', finishReason,
       refs: { contentOrderCounterRef: { current: 0 } } as unknown as StreamRefs,
       setMessages: (next) => { messages = typeof next === 'function' ? next(messages) : next; },
     });
-    return messages;
+    return messages[0];
   };
 
-  it('clears the cut-off mark on the bubble that holds the answer', () => {
-    const [earlier, reconnect] = finish({ ...reply('length'), content: 'The answer' }, 'stop');
-    expect(earlier.stopped).toBeUndefined();
-    expect(reconnect.isStreaming).toBe(false);
+  it('clears the cut-off mark of a call before it', () => {
+    const settled = finish({ ...reply('length'), content: 'The answer', isStreaming: true }, 'stop');
+    expect(settled.stopped).toBeUndefined();
+    expect(settled.isStreaming).toBe(false);
   });
 
-  it('marks the bubble that holds the answer when that is what was cut off', () => {
-    const [earlier, reconnect] = finish({ ...reply(), content: 'Half an ans' }, 'length');
-    expect(earlier.stopped).toBe('length');
-    expect(reconnect.stopped).toBeUndefined();
+  it('marks an answer that was cut off', () => {
+    expect(finish({ ...reply(), content: 'Half an ans' }, 'length').stopped).toBe('length');
   });
 
   it('leaves a stop of the turn itself', () => {
-    expect(finish({ ...reply(true), content: 'Half' }, 'stop')[0].stopped).toBe(true);
+    expect(finish({ ...reply(true), content: 'Half' }, 'stop').stopped).toBe(true);
   });
 });
 

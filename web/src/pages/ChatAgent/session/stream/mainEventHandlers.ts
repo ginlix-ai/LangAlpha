@@ -14,14 +14,13 @@ import { readPlanBilled } from '@/lib/claudeCodePlan';
 import { readCliQueue, type CliQueueFrame, type CliQueueSignal } from '@/lib/claudeCodeQueue';
 import { appendNotificationSegmentOnce } from '../../hooks/utils/messageFinalizers';
 import { provenanceEventToRecord, provenanceRecordKey } from './provenance';
-import { markCallEnd, withCallEnd, withThoughtTokens } from './stopBubble';
+import { withCallEnd, withThoughtTokens } from './stopBubble';
 import { appendTextChunk } from './textChunks';
 import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutCallDraft, withoutPending, withoutStreamDrafts } from './toolCallChunks';
 import { widgetSegmentId } from './widgetIds';
 import type { StreamRefs, ToolCallChunkRecord } from '../streamRefs';
 
-/** Whether `msg` holds the open thought. After a drop that is the bubble the
- *  dropped stream left, not the one the resumed stream writes to. */
+/** Whether `msg` holds the open thought. */
 const holdsThought = (msg: MessageRecord, reasoningId: string): boolean =>
   !!(msg.reasoningProcesses as Record<string, unknown> | undefined)?.[reasoningId];
 
@@ -209,9 +208,9 @@ export function handleTextContent({ assistantMessageId, content, finishReason, s
       // widget still waiting on its artifact.
       const isStopped = finishReason === 'stopped';
       setMessages((prev: MessageRecord[]) =>
-        markCallEnd(prev, assistantMessageId, finishReason).map((msg: MessageRecord) =>
+        prev.map((msg: MessageRecord) =>
           msg.id === assistantMessageId
-            ? { ...withoutStreamDrafts(msg), isStreaming: false, ...(isStopped ? { stopped: stop } : {}) }
+            ? { ...withoutStreamDrafts(withCallEnd(msg, finishReason)), isStreaming: false, ...(isStopped ? { stopped: stop } : {}) }
             : msg
         )
       );

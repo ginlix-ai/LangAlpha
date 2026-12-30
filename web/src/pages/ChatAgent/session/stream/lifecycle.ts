@@ -7,11 +7,10 @@
  */
 
 import { edgeBlockOf } from '@/api/errors';
-import { finalizeAssistantMessage } from './finalizeMessage';
+import { finalizeAssistantMessage, holdsContent } from './finalizeMessage';
 import { endOpenCalls } from './openCalls';
 import { fetchRunTimes } from './fetchRunTimes';
 import type { RunAt } from './runTimes';
-import { holdsContent } from './continuedBubbles';
 import type { StreamEventProcessor } from './processStreamEvent';
 import { noteLiveRun } from '../latestRun';
 import {
@@ -21,7 +20,7 @@ import {
 import { decodeReportBackSignal } from '../../utils/reportBackSignal';
 import { ZERO_USAGE } from '../../utils/tokenUsage';
 import { REPORT_BACK_IDLE_MAX_REARMS } from '../../hooks/useReportBackWatch';
-import { createAssistantMessage, appendMessage, updateMessage } from '../../hooks/utils/messageHelpers';
+import { createAssistantMessage, appendMessage } from '../../hooks/utils/messageHelpers';
 import { turnOf } from '../../components/messageList/turnProjection';
 import { stripHistoryInterruptCards } from '../interrupts/buckets';
 import { checkForNewBuild } from '@/lib/staleBuild';
@@ -236,13 +235,16 @@ export const reconnectToStream = async (
   rt.wasStoppedRef.current = false;
   rt.backgroundReconnectRef.current = false;
 
-  // Create assistant message placeholder for reconnection
-  const assistantMessageId = `assistant-reconnect-${Date.now()}`;
-  rt.contentOrderCounterRef.current = 0;
-  // A mid-stream drop resumes inside the thought it cut, whose frames find the
-  // bubble that holds it. Any other attach replays the run, thoughts included.
-  if (runId !== undefined) rt.currentReasoningIdRef.current = null;
-  rt.currentToolCallIdRef.current = null;
+  // A mid-stream drop resumes after the last frame it read, so it writes on in
+  // the bubble the drop left, mid-word or mid-thought. Any other attach replays
+  // the run from its start, into a bubble of its own.
+  const continuedId = runId === undefined ? rt.currentMessageRef.current : null;
+  const assistantMessageId = continuedId ?? `assistant-reconnect-${Date.now()}`;
+  if (!continuedId) {
+    rt.contentOrderCounterRef.current = 0;
+    if (runId !== undefined) rt.currentReasoningIdRef.current = null;
+    rt.currentToolCallIdRef.current = null;
+  }
 
   // Strip interrupt segments populated by history replay before the reconnect stream
   // re-delivers them; otherwise the same question/proposal renders twice (once on the
@@ -268,15 +270,9 @@ export const reconnectToStream = async (
   // Capture the stream's identity for both turn links and the idle gate.
   // A replay stub at this position may belong to a run replaced by an edit.
   const attachedRunId = runId ?? rt.currentRunIdRef.current;
-  // The bubble a dropped stream left: the same run continues on the new one,
-  // and so does the model call the drop cut off, finish included.
-  const continuedId = runId === undefined ? rt.currentMessageRef.current : null;
-  // The new bubble names it, so what lands on the turn as a whole, its failure
-  // above all, finds the bubble that holds the turn (continuedBubbles.ts).
   const reconnectBubble = (turnIndex: number | undefined) => ({
     ...createAssistantMessage(assistantMessageId, turnIndex),
     ...(attachedRunId && { replayRunId: attachedRunId }),
-    ...(continuedId ? { continues: continuedId } : {}),
     ...(clockFrom !== undefined && { clockFrom }),
   });
   {
@@ -285,13 +281,8 @@ export const reconnectToStream = async (
     // history assistant or something else, just append normally. A bubble carrying its
     // run's end (the replay's settle time, or a finished stream's) closed a settled run,
     // never the one attaching: it is a turn of its own, however empty it ended.
-    rt.setMessages((current) => {
-      // Nothing will finish its call here, so it stops streaming now, as a
-      // steered bubble does when its turn moves on. The turn end is stamped
-      // when the run ends.
-      const prev = continuedId
-        ? updateMessage(current, continuedId, (m) => (m.role === 'assistant' && m.isStreaming ? { ...m, isStreaming: false } : m))
-        : current;
+    rt.setMessages((prev) => {
+      if (continuedId && prev.some((m) => m.id === continuedId)) return prev;
       // A steer the reload kept, still queued or with its answer lost, sits
       // below that bubble, as it did below the turn's writes before the
       // reload: the attach takes the bubble over all the same.
@@ -316,10 +307,8 @@ export const reconnectToStream = async (
       }
       // A run attached fresh (a report-back) starts unstamped: it is a turn the
       // transcript has not shown, which the count after the last stamp names
-      // until the run's metadata frame names it. So a bubble continuing one may
-      // have no stamp to copy and takes its turn from the projection.
-      const turnIndex = continuedId ? turnOf(prev, continuedId) : undefined;
-      return appendMessage(prev, reconnectBubble(turnIndex));
+      // until the run's metadata frame names it.
+      return appendMessage(prev, reconnectBubble(undefined));
     });
     rt.currentMessageRef.current = assistantMessageId;
   }
@@ -341,15 +330,10 @@ export const reconnectToStream = async (
 
   const wasInterruptedRef = { current: false };
   const baseProcessEvent = deps.createProcessor(assistantMessageId, refs, wasInterruptedRef);
-  // The bubbles this reader wrote to, read when it ends: its own, the one it
-  // continues, and the continuation a steer moved it onto, with those the
-  // retry loop's earlier attempts wrote to. They are the ones it settles, and
-  // no other stream's.
-  const ownBubbles = () => {
-    const ids = new Set([...(owned ?? []), assistantMessageId, baseProcessEvent.currentBubble()]);
-    if (continuedId !== null) ids.add(continuedId);
-    return ids;
-  };
+  // The bubbles this reader wrote to, read when it ends: its own and the
+  // continuation a steer moved it onto, with those the retry loop's earlier
+  // attempts wrote to. They are the ones it settles, and no other stream's.
+  const ownBubbles = () => new Set([...(owned ?? []), assistantMessageId, baseProcessEvent.currentBubble()]);
 
   // Idle watchdog (report-back catch-up only — gated on idleAbortMs). The
   // per-run stream has no terminal sentinel (~8s handshake after the summary,
@@ -371,15 +355,15 @@ export const reconnectToStream = async (
   // Progress is a cursor that moved: a replay of frames the view already
   // holds is no sign the run or the link is getting anywhere.
   const cursorAtStart = rt.lastEventIdRef.current;
-  // An attempt that delivered nothing leaves nothing: the finally drops its
-  // empty bubble, as on any other end, and the next attempt continues the
-  // bubble this one did. Nor the cursor its run's id frame moved, so the next
-  // attempt reads that frame again and its bubble takes the turn it names.
+  // An attempt that delivered nothing leaves nothing: the finally drops the
+  // empty bubble it made, as on any other end, and the next attempt continues
+  // the bubble this one did. Nor the cursor its run's id frame moved, so the
+  // next attempt reads that frame again and its bubble takes the turn it names.
   const handOff = (gone: boolean, retryAfterMs: number | null = null, resumed = false) => {
     dropped = true;
     if (!receivedEvent) rt.lastEventIdRef.current = cursorAtStart;
-    if (!receivedEvent && rt.currentMessageRef.current === assistantMessageId) {
-      rt.currentMessageRef.current = continuedId;
+    if (!receivedEvent && !continuedId && rt.currentMessageRef.current === assistantMessageId) {
+      rt.currentMessageRef.current = null;
     }
     onDrop?.({
       progressed: rt.lastEventIdRef.current !== cursorAtStart,
@@ -577,10 +561,7 @@ export const reconnectToStream = async (
       return;
     }
 
-    // Mark this reader's bubbles complete. A steer's continuation is the
-    // turn's tail; failing that, a reconnect that brings no more text leaves
-    // its own bubble empty, and once the cleanup below drops it, the bubble it
-    // continues is.
+    // Mark this reader's bubbles complete, a steer's continuation included.
     const end = wasInterruptedRef.current ? 'paused' : 'completed';
     const settled = ownBubbles();
     rt.setMessages((prev) =>
@@ -674,8 +655,9 @@ export const reconnectToStream = async (
     // Stop the idle watchdog (no-op when it already fired or was never armed).
     if (idleTimer) clearTimeout(idleTimer);
     if (backlogTimer) clearTimeout(backlogTimer);
-    // Clean up empty reconnect messages (no content segments = nothing was
-    // streamed). Skip on a user stop: finalizeStreamingMessage just stamped
+    // Clean up the bubble this reconnect made if it is empty (no content
+    // segments = nothing was streamed); one it continues is the turn's own.
+    // Skip on a user stop: finalizeStreamingMessage just stamped
     // this bubble `stopped: true` (with the "⏹ Stopped" chip) but left it
     // content-empty, so removing it here would erase the stop marker. Nor on
     // a drop that delivered something: the next attempt continues this
@@ -683,7 +665,7 @@ export const reconnectToStream = async (
     // or a stop from elsewhere, which is then its whole reply: the reconnect
     // heard nothing else of the run.
     rt.setMessages((prev) => {
-      if (rt.wasStoppedRef.current || (dropped && receivedEvent)) return prev;
+      if (continuedId || rt.wasStoppedRef.current || (dropped && receivedEvent)) return prev;
       const msg = prev.find((m) => m.id === assistantMessageId);
       if (msg && msg.role === 'assistant' && !msg.error && !msg.stopped && !holdsContent(msg)) {
         return prev.filter((m) => m.id !== assistantMessageId);
