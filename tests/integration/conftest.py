@@ -349,6 +349,7 @@ _ALL_TABLES = [
     "drive_contents",
     "drive_entries",
     "drive_spaces",
+    "abandoned_sandboxes",
     "platform_secret_rollouts",
     "automation_executions",
     "automations",

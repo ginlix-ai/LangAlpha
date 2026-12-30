@@ -1126,9 +1126,22 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
                 settled += 1
         return settled
 
+    async def release_paused_memory(self) -> int:
+        """Let go of the memory that computers stopped for long still hold
+        (``services.paused_memory``)."""
+        from src.server.services.paused_memory import release_paused_memory
+
+        return await release_paused_memory(
+            lambda computer: self._cached_provider(self._binding_from_computer("", computer)),
+            lambda computer: self._provider_settings(
+                computer["kind"], computer.get("provider_config") or None
+            ).keep_memory_hours,
+        )
+
     async def start_cleanup_task(self) -> None:
         """Start the background cleanup task, and the left-folder, usage,
-        stuck-stop and primary-intent sweeps beside it.
+        stuck-stop, primary-intent, paused-memory and provider-move sweeps
+        beside it.
 
         Those sweeps dial machines or providers, any of which may be dark or
         slow, so each runs in a loop of its own rather than ahead of idle
@@ -1191,6 +1204,28 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
                 except Exception as e:
                     logger.error(f"Error in primary-intent sweep loop: {e}")
 
+        async def paused_memory_loop():
+            while not self._shutdown:
+                try:
+                    await asyncio.sleep(self.cleanup_interval)
+                    if not self._shutdown:
+                        await self.release_paused_memory()
+                except asyncio.CancelledError:
+                    break
+                except Exception as e:
+                    logger.error(f"Error in paused-memory sweep loop: {e}")
+
+        async def kind_moves_loop():
+            while not self._shutdown:
+                try:
+                    await asyncio.sleep(self.cleanup_interval)
+                    if not self._shutdown:
+                        await self.run_asked_kind_moves()
+                except asyncio.CancelledError:
+                    break
+                except Exception as e:
+                    logger.error(f"Error in provider-move loop: {e}")
+
         async def usage_loop():
             # First at once, so a deploy opens runs for the computers already
             # running rather than a cycle later. A pass may take most of the
@@ -1214,6 +1249,8 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
         self._usage_task = asyncio.create_task(usage_loop())
         self._stuck_stopping_task = asyncio.create_task(stuck_stopping_loop())
         self._primary_intents_task = asyncio.create_task(primary_intents_loop())
+        self._paused_memory_task = asyncio.create_task(paused_memory_loop())
+        self._kind_moves_task = asyncio.create_task(kind_moves_loop())
         logger.info("Workspace cleanup task started")
 
 

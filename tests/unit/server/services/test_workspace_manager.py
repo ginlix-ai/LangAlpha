@@ -7514,6 +7514,25 @@ class TestEntitledAlwaysOn:
         mock_set_ao.assert_not_awaited()
 
 
+class TestAlwaysOnAfterAMove:
+    @pytest.mark.asyncio
+    async def test_a_computer_moved_meanwhile_is_asked_of_its_new_provider(self):
+        """Read as Docker's before the machine's key, and moved before it was had."""
+        WorkspaceManager.reset_instance()
+        manager = WorkspaceManager.get_instance(config=_make_config_with_tiers())
+        moved = _make_computer(kind="daytona_v2", status="stopped", is_always_on=False)
+        with (
+            patch(f"{_ENTITLEMENTS}.get_computer", AsyncMock(return_value=moved)),
+            patch(f"{_ENTITLEMENTS}.db_set_computer_always_on", AsyncMock()) as write,
+        ):
+            with pytest.raises(RuntimeError, match="isn't available"):
+                await manager._set_computer_always_on_locked(_STUB_COMPUTER_ID, True)
+            write.assert_not_awaited()
+            await manager._set_computer_always_on_locked(_STUB_COMPUTER_ID, False)
+            write.assert_awaited_once()
+        WorkspaceManager.reset_instance()
+
+
 class TestFirstBuildTier:
     """Home's computer, or the stand-in's while Home is on the user's own
     machine, takes the plan's size at its first build and never after."""

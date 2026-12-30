@@ -25,6 +25,7 @@ from harness.core.sandbox.runtime import (
 from harness.core.session import Session
 
 
+from src.server.database import abandoned_sandboxes
 from src.server.database.computer import (
     MAKE_PRIMARY_INTENT,
     computer_advisory_key,
@@ -35,6 +36,7 @@ from src.server.database.computer import (
     get_computer_for_workspace,
     get_computers_for_user,
     get_primary_computer,
+    returns_stopped,
     try_bind_computer_provider_ref,
     try_claim_computer_for_start,
     touch_computer_starting,
@@ -611,6 +613,10 @@ class MachineLifecycleMixin:
                     "user; provisioning a separate machine"
                 )
                 computer = None
+                adopt_ref = None
+            elif computer is None and await abandoned_sandboxes.is_recorded(kind, adopt_ref):
+                # A computer that moved to another provider left it, and it is
+                # being deleted: this workspace restores from its mirror.
                 adopt_ref = None
         minted_here = computer is None
         if computer is None:
@@ -1529,8 +1535,7 @@ class MachineLifecycleMixin:
         while True:
             if loop.time() >= deadline:
                 raise RuntimeError(
-                    f"Computer {computer_id} did not settle within "
-                    f"{self.start_wait_timeout:.0f}s"
+                    f"Computer {computer_id} did not settle in time"
                 )
             await asyncio.sleep(self.start_wait_poll_interval)
             computer = await get_computer(computer_id)
@@ -1550,30 +1555,46 @@ class MachineLifecycleMixin:
         claim conditional: a start the row no longer calls for is not made,
         and one another start owns, or another operation here holds, is left
         to it rather than waited on, so None says this call started nothing."""
-        try:
-            session = await self._start_machine(
-                computer_id, on_start_claimed=on_start_claimed, claim_guard=claim_guard
+        while True:
+            session, busy = None, None
+            try:
+                session = await self._start_machine(
+                    computer_id, on_start_claimed=on_start_claimed, claim_guard=claim_guard
+                )
+            except MachineLockTimeout as e:
+                busy = e
+            if session is None and claim_guard is not None:
+                return None
+            computer = await get_computer(computer_id)
+            if session is not None:
+                return computer
+            # What had it may be no start and leave it stopped, or have by now:
+            # this start is then still to be made.
+            held = computer is not None and returns_stopped(computer)
+            if busy is not None and not held:
+                raise busy
+            ours_next = held or (
+                computer is not None and computer["status"] == ComputerStatus.STOPPED
             )
-        except MachineLockTimeout:
-            if claim_guard is None:
-                raise
-            return None
-        if session is None and claim_guard is not None:
-            return None
-        if session is None:
-            deadline = asyncio.get_running_loop().time() + self.start_wait_timeout
+            # A hold backs a whole disk up first. One whose holder died is
+            # handed back by the reaper, on its pass after the claim goes stale.
+            deadline = asyncio.get_running_loop().time() + (
+                self.reap_stuck_after + self.cleanup_interval
+                if held
+                else self.start_wait_timeout
+            )
             computer = await self._wait_while(
                 computer_id, (ComputerStatus.STARTING,), deadline
             )
             if computer is None:
                 raise RuntimeError(f"Computer {computer_id} was deleted while starting")
-            if computer["status"] != ComputerStatus.RUNNING:
+            if computer["status"] == ComputerStatus.RUNNING:
+                return computer
+            if not (ours_next and computer["status"] == ComputerStatus.STOPPED):
                 raise RuntimeError(
                     f"Computer {computer_id} ended start in "
                     f"{computer['status']!r} state"
                 )
-            return computer
-        return await get_computer(computer_id)
 
     async def stop_computer(
         self, computer_id: str, *, back_up: bool = True

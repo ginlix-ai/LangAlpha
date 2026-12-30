@@ -614,13 +614,15 @@ class ComputerSpecMixin:
         old sandbox is intact; the caller flips it to 'stopped' as teardown
         begins, from where the next start self-heals. CancelledError is a
         BaseException and is caught too: a shutdown mid-replacement releases the
-        row like any failure.
+        row like any failure. With ``release_on_success`` the holder starts
+        nothing, and the claim says so to a start that meets it.
         """
         claimed = await try_claim_computer_for_start(
             computer_id,
             from_status=from_status,
             expected_provider_ref=sandbox_id,
             require_provider_ref=True,
+            is_start=not release_on_success,
         )
         if not claimed:
             raise ComputerBusyError(
@@ -665,57 +667,10 @@ class ComputerSpecMixin:
             sandbox_id=sandbox_id,
             release_on_success=True,
         ):
-            # No host policy: a resize backs up from this sandbox, and calling
-            # an unreachable host gone would skip that and record the new tier
-            # over a sandbox the host may still bring back at the old size.
-            session = Session(
-                computer_id, self._core_config_for(binding),
-                computer_id=computer_id, resource_tier=binding.resource_tier,
+            gone = await self._back_up_stopped_sandbox(
+                binding, sandbox_id, disk_guard=disk_guard,
+                origin_workspace_id=origin_workspace_id, user_id=user_id,
             )
-            gone = False
-            try:
-                try:
-                    await session.initialize(sandbox_id=sandbox_id)
-                except SandboxGoneError as e:
-                    logger.warning(
-                        f"Sandbox {sandbox_id} of stopped computer {computer_id} "
-                        f"is already gone ({e}); nothing to back up, the next "
-                        "start rebuilds at the new tier"
-                    )
-                    gone = True
-                else:
-                    await self._sync_machine_assets(
-                        computer_id, user_id, session.sandbox, reusing_sandbox=True,
-                        origin_workspace_id=origin_workspace_id,
-                    )
-                    await self._save_kept_edits(
-                        session.sandbox, binding.user_id or user_id
-                    )
-                    await self._backup_machine_files_to_db(
-                        computer_id, strict=True, expected_sandbox_id=sandbox_id,
-                        session=session,
-                    )
-                if disk_guard is not None:
-                    await self._assert_machine_disk_fits(computer_id, disk_guard)
-            finally:
-                # On any failure, keep the original sandbox stopped and intact.
-                # A refused stop must not mask that failure, nor stop the
-                # destroy below that takes the sandbox down anyway.
-                connected = session.sandbox is not None
-                try:
-                    await session.stop()
-                    if not connected and not gone:
-                        # A failed or cancelled connect can have started the
-                        # sandbox, and leaves the session no handle to stop.
-                        await self._detached_sandbox_teardown(
-                            sandbox_id, delete=False, binding=binding
-                        )
-                except Exception:
-                    logger.warning(
-                        f"Stop of sandbox {sandbox_id} of computer {computer_id} "
-                        "was refused during its replacement",
-                        exc_info=True,
-                    )
             if not gone:
                 await self._assert_spec_claim_owned(computer_id, claim_id)
                 # Daytona's metric history goes with the sandbox.
@@ -725,6 +680,71 @@ class ComputerSpecMixin:
             # The ref still names this sandbox, so its reading would pass for
             # the machine's at the new tier until the next start measures.
             await clear_computer_disk(computer_id, sandbox_id=sandbox_id)
+
+    async def _back_up_stopped_sandbox(
+        self, binding: ComputerBinding, sandbox_id: str, *,
+        disk_guard: int | None, origin_workspace_id: Any, user_id: str | None,
+    ) -> bool:
+        """Start a stopped sandbox, back every file on it up, and stop it again.
+
+        The caller holds the machine's replacement claim. Returns whether the
+        sandbox was already gone, which leaves nothing to back up. Raises,
+        with the sandbox stopped and intact, when any file could not be saved
+        or the files would not fit ``disk_guard``.
+        """
+        computer_id = binding.computer_id
+        # No host policy: a replacement backs up from this sandbox, and calling
+        # an unreachable host gone would skip that and give up a sandbox the
+        # host may still bring back.
+        session = Session(
+            computer_id, self._core_config_for(binding),
+            computer_id=computer_id, resource_tier=binding.resource_tier,
+        )
+        gone = False
+        try:
+            try:
+                await session.initialize(sandbox_id=sandbox_id)
+            except SandboxGoneError as e:
+                logger.warning(
+                    f"Sandbox {sandbox_id} of stopped computer {computer_id} "
+                    f"is already gone ({e}); nothing to back up, the next "
+                    "start rebuilds it"
+                )
+                gone = True
+            else:
+                await self._sync_machine_assets(
+                    computer_id, user_id, session.sandbox, reusing_sandbox=True,
+                    origin_workspace_id=origin_workspace_id,
+                )
+                await self._save_kept_edits(
+                    session.sandbox, binding.user_id or user_id
+                )
+                await self._backup_machine_files_to_db(
+                    computer_id, strict=True, expected_sandbox_id=sandbox_id,
+                    session=session,
+                )
+            if disk_guard is not None:
+                await self._assert_machine_disk_fits(computer_id, disk_guard)
+        finally:
+            # On any failure, keep the original sandbox stopped and intact.
+            # A refused stop must not mask that failure, nor stop a
+            # caller's destroy that takes the sandbox down anyway.
+            connected = session.sandbox is not None
+            try:
+                await session.stop()
+                if not connected and not gone:
+                    # A failed or cancelled connect can have started the
+                    # sandbox, and leaves the session no handle to stop.
+                    await self._detached_sandbox_teardown(
+                        sandbox_id, delete=False, binding=binding
+                    )
+            except Exception:
+                logger.warning(
+                    f"Stop of sandbox {sandbox_id} of computer {computer_id} "
+                    "was refused during its replacement",
+                    exc_info=True,
+                )
+        return gone
 
     async def _save_kept_edits(self, sandbox: Any, owner_id: str | None) -> None:
         """Adopt the skill edits set aside in the computer's shared tier

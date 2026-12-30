@@ -44,6 +44,7 @@ from src.server.app.status_stream import (
 from src.server.database.computer import (
     MAKE_PRIMARY_INTENT,
     REMOVAL_INTENT,
+    RETURNS_STOPPED_KEY,
     computer_capacity_lock,
     get_computer,
     get_computers_for_user,
@@ -52,7 +53,9 @@ from src.server.database.computer import (
     removal_held,
     rename_computer as db_rename_computer,
     set_computer_files_backup,
+    returns_stopped,
 )
+from src.server.database.computer_kind_move import KIND_MOVE_KEY, MOVED_FROM_KEY
 from src.server.database.computer_names import ComputerNameTaken, name_taken
 from src.server.database.home_stand_in import read_stand_in, stand_in_needed
 from src.server.database.workspace import (
@@ -174,6 +177,10 @@ router = APIRouter(prefix="/api/v1/computers", tags=["Computers"])
 # rebuilds one, so only a machine its owner brought may go without.
 _FILES_BACKUP_REQUIRED = (
     "File backup can only be turned off on a computer you brought yourself."
+)
+# What a row's config holds for the server's own work, never told to its owner.
+_OPERATORS_CONFIG = frozenset(
+    {"runtime_upgrade", KIND_MOVE_KEY, MOVED_FROM_KEY, RETURNS_STOPPED_KEY}
 )
 _PRIMARY_IN_THE_APP = "Choosing your primary computer is done in the app."
 _MOVE_IN_THE_APP = "Moving a computer's workspaces to remove it is done in the app."
@@ -411,7 +418,7 @@ def computer_to_response(
         updated_at=computer["updated_at"],
         last_activity_at=computer.get("last_activity_at"),
         stopped_at=computer.get("stopped_at"),
-        config=({k: v for k, v in computer["config"].items() if k != "runtime_upgrade"}
+        config=({k: v for k, v in computer["config"].items() if k not in _OPERATORS_CONFIG}
                 if owner and computer.get("config") is not None else None),
         disk=disk_from_row(computer),
         spec_change=spec_change_from_row(computer),
@@ -1243,6 +1250,9 @@ async def start_computer(
                 message=f"Computer is already {status}",
             )
         if status == "starting" and lazy:
+            if returns_stopped(computer):
+                # Held for a new sandbox, not a start: this one waits it out.
+                schedule_computer_start(computer_id)
             payload = ComputerActionResponse(
                 computer_id=computer_id,
                 status=status,

@@ -31,6 +31,7 @@ from src.server.contracts.computer_errors import (
     UnknownResourceTier,
     WorkspaceNotOnComputer,
 )
+from src.server.contracts.computer_errors import MachineLockTimeout
 from src.server.services.computer_manager import (
     ComputerBinding,
     ComputerManager,
@@ -2993,6 +2994,45 @@ class TestComputerSurface(_Base):
 
     @pytest.mark.asyncio
     @patch(f"{_MACHINES}.get_computer")
+    async def test_a_start_met_by_a_claim_that_is_no_start_is_made_after_it(self, mock_get):
+        """A move or a resize of a stopped computer holds it at 'starting' and
+        hands it back stopped."""
+        manager = _make_manager(start_wait_poll_interval=0)
+        manager._start_machine = AsyncMock(side_effect=[None, None, MagicMock()])
+        running = _make_computer(status="running", provider_ref="sandbox-abc")
+        stopped = _make_computer(status="stopped")
+        mock_get.side_effect = [
+            {**_make_computer(status="starting"), "config": {"returns_stopped": True}},
+            stopped,
+            # Handed back between the lost claim and the read.
+            stopped,
+            stopped,
+            running,
+        ]
+
+        assert await manager.start_computer("comp-1") is running
+        assert manager._start_machine.await_count == 3
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_start_outlasts_a_resize_that_holds_the_machine_here(self, mock_get):
+        """The resize keeps this worker's lock too, and may take longer than a
+        start is waited on, or die and be handed back by the reaper."""
+        manager = _make_manager(start_wait_poll_interval=0.01, start_wait_timeout=0.02)
+        busy = MachineLockTimeout("comp-1")
+        manager._start_machine = AsyncMock(side_effect=[busy, MagicMock()])
+        held = {**_make_computer(status="starting"), "config": {"returns_stopped": True}}
+        running = _make_computer(status="running", provider_ref="sandbox-abc")
+        mock_get.side_effect = [*[held] * 8, _make_computer(status="stopped"), running]
+        assert await manager.start_computer("comp-1") is running
+
+        manager._start_machine = AsyncMock(side_effect=busy)
+        mock_get.side_effect = [_make_computer(status="running")]
+        with pytest.raises(MachineLockTimeout):
+            await manager.start_computer("comp-1")
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
     async def test_a_guarded_start_skips_a_computer_already_running(self, mock_get):
         manager = _make_manager()
         mock_get.return_value = _make_computer(status="running")
@@ -5648,6 +5688,15 @@ def _no_computer_to_promote():
 
 
 @pytest.fixture(autouse=True)
+def _nothing_up_for_deletion():
+    """No sandbox a workspace here names is one a moved computer left."""
+    with patch(
+        f"{_MACHINES}.abandoned_sandboxes.is_recorded", AsyncMock(return_value=False)
+    ) as recorded:
+        yield recorded
+
+
+@pytest.fixture(autouse=True)
 def _start_claim_held():
     """A release renews its claim before it revokes and writes, and these
     pool-less tests hold the claim; whether the release lands is the status
@@ -6142,6 +6191,24 @@ async def test_legacy_adoption_preserves_provider_and_root_stamp():
     lookup.assert_awaited_once_with("docker", "container-id")
     assert create.await_args.kwargs["kind"] == "docker"
     assert create.await_args.kwargs["root_dir"] == "/old/root"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_other_names")
+async def test_a_workspace_never_takes_on_a_sandbox_up_for_deletion(_nothing_up_for_deletion):
+    _nothing_up_for_deletion.return_value = True
+    source = {
+        "user_id": "user-1", "status": "stopped", "sandbox_id": "left-behind",
+        "config": {"sandbox_provider": "daytona"},
+    }
+    with (
+        patch(f"{_MACHINES}.get_computer_by_provider_ref", AsyncMock(return_value=None)),
+        patch(f"{_MACHINES}.create_computer", AsyncMock(return_value=_make_computer(origin_workspace_id="source"))) as create,
+        patch(f"{_MACHINES}.bind_workspace_to_computer", AsyncMock(return_value={"dir_name": "source-folder"})),
+        patch(f"{_MACHINES}.get_workspace_dir_names_for_computer", AsyncMock(return_value=())),
+    ):
+        await _make_manager()._adopt_workspace_onto_computer("source", workspace=source)
+    assert create.await_args.kwargs["provider_ref"] is None
 
 
 @pytest.mark.asyncio
