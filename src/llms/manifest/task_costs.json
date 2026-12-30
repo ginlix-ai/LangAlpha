@@ -47,6 +47,12 @@
       "url": "https://artificialanalysis.ai/models/claude-opus-5-6",
       "metric": "v5.1 cost per task (low 1.42, medium 1.58, high 2.12, xhigh 3.35, max 11.37 USD) scaled into v4.3.2 by Claude Sonnet 5.5's medium, the file's former baseline, which both versions measured (0.483264 in v4.3.2, 0.941224 in v5.1)",
       "retrieved": "2026-12-21"
+    },
+    "kimi-k3.2-flash": {
+      "name": "Artificial Analysis, Intelligence Index v5.1",
+      "url": "https://artificialanalysis.ai/models/kimi-k3-2-flash",
+      "metric": "v5.1 cost per task (low 0.24, medium 0.40, high 0.55, xhigh 0.67, max 1.13 USD) scaled into v4.3.2 by Claude Sonnet 5.6's medium, the file's baseline (0.374966 in v4.3.2, 0.740964 in v5.1 on the day retrieved)",
+      "retrieved": "2026-12-30"
     }
   },
   "baseline": {
@@ -116,6 +122,13 @@
     "kimi-k3.1-pro": {
       "high": 1.677017,
       "max": 2.1145
+    },
+    "kimi-k3.2-flash": {
+      "low": 0.121777,
+      "medium": 0.203901,
+      "high": 0.278901,
+      "xhigh": 0.338076,
+      "max": 0.573355
     },
     "qwen4-max": {
       "any": 1.920642

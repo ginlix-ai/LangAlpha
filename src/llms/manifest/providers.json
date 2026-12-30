@@ -780,6 +780,19 @@
           "output": 20.0,
           "unit": "per_1m_tokens"
         }
+      },
+      {
+        "id": "kimi-k3.2-flash",
+        "name": "Kimi K3.2 Flash",
+        "is_reasoning": true,
+        "description": "Moonshot AI's fast, low-cost Kimi model for everyday work, with 1M-token context",
+        "context_window": 1048576,
+        "pricing": {
+          "input": 0.3,
+          "cached_input": 0.006,
+          "output": 1.2,
+          "unit": "per_1m_tokens"
+        }
       }
     ],
     "moonshot-coding": [
@@ -808,6 +821,19 @@
           "unit": "per_1m_tokens"
         },
         "description": "Kimi K3.1 Pro Highspeed on a Kimi Code plan"
+      },
+      {
+        "id": "k3.2-flash",
+        "name": "Kimi K3.2 Flash",
+        "is_reasoning": true,
+        "description": "Kimi K3.2 Flash on a Kimi Code plan",
+        "context_window": 1048576,
+        "pricing": {
+          "input": 0.3,
+          "cached_input": 0.006,
+          "output": 1.2,
+          "unit": "per_1m_tokens"
+        }
       }
     ],
     "cerebras": [
@@ -907,6 +933,20 @@
           "input": 5.0,
           "cached_input": 0.5,
           "output": 25.0,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
+        "id": "accounts/fireworks/models/kimi-k3p2-flash",
+        "name": "Kimi K3.2 Flash",
+        "is_reasoning": true,
+        "description": "Moonshot's Kimi K3.2 Flash, served by Fireworks",
+        "context_window": 1048573,
+        "max_output": 1048573,
+        "pricing": {
+          "input": 0.3,
+          "cached_input": 0.006,
+          "output": 1.2,
           "unit": "per_1m_tokens"
         }
       },

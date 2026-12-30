@@ -858,6 +858,31 @@
       "write": "parameters.output_config.effort"
     }
   },
+  "kimi-k3.2-flash": {
+    "prompt_guidance": "lean",
+    "model_id": "kimi-k3.2-flash",
+    "provider": "moonshot",
+    "display_name": "Kimi K3.2 Flash",
+    "visible": true,
+    "speed": 4,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "reasoning": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
   "kimi-k3.1-pro-coding": {
     "prompt_guidance": "lean",
     "model_id": "k3.1-pro",
@@ -893,6 +918,34 @@
     "display_name": "Kimi K3.1 Pro Highspeed",
     "visible": true,
     "speed": 2,
+    "intelligence": 3,
+    "context": 1048576,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "reasoning": {
+        "summary": "auto"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.reasoning.effort"
+    }
+  },
+  "kimi-k3.2-flash-coding": {
+    "prompt_guidance": "lean",
+    "model_id": "k3.2-flash",
+    "provider": "moonshot-coding",
+    "display_name": "Kimi K3.2 Flash",
+    "visible": true,
+    "speed": 4,
     "intelligence": 3,
     "context": 1048576,
     "input_modalities": [
@@ -1533,6 +1586,35 @@
       "write": "parameters.output_config.effort"
     }
   },
+  "kimi-k3.2-flash-fireworks": {
+    "prompt_guidance": "lean",
+    "model_id": "accounts/fireworks/models/kimi-k3p2-flash",
+    "provider": "fireworks",
+    "display_name": "Kimi K3.2 Flash (Fireworks)",
+    "visible": true,
+    "speed": 5,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
   "minimax-m4-fireworks": {
     "model_id": "accounts/fireworks/models/minimax-m4",
     "provider": "fireworks",
@@ -1640,6 +1722,35 @@
     "display_name": "Kimi K3.1 Pro",
     "visible": true,
     "speed": 2,
+    "intelligence": 3,
+    "context": 1000000,
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "parameters": {
+      "max_tokens": 128000,
+      "thinking": {
+        "type": "adaptive"
+      }
+    },
+    "reasoning": {
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
+  "kimi-k3.2-flash-nexus": {
+    "prompt_guidance": "lean",
+    "model_id": "accounts/fireworks/models/kimi-k3p2-flash",
+    "provider": "fireworks-nexus",
+    "display_name": "Kimi K3.2 Flash",
+    "visible": true,
+    "speed": 5,
     "intelligence": 3,
     "context": 1000000,
     "input_modalities": [

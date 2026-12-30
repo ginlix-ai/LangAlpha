@@ -229,14 +229,15 @@ def test_anthropic_compatible_hosts_resolve_system_on_any_model(base_url):
     [
         ("models/deepseek-v4p1-flash-1214", "system"),
         ("routers/deepseek-v4p1-flash-1214-ultrafast", "system"),
-        ("models/kimi-k3p1-pro", "system"),
         ("models/minimax-m4", "system"),
         ("models/glm-5p4", None),
+        ("models/kimi-k3p1-pro", None),
+        ("models/kimi-k3p2-flash", None),
         ("models/muse-spark-open", None),
     ],
 )
 def test_fireworks_serves_the_role_by_model(model, channel):
-    """One host, many vendors' templates: GLM reads the entry as the user's."""
+    """One host, many vendors' templates: GLM and Kimi read the entry as the user's."""
     client = _anthropic("fw-test", model=f"accounts/fireworks/{model}", base_url="https://api.fireworks.ai/inference")
     with provider_entry("fw-test", {"sdk": "anthropic", "operator_channel": "system"}):
         assert resolve_operator_channel(client) == channel
