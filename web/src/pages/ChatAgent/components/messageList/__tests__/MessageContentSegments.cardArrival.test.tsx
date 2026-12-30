@@ -7,8 +7,10 @@ import React, { useContext } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import { ProjectedSegments } from './projected';
-import { CardArrivals } from '../CardArrivals';
+import { AnimatePresence } from '@/lib/framer';
+import { CardArrivals, type ArrivingCard } from '../CardArrivals';
 import { CardCallsContext } from '../cardCalls';
+import { LiveRow } from '../LiveRow';
 import { TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from '../types';
 
@@ -95,6 +97,27 @@ describe('a lookup card arriving', () => {
     const card = live.getByTestId('quote');
     expect(card.parentElement?.hasAttribute('data-arriving')).toBe(true);
     expect(animate.mock.contexts).toContain(card);
+  });
+
+  // The call's row is its block's only item, so the block goes in the commit
+  // the card lands in, and with it whatever its row was still playing.
+  it('draws the row it takes over as faint as the reader saw it', () => {
+    const rect = new DOMRect(0, 0, 300, 34);
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([rect] as unknown as DOMRectList);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(rect);
+    const list = (cards: ArrivingCard[]) => (
+      <CardArrivals cards={cards} live motionSafe>
+        {cards.length > 0
+          ? <div key="card" data-card-arrival="card"><section /></div>
+          : <div key="block" data-activity-block=""><AnimatePresence><LiveRow key="row" calls={['q1']}><span>Getting a quote</span></LiveRow></AnimatePresence></div>}
+      </CardArrivals>
+    );
+    const { container, rerender } = render(list([]));
+    const content = container.querySelector('[data-call-row]')!.firstElementChild as HTMLElement;
+    expect(content.style.opacity).toBe('0');
+    rerender(list([{ key: 'card', call: 'q1', settledAt: Date.now() }]));
+    expect(content.closest('[data-card-arrival] > [aria-hidden="true"]')).not.toBeNull();
+    expect(content.style.opacity).toBe('0');
   });
 
   // Parallel lookups land in the order they finish. The earlier call's card

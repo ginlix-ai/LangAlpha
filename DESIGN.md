@@ -234,14 +234,21 @@ critical, so nothing overshoots. Tailwind's bare `transition` and
   the one fold, `Disclosure` (`web/src/components/ui/Disclosure.tsx`). Inside
   the chat scroller nothing hands framer `auto` or a `layout` prop: resolving
   one forces a layout that clamps the scroll offset.
+- **Opacity and transform run on the browser's engine.** Give them to framer
+  (a `motion` element, or `animate(el, …)`) or to `el.animate`, never paint them
+  from an `onUpdate`: the page is often busy while a reply streams, and what a
+  script paints freezes with it. A height the scroll follows is the exception.
 - **Live rows open, then rise in.** A row of a running turn opens its space
   first, and its content rises a few px into it as it fades in once the space
-  is nearly open; leaving, the content fades and lifts first and the space
+  is open; leaving, the content fades and lifts first and the space
   closes after (`LiveRow`). A step that replaces another on the status line
   rises in as the old one lifts out (`SwapCell`'s `riseKey`). A box opening
   over content already showing drew every glyph top first, cut off at the
-  bottom. A row opening from rest is launched at its spring's own rate, so the
-  space is nearly open in 160ms and the content comes in that much sooner.
+  bottom. The space opens over `fold` and is done before the content comes in,
+  so what sits below never moves under text already on screen.
+  When finished rows fold into their count, the count comes in over them as
+  they fade and the two trade height on one clock: what sits below glides up
+  once, never down and back.
 - **A count the reader opens is one fold.** The rows a toggle of the count
   brings or sends away move together as one panel, the way `Disclosure` does:
   open on `SPRING_FOLD` with the content standing where it will rest and the

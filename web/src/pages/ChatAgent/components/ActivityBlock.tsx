@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useId, useMemo, useState } from 'react';
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -60,6 +60,7 @@ const ActivityBlock = memo(function ActivityBlock({
   const id = useId();
   const summaryId = `activity-summary-${id}`;
   const panelId = `activity-timeline-${id}`;
+  const rowsRef = useRef<HTMLDivElement>(null);
 
   const { timeline, charts } = useMemo(() => {
     const timeline: ActivityItem[] = [];
@@ -179,7 +180,7 @@ const ActivityBlock = memo(function ActivityBlock({
         by it and then folded in turn, so every fold in a burst moved the page
         twice. */}
     <AnimatePresence initial={status && fresh}>
-      {slot && <LiveRow key="summary" gap="0px" gapBottom={rows.length > 0 ? '8px' : '0px'} calls={slot.calls}>
+      {slot && <LiveRow key="summary" gap="0px" gapBottom={rows.length > 0 ? '8px' : '0px'} calls={slot.calls} over={rowsRef}>
         {/* The step the block opened on lifts out as the count rises in. */}
         <SwapCell swapKey={slot.kind} riseKey={slot.kind} layerClassName="clips-focus-ring">
           {/* One tree whether the step is running or settled, so a reply
@@ -206,7 +207,7 @@ const ActivityBlock = memo(function ActivityBlock({
       </LiveRow>}
     </AnimatePresence>
     <div id={panelId} role="region" aria-labelledby={slot?.kind === 'summary' ? summaryId : undefined}>
-      <div role="list" className="timeline live-zone" data-testid="activity-live-zone">
+      <div ref={rowsRef} role="list" className="timeline live-zone" data-testid="activity-live-zone">
         <AnimatePresence initial={fresh}>
           {/* Segment spacing owns the outside gap, and standalone rows already
               have padding. */}
