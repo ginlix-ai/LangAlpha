@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ResponsiveGridLayout,
+  type EventCallback,
   type Layout,
   type LayoutItem,
   type ResponsiveLayouts,
@@ -61,6 +63,19 @@ function fromLayout(layout: Layout): RGLItem[] {
     maxW: l.maxW,
     maxH: l.maxH,
   }));
+}
+
+/** The grid names its resize corners itself, in English and all alike, and a
+ *  corner of our own would lose the arrow keys. This sits in the cell so that it
+ *  mounts with the corner: the grid adds a new widget's cell a render late. */
+function ResizeCornerName({ titleKey }: { titleKey: string }) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLSpanElement>(null);
+  const name = t('dashboard:widgets.frame.resize', { title: t(titleKey) });
+  useLayoutEffect(() => {
+    ref.current?.parentElement?.querySelector(':scope > .react-resizable-handle')?.setAttribute('aria-label', name);
+  }, [name]);
+  return <span ref={ref} hidden />;
 }
 
 export function DashboardGrid({ prefs, isDefault, editMode, onChange, onAdjust, onOpenSettings }: DashboardGridProps) {
@@ -186,7 +201,10 @@ export function DashboardGrid({ prefs, isDefault, editMode, onChange, onAdjust, 
       pendingLayoutsRef.current = null;
     }
   }, [commitLayouts]);
-  const onResizeStop = useCallback(() => {
+  const onResizeStop = useCallback<EventCallback>((_layout, _before, _after, _placeholder, event, handle) => {
+    // The corner takes focus from a press as well, and its arrow keys resize:
+    // left there, the next arrow meant to scroll the page would grow the widget.
+    if (event.type !== 'keydown') handle?.blur();
     isGesturingRef.current = false;
     if (pendingLayoutsRef.current) {
       commitLayouts(pendingLayoutsRef.current);
@@ -402,6 +420,7 @@ export function DashboardGrid({ prefs, isDefault, editMode, onChange, onAdjust, 
             >
               {body}
             </WidgetFrame>
+            {editMode && <ResizeCornerName titleKey={def.cardTitleKey ?? def.titleKey} />}
           </div>
         );
       }),

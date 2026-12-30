@@ -39,6 +39,7 @@
     },
     "frame": {
       "drag": "拖拽以重新排列",
+      "resize": "调整“{{title}}”的大小",
       "settings": "小组件设置",
       "settingsTitle": "设置",
       "menu": "小组件菜单",

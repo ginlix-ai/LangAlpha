@@ -685,6 +685,12 @@ button.term-more:hover,
   opacity: 1;
 }
 
+.react-grid-item > .react-resizable-handle:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
 /* Edit-mode touch passthrough — TV iframes (and other embeds) consume touch
  * events on tablets/phones, so a long-press inside the body never reaches
  * react-grid-layout's drag handler. Killing pointer events on the iframe
