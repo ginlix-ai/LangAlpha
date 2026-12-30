@@ -102,7 +102,7 @@
   color: var(--color-text-secondary);
 }
 /* A failure kept while a new attempt runs: dimmed, holding its place. */
-.computer-card-failure[data-stale] {
+.computer-card-failure[data-stale], .computer-card-failure-panel[data-stale] {
   opacity: 0.55;
 }
 .computer-card-failure-glyph {
@@ -301,31 +301,25 @@
   color: var(--color-text-tertiary);
 }
 .computer-summary > button { margin-left: auto; }
-/* The overview's panel: the installation check, or what a machine needs fixed. */
-.computer-check, .computer-remedy {
+/* The panels over the details' rows (a failure and its fix, the installation
+   check), edged as the rows' own cards are. */
+.computer-notice, .computer-check {
+  margin-top: 16px;
+  border: 1px solid var(--color-shell-edge, var(--color-border-muted));
+}
+/* The radius `NoticePanel` reads from where it stands. */
+.computer-notice { --stack-row-radius: var(--cs-radius-box, var(--radius)); }
+.computer-check {
+  border-radius: var(--cs-radius-box, var(--radius));
   display: grid;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 12px;
-  padding: 16px;
-  background: var(--color-bg-tag);
-  border-radius: 10px;
-  margin-top: 20px;
+  padding: 12px 16px;
+  background: var(--color-bg-tool-card);
 }
-.computer-check { grid-template-columns: auto 1fr auto; }
-.computer-remedy { grid-template-columns: 1fr auto; }
+.computer-check > svg { align-self: start; margin-top: 1px; }
 .computer-check strong { font-weight: 500; }
-.computer-remedy .computer-card-failure {
-  align-items: center;
-  gap: 12px;
-  margin-top: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-  text-wrap: pretty;
-}
-.computer-remedy .computer-card-failure + .computer-card-failure { margin-top: 12px; }
-.computer-remedy .computer-card-failure-glyph { width: 18px; height: 18px; margin-top: 0; }
-.computer-remedy .computer-card-failure-lead { display: block; margin-bottom: 2px; font-size: 14px; }
 .computer-check p {
   font-size: 13px;
   color: var(--color-text-secondary);
@@ -356,8 +350,7 @@
   .computer-details-head { margin-bottom: 14px; }
   .computer-links { margin-top: 24px; }
   .computer-check { grid-template-columns: auto 1fr; }
-  .computer-check button { grid-column: 1 / -1; width: 100%; }
-  .computer-remedy { grid-template-columns: 1fr; }
+  .computer-check button { grid-column: 2; justify-self: start; }
   .computer-detail-value { max-width: 43%; }
 }
 .computer-details-rarer {

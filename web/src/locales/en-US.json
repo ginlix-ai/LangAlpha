@@ -293,12 +293,12 @@
       "failedTitle": "Couldn't move {{name}}",
       "failed": "Couldn't move this workspace. Try again.",
       "fromBackup": {
-        "offer": "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup taken {{time}}.",
-        "offerUndated": "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup.",
+        "offer": "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup taken {{time}}.",
+        "offerUndated": "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup.",
         "button": "Restore from backup",
         "confirm": "Restore this workspace on {{target}} from its backup taken {{time}}?",
         "confirmUndated": "Restore this workspace on {{target}} from its backup?",
-        "caveats": "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it answers again.",
+        "caveats": "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it connects again.",
         "restoring": "Restoring files from backup…"
       }
     },
@@ -396,6 +396,7 @@
     "statusConnected": "Connected",
     "statusDisconnecting": "Disconnecting",
     "statusDisconnected": "Disconnected",
+    "statusNotReady": "Not ready",
     "renameFailed": "Could not rename computer",
     "filesDeleted": "Its files were deleted from the machine.",
     "filesRootKept": "{{folder}} stays, since it holds files of yours.",

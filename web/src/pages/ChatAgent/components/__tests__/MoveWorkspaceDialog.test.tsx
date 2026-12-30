@@ -305,7 +305,7 @@ describe('MoveWorkspaceDialog', () => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.workspaceMoves.workspace(WS) });
     });
 
-    const offer = await screen.findByText(/Alpha didn't answer, so the files couldn't be copied from it/);
+    const offer = await screen.findByText(/The files couldn't be copied from Alpha/);
     await waitFor(() => expect(offer).toHaveTextContent(/restore this workspace on Beta from its backup taken 3\s?d(ays)? ago\.$/));
     // The offer says what failed, in place of the server's sentence.
     expect(screen.queryByText(reason)).not.toBeInTheDocument();
@@ -315,7 +315,7 @@ describe('MoveWorkspaceDialog', () => {
       return server[WS];
     });
     fireEvent.click(screen.getByRole('button', { name: i18n.t('workspace.move.fromBackup.button') }));
-    expect(screen.getByText("Files changed since that backup aren't included. The folder on Alpha is kept, moved to _internal/leftovers once it answers again.")).toBeInTheDocument();
+    expect(screen.getByText("Files changed since that backup aren't included. The folder on Alpha is kept, moved to _internal/leftovers once it connects again.")).toBeInTheDocument();
     expect(mockMoveWorkspace).toHaveBeenCalledTimes(1);
 
     const confirm = screen

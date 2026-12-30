@@ -5,9 +5,10 @@
  */
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Cloud, House, Laptop, Lock } from 'lucide-react';
+import { AlertCircle, Cloud, House, Laptop, Lock, Unplug } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { NoticePanel } from '@/components/ui/notice-panel';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { useHereT } from '@/lib/hereT';
 import { cn } from '@/lib/utils';
@@ -18,12 +19,14 @@ import type { PowerAction } from '../hooks/useComputerActions';
 import { RuntimeProgressNote } from './RuntimeProgressNote';
 import { usePrepareStage } from '../hooks/computerPreparation';
 import {
+  connectionLineShows,
   isComputerInMotion,
   isComputerPreparing,
   isComputerStatusTransitional,
   ownConnection,
   prepareStepLabel,
   statusIsConnection,
+  setupFailed,
 } from '../utils/computerStatus';
 import { ComputerStatusIndicator } from './computerStatusUi';
 import { tierLabel } from './tierUi';
@@ -37,6 +40,7 @@ import { MachineArt } from './machineArt/MachineArt';
 import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
 import { asTitle, ConnectionNotes, HelperCrashNote, NetworkNote } from './connectionNote';
+import type { MoveWorkspaceTarget } from './MoveWorkspaceDialog';
 import { MacTroubleLine, MacTroubleNotice } from './MacTroubleNotice';
 import { pairedElsewhere, remedyShown, startFailureView } from './startFailure';
 import type { SheetAction } from '@/components/modelAccess/tokenTarget';
@@ -62,6 +66,8 @@ export interface MachineActions {
   reinstall: () => void;
   /** Pair its machine again, after a start that could not reach or log in to it. */
   reconnect: () => void;
+  /** Move one of its workspaces to another computer. */
+  moveWorkspace: (workspace: MoveWorkspaceTarget) => void;
   /** Home is moving here because this computer is being made primary. */
   movingHome: boolean;
   makePrimaryHeld: boolean;
@@ -156,11 +162,11 @@ interface ComputerNotesProps {
   /**
    * `card`: only the most pressing note, for a card's fixed slot, which holds
    * one at a fixed height so a change of state never resizes it. `details`:
-   * every note, including connection details. The overview keeps alerts, and
-   * `panel` is the overview's set beside the button that fixes them, each
-   * note's lead as its title.
+   * every note, including connection details. The overview keeps alerts.
    */
-  variant: 'card' | 'details' | 'overview' | 'panel';
+  variant: 'card' | 'details' | 'overview';
+  /** The button that fixes what the main note says, which then reads as a panel with the button in it. */
+  fix?: ReactNode;
   /** Ids the preparing note, for a control it explains. */
   prepareHintId?: string;
   /** Where an asleep Mac's connection line takes the person to keep it awake; left out, it offers nothing. */
@@ -172,21 +178,29 @@ interface ComputerNotesProps {
 /**
  * "Couldn't start." and the server's reason: a glyph and words, as every
  * exceptional state reads, no bar, no wash. A machine the user brings is
- * never started, only connected to, so its lead says that. `stale` dims a
+ * never started, only connected to, so its lead says that, unless it
+ * connected and Python could not be installed on it. `stale` dims a
  * failure kept on screen while a new attempt runs, which holds its place.
  */
-export function StartFailureNote({ failure, computer, stale = false, titled, className }: {
+export function StartFailureNote({ failure, computer, stale = false, fix, className }: {
   failure: ComputerStartFailure;
   computer: Pick<Computer, 'kind'>;
   stale?: boolean;
-  /** Its lead is a panel's title. */
-  titled?: boolean;
+  /** Shows it as a panel, its lead the title, with this button in it. */
+  fix?: ReactNode;
   className?: string;
 }) {
   const { t } = useTranslation();
-  const lead = statusIsConnection(computer)
+  const lead = statusIsConnection(computer) && !setupFailed(failure.code)
     ? t('computer.startFailure.leadConnect', "Couldn't connect.")
     : t('computer.startFailure.lead', "Couldn't start.");
+  if (fix) {
+    return (
+      <div className={cn('computer-card-failure-panel', className)} data-testid="computer-start-failure" data-stale={stale || undefined}>
+        <NoticePanel icon={AlertCircle} tone="danger" title={asTitle(lead)} actions={fix} className="computer-notice">{failure.message}</NoticePanel>
+      </div>
+    );
+  }
   return (
     <p
       className={cn('computer-card-failure', className)}
@@ -196,7 +210,7 @@ export function StartFailureNote({ failure, computer, stale = false, titled, cla
     >
       <AlertCircle aria-hidden="true" className="computer-card-failure-glyph" />
       <span className="computer-card-failure-text">
-        <span className="computer-card-failure-lead">{titled ? asTitle(lead) : lead}</span>{' '}
+        <span className="computer-card-failure-lead">{lead}</span>{' '}
         {failure.message}
       </span>
     </p>
@@ -211,12 +225,11 @@ function useOwnMachineHeld(computer: Pick<Computer, 'kind'>): { held: boolean; w
 }
 
 /** The lines under a machine's name that say why it is not doing more, most pressing first. */
-export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKeepAwake, onSeeWhy }: ComputerNotesProps) {
+export function ComputerNotes({ computer, thisMac, variant, fix, prepareHintId, onKeepAwake, onSeeWhy }: ComputerNotesProps) {
   const { t } = useTranslation();
   const shown = startFailureView(computer);
   const own = useOwnMachineHeld(computer);
   const details = variant === 'details';
-  const panel = variant === 'panel';
   const notes: ReactNode[] = [];
   if (own.held) {
     notes.push(
@@ -231,16 +244,14 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
   }
   if (shown?.failure) {
     notes.push(
-      <StartFailureNote key="failure" failure={shown.failure} computer={computer} stale={shown.stale} titled={panel} className="computer-card-note" />,
+      <StartFailureNote key="failure" failure={shown.failure} computer={computer} stale={shown.stale} fix={fix} className={fix ? undefined : 'computer-card-note'} />,
     );
   }
   const trouble = thisMac?.trouble ?? null;
   if (trouble) {
     notes.push(variant === 'card'
       ? <MacTroubleLine key="thisMac" trouble={trouble} className="computer-card-note" />
-      // Alone in the remedy's panel, it reads as that panel rather than one inside it.
-      : <MacTroubleNotice key="thisMac" trouble={trouble} computer={computer} onSeeWhy={onSeeWhy}
-          className={panel && !shown?.failure ? 'bg-transparent! p-0' : 'mt-4'} />);
+      : <MacTroubleNotice key="thisMac" trouble={trouble} computer={computer} onSeeWhy={onSeeWhy} className="computer-notice" />);
   }
   const settingUpPython = computer.status === 'starting' && !!computer.ssh?.runtime_profile;
   if (settingUpPython) {
@@ -273,9 +284,14 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
     <>
       {notes}
       {!settingUpPython && (
-        <ConnectionNotes computer={computer} className="computer-card-note" titled={panel} onKeepAwake={onKeepAwake}
+        <ConnectionNotes computer={computer} className="computer-card-note" fix={shown?.failure ? undefined : fix} onKeepAwake={onKeepAwake}
           // This Mac's notice is read from the shell, which knows more than its line.
-          alertsOnly={!!trouble || (!details && computer.status === 'running')} />
+          // A failure being tried again has its status over it, which is all the line would add.
+          alertsOnly={!!trouble || (!!shown?.failure && shown.stale) || (!details && !fix && computer.status === 'running')} />
+      )}
+      {/* Held stopped by a failure from before it paired elsewhere, it has neither a failure to show nor a line. */}
+      {fix && !shown?.failure && !connectionLineShows(computer) && (
+        <NoticePanel icon={Unplug} actions={fix} className="computer-notice">{t('computer.connection.pairedElsewhere')}</NoticePanel>
       )}
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}
@@ -358,20 +374,26 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
 }
 
 /**
- * Reinstall or Reconnect, the fix `startFailureView` offers for a machine
+ * The fix `startFailureView` offers: Reinstall or Reconnect for a machine
  * whose connection failed for a reason waiting cannot fix, that paired with
- * another account, or that is away. The machine offers no Start, so it stands
- * alone, and quieter where turning the machine on may be all it needs.
+ * another account, or that is away, and Try again for one that was reached and
+ * failed there. The machine offers no Start, so it stands alone, and quieter
+ * where turning the machine on may be all it needs.
  */
 export function StartFailureAction({ computer, thisMac, actions }: {
   computer: Computer;
   thisMac: ThisMac | null;
-  actions: Pick<MachineActions, 'powerBusy' | 'reinstall' | 'reconnect'>;
+  actions: Pick<MachineActions, 'powerBusy' | 'power' | 'reinstall' | 'reconnect'>;
 }) {
   const { t } = useTranslation();
   const view = startFailureView(computer);
   const remedy = remedyShown(computer, thisMac?.trouble ?? null);
   if (!view || !remedy) return null;
+  const fix = {
+    reinstall: { label: t('computer.startFailure.reinstall', 'Reinstall…'), run: actions.reinstall },
+    reconnect: { label: t('computer.startFailure.reconnect', 'Reconnect…'), run: actions.reconnect },
+    retry: { label: t('computers:thisMac.tryAgain'), run: () => actions.power('start') },
+  }[remedy];
   return (
     // Held, disabled, beside a failure kept while an attempt runs, as Start
     // and Stop are held.
@@ -379,10 +401,10 @@ export function StartFailureAction({ computer, thisMac, actions }: {
       size="sm"
       variant={view.failure || pairedElsewhere(computer) ? 'default' : 'outline'}
       disabled={actions.powerBusy || isComputerStatusTransitional(computer.status)}
-      onClick={remedy === 'reinstall' ? actions.reinstall : actions.reconnect}
+      onClick={fix.run}
       data-computer-remedy
     >
-      {remedy === 'reinstall' ? t('computer.startFailure.reinstall', 'Reinstall…') : t('computer.startFailure.reconnect', 'Reconnect…')}
+      {fix.label}
     </Button>
   );
 }

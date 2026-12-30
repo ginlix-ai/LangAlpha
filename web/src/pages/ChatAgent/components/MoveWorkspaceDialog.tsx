@@ -59,18 +59,20 @@ interface MoveWorkspaceDialogProps {
   /** Opens on the question whether to restore the workspace from its backup
    *  on this computer, for a machine already known not to answer. */
   restoreOn?: string | null;
+  /** Opened over another dialog. */
+  stacked?: boolean;
   onClose: () => void;
 }
 
-function MoveWorkspaceDialog({ target, restoreOn = null, onClose }: MoveWorkspaceDialogProps) {
+function MoveWorkspaceDialog({ target, restoreOn = null, stacked = false, onClose }: MoveWorkspaceDialogProps) {
   return (
     <AnimatePresence>
-      {target && <MovePanel key={target.workspace_id} workspace={target} restoreOn={restoreOn} onClose={onClose} />}
+      {target && <MovePanel key={target.workspace_id} workspace={target} restoreOn={restoreOn} stacked={stacked} onClose={onClose} />}
     </AnimatePresence>
   );
 }
 
-function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspaceTarget; restoreOn: string | null; onClose: () => void }) {
+function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: MoveWorkspaceTarget; restoreOn: string | null; stacked: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const titleId = useId();
@@ -246,6 +248,7 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
       })}
       onClose={close}
       closeDisabled={busy}
+      stacked={stacked}
       width="standard"
       density="form"
       footer={footer}
@@ -305,7 +308,7 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
           <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             {t('workspace.move.fromBackup.caveats', {
               computer: nameOf(currentId),
-              defaultValue: "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it answers again.",
+              defaultValue: "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it connects again.",
             })}
           </p>
         </div>
@@ -346,13 +349,13 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
                     target: nameOf(restoreOffer.targetId),
                     time: backupTime,
                     defaultValue:
-                      "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup taken {{time}}.",
+                      "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup taken {{time}}.",
                   })
                   : t('workspace.move.fromBackup.offerUndated', {
                     computer: nameOf(restoreOffer.sourceId),
                     target: nameOf(restoreOffer.targetId),
                     defaultValue:
-                      "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup.",
+                      "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup.",
                   })}
               </p>
               <Button

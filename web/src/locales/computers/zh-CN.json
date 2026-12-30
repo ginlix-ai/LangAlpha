@@ -122,6 +122,10 @@
     "manageComputer": "管理 {{name}}",
     "alwaysOn": "常驻",
     "page": {
+      "move": "移动工作区",
+      "moveOne": "移动…",
+      "moveHint": "选择要移到另一台计算机的工作区。如果无法从这里复制文件，可以改为恢复最近一次备份。",
+      "moveNone": "所有工作区都已移走。",
       "mcp": "MCP 服务器",
       "skills": "技能",
       "fullHeading": "完整版环境",

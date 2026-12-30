@@ -13,13 +13,13 @@ describe('a Python update on hold', () => {
       kind: 'packages', packages: ['torch', 'numba'], reason: 'torch needs nccl 2.32.3', at,
     }} />);
     const note = screen.getByTestId('computer-runtime-note');
-    expect(note).toHaveTextContent("couldn't bring along torch and numba.");
+    expect(note).toHaveTextContent("couldn't bring along torch and numba");
     expect(note).toHaveTextContent('This computer keeps running on the environment it had.');
     expect(note).toHaveTextContent('torch needs nccl 2.32.3');
   });
 
   it('reads a kind it does not know as an update that did not finish', () => {
     renderWithProviders(<RuntimeUpdateNote note={{ kind: 'new', packages: [], reason: '', at }} />);
-    expect(screen.getByTestId('computer-runtime-note')).toHaveTextContent("A Python update didn't finish.");
+    expect(screen.getByTestId('computer-runtime-note')).toHaveTextContent("A Python update didn't finish");
   });
 });
