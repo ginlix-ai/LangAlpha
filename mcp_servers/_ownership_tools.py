@@ -118,13 +118,14 @@ async def get_institutional_holders(
         pct_change, value_status, filing_date, accession, url}, most shares first;
         next_offset is null on the last page. value is US dollars; pct_held (of
         shares outstanding, null for multi-class issuers and ADRs) and pct_change
-        (null for a new holder, or when either quarter's reports are not all
-        held and readable) are fractions. value_status: as_filed, rescaled
-        (filed in thousands or with a unit error, now dollars), excluded
-        (value null) or null (units not checked). accession is ";"-joined
-        when an amendment added lines; url is the 13F filing (the first listed
-        when accession holds several), null without an accession. Dates
-        "YYYY-MM-DD". On error: {error: <code>, detail, symbol}.
+        (null for a new holder, when either quarter's reports are not all held
+        and readable, or when a CUSIP change may have restated the share count)
+        are fractions. value_status: as_filed, rescaled (filed in thousands or
+        with a unit error, now dollars), excluded (value null) or null (units
+        not checked). accession is ";"-joined when an amendment added lines;
+        url is the 13F filing (the first listed when accession holds several),
+        null without an accession. Dates "YYYY-MM-DD". On error: {error: <code>,
+        detail, symbol}.
     """
     disp, key = _issuer(symbol)
     if key is None:
@@ -183,9 +184,10 @@ async def get_manager_holdings(
         null on the last page. value is US dollars; weight is a fraction of the
         portfolio; change is new, increased, decreased, unchanged or sold_out
         (shares 0). change and shares_prior are null when either quarter's
-        reports are not all held and readable. accession is the report a
-        position comes from, ";"-joined when several, null for sold_out. On
-        error: {error: <code>, detail, manager, candidates?}.
+        reports are not all held and readable, or when the ticker's CUSIP
+        changed between them. accession is the report a position comes from,
+        ";"-joined when several, null for sold_out. On error: {error: <code>,
+        detail, manager, candidates?}.
     """
     return await manager_from_route(
         await _reader(build, offset), manager, period=quarter_end, limit=limit, offset=offset, build=build
@@ -234,7 +236,8 @@ async def get_mutual_fund_holders(
         shares first; next_offset is null on the last page. value is US dollars
         on date_reported; pct_held (of shares outstanding, null for multi-class
         issuers and ADRs), pct_of_fund (of the fund's net assets) and pct_change
-        (null for a new holder) are fractions; url is the fund's N-PORT filing.
+        (null for a new holder, or when the security's CUSIP changed since the
+        fund's report before) are fractions; url is the fund's N-PORT filing.
         Dates "YYYY-MM-DD". On error: {error: <code>, detail, symbol}.
     """
     disp, key = _issuer(symbol)
