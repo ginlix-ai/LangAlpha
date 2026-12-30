@@ -167,16 +167,11 @@ async def keeps_running(row: dict[str, Any]) -> bool:
     try:
         # The reaper's own limit, so a computer it is about to stop for
         # being idle is not the one thing keeping it awake at the provider.
-        idle_timeout = manager._idle_timeout_for(row)
+        window = manager._idle_window(row)
     except ValueError:
         return False
-    last_activity = row.get("last_activity")
-    if last_activity is not None:
-        if last_activity.tzinfo is None:
-            last_activity = last_activity.replace(tzinfo=UTC)
-        idle_seconds = (datetime.now(UTC) - last_activity).total_seconds()
-        if idle_seconds <= idle_timeout:
-            return True
+    if window is not None and datetime.now(UTC) <= window.stop_at:
+        return True
 
     return await LocalRunExecutor.get_instance().has_active_tasks_for_computer(
         str(row["computer_id"])

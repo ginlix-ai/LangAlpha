@@ -94,12 +94,11 @@ class IdleCompactConfig(BaseModel):
     #: claim it, and under the hour.
     lead_seconds: int = Field(default=900, ge=360, lt=3600)
     #: Start a computer the idle sweep stopped (a Daytona or E2B one, not
-    #: always-on) to run the summary; the sweep stops it again an idle
-    #: timeout later unless it is used. Off, a thread
-    #: there is not summarized: the sweep stops it within twenty minutes,
-    #: well before any firing. A machine the user brings is never started,
-    #: and a Claude Code thread whose CLI runs off the workspace's computer
-    #: needs none of it.
+    #: always-on) to run the summary; the sweep stops it again after its warm
+    #: stay unless it is used. Off, a thread there is summarized only while
+    #: the computer is still up, which it seldom is by then. A machine the user
+    #: brings is never started, and a Claude Code thread whose CLI runs off the
+    #: workspace's computer needs none of it.
     start_computer: bool = True
 
 

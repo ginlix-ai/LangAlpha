@@ -8,6 +8,9 @@ caller. So the asker names itself once, around the work
 copied into every task started inside it, so a lazy start finishing in the
 background still carries the cause of the request that scheduled it.
 
+``services/idle_policy.py`` reads it too, to tell a person's use of a computer
+from a warm start and from unattended work.
+
 The innermost cause wins: a Chief of Staff turn reaching another computer
 records the reach, not the turn.
 """
@@ -20,6 +23,7 @@ from enum import Enum
 from datetime import datetime, timezone
 from typing import Iterator, Optional
 
+from src.server.contracts.computer_use import ComputerUse
 from src.server.contracts.turn_kinds import RunOrigin
 from src.server.models.computer_cause import Cause, Client, StartCause, StopCause
 from src.server.utils.request_client import request_client
@@ -50,18 +54,21 @@ def computer_cause(
     *,
     client: Optional[Client] | _FromRequest = FROM_REQUEST,
     detail: Optional[str] = None,
+    use: Optional[ComputerUse] = None,
 ) -> Iterator[Cause]:
     """Name what any computer start or stop inside the block is for.
 
     *client* defaults to the app the request came from. An explicit None
     stays None: a wake or a hand-off has no app, even when it runs inside
-    someone's request.
+    someone's request. *use* overrides what the use counts as, which *name*
+    decides otherwise (``idle_policy.use_of``).
     """
     cause = Cause(
         name=name,
         client=request_client() if client is FROM_REQUEST else client,
         detail=detail[:64] if detail else None,
         at=datetime.now(timezone.utc),
+        use=use,
     )
     token = _cause.set(cause)
     try:

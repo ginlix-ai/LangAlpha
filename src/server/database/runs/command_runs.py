@@ -826,6 +826,24 @@ async def computer_has_running_command(computer_id: str) -> bool:
             return bool(row and row[0])
 
 
+async def running_on(computer_id: str) -> List[Dict[str, Any]]:
+    """What the after-turn hour is judged on (``settle.is_covered``) for each
+    command still running on this computer."""
+    computer_id = normalize_uuid(computer_id)
+    if computer_id is None:
+        return []
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT conversation_thread_id, handed_off_at FROM command_runs
+                WHERE computer_id = %s AND status = 'running'
+                """,
+                (computer_id,),
+            )
+            return [dict(r) for r in await cur.fetchall()]
+
+
 async def list_for_thread(
     thread_id: str,
     *,

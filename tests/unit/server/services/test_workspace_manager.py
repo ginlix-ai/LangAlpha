@@ -6,6 +6,7 @@ idle cleanup, singleton pattern, and background cleanup tasks.
 """
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -18,12 +19,14 @@ from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 import pytest
 
 from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.attach_only import SandboxNotRunning, attaching_only
 from harness.core.sandbox.asset_gate import AssetGate
 from harness.core.sandbox.runtime import (
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
 )
+from harness.config.core import E2BConfig, IdleStopConfig, SandboxConfig
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.models.computer import ComputerStatus
 from src.server.contracts.computer_errors import SpecChangeLostError, UnknownResourceTier
@@ -42,7 +45,7 @@ from src.server.services.persistence.sync_result import (
 )
 from src.server.services.user_skills.reconcile import ReconcileStats
 from src.server.services.spec_change import SIZED_BY_OWNER
-from src.server.services.workspace_manager import WorkspaceManager
+from src.server.services.workspace_manager import _IDLE_REAP_FAILURE_LIMIT, WorkspaceManager
 from tests.computer_manager_patch import cm_patch
 from tests.unit.server.services.conftest import (
     _patch_identity,
@@ -209,11 +212,10 @@ def _make_config():
     core_config.sandbox.settings_for.side_effect = lambda kind: getattr(
         core_config.sandbox, kind
     )
-    # The idle sweep stops a machine 600s before its provider would.
-    core_config.sandbox.daytona.auto_stop_interval = 2400
+    core_config.sandbox.daytona.auto_stop_interval = 4200
     core_config.filesystem.working_directory = "/home/workspace"
     config.daytona = MagicMock(api_key="test-key", base_url="https://daytona.test")
-    config.sandbox = MagicMock(provider="daytona")
+    config.sandbox = MagicMock(provider="daytona", idle_stop=IdleStopConfig())
     config.sandbox.creatable_providers.return_value = ("daytona",)
     config.filesystem = MagicMock(working_directory="/home/workspace")
     config.skills = MagicMock(enabled=False)
@@ -228,7 +230,7 @@ def _make_config_with_tiers():
     the bare ``_make_config()`` MagicMock can't provide.
     """
     config = _make_config()
-    config.sandbox = MagicMock(provider="daytona")
+    config.sandbox = MagicMock(provider="daytona", idle_stop=IdleStopConfig())
     config.sandbox.daytona = MagicMock(
         resource_tiers={
             "standard": SimpleNamespace(cpu=1, memory=1, disk=3),
@@ -285,6 +287,8 @@ def _make_computer(computer_id=None, user_id="user-1", status="running", **overr
         "last_activity_at": now,
     }
     data.update(overrides)
+    # A person's use, unless the test says otherwise.
+    data.setdefault("attended_at", data["last_activity_at"])
     return data
 
 
@@ -1305,6 +1309,43 @@ class TestBackupFilesStrict:
 
         assert seen == [[(_STUB_COMPUTER_ID, "claim-1")] if owns else []]
         assert held == []
+
+    @pytest.mark.asyncio
+    @cm_patch(
+        "try_claim_computer_for_start",
+        AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"}),
+    )
+    @cm_patch("SessionManager")
+    @patch(f"{_PROVISIONING}.update_computer_status", AsyncMock())
+    async def test_a_rebuild_counts_as_the_use_that_met_it(self, mock_sessions):
+        """Opening a workspace whose computer has to be rebuilt first is still
+        a warm start, not a person's use."""
+        from src.server.services.computer_usage.causes import computer_cause
+        from src.server.services.idle_policy import use_now
+
+        wm = WorkspaceManager(_make_config())
+        session = _make_mock_session()
+        session.sandbox.working_dir = "/old/root"
+        binding = ComputerBinding(
+            workspace_id="workspace", computer_id=_STUB_COMPUTER_ID,
+            root_dir="/new/root", kind="daytona", provider_config={},
+        )
+        seen: list = []
+        wm._machine_has_active_tasks = AsyncMock(return_value=False)
+        wm._backup_machine_files_to_db = AsyncMock()
+        wm._recover_sandbox = AsyncMock(
+            side_effect=lambda *_a, **_k: seen.append(use_now()) or _make_mock_session()
+        )
+        mock_sessions.cleanup_session = AsyncMock()
+
+        with computer_cause("warm", client=None):
+            await wm._maybe_migrate_sandbox(
+                binding, "user-1", session,
+                {"config": {"sandbox_config_hash": "old"}, "sandbox_id": "sandbox-abc"},
+                expected_hash="new",
+            )
+
+        assert seen == ["warm"]
 
     @pytest.mark.asyncio
     @cm_patch(
@@ -2815,6 +2856,10 @@ class TestCleanupIdle:
                 "src.server.database.runs.subagent_runs.count_open_runs_for_computer",
                 new=AsyncMock(return_value=0),
             ),
+            patch(
+                f"{_LIFECYCLE}.command_holds",
+                new=AsyncMock(return_value=False),
+            ),
         ):
             yield
 
@@ -2846,6 +2891,30 @@ class TestCleanupIdle:
         mock_computers.assert_awaited_once_with("running", limit=1000, offset=0)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("used_min", "person_min", "stopped"),
+        # Minutes since anything used it and since a person did, who gets 20.
+        [(6, 600, 1), (4, 600, 0), (6, 6, 0), (6, 19, 0), (21, 21, 1)],
+    )
+    async def test_a_computer_nobody_is_waiting_on_stops_sooner(
+        self, used_min, person_min, stopped
+    ):
+        now = datetime.now(timezone.utc)
+        row = _make_computer(
+            last_activity_at=now - timedelta(minutes=used_min),
+            attended_at=now - timedelta(minutes=person_min),
+        )
+        wm = WorkspaceManager(_make_config())
+        with (
+            patch(
+                "src.server.services.workspace_manager.get_computers_by_status",
+                AsyncMock(return_value=[row]),
+            ),
+            patch.object(wm, "_stop_machine", new_callable=AsyncMock),
+        ):
+            assert await wm.cleanup_idle_workspaces() == stopped
+
+    @pytest.mark.asyncio
     @patch(
         "src.server.services.workspace_manager.get_computers_by_status",
         new_callable=AsyncMock,
@@ -2869,7 +2938,9 @@ class TestCleanupIdle:
         )
         mock_computers.return_value = [row]
         config = _make_config()
-        config.to_core_config.return_value.sandbox.ssh.auto_stop_interval = 7200
+        config.to_core_config.return_value.sandbox.ssh = SimpleNamespace(
+            auto_stop_interval=7200
+        )
         wm = WorkspaceManager(config)
         wm._machine(computer_id).session = MagicMock()
         with (
@@ -3040,6 +3111,44 @@ class TestCleanupIdle:
         mock_stop.assert_not_awaited()
         # Asked about the machine, not about a project borrowed as its handle.
         mock_active.assert_awaited_once_with(computer_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("probe", [{"return_value": True}, {"side_effect": RuntimeError}])
+    async def test_a_command_left_running_holds_the_machine_open(self, probe):
+        """An automation's turn ends on a stamp minutes old and hands off a
+        command; the sweep may look before anything stamps the machine again."""
+        row = _make_computer(last_activity_at=datetime.now(timezone.utc) - timedelta(hours=2))
+        wm = WorkspaceManager(_make_config())
+        with (
+            patch(
+                "src.server.services.workspace_manager.get_computers_by_status",
+                AsyncMock(return_value=[row]),
+            ),
+            patch(f"{_LIFECYCLE}.command_holds", AsyncMock(**probe)),
+            patch.object(wm, "_stop_machine", new_callable=AsyncMock) as mock_stop,
+        ):
+            assert await wm.cleanup_idle_workspaces() == 0
+        mock_stop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_pass_between_cleanups_asks_the_platform_nothing(self):
+        """It leaves always-on machines to the full pass, whose platform check
+        is uncached, and still stops the rest."""
+        old = datetime.now(timezone.utc) - timedelta(hours=2)
+        flagged = _make_computer(is_always_on=True, last_activity_at=old)
+        idle = _make_computer(last_activity_at=old)
+        wm = WorkspaceManager(_make_config())
+        with (
+            patch(
+                "src.server.services.workspace_manager.get_computers_by_status",
+                AsyncMock(return_value=[flagged, idle]),
+            ),
+            patch.object(wm, "_reconcile_always_on_entitlements", AsyncMock()) as reconcile,
+            patch.object(wm, "_stop_machine", new_callable=AsyncMock) as mock_stop,
+        ):
+            assert await wm.cleanup_idle_workspaces(reconcile=False) == 1
+        reconcile.assert_not_awaited()
+        assert mock_stop.await_args.args == (idle["computer_id"],)
 
     # --- always-on entitlement reconciliation (bundled into the idle sweep) ---
 
@@ -3212,6 +3321,11 @@ class TestTheIdleSweepAndALaggingShadow:
     def teardown_method(self):
         WorkspaceManager.reset_instance()
 
+    @pytest.fixture(autouse=True)
+    def _no_command_running(self):
+        with patch(f"{_LIFECYCLE}.command_holds", AsyncMock(return_value=False)):
+            yield
+
     @pytest.mark.asyncio
     @patch(
         "src.server.services.workspace_manager.get_computers_by_status",
@@ -3300,10 +3414,10 @@ class TestTheIdleSweepAndALaggingShadow:
                 logging.WARNING, logger="src.server.services.workspace_manager"
             ),
         ):
-            for _ in range(6):
+            for _ in range(_IDLE_REAP_FAILURE_LIMIT + 3):
                 assert await wm.cleanup_idle_workspaces() == 0
 
-        assert stop.await_count == 3
+        assert stop.await_count == _IDLE_REAP_FAILURE_LIMIT
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert "the provider is down" in warnings[0].message
@@ -3313,7 +3427,7 @@ class TestTheIdleSweepAndALaggingShadow:
         wm._machine(computer_id).idle_reap_backoff_until = 0.0
         with idle, patch.object(wm, "_stop_machine", stop):
             await wm.cleanup_idle_workspaces()
-        assert stop.await_count == 4
+        assert stop.await_count == _IDLE_REAP_FAILURE_LIMIT + 1
 
     @pytest.mark.asyncio
     @patch(
@@ -4038,15 +4152,27 @@ class TestGetSessionIfRunning:
         wm.get_session_for_workspace.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_a_running_computer_is_attached(self):
+    async def test_a_running_computer_is_attached_as_a_read_that_does_not_keep_it_up(self):
         wm = self._manager(RuntimeState.RUNNING)
+        attached = wm.get_session_for_workspace.return_value
+        wm.get_session_for_workspace.side_effect = lambda *_, **__: attaching_only() and attached
         with patch(
             "src.server.services.workspace_manager.get_computer_for_workspace",
             AsyncMock(return_value=_make_computer(status="running")),
         ):
             session = await wm.get_session_if_running("ws-1", user_id="user-1")
-        assert session is wm.get_session_for_workspace.return_value
+        assert session is attached
         wm.get_session_for_workspace.assert_awaited_once_with("ws-1", user_id="user-1")
+
+    @pytest.mark.asyncio
+    async def test_one_that_stops_before_it_is_attached_reads_as_not_running(self):
+        wm = self._manager(RuntimeState.RUNNING)
+        wm.get_session_for_workspace.side_effect = SandboxNotRunning
+        with patch(
+            "src.server.services.workspace_manager.get_computer_for_workspace",
+            AsyncMock(return_value=_make_computer(status="running")),
+        ):
+            assert await wm.get_session_if_running("ws-1", user_id="user-1") is None
 
 
 # ---------------------------------------------------------------------------
@@ -5064,7 +5190,7 @@ class TestSandboxRecovery:
             call_order.append("status")
             return {"workspace_id": ws_id}
 
-        async def record_activity(workspace_id):
+        async def record_activity(workspace_id, *, use):
             call_order.append("activity")
 
         mock_status.side_effect = record_status
@@ -5080,7 +5206,7 @@ class TestSandboxRecovery:
         status_kwargs = mock_status.await_args.kwargs
         assert status_kwargs["status"] == "running"
         assert status_kwargs["workspace_id"] == ws_id
-        mock_activity.assert_awaited_once_with(ws_id)
+        mock_activity.assert_awaited_once_with(ws_id, use="person")
 
         # Ordering must match _recover_sandbox: status flip first, then
         # activity stamp. Reversing the order would leave a larger window
@@ -5198,6 +5324,100 @@ class TestAnAttachRestartsTheIdleClock:
         WorkspaceManager.reset_instance()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("cause", "stamps"),
+        [("files", ["person"]), ("compact", ["person"]), ("warm", ["warm"]), (None, [])],
+    )
+    async def test_a_use_that_finds_the_machine_up_is_recorded(self, cause, stamps):
+        """A session this worker holds attaches nothing, so the use has to be
+        recorded by the acquire: a file save, a compaction and a click in the
+        app all rely on it. An acquire nothing named is no use."""
+        from src.server.services.computer_usage.causes import computer_cause
+
+        manager = WorkspaceManager.get_instance(config=_make_config())
+        ws_id = str(uuid.uuid4())
+        session = _make_mock_session()
+        manager._put_session(_STUB_COMPUTER_ID, session, workspace_id=ws_id)
+        manager._take_valid_cached_session = AsyncMock(
+            side_effect=lambda binding, mark: (binding, session)
+        )
+        manager._sync_cooldown_ok = MagicMock(return_value=True)
+        manager._apply_session_mcp = AsyncMock()
+        manager._workspace_tool_view = MagicMock(
+            return_value=MagicMock(outdated=MagicMock(return_value=False))
+        )
+        manager._freeze_tool_view = MagicMock()
+        with (
+            patch(f"{_LIFECYCLE}.stamp_running_computer", AsyncMock(return_value=True)) as stamp,
+            computer_cause(cause, client=None) if cause else contextlib.nullcontext(),
+        ):
+            assert await manager._acquire_session(ws_id, user_id="user-1") is session
+        assert stamp.await_args_list == [
+            call(_STUB_COMPUTER_ID, use=a, cooldown=True) for a in stamps
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ready", [True, False])
+    @cm_patch("db_get_workspace")
+    async def test_a_use_that_joins_this_workers_own_start_leaves_it_alone(self, mock_get_ws, ready):
+        """The sandbox is coming up, or up with its files being restored, but
+        the row still reads starting: no stop took it. Dropping the session
+        would drop the claim that ends the start. The use counts as its own,
+        not as what began the start."""
+        from src.server.services.computer_usage.causes import computer_cause
+
+        manager = WorkspaceManager.get_instance(config=_make_config())
+        ws_id = str(uuid.uuid4())
+        session = _make_mock_session()
+        session.sandbox.is_ready = MagicMock(return_value=ready)
+        session.sandbox.has_failed = MagicMock(return_value=False)
+        manager._put_session(_STUB_COMPUTER_ID, session, workspace_id=ws_id)
+        manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = MagicMock()
+        manager._take_valid_cached_session = AsyncMock(
+            side_effect=lambda binding, mark: (binding, session)
+        )
+        manager._retire_session = AsyncMock()
+
+        class Joined(Exception):
+            pass
+
+        mock_get_ws.side_effect = Joined
+        with (
+            # What the row answers while it reads starting.
+            patch(f"{_LIFECYCLE}.stamp_running_computer", AsyncMock(return_value=False)),
+            patch(f"{_LIFECYCLE}.update_computer_activity", AsyncMock()) as used,
+            computer_cause("turn", client=None),
+            pytest.raises(Joined) if ready else contextlib.nullcontext(),
+        ):
+            await manager._acquire_session(ws_id, user_id="user-1")
+        manager._retire_session.assert_not_awaited()
+        used.assert_awaited_once_with(_STUB_COMPUTER_ID, use="person")
+
+    @pytest.mark.asyncio
+    @cm_patch("db_get_workspace")
+    @patch(f"{_LIFECYCLE}.stamp_running_computer", new_callable=AsyncMock)
+    async def test_a_held_session_a_stop_beat_is_not_handed_out(self, mock_stamp, mock_get_ws):
+        """Another worker claimed the stop after this one checked its session:
+        a file save on it would write to a computer being torn down."""
+        from src.server.services.computer_usage.causes import computer_cause
+
+        manager = WorkspaceManager.get_instance(config=_make_config())
+        ws_id = str(uuid.uuid4())
+        held, restarted = _make_mock_session(), _make_mock_session()
+        manager._put_session(_STUB_COMPUTER_ID, held, workspace_id=ws_id)
+        manager._take_valid_cached_session = AsyncMock(
+            side_effect=lambda binding, mark: (binding, held)
+        )
+        mock_get_ws.return_value = _make_workspace(workspace_id=ws_id, status="stopping")
+        mock_stamp.return_value = False
+        manager._await_stop_and_retry = AsyncMock(return_value=restarted)
+
+        with computer_cause("files", client=None):
+            assert await manager._acquire_session(ws_id, user_id="user-1") is restarted
+        manager._await_stop_and_retry.assert_awaited_once()
+        assert manager._cached_session(_STUB_COMPUTER_ID) is None
+
+    @pytest.mark.asyncio
     @cm_patch("db_get_workspace")
     @cm_patch("SessionManager")
     @cm_patch("update_workspace_activity")
@@ -5214,7 +5434,7 @@ class TestAnAttachRestartsTheIdleClock:
         mock_session_mgr.get_session.return_value = session
         reconnected_at_stamp = []
 
-        def stamp(_computer_id):
+        def stamp(_computer_id, *, use):
             reconnected_at_stamp.append(session.initialize.await_count)
             return True
 
@@ -5223,7 +5443,7 @@ class TestAnAttachRestartsTheIdleClock:
         await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         session.initialize.assert_awaited_once()
-        mock_stamp.assert_awaited_once_with(_STUB_COMPUTER_ID)
+        mock_stamp.assert_awaited_once_with(_STUB_COMPUTER_ID, use="person")
         assert reconnected_at_stamp == [0]
 
     @pytest.mark.asyncio
@@ -5872,7 +6092,7 @@ class TestIntermediateStartingStatus:
             call_order.append(("status", kwargs))
             return {"workspace_id": ws_id}
 
-        async def record_activity(workspace_id):
+        async def record_activity(workspace_id, *, use):
             call_order.append(("activity", {"workspace_id": workspace_id}))
 
         mock_status.side_effect = record_status
@@ -5911,7 +6131,7 @@ class TestIntermediateStartingStatus:
         mock_session_mgr.get_session.return_value = lazy_session
         mock_status.return_value = {"workspace_id": ws_id}
 
-        async def slow_stamp(_workspace_id):
+        async def slow_stamp(_workspace_id, *, use):
             await asyncio.sleep(0.4)
 
         mock_activity.side_effect = slow_stamp
@@ -11292,24 +11512,32 @@ def _local_lifecycle_capacity(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "kind, interval, stops_at",
+    "kind, readiness, settings, stays",
     [
-        # The provider stops these itself, so the sweep runs ten minutes ahead.
-        ("daytona", 1800, 1200),
-        ("e2b", 1500, 900),
-        # No provider stop to run ahead of: the setting is the sweep's.
-        ("ssh", 7200, 7200),
-        ("docker", 3600, 3600),
-        # Never under five minutes.
-        ("daytona", 600, 300),
+        ("daytona", None, {"auto_stop_interval": 4200}, (300, 300, 1200)),
+        ("daytona", "balanced", {"auto_stop_interval": 4200}, (300, 300, 1200)),
+        ("daytona", "saver", {"auto_stop_interval": 4200}, (120, 300, 300)),
+        ("daytona", "ready", {"auto_stop_interval": 4200}, (300, 600, 3600)),
+        # A provider that stops the sandbox itself is beaten to it by ten minutes.
+        ("daytona", "ready", {"auto_stop_interval": 1800}, (300, 600, 1200)),
+        ("e2b", "ready", E2BConfig(max_timeout=3600), (300, 600, 3000)),
+        ("daytona", "ready", {"auto_stop_interval": 600}, (300, 300, 300)),
+        # Docker has no stop of its own to run ahead of.
+        ("docker", "ready", {"auto_stop_interval": 3600}, (300, 600, 3600)),
+        # An interval of nothing is still a stay, not a computer never stopped.
+        ("docker", "ready", {"auto_stop_interval": 0}, (300, 300, 300)),
+        # The user's own machine is never stopped, so their pick is not for it.
+        ("ssh", "saver", {"auto_stop_interval": 7200}, (7200, 7200, 7200)),
     ],
 )
-def test_the_idle_sweep_runs_ahead_only_of_a_provider_that_stops_itself(
-    kind, interval, stops_at
+def test_a_computer_gets_its_owners_profile_as_far_as_the_provider_allows(
+    kind, readiness, settings, stays
 ):
     manager = SimpleNamespace(
-        _provider_settings=lambda kind, overrides: SimpleNamespace(
-            auto_stop_interval=interval
-        )
+        config=SimpleNamespace(sandbox=SandboxConfig()),
+        _provider_settings=lambda kind, overrides: (
+            SimpleNamespace(**settings) if isinstance(settings, dict) else settings
+        ),
     )
-    assert WorkspaceManager._idle_timeout_for(manager, {"kind": kind}) == stops_at
+    got = WorkspaceManager._idle_stays(manager, {"kind": kind, "readiness": readiness})
+    assert (got.unattended, got.warm, got.inactive) == stays

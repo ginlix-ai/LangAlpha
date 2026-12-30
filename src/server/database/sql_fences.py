@@ -143,7 +143,8 @@ _COMPUTER_COLUMNS = (
     "computer_id", "user_id", "kind", "provider_ref", "name", "is_primary",
     "status", "resource_tier", "is_always_on", "platform_secret_version",
     "mcp_config_version", "root_dir", "layout_version", "origin_workspace_id",
-    "provider_config", "artifacts", "last_activity_at", "stopped_at",
+    "provider_config", "artifacts", "last_activity_at", "attended_at", "warmed_at",
+    "stopped_at",
     "created_at", "updated_at", "config", "disk_total_bytes", "disk_used_bytes",
     "disk_free_bytes", "disk_measured_at", "disk_sandbox_ref", "spec_change",
     "files_backup", "start_failure", "toolset_version",
@@ -168,6 +169,38 @@ def computer_cols(alias: str = "", *, named: str = "") -> str:
 
 # One column list keeps every dict_row result shape consistent.
 COMPUTER_COLS = computer_cols()
+
+
+def readiness_col(computers: str = "computers") -> str:
+    """The owner's ``other_preference.computer_readiness`` as ``readiness``, for
+    every read the idle rule judges (``services/idle_policy.py``). Not in
+    ``COMPUTER_COLS``, which the writes return from rows of their own.
+    ``computers`` is the table, or its alias in the query."""
+    return (
+        "(SELECT p.other_preference ->> 'computer_readiness' FROM user_preferences p"
+        f" WHERE p.user_id = {computers}.user_id) AS readiness"
+    )
+
+
+def activity_stamp(alias: str = "", *, now: str = "NOW()") -> tuple[str, str]:
+    """The SET list and WHERE clause that count a use of a computer.
+
+    Both read ``%(use)s``, a ``ComputerUse``: every use moves
+    ``last_activity_at``, a person's ``attended_at`` too, a warm start's
+    ``warmed_at``. Each stamp has its own 60 seconds, so a person's turn just
+    after an automation's is still recorded as theirs.
+    """
+    c = f"{alias}." if alias else ""
+    stale = f"{now} - INTERVAL '60 seconds'"
+    own = {"attended_at": "%(use)s = 'person'", "warmed_at": "%(use)s = 'warm'"}
+    return (
+        f"last_activity_at = {now}, "
+        + ", ".join(f"{at} = CASE WHEN {is_it} THEN {now} ELSE {c}{at} END" for at, is_it in own.items()),
+        f"({c}last_activity_at IS NULL OR {c}last_activity_at < {stale}"
+        + "".join(f" OR ({is_it} AND ({c}{at} IS NULL OR {c}{at} < {stale}))" for at, is_it in own.items())
+        + ")",
+    )
+
 
 def advisory_key(domain: str, *parts: str) -> int:
     """sha256("domain|part|part")[:8] as a signed bigint for pg advisory locks."""

@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 
 from harness.config.core import (
+    IdleStopConfig,
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -327,6 +328,17 @@ class TestE2BConfig:
         )
         assert cfg.e2b.max_timeout == 86400
         assert cfg.e2b.auto_stop_interval == E2BConfig().auto_stop_interval
+
+    def test_a_profile_set_in_yaml_leaves_the_others_at_their_defaults(self):
+        ready = {"unattended": 60, "warm": 600, "inactive": 7200}
+        cfg = create_sandbox_config({"sandbox": {"idle_stop": {"ready": ready}}})
+        assert cfg.idle_stop.profile("ready").model_dump() == ready
+        assert cfg.idle_stop.profile(None) == cfg.idle_stop.balanced == IdleStopConfig().balanced
+
+    def test_a_profile_that_keeps_an_automations_computer_longest_is_refused(self):
+        upside_down = {"unattended": 900, "warm": 600, "inactive": 1200}
+        with pytest.raises(ValueError, match="unattended <= warm <= inactive"):
+            create_sandbox_config({"sandbox": {"idle_stop": {"saver": upside_down}}})
 
     def test_autodetects_e2b_only_from_its_key(self, monkeypatch):
         assert create_sandbox_config({"sandbox": {}}).provider == "docker"

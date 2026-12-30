@@ -86,8 +86,7 @@ class ToolsetSweeper(JitteredSweeper):
         computer_id = str(row["computer_id"])
         # The reaper's own reading, so a computer it is about to stop for being
         # idle is not kept awake at the provider by a download.
-        last_activity = row.get("last_activity_at") or row.get("updated_at")
-        if not await keeps_running({**row, "last_activity": last_activity}):
+        if not await keeps_running(row):
             return True
         async with clock.claim(computer_id, str(row["provider_ref"])) as claim:
             if claim.verdict is toolset.Verdict.NO_REDIS:

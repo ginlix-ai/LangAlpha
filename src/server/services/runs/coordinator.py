@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.contracts.status import run_end_stopper, unreachable_facts
-from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin
+from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin, run_origin
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.lifecycle import (  # re-exported for callers
     AttemptConflictError,
@@ -905,9 +905,12 @@ class RunCoordinator:
             return
         try:
             from src.server.database.workspace import update_workspace_activity
+            from src.server.services.idle_policy import use_of
 
             spawn_protected(
-                update_workspace_activity(str(workspace_id)),
+                update_workspace_activity(
+                    str(workspace_id), use=use_of(run_origin(meta, None))
+                ),
                 f"turn-end-activity-{workspace_id}",
             )
         except Exception:

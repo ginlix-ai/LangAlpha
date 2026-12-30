@@ -827,6 +827,8 @@ harness.config.core.DaytonaV2Config
 harness.config.core.DockerConfig
 harness.config.core.E2BConfig
 harness.config.core.FilesystemConfig
+harness.config.core.IdleStays
+harness.config.core.IdleStopConfig
 harness.config.core.KindsInReach
 harness.config.core.LocalConfig
 harness.config.core.LoggingConfig

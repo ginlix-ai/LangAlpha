@@ -474,7 +474,22 @@ export interface ComputerProvidersResponse {
   tunnels: boolean;
   /** Whether a pairing here gives a command that adds a Windows PC. */
   windows?: boolean;
+  /** How long a hosted computer stays up unused, by the readiness its owner
+   *  picked; null where the server stops none, absent from an older server. */
+  idle_stop?: IdleStopProfiles | null;
 }
+
+/** Minutes a hosted computer stays up, by what used it last. */
+export interface IdleStayMinutes {
+  /** An automation's or a wakeup's turn. */
+  unattended: number;
+  /** A start ahead of a message that never came. */
+  warm: number;
+  /** Its owner's own use. */
+  inactive: number;
+}
+
+export type IdleStopProfiles = Record<'saver' | 'balanced' | 'ready', IdleStayMinutes>;
 
 // --- Workspace move ---
 

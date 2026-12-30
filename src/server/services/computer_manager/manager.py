@@ -111,6 +111,7 @@ class ComputerManager(
         self._mcp_discovery_tasks: set[asyncio.Task] = set()
 
         self._cleanup_task: Optional[asyncio.Task] = None
+        self._idle_task: Optional[asyncio.Task] = None
         self._left_folders_task: Optional[asyncio.Task] = None
         self._usage_task: Optional[asyncio.Task] = None
         self._stuck_stopping_task: Optional[asyncio.Task] = None
@@ -175,6 +176,7 @@ class ComputerManager(
             t
             for t in (
                 self._cleanup_task,
+                self._idle_task,
                 self._left_folders_task,
                 self._usage_task,
                 self._stuck_stopping_task,
@@ -191,7 +193,7 @@ class ComputerManager(
                 await task
             except asyncio.CancelledError:
                 pass
-        self._cleanup_task = self._left_folders_task = self._usage_task = None
+        self._cleanup_task = self._idle_task = self._left_folders_task = self._usage_task = None
         self._stuck_stopping_task = self._paused_memory_task = self._kind_moves_task = None
 
         for task in list(self._mcp_discovery_tasks):

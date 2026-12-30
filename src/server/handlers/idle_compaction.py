@@ -11,7 +11,7 @@ Nothing is fired on a thread with a step waiting on the user, whose answer a
 write would leave nothing to resume, or with anything set to report back to
 it, whose wake turn should find the context as the agent left it. The
 computer is used only while it runs and is never kept up by the firing,
-except one the idle sweep stops, which stops long before any firing: with
+except one the idle sweep stops, which has mostly stopped by any firing: with
 ``idle_compact.start_computer`` on, the firing acquires it as a turn does,
 starting it where it is stopped, and the sweep stops it after
 (``_hold_computer``).
@@ -244,10 +244,10 @@ async def _hold_computer(row: dict[str, Any], thread: _Thread, settings: Compact
     """Drop the claim where the workspace's computer is not there, is stopped
     and not one the firing starts (``can_use_computer``), or is out of reach.
     One the idle sweep stops is acquired as a turn acquires it, started where
-    it is stopped: that counts as its use, so the sweep keeps it for a whole
-    idle timeout, past any summary's budget, and stops it after by its own
-    rules, which see every other use of it. Any other is used only while it
-    runs."""
+    it is stopped. Nobody is there, so that counts as a warm start ahead of
+    their next message: the sweep keeps it past a summary's budget
+    (``compaction_timeout``) and stops it after by its own rules, which see
+    every other use of it. Any other is used only while it runs."""
     from src.server.services.ssh_tunnel_reach import computer_unreachable
     from src.server.services.workspace_manager import WorkspaceManager
 
@@ -259,7 +259,7 @@ async def _hold_computer(row: dict[str, Any], thread: _Thread, settings: Compact
     if not starts_computer(computer, settings):
         return
     try:
-        with computer_cause("compact", client=None, detail="idle"):
+        with computer_cause("compact", client=None, detail="idle", use="warm"):
             await WorkspaceManager.get_instance().get_session_for_workspace(thread.runs_in, user_id=row["user_id"])
     except Exception as e:
         logger.warning("[Compaction] idle start failed thread_id=%s: %s", row["thread_id"], e)

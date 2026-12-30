@@ -28,7 +28,7 @@ def _row(computer_id: str) -> dict:
         "provider_config": {"tunnel": "tun-1"},
         "root_dir": "~/langalpha",
         "is_always_on": False,
-        "last_activity": None,
+        "last_activity_at": None,
     }
 
 

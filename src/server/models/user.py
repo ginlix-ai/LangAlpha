@@ -102,6 +102,11 @@ def normalize_instrument_type(v: Any) -> Any:
     return v
 
 
+# The profile for how long the user's hosted computers stay up unused
+# (``services/idle_policy.py``, ``IdleStopConfig``).
+Readiness = Literal["saver", "balanced", "ready"]
+
+
 # =============================================================================
 # JSONB Schema Models (for validation)
 # =============================================================================
@@ -216,6 +221,14 @@ class OtherPreference(BaseModel):
             "What Claude Code turns do once the Claude plan is used up: stop "
             "and wait for it to reset, or go on on the account's usage "
             "credits; absent means stop."
+        ),
+    )
+    computer_readiness: Optional[Readiness] = Field(
+        None,
+        description=(
+            "How long the user's hosted computers stay up unused: 'saver' the "
+            "shortest, 'ready' the longest; absent means 'balanced'. GET "
+            "/computers/providers gives each one's minutes."
         ),
     )
 

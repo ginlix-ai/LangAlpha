@@ -7,6 +7,8 @@ hands back at all: Home's computer answering, nothing of Home's running, the
 per-user lock held, and a failure retried later rather than at once.
 """
 
+import asyncio
+import contextlib
 import io
 import subprocess
 import tarfile
@@ -16,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services import home_handback, home_handback_transfer
 from src.server.services.home_handback_transfer import Moved
 
@@ -951,3 +954,64 @@ async def test_the_seed_check_reads_no_further_than_the_seed(grown, which):
 
     assert seeded is (not grown)
     assert read.count("more") <= 1
+
+
+@pytest.mark.asyncio
+async def test_a_long_copy_keeps_each_computer_up_while_it_works_on_it(monkeypatch):
+    """The idle sweep sees no turn or command in a hand-back, so a copy that
+    outlasts the automation's stay has to go on counting as use: of the
+    stand-in's computer until its files are off it, and of Home's, which may
+    be a cloud one by now, to the end."""
+    beats = []
+    manager = MagicMock()
+
+    async def keep(workspace_id, sandbox_id, *, runtime, use):
+        beats.append((workspace_id, sandbox_id, use))
+        if len(beats) == 1:
+            raise RuntimeError("one missed beat ends nothing")
+        return True
+
+    manager.keep_sandbox_alive = keep
+    ran = AsyncMock(return_value=MagicMock(exit_code=0, stdout=""))
+    home, cloud = MagicMock(id="sb-home", exec=ran), MagicMock(id="sb-cloud", exec=ran)
+    of_home = (get_home_workspace_id(USER), "sb-home", "unattended")
+    of_cloud = ("ws-stand-in", "sb-cloud", "unattended")
+
+    async def until_both(first, second):
+        async with asyncio.timeout(5):
+            while beats.count(first) < 3 or beats.count(second) < 3:
+                await asyncio.sleep(0.001)
+
+    async def pack(*_a):
+        await until_both(of_home, of_cloud)
+
+    async def to_home(*_a):
+        beats.clear()
+        await until_both(of_home, of_home)
+        assert of_cloud not in beats
+        raise RuntimeError("far enough")
+
+    t = home_handback_transfer
+    monkeypatch.setattr(t, "_KEEP_UP_EVERY_S", 0.001)
+    monkeypatch.setattr(t, "_folder_of", AsyncMock(side_effect=[(home, "/home"), (cloud, "/f")]))
+    monkeypatch.setattr(t, "_download", AsyncMock(side_effect=lambda _r, _p, dest, _c: dest.write_bytes(b"")))
+    monkeypatch.setattr(t, "parse_listing", lambda _raw: ({}, []))
+    monkeypatch.setattr(
+        t, "pick_files",
+        lambda *_a: MagicMock(chosen={"a.md": (1, 1.0)}, too_large=[], deferred=[], unchanged={}),
+    )
+    monkeypatch.setattr(t, "_pack_on_cloud", pack)
+    monkeypatch.setattr(
+        t, "rebuild_archive", lambda *_a: Moved(carried={"a.md": (1, 1.0)}),
+    )
+    monkeypatch.setattr(t, "_upload_in_parts", to_home)
+
+    with (
+        patch("src.server.services.workspace_manager.WorkspaceManager.get_instance", return_value=manager),
+        patch("src.server.database.workspace_folders.workspace_folder_in_use", lambda _id: contextlib.nullcontext()),
+        patch("src.server.database.home_workspace.get_home_stand_in_id", return_value="ws-stand-in"),
+        pytest.raises(RuntimeError, match="far enough"),
+    ):
+        await t.move_into_home(USER, {}, base="b", day="d")
+
+    assert set(beats) == {of_home}

@@ -58,6 +58,7 @@ from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import browser_settings, browser_view, toolset
 from src.server.services.computer_usage.events import note_start_path
 from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.idle_policy import use_now
 from src.server.ports.workspace_layout import (
     layout_from_binding,
     WorkspaceLayoutUnavailable,
@@ -817,7 +818,7 @@ class ProvisioningMixin:
         # a spec change settles failed and reverts the tier over a machine
         # already built at the target size.
         try:
-            await update_workspace_activity(workspace_id)
+            await update_workspace_activity(workspace_id, use=use_now())
         except Exception as e:
             logger.warning(
                 f"Recovered workspace {workspace_id} but could not stamp activity: {e}"
@@ -1604,7 +1605,7 @@ class ProvisioningMixin:
         # meanwhile stopped.
         owns_claim = binding.start_claim is None
         if owns_claim:
-            with computer_cause("rebuild"):
+            with computer_cause("rebuild", use=use_now()):
                 claimed = await try_claim_computer_for_start(
                     binding.computer_id,
                     from_status="running",
@@ -1686,7 +1687,7 @@ class ProvisioningMixin:
                 await self._end_replaced_usage_run(binding.computer_id, old_sandbox_id)
 
                 core_config = self._core_config_for(binding)
-                with computer_cause("rebuild"):
+                with computer_cause("rebuild", use=use_now()):
                     new_session = await self._recover_sandbox(binding, user_id, core_config)
             except (Exception, asyncio.CancelledError):
                 # stopped permits recovery from the backup; error would block starts.

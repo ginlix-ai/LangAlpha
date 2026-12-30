@@ -212,7 +212,7 @@ async def snapshot_reader(
     workspace_id = str(workspace["workspace_id"])
     if workspace.get("status") == "running":
         if mode is ReadMode.OWNER:
-            async with acquire_sandbox_to_change(workspace_id, user_id) as (
+            async with acquire_sandbox_to_change(workspace_id, user_id, reading=True) as (
                 sandbox,
                 held,
             ):

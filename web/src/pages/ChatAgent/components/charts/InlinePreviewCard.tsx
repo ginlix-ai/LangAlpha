@@ -29,11 +29,18 @@ const APP_ACTIONS = packAppActions('chat.appActions', chatParts);
 // Module-level deduplication: share a single in-flight health check per (workspaceId, port)
 const inflightChecks = new Map<string, Promise<{ reachable: boolean; checked_at: number }>>();
 
+/** Whether the user is in a frame of this page, as a preview is: what they do
+ *  there never reaches the app, whose own clicks and keys keep the computer up
+ *  (`useWarmOnInteraction`). */
+function workingInAFrame() {
+  return document.hasFocus() && document.activeElement instanceof HTMLIFrameElement;
+}
+
 function deduplicatedHealthCheck(workspaceId: string, port: number) {
   const key = `${workspaceId}:${port}`;
   const existing = inflightChecks.get(key);
   if (existing) return existing;
-  const promise = checkPreviewHealth(workspaceId, port).finally(() => {
+  const promise = checkPreviewHealth(workspaceId, port, workingInAFrame()).finally(() => {
     inflightChecks.delete(key);
   });
   inflightChecks.set(key, promise);
@@ -93,10 +100,10 @@ export function InlinePreviewCard({ artifact, onClick }: InlineCardProps): React
     }
   }, [workspaceId, port]);
 
-  // Checked on mount and every 2 minutes, but only while the page is visible:
-  // a live answer counts as use of the computer, so a tab left open in the
-  // background must not keep it from stopping when idle. Coming back checks
-  // at once if the last answer is older than one interval.
+  // Checked on mount and every 2 minutes, but only while the page is visible.
+  // A live answer counts as use of the computer only while the user is in a
+  // preview: a chat left open must not keep it from stopping when idle. Coming
+  // back checks at once if the last answer is older than one interval.
   useEffect(() => {
     const intervalMs = 2 * 60 * 1000;
     let lastCheck = 0;

@@ -162,11 +162,13 @@ def create_sandbox_config(
         DaytonaV2Config,
         DockerConfig,
         E2BConfig,
+        IdleStopConfig,
         LocalConfig,
         SandboxConfig,
         SSHConfig,
     )
 
+    idle_stop = IdleStopConfig()
     if "sandbox" in config_data:
         sandbox_data = config_data["sandbox"]
         # Without a section, the credentials still come from the environment:
@@ -183,6 +185,7 @@ def create_sandbox_config(
         )
         ssh_cfg = SSHConfig.from_section(sandbox_data.get("ssh"))
         local_cfg = LocalConfig(**(sandbox_data.get("local") or {}))
+        idle_stop = IdleStopConfig(**(sandbox_data.get("idle_stop") or {}))
         platform_secrets = sandbox_data.get("platform_secrets") or []
         offered_providers = sandbox_data.get("offered_providers") or []
         paced = {
@@ -217,6 +220,7 @@ def create_sandbox_config(
         offered_providers=offered_providers,
         daytona=daytona_cfg,
         daytona_v2=daytona_v2_cfg,
+        idle_stop=idle_stop,
         e2b=e2b_cfg,
         docker=docker_cfg,
         ssh=ssh_cfg,

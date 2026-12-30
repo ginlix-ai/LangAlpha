@@ -52,6 +52,7 @@ from src.server.services.computer_wait_actions import waited_already
 from src.server.services.computer_wait import ComputerWait
 from src.server.services.computer_watch import TurnComputerWatch
 from src.server.services.computer_usage.causes import computer_cause, turn_cause
+from src.server.services.idle_policy import use_of
 from src.server.services.history.window import runs_held
 from src.server.services.llm.claude_code import run_stamp
 from src.server.services.runs.pending_input import (
@@ -1000,7 +1001,7 @@ async def astream_agent_workflow(
 
         # Fire-and-forget: update workspace activity (conditional SQL, skip if <60s)
         _fire_and_forget(
-            update_workspace_activity(runs_in),
+            update_workspace_activity(runs_in, use=use_of(turn_cause_name)),
             name=f"update_activity_{runs_in[:8]}",
         )
         # A person's former memos are filed into their Drive wherever it is
@@ -1088,51 +1089,53 @@ async def astream_agent_workflow(
         # The user's other computers this turn's calls run on, which its end
         # backs up beside its own.
         reached_computers: set[str] = set()
-        agent_graph = await build_agent_graph_with_session(
-            session=session,
-            config=config,
-            # Optional structural gate: builds the agent without
-            # Task/TaskOutput. Task report-back turns don't set it (they
-            # need TaskOutput to fetch the result); their re-announce
-            # recursion is handled by the outbox's ledger arbitration.
-            disable_subagents=bool(request.disable_subagents),
-            operation_callback=None,
-            # I2: the run's fenced session-bound saver when the WriterGuard
-            # is active; the global pooled saver otherwise.
-            checkpointer=run_handle.checkpointer,
-            background_registry=background_registry,
-            # I2 (2.4e): the guard doubles as the task-namespace fence —
-            # each background subagent takes exclusive N(thread, task:id) on
-            # the run's pinned session before it may write.
-            namespace_owner=run_handle.guard,
-            **inputs.build_kwargs(
-                turn=TurnIds(
-                    user_id=user_id,
-                    workspace_id=workspace_id,
-                    thread_id=thread_id,
-                    run_id=run_id,
-                    turn_index=run_handle.turn_index,
-                )
-            ),
-            turn_context=turn_context,
-            # A port, not a value: the switch can flip mid-turn from any
-            # worker, so the agent re-reads the row on every call.
-            subagent_switch=partial(read_thread_subagents_allowed, thread_id),
-            window_coverage=partial(
-                runs_held, thread_id, start=ThreadStart.of(prior_thread.fork)
-            ),
-            cancel_notices=ThreadCancelNotices(thread_id, turn_context.tool_timezone),
-            reached_computers=reached_computers,
-            computer_watch=(
-                None
-                if computer_wait.offline
-                else TurnComputerWatch(
-                    thread_id=thread_id,
-                    run_id=run_id,
-                    pauses=not reads_stop_as_answer(request.platform),
-                )
-            ),
-        )
+        # Under the turn's cause, which its reach to other computers keeps.
+        with computer_cause(turn_cause_name, client=turn_client):
+            agent_graph = await build_agent_graph_with_session(
+                session=session,
+                config=config,
+                # Optional structural gate: builds the agent without
+                # Task/TaskOutput. Task report-back turns don't set it (they
+                # need TaskOutput to fetch the result); their re-announce
+                # recursion is handled by the outbox's ledger arbitration.
+                disable_subagents=bool(request.disable_subagents),
+                operation_callback=None,
+                # I2: the run's fenced session-bound saver when the WriterGuard
+                # is active; the global pooled saver otherwise.
+                checkpointer=run_handle.checkpointer,
+                background_registry=background_registry,
+                # I2 (2.4e): the guard doubles as the task-namespace fence —
+                # each background subagent takes exclusive N(thread, task:id) on
+                # the run's pinned session before it may write.
+                namespace_owner=run_handle.guard,
+                **inputs.build_kwargs(
+                    turn=TurnIds(
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        turn_index=run_handle.turn_index,
+                    )
+                ),
+                turn_context=turn_context,
+                # A port, not a value: the switch can flip mid-turn from any
+                # worker, so the agent re-reads the row on every call.
+                subagent_switch=partial(read_thread_subagents_allowed, thread_id),
+                window_coverage=partial(
+                    runs_held, thread_id, start=ThreadStart.of(prior_thread.fork)
+                ),
+                cancel_notices=ThreadCancelNotices(thread_id, turn_context.tool_timezone),
+                reached_computers=reached_computers,
+                computer_watch=(
+                    None
+                    if computer_wait.offline
+                    else TurnComputerWatch(
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        pauses=not reads_stop_as_answer(request.platform),
+                    )
+                ),
+            )
 
         _mark_phase("graph_build")
 

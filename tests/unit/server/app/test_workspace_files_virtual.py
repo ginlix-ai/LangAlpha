@@ -174,7 +174,7 @@ async def test_the_panel_lists_the_data_files_running_or_stopped(workspace, file
     sandbox.aglob_files = AsyncMock(return_value=GlobListing([f"{ROOT}/notes.md"]))
 
     @asynccontextmanager
-    async def _acquire(*_):
+    async def _acquire(*_, **_kw):
         yield sandbox, WORKSPACE
 
     monkeypatch.setattr(crud, "acquire_sandbox_to_change", _acquire)
@@ -264,7 +264,7 @@ def held_elsewhere(monkeypatch):
         monkeypatch.setattr(workspace_files, "db_get_workspace", read)
 
     @asynccontextmanager
-    async def _acquire(*_):
+    async def _acquire(*_, **_kw):
         raise AssertionError("a data file reached the sandbox")
         yield
 
@@ -344,7 +344,7 @@ async def test_the_panel_never_deletes_a_data_file(workspace, monkeypatch):
     sandbox.execute_bash_command = AsyncMock(side_effect=AssertionError("a data file reached rm"))
 
     @asynccontextmanager
-    async def _acquire(*_):
+    async def _acquire(*_, **_kw):
         yield sandbox, WORKSPACE
 
     monkeypatch.setattr(crud, "acquire_sandbox_to_change", _acquire)
@@ -377,7 +377,7 @@ def _sandbox_to_change(monkeypatch, probe) -> MagicMock:
     sandbox.path_write_lock = _lock
 
     @asynccontextmanager
-    async def _acquire(*_):
+    async def _acquire(*_, **_kw):
         yield sandbox, WORKSPACE
 
     monkeypatch.setattr(crud, "acquire_sandbox_to_change", _acquire)

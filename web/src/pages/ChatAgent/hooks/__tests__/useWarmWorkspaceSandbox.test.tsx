@@ -27,6 +27,7 @@ vi.mock('@/hooks/useOnboardingRoute', () => ({ useOnboardingRoute: () => ({ kind
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { api } from '@/api/client';
+import { REWARM_AFTER_MS } from '@/hooks/useWarmOnInteraction';
 import { queryKeys } from '@/lib/queryKeys';
 
 import { useWarmWorkspaceSandbox } from '../useWarmWorkspaceSandbox';
@@ -229,6 +230,38 @@ describe('useWarmWorkspaceSandbox', () => {
     await new Promise((res) => setTimeout(res, 20));
     expect(mockPost).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['another computer', 'comp-home', 1],
+    ['a computer nothing says is Home\'s', null, 1],
+    ["Home's own computer, which WarmHome keeps up", 'comp-1', 0],
+  ])('keeps a workspace warm while the user works in it, on %s', async (_where, homeComputer, again) => {
+    detail = { workspace_id: 'ws-1', status: 'running', computer_id: 'comp-1' };
+    const qc = makeClient();
+    qc.setQueryDefaults(queryKeys.workspaces.home(), { gcTime: Infinity });
+    // The shared query keeps the computer Home was first read on.
+    qc.setQueryData(queryKeys.workspaces.home(), { workspace_id: 'home-1', computer_id: 'comp-first' });
+    qc.setQueryDefaults(queryKeys.workspaces.detail('home-1'), { gcTime: Infinity });
+    qc.setQueryData(queryKeys.workspaces.detail('home-1'), { workspace_id: 'home-1', computer_id: homeComputer });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const press = () => act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    });
+
+    renderHook(() => useWarmWorkspaceSandbox('ws-1'), { wrapper: wrapper(qc) });
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+
+    // Opening it warmed it, so the first keys ask for nothing.
+    now += REWARM_AFTER_MS - 1;
+    await press();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+
+    now += 1;
+    await press();
+    expect(mockPost).toHaveBeenCalledTimes(1 + again);
+    clock.mockRestore();
   });
 
   it('opens the events SSE stream after mount', async () => {

@@ -56,7 +56,10 @@ from src.server.services.computer_manager._providers import host_outage_of
 from src.server.services.computer_manager._sync_turn import wait_for_sync
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import ComputerBinding
+from src.server.services.commands.settle import command_holds
+from src.server.services.computer_usage.causes import current_cause
 from src.server.services.computer_usage.events import note_stop_phases
+from src.server.services.idle_policy import use_now
 from src.server.services.own_machine_status import away_failure, mark_away, same_machine
 from src.server.services.ssh_computers import SSH_KIND
 from src.server.services.ssh_tunnel_reach import tunnel_of
@@ -152,6 +155,35 @@ class SessionLifecycleMixin:
         return await executor.has_active_tasks_for_computer(
             computer_id, workspace_id=workspace_id
         )
+
+    async def _record_use(self, computer_id: str) -> bool:
+        """Record what the running work's cause makes of a computer found up;
+        a start or a cold attach stamps itself. False when a stop took it."""
+        if current_cause() is None or attaching_only():
+            return True
+        if self._pending_lazy_start(computer_id):
+            # Up, but this worker's own start has yet to promote the row, so it
+            # reads starting: no stop took it, and only the start ends that.
+            await update_computer_activity(computer_id, use=use_now())
+            return True
+        return await stamp_running_computer(computer_id, use=use_now(), cooldown=True)
+
+    async def _idle_stop_spares(self, computer_id: str) -> bool:
+        """Whether work there holds off an idle stop, but not its owner's: a
+        run, or a command one handed off, for its after-turn hour
+        (``command_holds``). A probe that fails counts as work, as
+        ``_machine_has_active_tasks`` does.
+        """
+        if await self._machine_has_active_tasks(computer_id):
+            return True
+        try:
+            return await command_holds(computer_id)
+        except Exception:
+            logger.warning(
+                f"Command probe failed for computer {computer_id}; treating as active",
+                exc_info=True,
+            )
+            return True
 
     async def _bind_machine_identity(
         self,
@@ -337,8 +369,16 @@ class SessionLifecycleMixin:
                             f"Sandbox still initializing for {workspace_id}, "
                             f"skipping sync"
                         )
+                        await self._record_use(computer_id)
                         safe_add(session_path_counter, 1, {"path": "warm_initializing"})
                         return session
+                elif not await self._record_use(computer_id):
+                    # A stop on another worker won the row since the session
+                    # was checked; the read below waits for it.
+                    await self._retire_session(
+                        computer_id, session, reason="a stop took its computer"
+                    )
+                    session = None
                 else:
                     needs_deferred_sync = machine.pending_lazy_sync
                     # Changed skills are non-redundant work and must bypass cooldown.
@@ -1243,7 +1283,7 @@ class SessionLifecycleMixin:
                         binding = replace(binding, start_claim=None)
                         if start_deadline is not None:
                             start_deadline.reschedule(None)
-                        await update_workspace_activity(workspace_id)
+                        await update_workspace_activity(workspace_id, use=use_now())
                         # After the promotion, so the start is usable first.
                         self._queue_reconnect_syncs_soon(
                             computer_id, session.sandbox, opened=workspace_id
@@ -1644,8 +1684,11 @@ class SessionLifecycleMixin:
             # ahead. That makes the stamp the fence, so a write that fails
             # fails the attach before anything is built rather than letting it
             # reconnect unfenced.
-            stamp = fence_running_computer if attaching_only() else stamp_running_computer
-            if not await stamp(computer_id):
+            if not await (
+                fence_running_computer(computer_id)
+                if attaching_only()
+                else stamp_running_computer(computer_id, use=use_now())
+            ):
                 raise _MachineLeftRunning(computer_id)
             try:
                 await session.initialize(
@@ -2162,7 +2205,7 @@ class SessionLifecycleMixin:
                 )
                 self._put_session(computer_id, session, workspace_id=workspace_id)
                 # Refresh activity so idle cleanup cannot act on a stale timestamp.
-                await update_workspace_activity(workspace_id)
+                await update_workspace_activity(workspace_id, use=use_now())
                 logger.info(f"Workspace {workspace_id} restarted successfully")
             # A lazy start has no runtime yet to queue the siblings' syncs on;
             # its Phase 2 queues them once it promotes the start.
@@ -2250,6 +2293,7 @@ class SessionLifecycleMixin:
                             workspace_id=workspace_id,
                             durable_sandbox_id=durable_sandbox_id,
                             back_up=back_up,
+                            idle=reason == "idle",
                         )
                 except TimeoutError:
                     # Either deadline: the backup's comes through the reconcile.
@@ -2265,7 +2309,10 @@ class SessionLifecycleMixin:
         workspace_id: str | None,
         durable_sandbox_id: str | None,
         back_up: bool = True,
+        idle: bool = False,
     ) -> Dict[str, Any]:
+        """``idle``: the sweep's stop, which a command still running there
+        aborts too."""
         computer_id = binding.computer_id
         try:
             # Before the backup, which would wait out its timeout on every
@@ -2317,8 +2364,10 @@ class SessionLifecycleMixin:
                 )
                 session = None
 
-            if await self._machine_has_active_tasks(
-                computer_id, workspace_id=workspace_id
+            if await (
+                self._idle_stop_spares(computer_id)
+                if idle
+                else self._machine_has_active_tasks(computer_id, workspace_id=workspace_id)
             ):
                 logger.warning(
                     "Computer %s gained active work during stop backup; aborting stop",

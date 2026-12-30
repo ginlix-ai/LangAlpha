@@ -484,7 +484,20 @@
     "finderRevokePending": "Finder is off on this Mac. The server couldn’t confirm that access has ended.",
     "finderError": "Finder couldn’t sync. Check your connection and try again.",
     "list": "Your computers",
-    "loadFailed": "Couldn't load your computers."
+    "loadFailed": "Couldn't load your computers.",
+    "readiness": {
+      "title": "When a computer turns off",
+      "desc": "How long a cloud computer stays on once nothing is running on it. A warm-up is a start made before you send anything, such as when you open a workspace. Your own machines are never turned off.",
+      "saver": "Saver",
+      "saverDetail": "Fewest hours on, more waits for a start.",
+      "balanced": "Balanced",
+      "balancedDetail": "Most of your messages find it already on.",
+      "ready": "Ready",
+      "readyDetail": "For days you come and go. Most hours on.",
+      "inactive": "Your use",
+      "warm": "Warm-up",
+      "unattended": "Automation"
+    }
   },
   "portal": {
     "unavailable": "Your account pages could not open here.",

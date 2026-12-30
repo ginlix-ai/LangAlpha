@@ -68,6 +68,7 @@ from src.server.database.workspace_binding import (
 )
 from src.server.models.computer import ComputerStatus
 from src.server.services.account import ACCOUNT_SUSPENDED
+from src.server.services.idle_policy import use_now
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.persistence.ship import StoreUnreachable, ship_via_store
 from src.server.services.persistence.runtime_call import TransferRuntimeError
@@ -379,6 +380,9 @@ class TurnComputers:
         self.user_computers = user_computers
         self._shared = shared
         self.field = field
+        #: What the turn leaves behind it on a computer it reaches: an
+        #: automation's build runs under that cause.
+        self._use = use_now()
         #: The shared computers this turn was given, by id, with their names:
         #: one that has left the list since is refused as a seat lost.
         self._seated: dict[str, str] = {}
@@ -691,7 +695,7 @@ class TurnComputers:
         if wake is None or (wake.done() and not _woke(wake, live)):
             # Out of the turn's project: a start lays out the bound project's
             # folder, and Home's has no place on this computer.
-            with computer_cause("reach"):
+            with computer_cause("reach", use=self._use):
                 start = (
                     manager.get_session_for_workspace(
                         shared_workspace,
@@ -792,7 +796,10 @@ class TurnComputers:
             return
         try:
             await WorkspaceManager.get_instance().keep_computer_alive(
-                await get_computer(computer_id), sandbox.sandbox_id, runtime=sandbox.runtime
+                await get_computer(computer_id),
+                sandbox.sandbox_id,
+                runtime=sandbox.runtime,
+                use=self._use,
             )
         except Exception as e:  # noqa: BLE001 - a call never fails for its bookkeeping
             logger.debug("Could not stamp computer %s as in use: %s", computer_id, e)

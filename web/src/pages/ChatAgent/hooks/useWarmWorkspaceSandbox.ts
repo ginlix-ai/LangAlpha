@@ -4,7 +4,8 @@
  * Fires `warmWorkspace` on mount when a workspace id is resolved (covers
  * direct URL nav, refresh, and back-button — the click handler in
  * ChatAgent.tsx covers the gallery-click path; both go through the same
- * dedupe primitive).
+ * dedupe primitive), and again while the user goes on working in it, unless
+ * it shares Home's computer, which `WarmHome` keeps up.
  *
  * Subscribes to `/api/v1/workspaces/{id}/events` via SSE so each backend
  * status transition (stopped → starting → running) is pushed directly
@@ -27,7 +28,10 @@ import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useOnboardingRoute } from '@/hooks/useOnboardingRoute';
+import { useWarmOnInteraction } from '@/hooks/useWarmOnInteraction';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import { queryKeys } from '@/lib/queryKeys';
+import type { Workspace } from '@/types/api';
 
 import { streamWorkspaceEvents } from '../utils/api';
 import { patchWorkspaceStatusInCaches, warmWorkspace } from '../utils/warmWorkspace';
@@ -43,7 +47,8 @@ export function useWarmWorkspaceSandbox(workspaceId: string | null): WarmingStat
   // Wait for the row, which tells the warm whether this is Home. Deciding once
   // keeps a cold entry into Home from warming it as a plain workspace first,
   // then again as Home with a second events stream.
-  const rowRead = useWorkspace(workspaceId).data !== undefined;
+  const row = useWorkspace(workspaceId).data;
+  const rowRead = row !== undefined;
   // The shell renders this page on a remembered "done" while the live
   // onboarding route is read, and that can be stale with setup owed again,
   // which a start here would race. Opening the page starts nothing until the
@@ -54,6 +59,18 @@ export function useWarmWorkspaceSandbox(workspaceId: string | null): WarmingStat
     if (!workspaceId || !rowRead || !onboarded) return;
     void warmWorkspace(workspaceId, queryClient, 'workspace_open');
   }, [workspaceId, queryClient, rowRead, onboarded]);
+
+  useWarmOnInteraction(rowRead && onboarded ? workspaceId : null, () => {
+    if (!workspaceId || !row) return;
+    const homeId = queryClient.getQueryData<Workspace>(queryKeys.workspaces.home())?.workspace_id;
+    if (homeId === workspaceId) return;
+    // Home's shared query keeps the computer it was first read with, which a
+    // move leaves behind; its detail row follows. Unread, warm: a second warm
+    // of one computer costs nothing, and a missed one lets it stop.
+    const home = homeId && queryClient.getQueryData(workspaceDetailQuery(homeId).queryKey);
+    if (home && home.computer_id && home.computer_id === row.computer_id) return;
+    void warmWorkspace(workspaceId, queryClient, 'input');
+  }, { warmed: true });
 
   useEffect(() => {
     if (!workspaceId || !rowRead) return;

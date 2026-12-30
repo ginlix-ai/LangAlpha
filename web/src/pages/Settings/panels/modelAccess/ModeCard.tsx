@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { RadioChoice } from '@/components/ui/choice';
 import { cn } from '@/lib/utils';
 
@@ -10,7 +10,7 @@ export function ModeCard<V extends string>({ name, mode, checked, label, detail,
   mode: V;
   checked: boolean;
   label: string;
-  detail?: string;
+  detail?: ReactNode;
   onSelect: (mode: V) => void;
   onReselect?: (mode: V) => void;
 }) {

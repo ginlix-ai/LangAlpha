@@ -430,12 +430,12 @@ sandbox:
     base_url: "https://app.daytona.io/api"
     # api_key: set DAYTONA_API_KEY in environment or .env file
     python_version: "3.12"
-    auto_stop_interval: 3600  # 1 hour
+    auto_stop_interval: 4200  # Daytona's own stop, a backstop for sandbox.idle_stop
     auto_archive_interval: 604800  # 7 days
     auto_delete_interval: 7776000  # 90 days
   # e2b:  # with provider: "e2b"
   #   # api_key: set E2B_API_KEY in environment or .env file
-  #   auto_stop_interval: 3600  # idle seconds before a sandbox pauses
+  #   auto_stop_interval: 4200  # E2B's own pause, a backstop for sandbox.idle_stop
   #   max_timeout: 3600  # plan's longest continuous run (86400 on Pro)
 
 # MCP Servers (optional)

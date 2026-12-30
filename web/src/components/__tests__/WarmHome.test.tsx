@@ -31,7 +31,8 @@ const route = vi.hoisted(() => ({ kind: 'done' as string }));
 vi.mock('@/hooks/useOnboardingRoute', () => ({ useOnboardingRoute: () => ({ kind: route.kind }) }));
 
 import { skipSetup } from '@/hooks/useSetupGate';
-import { REWARM_AFTER_MS, WarmHome } from '../WarmHome';
+import { REWARM_AFTER_MS, REWARM_AFTER_POWER_MS } from '@/hooks/useWarmOnInteraction';
+import { WarmHome } from '../WarmHome';
 
 /** WarmHome on an account whose live route still runs setup, or is done. */
 function warmHome(setupRunning: boolean) {
@@ -237,7 +238,7 @@ describe('WarmHome', () => {
     expect(warm.warmWorkspace).toHaveBeenCalledTimes(2);
   });
 
-  it('warms nothing on a power control, and waits as long after one as after a warm', async () => {
+  it('warms nothing on a power control, and waits longer after one than after a warm', async () => {
     renderWithProviders(warmHome(false), { queryClient: clientWithHome() });
     const stop = document.body.appendChild(document.createElement('button'));
     stop.setAttribute('data-computer-power', '');
@@ -247,7 +248,11 @@ describe('WarmHome', () => {
     await tap();
     expect(warm.warmWorkspace).not.toHaveBeenCalled();
 
-    now += REWARM_AFTER_MS;
+    now += REWARM_AFTER_POWER_MS - 1;
+    await tap();
+    expect(warm.warmWorkspace).not.toHaveBeenCalled();
+
+    now += 1;
     await tap();
     expect(warm.warmWorkspace).toHaveBeenCalledTimes(1);
 

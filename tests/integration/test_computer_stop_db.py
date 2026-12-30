@@ -1,18 +1,28 @@
 """What a removal stops on a computer, read from the ledgers on Postgres: a
 turn, a subagent run and a command there, and nothing on another computer."""
 
+import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.database import computer_cli_tokens, computer_data_tokens
 from src.server.database import workspace as workspaces
 from src.server.database.claude_code_hosted import CLI_COMPUTER
-from src.server.database.computer import create_computer, get_computer
+from src.server.database.computer import (
+    create_computer,
+    get_computer,
+    get_computer_for_workspace,
+    get_computers_by_status,
+    list_computers_behind_toolset,
+    stamp_running_computer,
+)
 from src.server.database.conversation.threads_write import create_thread
 from src.server.database.home_workspace import STAND_IN_COMPUTER
 from src.server.database.runs import command_runs
+from src.server.database.user import delete_user_preferences, upsert_user_preferences
 from src.server.database.workspace_folders import (
     computer_command_running,
     computer_run_in_progress,
@@ -204,3 +214,75 @@ async def test_what_a_computer_runs_for_a_workspace_elsewhere_is_named_and_stopp
         await computer_stop.stop_work_on_computer(host)
     turns.assert_awaited_once_with(turn_thread, run_id, by="agent")
     tasks.assert_awaited_once_with(task_thread, "k1", task_run_id=task_run_id)
+
+
+async def test_every_read_the_idle_rule_judges_carries_the_owners_readiness(
+    seed_user, patched_get_db_connection
+):
+    """A read without it would stop a Ready owner's computer at the default."""
+    user_id = seed_user["user_id"]
+    computer_id = await _computer(user_id, "Ready", primary=True)
+    workspace_id = await _workspace(user_id, "Research", computer_id)
+    async with patched_get_db_connection() as conn:
+        await conn.execute(
+            "INSERT INTO computer_data_tokens (computer_id, user_id, updated_at)"
+            " VALUES (%s, %s, NOW() - INTERVAL '1 day')", (computer_id, user_id),
+        )
+        await conn.execute(
+            "INSERT INTO computer_cli_tokens"
+            " (computer_id, user_id, token_sha256, expires_at, updated_at)"
+            " VALUES (%s, %s, 'x', NOW(), NOW() - INTERVAL '1 day')", (computer_id, user_id),
+        )
+
+    async def readings() -> set:
+        async with patched_get_db_connection() as conn:
+            for table in ("computer_data_tokens", "computer_cli_tokens"):
+                await conn.execute(f"UPDATE {table} SET attempted_at = NULL")
+        due = dict(refresh_below=timedelta(hours=1), retry_after=timedelta(minutes=5), limit=50)
+        rows = [
+            await get_computer(computer_id),
+            await get_computer_for_workspace(workspace_id),
+            await computer_data_tokens.load_in_service(computer_id),
+        ]
+        for many in (
+            await get_computers_by_status("running"),
+            await list_computers_behind_toolset("t", ["docker"], limit=50),
+            await computer_data_tokens.claim_due(**due),
+            await computer_cli_tokens.claim_due(settling=timedelta(minutes=1), **due),
+        ):
+            rows.append(next(r for r in many if str(r["computer_id"]) == computer_id))
+        return {row["readiness"] for row in rows}
+
+    assert await readings() == {None}
+    await upsert_user_preferences(
+        user_id=user_id, other_preference={"computer_readiness": "ready"}
+    )
+    assert await readings() == {"ready"}
+    # A reset of the investing profile is not about computers.
+    await delete_user_preferences(user_id)
+    assert await readings() == {"ready"}
+
+
+@pytest.mark.parametrize(("other_writes", "running"), [("last_activity_at = NOW()", True), ("status = 'stopping'", False)])
+async def test_a_use_that_waited_on_another_worker_reads_what_that_one_left(
+    seed_user, patched_get_db_connection, other_writes, running
+):
+    """Two workers use a computer at once, or one stops it: the second write
+    waits for the first, then finds nothing to do. Only a stop may read as one,
+    or a healthy session is dropped."""
+    computer_id = await _computer(seed_user["user_id"], "Busy", primary=True)
+    async with patched_get_db_connection() as other:
+        async with other.transaction():
+            await other.execute(
+                f"UPDATE computers SET {other_writes}, attended_at = NOW() WHERE computer_id = %s",
+                (computer_id,),
+            )
+            waiting = asyncio.create_task(stamp_running_computer(computer_id, cooldown=True))
+            # Held by this transaction, not merely unfinished.
+            async with asyncio.timeout(10):
+                while not await (await other.execute(
+                    "SELECT 1 FROM pg_locks WHERE NOT granted"
+                    " AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                )).fetchone():
+                    await asyncio.sleep(0.02)
+    assert await waiting is running

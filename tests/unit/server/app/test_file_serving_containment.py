@@ -862,7 +862,7 @@ def _acquired(sandbox, workspace, events=None):
     """Stands in for the folder-holding acquisition, noting when it lets go."""
 
     @asynccontextmanager
-    async def acquire(*_args):
+    async def acquire(*_args, **_kwargs):
         try:
             yield sandbox, workspace
         finally:

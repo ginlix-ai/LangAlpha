@@ -12,7 +12,7 @@ from psycopg.rows import dict_row
 
 from src.server.database.pool import get_db_connection
 from src.server.database.shared_workspaces import is_holder
-from src.server.database.sql_fences import FENCE_BINDABLE
+from src.server.database.sql_fences import FENCE_BINDABLE, readiness_col
 from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
 
 
@@ -333,10 +333,10 @@ async def load_in_service(computer_id: str) -> dict[str, Any] | None:
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 SELECT computer_id, user_id, provider_ref, kind, provider_config,
                        root_dir, is_always_on, status,
-                       COALESCE(last_activity_at, updated_at) AS last_activity
+                       last_activity_at, attended_at, warmed_at, updated_at, {readiness_col()}
                 FROM computers
                 WHERE computer_id = %s AND status IN ('starting', 'running')
                   AND provider_ref IS NOT NULL
@@ -403,7 +403,8 @@ async def claim_due(
                             ELSE c.user_id END AS user_id,
                        c.provider_ref, c.kind,
                        c.provider_config, c.root_dir, c.is_always_on,
-                       COALESCE(c.last_activity_at, c.updated_at) AS last_activity
+                       c.last_activity_at, c.attended_at, c.warmed_at, c.updated_at,
+                       {readiness_col("c")}
                 FROM claimed JOIN computers c USING (computer_id)
                 LEFT JOIN computer_data_tokens t USING (computer_id)
                 """,

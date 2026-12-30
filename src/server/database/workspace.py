@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from psycopg.rows import dict_row
 
 from harness.core.sandbox.runtime import SandboxTransientError
+from src.server.contracts.computer_use import ComputerUse
 from src.server.database.computer import (
     COMPUTER_STATUSES,
     get_computer,
@@ -38,6 +39,7 @@ from src.server.database.sql_fences import (
     FENCE_NOT_DELETED,
     FENCE_TAKES_WORKSPACES,
     StartClaim,
+    activity_stamp,
     shadowed_write,
     start_claim_fence,
     workspace_move_fences,
@@ -1601,27 +1603,27 @@ async def workspace_owner(workspace_id: str, conn=None) -> str:
 async def update_workspace_activity(
     workspace_id: str,
     conn=None,
+    *,
+    use: ComputerUse = "person",
 ) -> bool:
     """Independent SQL cooldowns avoid per-message writes while remaining worker-safe.
+    ``use``: who it leaves behind it (``services/idle_policy.py``).
 
     The computer needs its own 60-second predicate so another project can keep the
     machine alive during this workspace's cooldown.
     """
     try:
         now = datetime.now(timezone.utc)
+        stamp, due = activity_stamp("c", now="%(now)s")
 
         async with _ws_cursor(conn) as cur:
             await cur.execute(
                 shadowed_write(
                     authority="workspace",
-                    computer_set="last_activity_at = %(now)s",
+                    computer_set=stamp,
                     workspace_set="last_activity_at = %(now)s, updated_at = %(now)s",
                     workspace_fence=FENCE_NOT_DELETED,
-                    computer_guard=(
-                        "\n                  AND (c.last_activity_at IS NULL"
-                        "\n                       OR c.last_activity_at"
-                        "\n                          < %(now)s - INTERVAL '60 seconds')"
-                    ),
+                    computer_guard=f"\n                  AND {due}",
                     workspace_guard=(
                         "\n                  AND (w.last_activity_at IS NULL"
                         "\n                       OR w.last_activity_at"
@@ -1632,7 +1634,7 @@ async def update_workspace_activity(
                     select="SELECT count(*) AS stamped FROM shadow",
                     now="%(now)s",
                 ),
-                {"now": now, "workspace_id": workspace_id},
+                {"now": now, "workspace_id": workspace_id, "use": use},
             )
             row = await cur.fetchone()
             return bool((row or {}).get("stamped"))

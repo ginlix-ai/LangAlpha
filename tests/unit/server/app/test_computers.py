@@ -678,6 +678,11 @@ async def test_providers_lists_only_the_default_when_nothing_is_offered(client):
             "default_name": "Cloud computer",
         }
     ]
+    assert resp.json()["idle_stop"] == {
+        "saver": {"unattended": 2, "warm": 5, "inactive": 5},
+        "balanced": {"unattended": 5, "warm": 5, "inactive": 20},
+        "ready": {"unattended": 5, "warm": 10, "inactive": 60},
+    }
     # Not read as a computer id by GET /{computer_id}.
     get_computer.assert_not_called()
 

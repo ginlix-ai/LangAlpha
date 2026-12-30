@@ -1065,7 +1065,7 @@ async def test_a_live_walk_holds_the_folder_until_the_list_is_built(monkeypatch)
     )
 
     @asynccontextmanager
-    async def acquire(workspace_id, user_id):
+    async def acquire(workspace_id, user_id, **_kwargs):
         events.append("held")
         try:
             yield object(), {**WORKSPACE, "status": "running"}
