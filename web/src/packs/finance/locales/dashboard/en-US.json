@@ -39,6 +39,7 @@
     },
     "frame": {
       "drag": "Drag to rearrange",
+      "resize": "Resize {{title}}",
       "settings": "Widget settings",
       "settingsTitle": "Settings",
       "menu": "Widget menu",
