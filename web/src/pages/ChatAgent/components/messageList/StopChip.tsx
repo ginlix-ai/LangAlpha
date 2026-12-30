@@ -15,6 +15,8 @@ export function useStopWords(): (stop: TurnStop) => [LucideIcon, string] {
     ? [Building2, orgT('org:organization.suspended.turnStopped')]
     : stop === 'computer_lost'
       ? [WifiOff, t('chatView:chat.computerLostChip')]
+      : stop === 'not_sent'
+        ? [WifiOff, t('chatView:computerWait.notSent')]
       : stop === 'length'
         ? [CircleEllipsis, t('chatView:chat.cutOffChip')]
         : stop === 'refusal'

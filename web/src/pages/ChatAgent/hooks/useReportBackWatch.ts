@@ -33,6 +33,7 @@ import {
   type ReportBackStatusResponse,
   type WorkflowStatusResponse,
 } from '../utils/api';
+import { computerWaitReader } from '@/lib/threadLifecycle/computerWait';
 // From the dependency-free signal module (not `../utils/api`) so decoding still
 // works where the hook tests mock `../utils/api`.
 import { decodeReportBackSignal, reportOwedForStatus, shouldArmForStatus, shouldArmReportBack } from '../utils/reportBackSignal';
@@ -741,6 +742,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     }
     let status: WorkflowStatusResponse;
     const runsNamed = latestRunEpochRef.current;
+    const readWait = computerWaitReader(queryClient, threadId);
     try {
       status = await getWorkflowStatus(threadId, { timeout: STATUS_READ_TIMEOUT_MS });
     } catch (err) {
@@ -756,6 +758,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     if (latestRunEpochRef.current !== runsNamed) return false;
     // A turn this view did not stream moved it, and nothing else reads it here.
     setNextSummary(status.next_summary ?? null);
+    readWait(status.waiting_for_computer);
     // A report-back run announced to an armed watch is the watch's, live or
     // ended: its attach does not move the turn watermark, so the full check
     // would reload over it. Each other run is announced too, so one that is

@@ -53,6 +53,7 @@ import {
 import type { ArtifactCommentEvent, ArtifactRecordEvent, Speed, Thread } from '@/types/api';
 import { reconcilePendingApprovals, refreshPendingApprovals } from '@/lib/cliApprovals/reconcile';
 import { applyComputerHealthEvent, applyComputerStatusEvent, resyncComputers } from '@/pages/ChatAgent/utils/computerStatusFeed';
+import { computerWaitOver, endComputerWait, rereadComputerWaits } from './computerWait';
 import { invalidateVaultFanout } from '@/hooks/mcpFanout';
 import { reconcilePendingVendorTerms, refreshPendingVendorTerms } from '@/lib/vendorTerms/reconcile';
 import {
@@ -399,6 +400,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         // A `thread_post` missed while detached.
         void qc.invalidateQueries({ queryKey: queryKeys.threadPosts.all });
         resyncComputers(qc);
+        // A wait that ended while detached.
+        void rereadComputerWaits(qc);
         // A `vault_changed` missed while detached would leave Secrets stale.
         invalidateVaultFanout(qc);
       }
@@ -485,6 +488,9 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       }))) refreshBotConversation(evt.thread_id);
       // A bot's work on a call starting or ending; the event names no bot.
       if (hasCallsPage()) client.pendingBotCalls = true;
+      // Any other run takes the place of the one that waits, whose own late
+      // start says nothing new.
+      if (evt.type === 'run_started') endWait(evt.thread_id, (waiting) => waiting !== evt.run_id);
       scheduleInvalidate(evt.workspace_id);
       // Settled while the user is looking at the thread: stamp seen so the
       // dot never appears for a watched finish.
@@ -505,6 +511,13 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       // A background run's start carries its notification. After the store
       // has the run, so a listener reading it sees the run it is told about.
       if (evt.type === 'run_started') tellNotification(raw);
+      return;
+    }
+    // The turn that waited for its computer will not run: a day passed, or
+    // it was stopped elsewhere.
+    case 'turn_wait_ended': {
+      const qc = getLifecycleQueryClient();
+      if (qc && evt.thread_id) computerWaitOver(qc, evt.thread_id, evt.run_id);
       return;
     }
     // A run's end the server decided to tell the user about. The store needs
@@ -729,6 +742,11 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       if (typeof evt.type === 'string') runPackFeedEvent(evt.type, raw);
       return;
   }
+}
+
+function endWait(threadId: string | null | undefined, isIt: (waitingRunId: string) => boolean): void {
+  const qc = getLifecycleQueryClient();
+  if (qc && threadId) endComputerWait(qc, threadId, isIt);
 }
 
 /**

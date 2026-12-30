@@ -1,4 +1,29 @@
 {
+  "computerWait": {
+    "reconnectingMac": "Reconnecting to your Mac",
+    "reconnectingNamed": "Reconnecting to {{name}}",
+    "reconnecting": "Reconnecting to the computer",
+    "offlineMac": "Your Mac is offline",
+    "offlineNamed": "{{name}} is offline",
+    "offline": "The computer is offline",
+    "offlineService": "Can't reach your computers",
+    "parked": "Your message sends when it's back",
+    "parkedService": "Your message sends when the connection is back",
+    "parkedOther": "The message sends when it's back",
+    "parkedOtherService": "The message sends when the connection is back",
+    "paused": "Paused until it's back",
+    "pausedService": "Paused until the connection is back",
+    "waitedMac": "Waited {{duration}} for your Mac",
+    "waitedNamed": "Waited {{duration}} for {{name}}",
+    "waited": "Waited {{duration}} for the computer",
+    "notSent": "Not sent. The computer was offline",
+    "answerNow": "Answer without it",
+    "answering": "Starting without the computer…",
+    "answerFailed": "Couldn't start it. It may already be running.",
+    "useCloud": "Use the cloud",
+    "cancel": "Cancel",
+    "stop": "Stop"
+  },
   "chat": {
     "statusBar": {
       "computer": "Computer: {{name}}",
@@ -319,7 +344,7 @@
     "agentNotFound": "Agent not found",
     "transcriptLoadFailed": "Couldn't load this agent's work.",
     "stoppedChip": "Stopped",
-    "computerLostChip": "Stopped: the computer went offline",
+    "computerLostChip": "The computer went offline",
     "cutOffChip": "Cut off at the model's length limit",
     "declinedChip": "The model declined this request",
     "workingFor": "Working for {{duration}}",

@@ -86,6 +86,16 @@ function variant(code: string | undefined, machine: AwayMachine): 'Service' | 'M
   return machine.name ? 'Named' : '';
 }
 
+/** A line about a turn that waits for `computer`, or waited (`chatView:computerWait`):
+ *  the machine as its owner calls it, `name` when no list read holds it. */
+export function waitText(
+  t: Translate, key: string, code: string | undefined,
+  computer: Computer | null | undefined, name?: string | null, values?: Record<string, string>,
+): string {
+  const machine = computer ? awayMachineOf(computer) : { ...UNKNOWN_MACHINE, name: name ?? null };
+  return t(`chatView:computerWait.${key}${variant(code, machine)}`, { name: machine.name, ...values });
+}
+
 /** The connect code of a 503 refused because the computer did not answer; null for any other failure. */
 export function unreachableCode(err: unknown): string | null {
   const response = (err as { response?: { status?: number; headers?: Record<string, unknown> } } | null)?.response;

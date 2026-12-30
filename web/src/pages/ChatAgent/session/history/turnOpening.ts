@@ -2,6 +2,7 @@ import { readTurnModel } from '../../utils/runModel';
 import { readSender } from '../turnSender';
 import { opensTurn } from '../../components/messageList/messagePredicates';
 import { reportRow, senderProvenance } from '../provenance';
+import { readWaited } from '../computerWait';
 import { readHomeFallback } from '../stream/turnPlacement';
 import type { NotificationMessage } from '@/types/chat';
 import { wakeTurnOpener, type WakeQuery } from '../wakeupEvents';
@@ -259,11 +260,12 @@ export function handleHistoryUserMessage({
     // steering stamped from the reply. The user bubble also takes where a
     // Home turn ran, which a stream joined past its first frame never said.
     const homeFallback = readHomeFallback(event.metadata?.home_fallback);
+    const waited = readWaited(event.metadata);
     setMessages((prev: MessageRecord[]) => {
       const counted = prev.find((m) => m.id === liveId)?.turnIndex;
       return prev.map((m) => {
         if (!(m.id === liveId || (!m.isHistory && counted !== undefined && m.turnIndex === counted))) return m;
-        const placed = homeFallback && m.role === 'user' ? { homeFallback } : null;
+        const placed = m.role === 'user' ? { ...(homeFallback && { homeFallback }), ...(waited && { waited }) } : null;
         const model = m.id === liveId && !m.turnModel && turnModel ? { turnModel } : null;
         return { ...m, turnIndex: pairIndex, ...placed, ...model };
       });
@@ -283,6 +285,8 @@ export function handleHistoryUserMessage({
     // A Home turn that ran on the cloud stand-in, as the live frame says it.
     const homeFallback = readHomeFallback(event.metadata?.home_fallback);
     if (homeFallback) userMessage.homeFallback = homeFallback;
+    const waited = readWaited(event.metadata);
+    if (waited) userMessage.waited = waited;
 
     if (artifactComments) {
       userMessage.content = artifactComments.note;

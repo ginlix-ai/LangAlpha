@@ -147,19 +147,23 @@ export type ModelStatus =
  * the backend adds a `sandbox_state`); a send held on a thread mutation (the
  * `turn_held` reason: 'compact', 'offload', 'handoff', or another or empty),
  * null when it is not held; a Claude Code turn waiting for one of its
- * computer's CLIs, null when it waits for none.
+ * computer's CLIs, null when it waits for none; and its computer, which
+ * dropped and is tried again for a minute. Past that the turn ends its
+ * stream and waits on the server (`ComputerWait`).
  */
 export interface TurnStatus {
   workspaceStarting: false | 'starting' | 'archived';
   turnHeld: string | null;
   cliQueue: CliQueueWait | null;
+  /** The turn is trying its computer again after it dropped. */
+  computerAway: boolean;
   /** The computer a Home turn runs on, as its stream said: the cloud
    *  computer standing in for Home's, null for Home's own, absent until the
    *  stream says. */
   homeStandIn?: string | null;
 }
 
-export const NO_TURN_STATUS: TurnStatus = { workspaceStarting: false, turnHeld: null, cliQueue: null };
+export const NO_TURN_STATUS: TurnStatus = { workspaceStarting: false, turnHeld: null, cliQueue: null, computerAway: false };
 
 /**
  * Suggestion surfaced as a pill above the chat input after a turn was

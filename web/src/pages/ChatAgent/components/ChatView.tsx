@@ -91,6 +91,7 @@ import { DispatchStatusProvider } from '../hooks/useAnalystDispatchStatus';
 import JumpToLatestPill from './JumpToLatestPill';
 import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
 import { TurnEndContext } from './messageList/turnEnd';
+import { useComputerHold } from './chatView/useComputerHold';
 import ShareButton from './ShareButton';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
 import { LinkActionsContext, type LinkedPlace } from '../contexts/LinkActionsContext';
@@ -434,6 +435,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     watchCommentSends,
     editDrafts,
     stopWorkflow,
+    cancelComputerWait,
     stopCompaction,
     pendingInterrupt,
     handleAnswerQuestion,
@@ -1725,6 +1727,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   }, [isActive, getScrollContainer, currentThreadId, threadId, pinToBottom, handleNavMinimize, isNearBottomRef, restoredForThreadRef]);
 
   const feedThreadId = currentThreadId || threadId;
+  const computerHold = useComputerHold({
+    threadId: feedThreadId, workspaceId, shared: sharedThreadView, othersTurn: !!othersTurn, readOnly,
+    chat: { liveMessages, isLoading, isLoadingHistory, turnStatus, cancelComputerWait, stopWorkflow },
+  });
   useForeignRunCatchUp({
     threadId: feedThreadId,
     isActive,
@@ -2082,7 +2088,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               feedbackByTurn={feedbackByTurn}
                               dispatcherContext={dispatcherContext}
                               ranHere={mainRanHere}
-                              holding={heldBeforeWork}
+                              holding={heldBeforeWork || computerHold.holding}
+                              awaitsComputer={computerHold.awaitsComputer}
                               holdLine={compactionAbove && <CompactingLine {...compactionAbove} />}
                               forkDivider={forkDivider}
                               // Nothing to say hello in: its record may load with no turns.
@@ -2104,6 +2111,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           queuedSend={queuedSend}
                           threadId={feedThreadId}
                           active={isActive}
+                          computerWait={computerHold.notice}
                           notices={composerDock.docked ? [] : threadNotices}
                           noticesDocked={composerDock.docked}
                         />

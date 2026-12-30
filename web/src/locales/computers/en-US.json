@@ -496,7 +496,7 @@
   },
   "homePlacement": {
     "onCloud": "{{mac}} can't be reached, so the Chief of Staff is working on {{cloud}} for now. What it writes is copied into Home on {{mac}} once it's back.",
-    "waiting": "{{mac}} can't be reached, so the Chief of Staff is waiting for it. Messages sent now won't run.",
+    "waiting": "{{mac}} can't be reached, so the Chief of Staff is waiting for it. Messages sent now run once it's back.",
     "handedBack_one": "{{count}} file written on {{cloud}} is now in Home/{{folder}} on {{mac}}.",
     "handedBack_other": "{{count}} files written on {{cloud}} are now in Home/{{folder}} on {{mac}}.",
     "leftOnCloud": "Too large to copy, so left on {{cloud}}: {{files}}.",
