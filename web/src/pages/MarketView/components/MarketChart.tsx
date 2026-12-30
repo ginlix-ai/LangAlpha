@@ -7,7 +7,7 @@ import { createPricePane } from '@/packs/finance/marketLayouts/pricePane';
 import { type PriceDisplay, displayStyle, pricePaint } from '@/packs/finance/marketLayouts/priceDisplay';
 import { PriceStylePicker } from '@/packs/finance/marketLayouts/PriceStylePicker';
 import * as z from 'zod/mini';
-import { candleTypes, volumeTypes, type PriceStyle } from '@/packs/finance/marketLayouts/model.mjs';
+import type { PriceStyle } from '@/packs/finance/marketLayouts/model.mjs';
 import { removeChartAfterCleanups } from '@/packs/finance/chartTeardown';
 import type { CandlestickData, HistogramData, IChartApi, IPaneApi, ITextWatermarkPluginApi, LogicalRange, MouseEventParams, Time, UTCTimestamp } from 'lightweight-charts';
 import html2canvas from 'html2canvas';
@@ -65,7 +65,7 @@ import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComme
 import { useChartComments } from '../hooks/useChartComments';
 import { Eye, EyeOff, SlidersHorizontal, Settings2, Maximize2, Minimize2, ChevronDown, Plus, Minus, RotateCcw, Menu } from 'lucide-react';
 
-import { loadPref, loadRsiPref, savePref } from '../utils/prefs';
+import { loadPref, loadRsiPref, maPeriodsPref, overlayVisibilityPref, priceScaleModePref, priceStylePref, savePref } from '../utils/prefs';
 import { SCALE_NAMES } from '../utils/chartSettings';
 import { useSavePref } from '../hooks/useSavePref';
 import { describeChart } from '../utils/describeChart';
@@ -86,12 +86,7 @@ const MAX_BAR_SPACING = 50;
 
 type ToolbarMenu = 'intervals' | 'indicators' | 'tools' | 'view';
 
-interface OverlayVisibility {
-  earnings: boolean;
-  grades: boolean;
-  priceTargets: boolean;
-  [key: string]: boolean;
-}
+type OverlayVisibility = Record<string, boolean>;
 
 interface MarketChartProps {
   symbol: string;
@@ -349,15 +344,15 @@ const MarketChart = React.memo(function MarketChart({
   }, [symbol]);
 
   // Keep the periods when a group is hidden. Older preferences used [] for no MAs.
-  const [maPeriods, setMaPeriods] = useState<number[]>(() => loadPref('maPeriods', DEFAULT_ENABLED_MA));
-  const [showMa, setShowMa] = useState(() => maPeriods.length > 0 && loadPref<boolean>('showMa', true) !== false);
+  const [maPeriods, setMaPeriods] = useState<number[]>(() => loadPref('maPeriods', maPeriodsPref, DEFAULT_ENABLED_MA));
+  const [showMa, setShowMa] = useState(() => maPeriods.length > 0 && loadPref('showMa', z.boolean(), true));
   const [rsi, setRsi] = useState(loadRsiPref);
   const showRsi = rsi.shown;
   const enabledMaPeriods = showMa ? maPeriods : NO_MAS;
   const activeRsiPeriod = showRsi ? rsi.period : null;
 
   // Chart mode: 'custom' (our lightweight-charts) or 'tradingview' (full TV widget) (persisted)
-  const [chartMode, setChartMode] = useState<string>(() => loadPref('chartMode', 'custom'));
+  const [chartMode, setChartMode] = useState<string>(() => loadPref('chartMode', z.enum(['custom', 'tradingview']), 'custom'));
   // The TradingView embed is opt-in, and never offered on phones.
   // `effectiveChartMode` is what every behavioural consumer reads, so our chart
   // stays fully live wherever the switch is absent, while the raw `chartMode`
@@ -368,24 +363,20 @@ const MarketChart = React.memo(function MarketChart({
   const effectiveChartMode = showModeSwitch ? chartMode : 'custom';
 
   // Chart feature toggles (persisted)
-  const [priceScaleMode, setPriceScaleMode] = useState<number>(() => loadPref('priceScaleMode', PriceScaleMode.Normal));
-  const [magnetMode, setMagnetMode] = useState<boolean>(() => loadPref('magnetMode', false));
-  const [preferredStyle, setPriceStyle] = useState<PriceStyle>(() => {
-    const saved = z.object({
-      candle: z.catch(z.enum(candleTypes), 'standard'),
-      volumeOverlays: z.catch(z.array(z.enum(volumeTypes)).check(z.refine(v => new Set(v).size === v.length)), ['session']),
-    }).safeParse(loadPref('priceStyle', null));
-    return saved.success ? saved.data : { candle: 'standard', volumeOverlays: ['session'] };
-  });
+  const [priceScaleMode, setPriceScaleMode] = useState<number>(() => loadPref('priceScaleMode', priceScaleModePref, PriceScaleMode.Normal));
+  const [magnetMode, setMagnetMode] = useState<boolean>(() => loadPref('magnetMode', z.boolean(), false));
+  const [preferredStyle, setPriceStyle] = useState<PriceStyle>(
+    () => loadPref('priceStyle', priceStylePref, { candle: 'standard', volumeOverlays: ['session'] }),
+  );
   // No finer source exists at 1m. Keep the preference for the next interval.
   const priceStyle = useMemo(() => displayStyle(preferredStyle, interval), [interval, preferredStyle]);
   const showVolume = priceStyle.volumeOverlays?.includes('session') ?? true;
   const displayRef = useRef<PriceDisplay | null>(null);
   const priceStyleRef = useRef(priceStyle);
   const [showBaseline, setShowBaseline] = useState<boolean>(false);
-  const [annotationsVisible, setAnnotationsVisible] = useState<boolean>(() => loadPref('annotationsVisible', false));
+  const [annotationsVisible, setAnnotationsVisible] = useState<boolean>(() => loadPref('annotationsVisible', z.boolean(), false));
   const [overlayVisibility, setOverlayVisibility] = useState<OverlayVisibility>(
-    () => loadPref('overlayVisibility', { earnings: false, grades: false, priceTargets: false }),
+    () => loadPref('overlayVisibility', overlayVisibilityPref, { earnings: false, grades: false, priceTargets: false }),
   );
 
   // Responsive compact mode — based on actual chart container width, not viewport
