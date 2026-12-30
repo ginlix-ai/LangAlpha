@@ -18,7 +18,7 @@ separately at the bottom of this module.
 
 from urllib.error import HTTPError
 
-from daytona.common.errors import DaytonaNotFoundError
+from daytona.v0.common.errors import DaytonaNotFoundError
 
 from harness.core.sandbox.providers.daytona import DaytonaProvider
 from harness.core.sandbox.providers.docker import DockerProvider

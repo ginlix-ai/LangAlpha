@@ -251,7 +251,7 @@ def test_is_transient_daytona_error_classification():
 def test_an_exec_whose_reply_never_came_is_transient():
     """The SDK wraps a read timeout as a connection error under the exec's
     prefix, with nothing after it; that reached the agent unretried."""
-    from daytona.common.errors import (
+    from daytona.v0.common.errors import (
         DaytonaBadRequestError,
         DaytonaConnectionTimeoutError,
         DaytonaProcessExecutionTimeoutError,

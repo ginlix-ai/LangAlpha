@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import structlog
-from daytona import (
+from daytona.v0 import (
     DaytonaError,
     DaytonaNotFoundError,
     FileUpload,

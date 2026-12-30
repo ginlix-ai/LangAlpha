@@ -12,8 +12,8 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from daytona import CreateSandboxFromSnapshotParams
-from daytona.common.errors import (
+from daytona.v0 import CreateSandboxFromSnapshotParams
+from daytona.v0.common.errors import (
     DaytonaError,
     DaytonaNotFoundError,
     DaytonaTimeoutError,

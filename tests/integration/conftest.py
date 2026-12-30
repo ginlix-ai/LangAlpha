@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from daytona import (
+from daytona.v0 import (
     DaytonaA11yUnavailableError,
     DaytonaBadGatewayError,
     DaytonaConnectionError,

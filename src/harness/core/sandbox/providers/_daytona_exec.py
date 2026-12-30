@@ -11,7 +11,7 @@ string dropped, and the rest of the object parsed at the end, so the exit
 code that may follow the output is still read and the server holds no more
 than the cap of it.
 
-The SDK privates this needs live here alone, as of daytona 0.210.0:
+The SDK privates this needs live here alone, as of the v0 client in daytona 2.22.0:
 ``AsyncProcess._api_client``, ``intercept_errors`` and ``http_timeout``.
 """
 
@@ -25,8 +25,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from daytona._utils.errors import intercept_errors
-from daytona._utils.timeout import http_timeout
+from daytona.v0._utils.errors import intercept_errors
+from daytona.v0._utils.timeout import http_timeout
 from daytona_toolbox_api_client_async import ExecuteRequest
 from daytona_toolbox_api_client_async.exceptions import ApiException
 from daytona_toolbox_api_client_async.rest import RESTResponse

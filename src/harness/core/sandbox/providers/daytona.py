@@ -10,11 +10,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from daytona import (
-    AsyncDaytona,
+# The private modules, not the package: from 2.x on, the public v0 client
+# refuses an ``api_url`` of its own, which a self-hosted Daytona needs.
+from daytona.v0._async.daytona import AsyncDaytona
+from daytona.v0.common.daytona import DaytonaConfig as SDKDaytonaConfig
+from daytona.v0 import (
     CreateSandboxFromSnapshotParams,
     CreateSnapshotParams,
-    DaytonaConfig as SDKDaytonaConfig,
     DaytonaNotFoundError,
     Image,
     Resources,

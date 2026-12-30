@@ -4,7 +4,7 @@ import asyncio
 from typing import Any
 
 import structlog
-from daytona import CreateSecretParams, UpdateSecretParams
+from daytona.v0 import CreateSecretParams, UpdateSecretParams
 
 from harness.core.sandbox.platform_secrets import (
     PlatformSecretReconciler,

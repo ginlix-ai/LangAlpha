@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from daytona import DaytonaError, DaytonaNotFoundError
-from daytona.common.snapshot import PaginatedSnapshots, Snapshot
+from daytona.v0 import DaytonaError, DaytonaNotFoundError
+from daytona.v0.common.snapshot import PaginatedSnapshots, Snapshot
 from daytona_api_client import SnapshotState
 
 from harness.config.core import DaytonaConfig
@@ -536,7 +536,7 @@ class TestDaytonaProvider:
 
     @pytest.mark.asyncio
     async def test_a_refused_delete_of_a_broken_sandbox_is_retried(self, monkeypatch):
-        from daytona import DaytonaError
+        from daytona.v0 import DaytonaError
 
         monkeypatch.setattr("asyncio.sleep", AsyncMock())
         broken = self._sandbox_missing("broken", "python3\n")
@@ -554,7 +554,7 @@ class TestDaytonaProvider:
 
     @pytest.mark.asyncio
     async def test_a_toolbox_answering_503_keeps_the_sandbox(self, monkeypatch):
-        from daytona import DaytonaError
+        from daytona.v0 import DaytonaError
 
         monkeypatch.setattr("asyncio.sleep", AsyncMock())
         sandbox = self._sandbox_missing("busy", "")
@@ -644,7 +644,7 @@ class TestDaytonaProvider:
     def test_snapshot_hash_changes_on_resource_retune(self):
         """C1: retuning a tier's cpu (same packages) must change the snapshot
         hash so the stale-sized snapshot isn't silently reused."""
-        from daytona import Resources
+        from daytona.v0 import Resources
 
         provider = self._snapshot_provider()
 
@@ -662,7 +662,7 @@ class TestDaytonaProvider:
         when a variable is added to SANDBOX_IMAGE_ENV, so without this the name
         is unchanged, the old snapshot is reused verbatim, and the new variable
         is never built (NODE_PATH shipped dead this way)."""
-        from daytona import Resources
+        from daytona.v0 import Resources
 
         provider = self._snapshot_provider()
         res = Resources(cpu=1, memory=1, disk=3)
@@ -690,7 +690,7 @@ class TestDaytonaProvider:
         from the host's visible CPU count, which the sandbox's cgroup does not
         mask, so an uncapped 2-vCPU sandbox oversubscribes by an order of
         magnitude. A snapshot is per tier, so the image can carry the number."""
-        from daytona import Resources
+        from daytona.v0 import Resources
 
         provider = self._snapshot_provider()
 
@@ -717,7 +717,7 @@ class TestDaytonaProvider:
     async def test_ensure_snapshot_name_changes_on_resource_retune(self):
         """C1 end-to-end: the built snapshot NAME differs across a resize, so a
         retune yields a new snapshot instead of reusing the stale-sized one."""
-        from daytona import Resources
+        from daytona.v0 import Resources
 
         provider = self._snapshot_provider()
 
@@ -750,7 +750,7 @@ class TestDaytonaProvider:
     @staticmethod
     def _snapshot_provider(client=None, **config):
         """A provider whose organization has no snapshots until a test lists some."""
-        from daytona import DaytonaNotFoundError
+        from daytona.v0 import DaytonaNotFoundError
 
         from harness.core.sandbox.providers.daytona import DaytonaProvider
 
@@ -807,7 +807,7 @@ class TestDaytonaProvider:
     async def test_a_name_another_build_took_is_used_only_once_active(
         self, settles, usable, monkeypatch
     ):
-        from daytona import DaytonaNotFoundError
+        from daytona.v0 import DaytonaNotFoundError
 
         monkeypatch.setattr("asyncio.sleep", AsyncMock())
         client = AsyncMock()
@@ -854,7 +854,7 @@ class TestDaytonaProvider:
     async def test_a_name_another_build_took_that_settles_inactive_is_not_used(
         self, monkeypatch
     ):
-        from daytona import DaytonaNotFoundError
+        from daytona.v0 import DaytonaNotFoundError
 
         monkeypatch.setattr("asyncio.sleep", AsyncMock())
         client = AsyncMock()
@@ -874,7 +874,7 @@ class TestDaytonaProvider:
 
     @pytest.mark.asyncio
     async def test_a_failed_snapshot_is_removed_and_built_again(self, monkeypatch):
-        from daytona import DaytonaNotFoundError
+        from daytona.v0 import DaytonaNotFoundError
 
         monkeypatch.setattr("asyncio.sleep", AsyncMock())
         client = AsyncMock()
@@ -1052,7 +1052,7 @@ class TestDaytonaProvider:
         client.snapshot.create.assert_not_awaited()
 
     def test_the_image_copies_the_toolset_runtime_and_converges_it(self):
-        from daytona import Resources
+        from daytona.v0 import Resources
 
         from harness.core.sandbox.providers._image_recipe import Copy, Run, toolset_steps
 
@@ -1062,7 +1062,7 @@ class TestDaytonaProvider:
         ).dockerfile().splitlines()
         copy, run = toolset_steps()
         assert isinstance(copy, Copy) and isinstance(run, Run)
-        copies = [line.split()[-1] for line in lines if line.startswith("COPY ")]
+        copies = [json.loads(line.removeprefix("COPY "))[-1] for line in lines if line.startswith("COPY ")]
         assert copies == [f"{copy.dest}/{f}" for f in copy.files]
         assert lines[lines.index(f"RUN {run.commands[0]}") - 1].startswith("COPY ")
 
@@ -1438,7 +1438,7 @@ class TestDaytonaMetricsSince:
 
     @pytest.mark.asyncio
     async def test_a_429_on_the_cause_is_a_rate_limited_error(self):
-        from daytona import DaytonaError
+        from daytona.v0 import DaytonaError
 
         from harness.core.sandbox.runtime import SandboxRateLimitedError
 
@@ -1454,7 +1454,7 @@ class TestDaytonaMetricsSince:
 
     @pytest.mark.asyncio
     async def test_any_other_status_propagates_unchanged(self):
-        from daytona import DaytonaError
+        from daytona.v0 import DaytonaError
 
         from harness.core.sandbox.runtime import SandboxRateLimitedError
 
