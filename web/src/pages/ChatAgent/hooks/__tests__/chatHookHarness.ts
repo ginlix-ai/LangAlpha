@@ -161,20 +161,18 @@ export function captureMuxConnections(mockOpen: Mock): MuxConnection[] {
     (
       threadId: string,
       cursors: string | null,
-      onLine: (line: string) => void,
+      onChunk: (chunk: Uint8Array) => void,
       signal: AbortSignal,
       _sinceAgeS?: number,
       openTurn?: boolean,
     ) =>
-      new Promise<void>((resolve) => {
+      new Promise<boolean>((resolve) => {
         conns.push({
           threadId,
           cursors,
           openTurn: !!openTurn,
-          push: (sse: string) => {
-            for (const line of sse.split('\n')) onLine(line);
-          },
-          close: resolve,
+          push: (sse) => onChunk(new TextEncoder().encode(sse)),
+          close: () => resolve(true),
           signal,
         });
       }),

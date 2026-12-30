@@ -19,6 +19,7 @@
  * so frames arriving before any card exists apply immediately instead of
  * being buffered.
  */
+import { sseReader, type SseFrame } from '@/lib/sse';
 import { openThreadMuxStream } from '../../utils/api';
 import { RECONNECT_BACKLOG_CAP_MS } from './lifecycle';
 import { taskIdFromAgentId } from '../../utils/agentId';
@@ -75,12 +76,6 @@ interface RunChannel {
   replayCap: ReturnType<typeof setTimeout> | null;
 }
 
-interface ParsedFrame {
-  id: string | null;
-  event: string | null;
-  data: string | null;
-}
-
 const CONTROL_EVENTS = new Set([
   'chan_open',
   'chan_caught_up',
@@ -134,9 +129,10 @@ export class ThreadStreamMux {
     { startedAt: number; outcome: string }
   >();
   // The client's knowledge horizon (epoch ms): seeded by attach with the
-  // status/history snapshot time, advanced by every received SSE line. Sent
-  // as ?since_age_s so the server's recent-terminal window covers runs that
-  // settled between the snapshot (or an outage gap) and this socket.
+  // status/history snapshot time (the first bytes received, where there was
+  // none), advanced by every whole frame or keepalive. Sent as ?since_age_s so
+  // the server's recent-terminal window covers runs that settled between the
+  // snapshot (or an outage gap) and this socket.
   private knownAt: number | null = null;
   // knownAt as of the current connection's start — the rollback floor when
   // this mux tears its own connection and discards buffered lines (every
@@ -223,15 +219,17 @@ export class ThreadStreamMux {
       const openTurn =
         !this.openTurnServed ||
         [...this.runs.values()].some((chan) => chan.drain && !chan.closed && !chan.cursor);
+      const sse = sseReader();
       try {
-        await openThreadMuxStream(
+        const closed = await openThreadMuxStream(
           this.threadId,
           this.cursorParam(),
-          (line) => this.onLine(line),
+          (chunk) => this.onRead(sse.read(chunk)),
           aborted,
           sinceAgeS,
           openTurn,
         );
+        if (closed) sse.end();
         // A transport_error close resolves the HTTP request normally but is
         // a failure — let the backoff keep growing across an outage.
         if (!this.connFailed) this.retry = 0;
@@ -255,7 +253,9 @@ export class ThreadStreamMux {
           break;
         }
       }
-      this.flushBlock();
+      // Handled, but not counted as heard now: it came before the silence that
+      // may have ended the connection.
+      this.handleFrames(sse.take() ?? []);
       if (this.disposed || !this.sink) break;
       if (aborted.aborted && !this.forceReconnect) break;
       this.forceReconnect = false;
@@ -296,51 +296,35 @@ export class ThreadStreamMux {
     return parts.length ? parts.join(',') : null;
   }
 
-  // ---- SSE block assembly ------------------------------------------------
+  // ---- frames off the socket ---------------------------------------------
 
-  private block: ParsedFrame = { id: null, event: null, data: null };
-
-  private onLine(line: string): void {
-    // A torn connection's remaining buffered lines are dead: they must not
-    // advance the knowledge horizon (a discarded control announce was never
-    // applied — claiming it would leave that run undiscoverable) and their
-    // frames must not be assembled.
+  private onRead(frames: SseFrame[] | null): void {
+    // A torn connection's remaining frames are dead: they must not advance the
+    // knowledge horizon (a discarded control announce was never applied, and
+    // claiming it would leave that run undiscoverable).
     if (this.controller?.signal.aborted) return;
-    // Any processed line — keepalive included — proves the control lane was
+    // Whole frames, or a keepalive (an empty batch), prove the control lane was
     // live at receipt time; the horizon backs the reconnect catch-up window.
-    this.knownAt = Date.now();
-    if (line.startsWith(':')) return; // keepalive comment
-    if (line.startsWith('id: ')) {
-      this.block.id = line.slice(4).trim();
-    } else if (line.startsWith('event: ')) {
-      this.block.event = line.slice(7).trim();
-    } else if (line.startsWith('data: ')) {
-      this.block.data = line.slice(6);
-    } else if (line.trim() === '') {
-      this.flushBlock();
-    }
+    // Part of a frame proves nothing, and only starts the count where nothing
+    // was known before.
+    if (frames) this.knownAt = Date.now();
+    else this.knownAt ??= Date.now();
+    this.handleFrames(frames ?? []);
   }
 
-  private flushBlock(): void {
-    const { id, event, data } = this.block;
-    this.block = { id: null, event: null, data: null };
-    // A torn connection (sink-throw poison or teardown) must not act on its
-    // remaining buffered frames: a run_end here would acknowledge — and
-    // close past — an entry the sink never applied.
-    if (this.controller?.signal.aborted) return;
-    if (data == null) return;
-    let payload: SSEEventObj;
-    try {
-      payload = JSON.parse(data) as SSEEventObj;
-    } catch {
-      return;
-    }
-    if (event && CONTROL_EVENTS.has(event) && id == null) {
-      this.onControl(event, payload);
-      return;
-    }
-    if (typeof payload.run_id === 'string' && typeof payload.seq === 'string') {
-      this.onRunFrame(payload);
+  private handleFrames(frames: SseFrame[]): void {
+    for (const { id, event, data } of frames) {
+      // Torn by the frame before (sink-throw poison) or by teardown: a run_end
+      // here would acknowledge, and close past, an entry the sink never applied.
+      if (this.controller?.signal.aborted) return;
+      let payload: SSEEventObj;
+      try {
+        payload = JSON.parse(data) as SSEEventObj;
+      } catch {
+        continue;
+      }
+      if (event && CONTROL_EVENTS.has(event) && id === undefined) this.onControl(event, payload);
+      else if (typeof payload.run_id === 'string' && typeof payload.seq === 'string') this.onRunFrame(payload);
     }
   }
 

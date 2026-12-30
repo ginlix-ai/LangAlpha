@@ -6,6 +6,7 @@
 import { api } from '@/api/client';
 import { authSessionCheck } from '@/lib/authResets';
 import { getAuthHeaders } from '@/lib/authToken';
+import { sseEvent, sseReader, type SseFrame } from '@/lib/sse';
 import { holdReload } from '@/lib/reloadHolds';
 import { RUN_STREAM_BEAT_MS, watchStreamSilence, type StreamSilenceWatch } from '@/lib/streamSilence';
 import { noteIfSuspended } from '@/lib/accountSuspension';
@@ -184,9 +185,7 @@ export async function streamFetch(
   }
 
   const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let ev: { id?: string; event?: string } = {};
+  const sse = sseReader();
   let silent = false;
   let silentOnReturn = false;
   const silence: StreamSilenceWatch | null = keptAlive
@@ -196,20 +195,14 @@ export async function streamFetch(
         void reader.cancel().catch(() => undefined);
       })
     : null;
-  const processLine = (line: string) => {
-    if (line.startsWith('id: ')) ev.id = line.slice(4).trim();
-    else if (line.startsWith('event: ')) ev.event = line.slice(7).trim();
-    else if (line.startsWith('data: ')) {
-      try {
-        const d = JSON.parse(line.slice(6));
-        if (ev.event) d.event = ev.event;
-        if (ev.id != null) d._eventId = parseInt(ev.id, 10) || ev.id;
-        onEvent(d);
-      } catch (e: unknown) {
-        console.warn('[api] SSE parse error', e, line);
-      }
-      ev = {};
-    } else if (line.trim() === '') ev = {};
+  // Not a loop in the reader's own scope, where the last frame would stay in
+  // memory through every keepalive after it, however large it was.
+  const processFrame = (frame: SseFrame) => {
+    try {
+      onEvent(sseEvent(frame));
+    } catch (e: unknown) {
+      console.warn('[api] SSE parse error', e, frame.data);
+    }
   };
 
   let disconnected = false;
@@ -219,13 +212,11 @@ export async function streamFetch(
       const { done, value } = await reader.read();
       if (done) break;
       silence?.heard();
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      lines.forEach(processLine);
+      sse.read(value)?.forEach(processFrame);
+      sse.take()?.forEach(processFrame);
     }
-    // Process any remaining buffer
-    buffer.split('\n').forEach(processLine);
+    sse.end();
+    sse.take()?.forEach(processFrame);
   } catch (error: unknown) {
     // An AbortController.abort() on the reader (the user hit stop) surfaces as
     // AbortError (a DOMException — match on name, not instanceof Error). This
@@ -239,7 +230,7 @@ export async function streamFetch(
       // lost." — neither reliably contains "network", so the old substring guard
       // re-threw it and surfaced a dead-end error banner with no reconnect. Per
       // the Streams/Fetch spec, reader.read() only rejects with a TypeError on a
-      // transport-level network error; the loop body (decode/split/processLine,
+      // transport-level network error; the loop body (read/processFrame,
       // which guards its own JSON.parse) won't otherwise throw one. So treat any
       // TypeError here as a dropped stream and route it into the reconnect path.
       console.warn('[api] Stream interrupted (transport error):', error.message);

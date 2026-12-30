@@ -7,6 +7,7 @@
  */
 
 import { getAuthHeaders } from '@/lib/authToken';
+import { sseEvent, sseReader, type SseFrame } from '@/lib/sse';
 import { downloadBlob, imageUrl } from '@/lib/inertUrl';
 import type { SharedArtifactVisitorMetadata } from '@/types/api';
 import { buildServeUrl } from '../ChatAgent/components/viewers/html/wsfilesUrl';
@@ -243,39 +244,23 @@ export async function replaySharedThread(
   if (!res.body) throw new Error('Replay stream returned no body');
 
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let ev: { id?: string; event?: string } = {};
-
-  const processLine = (line: string): void => {
-    if (line.startsWith('id: ')) {
-      ev.id = line.slice(4).trim();
-    } else if (line.startsWith('event: ')) {
-      ev.event = line.slice(7).trim();
-    } else if (line.startsWith('data: ')) {
-      try {
-        const d: SSEEvent = JSON.parse(line.slice(6));
-        if (ev.event) d.event = ev.event;
-        if (ev.id != null) d._eventId = parseInt(ev.id, 10) || ev.id;
-        onEvent(d);
-      } catch (e) {
-        console.warn('[shared-api] SSE parse error', e, line);
-      }
-      ev = {};
-    } else if (line.trim() === '') {
-      ev = {};
+  const sse = sseReader();
+  const processFrame = (frame: SseFrame): void => {
+    try {
+      onEvent(sseEvent(frame) as SSEEvent);
+    } catch (e) {
+      console.warn('[shared-api] SSE parse error', e, frame.data);
     }
   };
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    lines.forEach(processLine);
+    sse.read(value)?.forEach(processFrame);
+    sse.take()?.forEach(processFrame);
   }
-  buffer.split('\n').forEach(processLine);
+  sse.end();
+  sse.take()?.forEach(processFrame);
 }
 
 /**

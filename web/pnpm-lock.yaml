@@ -248,6 +248,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      eventsource-parser:
+        specifier: ^4.1.3
+        version: 4.1.3
       exceljs:
         specifier: ^4.4.0
         version: 4.4.0(patch_hash=126a493db47a54c7d0225bb0d8bcd6bfba5e6ae080929eb7e5e4fa45c411b4b4)
@@ -3183,6 +3186,10 @@ packages:
 
   eventemitter3@5.0.4:
     resolution: {integrity: sha512-mlsTRyGaPBjPedk6Bvw+aqbsXDtoAyAzm5MO7JgU+yVRyMQ5O8bD4Kcci7BS85f93veegeCPkL8R4GLClnjLFw==}
+
+  eventsource-parser@4.1.3:
+    resolution: {integrity: sha512-jZVIVilXZfAx6H20ZKKEj5dabbpD9ETmMj3uHsjMmgBzBHB6tsHrmdWB4mAiy3amtN6MOoVkfXRQu4wf1n88Rw==}
+    engines: {node: '>=22.12'}
 
   exceljs@4.4.0:
     resolution: {integrity: sha512-XctvKaEMaj1Ii9oDOqbW/6e1gXknSY4g/aLCDicOXqBE4M0nRWkUu0PTp++UPNzoFY12BNHMfs/VadKIS6llvg==}
@@ -7541,6 +7548,8 @@ snapshots:
       type: 2.7.3
 
   eventemitter3@5.0.4: {}
+
+  eventsource-parser@4.1.3: {}
 
   exceljs@4.4.0(patch_hash=126a493db47a54c7d0225bb0d8bcd6bfba5e6ae080929eb7e5e4fa45c411b4b4):
     dependencies:
