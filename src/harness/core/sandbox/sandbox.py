@@ -636,6 +636,40 @@ class Sandbox:
         env_vars.update({name: value for name, value in settled.items() if value})
         return env_vars
 
+    async def _create_runtime(self, **options: Any) -> None:
+        """Create the sandbox via the provider (which handles snapshot logic).
+        On a machine of the user's own the create installs the runtime."""
+        # Env vars go in at creation, so they're available to all processes
+        # (Python, bash, MCP servers).
+        platform_secret_bindings = build_platform_secret_bindings(self.config)
+        sandbox_env = self._build_sandbox_env_vars(platform_secret_bindings)
+        self.runtime = await self._runtime_call(
+            self.provider.create,
+            env_vars=sandbox_env or None,
+            platform_secret_bindings=platform_secret_bindings or None,
+            mcp_packages=builtin_mcp_packages(self.config),
+            computer_id=self.computer_id,
+            retry_policy=RetryPolicy.SAFE,
+            allow_reconnect=False,
+            # Bounded by the provider: a create can first build an image or
+            # install the runtime on a person's machine, which only it times.
+            cut_attempts=False,
+            **options,
+        )
+        assert self.runtime is not None
+        self.sandbox_id = self.runtime.id
+        logger.info("Sandbox created", sandbox_id=self.sandbox_id)
+
+    async def create_copy_of(
+        self, sandbox_id: str, *, tier: str, on_created: Callable[[str], Awaitable[None]]
+    ) -> SandboxRuntime:
+        """Create a sandbox of *tier*'s size as a copy of *sandbox_id*, and set
+        nothing up on it: it holds what the old one did, so whoever attaches it
+        does what they do for a stopped one. Only where ``copies_disk``."""
+        await self._create_runtime(tier=tier, copy_of=sandbox_id, on_created=on_created)
+        assert self.runtime is not None
+        return self.runtime
+
     async def setup_sandbox_workspace(
         self,
         *,
@@ -656,33 +690,10 @@ class Sandbox:
         """
         logger.info("Setting up sandbox workspace")
 
-        # Build env vars once — injected at sandbox creation time so they're
-        # available to all processes (Python, bash, MCP servers)
-        platform_secret_bindings = build_platform_secret_bindings(self.config)
-        sandbox_env = self._build_sandbox_env_vars(platform_secret_bindings)
-
-        # Create sandbox via provider (handles snapshot logic internally). On
-        # a machine of the user's own the create installs the runtime.
-        mcp_packages = builtin_mcp_packages(self.config)
         with _SetupStep("runtime", self) as step:
-            self.runtime = await step.phase("create", self._runtime_call(
-                self.provider.create,
-                env_vars=sandbox_env or None,
-                platform_secret_bindings=platform_secret_bindings or None,
-                mcp_packages=mcp_packages,
-                tier=tier,
-                auto_stop_minutes=auto_stop_minutes,
-                computer_id=self.computer_id,
-                retry_policy=RetryPolicy.SAFE,
-                allow_reconnect=False,
-                # Bounded by the provider: a create can first build an image or
-                # install the runtime on a person's machine, which only it times.
-                cut_attempts=False,
-            ))
-
-            assert self.runtime is not None
-            self.sandbox_id = self.runtime.id
-            logger.info("Sandbox created", sandbox_id=self.sandbox_id)
+            await step.phase(
+                "create", self._create_runtime(tier=tier, auto_stop_minutes=auto_stop_minutes)
+            )
 
             # Set up workspace structure
             await step.phase("workspace_dirs", self._setup_workspace(dir_name))

@@ -538,6 +538,18 @@ class ComputerSpecMixin:
             logger.info(
                 f"Computer {computer_id} has no sandbox; persisted tier {tier!r} only"
             )
+        elif binding.provider.copies_disk:
+            await self._resize_by_copy(
+                replace(binding, resource_tier=computer.get("resource_tier") or "standard"),
+                sandbox_id,
+                tier=tier,
+                running=status == ComputerStatus.RUNNING,
+                claim_id=claim_id,
+                disk_guard=disk_guard,
+                origin_workspace_id=computer.get("origin_workspace_id"),
+                user_id=user_id or computer.get("user_id"),
+                workspace_id=workspace_id,
+            )
         elif (
             status == ComputerStatus.RUNNING
             and not workspace_id
@@ -821,6 +833,37 @@ class ComputerSpecMixin:
         self._put_session(computer_id, session, workspace_id=binding.workspace_id)
         return session
 
+    async def _back_up_running_sandbox(
+        self, binding: ComputerBinding, session: Session, sandbox_id: str, *,
+        disk_guard: int | None, user_id: str | None, workspace_id: str | None,
+    ) -> None:
+        """Back up every file on a running sandbox about to be replaced.
+
+        The caller holds the machine's replacement claim. Raises, with the
+        sandbox as it was, when work is running on it, any file could not be
+        saved or the files would not fit ``disk_guard``.
+        """
+        computer_id = binding.computer_id
+        # A turn admitted between the first check and the claim is already
+        # past the gate the claim closes.
+        await self._refuse_if_turn_active(computer_id, workspace_id)
+        await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
+        # Strict: the sandbox is about to be destroyed, so a missed backup
+        # here is data loss, not a degraded sync. Pinned to the locked
+        # sandbox id: a session bound to an already-superseded sandbox
+        # would snapshot the wrong filesystem over the DB copy.
+        await self._backup_machine_files_to_db(
+            computer_id,
+            workspace_id=workspace_id,
+            strict=True,
+            expected_sandbox_id=sandbox_id,
+            session=session,
+        )
+        if disk_guard is not None:
+            # Post-backup (fresh DB sizes) and pre-teardown, so a refusal
+            # leaves the live sandbox as it was.
+            await self._assert_machine_disk_fits(computer_id, disk_guard)
+
     async def _replace_running_sandbox(
         self,
         binding: ComputerBinding,
@@ -863,26 +906,10 @@ class ComputerSpecMixin:
             from_status=ComputerStatus.RUNNING,
             sandbox_id=locked_sandbox_id,
         ) as claim:
-            # A turn admitted between the first check and the claim is already
-            # past the gate the claim closes.
-            await self._refuse_if_turn_active(computer_id, workspace_id)
-            await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
-            # Strict: the sandbox is about to be destroyed, so a missed backup
-            # here is data loss, not a degraded sync. Pinned to the locked
-            # sandbox id: a session bound to an already-superseded sandbox
-            # would snapshot the wrong filesystem over the DB copy.
-            await self._backup_machine_files_to_db(
-                computer_id,
-                workspace_id=workspace_id,
-                strict=True,
-                expected_sandbox_id=locked_sandbox_id,
-                session=session,
+            await self._back_up_running_sandbox(
+                binding, session, locked_sandbox_id, disk_guard=disk_guard,
+                user_id=user_id, workspace_id=workspace_id,
             )
-            if disk_guard is not None:
-                # Post-backup (fresh DB sizes) and pre-teardown, so a refusal
-                # leaves the live sandbox as it was.
-                await self._assert_machine_disk_fits(computer_id, disk_guard)
-
             if claim_id is not None:
                 await self._assert_spec_claim_owned(computer_id, claim_id)
             # Teardown starts: the files are backed up and the old sandbox is

@@ -16,7 +16,8 @@
 |---|---|---|
 | Stop, then start | the whole disk: files, installed packages, `/tmp` | running processes, background commands included |
 | Archive, then restore (after about a week stopped) | the whole disk, after a wait of up to five minutes | the same as a stop |
-| Rebuild (the sandbox is lost, the resource tier changes, or it was deleted after long dormancy) | backed-up workspace folders | installed packages, the computer root, `/tmp`, everything under `.agents/threads/` |
+| Size change where the app's size-change dialog says installed programs move too | the whole disk, git history and virtual environments included | running processes, `/tmp`, images and containers held by Docker on the computer |
+| Rebuild (the sandbox is lost, the size changes on any other computer, or it was deleted after long dormancy) | backed-up workspace folders | installed packages, the computer root, `/tmp`, everything under `.agents/threads/` |
 
 - A cloud computer stops on its own about 20 minutes after the user's last turn ends, or about 5 after an automation's or wakeup's, unless the user keeps it always on. The user can pick a shorter or longer profile (Saver, Ready) in Settings > Computers; you cannot change it for them. A turn, background subagent or background command still running holds it up. It starts again in seconds when it is next needed.
 - Each workspace folder is backed up after every completed turn, and on a best-effort basis before a stop. Files written after a turn ends wait for the next completed turn.

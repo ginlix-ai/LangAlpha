@@ -87,6 +87,15 @@ class SandboxGoneError(RuntimeError):
         super().__init__(full_msg)
 
 
+class DiskCopyTooLarge(RuntimeError):
+    """What is on a sandbox does not fit the disk it was to be copied onto."""
+
+    def __init__(self, need_bytes: int, free_bytes: int):
+        self.need_bytes = need_bytes
+        self.free_bytes = free_bytes
+        super().__init__(f"{need_bytes} bytes to copy and {free_bytes} free")
+
+
 class SandboxHostUnavailableError(SandboxTransientError):
     """The provider refused to start the sandbox while its host recovers.
 
@@ -824,6 +833,9 @@ class SandboxProvider(ABC):
     # Whether ``metrics_since`` can answer, so a caller holding only the kind
     # skips building a provider for one that never will.
     reports_metrics: ClassVar[bool] = False
+    # Whether ``create`` takes ``copy_of``: a sandbox of another size with
+    # everything the old one's disk holds, programs installed on it included.
+    copies_disk: ClassVar[bool] = False
     # Whether ``allocation`` can answer, read the same way.
     reports_allocation: ClassVar[bool] = False
     # True where the machine outlives every create, so a change to the env
@@ -929,7 +941,13 @@ class SandboxProvider(ABC):
             auto_stop_minutes: Auto-stop interval override in minutes (0 disables).
             kwargs: What only some providers read: ``mcp_packages``, and
                 ``computer_id``, the computer it is for, which a provider with
-                a ``sandbox_id_for`` needs.
+                a ``sandbox_id_for`` needs. ``copy_of``, only where
+                ``copies_disk``: the id of a sandbox to start as a copy of. It
+                is left stopped, whatever comes of the create, which raises
+                ``DiskCopyTooLarge`` where its files do not fit.
+                ``on_created``, there too: called with the new id before the
+                copy, which takes a while, so that its caller can have it
+                deleted should this process not live to.
         """
         ...
 

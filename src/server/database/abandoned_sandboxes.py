@@ -10,10 +10,10 @@ from psycopg.rows import dict_row
 from src.server.database.pool import get_db_connection
 
 
-async def record(kind: str, ref: str, reason: str) -> None:
+async def record(kind: str, ref: str, reason: str, *, conn=None) -> None:
     """Note *ref* for the sweep. A name reported twice keeps its first sighting,
     which is what its absence is measured from."""
-    async with get_db_connection() as conn:
+    async with get_db_connection(conn) as conn:
         await conn.execute(
             """
             INSERT INTO abandoned_sandboxes (kind, ref, reason)
@@ -22,6 +22,43 @@ async def record(kind: str, ref: str, reason: str) -> None:
             """,
             (kind, ref, reason),
         )
+
+
+async def hold(kind: str, ref: str, reason: str) -> None:
+    """Note *ref* for the sweep to delete once nobody has renewed this for its
+    ``RETRY_AFTER``: a sandbox being made ready, whose maker may die first."""
+    async with get_db_connection() as conn:
+        await conn.execute(
+            """
+            INSERT INTO abandoned_sandboxes (kind, ref, reason, attempted_at)
+            VALUES (%s, %s, %s, NOW())
+            """,
+            (kind, ref, reason),
+        )
+
+
+async def renew(kind: str, ref: str) -> None:
+    """Keep *ref* on ``hold``. One the sweep has claimed, or is done with, is
+    past renewing."""
+    async with get_db_connection() as conn:
+        await conn.execute(
+            """
+            UPDATE abandoned_sandboxes SET attempted_at = NOW()
+            WHERE kind = %s AND ref = %s AND attempts = 0
+            """,
+            (kind, ref),
+        )
+
+
+async def release(kind: str, ref: str, *, conn) -> bool:
+    """Take back a sandbox put on ``hold``, in the transaction that puts a
+    computer on it. False once the sweep has claimed it, which may be deleting
+    it by now: it must not be used."""
+    cur = await conn.execute(
+        "DELETE FROM abandoned_sandboxes WHERE kind = %s AND ref = %s AND attempts = 0",
+        (kind, ref),
+    )
+    return cur.rowcount > 0
 
 
 async def is_recorded(kind: str, ref: str) -> bool:
