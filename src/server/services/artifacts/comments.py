@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any, Literal, NamedTuple, get_args
 
 from fastapi import HTTPException
@@ -764,11 +764,32 @@ async def give_back_unread(
     await _publish_changes(user_id, thread_id, _grouped(released))
 
 
-async def publish_returned_comments(thread_id: str, returned: list[dict]) -> None:
+async def give_back_waited(thread_id: str, run: Mapping[str, Any]) -> None:
+    """A stop ended ``run``, a try of a message that waited for its computer,
+    before any agent read it: its comments, claimed by its first try, wait
+    again. Never raises."""
+    from src.server.database.runs import restart_resume as rr_db
+
+    try:
+        freed = await rr_db.release_unsent_comments(run)
+    except Exception:
+        logger.warning(
+            "Giving back the comments thread %s waited to send failed",
+            thread_id,
+            exc_info=True,
+        )
+        return
+    await publish_returned_comments(thread_id, [], freed)
+
+
+async def publish_returned_comments(
+    thread_id: str, returned: list[dict], freed: Iterable[tuple[str, str]] = ()
+) -> None:
     """A stop gave these steers back, and the comments they carried with them,
-    in the stamp's transaction. The stopping tab reconciles from its answer;
-    every other tab hears here. Never raises."""
-    changed: dict[str, list[str]] = {}
+    in the stamp's transaction, as it did the comments ``freed`` from the
+    message it stopped. The stopping tab reconciles from its answer; every
+    other tab hears here. Never raises."""
+    changed = _grouped(freed)
     for entry in returned:
         for c in (entry.get("artifact_comments") or {}).get("comments") or ():
             changed.setdefault(c["artifact_id"], []).append(c["comment_id"])

@@ -6,6 +6,7 @@ outbox's modules use (``outbox``, ``steers``, ``task_steers``,
 
 from typing import Any, Dict, List, Sequence
 
+from src.server.contracts.status import WAITED_STEER_KEY
 from src.server.database import pool
 from src.server.database.agent_messages import AGENT_MESSAGE_HOOK, AUTOMATION_STOPPED_HOOK
 from src.server.database.runs.alerts import REPORT_HOOK_TYPES
@@ -226,6 +227,20 @@ async def _repark_thread_steers(
           AND NOT (o.payload ? 'dispatched_run_id')
         """,
         {**params, "due": due, "exhausted": exhausted},
+    )
+
+
+async def _mark_waited(cur, params: Dict[str, Any], where: str) -> None:
+    """Mark the rows as waiting for the thread's computer
+    (``WAITED_STEER_KEY``), one just claimed too: its turn is refused while
+    the thread waits, and its executor parks it again."""
+    await cur.execute(
+        f"""
+        UPDATE hook_outbox o
+        SET payload = o.payload || jsonb_build_object('{WAITED_STEER_KEY}', true)
+        WHERE {_THREAD_STEERS_SQL} AND {where}
+        """,
+        params,
     )
 
 

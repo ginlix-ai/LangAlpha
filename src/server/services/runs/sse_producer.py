@@ -32,13 +32,15 @@ from src.llms.content_normalizer import (
     is_thinking_status_signal,
     thought_progress,
 )
+from harness.agent.wire import COMPUTER_WAIT_EVENT_TYPE
 from src.server.utils.pg_sanitize import finite_json_dumps
-from src.llms.claude_code import QUEUE_FIELDS, QUEUE_EVENT_TYPE, computer_lost, queue_record
+from src.llms.claude_code import QUEUE_FIELDS, QUEUE_EVENT_TYPE, queue_record
 from src.server.contracts.conversation_messages import marks_post
 from src.server.contracts.status import classify_interrupts
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
 from src.server.database.runs.lifecycle import ProducerRecord
 from src.server.services.answer_model import AnswerModel
+from src.server.services.computer_wait import turn_lost_computer
 from src.server.services.runs.credit_usage import build_credit_usage_data
 from src.server.services.runs.reasoning_facts import ReasoningDurations
 from src.server.services.runs.tool_call_stream import StreamedToolCalls
@@ -67,10 +69,12 @@ from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 
 logger = logging.getLogger(__name__)
 
-#: Claude Code's own custom events, by the fields each passes on.
-_CLAUDE_CODE_EVENTS: dict[str, tuple[str, ...]] = {
+#: Custom events passed on as they are, by the fields each carries: Claude
+#: Code's own, and a turn's wait for its computer mid-task.
+_PASSED_ON: dict[str, tuple[str, ...]] = {
     "claude_code_plan": ("reason", "window", "until"),
     QUEUE_EVENT_TYPE: QUEUE_FIELDS,
+    COMPUTER_WAIT_EVENT_TYPE: ("signal", "computer_id"),
 }
 
 # Dedicated logger for SSE events (can be configured independently)
@@ -624,8 +628,10 @@ class RunSSEProducer:
                         # billed to usage credits (replay shows it from the
                         # reply's stamp, ``PLAN_NOTICE_KEY``), and a turn's wait
                         # for one of its computer's CLIs (replay shows it from
-                        # the turn's ``ui`` record, ``QUEUE_EVENT_TYPE``).
-                        if (passed := _CLAUDE_CODE_EVENTS.get(event_type)) is not None:
+                        # the turn's ``ui`` record, ``QUEUE_EVENT_TYPE``). A
+                        # turn's wait for its computer mid-task goes the same
+                        # way, and ends with its ``over`` or the turn.
+                        if (passed := _PASSED_ON.get(event_type)) is not None:
                             if (
                                 event_type == QUEUE_EVENT_TYPE
                                 and event_data.get("signal") == "admitted"
@@ -926,9 +932,9 @@ class RunSSEProducer:
             # Don't yield error event - this is expected behavior
             raise
         except Exception as e:
-            # A turn that lost its Claude Code computer is stopped to be
+            # A turn that lost its computer is stopped to be
             # resumed, not failed: its run_end says so, with no error frame.
-            lost = computer_lost(e) is not None
+            lost = turn_lost_computer(e)
             if isinstance(e, TurnTimeLimitError):
                 # A planned stop the [TIMEOUT_ERROR] line has already named;
                 # its traceback is only this generator's own raise.
@@ -936,7 +942,7 @@ class RunSSEProducer:
                     f"Turn stopped at its time limit for thread_id={self.thread_id}: {e}"
                 )
             elif lost:
-                logger.warning(f"Turn lost its Claude Code computer for thread_id={self.thread_id}: {e}")
+                logger.warning(f"Turn lost its computer for thread_id={self.thread_id}: {e}")
             else:
                 logger.exception(f"Error in stream generator for thread_id={self.thread_id}: {e}")
             _stream_span.record_exception(e)

@@ -507,3 +507,13 @@ class RetryRequest(AsksSpeed):
         description="The background tasks this retry offers back "
         "(``ChatRequest.about_tasks``). Internal use only.",
     )
+    without_computer: bool = Field(
+        False,
+        description="Run without the computer, which is away "
+        "(``ChatRequest.without_computer``). Internal use only.",
+    )
+    resumes_run_id: Optional[str] = Field(
+        None,
+        description="The waiting run this retry resumes "
+        "(``ChatRequest.resumes_run_id``). Internal use only.",
+    )

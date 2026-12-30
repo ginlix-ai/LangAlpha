@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from harness.agent.middleware.runtime_context.surface import is_chat_app
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from src.server.contracts.status import WAITED_STEER_KEY
 from src.server.models.additional_context import (
     MultimodalContext,
     SkillContext,
@@ -29,6 +30,12 @@ if TYPE_CHECKING:
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
 logger = logging.getLogger("src.server.handlers.chat_handler")
+
+
+def reads_stop_as_answer(platform: str | None) -> bool:
+    """Whether a turn's sender takes a stopped run for its answer: a chat
+    app's gateway, whose turn so never waits for its computer by stopping."""
+    return is_chat_app(platform)
 
 
 def fresh_input_message_id(request, input_state) -> str | None:
@@ -187,6 +194,7 @@ def steer_payload(
     llm_model: str | None = None,
     own_turn: dict[str, Any] | None = None,
     needs_own_turn: bool = False,
+    waited: bool = False,
 ) -> dict[str, Any]:
     """A main-thread steer job's payload, before any lifecycle key.
 
@@ -209,7 +217,9 @@ def steer_payload(
     ``own_turn`` (:func:`own_turn_fields`) marks a message its sender queued
     for the next turn: no running turn reads it (``_TAKEABLE_STEER_SQL``), and
     the turn it opens is sent with these fields. ``needs_own_turn`` says it
-    carries what a steer cannot, so Send now cannot make it one.
+    carries what a steer cannot, so Send now cannot make it one. ``waited``
+    says it was sent while the thread waited for its computer
+    (``WAITED_STEER_KEY``).
     """
     # Half a surrogate pair gets through the request's JSON parser but cannot
     # be stored as JSONB or encoded for the wire.
@@ -246,6 +256,8 @@ def steer_payload(
         payload["own_turn"] = own_turn
         if needs_own_turn:
             payload["needs_own_turn"] = True
+    if waited:
+        payload[WAITED_STEER_KEY] = True
     return payload
 
 

@@ -17,7 +17,11 @@ from typing import Any, Dict, Optional
 
 from src.llms.preferences import RunUse
 from src.server.contracts.handoff_keys import report_back_meta, report_back_thread_of
-from src.server.contracts.status import is_restart_interrupted, restart_resume_expired
+from src.server.contracts.status import (
+    is_computer_lost_stop,
+    is_restart_interrupted,
+    restart_resume_expired,
+)
 from src.server.contracts.turn_kinds import (
     RUN_SPEED_META,
     WAKE_QUERY_TYPES,
@@ -109,14 +113,14 @@ def carried_run(request, prior: PriorAttempt) -> Optional[str]:
 
 def answers_on(request, prior: PriorAttempt) -> Optional[Dict[str, Any]]:
     """The attempt this turn continues (``_continued``) and answers the group
-    chat calls of. Past the hour a restart's resume may come in, the
+    chat calls of. Past the time its resume may come in, the
     server's own turn is another matter's."""
     prev = _continued(request, prior)
     if (
         prev is not None
         and getattr(request, "query_type", None) == "system"
         and is_restart_interrupted(prev)
-        and restart_resume_expired(prev["cancel_requested_at"])
+        and restart_resume_expired(prev)
     ):
         return None
     return prev
@@ -153,6 +157,16 @@ def carried_mention(request, prior: PriorAttempt) -> dict:
     prev = answers_on(request, prior)
     stamp = (prev.get("metadata") or {}).get(MENTION_RUN_META) if prev else None
     return {MENTION_RUN_META: stamp} if stamp else {}
+
+
+def carried_wait(request, prior: PriorAttempt) -> Optional[Dict[str, Any]]:
+    """The stopped attempt this turn continues, whose wait for its computer
+    goes on in this one (``computer_wait.ComputerWait.begin``), or whose wait
+    ran out and whose message is sent again, as old as it is."""
+    sent_again = prior.retried if getattr(request, "retry_of_run_id", None) else None
+    if is_computer_lost_stop(sent_again):
+        return sent_again
+    return _continued(request, prior)
 
 
 def carried_firing(request, prior: PriorAttempt) -> dict:
@@ -213,7 +227,7 @@ async def turn_speed(
     if (
         (resent or query_type == "system")
         and is_restart_interrupted(latest)
-        and not restart_resume_expired(latest["cancel_requested_at"])
+        and not restart_resume_expired(latest)
     ):
         return ran, "chat"
     if posted and (
@@ -238,9 +252,7 @@ def carried_unwatched(request, prior: PriorAttempt) -> Optional[bool]:
     if getattr(request, "query_type", None) != "system":
         return None
     prev = prior.latest
-    if not is_restart_interrupted(prev) or restart_resume_expired(
-        prev["cancel_requested_at"]
-    ):
+    if not is_restart_interrupted(prev) or restart_resume_expired(prev):
         return None
     return run_unwatched(prev)
 

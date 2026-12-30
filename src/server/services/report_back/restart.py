@@ -15,7 +15,11 @@ through /retry instead. Reports the stopped turn left parked stay parked for
 the resuming turn, which takes them in as a live turn does, so the job runs
 off the thread's report chain. Nothing is owed once the thread has a newer
 run (the user sent something, or a steer started one), once it is archived or
-its workspace deleted, or once the job is older than ``RESTART_RESUME_TTL``.
+its workspace deleted, or once it is past resuming (``resume_expires_at``).
+
+A turn whose computer went away is stopped and resumed the same way, once the
+computer is back (``computer_wait``). Its job parks on the machine and is made
+due by it connecting, or, for a machine that never says so, by the clock.
 
 In a shared workspace's thread the resume runs as the member whose turn the
 restart stopped, since the thread's owner is an account nobody acts as, and
@@ -33,16 +37,19 @@ drainer's sweep (``restart_resume.unsettled_dead_resumes``).
 
 import logging
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional, Sequence
 
 from src.server.contracts.status import (
-    COMPUTER_LOST_REASON,
-    RESTART_REASON_META,
+    RESTART_RESUME_TTL,
+    RESUMED_LOST_META,
     asked_for,
+    computer_wait_of,
+    is_computer_lost_stop,
     is_restart_interrupted,
     restart_resume_expired,
+    waited_for_computer,
 )
 from src.server.database.runs.hook_jobs import BOT_RUN_META, RESTART_RESUME_HOOK
 from src.server.services.report_back.notify_turn import (
@@ -53,6 +60,8 @@ from src.server.services.report_back.notify_turn import (
     run_report_back,
     waits_on_user,
 )
+
+from src.server.services.computer_wait import TOLD_AFTER, late_notice, next_try_in
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +93,21 @@ class OwedResume:
     tasks: Sequence[StoppedTask] = ()
     #: The interrupted run, when its input never reached the graph.
     retry_run_id: Optional[str] = None
-    #: Whether the turn stopped because its Claude Code computer stopped
-    #: answering, rather than for a restart.
+    #: Whether the turn stopped because its computer did not answer, rather
+    #: than for a restart.
     computer_lost: bool = False
+    #: That turn's run, which only a resume that still finds it waiting goes on from.
+    waiting_run_id: Optional[str] = None
+    #: How long what that turn was asked has waited for it.
+    waited: timedelta = timedelta(0)
+    #: What the message carried beside its text (``resume_input``).
+    sent: Mapping[str, Any] = field(default_factory=dict)
+    #: The runs whose work it goes on with, the subagents' among them.
+    told_by: Sequence[str] = ()
+    #: The user asked for an answer without the computer rather than wait.
+    without_computer: bool = False
+    #: The workspace moved to another computer while the turn waited.
+    moved: bool = False
     #: The workspace bot's call the stopped turn answered, as its post and
     #: the bot: closed when the caller's own account refuses the resume, as
     #: its delivery is, so the chat's next calls are not held behind it.
@@ -98,6 +119,12 @@ class OwedResume:
     @property
     def closes_on_refusal(self) -> bool:
         return self.call is not None
+
+    @property
+    def ends_on_refusal(self) -> bool:
+        """A turn that waited for its computer is not kept past that for an
+        account that cannot pay for it: its sender is told it was not sent."""
+        return self.computer_lost
 
     @property
     def closes_when_full(self) -> bool:
@@ -129,15 +156,51 @@ class OwedResume:
                 if self.computer_lost
                 else "by a restart before it finished"
             )
-            lines.append(
-                f"Your previous turn was paused {cause}. Continue where you left "
-                "off. Before repeating a tool call from that turn, check whether "
-                "it already took effect."
-            )
+            if self.without_computer:
+                lines.append(
+                    f"Your previous turn was paused {cause}. The computer is "
+                    "still offline, and the user asked you to answer now "
+                    "without it. Finish from what this conversation already "
+                    "holds and the tools that need no computer, and say what "
+                    "is left undone or unchecked because of it."
+                )
+            else:
+                lines.append(
+                    f"Your previous turn was paused {cause}. Continue where you left "
+                    "off. Before repeating a tool call from that turn, check whether "
+                    "it already took effect."
+                )
+            lines.extend(self.wait_notice())
         if self.tasks:
             lines.append(self.stopped_tasks_notice(also=self.interrupted))
         lines.append("</system>")
         return "\n".join(lines)
+
+    def wait_notice(self) -> list[str]:
+        """What the wait changed that the agent cannot see: how late it is,
+        and that the files are not the ones it left."""
+        lines = []
+        if self.waited >= TOLD_AFTER:
+            lines.append(late_notice(self.waited, "turn"))
+        if self.moved:
+            lines.append(
+                "The workspace moved to another computer meanwhile, restored from "
+                "its last backup. Files written after that backup are not there: "
+                "check before you use one."
+            )
+        return lines
+
+    def retry_notice(self) -> Optional[str]:
+        """What a message that waited is sent with, for the agent."""
+        lines = [self.stopped_tasks_notice(also=False)] if self.tasks else []
+        lines.extend(self.wait_notice())
+        if self.without_computer:
+            lines.append(
+                "The computer is offline, and the user asked for an answer now "
+                "without it. Use what this conversation already holds and the "
+                "tools that need no computer, and say what you could not do."
+            )
+        return "\n".join(lines) or None
 
     def stopped_tasks_notice(self, *, also: bool) -> str:
         if self.computer_lost:
@@ -168,18 +231,31 @@ def resume_turn(owed: OwedResume, request_key: str) -> tuple[str, dict]:
             body["about_tasks"] = [task.task_id for task in owed.tasks]
         if owed.subagents_enabled is not None:
             body["subagents_enabled"] = list(owed.subagents_enabled)
-        return route, body
+        return route, {**body, **_of_the_wait(owed)}
     body = {
+        **owed.sent,
         "run_id": owed.retry_run_id,
         "workspace_id": owed.workspace_id,
         "request_key": request_key,
     }
     if owed.tasks:
         body["about_tasks"] = [task.task_id for task in owed.tasks]
+    if notice := owed.retry_notice():
         body["additional_context"] = [
-            {"type": "directive", "content": owed.stopped_tasks_notice(also=False)}
+            *(owed.sent.get("additional_context") or ()),
+            {"type": "directive", "content": notice, "this_try": True},
         ]
-    return "retry", body
+    return "retry", {**body, **_of_the_wait(owed)}
+
+
+def _of_the_wait(owed: OwedResume) -> dict[str, Any]:
+    """What a resume of a turn that waited for its computer says of it."""
+    said: dict[str, Any] = {}
+    if owed.waiting_run_id:
+        said["resumes_run_id"] = owed.waiting_run_id
+    if owed.without_computer:
+        said["without_computer"] = True
+    return said
 
 
 async def _offered(
@@ -231,6 +307,14 @@ async def _reaches(thread_id: str, person: str) -> bool:
     return True
 
 
+def _moved_since(state: Mapping[str, Any]) -> bool:
+    """Whether the thread's workspace is on another computer than the one the
+    stopped run found away."""
+    was = computer_wait_of(state).get("computer_id")
+    now = state.get("computer_id")
+    return bool(was and now and str(was) != str(now))
+
+
 class FiringRunsAgain(NotOwed):
     """A firing's turn the restart stopped before its input reached the
     graph: its input is the automation's to build again, so the firing runs
@@ -242,16 +326,16 @@ async def resume_verdict(job: Mapping[str, Any]) -> OwedResume | NotOwed | NotYe
     Not decided while the run it names is still running: its finalize writes
     this same job, which an ack now would drop."""
     from src.server.database.runs import restart_resume as rr_db
+    from src.server.database.runs import resume_input
     from src.server.models.bot import conversation_bot_id
     from src.server.services.report_back import mention
     from src.server.services.runs.pending_input import read_pending_input
 
-    run_id = (job.get("payload") or {}).get("run_id")
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id")
     if not run_id:
         return NotOwed("its job names no run", wake=False)
     created_at = job.get("created_at")
-    if created_at and restart_resume_expired(created_at):
-        return NotOwed("the restart was too long ago", wake=False)
     thread_id = str(job["conversation_thread_id"])
     state = await rr_db.read_resume_state(thread_id, str(run_id))
     if state is None:
@@ -266,11 +350,14 @@ async def resume_verdict(job: Mapping[str, Any]) -> OwedResume | NotOwed | NotYe
     if conversation_bot_id(state) != metadata.get(BOT_RUN_META):
         return NotOwed("its thread is no longer the bot's it ran as", wake=False)
     interrupted = is_restart_interrupted(state)
-    if interrupted and state["cancel_requested_at"] and restart_resume_expired(
-        state["cancel_requested_at"]
+    # The clock a stopped run's thread is held by and its call is carried by;
+    # a run that ended has only its job's.
+    if (
+        restart_resume_expired(state)
+        if interrupted
+        else created_at and datetime.now(timezone.utc) - created_at > RESTART_RESUME_TTL
     ):
-        # The clock its thread is held by and its call is carried by.
-        return NotOwed("the restart was too long ago", wake=False)
+        return NotOwed("its stop was too long ago", wake=False)
     if await waits_on_user(thread_id, state):
         return NotOwed("the thread waits on the user", wake=False)
     if (
@@ -287,20 +374,34 @@ async def resume_verdict(job: Mapping[str, Any]) -> OwedResume | NotOwed | NotYe
         for task in await rr_db.list_restart_stopped_tasks(thread_id, state["created_at"])
         if not (user_stopped and str(task["parent_run_id"]) == str(run_id))
     ]
-    retry_run_id = None
+    computer_lost = interrupted and is_computer_lost_stop(state)
+    without_computer = bool(computer_lost and payload.get(rr_db.WITHOUT_COMPUTER))
+    moved = computer_lost and _moved_since(state)
     pending = read_pending_input(state) if interrupted else None
+    # The resume of a turn that lost its computer lost it again: a machine
+    # that keeps dropping would otherwise resume without end. The subagents
+    # its stop took down are still offered back. A message that never ran may
+    # wait again, since nothing was done or paid for.
+    lost_again = (
+        computer_lost
+        and not without_computer
+        and pending is None
+        and bool(metadata.get(RESUMED_LOST_META))
+    )
+    if computer_lost and not (without_computer or moved or lost_again):
+        if wait_s := next_try_in(state, datetime.now(timezone.utc)):
+            return NotYet("its computer did not answer lately", wait_s=wait_s)
+    retry_run_id = None
+    sent: Mapping[str, Any] = {}
     if pending is not None:
         if metadata.get("automation_execution_id"):
             return FiringRunsAgain("its firing runs its turn again", wake=False)
-        if pending.needs_client:
+        kept = await resume_input.read(str(run_id))
+        if pending.resend or (pending.context and kept is None):
             return NotOwed("only the client can send its input again", wake=False)
+        sent = kept or {}
         retry_run_id = str(run_id)
-    computer_lost = interrupted and metadata.get(RESTART_REASON_META) == COMPUTER_LOST_REASON
-    lost_again = computer_lost and bool(state.get("resumes_lost_computer"))
     if lost_again:
-        # The resume of a turn that lost its computer lost it again: a
-        # machine that keeps dropping would otherwise resume without end.
-        # The subagents its stop took down are still offered back.
         interrupted, retry_run_id = False, None
     runs_as, offered = await _offered(thread_id, state, stopped, interrupted=interrupted)
     if not interrupted and not offered:
@@ -327,6 +428,12 @@ async def resume_verdict(job: Mapping[str, Any]) -> OwedResume | NotOwed | NotYe
         ),
         retry_run_id=retry_run_id,
         computer_lost=computer_lost,
+        waiting_run_id=str(run_id) if computer_lost and interrupted else None,
+        waited=waited_for_computer(state) if computer_lost else timedelta(0),
+        sent=sent,
+        told_by=(str(run_id), *(str(task["parent_run_id"]) for task in offered)),
+        without_computer=without_computer,
+        moved=moved,
         call=call,
         subagents_enabled=metadata.get("subagents_enabled") if interrupted else None,
     )
@@ -387,12 +494,15 @@ async def settle_unowed(job: Mapping[str, Any], *, refire: bool = False) -> None
     run_id = (job.get("payload") or {}).get("run_id")
     if not run_id:
         return
+    from src.server.services.computer_wait_actions import publish_wait_ended
+
     # First, while the run still reads as the restart's.
     await calls_db.close_cut_calls(str(run_id))
     if await rr_db.settle_declined(
         str(job["conversation_thread_id"]), str(run_id), refire=refire
     ):
         nudge()
+        await publish_wait_ended(str(run_id), str(job["conversation_thread_id"]))
     else:
         await settle_unresumed(str(run_id))
 

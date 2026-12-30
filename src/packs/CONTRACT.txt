@@ -700,6 +700,7 @@ harness.agent.host: module
 harness.agent.host.ArtifactRecords
 harness.agent.host.CommandLedger
 harness.agent.host.CommandOutputs
+harness.agent.host.ComputerWatch
 harness.agent.host.CredentialPending
 harness.agent.host.Host
 harness.agent.host.JobAddress
@@ -1055,6 +1056,7 @@ harness.core.sandbox.providers.ssh_errors.TunnelAway
 harness.core.sandbox.providers.ssh_errors.TunnelAwayReason
 harness.core.sandbox.providers.ssh_errors.connect_failure
 harness.core.sandbox.providers.ssh_errors.not_connected_reason
+harness.core.sandbox.providers.ssh_errors.unreachable_computer_id
 harness.core.sandbox.runtime: module
 harness.core.sandbox.runtime.ExecResult
 harness.core.sandbox.runtime.HostUnavailablePolicy

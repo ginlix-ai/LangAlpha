@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Optional
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -56,6 +57,9 @@ ADMISSION_CONFLICT_CODES = {
     "workspace_moving",
     # A send of file comments that another send, or a delete, left empty.
     "comments_unavailable",
+    # A message only a turn of its own can take, and not one that may queue
+    # (a chat app's), while the thread's last turn waits for its computer.
+    "computer_away",
     # A shared workspace's thread whose running turn another member sent.
     "another_member",
     # Hosted persistent on a thread whose history ran another way, found at
@@ -96,6 +100,14 @@ def admission_conflict_detail(state: str) -> dict:
             "message": (
                 "This workspace is moving to another computer. "
                 "Try again when the move finishes."
+            ),
+        }
+    if state == "computer_away":
+        return {
+            "code": "computer_away",
+            "message": (
+                "This chat is waiting for its computer, which is offline. "
+                "Send this again once the computer is back."
             ),
         }
     return {
@@ -206,6 +218,27 @@ def agent_steer_of(
 _STEER_ADMISSION_LAPS = 3
 
 
+def behind_no_wait(
+    run_id: str, then: Optional[Callable[[Any], Awaitable[None]]]
+) -> Callable[[Any], Awaitable[None]]:
+    """``then`` for the START of an ordinary send, refused where the run
+    before it waits for its computer: :func:`wait_or_steer` found none, so
+    another worker's run started and began to wait since, and this one would
+    end that wait unseen."""
+
+    async def run(conn: Any) -> None:
+        from src.server.database.runs import restart_resume as rr_db
+
+        if await rr_db.follows_a_wait(conn, run_id):
+            raise HTTPException(
+                status_code=409, detail=admission_conflict_detail("computer_away")
+            )
+        if then is not None:
+            await then(conn)
+
+    return run
+
+
 async def wait_or_steer(
     manager: LocalRunExecutor,
     thread_id: str,
@@ -228,6 +261,8 @@ async def wait_or_steer(
     on_model: str | None = None,
     own_turn: dict | None = None,
     own_turn_only: bool = False,
+    joins_waiting: bool = False,
+    past_wait: bool = False,
 ) -> tuple[bool, str | HandOffSteered | None]:
     """Admit a new turn, steer the running one, or 409.
 
@@ -276,7 +311,10 @@ async def wait_or_steer(
 
     Admission states (see ``LocalRunExecutor.wait_for_admission``):
     - ``"fresh"``     → start a new turn ``(True, None)``; with ``steer_only``,
-      409 ``not_running`` instead.
+      409 ``not_running`` instead. While the thread's last turn waits for its
+      computer it counts as running: with ``joins_waiting`` the message joins
+      it, or with ``own_turn`` waits its turn behind it, and any other is a
+      409, except one that goes on from that turn or edits it (``past_wait``).
     - ``"stopping"``/``"compacting"`` → 409 (never start a second checkpoint
       writer, never steer mid-summarize).
     - ``"running"``   → steer it; a run that ended or was stopped before the
@@ -285,6 +323,7 @@ async def wait_or_steer(
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import steers as steers_db
     from src.server.handlers.chat.steering import steer_payload
+    from src.server.services.computer_wait_actions import still_waiting
 
     for _lap in range(_STEER_ADMISSION_LAPS):
         state, active_row = await manager.wait_for_admission(thread_id)
@@ -298,13 +337,22 @@ async def wait_or_steer(
                 raise HTTPException(
                     status_code=409, detail=admission_conflict_detail("not_running")
                 )
-            return True, None
+            waiting = None if past_wait else await still_waiting(thread_id)
+            if waiting is None:
+                return True, None
+            if not joins_waiting:
+                raise HTTPException(
+                    status_code=409, detail=admission_conflict_detail("computer_away")
+                )
+            active_row = waiting
+        else:
+            waiting = None
 
         # Only a genuinely-running turn on a steerable path can be steered;
         # every other non-fresh state, and every request ``steer_allowed``
         # refuses, is a conflict. Steering mid-stopping would start a second
         # checkpoint writer; mid-compaction would corrupt the context rewrite.
-        if (
+        if waiting is None and (
             state != "running"
             or not can_steer
             or active_row is None
@@ -343,6 +391,7 @@ async def wait_or_steer(
             llm_model=on_model,
             own_turn=own_turn,
             needs_own_turn=own_turn_only,
+            waited=waiting is not None,
         )
         if agent is not None:
             idempotency_key = agent.idempotency_key
@@ -350,12 +399,21 @@ async def wait_or_steer(
             idempotency_key = steer_idempotency_key(request_key)
         else:
             idempotency_key = f"steer:{uuid4()}"
-        result = await steers_db.admit_steer(
-            thread_id=thread_id,
-            run_id=active_run_id,
-            payload=payload,
-            idempotency_key=idempotency_key,
-            origin_stamp=agent.origin_stamp if agent else None,
+        result = (
+            await steers_db.admit_steer(
+                thread_id=thread_id,
+                run_id=active_run_id,
+                payload=payload,
+                idempotency_key=idempotency_key,
+                origin_stamp=agent.origin_stamp if agent else None,
+            )
+            if waiting is None
+            else await steers_db.admit_waiting_steer(
+                thread_id=thread_id,
+                run_id=active_run_id,
+                payload=payload,
+                idempotency_key=idempotency_key,
+            )
         )
         if result["state"] == "accepted" and agent is not None:
             from src.server.handlers.chat.request_prep import HandOffSteered
@@ -367,6 +425,7 @@ async def wait_or_steer(
                 "content": payload["content"],
                 "position": result["position"],
                 "turn_index": active_row.get("turn_index"),
+                **({"waiting_run_id": active_run_id} if waiting is not None else {}),
             }
             if own_turn is not None:
                 accepted["next_turn"] = True

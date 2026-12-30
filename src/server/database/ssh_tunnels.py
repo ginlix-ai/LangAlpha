@@ -33,6 +33,7 @@ from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.encryption import get_encryption_key
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
+from src.server.database.runs.hook_jobs import AWAITS_COMPUTER, RESTART_RESUME_HOOK
 from src.server.database.sql_fences import (
     FENCE_NOT_DELETED,
     START_FAILURES_SQL,
@@ -793,6 +794,29 @@ async def mark_connected(tunnel_id: str) -> bool:
                 (tunnel_id,),
             )
             return cur.rowcount > 0
+
+
+async def release_waiting_turns(tunnel_id: str) -> int:
+    """Make due the turns parked until this tunnel's machine is back, as it
+    connects; how many. The outbox drainer's sweep
+    (``notification_parking.release_for_reachable_computers``) finds whatever
+    this misses, and every other kind of parked work."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"""
+                UPDATE hook_outbox o
+                SET next_retry_at = NOW(), payload = o.payload - '{AWAITS_COMPUTER}'
+                FROM computers c
+                WHERE c.provider_config->>'tunnel' = %s
+                  AND o.payload->>'{AWAITS_COMPUTER}' = c.computer_id::text
+                  AND o.hook_type = '{RESTART_RESUME_HOOK}'
+                  AND o.status = 'pending'
+                  AND o.next_retry_at = 'infinity'::timestamptz
+                """,
+                (tunnel_id,),
+            )
+            return cur.rowcount
 
 
 async def mark_disconnected(tunnel_id: str, *, dropped: bool = False) -> None:

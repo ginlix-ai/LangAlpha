@@ -135,6 +135,7 @@ class RunScope:
         *,
         status: str = "cancelled",
         metadata: Optional[Dict[str, Any]] = None,
+        sent_beside: Optional[Dict[str, Any]] = None,
     ) -> Optional["FinalizeResult"]:
         """Death-path teardown: release the lease and settle the open run.
 
@@ -153,7 +154,7 @@ class RunScope:
         from src.server.services.runs.coordinator import RunCoordinator
 
         return await RunCoordinator.get_instance().fail_open_run(
-            run_handle, reason, status=status, metadata=metadata
+            run_handle, reason, status=status, metadata=metadata, sent_beside=sent_beside
         )
 
 

@@ -25,6 +25,7 @@ from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
 
 if TYPE_CHECKING:
     from harness.agent.bot_memory import BotMemory
+    from harness.agent.host import ComputerWatch
     from harness.agent.parts import AgentPart
     from harness.agent.subagents.ceiling import ToolCeiling
     from src.server.contracts.group_chat import GroupBot
@@ -243,6 +244,7 @@ async def build_agent_graph_with_session(
     window_coverage: WindowCoverage | None = None,
     cancel_notices: CancelNotices | None = None,
     reached_computers: set[str] | None = None,
+    computer_watch: "ComputerWatch | None" = None,
     claude_code_launcher: Any | None = None,
     thread_history: Any | None = None,
     transcript_origin: "TranscriptOrigin | None" = None,
@@ -414,6 +416,7 @@ async def build_agent_graph_with_session(
             subagent_switch=subagent_switch,
             window_coverage=window_coverage,
             cancel_notices=cancel_notices,
+            computer_watch=computer_watch,
             computers=computers,
             claude_code_launcher=claude_code_launcher,
             thread_history=thread_history,

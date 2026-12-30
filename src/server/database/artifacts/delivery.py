@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 from src.server.database.artifacts.comments import (
     CommentNotFound,
@@ -457,7 +457,7 @@ async def release_unread(
     so it lands with what ended them. Returns ``(artifact_id, comment_id)``
     for each comment it touched.
     """
-    async with conn.cursor() as cur:
+    async with conn.cursor(row_factory=tuple_row) as cur:
         await cur.execute(
             """
             SELECT comment_id::text, artifact_id::text FROM artifact_comments

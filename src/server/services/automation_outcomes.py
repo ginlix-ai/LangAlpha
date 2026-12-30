@@ -274,9 +274,7 @@ def ledger_outcome(run: Optional[Dict[str, Any]]) -> Optional[Outcome]:
     if status == "error" and metadata.get("error_kind") == COMPUTER_UNREACHABLE:
         return Outcome.UNREACHABLE
     if status == "cancelled":
-        if is_restart_interrupted(run) and not restart_resume_expired(
-            run["cancel_requested_at"]
-        ):
+        if is_restart_interrupted(run) and not restart_resume_expired(run):
             return None
         if is_suspension_stop(run):
             return Outcome.SUSPENDED

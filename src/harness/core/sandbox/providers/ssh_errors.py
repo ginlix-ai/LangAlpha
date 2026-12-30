@@ -120,6 +120,7 @@ class SSHConnectError(RuntimeError):
     it, for its ``computer_unreachable`` frame. ``server_version`` is the
     identification string the machine's SSH server sent, when the handshake
     got that far: it tells which key line the server could have taken.
+    ``away`` is why a tunneled machine's tunnel is down, where that is known.
     """
 
     def __init__(
@@ -129,8 +130,10 @@ class SSHConnectError(RuntimeError):
         *,
         computer_id: str | None = None,
         server_version: str = "",
+        away: TunnelAway | None = None,
     ) -> None:
         self.code: ConnectErrorCode = code
+        self.away = away
         self.computer_id = computer_id
         self.server_version = server_version
         super().__init__(message)
@@ -219,4 +222,24 @@ def connect_failure(exc: BaseException) -> SSHConnectError | None:
         seen = seen.__cause__ or (
             None if seen.__suppress_context__ else seen.__context__
         )
+    return None
+
+
+def unreachable_computer_id(exc: BaseException) -> str | None:
+    """The computer a failure names as the one that did not answer, when a
+    raise on its way up recorded it (an :class:`SSHConnectError`'s
+    ``computer_id``, or the turn's stop's ``unreachable_computer_id``), else
+    None: the caller then knows it as the turn's own."""
+    seen: BaseException | None = exc
+    for _ in range(32):
+        if seen is None:
+            return None
+        computer_id = (
+            seen.computer_id
+            if isinstance(seen, SSHConnectError)
+            else getattr(seen, "unreachable_computer_id", None)
+        )
+        if isinstance(computer_id, str) and computer_id:
+            return computer_id
+        seen = seen.__cause__ or (None if seen.__suppress_context__ else seen.__context__)
     return None

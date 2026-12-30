@@ -188,7 +188,8 @@ async def read_thread_runtime_status(
         # blob, the checkpoint status fallback, and the stale-ACTIVE heal are
         # gone from this path (the recovery scanner owns orphan convergence).
         from src.server.database.runs import lifecycle as tl_db
-        from src.server.contracts.status import to_public
+        from src.server.contracts.status import is_computer_lost_stop, to_public
+        from src.server.services.computer_wait_actions import read_wait
 
         run_id = None
         running_ms = None
@@ -284,6 +285,10 @@ async def read_thread_runtime_status(
             "token_totals": token_totals,
             "next_summary": next_summary,
             "last_update": last_update,
+            # The turn waits for its computer and will run by itself.
+            "waiting_for_computer": (
+                await read_wait(thread_id) if is_computer_lost_stop(latest) else None
+            ),
             "progress": checkpoint_info,
             "active_tasks": active_tasks,
             "active_commands": active_commands,

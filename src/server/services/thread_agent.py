@@ -228,6 +228,7 @@ class AgentInputs:
         answers: str | None = None,
         call: tuple[str | None, str | None, str | None] = (None, None, None),
         teammate: str | None = None,
+        ask_every_order: bool = False,
     ) -> AgentInputs:
         """``workspace_id`` is the one whose folder the turn runs in;
         ``acting_for`` the thread's, when that is another (Home's turn in its
@@ -240,7 +241,8 @@ class AgentInputs:
         (``mention.call_of``). A workspace bot's caller is the turn's sender,
         whose call every one of its turns answers. ``teammate`` is the member
         whose call led to a turn of another person's bot
-        (``bots.teammate_turns``)."""
+        (``bots.teammate_turns``). ``ask_every_order`` puts each order to the
+        user first (``DirectMCPBinding.ask_every_order``)."""
         from dataclasses import replace
 
         from harness.agent.subagents.ceiling import registry_servers, turn_reach
@@ -291,6 +293,8 @@ class AgentInputs:
             _chat_handle(thread_id if bot.bot_id else None),
             bot_memory.refusals(bot, sender=identity.sender, teammate=teammate),
         )
+        if ask_every_order:
+            direct_mcp.ask_every_order()
         if bot.bot is not None and bot.bot.memory_from_home:
             # Before the build, whose first read of the bot's memory finds it.
             await bot_memory.copy_from_home(

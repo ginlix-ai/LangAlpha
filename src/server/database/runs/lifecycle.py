@@ -24,6 +24,7 @@ from src.server.database.conversation._sql import current_handle_join
 from src.server.database import pool
 from src.server.database import bot_chat_messages
 from src.server.database import thread_transcripts as tt_db
+from src.server.database.runs import resume_input
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.services import pending_work
@@ -48,6 +49,7 @@ from src.server.contracts.status import (
     TERMINAL_STATUSES,
     Stopper,
     gives_back,
+    is_computer_lost_stop,
     is_restart_interrupted,
     stopper_of,
     stops_mark,
@@ -231,6 +233,9 @@ class RunOutcome:
     # Sandbox path -> URL of the images the run's saved text still names,
     # captured as it ended.
     images: Dict[str, str] = field(default_factory=dict)
+    # What the turn's message carried beside its text, kept for the resume of
+    # one stopped before it ran (``resume_input``).
+    sent_beside: Optional[Dict[str, Any]] = None
 
 
 @asynccontextmanager
@@ -960,6 +965,8 @@ async def finalize_run(
                     await enqueue_hooks(
                         conn, run_id=run_id, thread_id=thread_id, jobs=jobs
                     )
+                if outcome.sent_beside and is_restart_interrupted(run_row):
+                    await resume_input.keep(conn, run_id, outcome.sent_beside)
 
                 # Deferred report-backs (a task's, an analyst's) and market
                 # target alerts wait for exactly this event: a dead-turn
@@ -1006,6 +1013,8 @@ async def finalize_run(
                     run_id=run_id,
                     final_status=final_status,
                     stopper=stopper_of(run_row),
+                    resumes=is_restart_interrupted(run_row)
+                    and is_computer_lost_stop(run_row),
                 )
 
                 if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:

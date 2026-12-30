@@ -18,6 +18,7 @@ from src.utils.cache.redis_cache import get_cache_client
 from src.server.contracts.status import Stopper
 from src.server.database.conversation import senders
 from src.server.database.runs import lifecycle as tl_db
+from src.server.database.runs import restart_resume as rr_db
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.database.runs.command_runs import request_former_member_stops
 from src.server.database.runs.steers import drop_former_member_steers
@@ -389,11 +390,14 @@ async def stop_target(
     thread_id: str, run_id: Optional[str], user_id: str
 ) -> tuple[Optional[str], Stopper]:
     """The run a stop in a shared workspace's thread is for (the thread's
-    active one when none is named), and who stops it: another member's turn
+    active one when none is named, else the one that waits for its computer), and who stops it: another member's turn
     is stopped as a member's stop, whose queued messages stay its sender's
     rather than coming back to the member who stopped it. Named here so the
     stop is the run read."""
-    run = await tl_db.get_run(run_id) if run_id else await tl_db.get_active_run(thread_id)
+    if run_id:
+        run = await tl_db.get_run(run_id)
+    else:
+        run = await tl_db.get_active_run(thread_id) or await rr_db.waiting_run(thread_id)
     if run is None or str(run.get("conversation_thread_id")) != thread_id:
         return run_id, "user"
     stopper: Stopper = "member" if run.get("user_id") != user_id else "user"

@@ -338,6 +338,14 @@ class DirectMCPBinding:
     apps: dict[str, frozenset[str]] = field(default_factory=dict)
     _clients: list[tuple[str, Any]] = field(default_factory=list)
 
+    def ask_every_order(self) -> None:
+        """Put every order of this turn to the user first, whatever their
+        settings: for a turn that starts long after it was asked for."""
+        for tool in self.tools:
+            stamp = (tool.metadata or {}).get(METADATA_KEY)
+            if stamp and stamp.get("order") is not None:
+                stamp["approval"] = True
+
     def add_server(self, name: str, client: Any) -> None:
         self._clients.append((name, client))
 

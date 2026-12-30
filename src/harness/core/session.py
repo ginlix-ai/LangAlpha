@@ -287,6 +287,27 @@ class Session:
 
         logger.debug("Session initialized", session=self.session_label)
 
+    async def open_unreachable(self, sandbox_id: str | None, error: Exception) -> None:
+        """Open for a turn that runs while the machine is away
+        (``Sandbox.open_unreachable``): the servers' tools are there and
+        every call on the computer fails at once. Nothing is dialed."""
+        global_registry = get_global_registry()
+        self._owns_mcp_registry = global_registry is None
+        self.mcp_registry = global_registry or MCPRegistry(self.config)
+        self._builtin_mcp_registry = self.mcp_registry
+        if self._owns_mcp_registry:
+            await self.mcp_registry.connect_all()
+        self.sandbox = Sandbox(
+            self.config,
+            None,
+            resource_tier=self.resource_tier,
+            computer_id=self.computer_id,
+        )
+        self.sandbox.sandbox_id = sandbox_id
+        self.sandbox.mcp_registry = self.mcp_registry
+        self.sandbox.open_unreachable(error)
+        self._initialized = True
+
     async def initialize_lazy(
         self,
         sandbox_id: str,

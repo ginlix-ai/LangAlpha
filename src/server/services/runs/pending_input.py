@@ -24,8 +24,9 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
-from src.server.contracts.status import is_user_stop
+from src.server.contracts.status import PENDING_INPUT_KEY, is_user_stop, waited_for_computer
 from src.server.contracts.turn_kinds import KNOWN_QUERY_TYPES, WAKE_QUERY_TYPE
+from src.server.models.additional_context import sent_context
 from src.server.models.chat import (
     ChatMessage,
     ChatRequest,
@@ -37,8 +38,6 @@ from src.server.models.workflow import RetryRequest
 
 if TYPE_CHECKING:
     from src.server.database.runs.lifecycle import NewestCheckpoint
-
-PENDING_INPUT_KEY = "pending_input"
 
 
 @dataclass(frozen=True)
@@ -52,13 +51,9 @@ class PendingInput:
     replay: bool = False
     # Input the query row does not hold whole; only the client can send it.
     resend: bool = False
-    # Context sent beside the text, which no row keeps.
+    # Context sent beside the text, which the query row does not keep. A send
+    # that waits for its computer has it kept for its resume (``resume_input``).
     context: bool = False
-
-    @property
-    def needs_client(self) -> bool:
-        """No row holds all of it, so nothing the server starts runs it again."""
-        return self.resend or self.context
 
 
 def _held_by_query_row(messages: list[ChatMessage]) -> bool:
@@ -83,7 +78,7 @@ def pending_input_stamp(request: ChatRequest) -> dict:
         if not _held_by_query_row(request.messages):
             return {PENDING_INPUT_KEY: {"resend": True}}
         stamp: dict[str, Any] = {"checkpoint_id": request.checkpoint_id}
-        if request.additional_context:
+        if sent_context(request.additional_context):
             stamp["context"] = True
         return {PENDING_INPUT_KEY: stamp}
     if request.checkpoint_id:
@@ -309,7 +304,8 @@ async def unstarted_regenerate_request(
     a retry's does, and only when the thread's latest attempt, ``latest_run``,
     is that turn's and was stamped as held by the row: an attempt that left no
     stamp says nothing about what else its input carried. The row's type and
-    report come too, since the edit replaces the row.
+    report come too, since the edit replaces the row, and how long the
+    message has waited for its computer: it is no newer for this.
     """
     from src.server.database.conversation.queries import get_query_at_turn
 
@@ -331,6 +327,7 @@ async def unstarted_regenerate_request(
     return request.model_copy(
         update={
             "messages": [ChatMessage(role="user", content=query["content"])],
+            "waited_s": waited_for_computer(latest_run).total_seconds(),
             **_stored_turn_fields(query),
         }
     )
@@ -349,11 +346,25 @@ async def input_rerun_request(
     The text, its type and its report come from the turn's query row, never
     the client, so a retry cannot rewrite what the turn asked, and a system
     turn reruns as one. Context the turn carried (attachments, widgets) comes from the
-    client, which holds it until a reload, since only the text is stored; a
-    retry without it is refused rather than run as a different question.
+    client, which holds it until a reload, or, for a message that waited for
+    its computer, from what the wait kept, as do its charts and the model it
+    was sent at; the client's own win. A retry with neither is refused rather
+    than run as a different question.
     """
     from src.server.database.conversation.queries import get_query_at_turn
+    from src.server.database.runs import resume_input
 
+    if not pending.resend:
+        kept = await resume_input.read(str(failed_run["conversation_response_id"]))
+        if kept:
+            own = (
+                body.model_dump(exclude_none=True, exclude_unset=True)
+                if body
+                else {"workspace_id": workspace_id}
+            )
+            if body and body.chart_views:
+                own["chart_views"] = body.chart_views
+            body = RetryRequest.model_validate({**kept, **own})
     if pending.resend or (pending.context and not (body and body.additional_context)):
         raise _resend_required()
     query = await get_query_at_turn(thread_id, failed_run["turn_index"])

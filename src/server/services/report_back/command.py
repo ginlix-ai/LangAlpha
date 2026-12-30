@@ -70,6 +70,11 @@ class OwedCommandReport:
     paid_calls: str = ""
 
     @property
+    def told_by(self) -> tuple[str | None, ...]:
+        """The run that started the command, which its job does not name."""
+        return (self.row.get("run_id"),)
+
+    @property
     def report(self) -> "CommandReport":
         return command_report(self.row)
 
