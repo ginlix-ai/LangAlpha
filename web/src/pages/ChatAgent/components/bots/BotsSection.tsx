@@ -1,8 +1,9 @@
 /**
  * The sidebar's Bots section, above the workspaces: a row per bot that opens
  * its conversation, its name over the last words of its chat, and under it
- * the threads it handed work to (the newest three, then "Show N more"), which
- * its chevron folds away. The bots come latest active first, the first few
+ * the threads it handed work to (the first three, then "Show N more"), which
+ * its chevron folds away. How those are ordered, and whether they start open,
+ * are display options. The bots come latest active first, the first few
  * listed and the rest behind "Show N more", but the bot open and any bot at
  * work or waiting on its person always listed. A bot of a shared workspace
  * the person reaches is a row like their own, its avatar marked with its
@@ -12,7 +13,7 @@
  * hosts mount it only with the `bots` feature on (`useNavLead`), so off, the
  * sidebar is as it always was.
  */
-import { lazy, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { lazy, memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useMatch, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, ChevronsDown, MoreHorizontal, Plus, Settings2 } from 'lucide-react';
@@ -31,14 +32,15 @@ import type { ThreadsResponse } from '@/types/api';
 import { setSectionFolded, useNavPrefs } from '../../utils/navPrefs';
 import { botSettingsPathOf } from '../../utils/chatRoutes';
 import { conversationBotId } from '@/lib/bots';
-import { useLiveThread } from '../../utils/threadQueries';
+import { useSettledThread } from '../../utils/threadQueries';
 import { useRemoveThread } from '../../hooks/useRemoveThread';
 import {
-  keepFoldedBots, revealInWorkspace, setAllBotsShown, toggleBotFold, unfoldBot, useAllBotsShown, useBotFolded,
+  keepBotFolds, revealInWorkspace, setAllBotsShown, setBotFolded, useAllBotsShown, useBotFolded,
 } from '../navExpansionStore';
 import { CHEVRON_CLASS, ThreadStateMark } from '../navRowMarks';
 import { NAV_MENU_PARTS, type NavMenu } from '../navMenuParts';
 import { NavTreeContext, useNavTree, useNavTreeKit } from '../navTreeKit';
+import { BotDisplayOptions } from '../NavDisplayOptions';
 import { NavSectionAction, NavSectionFold, NavSectionHeader } from '../NavSection';
 import { ThreadHoverCard, ThreadTreeRow } from '../navThreadRow';
 import { useNavThreadActions } from '../navThreadActions';
@@ -126,29 +128,20 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
     onPicked?.();
   }, [openThread, onPicked]);
 
-  // Opening a thread a bot handed work to shows that bot's threads, as
-  // opening a thread opens its workspace's folder: once per bot it comes to,
-  // so a fold made while its threads stay open holds. A thread still being
-  // read names no bot yet, and changes nothing.
-  const current = useLiveThread(currentThreadId);
+  const current = useSettledThread(currentThreadId);
   const owner = current === undefined ? undefined
-    : current.bot_role === 'work' ? current.bot_id ?? null : null;
+    : current?.bot_role === 'work' ? current.bot_id ?? null : null;
+  const { revealedBot, foldedByHand } = useRevealedBot(currentThreadId, owner);
   // The open thread its bot's list pages to. The list holds active threads
   // only, so an archived one is not: paging would read up to 100 for nothing.
   const revealThreadId = owner && !current?.archived_at ? currentThreadId : null;
-  const ownerRef = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (owner === undefined || owner === ownerRef.current) return;
-    ownerRef.current = owner;
-    if (owner) unfoldBot(owner);
-  }, [owner]);
 
   // The avatars' drawing loads while the list does, not after it.
   useEffect(preloadBotAvatar, []);
 
   // The list is whole, so a fold of a bot no longer in it is of a deleted bot.
   useEffect(() => {
-    if (bots) keepFoldedBots(bots.map((bot) => bot.bot_id));
+    if (bots) keepBotFolds(bots.map((bot) => bot.bot_id));
   }, [bots]);
 
   // The first few, and past them the bot open (or the one whose handed-off
@@ -184,6 +177,7 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
       >
         <NavSectionHeader section="bots" title={t('nav.bots.title')} titleId={titleId} showsWaiting>
           <NavSectionAction icon={Plus} label={t('nav.bots.new')} onClick={openCreate} />
+          {!!bots?.length && <BotDisplayOptions />}
         </NavSectionHeader>
         {/* It leads the workspace tree's own scroll (NavigationPanel's
             `lead`), in the sidebar as in the phone's drawer, so its rows sit
@@ -208,6 +202,8 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
                   behind={!!bot.thread_id && behind.has(bot.thread_id)}
                   currentThreadId={currentThreadId}
                   revealThreadId={owner === bot.bot_id ? revealThreadId : null}
+                  revealed={revealedBot === bot.bot_id}
+                  onFolded={foldedByHand}
                   grouped={grouped}
                   onOpenThread={openThreadAndClose}
                   onPicked={onPicked}
@@ -251,6 +247,27 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
   );
 }
 
+/**
+ * The bot whose threads show over its fold, since the person opened one of
+ * them: until they open something else, or fold it (`foldedByHand`), which
+ * holds through its other threads. The thread already open as the section
+ * mounts (a reload, the phone's drawer) was not opened now, so it reveals
+ * nothing. `owner` is the open thread's bot, null for none, and undefined
+ * while the thread is still read, which changes nothing.
+ */
+function useRevealedBot(threadId: string | null, owner: string | null | undefined) {
+  const [mountedOn] = useState(threadId);
+  const [seen, setSeen] = useState<{ owner: string | null; opened: boolean; folded: boolean }>({ owner: null, opened: false, folded: false });
+  const opened = seen.opened || threadId !== mountedOn;
+  if (owner !== undefined && (owner !== seen.owner || opened !== seen.opened)) {
+    setSeen({ owner, opened, folded: owner === seen.owner && seen.folded });
+  }
+  const foldedByHand = useCallback((botId: string) => {
+    setSeen((was) => (was.owner === botId ? { ...was, folded: true } : was));
+  }, []);
+  return { revealedBot: seen.opened && !seen.folded ? seen.owner : null, foldedByHand };
+}
+
 interface BotRowProps {
   bot: Bot;
   isCurrent: boolean;
@@ -260,12 +277,16 @@ interface BotRowProps {
   /** The open thread, when it is one this bot handed work to: its list pages
    *  until it shows. */
   revealThreadId: string | null;
+  /** Shown open for that thread, whatever its fold. */
+  revealed: boolean;
+  /** The person folded it. */
+  onFolded: (botId: string) => void;
   grouped: boolean;
   onOpenThread: (wsId: string, threadId: string) => void;
   onPicked?: () => void;
 }
 
-const BotRow = memo(function BotRow({ bot, isCurrent, behind, currentThreadId, revealThreadId, grouped, onOpenThread, onPicked }: BotRowProps) {
+const BotRow = memo(function BotRow({ bot, isCurrent, behind, currentThreadId, revealThreadId, revealed, onFolded, grouped, onOpenThread, onPicked }: BotRowProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -298,11 +319,14 @@ const BotRow = memo(function BotRow({ bot, isCurrent, behind, currentThreadId, r
   // The row and its list read one query. Folded, it keeps to the first
   // three, which it shows again when it opens: already read, so the chevron
   // and the focus on it stay put as it opens.
-  const folded = useBotFolded(bot.bot_id);
+  const folded = useBotFolded(bot.bot_id) && !revealed;
   const [limit, setLimit] = useState(BOT_THREADS_SHOWN);
   if (folded && limit !== BOT_THREADS_SHOWN) setLimit(BOT_THREADS_SHOWN);
-  const { data, isFetching } = useBotThreads(bot.bot_id, limit, listsThreads);
-  // The open thread, past the newest few, pages the list until it shows, as
+  const { botThreadsOrder } = useNavPrefs();
+  const { data, isFetching } = useBotThreads(
+    bot.bot_id, limit, botThreadsOrder === 'activity' ? 'updated_at' : 'created_at', listsThreads,
+  );
+  // The open thread, past the first few, pages the list until it shows, as
   // a workspace's folder does for its threads; the server lists 100 at most.
   // One step per page landed: a page still on its way shows the shorter
   // previous one.
@@ -322,11 +346,12 @@ const BotRow = memo(function BotRow({ bot, isCurrent, behind, currentThreadId, r
   const toggleFold = () => {
     // Focus in the rows would leave with them.
     if (!folded && listRef.current?.contains(document.activeElement)) chevronRef.current?.focus();
-    toggleBotFold(bot.bot_id);
+    setBotFolded(bot.bot_id, !folded);
+    if (!folded) onFolded(bot.bot_id);
   };
-  // The name opens the bot's chat and its threads with it; on the chat
-  // already open, there is nothing to open, so it folds and unfolds them as
-  // a workspace's name does.
+  // The name opens the bot's chat and leaves its threads folded or not, as
+  // the person set them; on the chat already open, there is nothing to open,
+  // so it folds and unfolds them as a workspace's name does.
   const nameFolds = !!bot.thread_id && !!bot.thread_workspace_id && bot.thread_id === currentThreadId && foldable;
   const openRow = () => {
     // A touch long-press opens the menu; the tap that ends it opens nothing.
@@ -338,7 +363,6 @@ const BotRow = memo(function BotRow({ bot, isCurrent, behind, currentThreadId, r
       return;
     }
     if (nameFolds) return toggleFold();
-    if (folded) unfoldBot(bot.bot_id);
     onOpenThread(bot.thread_workspace_id, bot.thread_id);
   };
   // A phone's row carries no buttons, so a long press holds what the chevron
@@ -502,7 +526,7 @@ function BotThreads({ botId, page, isFetching, onMore, currentThreadId, isMobile
   /** Its bot row's read of them. */
   page: ThreadsResponse | undefined;
   isFetching: boolean;
-  /** Asks for the newest this many. */
+  /** Asks for the first this many. */
   onMore: (limit: number) => void;
   currentThreadId: string | null;
   isMobile: boolean;

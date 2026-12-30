@@ -63,9 +63,12 @@ export async function deleteBot(botId: string): Promise<void> {
   await api.delete(one(botId));
 }
 
-/** The threads a bot handed work to, newest first, in the thread list's shape. */
-export async function listBotThreads(botId: string, limit: number, offset = 0): Promise<ThreadsResponse> {
-  const { data } = await api.get<ThreadsResponse>(`${one(botId)}/threads`, { params: { limit, offset } });
+/** What a bot's handed-off threads are ordered by, the latest first. */
+export type BotThreadsSort = 'created_at' | 'updated_at';
+
+/** The threads a bot handed work to, in the thread list's shape. */
+export async function listBotThreads(botId: string, limit: number, sortBy: BotThreadsSort): Promise<ThreadsResponse> {
+  const { data } = await api.get<ThreadsResponse>(`${one(botId)}/threads`, { params: { limit, sort_by: sortBy } });
   return data;
 }
 

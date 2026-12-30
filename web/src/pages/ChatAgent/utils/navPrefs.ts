@@ -12,6 +12,9 @@ export type NavOrderBy = 'activity' | 'name' | 'custom';
  *  bot, in their workspace, or in both. */
 export type BotThreadsPlace = 'bot' | 'workspace' | 'both';
 
+/** What the threads under a bot are ordered by, the latest first. */
+export type BotThreadsOrder = 'activity' | 'created';
+
 const NAV_SECTIONS = ['bots', 'workspaces', 'shared'] as const;
 /** A section of the panel's list, each folded on its own. */
 export type NavSectionName = (typeof NAV_SECTIONS)[number];
@@ -27,6 +30,10 @@ export interface NavDisplayPrefs {
   /** Where a bot's handed-off threads are listed. With 'workspace' a bot is
    *  one row; with 'bot' its workspace's list leaves them out. */
   botThreadsIn: BotThreadsPlace;
+  botThreadsOrder: BotThreadsOrder;
+  /** Whether a bot's threads start open. One the person folded or opened by
+   *  hand keeps to that (`navExpansionStore`). */
+  botThreadsOpen: boolean;
   /** Sections folded to their header. */
   foldedSections: readonly NavSectionName[];
 }
@@ -41,13 +48,15 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   threadPageSize: 10,
   orderBy: 'custom',
   botThreadsIn: 'bot',
+  botThreadsOrder: 'activity',
+  botThreadsOpen: true,
   foldedSections: [],
 };
 
 function sanitize(raw: unknown): NavDisplayPrefs {
   const prefs = { ...NAV_PREFS_DEFAULTS };
   if (raw && typeof raw === 'object') {
-    const { workspaceLimit, threadPageSize, orderBy, botThreadsIn, groupBotThreads, foldedSections } = raw as Record<string, unknown>;
+    const { workspaceLimit, threadPageSize, orderBy, botThreadsIn, groupBotThreads, botThreadsOrder, botThreadsOpen, foldedSections } = raw as Record<string, unknown>;
     if (workspaceLimit === 'all' || (typeof workspaceLimit === 'number' && Number.isInteger(workspaceLimit) && workspaceLimit > 0)) {
       prefs.workspaceLimit = workspaceLimit;
     }
@@ -62,6 +71,12 @@ function sanitize(raw: unknown): NavDisplayPrefs {
     } else if (groupBotThreads === false) {
       // The switch this choice replaced: off listed them in their workspace only.
       prefs.botThreadsIn = 'workspace';
+    }
+    if (botThreadsOrder === 'created' || botThreadsOrder === 'activity') {
+      prefs.botThreadsOrder = botThreadsOrder;
+    }
+    if (typeof botThreadsOpen === 'boolean') {
+      prefs.botThreadsOpen = botThreadsOpen;
     }
     if (Array.isArray(foldedSections)) {
       prefs.foldedSections = NAV_SECTIONS.filter((section) => foldedSections.includes(section));
