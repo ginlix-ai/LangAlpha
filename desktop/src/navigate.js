@@ -3,7 +3,7 @@
  *
  * A failed navigation is routine here (the server is down, the machine is
  * offline, a newer navigation superseded this one) and `did-fail-load` already
- * turns the ones that matter into the outage screen. Electron 43 absorbs the
+ * turns the ones that matter into the outage screen. Electron absorbs the
  * resulting rejection itself, but the documented contract is that `loadURL`
  * rejects and Node's own default for an unhandled rejection is to end the
  * process, so catching it is the portable form rather than a bug fix. The

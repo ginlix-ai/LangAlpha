@@ -21,9 +21,12 @@ const TIMEOUT_MS = 5000
  * Node knows nothing about the OS proxy, a PAC script, or a certificate trusted
  * by the system store, so on a managed machine it can call a server unreachable
  * that the window loads fine, and the outage screen would then refuse to retry
- * its way out of a network that had already come back. The agreement runs both
- * ways: Chromium refuses its unsafe-port list here exactly as it would in the
- * window, so a port a window could never load no longer probes as reachable.
+ * its way out of a network that had already come back. A server that asks for a
+ * client certificate is given the one the window gives: refused here, it would
+ * be refused for the session, and the window could not load that server either.
+ * The agreement runs both ways: Chromium refuses its unsafe-port list here
+ * exactly as it would in the window, so a port a window could never load no
+ * longer probes as reachable.
  */
 async function probe(rawUrl) {
   let target

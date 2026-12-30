@@ -157,8 +157,8 @@ function createSetupWindow({ stack, host }) {
     }), false)
     // Built here, not on the page, because the paths, the version and the source
     // commit are the main process's to know.
-    ipc.handle('stack:copy-help-prompt', withStack(() => {
-      clipboard.writeText(helpPrompt())
+    ipc.handle('stack:copy-help-prompt', withStack(async () => {
+      await clipboard.writeText(helpPrompt())
       return true
     }), false)
 

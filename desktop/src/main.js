@@ -348,6 +348,10 @@ function createMainWindow(url) {
   // asking every consumer to re-derive the platform rule.
   const chromeHidden = process.platform === 'darwin' && store.get('appChrome')
   mainWindow = new BrowserWindow({
+    // Electron keeps the size, place and display mode under the name, and the
+    // size below is a first launch's.
+    name: 'main',
+    windowStatePersistence: true,
     width: 1440,
     height: 900,
     // Wider than the app's 767px phone breakpoint. Below that the sidebar stops

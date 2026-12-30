@@ -60,6 +60,10 @@ def main():
         docs = [yaml.safe_load(open(p)) for p in paths]
         if len({d["version"] for d in docs}) != 1:
             sys.exit(f"::error::the {name} manifests name different versions")
+        # One floor covers the whole manifest, so the lower of two would offer an
+        # update to a Mac that cannot open it (scripts/update-floor.mjs).
+        if len({d.get("minimumSystemVersion") for d in docs}) != 1:
+            sys.exit(f"::error::the {name} manifests need different system versions")
         merged = docs[0]
         if len(docs) > 1:
             files = {f["url"]: f for d in docs for f in d["files"]}.values()

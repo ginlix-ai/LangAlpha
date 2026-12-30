@@ -107,9 +107,10 @@ postinstall, so `require('electron')` now downloads the binary lazily on first u
 Left alone that turns a missing download into a stall in the middle of whatever
 first touched it; `install-electron` puts the fetch back at install time where a
 failure is a failed install. It is also why `allowBuilds` in `pnpm-workspace.yaml`
-lists only `sharp`: neither electron nor electron-builder has a build script to approve.
+approves only `sharp`: neither electron nor electron-builder has a build script. It turns
+down `electron-winstaller`, which prepares Squirrel.Windows installers and we ship NSIS.
 
-Minimum supported macOS is **12**, raised by Electron 38.
+Minimum supported macOS is **13**, raised by Electron 44.
 
 ## Two editions, one source
 
@@ -253,6 +254,12 @@ because a drag region swallows the mouse for everything inside it. **None of thi
 testable from Playwright**: its mouse events are CDP synthesized and never reach the
 hit test that owns `-webkit-app-region`, and posting real CoreGraphics events needs
 macOS Accessibility permission. Changes here are checked by dragging the window.
+
+**The main window reopens as it was left**: size, place, maximized or full screen
+(`windowStatePersistence`, kept by Electron in the profile's `Local State` under the window's
+`name`). Electron moves it back on screen when the display it was on is gone. On Wayland the
+compositor places windows, so the place is not kept there. Two open windows with one name is a
+throw, so no other window takes `main`.
 
 **So the frame is feature-detected, not assumed.** After each app load the shell reads the
 page's own declaration, `<meta name="langalpha-window-chrome" content="reserves">` in
@@ -996,6 +1003,12 @@ build. **Supplying a feed is what makes electron-builder emit an update manifest
 at all.** Without it there is no manifest, and a build with no manifest installs
 perfectly and then never updates, which is why the build script fails hard when a
 feed was set but no manifest came out.
+
+**A Mac manifest also names the oldest macOS its app runs on** (`minimumSystemVersion`,
+`scripts/update-floor.mjs`), which electron-builder leaves out. An installed app refuses an
+update that needs a later macOS than it has; with nothing named, it would install one that
+cannot open. The value is read off the packaged app, so an Electron that raises the floor
+stops the build until its Darwin version is listed.
 
 **The feed is https** (`scripts/feed-url.mjs`, checked by both `build.mjs` and
 `write-build-config.mjs`), or `file://` or `http://` on loopback to rehearse an
