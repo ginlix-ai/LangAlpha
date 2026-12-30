@@ -937,6 +937,20 @@
         }
       },
       {
+        "id": "accounts/fireworks/models/kimi-k3p2-flash",
+        "name": "Kimi K3.2 Flash",
+        "is_reasoning": true,
+        "description": "Moonshot's Kimi K3.2 Flash, served by Fireworks",
+        "context_window": 1048573,
+        "max_output": 1048573,
+        "pricing": {
+          "input": 0.3,
+          "cached_input": 0.006,
+          "output": 1.2,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
         "id": "accounts/fireworks/models/minimax-m4",
         "name": "MiniMax M4",
         "is_reasoning": true,
