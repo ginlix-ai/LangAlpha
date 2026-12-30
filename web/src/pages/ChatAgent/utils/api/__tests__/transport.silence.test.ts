@@ -116,9 +116,9 @@ describe('a stream gone silent', () => {
   it('fails the mux read so its loop reconnects from the cursors it holds', async () => {
     const { response, send } = openResponse();
     (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(response);
-    const lines: string[] = [];
+    const chunks: string[] = [];
 
-    const stream = openThreadMuxStream('th-1', null, (line) => lines.push(line), new AbortController().signal);
+    const stream = openThreadMuxStream('th-1', null, (chunk) => chunks.push(new TextDecoder().decode(chunk)), new AbortController().signal);
     const failed = expect(stream).rejects.toThrow('went silent');
     await settle();
     send('id: run:r#1-0\n');
@@ -126,7 +126,7 @@ describe('a stream gone silent', () => {
 
     await vi.advanceTimersByTimeAsync(PING_STREAM_BEAT_MS * 3);
     await failed;
-    expect(lines).toEqual(['id: run:r#1-0']);
+    expect(chunks).toEqual(['id: run:r#1-0\n']);
   });
 
   it('ends the mux read as a close when the page comes back to find it quiet', async () => {
@@ -142,7 +142,7 @@ describe('a stream gone silent', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(3_000);
 
-    await expect(stream).resolves.toBeUndefined();
+    await expect(stream).resolves.toBe(false); // not the server's close
     hidden.mockRestore();
   });
 });

@@ -10,6 +10,7 @@ import { writePackContext, type PackRequestContext } from '@/packs/wire';
 import type { ArtifactCommentSendFields, CommentSend, Speed, WorkflowRunStatus } from '@/types/api';
 import type { CancelOutcome, HeldSteer } from '../cancelOutcome';
 import { bearerTokenOf, refreshAccessToken } from '@/lib/authToken';
+import { sseReader } from '@/lib/sse';
 import { PING_STREAM_BEAT_MS, RUN_STREAM_BEAT_MS, watchStreamSilence } from '@/lib/streamSilence';
 import type { PageBudget } from '../../session/history/pageBudget';
 import { baseURL, getAuthHeaders, streamFetch, postSSEStream } from './transport';
@@ -673,52 +674,28 @@ export function watchThread(
           if (attempt > 0) onResubscribed?.();
 
           const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
+          const sse = sseReader();
 
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            // Process only COMPLETE SSE frames (terminated by a blank line). A
-            // single frame can arrive split across reads, so reacting on the first
-            // sight of the event name would race a half-buffered `data:` line and
-            // parse partial JSON — losing the run_id and forcing the caller down a
-            // /status fallback that, for a fast report-back, has already been torn
-            // down. Splitting on the frame terminator guarantees the data line is
-            // whole before we read the run_id.
-            // Per the SSE spec, multiple data: lines join with a newline —
-            // collect them all (mirroring streamFetch above) so a multi-line
-            // payload stays parseable instead of truncating to the first line
-            // and corrupting the JSON. Backend frames are single-line today;
-            // this is resilience.
-            const parseFrameData = (frame: string): unknown => {
-              const dataLines: string[] = [];
-              for (const raw of frame.split('\n')) {
-                if (raw.startsWith('data:')) dataLines.push(raw.slice(5).trim());
-              }
-              if (!dataLines.length) return null;
+            for (const frame of sse.read(value) ?? []) {
+              let data: unknown = null;
               try {
-                return JSON.parse(dataLines.join('\n'));
+                data = JSON.parse(frame.data);
               } catch {
-                return null; // payload-less / malformed — caller falls back to /status
+                // Malformed: the caller falls back to /status.
               }
-            };
-            let sep: number;
-            while ((sep = buffer.indexOf('\n\n')) >= 0) {
-              const frame = buffer.slice(0, sep);
-              buffer = buffer.slice(sep + 2);
               // State-on-attach snapshot: deliver the status slice directly.
-              if (frame.includes(`event: ${WATCH_SNAPSHOT_EVENT}`)) {
-                const snapshot = parseFrameData(frame);
-                if (snapshot) await onSnapshot?.(snapshot as ReportBackStatusResponse);
+              if (frame.event === WATCH_SNAPSHOT_EVENT) {
+                if (data) await onSnapshot?.(data as ReportBackStatusResponse);
                 continue;
               }
-              // Skip keepalive pings / timeout frames — only the wake carries a run_id.
-              if (!frame.includes(`event: ${REPORT_BACK_WAKE_EVENT}`)) continue;
+              // Skip timeout frames: only the wake carries a run_id.
+              if (frame.event !== REPORT_BACK_WAKE_EVENT) continue;
               // Pull the run_id out of the event's data line so the caller can
               // attach to that exact run without a /status round-trip.
-              const payload = (parseFrameData(frame) ?? {}) as {
+              const payload = (data ?? {}) as {
                 run_id?: string | null;
                 needs_input?: string | null;
                 cleared?: boolean;
@@ -809,21 +786,21 @@ export async function fetchThreadTurns(threadId: string) {
 }
 
 /**
- * Raw line-oriented reader for the multiplexed thread stream
- * (`GET /threads/{id}/stream?contract=v2`). The mux client parses SSE blocks
- * itself — it needs the `run:<run_id>#<entry_id>` cursor id line that
- * streamFetch's parser would mangle — so this helper only owns transport:
- * base URL, auth headers, abort, and line splitting.
- * Resolves on server close; throws on HTTP error or network failure.
+ * Reader for the multiplexed thread stream
+ * (`GET /threads/{id}/stream?contract=v2`). What the bytes say is the mux
+ * client's to read; this helper only owns transport: base URL, auth headers,
+ * abort and the silence watch.
+ * Resolves on a close, true when it was the server's; throws on HTTP error or
+ * network failure.
  */
 export async function openThreadMuxStream(
   threadId: string,
   cursors: string | null,
-  onLine: (line: string) => void,
+  onChunk: (chunk: Uint8Array) => void,
   signal: AbortSignal,
   sinceAgeS = 0,
   openTurn = false,
-): Promise<void> {
+): Promise<boolean> {
   if (!threadId) throw new Error('Thread ID is required');
   const sameSession = authSessionCheck();
   const authHeaders = await getAuthHeaders();
@@ -850,8 +827,6 @@ export async function openThreadMuxStream(
     throw err;
   }
   const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
   let silent = false;
   let silentOnReturn = false;
   const silence = watchStreamSilence(PING_STREAM_BEAT_MS, (onReturn) => {
@@ -864,10 +839,7 @@ export async function openThreadMuxStream(
       const { done, value } = await reader.read();
       if (done) break;
       silence.heard();
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) onLine(line);
+      onChunk(value);
     }
   } finally {
     silence.stop();
@@ -875,9 +847,9 @@ export async function openThreadMuxStream(
   // The caller's retry resumes from its cursors, as after any other drop. Coming
   // back to a dead socket says nothing against the link, so it ends the read as a
   // close does, or each app switch would lengthen the wait after the next.
-  if (silentOnReturn) return;
+  if (silentOnReturn) return false;
   if (silent) throw new Error('mux stream went silent');
-  if (buffer) onLine(buffer);
+  return true;
 }
 
 /**

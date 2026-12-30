@@ -6,6 +6,7 @@
  * 30 s keepalive, same 600 s cap, same terminal set. Two hand-rolled parsers
  * would be two places for a frame shape that changes in one.
  */
+import { sseReader } from '@/lib/sse';
 import type { ComputerStartFailure } from '@/types/api';
 
 import { baseURL, getAuthHeaders } from './transport';
@@ -72,29 +73,13 @@ export async function streamStatusEvents(
   if (!res.ok || !res.body) return;
 
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const sse = sseReader();
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) return;
-      buffer += decoder.decode(value, { stream: true });
-      const chunks = buffer.split('\n\n');
-      buffer = chunks.pop() ?? '';
-      for (const chunk of chunks) {
-        let eventType = '';
-        const dataLines: string[] = [];
-        for (const raw of chunk.split('\n')) {
-          if (raw.startsWith('event:')) eventType = raw.slice(6).trim();
-          else if (raw.startsWith('data:')) dataLines.push(raw.slice(5).trim());
-          // Comments (lines starting with ':') and unknown fields ignored.
-        }
-        // Per the SSE spec, multiple data: lines join with a newline. The
-        // backend emits single-line json.dumps payloads, so this is one line in
-        // practice, but joining correctly keeps a multi-line payload parseable
-        // instead of silently corrupting the JSON.
-        const data = dataLines.join('\n');
-        if (eventType === 'status' && data) {
+      for (const { event, data } of sse.read(value) ?? []) {
+        if (event === 'status') {
           try {
             const parsed = JSON.parse(data) as Record<string, unknown>;
             const status = readString(parsed.status);
@@ -111,7 +96,7 @@ export async function streamStatusEvents(
               });
             }
           } catch { /* ignore malformed payload */ }
-        } else if (eventType === 'timeout') {
+        } else if (event === 'timeout') {
           return;
         }
       }

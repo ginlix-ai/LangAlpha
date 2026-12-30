@@ -24,23 +24,23 @@ vi.mock('../../../utils/api', () => ({
   openThreadMuxStream: (
     threadId: string,
     cursors: string | null,
-    onLine: (line: string) => void,
+    onChunk: (chunk: Uint8Array) => void,
     signal: AbortSignal,
     sinceAgeS?: number,
     openTurn?: boolean,
   ) => {
     if (nextError) return Promise.reject(nextError);
-    return new Promise<void>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       // The real fetch rejects on abort; resolving is close enough for the
       // loop (abort is checked via the signal, not the settle path).
-      signal.addEventListener('abort', () => resolve());
+      signal.addEventListener('abort', () => resolve(false));
       conns.push({
         threadId,
         cursors,
         sinceAge: sinceAgeS ?? 0,
         openTurn: !!openTurn,
-        push: (sse) => sse.split('\n').forEach(onLine),
-        close: resolve,
+        push: (sse) => onChunk(new TextEncoder().encode(sse)),
+        close: () => resolve(true),
         signal,
       });
     });
@@ -458,6 +458,23 @@ describe('ThreadStreamMux (v2 contract client)', () => {
     const c = await connected(1);
     expect(c.sinceAge).toBeGreaterThanOrEqual(29);
     expect(c.sinceAge).toBeLessThan(120);
+    mux.detach();
+  });
+
+  it.each([
+    ['still counts the gap after half a resync', 'event: resync_required\n', false],
+    ['closes the gap at a keepalive', ': ping\n\n', true],
+  ])('%s, when that is all a connection brought', async (_, sent, heard) => {
+    const mux = new ThreadStreamMux(freshThread());
+    mux.attach(makeSink().sink, Date.now() - 650_000);
+    const c1 = await connected(1);
+    c1.push(sent);
+    c1.close();
+    // The age is what makes the server ask for a reload, so it must still say
+    // how far behind the page is when the ask itself was cut off.
+    const c2 = await connected(2);
+    if (heard) expect(c2.sinceAge).toBeLessThan(60);
+    else expect(c2.sinceAge).toBeGreaterThan(600);
     mux.detach();
   });
 
