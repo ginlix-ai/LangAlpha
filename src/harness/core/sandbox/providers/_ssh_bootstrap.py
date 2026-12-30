@@ -874,7 +874,10 @@ fi
 if ! current packages {layers["packages"]}; then
   phase packages
   echo "Installing packages"
-  uvo "{p.bin}/uv" pip install --python "{p.venv_bin}/python" --compile-bytecode {packages}
+  # A Mac has no build tools to count on, and a package's newest version may
+  # have no wheel for its chip or macOS: take the newest that has one.
+  build=; [ "$(uname -s)" != Darwin ] || build=--no-build
+  uvo "{p.bin}/uv" pip install --python "{p.venv_bin}/python" $build --compile-bytecode {packages}
   {f'"{p.bin}/uv" pip list --python "{p.venv_bin}/python" --format json > "$R/.baseline.json"' if plan else ""}
   record packages {layers["packages"]}
 fi
