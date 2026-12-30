@@ -26,9 +26,18 @@ export function threadDetailQuery(threadId: string) {
  * yet created, which has none to read, so it reads as no record.
  */
 export function useLiveThread(threadId: string | null | undefined) {
+  return useSettledThread(threadId) ?? undefined;
+}
+
+/**
+ * As `useLiveThread`, for a reader that must tell a thread still being read
+ * (undefined) from none to read or one that cannot be (null).
+ */
+export function useSettledThread(threadId: string | null | undefined) {
   const liveId = threadId && threadId !== '__default__' ? threadId : null;
-  const { data } = useQuery({ ...threadDetailQuery(liveId ?? ''), enabled: !!liveId });
-  return liveId ? data : undefined;
+  const { data, isError } = useQuery({ ...threadDetailQuery(liveId ?? ''), enabled: !!liveId });
+  if (!liveId) return null;
+  return data ?? (isError ? null : undefined);
 }
 
 /**

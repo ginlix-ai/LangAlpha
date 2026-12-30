@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-query';
 import {
   createBot, deleteBot, getBotOptions, listBotThreads, listBots, updateBot, uploadBotPhoto,
+  type BotThreadsSort,
 } from '@/api/bots';
 import { refreshBots } from '@/lib/artifactCache';
 import { applyBotPatch, revertBotPatch } from '@/lib/bots';
@@ -192,14 +193,15 @@ export function useBotConversation(threadId: string | null | undefined): Thread 
   return data;
 }
 
-/** The threads a bot handed work to, newest `limit` first. */
-export function useBotThreads(botId: string, limit: number, enabled = true) {
+/** The first `limit` threads a bot handed work to, latest by `sortBy` first. */
+export function useBotThreads(botId: string, limit: number, sortBy: BotThreadsSort, enabled = true) {
   return useQuery({
-    queryKey: queryKeys.threads.botPage(botId, limit),
-    queryFn: () => listBotThreads(botId, limit),
+    queryKey: queryKeys.threads.botPage(botId, limit, sortBy),
+    queryFn: () => listBotThreads(botId, limit, sortBy),
     enabled,
     staleTime: 30_000,
-    // "Show more" asks for a longer page; the rows already shown stay while it comes.
+    // "Show more" asks for a longer page, and the display options for another
+    // order; the rows already shown stay while it comes.
     placeholderData: keepPreviousData,
   });
 }

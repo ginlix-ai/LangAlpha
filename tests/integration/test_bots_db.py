@@ -15,6 +15,7 @@ from psycopg.rows import dict_row, tuple_row
 
 from src.server.database import artifacts
 from src.server.database import bots as bots_db
+from src.server.database.conversation.threads_read import get_threads_for_user
 from src.server.database.conversation.threads_write import (
     BotConversation,
     HandedOff,
@@ -1047,3 +1048,25 @@ async def test_a_photo_is_not_written_once_its_uploaders_rights_moved(seed_user,
     with pytest.raises(shared_workspaces.AccessChanged):
         await write("two")
     assert (await bots_db.get_bot(bot_id, holder))["settings"]["avatar"]["url"] == "one"
+
+
+async def test_a_bots_work_is_listed_newest_or_latest_active_first(
+    seed_workspace, test_db_pool, db_conn
+):
+    user_id, workspace_id = seed_workspace["user_id"], str(seed_workspace["workspace_id"])
+    bot_id, conversation = await _make_bot(test_db_pool, user_id, workspace_id)
+    older = await _hand_off(user_id, workspace_id, conversation)
+    newer = await _hand_off(user_id, workspace_id, conversation)
+    for thread_id, created, updated in ((older, 2, 0), (newer, 1, 1)):
+        await db_conn.execute(
+            "UPDATE conversation_threads SET created_at = NOW() - make_interval(days => %s),"
+            " updated_at = NOW() - make_interval(days => %s) WHERE conversation_thread_id = %s",
+            (created, updated, thread_id),
+        )
+
+    async def listed(sort_by: str) -> list[str]:
+        rows, _ = await get_threads_for_user(user_id, sort_by=sort_by, work_of_bot=bot_id)
+        return [str(row["conversation_thread_id"]) for row in rows]
+
+    assert await listed("created_at") == [newer, older]
+    assert await listed("updated_at") == [older, newer]

@@ -331,7 +331,12 @@ async def test_the_work_a_bot_handed_off_is_read_as_the_thread_list_reads_it():
         patch("src.server.database.conversation.get_threads_for_user", reads),
     ):
         assert await service.bot_work_threads(USER, BOT_ID, limit=10, offset=0) == ([], 0)
-    assert reads.await_args.kwargs["work_of_bot"] == BOT_ID
+        assert reads.await_args.kwargs["work_of_bot"] == BOT_ID
+        assert reads.await_args.kwargs["sort_by"] == "created_at"
+        await service.bot_work_threads(
+            USER, BOT_ID, limit=10, offset=0, sort_by="updated_at"
+        )
+        assert reads.await_args.kwargs["sort_by"] == "updated_at"
 
 
 @pytest.mark.asyncio

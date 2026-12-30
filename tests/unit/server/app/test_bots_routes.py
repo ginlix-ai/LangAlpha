@@ -701,3 +701,15 @@ async def test_a_bots_usage_names_a_hundred_threads_and_more_when_asked(client, 
     assert (len(usual["threads"]), usual["thread_count"]) == (100, 102)
     # Never used, so by when they were made.
     assert [t["thread_id"] for t in more["threads"]] == [f"t{i}" for i in reversed(range(102))]
+
+
+@pytest.mark.asyncio
+async def test_a_bots_threads_are_ordered_by_either_time_and_nothing_else(client, bots_on):
+    reads = AsyncMock(return_value=([], 0))
+    path = f"/api/v1/bots/{BOT_ID}/threads"
+    with patch(f"{SERVICE}.bot_work_threads", new=reads):
+        assert (await client.get(path)).status_code == 200
+        assert reads.await_args.kwargs["sort_by"] == "created_at"
+        assert (await client.get(path, params={"sort_by": "updated_at"})).status_code == 200
+        assert reads.await_args.kwargs["sort_by"] == "updated_at"
+        assert (await client.get(path, params={"sort_by": "title"})).status_code == 422

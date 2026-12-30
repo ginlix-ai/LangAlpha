@@ -221,7 +221,7 @@ describe('NavigationPanel — Show in workspace', () => {
 
   /** Puts `threadId` on my bot's list, as the Bots section read it. */
   function onMyBot(qc: QueryClient, threadId: string, wsId = WS_ID) {
-    qc.setQueryData(queryKeys.threads.botPage(MY_BOT, 3), {
+    qc.setQueryData(queryKeys.threads.botPage(MY_BOT, 3, 'updated_at'), {
       threads: [{ thread_id: threadId, workspace_id: wsId, bot_id: MY_BOT, bot_role: 'work' }],
       total: 1,
     });

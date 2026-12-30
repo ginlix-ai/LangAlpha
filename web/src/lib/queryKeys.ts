@@ -326,7 +326,7 @@ export const queryKeys = {
     // title and archive patches every other list takes.
     byBotAll:    () => [...queryKeys.threads.all, 'bot'],
     byBot:       (botId: string) => [...queryKeys.threads.byBotAll(), botId],
-    botPage:     (botId: string, limit: number) => [...queryKeys.threads.byBot(botId), limit],
+    botPage:     (botId: string, limit: number, sortBy: string) => [...queryKeys.threads.byBot(botId), limit, sortBy],
     // The bots' own conversations, in no thread list: the bots list carries
     // them, and its read writes them here as a `{threads}` list (`botsQuery`).
     botConversations: () => [...queryKeys.threads.all, 'bot-conversations'],

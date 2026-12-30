@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react';
+import * as z from 'zod/mini';
+import { useNavPrefs } from '../utils/navPrefs';
 
 // Workspace folders stay expanded across cached panels and route changes.
 //
@@ -13,15 +15,16 @@ import { useSyncExternalStore } from 'react';
 // State resets only on a real page reload (globalThis is fresh then). That
 // matches the product rule: a manually expanded folder stays open all session.
 //
-// The one exception is the bots a person folded. A bot's threads start open,
-// so a fold forgotten at reload would undo the person's choice each time,
-// where a folder forgotten at reload only goes back to its compact default.
-// That set is also kept on this device, as the panel's display options are.
+// The one exception is what a person chose for a bot: its threads folded, or
+// shown. Forgotten at reload, that choice would be undone each time, where a
+// folder forgotten at reload only goes back to its compact default. So it is
+// also kept on this device, as the panel's display options are.
 
 interface NavExpansionState {
   workspaces: Set<string>;
-  /** Bots whose handed-off threads are folded away; every other bot shows them. */
-  foldedBots?: Set<string>;
+  /** Whether a bot's threads are folded, for each bot the person folded or
+   *  opened; the others start as the display options say. */
+  botFolds?: Map<string, boolean>;
   /** A thread asked to be shown in its workspace, until the visible panel has. */
   reveal?: RevealRequest | null;
   /** Whether the Bots section lists every bot, past the first few. */
@@ -30,15 +33,29 @@ interface NavExpansionState {
   listeners: Set<() => void>;
 }
 
+const BOT_FOLDS_KEY = 'nav.botFolds';
+/** The folded bots alone, as kept before a bot could be kept open. */
 const FOLDED_BOTS_KEY = 'nav.foldedBots';
 
-function loadFoldedBots(): Set<string> {
+// An entry that is no fold reads as null and is left out, so it costs no other.
+const botFoldsSchema = z.record(z.string(), z.catch(z.nullable(z.boolean()), null));
+const foldedBotsSchema = z.array(z.catch(z.nullable(z.string()), null));
+
+function loadBotFolds(): Map<string, boolean> {
+  const folds = new Map<string, boolean>();
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(FOLDED_BOTS_KEY) ?? '[]');
-    return new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []);
+    const kept = localStorage.getItem(BOT_FOLDS_KEY);
+    if (kept !== null) {
+      const read = botFoldsSchema.safeParse(JSON.parse(kept));
+      for (const [id, folded] of Object.entries(read.data ?? {})) if (folded !== null) folds.set(id, folded);
+    } else {
+      const read = foldedBotsSchema.safeParse(JSON.parse(localStorage.getItem(FOLDED_BOTS_KEY) ?? '[]'));
+      for (const id of read.data ?? []) if (id !== null) folds.set(id, true);
+    }
   } catch {
-    return new Set();
+    // Unreadable or not JSON: every bot starts as the display options say.
   }
+  return folds;
 }
 
 const KEY = '__langalpha_nav_expansion__';
@@ -51,12 +68,13 @@ const state: NavExpansionState =
 // Live set — read directly in render; mutate then call notifyNavExpansion().
 export const expandedWorkspaces = state.workspaces;
 // A state an older copy of this module made has none.
-const foldedBots = (state.foldedBots ??= loadFoldedBots());
+const botFolds = (state.botFolds ??= loadBotFolds());
 
-function saveFoldedBots(): void {
+function saveBotFolds(): void {
   try {
-    if (foldedBots.size) localStorage.setItem(FOLDED_BOTS_KEY, JSON.stringify([...foldedBots]));
-    else localStorage.removeItem(FOLDED_BOTS_KEY);
+    if (botFolds.size) localStorage.setItem(BOT_FOLDS_KEY, JSON.stringify(Object.fromEntries(botFolds)));
+    else localStorage.removeItem(BOT_FOLDS_KEY);
+    localStorage.removeItem(FOLDED_BOTS_KEY);
   } catch {
     // Storage unavailable (private mode): the fold still holds for the session.
   }
@@ -92,20 +110,14 @@ export function toggleWorkspaceExpansion(workspaceId: string): void {
 
 /** Whether a bot's threads are folded, as a snapshot that changes with it. */
 export function useBotFolded(botId: string): boolean {
-  return useSyncExternalStore(subscribeNavExpansion, () => foldedBots.has(botId));
+  const { botThreadsOpen } = useNavPrefs();
+  return useSyncExternalStore(subscribeNavExpansion, () => botFolds.get(botId) ?? !botThreadsOpen);
 }
 
-/** Folds a bot's threads away, or shows them again. */
-export function toggleBotFold(botId: string): void {
-  if (!foldedBots.delete(botId)) foldedBots.add(botId);
-  saveFoldedBots();
-  notifyNavExpansion();
-}
-
-/** Shows a bot's threads, as opening one of them does. */
-export function unfoldBot(botId: string): void {
-  if (!foldedBots.delete(botId)) return;
-  saveFoldedBots();
+/** Folds a bot's threads away or shows them, whatever bots start as from then on. */
+export function setBotFolded(botId: string, folded: boolean): void {
+  botFolds.set(botId, folded);
+  saveBotFolds();
   notifyNavExpansion();
 }
 
@@ -122,17 +134,17 @@ export function setAllBotsShown(shown: boolean): void {
 }
 
 /**
- * Forgets folds of bots no longer listed. Unlike the workspace list, the bot
+ * Forgets the folds of bots no longer listed. Unlike the workspace list, the bot
  * list is whole, so a bot missing from it is gone.
  */
-export function keepFoldedBots(listed: Iterable<string>): void {
+export function keepBotFolds(listed: Iterable<string>): void {
   const keep = new Set(listed);
   let dropped = false;
-  for (const id of foldedBots) {
-    if (!keep.has(id)) dropped = foldedBots.delete(id) || dropped;
+  for (const id of botFolds.keys()) {
+    if (!keep.has(id)) dropped = botFolds.delete(id) || dropped;
   }
   if (!dropped) return;
-  saveFoldedBots();
+  saveBotFolds();
   notifyNavExpansion();
 }
 
@@ -149,8 +161,8 @@ export function resetNavPanelExpansion(): void {
   state.allBots = false;
   // The folds name the account's bots, which the next account on this
   // device does not have.
-  foldedBots.clear();
-  saveFoldedBots();
+  botFolds.clear();
+  saveBotFolds();
   notifyNavExpansion();
 }
 

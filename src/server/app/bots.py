@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from python_multipart.exceptions import FormParserError
@@ -387,10 +387,13 @@ async def list_bot_threads(
     user_id: Reader,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    sort_by: Literal["created_at", "updated_at"] = Query("created_at"),
 ) -> WorkspaceThreadsListResponse:
-    """The threads the bot handed work to, newest first, as the thread
-    list's items."""
-    rows, total = await bots.bot_work_threads(user_id, bot_id, limit=limit, offset=offset)
+    """The threads the bot handed work to, newest first (or by ``updated_at``
+    the latest active), as the thread list's items."""
+    rows, total = await bots.bot_work_threads(
+        user_id, bot_id, limit=limit, offset=offset, sort_by=sort_by
+    )
     return WorkspaceThreadsListResponse(
         threads=[thread_list_item(r) for r in rows],
         total=total,

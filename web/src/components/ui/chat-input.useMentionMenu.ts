@@ -84,7 +84,7 @@ export function useMentionMenu({ threadId, workspaceId }: MentionPlace, open: bo
   const typed = query.trim().toLowerCase();
   // Beside files, threads and bots wait for a handle.
   const listing = open && (!listsFiles || typed !== '');
-  const byBot = useBotThreads(ownBotId ?? '', NEWEST, listing && !!ownBotId);
+  const byBot = useBotThreads(ownBotId ?? '', NEWEST, 'created_at', listing && !!ownBotId);
   const byWorkspace = useQuery({ ...workspaceThreadsQuery(hereWorkspaceId ?? '', NEWEST), enabled: listing && !!hereWorkspaceId });
   const recent = useQuery({ ...recentThreadsQuery(NEWEST), enabled: listing && !confinedTo });
 
