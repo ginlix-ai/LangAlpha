@@ -776,6 +776,7 @@ harness.config.ConfigContext
 harness.config.ConfigRefused
 harness.config.CoreConfig
 harness.config.DaytonaConfig
+harness.config.DaytonaV2Config
 harness.config.DockerConfig
 harness.config.E2BConfig
 harness.config.FilesystemConfig
@@ -815,6 +816,7 @@ harness.config.core.ConfigRefused
 harness.config.core.CoreConfig
 harness.config.core.CredentialedSandboxConfig
 harness.config.core.DaytonaConfig
+harness.config.core.DaytonaV2Config
 harness.config.core.DockerConfig
 harness.config.core.E2BConfig
 harness.config.core.FilesystemConfig

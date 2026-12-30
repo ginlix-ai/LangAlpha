@@ -68,18 +68,30 @@ def fail(code: int) -> OSError:
 
 
 _tls: Any = None
+_tls_stamp: tuple[int, int] | None = None
 _tls_lock = threading.Lock()
+
+
+def _ca_stamp() -> tuple[int, int] | None:
+    try:
+        st = os.stat(os.environ["SSL_CERT_FILE"])
+    except (KeyError, OSError):
+        return None
+    return (st.st_mtime_ns, st.st_size)
 
 
 def tls_context() -> Any:
     """One TLS context for every connection the daemon opens: loading the CA
-    store costs about as much CPU as a handshake."""
-    global _tls
+    store costs about as much CPU as a handshake. Loaded again when the file
+    changes, as it does under a daemon a paused computer brings back on a host
+    whose egress proxy signs with another certificate."""
+    global _tls, _tls_stamp
     with _tls_lock:
-        if _tls is None:
+        stamp = _ca_stamp()
+        if _tls is None or stamp != _tls_stamp:
             import ssl
 
-            _tls = ssl.create_default_context()
+            _tls, _tls_stamp = ssl.create_default_context(), stamp
         return _tls
 
 

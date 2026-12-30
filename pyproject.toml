@@ -242,6 +242,7 @@ markers = [
     "yahoo: hits live Yahoo Finance, no secrets needed; run by yahoo-live.yml when yfinance code or its version changes, not by the general integration job",
     "provider_docker: tests requiring Docker daemon",
     "provider_daytona: tests requiring Daytona API key",
+    "provider_daytona_v2: tests requiring a key for Daytona's second platform",
     "provider_e2b: tests requiring E2B API key",
     "provider_ssh: tests requiring an SSH machine (see tests/integration/sandbox/ssh_target)",
     "provider_local: tests requiring bash on this machine (a computer in a temporary home)",

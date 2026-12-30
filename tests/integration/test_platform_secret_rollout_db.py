@@ -119,6 +119,7 @@ class _VerifiedRuntime:
     """Emulates the in-sandbox hashing probe for the registered placeholder."""
 
     updates_env = True
+    platform_secret_pattern = None
 
     def __init__(self, *placeholders: str):
         self._lines = "\n".join(

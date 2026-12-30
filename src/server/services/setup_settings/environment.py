@@ -12,7 +12,7 @@ import os
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from harness.config.core import kind_refusals
+from harness.config.core import KEYED_KINDS, kind_refusals
 from src.server.services.setup_settings.catalog import (
     INSTALL_GROUPS_SETTING,
     PROVIDER_SETTING,
@@ -32,7 +32,7 @@ def take_snapshot() -> None:
     makes it before anything is written."""
     global _at_start
     if _at_start is None:
-        names = (*_plain_names(), PROVIDER_SETTING)
+        names = (*_plain_names(), *KEYED_KINDS.values(), PROVIDER_SETTING)
         _at_start = MappingProxyType({n: os.environ[n] for n in names if n in os.environ})
 
 

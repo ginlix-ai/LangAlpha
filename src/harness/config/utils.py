@@ -159,6 +159,7 @@ def create_sandbox_config(
     """
     from harness.config.core import (
         DaytonaConfig,
+        DaytonaV2Config,
         DockerConfig,
         E2BConfig,
         LocalConfig,
@@ -173,6 +174,7 @@ def create_sandbox_config(
         daytona_cfg = DaytonaConfig.from_section(
             (sandbox_data["daytona"] or {}) if "daytona" in sandbox_data else None
         )
+        daytona_v2_cfg = DaytonaV2Config.from_section(sandbox_data.get("daytona_v2"))
         e2b_cfg = E2BConfig.from_section(sandbox_data.get("e2b"))
         docker_cfg = (
             DockerConfig(**sandbox_data["docker"])
@@ -191,6 +193,7 @@ def create_sandbox_config(
     elif "daytona" in config_data:
         # Backward compat: top-level "daytona:" key — implicitly daytona provider
         daytona_cfg = DaytonaConfig.from_section(config_data["daytona"] or {})
+        daytona_v2_cfg = DaytonaV2Config.from_section(None)
         e2b_cfg = E2BConfig.from_section(None)
         docker_cfg = DockerConfig()
         ssh_cfg = SSHConfig()
@@ -213,6 +216,7 @@ def create_sandbox_config(
         provider=resolve_sandbox_provider(config_data, autodetect=autodetect),
         offered_providers=offered_providers,
         daytona=daytona_cfg,
+        daytona_v2=daytona_v2_cfg,
         e2b=e2b_cfg,
         docker=docker_cfg,
         ssh=ssh_cfg,

@@ -344,6 +344,11 @@ def _server_cfg(server_name: str) -> _ServerCfg:
     return cfg
 
 
+# Where a sandbox's HTTPS passes through its provider's proxy, the certificate
+# that proxy signs with. uv and Node trust only their own list without it, so a
+# server started without these could not even be installed.
+_CA_ENV = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
+
 # ---------------------------------------------------------------------------
 # Vault secrets — ${vault:NAME} resolution for untrusted servers, file only.
 # ---------------------------------------------------------------------------
@@ -429,7 +434,7 @@ def _build_proc_env(cfg, *, discovery=False):
                 proc_env[key] = os.environ[key]
     else:
         proc_env = {}
-        for _k in ("PATH", "HOME", "LANG", "LC_ALL"):
+        for _k in ("PATH", "HOME", "LANG", "LC_ALL", *_CA_ENV):
             if _k in os.environ:
                 proc_env[_k] = os.environ[_k]
         names = list(cfg.env)
@@ -1874,16 +1879,26 @@ _data_client_lock = threading.Lock()
 _data_client_held: dict = {}
 
 
+def _ca_file() -> str:
+    """The certificates HTTPS is checked against, where the computer names its
+    own. A client reads them once, and they change under a daemon that a paused
+    computer brings back on another host (``daytona_v2_runtime``)."""
+    return os.environ.get("SSL_CERT_FILE", "")
+
+
 def _data_client() -> httpx.Client:
-    pid = os.getpid()
     held = _data_client_held
-    if held.get("pid") != pid:
+    try:
+        owner = (os.getpid(), _file_stamp(os.stat(_ca_file())))
+    except OSError:
+        owner = (os.getpid(), None)
+    if held.get("owner") != owner:
         with _data_client_lock:
-            if held.get("pid") != pid:
+            if held.get("owner") != owner:
                 # Never closed here: an inherited client's sockets are the
-                # parent's, and closing them would end its connections.
-                held.clear()
-                held.update(pid=pid, client=httpx.Client(timeout=_HTTP_CALL_BUDGET))
+                # parent's, and closing them would end its connections; one
+                # from before the certificates changed may be mid-call.
+                held.update(client=httpx.Client(timeout=_HTTP_CALL_BUDGET), owner=owner)
     return held["client"]
 
 
@@ -1896,7 +1911,7 @@ def _forget_data_client_after_fork() -> None:
 
 def _close_data_client() -> None:
     held = _data_client_held
-    if held.get("pid") == os.getpid():
+    if held.get("owner", (None,))[0] == os.getpid():
         held.pop("client").close()
 
 
@@ -2701,10 +2716,11 @@ def secret_fingerprint() -> list:
     token file is not watched on its own: its reader picks up a new token
     itself, and the server writes one every half hour, which would respawn
     every trusted server each time. A server whose config names it still
-    depends on it.
+    depends on it. The certificates count as every held server's: it read them
+    as it started too.
     """
     stamps = []
-    paths = {_VAULT_SECRETS_FILE, _EGRESS_RELAY_FILE}
+    paths = {_VAULT_SECRETS_FILE, _EGRESS_RELAY_FILE, *_trusted_by_all()}
     for name in _SERVER_CONFIGS:
         dependencies = server_secret_dependencies(name)
         if dependencies:
@@ -2718,6 +2734,10 @@ def secret_fingerprint() -> list:
     return stamps
 
 
+def _trusted_by_all() -> set[str]:
+    return {_ca_file()} - {""}
+
+
 def server_secret_dependencies(server_name: str) -> list[str] | None:
     """Credential files a held server depends on, or None when unknowable."""
     cfg = _server_cfg(server_name)
@@ -2726,12 +2746,12 @@ def server_secret_dependencies(server_name: str) -> list[str] | None:
         # environment, so a rotation never calls for dropping it.
         return []
     if cfg.credential_files:
-        return sorted({str(path) for path in cfg.credential_files if path})
+        return sorted({str(path) for path in cfg.credential_files if path} | _trusted_by_all())
     if not cfg.untrusted:
         # Trusted servers inherit the whole sandbox environment, including
         # file pointers not preserved in their generated entry.
         return None
-    dependencies = set()
+    dependencies = _trusted_by_all()
     if cfg.relay_bound:
         dependencies.add(_EGRESS_RELAY_FILE)
     values = [*cfg.args, *cfg.env.values(), cfg.url, *cfg.headers.values()]

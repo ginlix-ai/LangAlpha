@@ -7,6 +7,7 @@ Provider selection via env vars:
 Available providers:
     memory   (default) -- in-process MemoryProvider, no infra needed
     daytona  -- real Daytona sandbox (requires DAYTONA_API_KEY)
+    daytona_v2 -- real sandbox on Daytona's second platform (requires DAYTONA_V2_API_KEY)
     e2b      -- real E2B sandbox (requires E2B_API_KEY)
     docker   -- Docker containers (requires Docker daemon + langalpha-sandbox image)
     local    -- a computer on this machine, in a temporary home (needs bash, not Windows).
@@ -51,6 +52,7 @@ import pytest_asyncio
 from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
+    DaytonaV2Config,
     DockerConfig,
     E2BConfig,
     FilesystemConfig,
@@ -81,6 +83,8 @@ def _can_run_provider(name: str) -> bool:
         return True
     if name == "daytona":
         return bool(os.environ.get("DAYTONA_API_KEY"))
+    if name == "daytona_v2":
+        return bool(os.environ.get("DAYTONA_V2_API_KEY"))
     if name == "e2b":
         return bool(os.environ.get("E2B_API_KEY"))
     if name == "docker":
@@ -104,11 +108,12 @@ def _make_core_config(
     base_url: str = "https://app.daytona.io/api",
     docker_config: DockerConfig | None = None,
     e2b_config: E2BConfig | None = None,
+    daytona_v2_config: DaytonaV2Config | None = None,
 ) -> CoreConfig:
     """Build a CoreConfig suitable for testing."""
     return CoreConfig(
         sandbox=SandboxConfig(
-            provider=provider if provider in ("daytona", "docker", "e2b") else "daytona",
+            provider=provider if provider in ("daytona", "daytona_v2", "docker", "e2b") else "daytona",
             daytona=DaytonaConfig(
                 api_key=api_key,
                 base_url=base_url,
@@ -116,6 +121,7 @@ def _make_core_config(
             ),
             docker=docker_config or DockerConfig(),
             e2b=e2b_config or E2BConfig(),
+            daytona_v2=daytona_v2_config or DaytonaV2Config(),
         ),
         security=SecurityConfig(
             max_execution_time=60,
@@ -212,6 +218,15 @@ async def memory_runtime(memory_provider) -> MemoryRuntime:
         pass
 
 
+def _daytona_v2_config() -> DaytonaV2Config:
+    api_key = os.environ.get("DAYTONA_V2_API_KEY", "")
+    if not api_key:
+        pytest.skip("DAYTONA_V2_API_KEY not set")
+    return DaytonaV2Config(
+        api_key=api_key, image_name=os.environ.get("DAYTONA_V2_IMAGE_NAME") or None
+    )
+
+
 async def _make_provider(
     name: str, sandbox_base_dir: str | None = None
 ):
@@ -232,6 +247,12 @@ async def _make_provider(
                 snapshot_name="langalpha",
             )
         )
+        yield provider
+        await provider.close()
+    elif name == "daytona_v2":
+        from harness.core.sandbox.providers.daytona_v2 import DaytonaV2Provider
+
+        provider = DaytonaV2Provider(_daytona_v2_config(), working_dir="/home/workspace")
         yield provider
         await provider.close()
     elif name == "e2b":
@@ -463,6 +484,13 @@ def _build_core_config(provider_name: str, base_dir: str) -> CoreConfig:
             working_directory=os.environ.get("E2B_SANDBOX_WORK_DIR", "/home/workspace"),
             provider="e2b",
             e2b_config=E2BConfig(api_key=api_key),
+        )
+
+    elif provider_name == "daytona_v2":
+        return _make_core_config(
+            working_directory="/home/workspace",
+            provider="daytona_v2",
+            daytona_v2_config=_daytona_v2_config(),
         )
 
     elif provider_name in ("ssh", "local"):

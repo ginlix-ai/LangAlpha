@@ -1,6 +1,6 @@
 """Background sessions built from plain exec, for runtimes with no session API.
 
-Daytona has a session API; Docker, E2B and SSH do not, so each keeps a session
+``daytona`` has a session API; the other kinds do not, so each keeps a session
 as a directory of files that small shell scripts launch, poll, list and kill
 through ``exec``. A runtime subclasses this and supplies ``exec``, the shell
 expression naming its current boot, and, where ``/tmp`` is shared with other

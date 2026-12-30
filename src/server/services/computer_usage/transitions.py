@@ -45,8 +45,8 @@ _CLOSING_REASONS = {
     "creating": runs_db.REPLACED,
 }
 
-# Kinds whose stop is a pause: an E2B sandbox keeps its memory and processes.
-PAUSING_KINDS = ("e2b",)
+# Kinds whose stop is a pause: the sandbox keeps its memory and processes.
+PAUSING_KINDS = ("daytona_v2", "e2b")
 
 
 def metered_kinds() -> tuple[str, ...]:

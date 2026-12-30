@@ -2,7 +2,7 @@
 
 import hashlib
 import re
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -219,6 +219,7 @@ class _FakeRuntime:
     """Emulates the in-sandbox hashing probe; env flips to the mount on restart."""
 
     updates_env = True
+    platform_secret_pattern = None
 
     def __init__(self, *, env_value: str, post_scrub_value: str = "dtn_secret_new"):
         from harness.core.sandbox.runtime import RuntimeState
@@ -264,6 +265,9 @@ class _FakeRuntime:
 
     async def refresh_state(self):
         return await self.get_state()
+
+    async def release_memory(self):
+        return True
 
 
 @pytest.mark.asyncio
@@ -366,6 +370,23 @@ async def test_ensure_running_swallows_start_error_when_state_recovers():
     await _ensure_running(runtime, timeout=1)
 
     assert runtime._state == runtime._states.RUNNING
+
+
+@pytest.mark.asyncio
+async def test_a_stop_that_kept_the_memory_is_not_enough():
+    """What a paused sandbox holds in memory includes the old values."""
+    from harness.core.sandbox.platform_secrets import force_stop_runtime
+
+    runtime = _FakeRuntime(env_value="old-plaintext")
+    runtime._state = runtime._states.STOPPED
+    runtime.release_memory = AsyncMock(side_effect=[False, True])
+    await force_stop_runtime(runtime)
+    assert runtime.calls == [("stop", True)]
+
+    # A stop refused while it stays paused is no stop.
+    runtime.release_memory = AsyncMock(return_value=False)
+    with pytest.raises(RuntimeError, match="memory"):
+        await force_stop_runtime(runtime)
 
 
 @pytest.mark.asyncio

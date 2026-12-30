@@ -19,9 +19,11 @@ from daytona.v0.common.errors import (
     DaytonaTimeoutError,
 )
 
-from harness.config.core import DaytonaConfig
+from harness.config.core import DaytonaConfig, DockerConfig
 from harness.core.sandbox import abandoned
 from harness.core.sandbox.providers.daytona import DaytonaProvider
+from harness.core.sandbox.providers.docker import DockerProvider
+from harness.core.sandbox.runtime import SandboxGoneError
 
 
 def _provider(client) -> DaytonaProvider:
@@ -185,3 +187,20 @@ async def test_a_sweep_failure_it_cannot_read_is_raised_not_called_gone():
 
     with pytest.raises(DaytonaError):
         await _provider(client).remove_abandoned("name-1")
+
+
+@pytest.mark.asyncio
+async def test_a_provider_with_no_names_of_its_own_deletes_what_a_moved_computer_left():
+    provider = DockerProvider(DockerConfig(), "/home/workspace")
+    left = AsyncMock()
+    provider.get = AsyncMock(return_value=left)
+
+    assert await provider.remove_abandoned("docker-1")
+    left.delete.assert_awaited_once()
+
+    provider.get.side_effect = SandboxGoneError("docker-1", "removed")
+    assert await provider.remove_abandoned("docker-1")
+
+    provider.get.side_effect = ConnectionError("daemon is down")
+    with pytest.raises(ConnectionError):
+        await provider.remove_abandoned("docker-1")

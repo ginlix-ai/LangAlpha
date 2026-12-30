@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from harness.config.core import (
+    KEYED_KINDS,
     KIND_DAEMON_UNREACHABLE,
     KIND_NOT_OFFERED,
     kind_availability,
@@ -137,7 +138,7 @@ async def _sandbox_status(rows: Mapping[str, str], environ: Mapping[str, str]) -
 async def _predates_the_step() -> bool:
     """Set up some other way: a computer exists, or the operator chose in the
     environment. Such a deployment is not sent through the step."""
-    if any(set_outside_app(n) for n in (PROVIDER_SETTING, *SANDBOX_KEYS.values())):
+    if any(set_outside_app(n) for n in (PROVIDER_SETTING, *KEYED_KINDS.values())):
         return True
     return await any_computer_exists()
 
