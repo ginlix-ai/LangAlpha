@@ -12,7 +12,7 @@ import { Check } from 'lucide-react';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { buttonSlot } from '@/components/ui/button-class';
 import { Loader } from '@/components/ui/loader';
-import { AnimatePresence, motion, useIsPresent, useReducedMotion, type Variants } from '@/lib/framer';
+import { AnimatePresence, motion, useReducedMotion, type Variants } from '@/lib/framer';
 import { DURATION, EASE_REVEAL, SPRING_INDICATOR, TWEEN } from '@/lib/motion';
 import { useTheme } from '@/contexts/ThemeContext';
 import { cn } from '@/lib/utils';
@@ -68,7 +68,7 @@ export function WizardShell({ progress, exit, footer, stepKey, stepIndex, childr
         >
           {/* popLayout: the step leaving is lifted out of the flow where it
               stands, so the next one takes its place at once rather than
-              after it, and never lands under it. */}
+              after it, and never lands under it. The one leaving is inert. */}
           <AnimatePresence mode="popLayout" custom={custom}>
             <StepFrame
               key={stepKey}
@@ -178,7 +178,6 @@ function StepFrame({
   className: string;
   children: ReactNode;
 }) {
-  const present = useIsPresent();
   return (
     <motion.div
       ref={ref}
@@ -189,9 +188,7 @@ function StepFrame({
       exit="leave"
       className={className}
     >
-      {/* A step on its way out is a picture of itself: nothing in it can be
-          clicked, focused or read out while the next one takes its place. */}
-      <div inert={!present} aria-hidden={present ? undefined : true} className="wizard-step">
+      <div className="wizard-step">
         {children}
       </div>
     </motion.div>

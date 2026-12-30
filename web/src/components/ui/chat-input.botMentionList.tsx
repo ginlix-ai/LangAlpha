@@ -1,6 +1,6 @@
 import type { Ref } from 'react';
 import { useTranslation } from 'react-i18next';
-import { motion, useIsPresent } from '@/lib/framer';
+import { motion } from '@/lib/framer';
 import { cn } from '@/lib/utils';
 import { BotAvatar } from '@/pages/ChatAgent/components/bots/BotAvatar';
 import { OwnedBotAvatar } from '@/pages/ChatAgent/components/bots/OwnedBotAvatar';
@@ -23,7 +23,6 @@ export function BotMentionList({ listRef, menu, activeIndex, onSelect, onHover, 
   inFlow?: boolean;
 }) {
   const { t } = useTranslation();
-  const present = useIsPresent();
   const { here, others, moreOf } = menu;
   const group = (label: string, rows: readonly BotRow[], from: number) => rows.length > 0 && (
     <div role="group" aria-label={label}>
@@ -39,7 +38,6 @@ export function BotMentionList({ listRef, menu, activeIndex, onSelect, onHover, 
       data-slot="menu"
       className={cn('mention-autocomplete mention-autocomplete-bots', inFlow && 'mention-autocomplete-in-flow')}
       ref={listRef}
-      inert={!present}
       {...MENU_PRESENCE}
     >
       {group(t('chatView:chat.mention.inThisChat'), here, 0)}

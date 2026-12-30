@@ -9,8 +9,9 @@ import { cn } from '@/lib/utils';
  * it moves for the swap. The incoming state arrives over quick unless told
  * otherwise, and the outgoing one leaves over the exit beat. What is leaving is still on screen
  * but no longer there for anyone: it is hidden from a screen reader, which
- * would otherwise read one name twice, and inert, so a click on the part of it
- * that outreaches the incoming state cannot land on a control already gone.
+ * would otherwise read one name twice, and AnimatePresence makes it inert, so a
+ * click on the part of it that outreaches the incoming state cannot land on a
+ * control already gone.
  */
 
 const GRID_STYLE = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', minWidth: 0 } as const;
@@ -160,7 +161,6 @@ function SwapLayer({
       className={className}
       style={!present && swap.sizeToIncoming ? { ...LAYER_STYLE, ...LEAVING_STYLE } : LAYER_STYLE}
       aria-hidden={present ? undefined : true}
-      inert={!present}
       initial={swap.instant ? false : { opacity: 0, ...placed(swap, 1) }}
       animate={{
         opacity: 1,
