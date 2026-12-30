@@ -123,6 +123,7 @@ import { useComposerGiveBack } from './chatView/useComposerGiveBack';
 import { ThreadMessageContext, useThreadMessageAction } from '../contexts/ThreadMessageContext';
 import { usePublishFile } from './chatView/usePublishFile';
 import { DockTurnStatus } from './chatView/DockTurnStatus';
+import { QueuedTray } from './chatView/QueuedTray';
 import { QueuedCommentDeck } from './artifactComments/QueuedCommentDeck';
 import { useDeckComposer } from './artifactComments/useDeckComposer';
 import { packCommentOpeners } from './artifactComments/commentTargets';
@@ -194,7 +195,7 @@ import { withCopy } from '@/i18n';
 import { draftKeys } from '@/lib/composerDrafts';
 import { useBotChat } from './bots/useBotChat';
 import { publishComposerHeight } from './chatView/composerHeight';
-import { composerPlaceholder } from './chatView/composerPlaceholder';
+import { composerPlaceholder, queueShortcutLabel } from './chatView/composerPlaceholder';
 import { useBotDescriptionNotice } from './bots/useBotDescriptionNotice';
 import { BotChatTitle, BotHeaderMenu, BotSettingsButton, SharedBotChatNote } from './bots/BotChatHeader';
 import { mayShareBotChat } from '@/lib/bots';
@@ -570,7 +571,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     awaitingAnswer: !!pendingInterrupt,
     subagentsRunning: !!hasActiveSubagents,
     botName,
-  }, t), [wasStopped, isLoading, pendingInterrupt, hasActiveSubagents, botName, t]);
+    queueKeys: isMobile ? null : queueShortcutLabel(),
+  }, t), [wasStopped, isLoading, pendingInterrupt, hasActiveSubagents, botName, isMobile, t]);
 
   // A market watch is running, so a watch call's row opens the watch's live
   // Status tab (useRightPanel). The tray reads the same snapshot for its chip.
@@ -2242,6 +2244,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       />
                     )}
                     <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
+                      <QueuedTray chat={chat} composer={chatInputRef} statusFolding={trayPhase === 'folding' || trayPhase === 'unfolding'} />
                       <div data-handoff="composer" onInputCapture={botChat ? e => botMotion.current?.onInput(e) : undefined}>
                         <ChatInput
                           ref={chatInputRef}

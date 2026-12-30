@@ -298,6 +298,19 @@ async def send_steer_now(thread_id: str, request_key: str, user_id: str) -> bool
     )
 
 
+async def take_back_steer(
+    thread_id: str, request_key: str, user_id: str
+) -> Optional[Dict[str, Any]]:
+    """Give the user back their own message while no turn has read it."""
+    from src.server.database.runs import steers as steers_db
+
+    return await steers_db.take_back_steer(
+        thread_id,
+        idempotency_key=steer_idempotency_key(request_key),
+        user_id=user_id,
+    )
+
+
 def steer_job_run_id(job: Dict[str, Any]) -> tuple[Optional[str], bool]:
     """The run a steer job names, and whether the message went into it as a
     steer: the turn it became (its own input, so not steered), else the run

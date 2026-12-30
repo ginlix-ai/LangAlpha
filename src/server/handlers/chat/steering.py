@@ -145,6 +145,29 @@ def needs_own_turn(request: "ChatRequest") -> bool:
 #: The steer payload key naming the member a shared thread's steer is for.
 MEMBER_KEY = "member"
 
+#: The ``ChatRequest`` fields a message held for the next turn keeps, which a
+#: steer drops because the running turn already settled them. ``chart_views``
+#: goes with them: what was on screen as the person wrote is what they meant.
+_OWN_TURN_FIELDS = {
+    "locale",
+    "timezone",
+    "additional_context",
+    "chart_views",
+    "llm_model",
+    "reasoning_effort",
+    "speed",
+    "keep_full_context",
+    "subagents_enabled",
+}
+
+
+def own_turn_fields(request: "ChatRequest") -> dict[str, Any]:
+    """What the turn a held message opens is sent with beyond a steer's
+    payload, so it runs as the send would have."""
+    return request.model_dump(
+        mode="json", include=_OWN_TURN_FIELDS, exclude_none=True
+    )
+
 
 def steer_payload(
     content: str,
@@ -162,6 +185,8 @@ def steer_payload(
     written_by: MemberSender | None = None,
     checked_computer_id: str | None = None,
     llm_model: str | None = None,
+    own_turn: dict[str, Any] | None = None,
+    needs_own_turn: bool = False,
 ) -> dict[str, Any]:
     """A main-thread steer job's payload, before any lifecycle key.
 
@@ -181,6 +206,10 @@ def steer_payload(
     it reads the steer, and one no run read starts its own turn on it.
     ``device`` is the layout it was sent from, so a steer that becomes its own
     turn is answered for that device as the send would have been.
+    ``own_turn`` (:func:`own_turn_fields`) marks a message its sender queued
+    for the next turn: no running turn reads it (``_TAKEABLE_STEER_SQL``), and
+    the turn it opens is sent with these fields. ``needs_own_turn`` says it
+    carries what a steer cannot, so Send now cannot make it one.
     """
     # Half a surrogate pair gets through the request's JSON parser but cannot
     # be stored as JSONB or encoded for the wire.
@@ -213,6 +242,10 @@ def steer_payload(
         payload["llm_model"] = llm_model
     if device:
         payload["device"] = device
+    if own_turn is not None:
+        payload["own_turn"] = own_turn
+        if needs_own_turn:
+            payload["needs_own_turn"] = True
     return payload
 
 

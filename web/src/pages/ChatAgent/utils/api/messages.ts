@@ -97,6 +97,8 @@ export interface SendChatMessageOptions extends StreamTurnOptions {
   /** Only steer a running turn: with none running the server refuses the
    *  send as `not_running` instead of starting one. */
   steerOnly?: boolean;
+  /** Queue the message for the next turn should one be running. */
+  nextTurn?: boolean;
   /** File comments the message sends, which the server takes under the
    *  request key: a retransmit under the same key sends them once. The
    *  message is then the note typed with them, and may be empty. Where the
@@ -154,6 +156,7 @@ export async function sendChatMessageStream(
     threadSettings = {},
     requireSideChat = false,
     steerOnly = false,
+    nextTurn = false,
     artifactComments = null,
     keepFullContext = false,
     packContext = null,
@@ -171,6 +174,7 @@ export async function sendChatMessageStream(
   if (requestKey) body.request_key = requestKey;
   if (requireSideChat) body.require_side_chat = true;
   if (steerOnly) body.steer_only = true;
+  if (nextTurn) body.next_turn = true;
   if (artifactComments?.ids.length) {
     const fields: ArtifactCommentSendFields = { artifact_comment_ids: [...artifactComments.ids], reading: artifactComments.reading };
     Object.assign(body, fields);
@@ -892,6 +896,15 @@ export async function sendSteerNow(threadId: string, requestKey: string): Promis
     `/api/v1/threads/${encodeURIComponent(threadId)}/steers/${encodeURIComponent(requestKey)}/send-now`,
   );
   return data?.sent_now === true;
+}
+
+/** Takes back a message no turn has read: the message, or null when a turn
+ *  already has it. */
+export async function takeBackSteer(threadId: string, requestKey: string): Promise<HeldSteer | null> {
+  const { data } = await api.delete(
+    `/api/v1/threads/${encodeURIComponent(threadId)}/steers/${encodeURIComponent(requestKey)}`,
+  );
+  return data?.returned ?? null;
 }
 
 /** {@link sendSteerNow} for a message to a background task, by its `input_id`. */

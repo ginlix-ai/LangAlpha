@@ -208,6 +208,9 @@ interface ModelOptions {
 
 /** What a fresh send takes beyond the model options an edit or regenerate does. */
 interface SendOptions extends ModelOptions {
+  /** While a turn runs, wait for it to end and open the next one, rather
+   *  than steer it. */
+  nextTurn?: boolean;
   /**
    * The send opens its turn with no message of its own: the model reads only
    * its additionalContext, and the reply is the first bubble the turn shows.

@@ -41,6 +41,7 @@ def _make_request(steer_only: bool = True):
     req.subagents_enabled = None
     req.llm_model = None
     req.steer_only = steer_only
+    req.next_turn = False
     # Truthy MagicMock attrs would trip the request_key dedup probe (real
     # DB call) and the retry-chain resolution before wait_or_steer.
     req.request_key = None
@@ -178,7 +179,10 @@ def test_only_a_steerable_foreground_turn_steers(steerable, dispatched, retry_of
     from src.server.handlers.chat.admission_gate import steer_allowed
 
     request = MagicMock(
-        retry_of_run_id=retry_of, fork_from_turn=None, checkpoint_id=None
+        retry_of_run_id=retry_of,
+        fork_from_turn=None,
+        checkpoint_id=None,
+        next_turn=False,
     )
     assert steer_allowed(request, dispatched=dispatched, steerable=steerable) is allowed
 

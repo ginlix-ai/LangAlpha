@@ -1649,12 +1649,31 @@ async def send_steer_now(
     x_user_id: RunUserId,
 ):
     """Send a queued message now: a command the agent waits on moves to the
-    background, however busy it is, and nothing is stopped. ``sent_now`` is
-    false once the message was read or settled, which leaves nothing to do."""
+    background, however busy it is, and nothing is stopped. One queued for the
+    next turn (``next_turn``) is read in this turn instead. ``sent_now`` is
+    false once the message was read or settled, which leaves nothing to do,
+    and for one carrying files, which waits for its own turn."""
     await turn_access(thread_id, x_user_id)
     from src.server.services.runs.admission import send_steer_now as mark_send_now
 
     return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}
+
+
+@router.delete("/{thread_id}/steers/{request_key}")
+async def take_back_steer(
+    thread_id: str,
+    request_key: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    x_user_id: CurrentUserId,
+):
+    """Take back a message of the caller's no turn has read, a steer or one
+    queued for the next turn. ``returned`` is the message, in the shape of the
+    status's ``pending_steers``, or null when a turn already has it. For the
+    signed-in user alone: a computer's agent could otherwise drop what they
+    queued without their knowing."""
+    await turn_access(thread_id, x_user_id)
+    from src.server.services.runs.admission import take_back_steer as take_back
+
+    return {"returned": await take_back(thread_id, request_key, x_user_id)}
 
 
 @router.post("/{thread_id}/summarize", status_code=200)

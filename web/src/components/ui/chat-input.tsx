@@ -799,7 +799,7 @@ function ChatInput({
     field.setSelectionRange(offered.length, offered.length);
   }, [offered]);
 
-  const takeSend = useCallback((): ComposerSend | null => {
+  const takeSend = useCallback((nextTurn = false): ComposerSend | null => {
     if (!textareaRef.current || !canSend) return null;
     // A bare /btw opens an empty composer. Keep chips, files and widget
     // snapshots visible in the parent until a question actually takes them.
@@ -834,6 +834,7 @@ function ChatInput({
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
         widgetSnapshots: cards,
+        ...(nextTurn ? { nextTurn } : {}),
       },
     };
     setMessage('');
@@ -854,8 +855,8 @@ function ChatInput({
     [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
   const latestSend = useLatestRef({ takeSend, draft });
 
-  /** Whether it sent. */
-  const handleSend = useCallback((): boolean => {
+  /** Whether it sent. `nextTurn` queues it to be the next turn while one runs. */
+  const handleSend = useCallback((nextTurn = false): boolean => {
     if (!canSend) return false;
 
     if (startsSideChat && onSideChat) {
@@ -891,7 +892,7 @@ function ChatInput({
       return true;
     }
 
-    const send = takeSend();
+    const send = takeSend(nextTurn);
     if (!send) return false;
     onSend(send);
     return true;
@@ -944,7 +945,7 @@ function ChatInput({
       }
       if (!e.shiftKey && !onScreenKeyboardUp()) {
         e.preventDefault();
-        handleSend();
+        handleSend(e.altKey);
       }
     }
   }, [slashKeyDown, mentionKeyDown, tokenKeyDown, offered, acceptSuggestion, onDismissSuggestion, handleSend, isListening, stopListening, message]);

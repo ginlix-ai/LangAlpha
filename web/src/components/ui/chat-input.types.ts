@@ -140,6 +140,8 @@ export interface ModelOptions {
    * see `widgetSnapshotsToContexts` in `pages/ChatAgent/utils/fileUpload.ts`.
    */
   widgetSnapshots?: WidgetContextSnapshot[];
+  /** While a turn runs, queue this message to be the next one. */
+  nextTurn?: boolean;
 }
 
 /** A file a send carries, already on the server under `attachmentId`. */

@@ -17,6 +17,7 @@ import { updateMessage } from '../../hooks/utils/messageHelpers';
 import { hasPackContext, type PackRequestContext } from '@/packs/wire';
 import type { CommentSend } from '@/types/api';
 import type { ChatMessage } from '@/types/chat';
+import type { QueuedSend } from '../queuedTurns';
 import type { SSEEvent, SetMessages } from '../types';
 
 /** What a `retry` frame, or a failure `error` frame, says about the attempt. */
@@ -78,6 +79,9 @@ export interface TurnRequest {
   /** What the packs added to the send (a chart's view), which a resend or a
    * Retry of it carries again. */
   packContext?: PackRequestContext;
+  /** Set for a message meant for the next turn, which a resend still is: the
+   * tray's row for it, should the server queue it. */
+  queued?: QueuedSend;
 }
 
 /** What a turn carries besides what it sends and where it runs from. */

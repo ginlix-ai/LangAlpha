@@ -6,13 +6,20 @@
 import { describe, expect, it } from 'vitest';
 import { composerPlaceholder } from '../composerPlaceholder';
 
-const t = (key: string, opts?: Record<string, unknown>) => (opts?.name ? `${key}(${String(opts.name)})` : key);
-const idle = { stopped: false, running: false, awaitingAnswer: false, subagentsRunning: false, botName: null };
+const t = (key: string, opts?: Record<string, unknown>) => (opts ? `${key}(${Object.values(opts).join(', ')})` : key);
+const idle = { stopped: false, running: false, awaitingAnswer: false, subagentsRunning: false, botName: null, queueKeys: null };
 
 describe('composerPlaceholder', () => {
   it("names the bot while its turn runs, as it does while idle", () => {
     expect(composerPlaceholder({ ...idle, botName: 'Ada' }, t)).toBe('bots:chat.placeholder(Ada)');
     expect(composerPlaceholder({ ...idle, botName: 'Ada', running: true }, t)).toBe('bots:chat.placeholderLoading(Ada)');
+  });
+
+  it('names the keys that queue a message, only where the reader has them', () => {
+    const keys = { ...idle, queueKeys: '⌥↵' };
+    expect(composerPlaceholder({ ...keys, running: true }, t)).toBe('chatView:chat.placeholderLoadingKeys(⌥↵)');
+    expect(composerPlaceholder({ ...keys, running: true, botName: 'Ada' }, t)).toBe('bots:chat.placeholderLoadingKeys(Ada, ⌥↵)');
+    expect(composerPlaceholder(keys, t)).toBeUndefined();
   });
 
   it('keeps an ordinary thread\'s words', () => {

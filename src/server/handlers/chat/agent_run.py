@@ -159,7 +159,12 @@ from src.server.services.llm.config import apply_fetch_override, resolve_llm_con
 from src.server.services.llm.subagents import run_effort
 from src.server.services.llm import thread_model
 from .thread_picks import ThreadPicks
-from .steering import open_with_steers_ahead, opening_message_ref
+from .steering import (
+    needs_own_turn,
+    open_with_steers_ahead,
+    opening_message_ref,
+    own_turn_fields,
+)
 from .run_stream_reader import stream_from_log
 from .computer_acquire import (
     StoppedAwaitingComputer,
@@ -470,6 +475,8 @@ async def astream_agent_workflow(
                 written_by=written_by,
                 checked_computer_id=request.checked_computer_id,
                 on_model=(request.llm_model or None) if dispatched else None,
+                own_turn=own_turn_fields(request) if request.next_turn else None,
+                own_turn_only=needs_own_turn(request),
             )
             if held_by is None:
                 ready, steering_event = await admit()

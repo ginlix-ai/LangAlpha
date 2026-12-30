@@ -191,6 +191,9 @@ export interface StreamRuntime {
   subagentTokenUsageRef: Ref<Record<string, SubagentTokenUsage>>;
   /** A delivery of a steer this view sent settles its key. */
   requestKeyRef: Ref<RequestKeyTracker>;
+  /** A delivery names a message the tray still lists, sent into the turn from
+   *  another tab or before this one heard back. */
+  leaveQueue: (requestKey: string) => void;
   offloadBatchRef: Ref<OffloadBatch>;
   /** The reader the view follows, owned by the recovery lane; absent where no
    *  stream of the view's own feeds the processor. */

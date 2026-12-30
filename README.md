@@ -348,7 +348,7 @@ Every model call is assembled in layers, ordered from most stable to most volati
 - **System prompt.** One template, rendered at the guidance level of the model in use.
 - **Thread baseline.** Read once when a turn starts, then frozen: the workspace, your profile, the MCP server roster, the skills manifest, `agent.md` and both memory tiers. When one of them changes later, the agent gets a short row saying what changed and the baseline stays byte-identical. It is rebuilt after a compaction or once 20 rows pile up.
 - **Runtime rows.** Each turn opens with a row giving the time, the market session when it changed, and how long it has been since the last turn, sent the way each provider expects.
-- **Steering.** A message you send while an agent works, main agent or subagent, lands before its next model call.
+- **Steering.** A message you send while an agent works, main agent or subagent, lands before its next model call. Press Option+Enter (Alt+Enter on Windows and Linux) to queue it as the thread's next turn instead.
 - **Compaction.** Old tool arguments are trimmed first, with the originals kept as files. Near the model's limit, older turns fold into a summary, the full transcript is saved, and the summary tells the agent where to read it.
 
 ### Models

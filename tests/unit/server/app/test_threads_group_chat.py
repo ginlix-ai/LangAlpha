@@ -248,6 +248,7 @@ TURN_ROUTES = [
     ("POST", "/api/v1/threads/t-1/summarize", None),
     ("POST", "/api/v1/threads/t-1/offload", None),
     ("POST", "/api/v1/threads/t-1/steers/k-1/send-now", None),
+    ("DELETE", "/api/v1/threads/t-1/steers/k-1", None),
     ("POST", "/api/v1/threads/t-1/tasks/a1/messages/i-1/send-now", None),
     ("POST", "/api/v1/threads/t-1/share", {"is_shared": True}),
     ("POST", "/api/v1/threads/t-1/fork", {"cut": "through_turn", "turn_index": 0}),
@@ -269,6 +270,27 @@ async def test_a_group_chat_is_refused_by_every_route_that_changes_a_turn(method
     ):
         resp = await _request(method, path, body)
     _refused(resp)
+
+
+@pytest.mark.asyncio
+async def test_a_computers_token_takes_back_no_message(monkeypatch):
+    """Its agent could drop what the user queued without their knowing."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from src.server.app.threads import messaging
+    from src.server.utils import api
+
+    monkeypatch.setattr(api, "HOST_MODE", "platform")
+    computer = AsyncMock(side_effect=AssertionError("read as a computer's"))
+    monkeypatch.setattr("src.server.dependencies.principal._computer_principal", computer)
+    app = FastAPI()
+    app.include_router(messaging.router)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.delete(
+            "/api/v1/threads/t-1/steers/k-1", headers={"Authorization": "Bearer lac1.c-1.secret"}
+        )
+    assert resp.status_code == 401
 
 
 @pytest.mark.asyncio
