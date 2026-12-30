@@ -20,6 +20,7 @@ from market_protocol.freshness import QUOTE_LIVE_S
 from .currency import fmt_money
 from .display import (
     _is_us_clock,
+    _keeps_us_session,
     price_text,
     resolve_ref,
     venue_local_time,
@@ -498,7 +499,7 @@ def format_quote_block(
     rows = [_row(s, at, asset_class) for s in snaps]
     session_name, now_et = get_market_session(at)
     clock = now_et.strftime("%Y-%m-%d %H:%M:%S ET")
-    if all(_is_us_clock(r.ref) for r in rows):
+    if all(_keeps_us_session(r.ref) for r in rows):
         label = _SESSION_LABELS.get(session_name, session_name.lower())
         header = f"Retrieved {clock} ({label})"
     else:
@@ -518,7 +519,7 @@ def _venue_is_live(ref: Optional[InstrumentRef], session_name: str,
     Unreadable calendar → fall back to the US gate rather than dropping the
     quote.
     """
-    if ref is None or _is_us_clock(ref):
+    if ref is None or _keeps_us_session(ref):
         return session_name != "CLOSED"
     phase = venue_phase(ref, at)
     if phase is None:
@@ -577,10 +578,10 @@ def build_live_stamp(
     if live:
         quotes = ", ".join(_stamp_entry(r, at) for r in live)
         if all(_is_us_clock(r.ref) for r in live):
-            label = _SESSION_LABELS.get(session_name, session_name.lower())
-            stamps.append(
-                f"[Live: {quotes} — as of {now_et.strftime('%H:%M:%S ET')}, {label}]"
-            )
+            label = ""
+            if all(_keeps_us_session(r.ref) for r in live):
+                label = f", {_SESSION_LABELS.get(session_name, session_name.lower())}"
+            stamps.append(f"[Live: {quotes} — as of {now_et.strftime('%H:%M:%S ET')}{label}]")
         else:
             stamps.append(f"[Live: {quotes}]")
     unknown = FRESHNESS_WORDS[FreshnessLabel.UNKNOWN]

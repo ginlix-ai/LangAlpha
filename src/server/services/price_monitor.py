@@ -41,7 +41,10 @@ from src.server.models.automation import (
     RetriggerMode,
 )
 from src.data_client.instrument_clock import clock_for, clock_for_ref
+from src.data_client.normalize import is_future
+from src.packs.finance.automation_levels import shown
 from src.packs.finance.quote_session import pre_open_base
+from src.server.services.cache._ohlcv_envelope import CLOSE_SETTLE_GRACE
 from src.server.services.market_data_feed import MarketDataFeed
 
 logger = logging.getLogger(__name__)
@@ -398,11 +401,13 @@ def watched_market(symbol: str, market: MarketType) -> Optional[str]:
 
     A dotted class share (BRK.B, BF.B) resolves to its US listing, which the
     WebSocket carries. Any other suffix the protocol does not know stays
-    ``other`` and is polled.
+    ``other`` and is polled. A commodity code (``GCUSD``) is ``futures``.
     """
     ref = watched_listing(symbol, market)
     if ref is None:
         return None
+    if is_future(ref):
+        return "futures"
     return market_of(ref)
 
 
@@ -410,6 +415,10 @@ def _is_us_symbol(symbol: str, market: MarketType) -> bool:
     """True when the alert's listing trades on the US tape, the only one the
     live-data WebSocket carries, so everything else is evaluated by the REST poll."""
     return watched_market(symbol, market) in (None, "us")
+
+
+def _in_session(listing: Listing, now: datetime) -> bool:
+    return clock_for_ref(watched_listing(*listing)).phase(now) is MarketPhase.REGULAR
 
 
 def _session_day_start_ms(symbol: str, market: MarketType, now: datetime) -> Optional[int]:
@@ -421,15 +430,23 @@ def _session_day_start_ms(symbol: str, market: MarketType, now: datetime) -> Opt
     extended hours, so every phase counts. The day starts at local midnight
     rather than at the open because auctions and pre-market trades print
     before it, and a US trade date at its overnight open on the evening
-    before: a 22:00 print read after midnight is that trade date's.
+    before: a 22:00 print read after midnight is that trade date's. A commodity's
+    day starts at its session open, which for most is the evening before too, and
+    it is polled for a grace after a close, since its quotes can run ten minutes late.
     """
     ref = watched_listing(symbol, market)
     if ref is None:
         return None
     try:
         clock = clock_for_ref(ref)
-        if not _is_us_symbol(symbol, market) and clock.phase(now) is not MarketPhase.REGULAR:
+        future = is_future(ref)
+        if not _is_us_symbol(symbol, market) and clock.phase(now) is not MarketPhase.REGULAR and not (
+            future and clock.phase(now - CLOSE_SETTLE_GRACE) is MarketPhase.REGULAR
+        ):
             return None
+        if future:
+            cal = get_calendar(ref.calendar_id)
+            return cal.session_open_ms(cal.latest_trading_date(now))
         return clock.trading_day_start_ms(clock.trading_date_of(int(now.timestamp() * 1000)))
     except Exception:
         # The poll pass covers every venue at once, so a calendar that fails
@@ -817,7 +834,7 @@ class PriceMonitorService:
         """Evaluate conditions for an automation and trigger if all are met."""
         config = automation.get("_parsed_config")
         if config is None:
-            trigger_config = automation.get("trigger_config", {})
+            trigger_config = shown(automation.get("trigger_config", {}))
             try:
                 config = PriceTriggerConfig(**trigger_config)
             except Exception:
@@ -1234,7 +1251,7 @@ class PriceMonitorService:
             new_symbol_map: Dict[Listing, List[Dict[str, Any]]] = {}
 
             for auto in automations:
-                trigger_config = auto.get("trigger_config", {})
+                trigger_config = shown(auto.get("trigger_config", {}))
                 try:
                     config = PriceTriggerConfig(**trigger_config)
                 except Exception:
@@ -1382,9 +1399,9 @@ class PriceMonitorService:
         """Fetch current prices via REST and evaluate conditions.
 
         A US symbol is polled while its WS feed is down. A non-US symbol has no
-        WS feed, so it is polled while its venue's regular session runs and
-        never outside it; with none in session and the feeds up, a pass makes
-        no upstream call.
+        WS feed, so it is polled while its venue's regular session runs, a
+        commodity a grace longer, and never outside that; with none in session
+        and the feeds up, a pass makes no upstream call.
         """
         now = _now_utc()
         day_starts: Dict[Listing, int] = {}
@@ -1439,8 +1456,10 @@ class PriceMonitorService:
             if not closing_value and awaits_next_session(listing, snapshot, now):
                 continue
 
+            # A commodity is polled past its close for prints made before it.
+            late = closing_value or (is_future(watched_listing(*listing)) and not _in_session(listing, now))
             for automation in self._symbol_automations.get(listing, []):
-                if closing_value and _set_after(automation, as_of):
+                if late and _set_after(automation, as_of):
                     continue
                 try:
                     await self._evaluate_and_trigger(automation, current_price)

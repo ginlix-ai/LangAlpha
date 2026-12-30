@@ -25,6 +25,7 @@ from types import MappingProxyType
 import yaml
 
 from .enums import AssetClass
+from .futures import FUTURES_HOURS
 from .models import InstrumentRef
 
 # ---------------------------------------------------------------------------
@@ -346,7 +347,7 @@ _SEED_FIELDS = frozenset(
 # Minor quote units, by the decimal places to their major unit. The series
 # builder shifts by these, so any other display_unit would be served
 # unscaled, and a seed may name only these.
-MINOR_UNIT_PLACES: Mapping[str, int] = MappingProxyType({"GBX": 2})
+MINOR_UNIT_PLACES: Mapping[str, int] = MappingProxyType({"GBX": 2, "USX": 2})
 
 
 def to_major_units(value: float, places: int) -> float:
@@ -362,7 +363,7 @@ def to_major_units(value: float, places: int) -> float:
     return float(Decimal(repr(float(value))).scaleb(-places))
 
 _CALENDAR_IDS = frozenset(
-    {info.calendar_id for info in _MICS.values()} | {ALWAYS_24_7, WEEKDAYS_24_5}
+    {info.calendar_id for info in _MICS.values()} | {ALWAYS_24_7, WEEKDAYS_24_5} | set(FUTURES_HOURS)
 )
 
 

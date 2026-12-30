@@ -25,7 +25,7 @@ from src.config.settings import channel_gateway_configured
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import get_configured_llm_models
 from src.llms.preferences import custom_model_names
-from src.packs import PackError, automation_triggers, stored_name_problem
+from src.packs import PackError, automation_saved, automation_triggers, stored_name_problem
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database import conversation as conversation_db
@@ -477,7 +477,7 @@ async def create_automation(
         description=data.description,
         cron_expression=data.cron_expression,
         timezone=data.timezone,
-        trigger_config=data.trigger_config,
+        trigger_config=automation_saved(data.trigger_type, data.trigger_config),
         next_run_at=next_run_at,
         workspace_id=workspace_id,
         llm_model=data.llm_model,
@@ -636,6 +636,9 @@ async def update_automation(
             **update_kwargs["metadata"],
             SAVED_FROM_THREAD_KEY: saved_from,
         }
+
+    if update_kwargs.get("trigger_config") is not None:
+        update_kwargs["trigger_config"] = automation_saved(kind, update_kwargs["trigger_config"])
 
     if not update_kwargs:
         return current

@@ -321,6 +321,8 @@ def test_an_automation_type_of_the_servers_own_is_worded_by_its_part(deploy, mon
                 server=ServerPart(
                     automation_triggers=("tide",),
                     automation_text=lambda kind, config: f"{kind} at {config['at']}",
+                    automation_saved=lambda _, config: {**config, "zone": "UTC"},
+                    automation_shown=lambda _, config: {"at": config["at"]},
                 ),
             ),
         ),
@@ -329,6 +331,19 @@ def test_an_automation_type_of_the_servers_own_is_worded_by_its_part(deploy, mon
 
     assert packs.automation_text("tide", {"at": 6}) == "tide at 6"
     assert packs.automation_text("cron", {}) is None
+    assert packs.automation_saved("tide", {"at": 6}) == {"at": 6, "zone": "UTC"}
+    assert packs.automation_shown("tide", {"at": 6, "zone": "UTC"}) == {"at": 6}
+    assert packs.automation_saved("cron", {"at": 6}) == packs.automation_shown("cron", {"at": 6}) == {"at": 6}
+
+
+def test_a_pack_that_does_not_run_still_shows_its_stored_automations(deploy):
+    deploy(on_disk=[Pack(name="moored", server=ServerPart(
+        automation_triggers=("tide",),
+        automation_saved=lambda _, config: {**config, "zone": "UTC"},
+        automation_shown=lambda _, config: {"at": config["at"]},
+    ))])
+
+    assert packs.automation_shown("tide", packs.automation_saved("tide", {"at": 6})) == {"at": 6}
 
 
 def test_a_singleton_service_imports_its_module_only_when_entered(monkeypatch):

@@ -251,7 +251,7 @@ DATABASE_UPWARD: Counter[str] = Counter({
     "src/server/database/runs/lifecycle.py": 1,
     "src/server/database/user.py": 2,
     "src/server/database/wakeups/arm.py": 1,
-    "src/server/database/wakeups/contract.py": 2,
+    "src/server/database/wakeups/contract.py": 1,
     "src/server/database/workspace.py": 2,
     "src/server/database/workspace_file_uploads.py": 1,
 })

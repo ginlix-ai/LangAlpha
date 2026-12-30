@@ -15,7 +15,7 @@ import pytest
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.automations import lifecycle
 from src.server.services.automations.lifecycle import create_automation, resume_automation
-from src.server.models.automation import AutomationCreate
+from src.server.models.automation import AutomationCreate, AutomationUpdate
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -265,3 +265,18 @@ class TestResumePriceAutomation:
 
         assert result is None
         mock_auto_db.update_automation.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_level_on_a_code_quoted_in_cents_is_stored_with_its_unit():
+    corn = {"symbol": "ZCUSX", "conditions": [{"type": "price_above", "value": 440.0}]}
+    stored = [{"type": "price_above", "value": 440.0, "unit": "USD"}]
+    row = _make_automation_row(trigger_config=corn)
+    with patch.object(lifecycle, "auto_db") as db:
+        db.create_automation = AsyncMock(return_value=row)
+        db.get_automation = AsyncMock(return_value=row)
+        db.update_automation = AsyncMock(return_value=row)
+        await create_automation(USER_ID, _make_create_data(trigger_config=corn))
+        await lifecycle.update_automation(AUTO_ID, USER_ID, AutomationUpdate(trigger_config=corn))
+    assert db.create_automation.await_args.kwargs["trigger_config"]["conditions"] == stored
+    assert db.update_automation.await_args.kwargs["trigger_config"]["conditions"] == stored

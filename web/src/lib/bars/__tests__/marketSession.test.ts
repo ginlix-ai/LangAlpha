@@ -206,6 +206,21 @@ const TABLE: Row[] = [
 
   // --- 1day: fold gate + settled head ---
   {
+    name: 'corn 1day in the morning session → live fold on',
+    in: { symbol: 'ZCUSX', interval: '1day', phase: 'open', headBarTime: chartSec('2026-12-08T00:00:00'), now: new Date('2026-12-08T11:00:00-05:00') },
+    out: { priceMark: null, foldDailyQuote: true },
+  },
+  {
+    name: 'corn 1day on Sunday evening, head bar dated Sunday → forming, fold on',
+    in: { symbol: 'ZCUSX', interval: '1day', phase: 'open', headBarTime: chartSec('2026-12-06T00:00:00'), now: new Date('2026-12-06T20:30:00-05:00') },
+    out: { priceMark: null, foldDailyQuote: true },
+  },
+  {
+    name: 'corn 1day after the evening reopen, head bar the day that ended → settled-close, fold off',
+    in: { symbol: 'ZCUSX', interval: '1day', phase: 'open', headBarTime: chartSec('2026-12-08T00:00:00'), now: new Date('2026-12-08T20:30:00-05:00') },
+    out: { priceMark: SETTLED_CLOSE, foldDailyQuote: false },
+  },
+  {
     name: 'US 1day mid-session → live fold on, default styling',
     in: { symbol: 'AMD', interval: '1day', phase: 'open', headBarTime: chartSec('2026-07-06T00:00:00'), now: US_MIDDAY },
     out: { priceMark: null, foldDailyQuote: true },

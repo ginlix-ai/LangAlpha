@@ -31,6 +31,7 @@ from market_protocol import (
 from market_protocol import build_series as _build_series
 from market_protocol.calendars import get_calendar
 from market_protocol.enums import AssetClass, FeedScope, PriceTreatment, Tier
+from market_protocol.futures import FUTURES_HOURS
 from market_protocol.symbology import FUTURES_MIC, MINOR_UNIT_PLACES, UNKNOWN_MIC
 
 # Snapshot fields whose values carry a price and therefore scale with the
@@ -81,7 +82,9 @@ _DECLARED: dict[str, _Declared] = {
 _UNDECLARED = _Declared(PriceTreatment.SPLIT_ADJUSTED, Tier.REALTIME, Tier.DELAYED_15M)
 
 # Publishers realtime only on the US consolidated tape and 15 minutes delayed on
-# every other venue, bars and quotes alike.
+# every other venue, bars and quotes alike. Futures are not held to that delay:
+# FMP's run from seconds behind (crude) to ten minutes (gold), so the measured
+# lag says it and no fixed delay would be true.
 _REALTIME_ON_US_TAPE_ONLY = frozenset({"fmp"})
 
 # Publishers whose intraday bars cover only the regular session: FMP's
@@ -126,13 +129,21 @@ def declared_venue(ref: InstrumentRef | None) -> str | None:
 
     A listing on a venue the protocol does not know takes XNYS as its default
     home, which would read as the US tape and earn a US-only realtime grant.
-    It keys as the unknown venue instead.
+    It keys as the unknown venue instead. A commodity code (``GCUSD``) is keyed
+    as a New York listing but trades futures hours, so it ranks as a future.
     """
     if ref is None:
         return None
+    if ref.calendar_id in FUTURES_HOURS:
+        return FUTURES_MIC
     if ref.mic == UNKNOWN_MIC:
         return UNKNOWN_MIC
     return ref.calendar_id
+
+
+def is_future(ref: InstrumentRef | None) -> bool:
+    """Whether *ref* trades as a future, a commodity code keyed in New York included."""
+    return declared_venue(ref) == FUTURES_MIC
 
 
 def listing_currency(ref: InstrumentRef | None) -> str | None:
@@ -145,7 +156,7 @@ def listing_currency(ref: InstrumentRef | None) -> str | None:
 
 def _declared(publisher: str | None, venue: str | None) -> _Declared:
     declared = _DECLARED.get(publisher or "", _UNDECLARED)
-    if publisher in _REALTIME_ON_US_TAPE_ONLY and venue and venue != _US_TAPE:
+    if publisher in _REALTIME_ON_US_TAPE_ONLY and venue and venue not in (_US_TAPE, FUTURES_MIC):
         return declared._replace(tier=Tier.DELAYED_15M, quote_tier=Tier.DELAYED_15M)
     return declared
 
@@ -392,6 +403,10 @@ def _session_end_ms(cal: Any, day: date, regular_only: bool) -> int | None:
 def _fixed_session_end_ms(ref: InstrumentRef, day: date, regular_only: bool) -> int | None:
     """:func:`_session_end_ms` from the venue's fixed weekday hours; None on a
     weekend or for a venue without them."""
+    if ref.calendar_id in FUTURES_HOURS and day.weekday() < 5:
+        close = FUTURES_HOURS[ref.calendar_id].on(day, after_holiday=False).close
+        midnight = datetime.combine(day, time(0))
+        return int((midnight + timedelta(minutes=close)).replace(tzinfo=ZoneInfo(ref.tz)).timestamp() * 1000)
     close = None if regular_only else _EXTENDED_CLOSE.get(ref.calendar_id)
     close = close or _REGULAR_CLOSE.get(ref.calendar_id)
     if close is None or day.weekday() >= 5:
@@ -421,10 +436,15 @@ def bar_in_progress(
     sessions that have ended, so none of its bars forms. No vendor marks this, so it comes
     from the venue calendar; a runtime without ``exchange_calendars`` takes
     the venue's fixed weekday close instead. At an unknown venue a bar is
-    forming while its period reaches the venue's today.
+    forming while its period reaches the venue's today. A future's realtime
+    *tier* is given the same delay, since its bars can run ten minutes late, and
+    its daily bar dated Sunday is Monday's session, which opened that evening.
     """
     if not label or ref is None or tier is Tier.EOD:
         return False
+    future = is_future(ref)
+    if future and tier is Tier.REALTIME:
+        tier = Tier.DELAYED_15M
     now = (now or datetime.now(timezone.utc)) - timedelta(seconds=_TIER_LAG_S.get(tier, 0))
     tz = ZoneInfo(ref.tz)
     today = now.astimezone(tz).date()
@@ -437,6 +457,8 @@ def bar_in_progress(
             first, last = opened.date(), opened.date() + timedelta(days=1)
         else:
             first = date.fromisoformat(label[:10])
+            if future and interval == "1day" and first.weekday() == 6:
+                first += timedelta(days=1)
             last = _period_last_day(first, interval)
     except ValueError:
         return False

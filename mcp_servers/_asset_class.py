@@ -170,8 +170,12 @@ def symbol_in_class(symbol: str, asset_class: str) -> str:
         if not symbol.strip():
             raise AssetClassError(f"{symbol!r} is not a stock.")
         ref = _read(symbol, AssetClass.EQUITY)
+        if ref is not None and market_of(ref) == "futures":
+            code = commodity_code(symbol)
+            raise AssetClassError(f"{symbol!r} is not a stock." + (
+                f' {code} is a commodity: pass asset_class="commodity".' if code else ""))
         # GCUSD.US and BTCUSD.XNYS are sent to FMP as the bare code and pair.
-        name = ref.symbol if ref is not None and market_of(ref) in ("us", "futures") else symbol
+        name = ref.symbol if ref is not None and market_of(ref) == "us" else symbol
         other = _other_class(name) or _other_class(symbol)
         if other or pair_class(symbol, AssetClass.CRYPTO) or pair_class(name, AssetClass.CRYPTO):
             raise AssetClassError(

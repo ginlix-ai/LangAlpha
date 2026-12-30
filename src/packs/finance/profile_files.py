@@ -15,6 +15,7 @@ from typing import Any
 
 from harness.core.sandbox.livefs_mount import CallContext
 from src.packs.finance import profile_io as io
+from src.packs.finance.database.portfolio import get_user_portfolio
 from src.server.pack_api.user_data import (
     DbJsonFile,
     Plan,
@@ -145,19 +146,7 @@ class PortfolioFile(ProfileFile[Rows, Rows, io.PortfolioDiff]):
     async def fetch(self, user_id: str, conn: Any = None) -> Rows:
         if conn is None:
             return await io.fetch_portfolio_for_user(user_id)
-        return await fetch_rows(
-            conn,
-            """
-            SELECT
-                user_portfolio_id, user_id, symbol, instrument_type, exchange,
-                name, quantity, average_cost, currency, account_name,
-                notes, metadata, first_purchased_at, created_at, updated_at
-            FROM user_portfolios
-            WHERE user_id = %s
-            ORDER BY created_at DESC
-            """,
-            user_id,
-        )
+        return await get_user_portfolio(user_id, conn)
 
     def render(self, rows: Rows) -> tuple[str, str]:
         return render_payload(io.serialize_portfolio(rows))

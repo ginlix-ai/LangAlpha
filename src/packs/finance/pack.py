@@ -517,6 +517,18 @@ def _automation_text(trigger_type: str, trigger_config: Any) -> str | None:
     return f"watching {config.symbol} as {_watched_as(config)}"
 
 
+def _automation_saved(trigger_type: str, trigger_config: Any) -> Any:
+    from src.packs.finance.automation_levels import saved
+
+    return saved(trigger_config)
+
+
+def _automation_shown(trigger_type: str, trigger_config: Any) -> Any:
+    from src.packs.finance.automation_levels import shown
+
+    return shown(trigger_config)
+
+
 def _watched_as(config: PriceTriggerConfig) -> str:
     """``a CN stock``, ``an HK index``: the market is the monitor's own reading."""
     from src.server.models.automation import MarketType
@@ -524,6 +536,8 @@ def _watched_as(config: PriceTriggerConfig) -> str:
 
     kind = "index" if config.market == MarketType.INDEX else "stock"
     market = watched_market(config.symbol, config.market) or "other"
+    if market == "futures":
+        return "a commodity future"
     if market == "other":
         return f"{'an' if kind == 'index' else 'a'} {kind} on an unknown venue"
     label = market.upper()
@@ -620,6 +634,8 @@ PACK = Pack(
         private_artifact_keys=("order_receipt",),
         settings_changed=_settings_changed,
         automation_text=_automation_text,
+        automation_saved=_automation_saved,
+        automation_shown=_automation_shown,
         thread_cache_keys=_thread_cache_keys,
         command_outbox=_command_outbox,
         comment_anchors=_comment_anchors,

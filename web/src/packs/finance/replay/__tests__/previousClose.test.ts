@@ -34,6 +34,15 @@ describe('the close an intraday bar is measured from', () => {
     expect(previousCloses(HK, '0700.HK', undefined, daily).slice(0, 3)).toEqual([null, null, 340.6]);
   });
 
+  it('turns at the evening reopen for a commodity, and takes no Sunday bar for a close', () => {
+    const GOLD = [
+      bar('2026-12-27', '20:30', 3620), bar('2026-12-27', '23:55', 3628.6), bar('2026-12-28', '11:00', 3610),
+      bar('2026-12-28', '20:30', 3600), bar('2026-12-29', '11:00', 3560),
+    ];
+    const daily = closes('GCUSD', [['2026-12-24', 3646.7], ['2026-12-27', 1], ['2026-12-28', 3603.1], ['2026-12-29', 3564.2]]);
+    expect(previousCloses(GOLD, 'GCUSD', undefined, daily)).toEqual([3646.7, 3646.7, 3646.7, 3603.1, 3603.1]);
+  });
+
   // A US name over a night: after hours and overnight print, but close no session.
   const US = [
     bar('2026-12-17', '15:00', 100), bar('2026-12-17', '16:00', 103), bar('2026-12-17', '19:00', 104),

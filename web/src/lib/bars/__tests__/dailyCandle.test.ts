@@ -90,3 +90,14 @@ it.each([1, 16])('folds only the current UTC session at %i:00 UTC and keeps its 
   vi.setSystemTime(midnight + 86400000);
   expect(dailyCandle('BTC-USD', source, snapshot)).toBe(btc);
 });
+
+it.each([
+  ['corn on Monday morning, its bar still dated Sunday', 'ZCUSX', '2026-12-06', '2026-12-07T09:35:00-05:00'],
+  ['gold in the evening, its bar dated the next day', 'GCUSD', '2026-12-09', '2026-12-08T20:30:00-05:00'],
+])('moves the forming candle of %s', (_, symbol, day, at) => {
+  const ms = Date.parse(at);
+  vi.setSystemTime(ms);
+  const source = dailySource(undefined, { ...head, time: Date.parse(`${day}T00:00:00Z`) / 1000 }, 'open', ms - 100);
+  expect(dailyCandle(symbol, source, { ...quote, requestedAt: ms, as_of: ms - 60_000, price: 11 }).close).toBe(11);
+  expect(dailyCandle(symbol, source, { ...quote, requestedAt: ms, as_of: ms - 86_400_000 * 2, price: 11 }).close).toBe(10);
+});

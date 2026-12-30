@@ -52,7 +52,7 @@ _KIND_COLUMNS = (
     "lapse_delivered_run_id", "expires_at", "attempt_id", "vendor_order_id",
     "baseline_filled_qty", "order_outcome",
 )
-_FIRE_COLUMNS = ("last_fired_at", "status", *_KIND_COLUMNS)
+_FIRE_COLUMNS = ("last_fired_at", "status", *_KIND_COLUMNS, "price_unit")
 
 _COLUMN_NAMES = (
     "wakeup_id", "short_id", "conversation_thread_id", "user_id", "label", "kind",
@@ -60,6 +60,8 @@ _COLUMN_NAMES = (
     "fires_done", "last_fired_seq", "delivered_seq", "last_fired_at",
     "delivered_at", "delivered_run_id", *_KIND_COLUMNS,
     "status", "cancelled_by", "cancelled_at", "created_at", "updated_at",
+    # Last, so a pack that reads the row by position finds the rest where they were.
+    "price_unit",
 )
 
 
@@ -117,6 +119,12 @@ def _owed_sql(lapse_extra: str) -> str:
 WAKEUP_OWED_SQL = _owed_sql("")
 
 
+def _kinds():
+    from src.tools.wakeups import kinds
+
+    return kinds
+
+
 def owed_sql() -> str:
     """``WAKEUP_OWED_SQL`` as this deployment reads it, which every statement
     on notice jobs splices in.
@@ -127,8 +135,7 @@ def owed_sql() -> str:
     on its turns. A fire of such a kind is still owed, said in the base's
     plain words.
     """
-    from src.tools.wakeups import kinds
-
+    kinds = _kinds()
     return _owed_for(tuple(k for k in kinds.pack_kinds() if not kinds.runs(k)))
 
 
@@ -192,9 +199,7 @@ def kind_columns_sql(w: str) -> str:
     (``WakeupKind.read_column``), each after a comma, to follow the row's own
     columns; empty for none. Every reader of a kind's row describes it with
     them, so each read carries them rather than reading them after."""
-    from src.tools.wakeups import kinds
-
-    return "".join(f", {column}" for column in kinds.read_columns(w))
+    return "".join(f", {column}" for column in _kinds().read_columns(w))
 
 
 def ordering_key(thread_id: str) -> str:
@@ -273,7 +278,8 @@ def uuids(values: Sequence[Any]) -> List[str]:
 
 def normalize(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """String ids and float prices: rows cross into JSON payloads and tool
-    text, where a UUID or a Decimal is a trap."""
+    text, where a UUID or a Decimal is a trap. A pack's kind reads its
+    own row last (``WakeupKind.read_row``)."""
     if row is None:
         return None
     out = dict(row)
@@ -286,7 +292,8 @@ def normalize(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             out[key] = float(out[key])
     if out.get("schedule") is not None:
         out["schedule"] = list(out["schedule"])
-    return out
+    handler = _kinds().handler(out.get("kind"))
+    return out if handler is None or handler.read_row is None else handler.read_row(out)
 
 
 # Readers for a value off a row or out of a JSON payload, where a time can

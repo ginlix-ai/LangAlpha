@@ -1,8 +1,8 @@
 import { utcMsToChartSec } from '@/lib/utils';
-import { timezoneForSymbol } from './exchanges';
+import { isCommodity, timezoneForSymbol } from './exchanges';
 import { applyQuoteToDailyBar, type QuoteLike } from './formingBar';
 import type { ChartBar } from './marketProtocol';
-import { deriveMarketSession, getExtendedHoursType, onUSTradeCalendar, symbolTradeDate, symbolTradeDateOfChartSec } from './marketSession';
+import { commoditySessionDate, deriveMarketSession, getExtendedHoursType, onUSTradeCalendar, symbolTradeDate, symbolTradeDateOfChartSec } from './marketSession';
 
 export interface DailySource {
   head: ChartBar;
@@ -35,11 +35,13 @@ export function dailyCandle(symbol: string, source: DailySource, quote?: Snapsho
   if (!deriveMarketSession({
     symbol, interval: '1day', phase, headBarTime: head.time, headTradeDay: tradeDay,
   }).foldDailyQuote) return head;
-  const date = symbolTradeDateOfChartSec(head.time, symbol);
+  const commodity = isCommodity(symbol);
+  const date = commodity ? commoditySessionDate(head.time) : symbolTradeDateOfChartSec(head.time, symbol);
   // Market time orders prints and selects a trading session. Only local
   // receipt/request times can be compared with the start of a local poll.
   const regular = (ms: number) => tradeDay != null
     ? ms >= tradeDay * 1000 && ms < (tradeDay + 86400) * 1000
+    : commodity ? commoditySessionDate(utcMsToChartSec(ms, timezoneForSymbol(symbol))) === date
     : symbolTradeDate(ms, symbol) === date &&
     (!onUSTradeCalendar(symbol) || !getExtendedHoursType(utcMsToChartSec(ms, timezoneForSymbol(symbol))));
   // The cache's price is written through by WS. Its as_of and whole-day

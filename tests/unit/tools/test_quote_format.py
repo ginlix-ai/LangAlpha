@@ -229,6 +229,14 @@ class TestCurrencyAndVenueAwareness:
         assert fmt_price(6120.5, "USD") == "$6120.50"
         assert line.replace(",", "").split()[1] == fmt_price(6120.5, "USD")
 
+    def test_corn_keeps_its_own_session_and_quarter_cents(self):
+        with patch(f"{_MOD}.get_market_session", return_value=("REGULAR_HOURS", _FIXED_ET)):
+            header, line = format_quote_block(
+                [{"symbol": "ZCUSX", "last_trade_price": 4.4575, "tier": "realtime"}]
+            ).split("\n")
+        assert header.endswith("14:32:05 ET")
+        assert "$4.4575" in line
+
     def test_block_header_drops_us_label_for_foreign_venue(self):
         # A block containing a non-US listing must not claim a US session label.
         with patch(f"{_MOD}.get_market_session", return_value=("REGULAR_HOURS", _FIXED_ET)), \

@@ -175,7 +175,7 @@ def _definition(row: dict[str, Any]) -> dict[str, Any]:
     elif kind == "once":
         entry["next_run_at"] = _iso(row.get("next_run_at"), tz)
     else:
-        entry["trigger_config"] = row.get("trigger_config") or {}
+        entry["trigger_config"] = packs.automation_shown(kind, row.get("trigger_config")) or {}
     stored = normalize_uuid(row.get("workspace_id"))
     entry.update(
         timezone=tz,

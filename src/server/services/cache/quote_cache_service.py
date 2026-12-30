@@ -69,7 +69,8 @@ _NO_DATA = {"__no_data__": True}
 # v12: rows carry ``overnight_trading_change`` / ``_percent``.
 # v13: Yahoo snapshots carry their major currency and scale prices by the
 # declared quote unit. A v12 hit can still treat a dollar price as pence.
-_QUOTE_SCHEMA_VERSION = 13
+# v14: a commodity quoted in US cents is served in dollars.
+_QUOTE_SCHEMA_VERSION = 14
 
 
 def _closed_recently(cal: MarketCalendar, now: datetime, window: timedelta) -> bool:

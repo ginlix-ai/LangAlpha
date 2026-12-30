@@ -18,14 +18,15 @@ import pytest
 from src.data_client.fmp.data_source import FMPDataSource
 from src.data_client.fmp.data_source import normalize_series as fmp_normalize_series
 from src.data_client.fmp.financial_source import FMPFinancialSource
-from src.data_client.normalize import minor_unit_places, scale_quote_prices
+from src.data_client.instrument_clock import clock_for
+from src.data_client.normalize import minor_unit_places, scale_quote_prices, series_lineage
 from src.data_client.yfinance.data_source import YFinanceDataSource, _normalize_bar
 from src.data_client.yfinance.data_source import normalize_series as yf_normalize_series
 from src.data_client.yfinance.financial_source import _get_analyst_price_targets as yf_targets
 from src.data_client.yfinance.financial_source import _get_key_metrics as yf_key_metrics
 from src.data_client.yfinance.financial_source import _get_profile as yf_profile
 from src.data_client.yfinance.financial_source import _get_realtime_quote as yf_realtime_quote
-from market_protocol import to_canonical
+from market_protocol import PriceTreatment, Tier, to_canonical
 
 LSE = "VOD.L"   # XLON — quotes GBX (pence)
 US = "AAPL"     # XNAS — quotes USD (major units)
@@ -446,3 +447,13 @@ def test_no_double_conversion_yfinance():
     assert legacy_bar["close"] == pytest.approx(0.985)
     doubled = yf_normalize_series([legacy_bar], ref=ref, schema="ohlcv-1d").records[0]
     assert doubled.close == pytest.approx(0.00985)  # why the paths must not chain
+
+
+def test_a_commodity_chart_is_in_dollars_unadjusted_and_on_its_own_day():
+    ref = to_canonical("ZCUSX")
+    row = {"date": "2026-12-15", "open": 445.75, "high": 445.75, "low": 445.75, "close": 445.75, "volume": 7}
+    series = fmp_normalize_series([row], ref=ref, schema="ohlcv-1d")
+    assert (series.records[0].close, series.header.price_currency, series.header.display_decimals) == (4.4575, "USD", 4)
+    assert clock_for("ZCUSX").trading_date_of(series.records[0].ts_event) == "2026-12-15"
+    # FMP's futures run from seconds to ten minutes behind, so no fixed delay is declared.
+    assert series_lineage("fmp", ref) == (PriceTreatment.RAW, Tier.REALTIME)

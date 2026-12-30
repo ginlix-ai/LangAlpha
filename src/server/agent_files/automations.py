@@ -165,8 +165,9 @@ A new one needs only what has no default, e.g. `aapl-below-200.json`:
 
 - `symbol`: a stock or index ticker, no `^` or `I:` prefix. A US one is bare
   (`AAPL`, `SPX`); a stock listed elsewhere keeps its exchange suffix (`0700.HK`,
-  `600519.SH`, `000001.SZ`). There is no crypto, currency or futures feed, so no
-  alert can watch those.
+  `600519.SH`, `000001.SZ`). A commodity goes by its FMP code (`GCUSD` for gold,
+  `ZCUSX` for corn), with `value` in dollars. No alert can watch a crypto or
+  currency pair, or a futures symbol such as `GC=F`.
 - `conditions`: one or more, all of which must hold. `type` is `price_above`,
   `price_below` (`value` is a price in the currency the stock trades in, HKD for
   `0700.HK`), `pct_change_above` or `pct_change_below` (a percent `value`, always

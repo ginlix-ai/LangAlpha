@@ -413,6 +413,20 @@ class TestGetAssetData:
         assert client.get_commodity_price.await_count == 2
 
     @pytest.mark.asyncio
+    async def test_a_commodity_day_settles_on_its_own_hours(self):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        # Coffee ends at 13:30, three and a half hours before gold does.
+        with patch(f"{_MOD}.get_fmp_client", return_value=_fmp_client()), \
+                frozen_clock(datetime(2025, 1, 3, 15, 0, tzinfo=_NY)):
+            coffee = await mod.get_asset_data("KCUSX", asset_class="commodity")
+            gold = await mod.get_asset_data("GCUSD", asset_class="commodity")
+
+        assert_ok_envelope(coffee, source="fmp", count=2)
+        assert "in_progress" not in coffee
+        assert gold["in_progress"] == "2025-01-03"
+
+    @pytest.mark.asyncio
     async def test_crypto_intraday_canonical_symbol(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
@@ -549,6 +563,7 @@ class TestGetAssetData:
             ("EURUSD", "stock", 'asset_class="forex"'),
             # FMP is sent the bare code or pair these name, or the coin spelled as it is.
             ("GCUSD.US", "stock", 'asset_class="commodity"'),
+            ("WTI.GLBX", "stock", 'asset_class="commodity"'),
             ("EURUSD.XNAS", "stock", 'asset_class="forex"'),
             ("BTCUSD.XNYS", "stock", 'asset_class="crypto"'),
             ("BTC.CRYPTO", "stock", "BTCUSD"),

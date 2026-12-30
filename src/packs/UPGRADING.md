@@ -7,6 +7,12 @@ A variant bringing itself onto a newer base runs `python scripts/variant/contrac
 Each version from 2 on has a `## <version>` section with at least one line in it: what changed in the contract, and what a pack does about it.
 One sentence per line.
 
+## 7
+
+`src.server.pack_api.wakeup_rows.WAKEUP_COLUMNS` now ends with `price_unit`: `USD` marks prices recorded in dollars for a commodity quoted in US cents, and NULL says nothing about the unit.
+A pack that reads its rows by name changes nothing.
+One that reads them by position takes one more column where it unpacks a whole row, counts from the end, or selects columns of its own after `WAKEUP_COLUMNS`.
+
 ## 6
 
 The outbox hook types `bot_call` and `bot_call_fallback` are now the base's: they carry a group chat's call to a bot, and the answer posted when the bot's turn ends without one, where the message calls several bots, a teammate's bot or a workspace's bot.

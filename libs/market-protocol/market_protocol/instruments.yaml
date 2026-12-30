@@ -7,7 +7,7 @@
 # Supported override fields: mic, name, currency, price_currency, display_unit,
 # calendar_id. The load also fails on a mic or calendar_id the package does not
 # know, a currency that is not a three-letter code, or a display_unit other
-# than GBX or null.
+# than GBX, USX or null.
 #
 # Bare US tickers default to XNYS (calendar-equivalent to XNAS); pin known
 # Nasdaq listings here so their instrument keys carry the true listing MIC.
@@ -76,3 +76,47 @@ instruments:
   COIN:
     mic: XNAS
     name: "Coinbase Global, Inc."
+
+  # FMP's commodity codes, shaped like US tickers and keyed as one
+  # (GCUSD.XNYS). The calendar is the product's own futures hours, and a code
+  # ending in USX is quoted in US cents.
+  CLUSD: {calendar_id: FUT-GLOBEX}
+  BZUSD: {calendar_id: FUT-BRENT}
+  NGUSD: {calendar_id: FUT-GLOBEX}
+  RBUSD: {calendar_id: FUT-GLOBEX}
+  HOUSD: {calendar_id: FUT-GLOBEX}
+  GCUSD: {calendar_id: FUT-GLOBEX}
+  MGCUSD: {calendar_id: FUT-GLOBEX}
+  SIUSD: {calendar_id: FUT-GLOBEX}
+  SILUSD: {calendar_id: FUT-GLOBEX}
+  HGUSD: {calendar_id: FUT-GLOBEX}
+  ALIUSD: {calendar_id: FUT-GLOBEX}
+  PLUSD: {calendar_id: FUT-GLOBEX}
+  PAUSD: {calendar_id: FUT-GLOBEX}
+  ZCUSX: {calendar_id: FUT-GRAINS, display_unit: USX}
+  ZSUSX: {calendar_id: FUT-GRAINS, display_unit: USX}
+  ZMUSD: {calendar_id: FUT-GRAINS}
+  ZLUSX: {calendar_id: FUT-GRAINS, display_unit: USX}
+  KEUSX: {calendar_id: FUT-GRAINS, display_unit: USX}
+  ZOUSX: {calendar_id: FUT-GRAINS, display_unit: USX}
+  ZRUSD: {calendar_id: FUT-RICE}
+  KCUSX: {calendar_id: FUT-COFFEE, display_unit: USX}
+  SBUSX: {calendar_id: FUT-SUGAR, display_unit: USX}
+  CCUSD: {calendar_id: FUT-COCOA}
+  CTUSX: {calendar_id: FUT-COTTON, display_unit: USX}
+  OJUSX: {calendar_id: FUT-ORANGE, display_unit: USX}
+  LBUSD: {calendar_id: FUT-LUMBER}
+  DCUSD: {calendar_id: FUT-MILK}
+  LEUSX: {calendar_id: FUT-LIVESTOCK, display_unit: USX}
+  GFUSX: {calendar_id: FUT-LIVESTOCK, display_unit: USX}
+  HEUSX: {calendar_id: FUT-LIVESTOCK, display_unit: USX}
+  ESUSD: {calendar_id: FUT-GLOBEX}
+  NQUSD: {calendar_id: FUT-GLOBEX}
+  YMUSD: {calendar_id: FUT-GLOBEX}
+  RTYUSD: {calendar_id: FUT-GLOBEX}
+  ZBUSD: {calendar_id: FUT-GLOBEX}
+  ZNUSD: {calendar_id: FUT-GLOBEX}
+  ZFUSD: {calendar_id: FUT-GLOBEX}
+  ZTUSD: {calendar_id: FUT-GLOBEX}
+  ZQUSD: {calendar_id: FUT-GLOBEX}
+  DXUSD: {calendar_id: FUT-DOLLAR}

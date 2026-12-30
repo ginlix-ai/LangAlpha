@@ -8,6 +8,7 @@ automations and their execution history.
 import re
 from datetime import UTC, datetime
 from enum import Enum
+from collections.abc import Mapping
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
@@ -421,7 +422,8 @@ class _ScheduleFields(BaseModel):
         # The monitor skips a config it cannot parse without a word, so one
         # stored unchecked leaves an alert that reads as watching and never
         # fires. The config is stored as sent, the monitor parses it again;
-        # only the symbol is stored as the monitor reads it (600519.SH, SPX).
+        # only the symbol is stored as the monitor reads it (600519.SH, SPX),
+        # and its part may add a mark of its own (``automation_saved``).
         if v is not None:
             try:
                 config = PriceTriggerConfig(**v)
@@ -713,6 +715,17 @@ class AutomationResponse(BaseModel):
     last_execution: Optional[AutomationExecutionResponse] = None
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def show_the_trigger(cls, row: Any) -> Any:
+        """A stored row's trigger as its part shows it. Before the fields are
+        read, so a response held in another is not read as a row again."""
+        if not isinstance(row, Mapping):
+            return row
+        from src.packs import automation_shown
+
+        return {**row, "trigger_config": automation_shown(row.get("trigger_type"), row.get("trigger_config"))}
 
 
 class AutomationsListResponse(BaseModel):
