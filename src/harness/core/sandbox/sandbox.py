@@ -15,6 +15,7 @@ import structlog
 from src.utils.refusals import refused
 
 from harness.config.core import CoreConfig
+from harness.core.sandbox.abandoned import report_abandoned
 from harness.core.sandbox.asset_gate import AssetGate
 from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
@@ -1283,6 +1284,13 @@ class Sandbox:
                         logger.info("Sandbox deleted", sandbox_id=self.sandbox_id)
                     except Exception as e:
                         logger.error(f"Error deleting sandbox: {e}")
+                        if self.recreatable and self.sandbox_id:
+                            # Nothing will name it any more, and it bills on.
+                            await report_abandoned(
+                                self.config.sandbox.provider,
+                                self.sandbox_id,
+                                f"its delete failed: {type(e).__name__}",
+                            )
         finally:
             self.runtime = None
             self.sandbox_id = None
