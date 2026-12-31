@@ -20,9 +20,18 @@ async def gather_bounded(
     """``fn`` of each item, in their order, :data:`AT_ONCE` at a time;
     exceptions as ``asyncio.gather`` raises or returns them."""
     room = asyncio.Semaphore(AT_ONCE)
+    raised = False
 
     async def one(item: T) -> R:
+        nonlocal raised
         async with room:
-            return await fn(item)
+            # Once one has raised, those still waiting for room do not start.
+            if raised:
+                raise asyncio.CancelledError
+            try:
+                return await fn(item)
+            except BaseException:
+                raised = not return_exceptions
+                raise
 
     return await asyncio.gather(*map(one, items), return_exceptions=return_exceptions)

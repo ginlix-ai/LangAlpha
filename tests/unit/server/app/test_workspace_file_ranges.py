@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from src.server.app.workspace_files._shared import RANGE_MAX_BYTES, requested_byte_range
 from src.server.app.workspace_files.crud import download_workspace_file
 from src.server.database.workspace_file_blobs import BlobFetchError
+from tests.unit.server.utils.byteranges import slices_of
 
 _CRUD = "src.server.app.workspace_files.crud"
 _SHARED = "src.server.app.workspace_files._shared"
@@ -118,7 +119,7 @@ def _stored(data: bytes) -> AsyncMock:
     )
 
 
-async def _download(row: dict, range_header: str | None = None):
+async def _download(row: dict, range_header: str | None = None, slices: str | None = None):
     """The route's answer for a stopped workspace, and the vault lookup."""
     request = MagicMock()
     request.headers = {"range": range_header} if range_header else {}
@@ -137,7 +138,7 @@ async def _download(row: dict, range_header: str | None = None):
         patch(f"{_BACKUP}.get_vault_secrets_for_redaction", vault),
     ):
         response = await download_workspace_file(
-            WS_ID, OWNER, request, path="report.pdf", attachment=False
+            WS_ID, OWNER, request, path="report.pdf", attachment=False, slices=slices
         )
     return response, vault
 
@@ -190,6 +191,30 @@ async def test_a_mirror_range_past_the_end_is_416_with_the_size() -> None:
     assert exc.value.status_code == 416
     assert exc.value.headers == {"Content-Range": "bytes */1024"}
     assert all(c.args[2] == 0 for c in ranged.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["100-199", "0-899"])
+async def test_a_mirror_download_of_several_slices_answers_each_in_a_part(first) -> None:
+    """Whether or not the first slice already holds the bytes that rule out text."""
+    slices = f"{first},0-9,1000-2000"
+    with patch(_RANGED, _stored(PDF)):
+        response, vault = await _download(_row(blob_sha256=DIGEST), f"bytes={first}", slices)
+    start, last = map(int, first.split("-"))
+    assert slices_of(response) == [
+        (f"bytes {first}/1024", PDF[start : last + 1]),
+        ("bytes 0-9/1024", PDF[:10]),
+        ("bytes 1000-1023/1024", PDF[1000:]),
+    ]
+    assert response.headers["etag"] == f'"{DIGEST}"'
+    vault.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_one_mirror_slice_past_the_end_is_416_for_all() -> None:
+    with patch(_RANGED, _stored(PDF)), pytest.raises(HTTPException) as exc:
+        await _download(_row(blob_sha256=DIGEST), "bytes=0-9", "0-9,1024-2000")
+    assert exc.value.status_code == 416
 
 
 @pytest.mark.asyncio

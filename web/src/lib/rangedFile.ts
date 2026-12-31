@@ -1,3 +1,6 @@
+/** Bytes `[begin, end)` of a file. */
+export type Span = [begin: number, end: number];
+
 /**
  * A file opened from its first slice, read on by byte range.
  *
@@ -11,8 +14,13 @@ export interface RangedFile {
   etag: string;
   /** The bytes the opening request returned, from offset 0. */
   initial: Uint8Array;
-  /** Bytes `[begin, end)`, whole, however many requests that takes. */
-  read: (begin: number, end: number, signal?: AbortSignal) => Promise<Uint8Array>;
+  /**
+   * Each span's bytes, whole and in the order asked. Several go in one request,
+   * and a server that answers one slice a request sends the first alone: the
+   * answer then holds that one, and the rest are to be asked for again. A
+   * failure of several, but for {@link FileChangedError}, says nothing of each.
+   */
+  read: (spans: Span[], signal?: AbortSignal) => Promise<Uint8Array[]>;
 }
 
 /** The file changed between two slices, so the slices no longer belong together. */

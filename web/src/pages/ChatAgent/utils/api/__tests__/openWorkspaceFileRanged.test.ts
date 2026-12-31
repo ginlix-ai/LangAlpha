@@ -20,7 +20,7 @@ vi.mock('@/lib/authToken', () => ({
 }));
 
 import { api, ApiError, type RequestConfig } from '@/api/client';
-import { FileChangedError, isStale, type RangedFile } from '@/lib/rangedFile';
+import { FileChangedError, isStale, type RangedFile, type Span } from '@/lib/rangedFile';
 import { openWorkspaceFileRanged } from '../files';
 
 const mockGet = api.get as unknown as Mock;
@@ -38,6 +38,9 @@ interface Server {
   /** Failures to answer before serving, oldest first. */
   failures: ApiError[];
   ranges: (string | undefined)[];
+  /** Answers `slices` with a part for each; off, as a server that does not know the parameter. */
+  groups: boolean;
+  slices: string[];
 }
 
 function fileOf(length: number): Uint8Array {
@@ -84,9 +87,24 @@ const wentSilent = () =>
     init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
   }), { idleTimeout: 1 });
 
+/** As the server frames it (`src/server/utils/file_slices.py`). */
+function multipart({ bytes }: Server, slices: string): ArrayBuffer {
+  const parts = slices.split(',').flatMap((slice) => {
+    const [first, last] = slice.split('-').map(Number);
+    return [
+      Buffer.from(`\r\n--b\r\nContent-Type: application/pdf\r\nContent-Range: bytes ${first}-${last}/${bytes.length}\r\n\r\n`),
+      bytes.subarray(first, last + 1),
+    ];
+  });
+  return new Uint8Array(Buffer.concat([...parts, Buffer.from('\r\n--b--\r\n')])).buffer;
+}
+
+const readOne = async (file: RangedFile, begin: number, end: number) => (await file.read([[begin, end]]))[0];
+
 function serve(length: number, overrides: Partial<Server> = {}): Server {
   const server: Server = {
     bytes: fileOf(length), etag: '"v1"', honor: true, exposeRange: true, cap: 8 * MIB, short: 0, failures: [], ranges: [],
+    groups: true, slices: [],
     ...overrides,
   };
   mockGet.mockImplementation(async (_url: string, config: RequestConfig) => {
@@ -106,6 +124,11 @@ function serve(length: number, overrides: Partial<Server> = {}): Server {
     const last = Math.min(Number(match[2]), total - 1, first + server.cap - 1);
     const headers: Record<string, string> = {};
     if (server.etag !== null) headers.etag = server.etag;
+    const slices = (config.params as Record<string, string>).slices;
+    if (slices) server.slices.push(slices);
+    if (slices && server.groups) {
+      return { status: 206, data: multipart(server, slices), headers: { ...headers, 'content-type': 'multipart/byteranges; boundary=b' } };
+    }
     if (server.exposeRange) headers['content-range'] = `bytes ${first}-${last}/${total}`;
     return { status: 206, data: server.bytes.slice(first, last + 1 - server.short).buffer, headers };
   });
@@ -196,7 +219,7 @@ describe('openWorkspaceFileRanged', () => {
   it('asks past the browser cache for every range', async () => {
     serve(6 * MIB);
     const file = await openRanged();
-    await file.read(5 * MIB, 5 * MIB + 10);
+    await readOne(file, 5 * MIB, 5 * MIB + 10);
     expect(mockGet).toHaveBeenCalledTimes(2);
     for (const [, config] of mockGet.mock.calls) expect(config).toMatchObject({ cache: 'no-store' });
   });
@@ -208,7 +231,7 @@ describe('openWorkspaceFileRanged', () => {
     expect(file.etag).toBe('"6291579-1791343164.8"');
     same(file.initial, server.bytes.subarray(0, 4 * MIB));
 
-    const span = await file.read(5 * MIB, 5 * MIB + 65_536);
+    const span = await readOne(file, 5 * MIB, 5 * MIB + 65_536);
     same(span, server.bytes.subarray(5 * MIB, 5 * MIB + 65_536));
     expect(server.ranges.at(-1)).toBe(`bytes=${5 * MIB}-${5 * MIB + 65_535}`);
   });
@@ -217,7 +240,7 @@ describe('openWorkspaceFileRanged', () => {
     const server = serve(6 * MIB, { cap: MIB });
     const file = await openRanged();
     const before = server.ranges.length;
-    const span = await file.read(MIB / 2, 3 * MIB);
+    const span = await readOne(file, MIB / 2, 3 * MIB);
     same(span, server.bytes.subarray(MIB / 2, 3 * MIB));
     expect(server.ranges.slice(before)).toEqual([
       `bytes=${MIB / 2}-${3 * MIB - 1}`,
@@ -230,14 +253,14 @@ describe('openWorkspaceFileRanged', () => {
     const server = serve(6 * MIB);
     const file = await openRanged();
     server.etag = '"v2"';
-    await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
+    await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
   });
 
   it('throws FileChangedError for a slice of a file that changed length', async () => {
     const server = serve(6 * MIB);
     const file = await openRanged();
     server.bytes = fileOf(7 * MIB);
-    await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
+    await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
   });
 
   it('throws FileChangedError for a slice past the end of a file that shrank, and asks once', async () => {
@@ -245,7 +268,7 @@ describe('openWorkspaceFileRanged', () => {
     const file = await openRanged();
     const before = server.ranges.length;
     server.bytes = fileOf(5 * MIB);
-    await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
+    await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
     expect(server.ranges.length - before).toBe(1);
     expect(isStale(file)).toBe(true);
   });
@@ -255,7 +278,7 @@ describe('openWorkspaceFileRanged', () => {
     const file = await openRanged();
     const before = server.ranges.length;
     server.failures.push(statusError(404));
-    await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
+    await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
     expect(server.ranges.length - before).toBe(1);
     expect(isStale(file)).toBe(true);
   });
@@ -265,7 +288,7 @@ describe('openWorkspaceFileRanged', () => {
     const file = await openRanged();
     server.honor = false;
     const before = server.ranges.length;
-    await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
+    await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
     expect(server.ranges.length - before).toBe(1);
   });
 
@@ -282,7 +305,7 @@ describe('openWorkspaceFileRanged', () => {
     }) as unknown as Response);
     vi.stubGlobal('fetch', fetchMock);
     try {
-      await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
+      await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -298,7 +321,7 @@ describe('openWorkspaceFileRanged', () => {
     const server = serve(6 * MIB);
     const file = await openRanged();
     server.failures.push(new ApiError('Network Error', 'ERR_NETWORK'), statusError(503));
-    const read = file.read(5 * MIB, 5 * MIB + 10);
+    const read = readOne(file, 5 * MIB, 5 * MIB + 10);
     await vi.advanceTimersByTimeAsync(2500);
     same(await read, server.bytes.subarray(5 * MIB, 5 * MIB + 10));
   });
@@ -308,7 +331,7 @@ describe('openWorkspaceFileRanged', () => {
     const server = serve(6 * MIB);
     const file = await openRanged();
     server.failures.push(statusError(503), statusError(503), statusError(503));
-    const read = file.read(5 * MIB, 5 * MIB + 10);
+    const read = readOne(file, 5 * MIB, 5 * MIB + 10);
     const outcome = expect(read).rejects.toMatchObject({ status: 503 });
     await vi.advanceTimersByTimeAsync(2500);
     await outcome;
@@ -320,7 +343,7 @@ describe('openWorkspaceFileRanged', () => {
     const file = await openRanged();
     const before = server.ranges.length;
     server.failures.push(await refusal(503, FILE_CHANGED));
-    await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
+    await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toBeInstanceOf(FileChangedError);
     expect(server.ranges.length - before).toBe(1);
     expect(isStale(file)).toBe(true);
   });
@@ -342,7 +365,7 @@ describe('openWorkspaceFileRanged', () => {
     const file = await opening;
     expect(file.length).toBe(6 * MIB);
     server.failures.push(unavailable);
-    const read = file.read(5 * MIB, 5 * MIB + 10);
+    const read = readOne(file, 5 * MIB, 5 * MIB + 10);
     await vi.advanceTimersByTimeAsync(500);
     same(await read, server.bytes.subarray(5 * MIB, 5 * MIB + 10));
     expect(server.ranges.filter((r) => r === `bytes=${5 * MIB}-${5 * MIB + 9}`)).toHaveLength(2);
@@ -351,8 +374,8 @@ describe('openWorkspaceFileRanged', () => {
   it('bounds later slices by silence alone, and the opening and whole downloads not at all', async () => {
     serve(14 * MIB, { cap: 8 * MIB });
     const file = await openRanged();
-    await file.read(5 * MIB, 5 * MIB + 65_536);
-    await file.read(4 * MIB, 14 * MIB);
+    await readOne(file, 5 * MIB, 5 * MIB + 65_536);
+    await readOne(file, 4 * MIB, 14 * MIB);
     // The opening 4 MiB, a 64 KiB slice, then 10 MiB asked of an answer
     // capped at 8 MiB, and the 2 MiB left.
     const configs = mockGet.mock.calls.map(([, config]) => config as RequestConfig);
@@ -376,7 +399,7 @@ describe('openWorkspaceFileRanged', () => {
     const server = serve(6 * MIB);
     const file = await openRanged();
     server.failures.push(late);
-    const read = file.read(5 * MIB, 5 * MIB + 10);
+    const read = readOne(file, 5 * MIB, 5 * MIB + 10);
     await vi.advanceTimersByTimeAsync(500);
     same(await read, server.bytes.subarray(5 * MIB, 5 * MIB + 10));
   });
@@ -386,8 +409,94 @@ describe('openWorkspaceFileRanged', () => {
     const file = await openRanged();
     const before = server.ranges.length;
     server.failures.push(statusError(403));
-    await expect(file.read(5 * MIB, 5 * MIB + 10)).rejects.toMatchObject({ status: 403 });
+    await expect(readOne(file, 5 * MIB, 5 * MIB + 10)).rejects.toMatchObject({ status: 403 });
     expect(server.ranges.length - before).toBe(1);
     expect(isStale(file)).toBe(false);
+  });
+
+  describe('several spans', () => {
+    const SPANS: Span[] = [[5 * MIB, 5 * MIB + 16_384], [4 * MIB, 4 * MIB + 1], [6 * MIB - 100, 6 * MIB]];
+
+    it('reads them in one request, in the order asked', async () => {
+      const server = serve(6 * MIB);
+      // What looks like a part's headers inside a slice is the slice's own bytes.
+      server.bytes.set(Buffer.from('\r\n\r\n\r\n--b\r\nContent-Range: bytes 0-1/2\r\n\r\n'), 5 * MIB + 10);
+      const file = await openRanged();
+      const before = server.ranges.length;
+      const slices = await file.read(SPANS);
+      expect(slices).toHaveLength(3);
+      slices.forEach((bytes, i) => same(bytes, server.bytes.subarray(...SPANS[i])));
+      // The first is also the `Range`, for a server that does not know the rest.
+      expect(server.ranges.slice(before)).toEqual([`bytes=${5 * MIB}-${5 * MIB + 16_383}`]);
+      expect(server.slices).toEqual([SPANS.map(([begin, end]) => `${begin}-${end - 1}`).join(',')]);
+    });
+
+    it('gives each slice a buffer of its own, which pdf.js may hand to its worker', async () => {
+      serve(6 * MIB);
+      const slices = await (await openRanged()).read(SPANS);
+      for (const bytes of slices) expect(bytes.buffer.byteLength).toBe(bytes.byteLength);
+    });
+
+    it('returns the first alone from a server that answers one slice a request', async () => {
+      const server = serve(6 * MIB, { groups: false });
+      const slices = await (await openRanged()).read(SPANS);
+      expect(slices).toHaveLength(1);
+      same(slices[0], server.bytes.subarray(...SPANS[0]));
+    });
+
+    it.each<[string, (server: Server) => void]>([
+      ['another version', (server) => { server.etag = '"v2"'; }],
+      ['another length', (server) => { server.bytes = fileOf(7 * MIB); }],
+    ])('throws FileChangedError for an answer from %s', async (_name, change) => {
+      const server = serve(6 * MIB);
+      const file = await openRanged();
+      change(server);
+      await expect(file.read(SPANS)).rejects.toBeInstanceOf(FileChangedError);
+      expect(isStale(file)).toBe(true);
+    });
+
+    it.each([null, 'W/"v1"'])('keeps nothing of an answer whose version was lost on the way (%s), and does not take it for a change', async (etag) => {
+      const server = serve(6 * MIB);
+      const file = await openRanged();
+      server.etag = etag;
+      await expect(file.read(SPANS)).rejects.toThrow('Several slices came without their version');
+      expect(isStale(file)).toBe(false);
+    });
+
+    it.each([403, 404, 416, 503])('asks once, and takes a %i for no word on the file', async (status) => {
+      const server = serve(6 * MIB);
+      const file = await openRanged();
+      const before = server.ranges.length;
+      server.failures.push(statusError(status));
+      await expect(file.read(SPANS)).rejects.toMatchObject({ status });
+      expect(server.ranges.length - before).toBe(1);
+      expect(isStale(file)).toBe(false);
+      same(await readOne(file, ...SPANS[0]), server.bytes.subarray(...SPANS[0]));
+    });
+
+    it.each<[string, (body: Buffer) => Buffer]>([
+      ['cut short', (body) => body.subarray(0, -20)],
+      ['missing its end', (body) => body.subarray(0, -'\r\n--b--\r\n'.length)],
+      ['a byte short in a part before the last', (body) => Buffer.concat([body.subarray(0, 1000), body.subarray(1001)])],
+      ['a byte long in a part before the last', (body) => Buffer.concat([body.subarray(0, 1000), Buffer.from('x'), body.subarray(1000)])],
+    ])('refuses an answer %s', async (_name, damage) => {
+      serve(6 * MIB);
+      const file = await openRanged();
+      const answer = mockGet.getMockImplementation()!;
+      mockGet.mockImplementation(async (...args: unknown[]) => {
+        const res = await answer(...args);
+        return { ...res, data: new Uint8Array(damage(Buffer.from(res.data))).buffer };
+      });
+      await expect(file.read(SPANS)).rejects.toThrow('A file slice arrived incomplete');
+      expect(isStale(file)).toBe(false);
+    });
+
+    it('takes the whole file in answer for no word on the file, and leaves it unread', async () => {
+      const server = serve(6 * MIB);
+      const file = await openRanged();
+      server.honor = false;
+      await expect(file.read(SPANS)).rejects.toThrow('Several slices were not answered as slices');
+      expect(isStale(file)).toBe(false);
+    });
   });
 });

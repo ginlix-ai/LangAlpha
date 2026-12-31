@@ -17,7 +17,7 @@ vi.mock('../../viewers/PdfViewer', () => ({
   },
 }));
 
-const RANGED: RangedFile = { length: 100, etag: '"v1"', initial: new Uint8Array(10), read: async () => new Uint8Array() };
+const RANGED: RangedFile = { length: 100, etag: '"v1"', initial: new Uint8Array(10), read: async () => [] };
 
 const props = (body: FileViewerProps['body']): FileViewerProps => ({
   path: 'report.pdf',

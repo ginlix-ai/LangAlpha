@@ -153,7 +153,12 @@ export function FileBody({ view, imageLoader, onOpenLink }: {
               onRetry={view.onRetry}
               onDownload={download}
               onDownloadInFallback={download}
-              onFileChanged={() => void queryClient.invalidateQueries({ queryKey: queryKeys.drive.entry(space ?? '', entry.path) })}
+              onFileChanged={() => {
+                // The bytes too: they are cached by their hash, so an entry
+                // found unchanged would leave the viewer on the read it lost.
+                view.onRetry();
+                void queryClient.invalidateQueries({ queryKey: queryKeys.drive.entry(space ?? '', entry.path) });
+              }}
               onAnchorLink={(id) => document.getElementById(id)?.scrollIntoView({ block: 'start' })}
               onViewerLink={onOpenLink}
               proseClassName="drive-prose"

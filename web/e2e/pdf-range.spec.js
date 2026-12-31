@@ -56,10 +56,22 @@ function makePdf(pages, side) {
 const LARGE = makePdf(40, 640); // ~15.6 MiB
 const SMALL = makePdf(3, 64);
 
+/** Several slices in one answer, as the backend frames them. */
+function multipart(bytes, slices) {
+  const parts = slices.split(',').flatMap((slice) => {
+    const [first, last] = slice.split('-').map(Number);
+    return [
+      Buffer.from(`\r\n--b\r\nContent-Type: application/pdf\r\nContent-Range: bytes ${first}-${last}/${bytes.length}\r\n\r\n`),
+      bytes.subarray(first, last + 1),
+    ];
+  });
+  return Buffer.concat([...parts, Buffer.from('\r\n--b--\r\n')]);
+}
+
 /**
- * The download route, answering one `bytes=a-b` range as the backend does,
- * headers included: the app's API is another origin here, and a script reads
- * Content-Range only once it is exposed.
+ * The download route, answering one `bytes=a-b` range, or the `slices` sent
+ * beside it, as the backend does, headers included: the app's API is another
+ * origin here, and a script reads Content-Range only once it is exposed.
  */
 const EXPOSE = { 'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag' };
 function rangeRoute(bytes, state) {
@@ -72,6 +84,10 @@ function rangeRoute(bytes, state) {
       state.log.push({ range: header ?? null, status: 500, bytes: 0 });
       return route.fulfill({ status: 500, body: '' });
     }
+    // As a firewall that takes the query for too long a one would.
+    if (state.refuseGroups && route.request().url().includes('slices=')) {
+      return route.fulfill({ status: 403, contentType: 'text/html', body: '<html>Forbidden</html>' });
+    }
     if (!state.honor || !match) {
       state.log.push({ range: header ?? null, status: 200, bytes: bytes.length });
       return route.fulfill({ status: 200, contentType: 'application/pdf', body: bytes });
@@ -81,14 +97,15 @@ function rangeRoute(bytes, state) {
       return route.fulfill({ status: 416, headers: { ...EXPOSE, 'Content-Range': `bytes */${bytes.length}` } });
     }
     const last = Math.min(match[2] ? Number(match[2]) : bytes.length - 1, bytes.length - 1, first + SERVER_CAP - 1);
-    const body = bytes.subarray(first, last + 1);
+    const slices = state.groups ? new URL(route.request().url()).searchParams.get('slices') : null;
+    const body = slices ? multipart(bytes, slices) : bytes.subarray(first, last + 1);
     state.log.push({ range: header, status: 206, bytes: body.length });
     return route.fulfill({
       status: 206,
-      contentType: 'application/pdf',
+      contentType: slices ? 'multipart/byteranges; boundary=b' : 'application/pdf',
       headers: {
         ...EXPOSE,
-        'Content-Range': `bytes ${first}-${last}/${bytes.length}`,
+        ...(slices ? {} : { 'Content-Range': `bytes ${first}-${last}/${bytes.length}` }),
         'Accept-Ranges': 'bytes',
         // A file rewritten between every two requests carries a new tag on each.
         ETag: state.churn ? `"v${state.log.length}"` : state.etag,
@@ -99,7 +116,7 @@ function rangeRoute(bytes, state) {
 }
 
 async function openPdf(page, bytes, overrides = {}) {
-  const state = { etag: '"v1"', honor: true, fail: false, outage: false, churn: false, log: [], ...overrides };
+  const state = { etag: '"v1"', honor: true, groups: true, fail: false, outage: false, churn: false, log: [], ...overrides };
   await mockAPI(page, {
     ...chatViewOverrides(),
     [`GET /workspaces/${WS}/files`]: { files: [FILE] },
@@ -178,8 +195,10 @@ test.describe('pdf range loading', () => {
     await drawn(page, 0);
     expect(state.log[0]).toMatchObject({ range: OPENING_RANGE, status: 206 });
     expect(state.log.every((r) => r.status === 206)).toBe(true);
-    // The first slice plus one small chunk around each page dict.
+    // The first slice plus one small chunk around each page dict, those in a
+    // few requests rather than one a page.
     expect(fetched(state.log)).toBeLessThan(LARGE.length / 2);
+    expect(state.log.length).toBeLessThan(12);
 
     const before = fetched(state.log);
     await goToPage(page, 30);
@@ -232,6 +251,21 @@ test.describe('pdf range loading', () => {
     await drawn(page, 29);
     expect(state.log).toEqual([{ range: OPENING_RANGE, status: 200, bytes: LARGE.length }]);
   });
+
+  for (const [name, overrides] of [
+    ['a server that answers one slice a request', { groups: false }],
+    ['a firewall that refuses grouped requests', { refuseGroups: true }],
+  ]) {
+    test(`${name} still lets it open`, async ({ page }) => {
+      const state = await openPdf(page, LARGE, overrides);
+      await drawn(page, 0);
+      await goToPage(page, 30);
+      await drawn(page, 29);
+      await windowPainted(page);
+      expect(state.log.filter((r) => r.range === OPENING_RANGE)).toHaveLength(1);
+      expect(fetched(state.log)).toBeLessThan(LARGE.length);
+    });
+  }
 
   test('a small PDF arrives whole in the one request', async ({ page }) => {
     const state = await openPdf(page, SMALL);
