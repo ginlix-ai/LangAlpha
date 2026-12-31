@@ -19,6 +19,7 @@ import { TierRadioGroup } from '@/pages/ChatAgent/components/tierRadioGroup';
 import { tierLabel } from '@/pages/ChatAgent/components/tierUi';
 import { useTierPick } from '@/pages/ChatAgent/components/tierPick';
 import { specErrorFiles, specErrorFrom, type SpecError } from '@/pages/ChatAgent/components/specErrors';
+import { specChangeEffect } from '@/pages/ChatAgent/components/specChangeEffect';
 import { effectiveTier, specChangeLabel } from '@/pages/ChatAgent/components/specChangeUi';
 import { useLocale } from '@/hooks/useLocale';
 import { PLAN_CHANGED_PARAM, plansOpenInPlace } from '@/pages/ChatAgent/hooks/computerPanelStore';
@@ -105,7 +106,7 @@ function Step({ n, state, title, detail, action, children }: {
 }
 
 /** Home's computer changed in place: what the change does, the sizes with
- *  `wanted` picked, and the git work it does not keep. */
+ *  `wanted` picked, and the git work it does not keep, if any. */
 function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; wanted: ResourceTier; rereadPlan: boolean }) {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -133,9 +134,11 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
         quota={quota}
         currentTier={currentTier}
       />
-      <p role="note" className="rounded-md px-3 py-2 text-xs leading-relaxed" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-text-primary)' }}>
-        {t('computers:computer.spec.gitNotKept')} {t(`${K}.medium.pushFirst`)}
-      </p>
+      {!provider?.keeps_disk_on_resize && (
+        <p role="note" className="rounded-md px-3 py-2 text-xs leading-relaxed" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-text-primary)' }}>
+          {t('computers:computer.spec.gitNotKept')} {t(`${K}.medium.pushFirst`)}
+        </p>
+      )}
       {error && !spec.isPending && (
         <div role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>
           <p>{error.message}</p>
@@ -238,6 +241,8 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
   const target = tierLabel(t, steps.size);
   const homeSize = home ? tierLabel(t, effectiveTier(home)) : size;
   const homeName = t('agents.chiefOfStaff');
+  const { data: providers } = useComputerProviders({ enabled: medium.state === 'active' });
+  const homeProvider = providers?.providers.find((p) => p.kind === home?.kind);
 
   // While the plan step is open, coming back to this window reads the plan
   // again: the plan page may have opened in another tab or window, and been
@@ -321,7 +326,7 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
             state={medium.state === 'active' ? 'active' : 'locked'}
             title={t(`${K}.medium.title`, { home: homeName, size: target })}
             detail={medium.state === 'active' && home
-              ? `${t(home.status === 'running' ? 'computers:computer.spec.descRunning' : 'computers:computer.spec.descStopped')} ${t('computers:computer.spec.notKept')}`
+              ? specChangeEffect(t, home.status === 'running', homeProvider)
               : medium.change ? specChangeLabel(t, medium.change) : t(`${K}.medium.locked`)}
           >
             {medium.state === 'active' && home && <MediumForm computer={home} wanted={steps.size} rereadPlan={!!plan} />}

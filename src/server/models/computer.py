@@ -424,6 +424,12 @@ class ComputerProviderOption(BaseModel):
             "is numbered past the user's other computers' names"
         )
     )
+    keeps_disk_on_resize: bool = Field(
+        description=(
+            "Whether a size change keeps everything on the disk, installed "
+            "programs included, rather than the backed-up workspace files alone"
+        )
+    )
 
 
 class IdleStayMinutes(BaseModel):

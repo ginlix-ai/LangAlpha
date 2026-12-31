@@ -27,6 +27,7 @@ from src.server.services.computer_manager._offline import OfflineSessionMixin
 from src.server.services.computer_manager._providers import ProviderMixin
 from src.server.services.computer_manager._provisioning import ProvisioningMixin
 from src.server.services.computer_manager._repair import ComputerRepairMixin
+from src.server.services.computer_manager._resize_copy import ComputerResizeCopyMixin
 from src.server.services.computer_manager._retirement import RetirementMixin
 from src.server.services.computer_manager._sessions import SessionCacheMixin
 from src.server.services.computer_manager._spec import ComputerSpecMixin
@@ -50,6 +51,7 @@ class ComputerManager(
     MachineLifecycleMixin,
     RetirementMixin,
     ComputerSpecMixin,
+    ComputerResizeCopyMixin,
     ComputerKindMoveMixin,
     ComputerRepairMixin,
     WorkspaceMoveMixin,

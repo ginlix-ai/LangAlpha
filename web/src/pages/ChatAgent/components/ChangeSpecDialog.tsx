@@ -10,6 +10,7 @@ import { TierRadioGroup } from './tierRadioGroup';
 import { needsBiggerPlan, normalizeTier, tierLabel } from './tierUi';
 import { DiskBar, diskUsageLabel } from './computerDiskUi';
 import { specErrorFiles, type SpecError } from './specErrors';
+import { specChangeEffect } from './specChangeEffect';
 import { activeSpecChange, specChangeLabel } from './specChangeUi';
 import { PlanUpgradeHint } from './planUpgradeHint';
 import { useTierPick } from './tierPick';
@@ -46,8 +47,8 @@ interface ChangeSpecDialogProps {
 
 /**
  * Change a computer's resource tier. The machine is backed up and recreated,
- * which is slow and touches every workspace on it, so the dialog says so
- * before the click and keeps saying so while it runs. The change runs on the
+ * which is slow and touches every workspace on it, so the dialog says so, and
+ * what the change keeps, before the click and keeps saying so while it runs. The change runs on the
  * server, so its progress comes from the row: closing the dialog stops
  * nothing, and reopening it shows the same change still going.
  *
@@ -122,20 +123,13 @@ function ChangeSpecPanel({
       title={t('computers:computer.spec.title', 'Change spec for {{name}}', { name: target.name })}
       subtitle={
         <>
-          {isRunning
-            ? t(
-                'computers:computer.spec.descRunning',
-                'Every workspace on this computer is backed up first. The computer is then recreated at the new spec and your files are restored. Workspaces on it are unavailable for a few minutes.',
-              )
-            : t(
-                'computers:computer.spec.descStopped',
-                'Every workspace on this computer is backed up first. The new spec applies the next time the computer starts, and your files are restored then.',
-              )}{' '}
-          {t(
-            'computers:computer.spec.notKept',
-            "Installed packages, caches and running apps aren't kept. The Agent reinstalls what it needs.",
-          )}{' '}
-          {t('computers:computer.spec.gitNotKept', 'Unpushed git commits, branches and stashes on this computer are not kept.')}
+          {specChangeEffect(t, isRunning, provider)}
+          {!provider?.keeps_disk_on_resize && (
+            <>
+              {' '}
+              {t('computers:computer.spec.gitNotKept', 'Unpushed git commits, branches and stashes on this computer are not kept.')}
+            </>
+          )}
         </>
       }
       onClose={onClose}

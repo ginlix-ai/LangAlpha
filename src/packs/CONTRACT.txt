@@ -1066,6 +1066,7 @@ harness.core.sandbox.providers.ssh_errors.connect_failure
 harness.core.sandbox.providers.ssh_errors.not_connected_reason
 harness.core.sandbox.providers.ssh_errors.unreachable_computer_id
 harness.core.sandbox.runtime: module
+harness.core.sandbox.runtime.DiskCopyTooLarge
 harness.core.sandbox.runtime.ExecResult
 harness.core.sandbox.runtime.HostUnavailablePolicy
 harness.core.sandbox.runtime.MetricSample

@@ -149,6 +149,7 @@ def bind_provider_ref_statement(
     guard_host_outage: bool = False,
     guard_start_claim: bool = False,
     guard_running: bool = False,
+    keeps_start: bool = False,
 ) -> str:
     """Share identity and lifecycle fences so computer and workspace binds cannot diverge.
 
@@ -166,6 +167,8 @@ def bind_provider_ref_statement(
     start the reaper took over cannot bind into the one that claimed the row
     after it, nor into the running row that start left. A rebuild that holds
     no claim binds only over a running row, so not into another's start.
+    ``keeps_start`` leaves the row in the caller's 'starting', for a sandbox
+    not ready to use: the holder starts it, or hands the row back 'stopped'.
     """
     always_on_guard = (
         "\n                  AND c.is_always_on = %(expected_always_on)s"
@@ -183,23 +186,29 @@ def bind_provider_ref_statement(
     )
     if guard_running:
         claim_guard += "\n                  AND c.status = 'running'"
+    running = "status = 'running',\n                    "
     common = {
         "computer_set": (
-            "status = 'running',\n"
-            "                    provider_ref = %(provider_ref)s,\n"
+            f"{'' if keeps_start else running}provider_ref = %(provider_ref)s,\n"
             "                    platform_secret_version = %(platform_secret_version)s,\n"
             "                    host_unavailable_since = NULL,\n"
             "                    start_failure = NULL,\n"
-            "                    toolset_version = NULL,\n"
-            f"                    start_claim_id = NULL{settle_ssh_runtime('running')}"
+            "                    toolset_version = NULL"
+            + (
+                ""
+                if keeps_start
+                else ",\n                    start_claim_id = NULL"
+                + settle_ssh_runtime("running")
+            )
         ),
         "workspace_set": (
-            "status = 'running',\n"
-            "                    sandbox_id = %(provider_ref)s,\n"
+            f"{'' if keeps_start else running}sandbox_id = %(provider_ref)s,\n"
             "                    platform_secret_version = %(platform_secret_version)s"
         ),
         "computer_fence": FENCE_BINDABLE,
-        "workspace_fence": FENCE_BINDABLE,
+        # With the status left alone nothing is revived, and a workspace left
+        # on the old id would have its next opening rebuild the computer.
+        "workspace_fence": FENCE_NOT_DELETED if keeps_start else FENCE_BINDABLE,
         "computer_guard": (
             "\n                  AND c.provider_ref IS NOT DISTINCT FROM"
             " %(expected_previous)s"
@@ -1412,6 +1421,8 @@ async def try_bind_computer_provider_ref(
     built_tier: Optional[str] = None,
     start_claim: Optional[StartClaim] = None,
     expected_running: bool = False,
+    keeps_start: bool = False,
+    conn=None,
 ) -> Optional[Dict[str, Any]]:
     """The sole provider_ref writer uses CAS to prevent orphaned concurrent provisions.
 
@@ -1420,7 +1431,7 @@ async def try_bind_computer_provider_ref(
     would hide that machine from the fleet sweeper. A start passes its
     ``start_claim``, and loses to another start's claim the same way.
     """
-    async with _computer_cursor() as cur:
+    async with _computer_cursor(conn) as cur:
         await cur.execute(
             bind_provider_ref_statement(
                 authority="computer",
@@ -1429,6 +1440,7 @@ async def try_bind_computer_provider_ref(
                 guard_host_outage=expected_host_unavailable_since is not None,
                 guard_start_claim=start_claim is not None,
                 guard_running=expected_running,
+                keeps_start=keeps_start,
             ),
             {
                 "computer_id": computer_id,
@@ -1445,8 +1457,9 @@ async def try_bind_computer_provider_ref(
 
     if row is None:
         return None
-    await _publish_shadowed(row, "running")
-    await _note_usage(row, "running")
+    if not keeps_start:
+        await _publish_shadowed(row, "running")
+        await _note_usage(row, "running")
     return dict(row)
 
 

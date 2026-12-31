@@ -680,6 +680,7 @@ async def list_computer_providers(x_user_id: ReadUserId):
                 allowed=allowed[kind],
                 tiers=_tier_specs(sandbox, kind),
                 default_name=provider_class(kind).default_computer_name,
+                keeps_disk_on_resize=provider_class(kind).copies_disk,
             )
             for kind in kinds
         ],

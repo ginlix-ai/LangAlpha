@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,6 +31,7 @@ from harness.core.sandbox.providers._daytona_v2_client import (
     in_transition,
     is_transient,
 )
+from harness.core.sandbox.providers._daytona_v2_copy import copy_disk
 from harness.core.sandbox.providers._image_recipe import (
     BASE_IMAGE,
     Copy,
@@ -100,6 +101,7 @@ class DaytonaV2Provider(SandboxProvider):
     scrubs_platform_secrets = True
     holds_always_on = False
     reports_allocation = True
+    copies_disk = True
 
     def __init__(
         self,
@@ -132,6 +134,8 @@ class DaytonaV2Provider(SandboxProvider):
         mcp_packages: list[str] | None = None,
         tier: str | None = None,
         auto_stop_minutes: int | None = None,
+        copy_of: str | None = None,
+        on_created: Callable[[str], Awaitable[None]] | None = None,
         **kwargs: Any,
     ) -> DaytonaV2Runtime:
         """Create a sandbox of the tier's size from our image, never a bare one.
@@ -141,6 +145,7 @@ class DaytonaV2Provider(SandboxProvider):
         (removed-from-config) tier runs at the default tier's size, so the
         computer stays recoverable.
         """
+        source = await self.get(copy_of) if copy_of else None
         choice = resolve_tier(
             tier,
             default_tier=self._config.default_tier,
@@ -176,9 +181,13 @@ class DaytonaV2Provider(SandboxProvider):
         # The create goes first: an image name is a hash of its recipe, so one
         # that exists is the one asked for. Only a refusal naming the image has
         # it checked, waited on or built.
-        wanted = self._image_name(mcp_packages or [])
+        # A copy starts from the image its source did, so that only what was
+        # done since has to travel; from any other, more does.
+        wanted = str(self._image_name(mcp_packages or []))
+        if source is not None and source.sandbox.image is not None:
+            wanted = source.sandbox.image.id
         try:
-            sandbox = await self._create_named(str(wanted), options)
+            sandbox = await self._create_named(wanted, options)
         except DaytonaError as e:
             if e.code not in ("IMAGE_NOT_FOUND", "IMAGE_NOT_READY"):
                 raise
@@ -186,12 +195,16 @@ class DaytonaV2Provider(SandboxProvider):
             sandbox = await self._create_named(image, options)
         runtime = self._runtime(sandbox, auto_stop_minutes)
         runtime.note_reached()
-        if platform_secret_bindings:
-            try:
+        try:
+            if on_created is not None:
+                await on_created(runtime.id)
+            if source is not None:
+                await copy_disk(source, runtime)
+            if platform_secret_bindings:
                 await runtime.trust_egress_ca()
-            except BaseException as e:  # only a cancel gets here
-                await shielded(self._reclaim(runtime.id, f"create failed: {type(e).__name__}"))
-                raise
+        except BaseException as e:
+            await shielded(self._reclaim(runtime.id, f"create failed: {type(e).__name__}"))
+            raise
         return runtime
 
     @property

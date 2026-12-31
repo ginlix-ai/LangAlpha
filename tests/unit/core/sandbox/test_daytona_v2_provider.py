@@ -35,6 +35,7 @@ from harness.core.sandbox.providers.daytona_v2_secrets import (
     attachments,
 )
 from harness.core.sandbox.runtime import (
+    DiskCopyTooLarge,
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
@@ -325,6 +326,37 @@ class TestCreate:
         # By its id: search by name does not know it yet.
         api.find_by_name.assert_not_awaited()
         api.delete.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_copy_starts_from_its_sources_image(self, monkeypatch):
+        """Any other image is right too, but then the whole difference between
+        the two images travels."""
+        copied = AsyncMock()
+        monkeypatch.setattr("harness.core.sandbox.providers.daytona_v2.copy_disk", copied)
+        api = self._api(_sandbox(id="sbx_new"))
+        api.get = AsyncMock(return_value=_sandbox(image=SimpleNamespace(id="img_old")))
+        # Its caller has the id before the long part begins.
+        told = AsyncMock(side_effect=lambda _: copied.assert_not_awaited())
+        made = await _provider(api).create(copy_of=REF, on_created=told)
+        told.assert_awaited_once_with("sbx_new")
+        assert api.create.await_args.args[0] == "img_old"
+        source, target = copied.await_args.args
+        assert (source.id, target.id, made.id) == (REF, "sbx_new", "sbx_new")
+
+    @pytest.mark.asyncio
+    async def test_a_copy_that_failed_deletes_only_the_new_sandbox(self, monkeypatch):
+        monkeypatch.setattr(
+            "harness.core.sandbox.providers.daytona_v2.copy_disk",
+            AsyncMock(side_effect=DiskCopyTooLarge(2, 1)),
+        )
+        new = _sandbox(id="sbx_new")
+        api = self._api(new)
+        api.get = AsyncMock(side_effect=lambda ref, **_: _sandbox(id=ref))
+        api.delete = AsyncMock()
+        with pytest.raises(DiskCopyTooLarge):
+            await _provider(api).create(copy_of=REF)
+        api.delete.assert_awaited_once()
+        assert api.delete.await_args.args[0].id == "sbx_new"
 
     @pytest.mark.asyncio
     async def test_an_unfinished_build_elsewhere_is_worth_a_retry(self):

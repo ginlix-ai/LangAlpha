@@ -489,4 +489,19 @@ describe('ChangeSpecDialog, what a change keeps', () => {
     );
     expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/Unpushed git commits, branches and stashes on this computer are not kept\.$/);
   });
+
+  it('says a provider that moves the disk keeps installed programs, and warns of no git work lost', () => {
+    renderWithProviders(
+      <ChangeSpecDialog
+        target={{ ...LOW_DISK, disk: null }}
+        onClose={() => {}}
+        onSubmit={() => {}}
+        busy={false}
+        quota={ON_PLAN}
+        provider={{ ...DAYTONA, keeps_disk_on_resize: true }}
+      />,
+    );
+    expect(screen.getByText(/Your files and installed programs move to the new spec/)).toBeInTheDocument();
+    expect(screen.queryByText(/not kept/)).not.toBeInTheDocument();
+  });
 });
