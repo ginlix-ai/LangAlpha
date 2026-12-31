@@ -48,4 +48,19 @@ describe('ConfirmDialog', () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it('takes one yes, however often it is pressed while that is under way', async () => {
+    let done = () => {};
+    const onConfirm = vi.fn(() => new Promise<void>((resolve) => { done = resolve; }));
+    const onOpenChange = vi.fn();
+    render(<ConfirmDialog open title="Stop?" message="m" confirmLabel="Stop" onConfirm={onConfirm} onOpenChange={onOpenChange} />);
+    const yes = screen.getByRole('button', { name: 'Stop' });
+    fireEvent.click(yes);
+    fireEvent.click(yes);
+    expect(onConfirm).toHaveBeenCalledOnce();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    done();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+    expect(yes).toBeEnabled();
+  });
 });

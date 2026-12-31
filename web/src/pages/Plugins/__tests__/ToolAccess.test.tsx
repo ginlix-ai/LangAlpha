@@ -429,9 +429,9 @@ describe('the tool access section', () => {
   it('badges each order tool with the kind of order it acts on', async () => {
     await renderDetail();
 
-    expect(screen.getAllByText('live')).toHaveLength(2);
-    expect(screen.getAllByText('paper')).toHaveLength(1);
-    expect(screen.queryByText('staged')).toBeNull();
+    expect(screen.getAllByText('Live')).toHaveLength(2);
+    expect(screen.getAllByText('Paper')).toHaveLength(1);
+    expect(screen.queryByText('Staged')).toBeNull();
   });
 
   it('resets an overridden tool by naming it, not by writing the default', async () => {
@@ -504,7 +504,7 @@ describe('the order gates under a trading permission', () => {
 
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(
-      screen.getByText(/Your trading permission lets live orders go out without your approval/),
+      screen.getByText(/Your trading permission can let live orders go out without your approval/),
     ).toBeInTheDocument();
     fireEvent.click(toggle);
     await waitFor(() =>
@@ -526,6 +526,18 @@ describe('the order gates under a trading permission', () => {
     expect(live).toHaveAttribute('aria-checked', 'true');
     expect(live).toBeDisabled();
     expect(getTradingPermission).not.toHaveBeenCalled();
+  });
+
+  // The server names what it holds, which the live level alone cannot say of paper.
+  it('locks the modes the row says are held, paper among them', async () => {
+    modes = ['live', 'paper', 'staged'];
+    await renderDetail({
+      trading_permission: 'autonomous',
+      order_approval: { live: false, paper: true, staged: false },
+      order_approval_held: ['paper'],
+    });
+    expect(screen.getByRole('switch', { name: /Ask before every paper order/ })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: /Ask before every live order/ })).toBeEnabled();
   });
 
   // A backend from before the level sends rows without it, as while a deploy

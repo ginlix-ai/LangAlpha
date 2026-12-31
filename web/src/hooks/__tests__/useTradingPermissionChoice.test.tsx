@@ -85,7 +85,7 @@ describe('useTradingPermissionChoice onPreparing', () => {
     mockUpdate.mockImplementation(
       (body: TradingPermissionUpdate) =>
         new Promise((resolve, reject) => {
-          land = () => resolve(row({ level: body.level }));
+          land = () => resolve(row(body));
           refuse = reject;
         }),
     );
