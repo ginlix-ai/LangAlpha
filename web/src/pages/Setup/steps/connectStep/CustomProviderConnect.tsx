@@ -2,6 +2,8 @@ import { useId } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Plus } from 'lucide-react';
+import { choiceEdge } from '@/components/ui/choice-edge';
+import { cn } from '@/lib/utils';
 import { Loader } from '@/components/ui/loader';
 import { Input } from '@/components/ui/input';
 import { WizardStepHeader } from '@/components/ui/wizard';
@@ -68,15 +70,10 @@ export function CustomProviderConnect({ state }: { state: LocationState }) {
                 type="button"
                 aria-pressed={form.apiFormat === fmt.value}
                 onClick={() => form.setApiFormat(fmt.value)}
-                className="rounded-lg px-3 py-2.5 text-left text-xs font-medium transition-colors"
-                style={{
-                  border: form.apiFormat === fmt.value
-                    ? '1px solid var(--color-text-primary)'
-                    : '1px solid var(--color-border-default)',
-                  background: form.apiFormat === fmt.value ? 'var(--color-bg-tag)' : undefined,
-                  color: 'var(--color-text-primary)',
-                  padding: '10px 12px',
-                }}
+                className={cn(
+                  'rounded-lg border px-3 py-2.5 text-left text-xs font-medium text-(--color-text-primary) transition-colors',
+                  choiceEdge(form.apiFormat === fmt.value),
+                )}
               >
                 {t(fmt.labelKey)}
               </button>

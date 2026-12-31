@@ -1,8 +1,10 @@
 /* eslint-disable react-refresh/only-export-components -- mixed helper/component module shared by the ConnectStep branch components */
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router';
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { CheckboxChoice } from '@/components/ui/choice';
 import type { AccessType } from '@/components/model/types';
+import { cn } from '@/lib/utils';
 import { returnFromSetup } from '@/lib/setupReturn';
 import { useModels } from '@/hooks/useModels';
 import { runsNatively } from '@/lib/connectionModels';
@@ -113,8 +115,8 @@ export function useProviderPick({ configured, answering }: { configured: Readonl
 /** A quiet way on under a list, such as a provider of the user's own. */
 export const QUIET_LINK = 'text-xs text-(--color-text-secondary) underline underline-offset-2 hover:opacity-80';
 
-/** A model to pick from a list, by its name or id: a checkbox row, tinted and
- *  outlined once picked. */
+/** A model to pick from a list, by its name or id: a checkbox row, outlined in
+ *  ink once picked. */
 export function ModelCheckRow({
   checked,
   onToggle,
@@ -129,11 +131,7 @@ export function ModelCheckRow({
       size="md"
       checked={checked}
       onCheckedChange={onToggle}
-      className="items-center gap-3 rounded-md px-3 py-2 transition-colors"
-      style={{
-        background: checked ? 'var(--color-bg-tag)' : 'transparent',
-        border: `1px solid ${checked ? 'var(--color-text-primary)' : 'var(--color-border-default)'}`,
-      }}
+      className={cn('items-center gap-3 rounded-md border px-3 py-2 transition-colors', choiceEdge(checked))}
     >
       <span className="text-sm font-mono" style={{ color: 'var(--color-text-primary)' }}>
         {label}

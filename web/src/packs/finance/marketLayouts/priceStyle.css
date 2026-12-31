@@ -14,7 +14,8 @@
 /* Leave a shared six-pixel gutter for the two adjacent tap targets. */
 @media (pointer: coarse) { .price-types { row-gap: 6px; } }
 .price-types button:last-child:nth-child(odd) { grid-column: 1 / -1; }
-.price-types button[aria-pressed=true] { border-color: var(--color-accent-primary); background: var(--color-bg-hover); }
+.price-types button:enabled:hover { border-color: var(--color-border-strong); background: none; }
+.price-types button[aria-pressed=true], .price-types button[aria-pressed=true]:hover { border-color: var(--color-text-primary); }
 .price-menu p, .price-menu small { display:block; color:var(--color-text-secondary); font-size:11px; line-height:1.4; }
 .price-menu p { margin: 8px 3px 12px; padding-bottom: 12px; border-bottom: 1px solid var(--color-border-muted); }
 .price-overlay { width: 100%; padding: 7px 4px; text-align: left; }

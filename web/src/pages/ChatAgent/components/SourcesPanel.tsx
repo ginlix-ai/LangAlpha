@@ -60,7 +60,7 @@ const GEOMETRY: DeckGeometry = {
 const CARD_CHROME =
   'flex items-center gap-2.5 rounded-[var(--cs-radius-box,var(--radius-lg))] border px-2.5 text-left outline-hidden cursor-pointer ' +
   'border-[color:var(--color-shell-edge,var(--color-border-muted))] bg-[color:var(--color-shell-float,var(--color-bg-card))] ' +
-  'hover:border-[color:var(--color-shell-edge-hover,var(--color-border-default))] hover:bg-[color:var(--color-shell-float,var(--color-bg-elevated))] ' +
+  'hover:border-[color:var(--color-shell-edge-hover,var(--color-border-strong))] ' +
   'focus-visible:ring-2 focus-visible:ring-ring';
 
 const TERTIARY = { color: 'var(--color-text-tertiary)' as const };

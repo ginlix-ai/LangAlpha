@@ -348,7 +348,7 @@ export function SkillUploadModal({
           className={cn(
             'flex flex-col items-center justify-center gap-1.5 rounded-md py-8 px-4 cursor-pointer text-center',
             'border border-dashed focus-visible:outline-hidden',
-            dragOver ? 'border-[color:var(--color-accent-primary)]' : 'border-[color:var(--color-border-muted)]',
+            dragOver ? 'border-[color:var(--color-text-primary)]' : 'border-[color:var(--color-border-muted)] hover:border-[color:var(--color-border-strong)]',
             '[:root:not([data-pointer-focus])_&:focus-visible]:border-solid [:root:not([data-pointer-focus])_&:focus-visible]:border-[color:var(--color-graphite)] [:root:not([data-pointer-focus])_&:focus-visible]:shadow-[inset_0_0_0_1px_var(--color-graphite-soft)]',
           )}
           style={{ color: 'var(--color-text-tertiary)' }}

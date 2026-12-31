@@ -15,6 +15,7 @@
 import { createContext, useContext, useId, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { choiceEdge } from './choice-edge';
 
 interface GroupContext {
   name: string;
@@ -100,12 +101,9 @@ export function OptionCard<V extends string>({
       data-state={checked ? 'checked' : 'unchecked'}
       className={cn(
         'rings-within relative flex items-start gap-3 rounded-[var(--cs-radius-choice,0.5rem)] border px-4 py-3.5',
-        // Ink, as the app's other choice rows are: amber annotates, it does
-        // not select (DESIGN.md, accent discipline). The open card styles
-        // draw an open box, its edge still on hover, the picked one inked.
-        checked
-          ? 'border-[var(--color-shell-ink,var(--color-text-primary))] bg-[var(--color-shell-fill,var(--color-bg-tag))]'
-          : 'border-[var(--color-shell-edge,var(--color-border-muted))] bg-[var(--color-shell-fill,var(--color-bg-card))] hover:border-[var(--color-shell-edge,var(--color-border-default))]',
+        // Stands on the card's ground; the open card styles draw an open box.
+        'bg-[var(--color-shell-fill,var(--color-bg-card))]',
+        choiceEdge(checked),
         // A press gives a little, so a pick is felt as the check fills.
         'cursor-pointer press',
       )}

@@ -73,13 +73,9 @@ function RadioMark({ on }: { on: boolean }) {
   );
 }
 
-/** A picked or unpicked option's box (`RadioCardGroup`): a stronger edge and
-    a tint when picked, never the accent. */
+/** A picked or unpicked option's box, as `choiceEdge` draws it. */
 function optionStyle(on: boolean): CSSProperties {
-  return {
-    borderColor: on ? 'var(--color-border-strong)' : 'var(--color-border-muted)',
-    background: on ? 'var(--color-bg-hover)' : undefined,
-  };
+  return { borderColor: on ? 'var(--color-text-primary)' : 'var(--color-border-muted)' };
 }
 
 /** A field's label in the form, as `CreateComputerDialog` sets it. */

@@ -9,6 +9,7 @@
  */
 import React, { useId } from 'react';
 
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { RadioChoice } from '@/components/ui/choice';
 import { cn } from '@/lib/utils';
 
@@ -160,15 +161,8 @@ export function RadioCardGroup<V extends string>({
                   rows ? 'items-center px-3 py-2.5 max-sm:[@media(max-height:740px)]:py-0.5' : tiles ? 'items-start px-2.5 py-2' : 'items-start p-3',
                   narrow && '@md:p-2.5',
                   heldLink && 'opacity-100',
-                  !selected && !disabled && 'hover:bg-(--color-bg-subtle)',
+                  choiceEdge(selected, { disabled }),
                 )}
-                // Selection is carried by neutrals that hold on any fill, the
-                // dialog's elevated one included: a stronger edge, a tint, and
-                // the filled mark. Never the accent (DESIGN.md).
-                style={{
-                  borderColor: selected ? 'var(--color-border-strong)' : 'var(--color-border-muted)',
-                  backgroundColor: selected ? 'var(--color-bg-hover)' : undefined,
-                }}
               >
                 {tiles ? (
                   <span className="flex min-w-0 flex-1 flex-col max-[380px]:tracking-tight">

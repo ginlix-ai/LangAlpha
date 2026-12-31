@@ -50,29 +50,22 @@
   margin-top: 14px;
 }
 
-/* A kind of trigger and a day of the week press alike: a hairline chip the
-   pointer only tints, lighter than the pressed fill, as the list's rows are.
-   Pressed, it takes full ink and an edge in the secondary ink. The default
-   border sits a shade off the hairline, too close to tell chosen from
-   hovered. */
+/* A kind of trigger and a day of the week press alike, and their edge says
+   it, as `choiceEdge` has it: firmer under the pointer, full ink pressed. */
 .automation-trigger-option,
 .automation-day {
   border: 1px solid var(--color-shell-edge, var(--color-border-muted));
-  transition: background-color var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);
+  transition: border-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);
 }
 
 .automation-trigger-option:not([aria-pressed='true']):hover,
 .automation-day:not([aria-pressed='true']):hover {
-  --automation-meter-wash: var(--color-bg-subtle);
-  background-color: var(--color-bg-subtle);
+  border-color: var(--color-shell-edge-hover, var(--color-border-strong));
 }
 
-/* The open styles press it in full ink with no wash, as a chosen option. */
 .automation-trigger-option[aria-pressed='true'],
 .automation-day[aria-pressed='true'] {
-  --automation-meter-wash: var(--color-bg-hover);
-  border-color: var(--color-shell-ink, var(--color-text-secondary));
-  background-color: var(--color-shell-fill, var(--color-bg-hover));
+  border-color: var(--color-shell-ink, var(--color-text-primary));
   color: var(--color-shell-ink, var(--color-text-primary));
   font-weight: var(--cs-weight-selected, 400);
 }

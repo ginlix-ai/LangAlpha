@@ -83,6 +83,16 @@ markers use this shade. Pair `--color-progress-fill` with a
 Keep button fills, focus rings and card borders neutral. Navigation can
 mark selection at the edge of the sidebar, bottom bar or watchlist.
 
+**A box you pick or open says it with its edge, never a grey fill.** The edge
+is faint at rest, firmer under the pointer and full ink once picked, with the
+filled mark where there is one. It stays on its own ground throughout: a grey
+box reads as disabled, takes small text on it under 4.5:1, and vanishes on a
+raised dialog in the dark theme. `choiceEdge` (`web/src/components/ui/choice-edge.ts`)
+is that edge for choice cards, picked chips and drop zones; clickable cards
+drawn in CSS use the same tokens. Grey (`--color-bg-hover`) is for what has no
+edge of its own: a row, a menu item, a quiet or outline button. The picked half
+of a segmented control keeps its fill, because the frame belongs to the whole.
+
 Menus, pickers and autocomplete lists use `--color-bg-hover` for the row
 under the pointer or highlighted by the keyboard. Keep the inset focus
 outline on menu items and options for keyboard navigation.

@@ -1,7 +1,9 @@
 /* eslint-disable react-refresh/only-export-components -- the draft's hook and its fields belong together */
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 import type { CustomModelEntry } from '@/components/model/types';
 import type { ListedModel } from '@/api/model';
 import { slugifyModelName } from './slugifyModelName';
@@ -178,12 +180,8 @@ export function CustomModelFields({
                   type="button"
                   aria-pressed={on}
                   onClick={() => setContext(label)}
-                  className="rounded-full px-2 py-0.5 text-xs transition-colors"
-                  style={{
-                    background: on ? 'var(--color-bg-tag)' : 'transparent',
-                    color: on ? 'var(--color-text-primary)' : 'var(--color-text-tertiary)',
-                    border: `1px solid ${on ? 'var(--color-text-primary)' : 'var(--color-border-default)'}`,
-                  }}
+                  className={cn('rounded-full border px-2 py-0.5 text-xs transition-colors', choiceEdge(on))}
+                  style={{ color: on ? 'var(--color-text-primary)' : 'var(--color-text-tertiary)' }}
                 >
                   {label}
                 </button>

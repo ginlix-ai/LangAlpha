@@ -30,7 +30,6 @@
   transition:
     transform var(--motion-fold) var(--ease-out),
     opacity var(--motion-fold) var(--ease-out),
-    background var(--motion-quick) var(--ease-out),
     border-color var(--motion-quick) var(--ease-out);
 }
 /* One card in the flow of a message rather than in a deck: the running app
@@ -43,7 +42,6 @@
 }
 @media (hover: hover) {
   .turn-file-card.is-static:hover {
-    background: var(--color-bg-card);
     border-color: var(--color-border-muted);
   }
   .turn-file-card.is-static:hover .turn-file-sheet {
@@ -65,8 +63,7 @@
 }
 @media (hover: hover) {
   .turn-file-card:hover {
-    background: var(--color-bg-elevated);
-    border-color: var(--color-border-default);
+    border-color: var(--color-border-strong);
   }
   .turn-file-card:hover .turn-file-sheet {
     transform: translate(-5px, 4px) rotate(-7deg);

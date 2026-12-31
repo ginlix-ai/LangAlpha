@@ -7,9 +7,11 @@
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowRight } from 'lucide-react';
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader } from '@/components/ui/loader';
+import { cn } from '@/lib/utils';
 import { isImeComposing } from '@/lib/ime';
 import { BOT_DESCRIPTION_MAX } from '@/lib/bots';
 import { DialogFooter } from '@/components/ui/dialog';
@@ -58,11 +60,11 @@ export function DescribeStep({
                   aria-pressed={on}
                   disabled={!!asking}
                   onClick={() => onPreset(p)}
-                  className="press tap-target rounded-full border px-3 py-1 text-[0.8125rem] font-medium transition-colors hover:bg-(--color-bg-hover) disabled:cursor-not-allowed disabled:opacity-50"
-                  style={{
-                    color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                    borderColor: on ? 'var(--color-text-primary)' : 'var(--color-border-default)',
-                  }}
+                  className={cn(
+                    'press tap-target rounded-full border px-3 py-1 text-[0.8125rem] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                    choiceEdge(on, { disabled: !!asking }),
+                  )}
+                  style={{ color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
                 >
                   {p.label}
                 </button>
@@ -105,8 +107,10 @@ export function DescribeStep({
         onClick={onNotSure}
         disabled={!!asking}
         aria-describedby={ids.learnNote}
-        className="press group mt-2 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors hover:bg-(--color-bg-hover) disabled:cursor-not-allowed disabled:opacity-50"
-        style={{ borderColor: 'var(--color-border-muted)' }}
+        className={cn(
+          'press group mt-2 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+          choiceEdge(false, { disabled: !!asking }),
+        )}
       >
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-[0.8125rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>

@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ImageUp, Plus, X } from 'lucide-react';
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { Loader } from '@/components/ui/loader';
 import { useObjectUrl } from '@/hooks/useObjectUrl';
 import { cn } from '@/lib/utils';
@@ -232,10 +233,8 @@ export function ScreenshotDrop({ shots, onChange, onPreparing, active = true }: 
           onClick={openPicker}
           data-dragging={dragging}
           className={cn(
-            'flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 py-10 text-center press',
-            dragging
-              ? 'border-(--color-text-primary) bg-(--color-bg-hover)'
-              : 'border-(--color-border-default) bg-(--color-bg-card) hover:bg-(--color-bg-hover)',
+            'flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-(--color-bg-card) px-4 py-10 text-center press',
+            dragging ? choiceEdge(true) : 'border-(--color-border-default) hover:border-(--color-border-strong)',
             FOCUS,
           )}
         >

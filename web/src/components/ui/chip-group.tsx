@@ -18,6 +18,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { choiceEdge } from './choice-edge';
 
 export interface ChipOption<V extends string> {
   value: V;
@@ -57,10 +58,13 @@ export type ChipGroupProps<V extends string> = MultipleProps<V> | SingleProps<V>
 
 /** The pill, picked or not. */
 const PILL = 'rings-within press relative inline-flex cursor-pointer items-center rounded-full border text-sm';
-const pillState = (checked: boolean) =>
+const pillState = (checked: boolean) => cn(
+  'bg-[var(--color-shell-fill,var(--color-bg-card))]',
+  choiceEdge(checked),
   checked
-    ? 'border-(--color-text-primary) bg-(--color-bg-tag) text-(--color-text-primary)'
-    : 'border-(--color-border-muted) bg-(--color-bg-card) text-(--color-text-secondary) hover:border-(--color-border-default) hover:text-(--color-text-primary)';
+    ? 'text-(--color-text-primary)'
+    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)',
+);
 
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 

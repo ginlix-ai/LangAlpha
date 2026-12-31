@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import { useTranslation } from "react-i18next"
+import { choiceEdge } from "@/components/ui/choice-edge"
 import { cn } from "@/lib/utils"
 import { COMPACTION_PROFILE_ORDER } from "@/lib/modelTuning"
 import type {
@@ -64,16 +65,9 @@ export function CompactionProfilePicker({
               aria-checked={selected}
               onClick={() => onChange(selected ? "" : name)}
               className={cn(
-                "flex flex-col items-start rounded-md p-3 text-left transition-colors",
-                "hover:border-(--color-border-elevated)",
+                "flex flex-col items-start rounded-md border p-3 text-left text-(--color-text-primary) transition-colors",
+                choiceEdge(selected),
               )}
-              style={{
-                background: selected
-                  ? "var(--color-bg-tag)"
-                  : "var(--color-bg-surface)",
-                border: `1px solid ${selected ? "var(--color-text-primary)" : "var(--color-border-default)"}`,
-                color: "var(--color-text-primary)",
-              }}
             >
               <span className="text-sm font-medium">
                 {t(`settings:compactionProfiles.${name}.label`)}

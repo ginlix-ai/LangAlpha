@@ -11,6 +11,8 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { issueCategoriesFor } from './thumbDownCategories';
+import { choiceEdge } from '@/components/ui/choice-edge';
+import { cn } from '@/lib/utils';
 import { useReportsState } from '@/hooks/useReportsEnabled';
 import { useServerPacks } from '@/hooks/useServerPacks';
 
@@ -95,12 +97,8 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
                 key={cat}
                 aria-pressed={selected}
                 onClick={() => toggleCategory(cat)}
-                className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors"
-                style={{
-                  backgroundColor: selected ? 'var(--color-graphite-soft)' : 'transparent',
-                  color: selected ? 'var(--color-graphite)' : 'var(--color-text-secondary)',
-                  border: `1px solid ${selected ? 'var(--color-graphite)' : 'var(--color-border-muted)'}`,
-                }}
+                className={cn('rounded-full border px-3 py-1.5 text-xs font-medium transition-colors', choiceEdge(selected))}
+                style={{ color: selected ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
               >
                 {t(`chatView:report.thumbs.categories.${key}`)}
               </button>

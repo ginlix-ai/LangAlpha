@@ -209,8 +209,7 @@ body.col-resizing * {
   padding: 0 4px 4px;
 }
 
-/* The agent's suggestions: open boxes in the open card styles, which hold
-   still under the pointer. */
+/* The agent's suggestions: open boxes in the open card styles. */
 .market-quick-query-card {
   background: var(--color-shell-fill, var(--color-bg-card));
   border: 1px solid var(--color-shell-edge, var(--color-border-default));
@@ -222,12 +221,11 @@ body.col-resizing * {
   text-align: left;
   cursor: pointer;
   backdrop-filter: blur(8px);
-  transition: background var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out);
+  transition: border-color var(--motion-quick) var(--ease-out);
 }
 
 .market-quick-query-card:hover {
-  background: var(--color-shell-fill, var(--color-bg-hover));
-  border-color: var(--color-shell-edge, var(--color-border-elevated));
+  border-color: var(--color-shell-edge-hover, var(--color-border-strong));
 }
 
 .market-quick-query-shuffle {

@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Copy, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
 import { Button } from '@/components/ui/button';
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { ROW_CARD } from './rowCard';
@@ -369,12 +370,8 @@ export function ModalityChips({
             type="button"
             aria-pressed={on}
             onClick={() => onToggle(mod)}
-            className="inline-flex items-center rounded-full px-2 py-0.5 text-[0.625rem] font-medium transition-colors"
-            style={{
-              background: on ? 'var(--color-bg-tag)' : 'transparent',
-              color: on ? 'var(--color-text-primary)' : 'var(--color-text-tertiary)',
-              border: `1px solid ${on ? 'var(--color-text-primary)' : 'var(--color-border-default)'}`,
-            }}
+            className={cn('inline-flex items-center rounded-full border px-2 py-0.5 text-[0.625rem] font-medium transition-colors', choiceEdge(on))}
+            style={{ color: on ? 'var(--color-text-primary)' : 'var(--color-text-tertiary)' }}
           >
             <span>{mod === 'image' ? t('setup:modalityImage') : t('setup:modalityPdf')}</span>
           </button>

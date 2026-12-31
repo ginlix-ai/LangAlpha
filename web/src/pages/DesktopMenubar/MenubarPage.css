@@ -268,8 +268,7 @@ html:has(.mb-root) body {
 }
 
 .mb-tile:hover {
-  background: var(--color-bg-hover);
-  border-color: var(--color-border-default);
+  border-color: var(--color-border-strong);
 }
 
 .mb-tile-name {
