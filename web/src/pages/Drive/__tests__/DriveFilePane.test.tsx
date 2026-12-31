@@ -26,8 +26,8 @@ vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
   ),
 }));
 vi.mock('@/pages/ChatAgent/components/filePanel/FileViewer', () => ({
-  FileViewer: (p: { body: FileBody | null; error?: { category: string } | null }) => (
-    <div data-testid="viewer">{p.body?.content ?? p.error?.category}</div>
+  FileViewer: (p: { body: FileBody | null; error?: { category: string } | null; onFileChanged?: () => void }) => (
+    <button type="button" data-testid="viewer" onClick={p.onFileChanged}>{p.body?.content ?? p.error?.category}</button>
   ),
 }));
 
@@ -129,6 +129,13 @@ function renderPane(
 }
 
 describe('DriveFilePane', () => {
+  it('reads the bytes again when the viewer lost some, though the entry may be unchanged', () => {
+    const refetch = vi.fn();
+    renderPane(viewing, null, { head: { ...headOf('v2 text', SHA.v2), refetch } as unknown as UseQueryResult<FileBody> });
+    fireEvent.click(screen.getByTestId('viewer'));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
   it('says a version the URL names is no longer kept, rather than showing the current file under it', () => {
     const { go } = renderPane(viewing, 5);
     expect(screen.queryByText('v2 text')).toBeNull();

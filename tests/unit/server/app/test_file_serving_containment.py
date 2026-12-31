@@ -40,7 +40,7 @@ from src.server.services.workspace_file_containment import (
     contained_sandbox_paths,
     is_within,
     probe_command,
-    read_contained_sandbox_range,
+    read_contained_sandbox_ranges,
     resolve_in_sandbox,
     serving_roots,
 )
@@ -50,6 +50,7 @@ from src.server.app.workspace_files.crud import (
     read_workspace_file,
 )
 from src.server.utils.http_headers import content_disposition
+from tests.unit.server.utils.byteranges import slices_of
 from src.server.app.workspace_files.serve import (
     _owner_visible,
     serve_workspace_file,
@@ -1040,7 +1041,7 @@ async def test_workspace_download_returns_a_contained_file(tree) -> None:
 # --- ranged download -------------------------------------------------------
 
 _CRUD_VAULT = "src.server.app.workspace_files.crud.get_vault_secrets_for_redaction"
-_CRUD_READ_RANGE = "src.server.app.workspace_files.crud.read_contained_sandbox_range"
+_CRUD_READ_RANGE = "src.server.app.workspace_files.crud.read_contained_sandbox_ranges"
 _RANGE_MAX = "src.server.app.workspace_files._shared.RANGE_MAX_BYTES"
 _CRUD_WARM = "src.server.app.workspace_files.crud.warm_sandbox"
 VAULT_SECRET = "vault-secret-value-1234"
@@ -1058,14 +1059,14 @@ def settled():
         yield
 
 
-async def _read_range(tree, path: str, offset: int, length: int):
-    return await read_contained_sandbox_range(
-        tree.sandbox,
-        f"{tree.root}/{path}",
-        work_dir=tree.root,
-        offset=offset,
-        length=length,
+async def _read_ranges(tree, path: str, *byte_ranges: tuple[int, int]):
+    return await read_contained_sandbox_ranges(
+        tree.sandbox, f"{tree.root}/{path}", work_dir=tree.root, byte_ranges=byte_ranges
     )
+
+
+async def _read_range(tree, path: str, offset: int, length: int):
+    return await _read_ranges(tree, path, (offset, length))
 
 
 def _exec_printing(*lines: str) -> SimpleNamespace:
@@ -1092,6 +1093,7 @@ async def _ranged_download(
     folder_now=None,
     events=None,
     if_none_match=None,
+    slices=None,
 ):
     """The owner route's answer. ``warm`` is the sandbox of a session this
     worker already holds, ``folder_now`` the row the recheck after a warm read
@@ -1111,7 +1113,7 @@ async def _ranged_download(
         patch(_RECHECK, AsyncMock(return_value=folder_now or _workspace())),
     ):
         return await download_workspace_file(
-            WS_ID, OWNER, request, path=path, attachment=False
+            WS_ID, OWNER, request, path=path, attachment=False, slices=slices
         )
 
 
@@ -1174,7 +1176,7 @@ async def test_a_ranged_read_returns_the_slice_and_the_file_it_was_cut_from(
     chart = Path(tree.root, "work/chart.png").read_bytes()
     sliced = await _read_range(tree, "work/chart.png", 2, 4)
     assert sliced.canonical == f"{tree.root}/work/chart.png"
-    assert (sliced.size, sliced.content, sliced.head) == (10, chart[2:6], chart)
+    assert (sliced.size, sliced.parts, sliced.head) == (10, [(2, chart[2:6])], chart)
     # Size, mtime, ctime and inode from GNU or BSD stat, with the fraction
     # both give.
     assert re.fullmatch(r"10-\d+\.\d+-\d+\.\d+-\d+", sliced.version)
@@ -1201,7 +1203,7 @@ async def test_a_same_size_rewrite_that_keeps_the_mtime_moves_the_version(
     assert chart.stat().st_mtime_ns == stamp.st_mtime_ns
 
     after = await _read_range(tree, "work/chart.png", 0, 4)
-    assert (after.size, after.content) == (10, replacement[:4])
+    assert (after.size, after.parts) == (10, [(0, replacement[:4])])
     assert after.version != before.version
 
 
@@ -1209,7 +1211,7 @@ async def test_a_same_size_rewrite_that_keeps_the_mtime_moves_the_version(
 async def test_a_ranged_read_stops_at_the_end_of_the_file(tree) -> None:
     chart = Path(tree.root, "work/chart.png").read_bytes()
     sliced = await _read_range(tree, "work/chart.png", 6, 100)
-    assert (sliced.size, sliced.content) == (10, chart[6:])
+    assert (sliced.size, sliced.parts) == (10, [(6, chart[6:])])
 
 
 @pytest.mark.asyncio
@@ -1218,7 +1220,25 @@ async def test_a_ranged_read_past_the_end_names_the_size_and_no_bytes(
     tree, offset
 ) -> None:
     sliced = await _read_range(tree, "work/chart.png", offset, 4)
-    assert (sliced.size, sliced.content) == (10, None)
+    assert (sliced.size, sliced.parts) == (10, None)
+
+
+@pytest.mark.usefixtures("settled")
+@pytest.mark.asyncio
+async def test_several_ranges_are_read_in_one_exec(tree) -> None:
+    """In the order asked, one overlapping another and one stopping at the end."""
+    chart = Path(tree.root, "work/chart.png").read_bytes()
+    with patch.object(tree.sandbox.runtime, "exec", wraps=tree.sandbox.runtime.exec) as ran:
+        sliced = await _read_ranges(tree, "work/chart.png", (6, 100), (0, 3), (1, 2))
+    assert ran.await_count == 1
+    assert sliced.parts == [(6, chart[6:]), (0, chart[:3]), (1, chart[1:3])]
+    assert (sliced.size, sliced.head) == (10, chart)
+
+
+@pytest.mark.asyncio
+async def test_one_range_past_the_end_refuses_the_whole_read(tree) -> None:
+    sliced = await _read_ranges(tree, "work/chart.png", (0, 4), (10, 4), (2, 4))
+    assert (sliced.size, sliced.parts) == (10, None)
 
 
 @pytest.mark.asyncio
@@ -1228,7 +1248,7 @@ async def test_a_ranged_read_is_not_bound_by_the_exec_read_limit(tree) -> None:
     chart = Path(tree.root, "work/chart.png").read_bytes()
     with patch(_EXEC_CAP, 1):
         sliced = await _read_range(tree, "work/chart.png", 0, 10)
-    assert sliced.content == chart
+    assert sliced.parts == [(0, chart)]
 
 
 @pytest.mark.asyncio
@@ -1298,7 +1318,7 @@ async def test_a_version_line_without_stat_s_four_stamps_has_no_version(
         _b64(canonical.encode()), line, CLOCK, _b64(b"head"), _b64(b"abcd"), line
     )
     sliced = await _read_range(tree, "work/chart.png", 0, 4)
-    assert (sliced.size, sliced.version, sliced.content) == (10, None, b"abcd")
+    assert (sliced.size, sliced.version, sliced.parts) == (10, None, [(0, b"abcd")])
 
 
 @pytest.mark.asyncio
@@ -1352,6 +1372,42 @@ async def test_a_ranged_download_answers_206_with_the_slice(tree) -> None:
     )
     # Size and version from the exec that read the slice, so a rewrite moves it.
     assert re.fullmatch(r'"10-\d+\.\d+-\d+\.\d+-\d+"', response.headers["etag"])
+
+
+@pytest.mark.usefixtures("settled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warmed", [True, False])
+async def test_a_download_of_several_slices_answers_each_in_a_part(tree, warmed) -> None:
+    chart = Path(tree.root, "work/chart.png").read_bytes()
+    response = await _ranged_download(
+        tree, "bytes=2-5", slices="2-5,0-1,8-20", warm=tree.sandbox if warmed else None
+    )
+    assert slices_of(response) == [
+        ("bytes 2-5/10", chart[2:6]),
+        ("bytes 0-1/10", chart[:2]),
+        ("bytes 8-9/10", chart[8:]),
+    ]
+    alone = await _ranged_download(tree, "bytes=2-5")
+    assert response.headers["etag"] == alone.headers["etag"]
+    assert response.headers["cache-control"] == alone.headers["cache-control"]
+
+
+@pytest.mark.usefixtures("settled")
+@pytest.mark.asyncio
+async def test_slices_the_route_does_not_take_leave_the_range_answered_alone(tree) -> None:
+    response = await _ranged_download(tree, "bytes=2-5", slices="0-1,2-5")
+    assert response.headers["content-range"] == "bytes 2-5/10"
+
+
+@pytest.mark.usefixtures("settled")
+@pytest.mark.asyncio
+async def test_slices_of_text_get_the_whole_file_redacted(tree) -> None:
+    Path(tree.root, "work/settings.bin").write_text(f"key={VAULT_SECRET}\n")
+    response = await _ranged_download(
+        tree, "bytes=0-3", path="work/settings.bin", slices="0-3,4-9"
+    )
+    assert response.status_code == 200
+    assert VAULT_SECRET.encode() not in response.body
 
 
 @pytest.mark.usefixtures("settled")
@@ -1472,7 +1528,7 @@ async def test_text_under_a_binary_name_goes_whole_and_redacted(tree) -> None:
 async def test_a_file_without_a_version_goes_whole(tree) -> None:
     chart = Path(tree.root, "work/chart.png").read_bytes()
     unversioned = ContainedSlice(
-        f"{tree.root}/work/chart.png", 10, None, chart, chart[:4]
+        f"{tree.root}/work/chart.png", 10, None, chart, [(0, chart[:4])]
     )
     with patch(_CRUD_READ_RANGE, AsyncMock(return_value=unversioned)):
         response = await _ranged_download(tree, "bytes=0-3")
@@ -1510,7 +1566,7 @@ async def test_a_range_the_live_read_gave_up_on_still_reaches_the_backup(tree) -
 
     assert response.status_code == 206
     assert whole.await_args.args[5] is None
-    assert from_backup.await_args.args[5] == (0, 3)
+    assert from_backup.await_args.args[5] == [(0, 3)]
 
 
 @pytest.mark.asyncio

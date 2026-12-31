@@ -105,20 +105,26 @@ describe('PdfViewer', () => {
     const TRAILER = 10_000_000 - SLICE;
 
     /** A ranged file whose reads stay out until the test answers or fails them. */
-    function rangedFile() {
+    function rangedFile(length = 10_000_000) {
       interface Read { begin: number; answer: () => void; reject: (reason: unknown) => void }
       const pending: Read[] = [];
       const file: RangedFile = {
-        length: 10_000_000,
+        length,
         etag: '"v1"',
         initial: new Uint8Array(8),
-        read: (begin, end) => new Promise((resolve, reject) => {
-          pending.push({ begin, answer: () => resolve(new Uint8Array(end - begin)), reject });
+        // Refuses several together, so they are asked for alone and a test
+        // settles each on its own.
+        read: (spans) => new Promise((resolve, reject) => {
+          if (spans.length > 1) return reject(new Error('one slice a request'));
+          const [[begin, end]] = spans;
+          pending.push({ begin, answer: () => resolve([new Uint8Array(end - begin)]), reject });
         }),
       };
       /** Settles the reads out for `begin`, or all of them. */
       const settle = async (how: (read: Read) => void, begin?: number) => {
         await act(async () => {
+          // The transport sends what was asked for a task later.
+          await new Promise((resolve) => setTimeout(resolve, 0));
           for (const read of pending.filter((r) => begin === undefined || r.begin === begin)) {
             pending.splice(pending.indexOf(read), 1);
             how(read);
@@ -135,7 +141,7 @@ describe('PdfViewer', () => {
     const requestSlices = (count: number) => {
       for (let i = 0; i < count; i++) requestSlice(i * SLICE);
     };
-    const requestSlice = (begin: number) => doc.file!.range!.requestDataRange(begin, begin + SLICE);
+    const requestSlice = (begin: number, size = SLICE) => doc.file!.range!.requestDataRange(begin, begin + size);
     const view = (data: RangedFile, onFileChanged: () => void) => (
       <DocumentErrorBoundary fallback={<p>failed</p>}>
         <PdfViewer data={data} onFileChanged={onFileChanged} />
@@ -189,6 +195,26 @@ describe('PdfViewer', () => {
       expect(screen.getByText('failed')).toBeInTheDocument();
     });
 
+    it.each([[0, SLICE], [SLICE, 0]])('shows the error when only part of what was lost is read again, from %i', async (reads, fails) => {
+      const onFileChanged = vi.fn();
+      const first = rangedFile();
+      const { rerender } = render(view(first.file, onFileChanged));
+      requestSlice(2 * SLICE, 2 * SLICE);
+      await first.fail(new Error('Network Error'));
+
+      const second = rangedFile();
+      rerender(view(second.file, onFileChanged));
+      // Apart, so that they are not read as one.
+      requestSlice(2 * SLICE);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      requestSlice(3 * SLICE);
+      await second.answer(2 * SLICE + reads);
+      await second.fail(new Error('Network Error'), 2 * SLICE + fails);
+
+      expect(onFileChanged).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('failed')).toBeInTheDocument();
+    });
+
     it('reloads again for a later failure once the reloaded file has read what was lost', async () => {
       const onFileChanged = vi.fn();
       const first = rangedFile();
@@ -205,6 +231,24 @@ describe('PdfViewer', () => {
 
       expect(onFileChanged).toHaveBeenCalledTimes(2);
       expect(isStale(second.file)).toBe(true);
+      expect(screen.queryByText('failed')).toBeNull();
+    });
+
+    it('reloads again for a later failure when the reloaded file ends before what was lost did', async () => {
+      const onFileChanged = vi.fn();
+      const first = rangedFile();
+      const { rerender } = render(view(first.file, onFileChanged));
+      requestSlice(TRAILER);
+      await first.fail(new Error('Network Error'));
+
+      const second = rangedFile(10_000_000 - 1);
+      rerender(view(second.file, onFileChanged));
+      requestSlice(TRAILER, SLICE - 1);
+      await second.answer(TRAILER);
+      requestSlice(5 * SLICE);
+      await second.fail(new Error('Network Error'));
+
+      expect(onFileChanged).toHaveBeenCalledTimes(2);
       expect(screen.queryByText('failed')).toBeNull();
     });
 
