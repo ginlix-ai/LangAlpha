@@ -526,7 +526,7 @@
     "ssh": {
       "filesBackup": "Back up workspace files",
       "filesBackupHint": "A copy on the server, so a lost folder can be restored.",
-      "previewNotice": "The agent will be able to do anything your account there can.",
+      "accessNotice": "The agent will be able to do anything your account there can.",
       "pairIntro": "Run this on your Linux computer or Mac",
       "existingHelper": "Existing helper",
       "existingSSH": "SSH server",
@@ -636,9 +636,8 @@
       "useSshServer": "Use SSH instead"
     },
     "remoteControl": {
-      "previewLabel": "Preview",
       "cardTitle": "This Mac",
-      "cardDesc": "Works even with {{brand}} closed",
+      "cardDesc": "Runs in the background",
       "alreadyAdded": "Already added",
       "turnOn": "Turn on remote control",
       "tryAgain": "Try again",

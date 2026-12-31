@@ -264,10 +264,21 @@ describe('CreateComputerDialog, the providers', () => {
     open();
     await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
     await screen.findByText('on-windows');
+    expect(screen.getByTestId('desktop-app-hint')).toHaveTextContent('To add this PC with no command, get the desktop app and open this form there.');
     for (const name of ['Windows', 'Linux', 'Use SSH instead', 'Set it up by hand']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
     expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription('Windows, Linux or Mac');
+  });
+
+  it('names the desktop app once a machine over SSH is picked, for the systems the server can add', async () => {
+    const user = userEvent.setup();
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    (createSshPairing as Mock).mockResolvedValue({ token: 't', command: 'ssh', script_url: 'https://x/t/script', expires_at: '', local_only: false });
+    open();
+    await user.click(await screen.findByRole('radio', { name: /SSH/ }));
+    expect(screen.getByTestId('desktop-app-hint')).toHaveTextContent('To add a Mac or Windows PC with no command, get the desktop app on it');
+    expect(screen.getByRole('link', { name: 'get the desktop app' })).toHaveAttribute('href', 'https://langalpha.ai/download');
   });
 
   it('asks again rather than for an address where the command could not be had', async () => {

@@ -222,10 +222,8 @@ export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGa
     title,
     description: state === 'needsApp'
       ? t('computer.remoteControl.needsApp', 'Needs the desktop app')
-      : t('computer.remoteControl.cardDesc', 'Works even with {{brand}} closed'),
-    note: state === 'added'
-      ? t('computer.remoteControl.alreadyAdded', 'Already added')
-      : state === 'offered' ? t('computer.remoteControl.previewLabel', 'Preview') : null,
+      : t('computer.remoteControl.cardDesc', 'Runs in the background'),
+    note: state === 'added' ? t('computer.remoteControl.alreadyAdded', 'Already added') : null,
     disabled: state !== 'offered',
   };
 }
@@ -236,8 +234,8 @@ export function thisPcOption(t: Translate, gate: ProviderGate): RadioCardOption<
   return {
     value: THIS_PC_OPTION,
     title: t('computer.remoteControl.cardTitlePc', 'This PC'),
-    description: held ?? t('computer.remoteControl.cardDesc', 'Works even with {{brand}} closed'),
-    note: held === null ? t('computer.remoteControl.previewLabel', 'Preview') : t('organization.machines.notAllowed'),
+    description: held ?? t('computer.remoteControl.cardDesc', 'Runs in the background'),
+    note: held === null ? null : t('organization.machines.notAllowed'),
     disabled: held !== null,
   };
 }

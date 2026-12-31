@@ -23,10 +23,9 @@ import { useHereT } from '@/lib/hereT';
 import { cn } from '@/lib/utils';
 import { ProgressList, ProgressStep, type ProgressState } from '@/pages/Setup/answers/ProgressSteps';
 
-import { Pill } from './pill';
 import { RadioCardGroup } from './radioCardGroup';
 import { SETUP_STEPS, type RemoteControlSetupState } from './remoteControlSetupState';
-import { PreviewNotice, ReadySummary, Working } from './sshSetup';
+import { CautionNotice, ReadySummary, Working } from './sshSetup';
 
 const primaryStyle = { color: 'var(--color-text-primary)' } as const;
 const labelStyle = { color: 'var(--color-text-secondary)' } as const;
@@ -160,12 +159,12 @@ function Disclosure({ state, account, linux, busy }: {
         )}
       </p>
 
-      <PreviewNotice testId="remote-control-preview-notice">
+      <CautionNotice testId="remote-control-access-notice">
         {t(
-          'computers:computer.remoteControl.previewNotice',
-          'Remote control is in preview while we build more safeguards. Until then the agent has the same access you do, so turn it on only on a Mac where that is all right.',
+          'computers:computer.remoteControl.accessNotice',
+          'The agent has the same access you do, so turn this on only on a Mac where that is all right.',
         )}
-      </PreviewNotice>
+      </CautionNotice>
 
       <LinuxChoice state={state} linux={linux} />
 
@@ -347,12 +346,9 @@ export function RemoteControlSetup({
   const { phase } = state;
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3 text-xs" data-testid="remote-control-setup">
-      <div className="flex items-center gap-2">
-        <h3 id={headingId} className="text-sm font-medium" style={primaryStyle}>
-          {t('computers:computer.remoteControl.title', 'Remote control of this Mac')}
-        </h3>
-        <Pill tone="warning">{t('computer.remoteControl.previewLabel', 'Preview')}</Pill>
-      </div>
+      <h3 id={headingId} className="text-sm font-medium" style={primaryStyle}>
+        {t('computers:computer.remoteControl.title', 'Remote control of this Mac')}
+      </h3>
       {phase.kind === 'ready' ? (
         // No "Use a different machine": this Mac is the only one this way adds.
         <ReadySummary step={state.readyStep} ready={phase.ready} busy={busy} keeps={keeps} moving={moving} />

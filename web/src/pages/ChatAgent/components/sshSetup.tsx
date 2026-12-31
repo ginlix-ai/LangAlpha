@@ -233,8 +233,8 @@ function HelperPairingUnavailable({ state, busy }: { state: SshSetupState; busy:
 function AgentAccess() {
   const { t } = useTranslation();
   return (
-    <p style={mutedStyle} data-testid="ssh-preview-notice">
-      {t('computer.ssh.previewNotice', 'The agent will be able to do anything your account there can.')}
+    <p style={mutedStyle} data-testid="ssh-access-notice">
+      {t('computer.ssh.accessNotice', 'The agent will be able to do anything your account there can.')}
     </p>
   );
 }
@@ -659,8 +659,7 @@ export function ReadySummary({
 }
 
 /** Same callout as the experiments trade-off: tinted, never an error. */
-export function PreviewNotice({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
-  const { t } = useTranslation();
+export function CautionNotice({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
   return (
     <div
       className={cn('flex items-start gap-2 rounded-md px-3 py-2 text-xs leading-relaxed', className)}
@@ -668,12 +667,7 @@ export function PreviewNotice({ children, className, testId }: { children: React
       data-testid={testId}
     >
       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-warning)' }} aria-hidden="true" />
-      <p style={labelStyle}>
-        <span className="font-medium" style={{ color: 'var(--color-warning)' }}>
-          {t('computer.remoteControl.previewLabel', 'Preview')}
-        </span>{' '}
-        {children}
-      </p>
+      <p style={labelStyle}>{children}</p>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { isPlatformMode } from '@/config/hostMode';
+import { DESKTOP_DOWNLOAD_URL } from '@/config/supportLinks';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLocale } from '@/hooks/useLocale';
 import { clientOs } from '@/lib/clientOs';
@@ -218,6 +219,14 @@ function CreateComputerDialog({
   const pcCommandCard = !moving && !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
 
   const source = sourceOf(picked, providers, thisMacCard, pcCommandCard, gate);
+  // Each Mac or PC adds itself, from the app running on it: said under the
+  // cards for the machine this is, or for any, once one over SSH is picked.
+  const appHint = source === 'ssh' && DESKTOP_DOWNLOAD_URL && serverTakesRemoteControl(providerData)
+    ? serverTakesWindows(providerData) ? 'computers:computer.remoteControl.anyMachineHint' : 'computers:computer.remoteControl.anyMacHint'
+    : source === 'ssh' ? null
+      : thisMacCard === 'needsApp' ? 'computer.remoteControl.needsAppHint'
+        : thisMacCard === 'added' ? 'computers:computer.remoteControl.anotherMacHint'
+          : pcCommandCard && DESKTOP_DOWNLOAD_URL ? 'computers:computer.remoteControl.thisPcHint' : null;
   const hosted = typeof source === 'object' ? source.hosted : null;
   // A provider whose computer is a whole machine (the server's own), sized by
   // itself: no tiers to offer, and drawn as that machine.
@@ -433,26 +442,9 @@ function CreateComputerDialog({
           />
         )}
 
-        {thisMacCard === 'needsApp' && source !== 'ssh' && (
-          <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-needs-app">
-            <Trans
-              t={t}
-              i18nKey="computer.remoteControl.needsAppHint"
-              defaults="To add this Mac, <download>get the desktop app</download> and open this form there."
-              components={{ download: <DesktopDownloadLink /> }}
-            />
-          </p>
-        )}
-
-        {/* Each Mac pairs itself, from the app running on it. */}
-        {thisMacCard === 'added' && source !== 'ssh' && (
-          <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-another">
-            <Trans
-              t={t}
-              i18nKey="computers:computer.remoteControl.anotherMacHint"
-              defaults="To add another Mac, <download>get the desktop app</download> on it and open this form there."
-              components={{ download: <DesktopDownloadLink /> }}
-            />
+        {appHint && !(pairs && ssh.ready) && (
+          <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="desktop-app-hint">
+            <Trans t={t} i18nKey={appHint} components={{ download: <DesktopDownloadLink /> }} />
           </p>
         )}
 

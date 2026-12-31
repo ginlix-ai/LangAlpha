@@ -104,7 +104,6 @@ export default function ComputerStep() {
               testId="setup-computer-mac"
               icon={<Laptop />}
               name={t(S + '.mac.name')}
-              tag={t('computer.remoteControl.previewLabel')}
               wrapDetail
               detail={t(mac.detail)}
               action={macAction && <RowButton onClick={() => navigate(macAction.to)}>{t(macAction.label)}</RowButton>}

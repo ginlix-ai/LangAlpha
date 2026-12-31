@@ -124,7 +124,6 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
       id: 'mac',
       title: t('computer.remoteControl.cardTitle'),
       description: t('computer.remoteControl.cardDesc'),
-      note: t('computer.remoteControl.previewLabel'),
       on: mac,
     },
     {
@@ -206,11 +205,6 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
                   <span className="text-[5px] leading-[1.3]" style={{ color: 'var(--color-text-tertiary)' }}>
                     {p.description}
                   </span>
-                  {p.note && (
-                    <span className="text-[5px] leading-none" style={{ color: 'var(--color-text-tertiary)' }}>
-                      {p.note}
-                    </span>
-                  )}
                 </span>
               </span>
             ))}
@@ -218,16 +212,8 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
         </div>
         {mac ? (
           <div key="mac" className="intro-rv flex flex-col gap-[5px] text-[5.5px] leading-[1.4]" style={rv(0)}>
-            <span className="flex items-center gap-[4px]">
-              <span className="text-[6.5px] font-medium leading-none" style={{ color: 'var(--color-text-primary)' }}>
-                {t('computers:computer.remoteControl.title')}
-              </span>
-              <span
-                className="rounded-full px-[3px] py-[1.5px] text-[5px] font-medium leading-none"
-                style={{ background: 'var(--color-warning-soft)', color: 'var(--color-warning)' }}
-              >
-                {t('computer.remoteControl.previewLabel')}
-              </span>
+            <span className="text-[6.5px] font-medium leading-none" style={{ color: 'var(--color-text-primary)' }}>
+              {t('computers:computer.remoteControl.title')}
             </span>
             <span style={{ color: 'var(--color-text-secondary)' }}>
               {t('computers:computer.remoteControl.intro', { account: MAC_ACCOUNT })}
