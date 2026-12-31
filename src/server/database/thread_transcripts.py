@@ -351,7 +351,9 @@ async def load_transcript_contents(files: list[ListedFile]) -> dict[ListedFile, 
     if not files:
         return {}
     async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        # Binary, since the text form of bytes is hex: twice the size, and most
+        # of a search's time.
+        async with conn.cursor(binary=True) as cur:
             await cur.execute(
                 """
                 SELECT w.n, f.content, f.sha256
@@ -362,6 +364,9 @@ async def load_transcript_contents(files: list[ListedFile]) -> dict[ListedFile, 
                 ([f.thread_id for f in files], [f.path for f in files]),
             )
             rows = await cur.fetchall()
+            # A list parameter leaves the cursor in a reference cycle, which
+            # would keep twice the files' bytes until the next collection.
+            cur.pgresult.clear()
     return {
         files[n - 1]: bytes(content)
         for n, content, sha256 in rows
