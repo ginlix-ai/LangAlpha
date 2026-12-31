@@ -11,7 +11,6 @@
  */
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { House } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
@@ -174,43 +173,14 @@ function refusalMessage(err: unknown, t: Translate): string {
   );
 }
 
-/**
- * The row's control: the button, or Home's move to this computer while it
- * runs, which is the request the button made still going.
- */
-export function MakePrimaryButton({
-  movingHome,
-  disabled,
-  onClick,
-  describedBy,
-}: {
-  movingHome: boolean;
-  disabled: boolean;
-  onClick: () => void;
-  /** The line under the buttons that says why it is held. */
-  describedBy?: string;
-}) {
+/** Home is on its way to the computer this stands on. */
+export function MovingHome() {
   const { t } = useTranslation();
-  if (movingHome) {
-    return (
-      <span
-        role="status"
-        aria-live="polite"
-        className="inline-flex items-center gap-1.5 px-1 text-xs"
-        style={{ color: 'var(--color-text-secondary)' }}
-      >
-        <span aria-hidden="true" className="inline-flex">
-          <Loader size={12} className="text-(--color-accent-primary)" />
-        </span>
-        {t('computers:computer.makePrimary.movingHome', 'Moving Home…')}
-      </span>
-    );
-  }
   return (
-    <Button variant="ghost" size="sm" className="gap-1.5" onClick={onClick} disabled={disabled} aria-describedby={describedBy}>
-      <House className="h-3.5 w-3.5" />
-      {t('computers:computer.makePrimary.button', 'Make primary')}
-    </Button>
+    <span role="status" aria-live="polite" className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+      <Loader size={12} className="text-(--color-accent-primary)" />
+      {t('computers:computer.makePrimary.movingHome', 'Moving Home…')}
+    </span>
   );
 }
 

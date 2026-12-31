@@ -103,7 +103,7 @@ async function secondRow() {
 /** The second machine's Remove, in its details. */
 async function secondRemove(user: User = userEvent.setup()) {
   await openDetails(user, 'Second machine', 'Manage computer');
-  return screen.getByRole('button', { name: 'Remove' });
+  return screen.getByRole('menuitem', { name: 'Remove' });
 }
 
 /** Choose, in the open confirm, that the workspaces are deleted rather than moved, and say so was read. */
@@ -529,18 +529,18 @@ describe('ComputersDialog: removing a computer', () => {
     const user = userEvent.setup();
     open();
     await openDetails(user, 'Alpha Research', 'Manage computer');
-    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Alpha Research' }));
+    expect(screen.queryByRole('menuitem', { name: 'Remove' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
     await backToRail(user);
     const remove = await secondRemove(user);
-    expect(remove).toBeEnabled();
+    expect(remove).not.toHaveAttribute('aria-disabled');
     expect(remove).not.toHaveAccessibleDescription();
   });
 
   it('offers Make primary on a hosted computer', async () => {
     open();
     await openDetails(userEvent.setup(), 'Second machine', 'Manage computer');
-    expect(screen.getByRole('button', { name: 'Make primary' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Make primary' })).toBeInTheDocument();
   });
 
   it('offers Make primary on a machine its owner brought too', async () => {
@@ -549,8 +549,8 @@ describe('ComputersDialog: removing a computer', () => {
     );
     open();
     await openDetails(userEvent.setup(), 'Second machine', 'Manage computer');
-    expect(screen.getByRole('button', { name: 'Make primary' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Make primary' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeInTheDocument();
   });
 
   it('names no tier for a machine its owner brought, even while its address is unknown', async () => {
@@ -570,7 +570,7 @@ describe('ComputersDialog: removing a computer', () => {
     mockWorkspaces.mockResolvedValue({ workspaces: mine, total: mine.length });
     open();
     const remove = await secondRemove(user);
-    expect(remove).toBeEnabled();
+    expect(remove).not.toHaveAttribute('aria-disabled');
     expect(remove).not.toHaveAccessibleDescription();
     await user.click(remove);
 
@@ -718,17 +718,16 @@ describe('ComputersDialog: removing a computer', () => {
     mockGetComputers.mockResolvedValue(withSecond(patch));
     open();
     const remove = await secondRemove();
-    expect(remove).toBeDisabled();
+    expect(remove).toHaveAttribute('aria-disabled', 'true');
     expect(remove).toHaveAccessibleDescription(hint);
   });
 
-  it("points a preparing computer's Remove at the hint the row already shows", async () => {
+  it("holds a preparing computer's Remove until it has started", async () => {
     mockGetComputers.mockResolvedValue(withSecond({ status: 'starting' }));
     open();
     const remove = await secondRemove();
-    expect(remove).toBeDisabled();
-    expect(remove).toHaveAccessibleDescription(/You can create workspaces on it once it's ready\./);
-    expect(screen.queryByText(/You can remove it/)).not.toBeInTheDocument();
+    expect(remove).toHaveAttribute('aria-disabled', 'true');
+    expect(remove).toHaveAccessibleDescription('You can remove it once it has started.');
   });
 
   it('removes on confirm: the row leaves, a toast says so, and focus stays in the dialog', async () => {
@@ -912,7 +911,7 @@ describe('ComputersDialog: removing a computer', () => {
     expect(alert).not.toHaveTextContent('Computer cannot be removed right now');
     expect(within(confirm).getByRole('button', { name: 'Remove computer' })).toBeEnabled();
     // Still in its details, under the confirm: nothing sent the view back to the rail.
-    expect(screen.getByRole('button', { name: 'Second machine', hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Manage computer', hidden: true })).toBeInTheDocument();
     expect(mockToast).not.toHaveBeenCalled();
   });
 

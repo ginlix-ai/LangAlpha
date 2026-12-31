@@ -103,6 +103,10 @@ export async function openDetails(user: User, name: string, section?: 'Manage co
     await waitFor(() => expect(card).toHaveClass('is-active'));
   }
   await user.click(within(card).getByRole('button', { name: 'Details' }));
+  if (section === 'Manage computer') {
+    await user.click(await screen.findByRole('button', { name: section }));
+    return screen.findByRole('menu');
+  }
   if (section) {
     await user.click(await screen.findByRole('button', { name: new RegExp('^' + section) }));
     return screen.findByRole('button', { name });

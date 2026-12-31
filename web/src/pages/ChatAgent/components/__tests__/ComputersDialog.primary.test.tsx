@@ -87,7 +87,7 @@ async function openMakePrimary(name = 'Office Mac') {
   const user = userEvent.setup();
   open();
   await openDetails(user, name, 'Manage computer');
-  await user.click(screen.getByRole('button', { name: 'Make primary' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Make primary' }));
   return { user, dialog: await screen.findByRole('dialog', { name: /primary\?$|^Turn on backup/ }) };
 }
 
@@ -118,8 +118,8 @@ describe('ComputersDialog: making a machine the user brings primary', () => {
     const user = userEvent.setup();
     open();
     await openDetails(user, 'Office Mac', 'Manage computer');
-    const button = screen.getByRole('button', { name: 'Make primary' });
-    expect(button).toBeDisabled();
+    const button = screen.getByRole('menuitem', { name: 'Make primary' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
     expect(button).toHaveAccessibleDescription("You can make it primary once it's connected.");
   });
 
@@ -130,10 +130,9 @@ describe('ComputersDialog: making a machine the user brings primary', () => {
     const user = userEvent.setup();
     open();
     await openDetails(user, 'Office Mac', 'Manage computer');
-    expect(screen.getByTestId('computer-primary-dropped')).toHaveTextContent(
-      "Office Mac wasn't made primary. A turn is running in Home.",
-    );
-    expect(screen.getByRole('button', { name: 'Make primary' })).toBeEnabled();
+    const again = screen.getByRole('menuitem', { name: 'Make primary' });
+    expect(again).toHaveAccessibleDescription("Office Mac wasn't made primary. A turn is running in Home.");
+    expect(again).not.toHaveAttribute('aria-disabled');
   });
 
   it('names the cloud computer that stands in while the machine is away', async () => {

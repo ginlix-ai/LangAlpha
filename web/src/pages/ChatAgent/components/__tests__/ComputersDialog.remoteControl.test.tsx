@@ -160,7 +160,7 @@ async function settle() {
 
 async function removeRow(user: ReturnType<typeof userEvent.setup>, name: string) {
   await openDetails(user, name, 'Manage computer');
-  await user.click(screen.getByRole('button', { name: 'Remove' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
   return screen.findByRole('dialog', { name: `Remove ${name}?` });
 }
 

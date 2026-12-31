@@ -12,8 +12,10 @@ from httpx import ASGITransport, AsyncClient
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.database.workspace_move import MoveRefused
+from src.server.models.computer_move import ComputerMoveConfirm
 from src.server.services.computer_manager._computer_move import ComputerMoveMixin
 from src.server.services.computer_move import computer_move_error, computer_move_from_row
+from src.server.services.computer_move_requests import _check_across, go_on_with_move
 from tests.conftest import create_test_app
 
 HERE, THERE = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
@@ -192,6 +194,54 @@ async def test_a_workspace_no_backup_holds_is_not_left_behind_in_silence(client)
     assert resp.status_code == 409
     assert resp.json()["detail"]["message"] == '"Earnings" has no backup to move from.'
     claim.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "target, away, code",
+    [
+        ({"kind": "ssh", "provider_ref": None}, False, "target_unavailable"),
+        ({"kind": "ssh", "provider_ref": "x"}, True, "target_unreachable"),
+        ({"kind": "ssh", "provider_ref": "x"}, False, None),
+        # Home comes along from the primary, and lives only where it is backed up.
+        ({"kind": "ssh", "provider_ref": "x", "files_backup": False, "primary": True}, False, "not_backed_up"),
+        ({"kind": "ssh", "provider_ref": "x", "files_backup": False}, False, None),
+        # A cloud computer that has not started yet is built when it is needed.
+        ({"kind": "e2b", "provider_ref": None}, False, None),
+    ],
+)
+async def test_files_go_only_where_they_can_be_laid(target, away, code):
+    """Asked before the first backup, and again once the report was read."""
+    row = {
+        "move_id": MOVE, "phase": "ready", "target_computer_id": THERE, "target": {},
+        "report": {"unsaved": []},
+    }
+    begin, home = AsyncMock(return_value=row), {"computer_id": HERE, "kind": "e2b", "is_primary": target.get("primary", False)}
+    with (
+        patch(f"{ASKS}.get_computer", AsyncMock(return_value={"user_id": "u", "files_backup": True, **target})),
+        patch(f"{ASKS}.computer_unreachable", AsyncMock(return_value=away)),
+        patch(f"{ASKS}.get_live_workspace_ids_for_computer", AsyncMock(return_value=[])),
+        patch(f"{ASKS}.check_moves_off", AsyncMock()),
+        patch(f"{ASKS}.latest_computer_moves", AsyncMock(return_value={HERE: row})),
+        patch(f"{ASKS}.stop_work_on_computer", AsyncMock()) as stop,
+        patch(f"{ASKS}.begin_computer_move", begin),
+        patch(f"{ASKS}._run"),
+    ):
+        asks = (
+            lambda: _check_across(home, THERE, False, "u"),
+            lambda: go_on_with_move(
+                MagicMock(), home,
+                ComputerMoveConfirm(move_id=MOVE, without=0, stop_running=True), "u",
+            ),
+        )
+        for ask in asks:
+            if code is None:
+                await ask()
+                continue
+            with pytest.raises(MoveRefused) as refused:
+                await ask()
+            assert refused.value.code == code
+    assert begin.await_count == stop.await_count == (code is None)
 
 
 def test_a_machine_lost_mid_backup_reads_as_out_of_reach():

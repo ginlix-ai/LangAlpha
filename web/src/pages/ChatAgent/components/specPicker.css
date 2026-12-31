@@ -28,6 +28,10 @@
   .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-foot { bottom: 9px; }
   .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-figure { bottom: 70px; }
   .spec-form .art-frame.is-stage:has(.spec-credits small + small) .art-frame-figure { bottom: 86px; }
+  /* A machine of the user's own stands beside what it answered. */
+  .spec-form-grid .art-frame.is-preview { height: auto; min-height: 150px; }
+  .spec-form-grid .art-frame.is-preview .art-frame-figure { inset: auto 24px; top: 50%; height: 108px; translate: 0 -50%; }
+  .spec-form-grid .art-frame.is-preview .is-tr { max-width: 50%; }
   /* Alone on its stage, the machine is drawn as large as the stage allows. */
   .spec-form .art-frame.is-stage .hosted-machine { width: 100%; height: 100%; }
 }
@@ -170,13 +174,13 @@
 @media (max-height: 740px) {
   .spec-dials { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .spec-dials > :last-child { grid-column: 1 / -1; }
-  /* A small phone has room for what the size uses, not for its drawing. */
+  /* A small phone has room for what the size uses, not for its drawing, and
+     without either the frame is a box with one word in it. */
   @container (max-width: 599px) {
-    .spec-form .art-frame.is-stage { height: 34px; }
+    .spec-form .art-frame.is-stage:not(:has(.spec-credits)) { display: none; }
     .spec-form .art-frame.is-stage:has(.spec-credits) { height: 39px; }
     .spec-form .art-frame.is-stage :is(.art-frame-figure, .is-tr) { display: none; }
     .spec-form-grid, .spec-form-side { gap: 6px; }
-    .spec-form .art-frame.is-stage .is-tl { top: 9px; }
     .spec-form .art-frame.is-stage:has(.spec-credits) .is-tl { top: 5px; }
     .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-foot { bottom: 2px; }
     .spec-dial-track { height: 37px; }

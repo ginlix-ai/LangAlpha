@@ -502,6 +502,7 @@ export function ReadySummary({
   busy,
   keeps,
   moving = false,
+  takesHome = false,
 }: {
   step: SshReadyStep;
   ready: SshReady;
@@ -514,6 +515,8 @@ export function ReadySummary({
   keeps?: string;
   /** The machine holds nothing of that computer, which moves there: its folder is filled from backup. */
   moving?: boolean;
+  /** Home moves here next, which only a computer with backup on may hold. */
+  takesHome?: boolean;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -631,7 +634,7 @@ export function ReadySummary({
           <CheckboxChoice
             checked={step.filesBackup}
             onCheckedChange={step.setFilesBackup}
-            disabled={busy}
+            disabled={busy || takesHome}
             aria-describedby={backupHintId}
             className="items-center gap-2 rounded-md text-xs"
             style={labelStyle}
@@ -639,7 +642,7 @@ export function ReadySummary({
             <span>{t('computer.ssh.filesBackup', 'Back up workspace files')}</span>
           </CheckboxChoice>
           <span id={backupHintId} style={mutedStyle}>
-            {t(
+            {takesHome ? t('computers:computer.move.homeBackup') : t(
               'computer.ssh.filesBackupHint',
               'A copy on the server, so a lost folder can be restored.',
             )}
@@ -663,9 +666,12 @@ export function SshSetup({
   busy,
   reconnecting,
   only,
+  takesHome,
 }: {
   state: SshSetupState;
   busy: boolean;
+  /** Home moves to the machine next. */
+  takesHome?: boolean;
   /** The system the machine is known to run, whose command alone is shown. */
   only?: 'windows' | 'linux';
   /**
@@ -686,6 +692,7 @@ export function SshSetup({
           busy={busy}
           keeps={reconnecting?.folder}
           moving={reconnecting?.moving}
+          takesHome={takesHome}
         />
       ) : state.view === 'pairing' && !lacking ? (
         <PairingView state={state} busy={busy} focusTarget={state.setEntry} reconnecting={reconnecting} only={only} />

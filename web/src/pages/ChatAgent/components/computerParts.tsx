@@ -540,8 +540,7 @@ interface RefusedField {
 /**
  * A name field and the server's refusal of what it holds, said under it: the
  * field reads as invalid, is described by the line that says why, and takes
- * the danger edge in place of its own. The create form and the rename in
- * place share it, so a taken name reads the same in both.
+ * the danger edge in place of its own.
  */
 export function NameRefusal({ refusal, saidIn, edge, children }: {
   refusal: string | null;

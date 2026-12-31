@@ -63,8 +63,9 @@
       "unreachable": "连接恢复后即可设为默认。",
       "dropped": "{{name}} 未能设为默认计算机。{{reason}}"
     },
-    "rename": "重命名计算机",
+    "rename": "重命名",
     "renameLabel": "计算机名称",
+    "renameTaken": "已有同名计算机。",
     "remove": "移除",
     "removeTitle": "移除 {{name}}？",
     "removeBody": "它的沙箱和磁盘上的所有内容都会被删除，此操作无法撤销。",
@@ -543,9 +544,12 @@
     },
     "move": {
       "title": "迁移 {{name}}",
+      "titleTo": "将 {{name}} 迁移到 {{target}}",
       "titleBack": "迁回 {{name}}",
       "entry": "迁移到其他计算机",
       "entryBack": "迁回旧计算机",
+      "neverStarted": "启动后即可迁移。",
+      "homeBackup": "Home 也会迁移到这里，因此需保持开启。",
       "back": "迁回",
       "to": "迁移到",
       "continue": "继续",

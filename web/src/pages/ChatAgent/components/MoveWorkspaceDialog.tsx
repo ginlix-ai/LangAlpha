@@ -40,7 +40,7 @@ import {
 import { backupAge } from './backupAge';
 import { backupRestoreOffer, type MoveAttempt } from './moveFromBackup';
 import { computerOption } from './computerOption';
-import { RadioCardGroup } from './radioCardGroup';
+import { ComputerSelect } from './ComputerSelect';
 import { specErrorFiles } from './specErrors';
 import { providerManagesSpec } from './providerUi';
 
@@ -314,7 +314,7 @@ function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: Move
       )}
       {view === 'form' && (
         <>
-          <RadioCardGroup
+          <ComputerSelect
             options={options}
             value={selected}
             onChange={setPicked}

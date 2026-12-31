@@ -64,8 +64,9 @@
       "unreachable": "You can make it primary once it's connected.",
       "dropped": "{{name}} wasn't made primary. {{reason}}"
     },
-    "rename": "Rename computer",
+    "rename": "Rename",
     "renameLabel": "Computer name",
+    "renameTaken": "You already have one with this name.",
     "remove": "Remove",
     "removeTitle": "Remove {{name}}?",
     "removeBody": "Its sandbox and everything on its disk are deleted. This can't be undone.",
@@ -545,9 +546,12 @@
     },
     "move": {
       "title": "Move {{name}}",
+      "titleTo": "Move {{name}} to {{target}}",
       "titleBack": "Move {{name}} back",
       "entry": "Move to another computer",
       "entryBack": "Move back to the old one",
+      "neverStarted": "You can move it once it has started.",
+      "homeBackup": "Stays on, because Home moves here too.",
       "back": "Move back",
       "to": "Move to",
       "continue": "Continue",

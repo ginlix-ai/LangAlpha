@@ -1,6 +1,6 @@
 /**
  * The keep-awake question, asked once right after this Mac is added from the
- * Computers dialog. Neither answer is picked for the person; closing it
+ * Computers dialog or a move. Neither answer is picked for the person; closing it
  * leaves the question standing in the computer's details.
  */
 import { useId } from 'react';

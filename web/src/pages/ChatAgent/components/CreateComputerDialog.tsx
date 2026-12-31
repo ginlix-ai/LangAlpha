@@ -48,6 +48,7 @@ import {
   providerLabel,
   providerManagesSpec,
   providerOptions,
+  takesMoveFrom,
   THIS_MAC_OPTION,
   thisMacOption,
   THIS_PC_OPTION,
@@ -134,7 +135,7 @@ interface CreateComputerDialogProps {
   moving?: MovingComputer | null;
 }
 
-/** A new cloud computer for another's move: the form keeps its name and holds what is on it. */
+/** The computer another's move goes to: a cloud one keeps its name and holds what is on it. */
 export interface MovingComputer {
   title: string;
   computer: Computer;
@@ -187,10 +188,7 @@ function CreateComputerDialog({
   const { data: planQuota } = useTierQuota({ enabled: true });
   const isMobile = useIsMobile();
   const { data: computerList } = useComputers({ enabled: true });
-  // One it is on already is Change spec's to size, and a machine of the
-  // user's own is picked as the computer it is.
-  const providers = (providerData?.providers ?? []).filter((p) =>
-    !moving || (providerManagesSpec(p.kind) && p.kind !== moving.computer.kind));
+  const providers = (providerData?.providers ?? []).filter((p) => !moving || takesMoveFrom(p.kind, moving.computer.kind));
   // One provider is no choice: the request then names none and the server
   // uses its default, as it does while the list is still loading.
   const choosesProvider = providers.length > 1;
@@ -209,16 +207,16 @@ function CreateComputerDialog({
   // that it takes the desktop app. The panel opens this form once it has read
   // whether this Mac is one, so the form lays out on that read, not a new one
   // that could land mid-entrance.
-  // Only a cloud computer is made for a move.
-  const thisMac = useThisMacAvailability({ enabled: !moving, reread: false });
+  // For a move, one added already is picked as the computer it is.
+  const thisMac = useThisMacAvailability({ enabled: true, reread: false });
   let thisMacCard: ThisMacCard | null = null;
   if (thisMac.offered) {
-    if (thisMac.added !== undefined) thisMacCard = thisMac.added ? 'added' : 'offered';
-  } else if (!moving && serverTakesRemoteControl(providerData)) {
+    if (thisMac.added !== undefined && !(moving && thisMac.added)) thisMacCard = thisMac.added ? 'added' : 'offered';
+  } else if (serverTakesRemoteControl(providerData)) {
     if (clientOs() === 'mac' && !isDesktopShell()) thisMacCard = 'needsApp';
   }
   // The desktop app on a PC adds it itself; a browser there, or an app too old to, gives the command.
-  const pcCommandCard = !moving && !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
+  const pcCommandCard = !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
 
   const source = sourceOf(picked, providers, thisMacCard, pcCommandCard, gate);
   // Each Mac or PC adds itself, from the app running on it: said under the
@@ -263,7 +261,7 @@ function CreateComputerDialog({
   // the user's names as the server numbers it. The field holds it until the
   // user types, and follows the source until then.
   const base = own ? own.defaultName : providers.find((p) => p.kind === (hosted ?? providers[0]?.kind))?.default_name;
-  const suggested = moving ? moving.computer.name : base && computerList ? nextComputerName(base, computerList.computers.map((c) => c.name)) : null;
+  const suggested = moving && !own ? moving.computer.name : base && computerList ? nextComputerName(base, computerList.computers.map((c) => c.name)) : null;
   const name = typed ?? suggested ?? '';
   // A cloud computer made while the user has no primary becomes their Home,
   // which the server sizes by the plan unless a size is sent, so leaving the
@@ -345,7 +343,7 @@ function CreateComputerDialog({
   // even a lone provider, which the form shows no choice for.
   const blocked = ((choosesProvider || atCap || moving) && !own && hosted === null) || !fields
     || (staged && !automaticSelected && sizeBlockReason(offer, quota, spec) !== null)
-    || (needsGib !== null && !!spec && spec.disk_gib < needsGib)
+    || (staged && needsGib !== null && spec.disk_gib < needsGib)
     || (!!fit?.block && !stop);
   // The same body taking over the folder a computer of another account holds.
   const takeOverBody = takeOver && fields?.ssh ? { ...fields, ssh: { ...fields.ssh, take_over: takeOver } } : null;
@@ -355,7 +353,7 @@ function CreateComputerDialog({
     if (busy || blocked) return;
     // A name already taken would only be refused once the other had stopped.
     const holder = (stop || moving) && trimmedName
-      ? computerList?.computers.find((c) => c.computer_id !== moving?.computer.computer_id && sameComputerName(c.name, trimmedName)) : null;
+      ? computerList?.computers.find((c) => (own || c.computer_id !== moving?.computer.computer_id) && sameComputerName(c.name, trimmedName)) : null;
     if (holder) {
       setNameHeldBy(holder.name);
       return;
@@ -448,21 +446,16 @@ function CreateComputerDialog({
           </p>
         )}
 
-        <div className={staged ? 'spec-form-grid' : undefined} inert={staged && busy}>
+        <div className={staged || own?.ready ? 'spec-form-grid' : undefined} inert={staged && busy}>
         {staged && (
           <MachineStage brand={providerLabel(hosted ?? '', t)} name={specName(t, offer, spec)} spec={spec} part={part}
             foot={<CreditsPerHour cost={quota?.running_cost} kind={hosted} spec={spec} />} />
         )}
+        {own?.ready && <MachinePreview machine={ownPreview(t, own.ready, source === 'thisMac' ? (appOnPc() ? 'windows' : 'macbook') : null)} />}
         <div className="spec-form-side">
-        {!reaching && !staged && (
+        {!own && !staged && (
           <MachinePreview
-            machine={
-              own
-                ? ownPreview(t, own.ready, source === 'thisMac' ? (appOnPc() ? 'windows' : 'macbook') : null)
-                : hostedMachine
-                  ? localPreview(t, hosted, clientOs())
-                  : hostedPreview(t, hosted ?? providers[0]?.kind ?? null, offer, tier)
-            }
+            machine={hostedMachine ? localPreview(t, hosted, clientOs()) : hostedPreview(t, hosted ?? providers[0]?.kind ?? null, offer, tier)}
           />
         )}
         {!reaching && (
@@ -513,13 +506,14 @@ function CreateComputerDialog({
 
         {source === 'thisMac' ? (
           <RemoteControlSetup
+            takesHome={!!moving?.computer.is_primary}
             state={mac}
             account={thisMac.status?.account ?? ''}
             linux={thisMac.status?.supported ? thisMac.status.linux : undefined}
             busy={busy}
           />
         ) : pairs ? (
-          <SshSetup key={source} state={ssh} busy={busy} only={source === 'pcByCommand' ? 'windows' : undefined} />
+          <SshSetup key={source} state={ssh} busy={busy} only={source === 'pcByCommand' ? 'windows' : undefined} takesHome={!!moving?.computer.is_primary} />
         ) : hostedMachine ? null : staged && sizes ? (
           <SpecPicker
             offer={offer}

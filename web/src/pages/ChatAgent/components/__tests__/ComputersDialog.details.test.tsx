@@ -58,8 +58,8 @@ describe('ComputersDialog: details', () => {
     }
 
     await openDetails(user, 'Alpha Research', 'Manage computer');
-    expect(screen.getByRole('button', { name: 'Rename computer' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Alpha Research' }));
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: /^System details/ }));
     expect(screen.getByRole('button', { name: 'Change spec' })).toBeInTheDocument();
     // The rail gave way: no cards are left to press.
@@ -89,13 +89,13 @@ describe('ComputersDialog: details', () => {
     open();
     await openDetails(user, 'Alpha Research', 'Manage computer');
 
-    await user.click(screen.getByRole('button', { name: 'Rename computer' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
     const field = screen.getByRole('textbox', { name: 'Computer name' });
     await user.clear(field);
     await user.type(field, 'second machine{Enter}');
 
     const said = await screen.findByRole('alert');
-    expect(said).toHaveTextContent('You already have a computer named "Second machine". Choose another name.');
+    expect(said).toHaveTextContent('You already have one with this name.');
     expect(mockRename).toHaveBeenCalledWith(PRIMARY_ID, 'second machine');
     const back = screen.getByRole('textbox', { name: 'Computer name' });
     expect(back).toHaveValue('second machine');
@@ -117,11 +117,12 @@ describe('ComputersDialog: details', () => {
     open();
     await openDetails(user, 'Alpha Research', 'Manage computer');
 
-    await user.click(screen.getByRole('button', { name: 'Rename computer' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
     await user.clear(screen.getByRole('textbox', { name: 'Computer name' }));
     await user.type(screen.getByRole('textbox', { name: 'Computer name' }), 'second machine{Enter}');
     // Reopened before the answer, and another name begun.
-    await user.click(screen.getByRole('button', { name: 'Rename computer' }));
+    await user.click(screen.getByRole('button', { name: 'Manage computer' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
     const field = screen.getByRole('textbox', { name: 'Computer name' });
     await user.clear(field);
     await user.type(field, 'Lab box');
@@ -139,15 +140,15 @@ describe('ComputersDialog: details', () => {
     let refuse: (err: unknown) => void = () => {};
     mockRename.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
     open();
-    const back = await openDetails(user, 'Alpha Research', 'Manage computer');
-    await user.click(screen.getByRole('button', { name: 'Rename computer' }));
+    await openDetails(user, 'Alpha Research', 'Manage computer');
+    await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
     const field = screen.getByRole('textbox', { name: 'Computer name' });
     await user.clear(field);
     await user.type(field, 'second machine');
     // Leaving blurs the field, which sends the name, and the field goes with
     // the details before the answer comes.
-    await user.click(back);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Rename computer' })).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Computers' }));
+    await screen.findAllByTestId('computer-card');
     expect(mockRename).toHaveBeenCalledWith(PRIMARY_ID, 'second machine');
 
     refuse(nameTaken());
@@ -213,11 +214,11 @@ describe('ComputersDialog: details', () => {
     open({ view: 'details', computerId: SECOND_ID });
     await user.click(await screen.findByRole('button', { name: 'Manage computer' }));
     if (kind !== 'daytona') {
-      expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Archive' })).toBeNull();
       return;
     }
     vi.mocked(archiveComputer).mockResolvedValueOnce({ computer_id: SECOND_ID, status: 'stopped', message: 'Archived' });
-    await user.click(await screen.findByRole('button', { name: 'Archive' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
     expect(archiveComputer).toHaveBeenCalledWith(SECOND_ID);
   });
 
@@ -352,7 +353,7 @@ describe('ComputersDialog: details', () => {
     expect(mockStorage).not.toHaveBeenCalledWith(PRIMARY_ID);
     await user.click(screen.getByRole('button', { name: 'Second machine' }));
     await user.click(screen.getByRole('button', { name: 'Manage computer' }));
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeInTheDocument();
     expect(screen.queryByTestId('computer-card')).not.toBeInTheDocument();
   });
 

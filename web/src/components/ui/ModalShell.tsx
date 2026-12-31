@@ -34,11 +34,22 @@ const WIDTH = {
   table: 'max-w-3xl',
 } as const;
 
+/**
+ * Where a `top` panel is held: where one of `height` would be centred, and a
+ * tenth down at least. Of no fixed height, it is held for a tall one, so a
+ * small one sits a little above the middle with room to grow.
+ */
+const topEdge = (height = 640) => ({
+  paddingTop: `max(10vh, 50vh - ${height / 2}px)`,
+  maxHeight: `min(85vh, 50vh + ${height / 2 - 16}px)`,
+});
+
 /** Where the panel sits, and how it comes in from there. */
 const RISE = { initial: { opacity: 0, y: 12, scale: 0.98 }, animate: { opacity: 1, y: 0, scale: 1 }, exit: { opacity: 0, y: 6, scale: 0.98 } };
 const PLACEMENT = {
   center: { backdrop: 'items-center justify-center p-4', corners: 'rounded-lg', maxHeight: '85vh', motion: RISE },
-  top: { backdrop: 'items-start justify-center p-4 pt-[min(10vh,96px)]', corners: 'rounded-lg', maxHeight: '85vh', motion: RISE },
+  /** Its top edge and the room under it are `topEdge`'s. */
+  top: { backdrop: 'items-start justify-center p-4', corners: 'rounded-lg', maxHeight: undefined, motion: RISE },
   /** A phone's, whichever is asked for. */
   sheet: {
     backdrop: 'items-end justify-center',
@@ -180,6 +191,7 @@ export function ModalShell({
   const isMobile = useIsMobile();
   const place = PLACEMENT[isMobile ? 'sheet' : anchor];
   const side = place === PLACEMENT.side;
+  const held = place === PLACEMENT.top ? topEdge(fixedHeight) : undefined;
   const space = DENSITY[density];
   const layer = zIndex ?? (stacked ? 1020 : 1010);
   // The subtitle says what the dialog is for, a warning at times, so it is
@@ -265,7 +277,7 @@ export function ModalShell({
   return (
     <motion.div
       className={cn('fixed inset-0 flex', place.backdrop)}
-      style={{ backgroundColor: stacked ? 'transparent' : 'var(--color-bg-overlay-strong)', zIndex: layer }}
+      style={{ backgroundColor: stacked ? 'transparent' : 'var(--color-bg-overlay-strong)', zIndex: layer, paddingTop: held?.paddingTop }}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: DURATION.exit } }}
@@ -307,7 +319,7 @@ export function ModalShell({
           ref={measuredRef}
           className={cn('flex flex-col', side && 'h-full')}
           style={{
-            maxHeight: place.maxHeight,
+            maxHeight: held?.maxHeight ?? place.maxHeight,
             // Not shrunk to the panel, whose height is read off this box:
             // as a flex item it would settle wherever the panel was.
             ...(fixedHeight ? { height: fixedHeight, flexShrink: 0 } : {}),
