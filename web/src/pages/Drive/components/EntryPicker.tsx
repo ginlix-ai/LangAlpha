@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
-import { ListError } from '@/components/mcp/McpPrimitives';
+import { ListError } from '@/components/mcp/ListError';
 import { RowsSkeleton } from './RowsSkeleton';
 import { spaceRef, useDriveList } from '@/hooks/useDrive';
 import { useLocale } from '@/hooks/useLocale';

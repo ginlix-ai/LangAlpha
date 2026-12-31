@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Folder, HardDrive, type LucideIcon } from 'lucide-react';
-import { ListError } from '@/components/mcp/McpPrimitives';
+import { ListError } from '@/components/mcp/ListError';
 import { useDriveFolders } from '@/hooks/useDrive';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';

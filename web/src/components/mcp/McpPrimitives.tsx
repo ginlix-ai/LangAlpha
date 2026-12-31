@@ -5,9 +5,10 @@ import { MoreVertical } from 'lucide-react';
 import { PresenceFold } from '@/components/ui/Disclosure';
 import { Loader } from '@/components/ui/loader';
 import { SPRING_INDICATOR, TWEEN } from '@/lib/motion';
-// In a file of its own: a page that wants only the button would otherwise ship
-// the rest of this module, and wait for the copy it reads.
+// In files of their own: a page that wants only one of these would otherwise
+// ship the rest of this module, and wait for the copy it reads.
 export { HeaderButton } from './HeaderButton';
+export { ListError } from './ListError';
 
 /**
  * Shared building blocks for the list surfaces: the Plugins page, the
@@ -361,33 +362,6 @@ export function ListSkeleton({ rows = 3 }: { rows?: number }) {
           style={{ backgroundColor: 'var(--color-bg-card)' }}
         />
       ))}
-    </div>
-  );
-}
-
-export function ListError({
-  children,
-  onRetry,
-}: {
-  children: React.ReactNode;
-  /** A load that failed is usually worth one more try, offered where it is read. */
-  onRetry?: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div
-      className="text-xs p-2 rounded"
-      style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-loss)' }}
-    >
-      {children}
-      {onRetry && (
-        <>
-          {' '}
-          <button type="button" onClick={onRetry} className="underline underline-offset-2">
-            {t('common.retry')}
-          </button>
-        </>
-      )}
     </div>
   );
 }
