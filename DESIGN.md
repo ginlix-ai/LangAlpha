@@ -209,6 +209,130 @@ classes (`term-label`, `term-caps`, `term-fill`; `term-code` for an identifier
 that stays mono), never from an inline `text-transform`, or the two styles that drop the
 brackets cannot reach it.
 
+## Guide with the interface, not with text
+
+A sentence is the last tool, not the first. Before writing one, take the
+highest rung that does the job:
+
+1. **Prevent it.** Pick the default, disable what cannot work, ask less.
+2. **Show it on the thing itself**: an icon, a dot, a count, a bar. Status may
+   be an icon alone if its shape carries the meaning and not only its color,
+   with a label for a screen reader and a tooltip.
+3. **Offer the action**: a button that names the way out (Reconnect, Choose from
+   Drive). Actions are always visible and always labelled.
+4. **Put the explanation one step away**: a tooltip, `InfoHint`, or a menu.
+5. **A visible sentence**, only when the reader is blocked or could lose work or
+   money. One, beside what it is about.
+
+Say a thing once. A heading, a tag and a description that name the same thing
+are two too many, and so is a breadcrumb that repeats the title under it.
+
+## Layout
+
+- **What was pressed stays put.** Opening, picking or saving never changes the
+  height, padding or wrapping of the control that did it, nor of the row or
+  heading it is in. The change happens below it or over the page.
+- **A state replaces the one before it in place.** Loading, done, failed and
+  offline are drawn in one box of one height; none adds a line.
+- **Never hold blank space for something that might appear.** A held gap reads
+  as a mistake on every day the thing does not appear. Swap the text already
+  there, put the news beside the buttons, or float it over the page.
+- **Load in the final shape.** A skeleton has the rows and heights of what
+  replaces it, and a pane that will scroll has its lane from the start
+  (`scrollbar-gutter: stable`, § Scrollbars).
+- **Expand in place only what is short and already loaded.** A long or fetched
+  detail opens in a side panel, so the list under the pointer does not move.
+- **Design for the worst case first**: the longest name, Chinese, a big number,
+  forty items, the error, a 1280 by 720 laptop. Truncate a name, never a number
+  or an action.
+- **A list has one left edge and one right edge.** Heading, icons, labels, lines
+  and trailing marks keep to them. Only a hover background reaches past, by its
+  own padding. A rounded row takes no underline.
+- **Actions a row shows on hover take no room until then**, so nothing at rest
+  explains an empty right end. They come in over the end of the row's text and
+  never push it.
+- **What arrives late goes last, or has its rows waiting.** A list from a second
+  request that lands above other rows pushes them away from the pointer. Put it
+  under everything else (an organization's pages in the Settings rail), or hold
+  the few rows it is known to bring, only while they are on their way.
+- **A warning waits for everything it depends on.** Drawn from the first of two
+  answers, it shows, moves the page and is taken back.
+- **When two columns stack, the settings come first.** The short choices of the
+  side column go above the long content, or nobody on a narrow window finds them.
+- **A page that can be framed or sit beside a panel measures its container**, not
+  the window (`@container`): the window is wide while the page is not.
+- **A bar that floats over a page has its height kept free at the page's end**,
+  so it never covers the last row.
+- **Pages of one kind share one frame**: the same width, title line, tabs and
+  place for the main button (Drive and a knowledge base).
+- **One spacing scale**: 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48. The gap
+  inside a group is smaller than the gap between groups; when both look the same
+  the grouping is gone.
+
+Two browser checks hold what can be measured. `web/e2e/layout-stability.spec.js`
+has the screens: nothing outside its box, nothing that moves as it is pressed.
+`web/e2e/dialog-gallery.spec.js` has every dialog. Both use `expectFits` and
+`expectStill` (`web/e2e/helpers/layout.js`); a new screen or state adds a case.
+
+## Dialogs
+
+- **The title and the buttons are always on screen.** Only the middle can scroll,
+  and in a form or a confirmation it does not need to: at 1280 by 720, in either
+  language, in its tallest state, a centred one fits whole. A picker's list or a
+  box to paste into may scroll inside itself, and so may a form held at one
+  height so that its own choices do not move (`fixedHeight`).
+- **Dialog or drawer: does the reader still need the page behind it?** If they
+  answer and carry on, it is a centred dialog: a confirmation, a short form,
+  anything risky, since a panel at the side is easy to overlook. If they work
+  beside the page, it is a side drawer: the details of one item in a list, read
+  one after another (an order). The one exception is a form with no limit to its
+  length, as a connector's headers and variables have none, which is a drawer
+  because a centred one would grow with every row and then scroll. A choice
+  about one control is a popover; a long task that needs nothing from the page
+  is a page of its own.
+- **Too tall is no reason for a drawer.** Cut it: put two short choices side by
+  side, let a long list scroll in its own box, say a thing once. A drawer that
+  stands half empty, its buttons far from what they act on, was a dialog.
+- **A drawer** is `ModalShell anchor="side"` or `DialogContent
+  variant="drawer"`. Its middle scrolls under a fixed title and over fixed
+  buttons.
+- **The top edge does not move.** A dialog opens a little above the middle and
+  then grows and shrinks from its bottom edge only.
+- **A refusal goes beside the buttons**, through the `message` of `ModalShell` or
+  `DialogFooter`, where the reader is already looking. In the body it pushes the
+  form and can land out of sight.
+  A control at the footer's other end (Back, a test) goes in `footerStart`
+  (`start`), so the refusal lands between the two and moves neither.
+- **A dialog keeps the layout it opened in**, a phone's sheet or a centred panel,
+  until it closes: swapped while it is open, a half-typed form was lost.
+- Use one of those two shells, never a hand-built overlay, and `Button` in the
+  footer. Each dialog is in the gallery in its tallest state,
+  `web/src/components/ui/__preview__/dialogCases.tsx`: add yours, and the check
+  above measures it.
+
+## Arrows
+
+An arrow says what a press will do, so it has three meanings and no others:
+
+| Press | Arrow |
+|---|---|
+| Opens something here | `FoldArrow`: right while shut, turned down while open |
+| Opens a menu | down, and it never turns |
+| Goes to a page | right, at the row's end |
+
+`FoldArrow` (`web/src/components/ui/fold-arrow.tsx`) is the one arrow that turns,
+beside the `Disclosure` it opens. It stands beside the words it opens, and last in
+the row only where the whole row opens and has no actions of its own. Turning a
+chevron by hand fails lint.
+
+## Buttons
+
+Controls beside each other share one height, one shape and one text size, and an
+icon lines up with the words of its row. The height is a `size` of `Button`,
+never a class, which fails lint: `default` 40px, `sm` 36px in a form or dialog,
+`compact` 32px beside a page or section title (`HeaderButton` is this size), `xs`
+28px in a row.
+
 ## Motion
 
 Motion says something changed: it arrived, left, opened, closed or was pressed.
@@ -231,7 +355,7 @@ Curves: `EASE_OUT` (`--ease-out`), fast out with a long settle, for nearly
 everything; `EASE_REVEAL` (`--ease-reveal`) for a fade that must not pop, such
 as streamed text, which `EASE_OUT` has at half opacity a tenth of the way in;
 `EASE_COLLAPSE` (`--ease-collapse`) for a tall box closing, so the content
-under it does not leap. Springs: `SPRING_FOLD` (disclosures, chevrons),
+under it does not leap. Springs: `SPRING_FOLD` (disclosures),
 `SPRING_SNAPPY` (live rows), `SPRING_INDICATOR` (knobs, sliding markers) and
 `SPRING_DRAG` (whatever a finger lets go of), each damped to at least 0.85 of
 critical, so nothing overshoots. Tailwind's bare `transition` and
@@ -375,7 +499,10 @@ its screen rather than opening.
 
 ## Empty states
 
-Dot-grid texture is reserved for empty states only — never behind content.
+An empty page starts the job itself: what will be here in a few words, and the
+button that makes the first one. Never instructions for doing it somewhere else.
+
+Dot-grid texture is reserved for empty states only, never behind content.
 
 ## Working rules
 
@@ -392,4 +519,5 @@ Dot-grid texture is reserved for empty states only — never behind content.
 5. When in doubt, remove decoration rather than add it.
 6. Check alignment by looking at it: a screenshot of the real surface, in both
    themes, at the widths it ships at. A reserved column or an edge a few px
-   off reads fine in the markup and wrong on screen.
+   off reads fine in the markup and wrong on screen. Look at every state, not
+   the one that loads first: empty, loading, long, failed, offline, in Chinese.
