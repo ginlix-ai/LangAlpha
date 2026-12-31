@@ -1,16 +1,12 @@
 /**
  * The nav tree's small marks, shared by its rows and the sidebar's Bots
- * section: a thread's run state (spinner, ring, dot), the unread dot, the
- * disclosure chevron, and the columns a thread row's glyph and title sit in.
+ * section: a thread's run state (spinner, ring, dot), the unread dot, and the
+ * columns a thread row's glyph and title sit in.
  */
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
 import { useThreadFlags } from '@/lib/threadLifecycle/store';
-
-// The disclosure chevron turns a quarter when its row opens. A CSS transition,
-// so a remount renders at the resting angle and only a toggle turns it.
-export const CHEVRON_CLASS = 'h-4 w-4 transition-transform duration-fold';
 
 /** A workspace's thread title starts here, past the glyph column under its
  *  folder icon. */

@@ -5,8 +5,9 @@
  */
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import type { useApproveAlways } from '@/hooks/useAutoApprove';
 import { cn } from '@/lib/utils';
 import Markdown from '../Markdown';
@@ -61,7 +62,7 @@ export function HandoffBrief({ question, className }: { question: string; classN
           className="mt-1.5 inline-flex cursor-pointer items-center gap-[3px] rounded-sm text-xs font-medium text-(--color-text-primary) underline-offset-2 hover:underline"
         >
           {expanded ? t('chatView:chat.analystCard.briefLess') : t('chatView:chat.analystCard.briefMore')}
-          <ChevronDown aria-hidden className={cn('h-3 w-3 transition-transform motion-reduce:transition-none', expanded && 'rotate-180')} />
+          <FoldArrow open={expanded} className="size-3" />
         </button>
       )}
     </>

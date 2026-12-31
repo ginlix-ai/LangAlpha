@@ -267,5 +267,3 @@
   color: var(--color-text-tertiary);
 }
 .order-technical:hover { color: var(--color-text-primary); }
-.order-technical svg { transition: transform var(--motion-quick) var(--ease-out); }
-.order-technical[aria-expanded='true'] svg { transform: rotate(90deg); }

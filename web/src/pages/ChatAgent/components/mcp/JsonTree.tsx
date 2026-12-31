@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 
 /**
  * A collapsible view of a JSON value. Containers open by default down to
@@ -64,10 +64,7 @@ function JsonNode({ value, depth, openDepth, label }: { value: unknown; depth: n
         className="inline-flex items-center gap-0.5 -ml-4 hover:opacity-80 text-left"
         aria-expanded={open}
       >
-        <ChevronRight
-          className="h-3 w-3 shrink-0 transition-transform duration-fold"
-          style={{ color: 'var(--color-text-tertiary)', transform: open ? 'rotate(90deg)' : 'rotate(0deg)' }}
-        />
+        <FoldArrow open={open} className="size-3 text-(--color-text-tertiary)" />
         <span>
           {keyEl}
           <span>{openBrace}</span>

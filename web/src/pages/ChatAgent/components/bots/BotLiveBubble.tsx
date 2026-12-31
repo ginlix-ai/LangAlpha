@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Circle } from 'lucide-react';
+import { Circle } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { SwapCell } from '@/components/ui/crossfade';
 import { TextShimmer } from '@/components/ui/text-shimmer';
@@ -246,7 +247,7 @@ export function BotLiveBubble({ turn, steps, since, waiting, busy, activity, lat
           {since !== undefined && !waiting && <ElapsedClock startedAt={since} className={CLOCK_IN_META} />}
         </span>
       )}
-      <ChevronDown aria-hidden className="bot-live-chevron" data-open={open || undefined} />
+      <FoldArrow open={open} className="size-3 bot-live-chevron" />
     </>
   );
 

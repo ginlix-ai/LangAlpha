@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isSameDay, type CalendarDate } from '@internationalized/date';
 import { CalendarDays } from 'lucide-react';
-import { Button } from 'react-aria-components';
+import { Button as AriaButton } from 'react-aria-components';
 import {
   Calendar,
   CalendarCell,
@@ -103,14 +103,14 @@ export default function DateTimePicker({ value, onChange, timeZone, passed, labe
 
   return (
     <PopoverTrigger isOpen={open} onOpenChange={onOpenChange}>
-      <Button
+      <AriaButton
         className="automation-moment-field flex h-9 w-full max-w-64 items-center gap-2 rounded-md border px-3 text-sm"
         data-empty={at ? undefined : ''}
         aria-labelledby={labelledBy ? `${labelledBy} ${valueId}` : undefined}
       >
         <CalendarDays aria-hidden="true" />
         <span id={valueId}>{at ? formatMoment(at, locale, timeZone) : t('automation:pickMoment')}</span>
-      </Button>
+      </AriaButton>
       <Popover placement="bottom start" offset={6} containerPadding={16} className="automation-moment-popover">
         <PopoverDialog aria-label={t('automation:pickMoment')} className="p-0">
           <div className="automation-moment-picks">

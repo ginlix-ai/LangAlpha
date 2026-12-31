@@ -7,6 +7,8 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { buttonClass } from '@/components/ui/button-class';
+import { cn } from '@/lib/utils';
 import { apiErrorDetailMessage } from '@/api/errors';
 import { useChatBots, useMyBotPlaces, usePlaceBot, type PlaceBot } from '@/hooks/useBotSeats';
 import { useBotOwnerFaces } from '@/hooks/useBotOwnerFaces';
@@ -94,7 +96,7 @@ export function ChatBotsButton({ workspaceId, threadId }: { workspaceId: string 
   );
 }
 
-/** "Bots N" with the group chats on a shared workspace's page: the
+/** A bot and a number with the group chats on a shared workspace's page: the
  *  person's own bots there. Only for someone who may bring bots, while the
  *  workspace lets them. */
 export function WorkspaceBotsButton({ workspaceId, className }: { workspaceId: string; className?: string }) {
@@ -127,7 +129,8 @@ export function WorkspaceBotsButton({ workspaceId, className }: { workspaceId: s
     <BotsPanel
       count={rows.length}
       align="center"
-      buttonClassName={`tap-target inline-flex items-center gap-1.5 rounded-full border border-(--color-border-muted) text-(--color-text-secondary) px-2.5 py-1 text-xs font-medium press hover:bg-(--color-bg-hover) data-[state=open]:bg-(--color-bg-hover) focus-visible:ring-2 focus-visible:ring-ring ${className ?? ''}`}
+      buttonClassName={cn(buttonClass({ variant: 'ghost', size: 'compact' }), 'text-(--color-text-secondary) data-[state=open]:bg-(--color-bg-hover)', className)}
+      asCount
       title={t('workspaces:sharedWorkspace.bots.workspaceTitle')}
       bots={rows}
       addable={addable}

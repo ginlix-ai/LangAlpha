@@ -470,14 +470,13 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
           <span className="min-w-0 flex-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             {t('pageViewer:comments.deleteConfirm')}
           </span>
-          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setConfirming(false)}>
+          <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
             {t('common.cancel')}
           </Button>
           <Button
             type="button"
-            size="sm"
+            size="xs"
             variant="destructive"
-            className="h-7 px-2.5 text-xs"
             disabled={busy}
             onClick={() => void run(async () => {
               await owner.actions.remove(comment);
@@ -537,8 +536,8 @@ function QueuedRow({ comment, besideThreadId, pending, sendNow, onSend }: {
       {sendNow && (
         <Button
           type="button"
-          size="sm"
-          className="ml-auto h-6 shrink-0 gap-1 rounded-md px-2 text-xs"
+          size="xs"
+          className="ml-auto shrink-0"
           // Held while the send goes, without the faded look of a control that cannot act.
           aria-disabled={pending || sendNow === 'waiting' || undefined}
           onClick={() => {

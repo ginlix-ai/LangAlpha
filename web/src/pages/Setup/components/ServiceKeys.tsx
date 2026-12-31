@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, CircleCheck } from 'lucide-react';
+import { CircleCheck } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
-import { cn } from '@/lib/utils';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import type { SetupKey, SetupStatus } from '@/api/setup';
 import { useSearchPreference } from '@/hooks/useSearchPreference';
 import { SearchProviderSelect } from '@/pages/Settings/components/SearchProviderSelect';
@@ -103,7 +103,7 @@ export function PageReadingKeys({ status, draft }: Props) {
         className="inline-flex items-center gap-1.5 text-sm text-(--color-text-secondary) hover:text-(--color-text-primary)"
       >
         {t('setup:services.fetchToggle')}
-        <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-180')} />
+        <FoldArrow open={open} />
       </button>
       <Disclosure open={open} id={panelId}>
         <div className="flex flex-col gap-3 pt-3">

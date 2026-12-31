@@ -539,8 +539,8 @@ export function PublishReview({ owned, statusQuery, scout, workspaceId, name, dr
             {shared && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+                size="xs"
+                className="shrink-0"
                 onClick={stop}
                 disabled={busy || lockedOut}
               >

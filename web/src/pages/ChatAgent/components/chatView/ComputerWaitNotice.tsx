@@ -87,7 +87,7 @@ function WaitRow({ busy = false, title, ways = [], children }: {
       tone="warning"
       title={title}
       actions={ways.length > 0 && ways.map((way) => (
-        <Button key={way.label} size="sm" variant="outline" className="tap-target" onClick={way.onClick}>{way.label}</Button>
+        <Button key={way.label} size="compact" variant="outline" onClick={way.onClick}>{way.label}</Button>
       ))}
     >
       {children}

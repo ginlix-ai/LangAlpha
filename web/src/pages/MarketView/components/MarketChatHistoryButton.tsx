@@ -128,7 +128,7 @@ export default function MarketChatHistoryButton({
             {activeTitle}
           </span>
           <ChevronDown
-            className="h-3 w-3 shrink-0 transition-transform group-data-[state=open]:rotate-180"
+            className="h-3 w-3 shrink-0"
             style={{ color: 'var(--color-text-tertiary)' }}
           />
         </button>

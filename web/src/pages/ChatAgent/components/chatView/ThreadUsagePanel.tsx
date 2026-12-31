@@ -1,8 +1,9 @@
 import { Fragment, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowUpRight, ChevronDown, ChevronRight, Database, GitFork, Globe, type LucideIcon, MessageSquare, Monitor } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Database, GitFork, Globe, type LucideIcon, MessageSquare, Monitor } from 'lucide-react';
 import { usePortalHost } from '@/components/AccountPortal/PortalHost';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { InfoHint } from '@/components/ui/info-hint';
 import { PopoverClose } from '@/components/ui/popover';
@@ -502,7 +503,7 @@ function Folded({ label, tokens, children }: { label: string; tokens: number; ch
         onClick={() => setOpen(!open)}
         className="tap-target flex w-full items-center gap-1.5 rounded-md py-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <ChevronDown aria-hidden="true" className={cn('size-3.5 flex-none text-(--color-text-tertiary) transition-transform', !open && '-rotate-90')} />
+        <FoldArrow open={open} className="flex-none text-(--color-text-tertiary)" />
         <span className="min-w-0 flex-1">{label}</span>
         <span className="flex-none text-(--color-text-tertiary)">
           {t('chatView:chat.usagePanel.included', { amount: compactNumber(tokens, locale) })}

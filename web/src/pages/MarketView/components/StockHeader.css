@@ -390,15 +390,6 @@
     cursor: pointer;
   }
 
-  .stock-metrics-toggle-icon {
-    transition: transform var(--motion-fold) var(--ease-out);
-    transform: rotate(0deg);
-  }
-
-  .stock-metrics-toggle-icon--open {
-    transform: rotate(180deg);
-  }
-
   /* Remove the border-top from metrics since the toggle row now has it */
   .stock-metrics {
     border-top: none;

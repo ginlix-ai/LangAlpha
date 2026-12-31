@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import { weekdayInitials } from '@/pages/Automations/utils/time';
@@ -258,10 +259,7 @@ export function MoreToggle({ open, summary }: { open: boolean; summary: string }
         style={{ color: open ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
       >
         {t('automation:moreOptions')}
-        <ChevronRight
-          className="h-[7px] w-[7px] transition-transform duration-fold"
-          style={{ transform: open ? 'rotate(90deg)' : undefined }}
-        />
+        <FoldArrow open={open} className="size-[7px]" />
       </span>
       {!open && (
         <span

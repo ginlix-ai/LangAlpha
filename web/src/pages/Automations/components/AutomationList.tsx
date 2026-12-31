@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from '@/lib/framer';
-import { ChevronRight } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
+
 import { useHomeTimezone } from '@/hooks/useHomeTimezone';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { relativeTime } from '@/lib/format';
-import { cn } from '@/lib/utils';
 import type { Automation } from '@/types/automation';
 import type { TriggerReading } from '@/packs/slots/automations';
 import { scheduleLine } from '../utils/schedule';
@@ -135,7 +135,7 @@ export function AutomationList({ groups, readings, selectedId, onSelect, keyboar
                 aria-expanded={open}
                 onClick={() => setFinishedOpen((v) => !v)}
               >
-                <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />
+                <FoldArrow open={open} className="size-3" />
                 {t(GROUP_LABEL_KEY[group])}
                 <span className="automations-list-count">{items.length}</span>
               </button>

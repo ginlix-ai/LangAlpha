@@ -332,7 +332,6 @@ html.desktop-mac .sidebar-history {
   height: 12px;
   flex-shrink: 0;
   opacity: 0;
-  transition: rotate var(--motion-fold) var(--ease-out), opacity var(--motion-quick) var(--ease-out);
 }
 
 /* A folded section's rows stay mounted, so the header reads off them whether

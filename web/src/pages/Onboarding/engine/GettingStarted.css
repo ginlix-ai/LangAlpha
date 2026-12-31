@@ -58,19 +58,6 @@
   color: var(--color-text-tertiary);
 }
 
-.sidebar-guide-chevron {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  color: var(--color-text-tertiary);
-  transform: rotate(-90deg);
-  transition: transform var(--motion-fold) var(--ease-out);
-}
-
-.sidebar-guide-head[aria-expanded='true'] .sidebar-guide-chevron {
-  transform: none;
-}
-
 /* Folds by animating the row track, so the list keeps its natural height. */
 .sidebar-guide-body {
   min-height: 0;
@@ -178,7 +165,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-guide-chevron,
   .sidebar-guide-body,
   .sidebar-guide-ring-arc {
     transition: none;

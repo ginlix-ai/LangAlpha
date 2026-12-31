@@ -1,6 +1,7 @@
 import React, { useState, useId } from 'react';
-import { Info, List, ChevronDown } from 'lucide-react';
+import { Info, List } from 'lucide-react';
 import { TickerLogo } from '@/components/TickerLogo';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { SymbolSwitcher } from './SymbolSwitcher';
 import { HeaderPill } from './HeaderPill';
 import { ExtendedHoursPair } from './ExtendedHoursPair';
@@ -146,7 +147,7 @@ const StockHeader = ({ symbol, quote: live, onToggleOverview, onOpenWatchlist, w
           aria-expanded={!metricsCollapsed}
         >
           <span>{metricsCollapsed ? t('marketView:header.showMetrics') : t('marketView:header.hideMetrics')}</span>
-          <ChevronDown size={14} className={`stock-metrics-toggle-icon${metricsCollapsed ? '' : ' stock-metrics-toggle-icon--open'}`} />
+          <FoldArrow open={!metricsCollapsed} />
         </button>
         {onOpenWatchlist && (
           <button className="stock-metrics-watchlist-pill tap-target" onClick={onOpenWatchlist}>

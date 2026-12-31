@@ -27,6 +27,7 @@ import type { ProvenanceSourceType } from '@/types/sse';
 import { formatBytes, formatCredits, formatTimestamp } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { AnimatedTabs } from '@/components/ui/animated-tabs';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
 import { useWorkspaceFolders } from '@/pages/ChatAgent/contexts/WorkspaceContext';
 import { isTaskAgentId } from '@/pages/ChatAgent/utils/agentId';
@@ -342,11 +343,7 @@ export default function SourcesPanel({
                 aria-label={`${groupLabel} — ${t(collapsed ? 'chatView:chat.sources.expand' : 'chatView:chat.sources.collapse')}`}
                 className="pf-sources-group-head mb-1.5 flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left outline-hidden transition-colors hover:bg-(--color-bg-subtle) focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {collapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0" style={TERTIARY} />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" style={TERTIARY} />
-                )}
+                <FoldArrow open={!collapsed} className="text-(--color-text-tertiary)" />
                 <span className="text-xs font-semibold uppercase tracking-wide open-style:label-text" style={TERTIARY}>
                   {groupLabel}
                 </span>

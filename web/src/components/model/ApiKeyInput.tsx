@@ -108,8 +108,8 @@ export function ApiKeyInput({
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
+            size="icon-compact"
+            className="absolute right-1 top-1/2 -translate-y-1/2"
             onClick={() => setVisible((v) => !v)}
             aria-label={visible ? t("setup:hideKey") : t("setup:showKey")}
             tabIndex={0}
@@ -127,11 +127,10 @@ export function ApiKeyInput({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={testDisabled || testState === "loading" || !value}
             onClick={handleTest}
             title={testDisabled ? t("setup:testUnavailable") : undefined}
-            className="shrink-0 self-start sm:self-auto h-10"
+            className="shrink-0 self-start sm:self-auto px-3"
           >
             {testState === "loading" && (
               <>

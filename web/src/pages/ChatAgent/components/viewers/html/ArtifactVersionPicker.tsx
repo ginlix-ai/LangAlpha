@@ -84,10 +84,10 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
               type="button"
               data-artifact-version-picker=""
               variant="outline"
-              size="sm"
+              size="compact"
               aria-label={name}
               title={t('filePanel:pageVersions')}
-              className="h-[30px] gap-1 px-2 text-xs sm:px-2.5"
+              className="px-2 text-xs sm:px-2.5"
             >
               {face}
               <ChevronDown className="h-3.5 w-3.5" />

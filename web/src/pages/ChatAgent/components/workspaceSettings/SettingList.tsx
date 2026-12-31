@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { EnabledToggle, ListEmpty } from '@/components/mcp/McpPrimitives';
 import { GroupToggle } from './GroupToggle';
 
@@ -141,7 +141,7 @@ function Group({
             disabled={searching}
             onClick={() => onFlip(!open)}
           >
-            <ChevronRight className="wss-chevron" aria-hidden />
+            <FoldArrow open={open} className="text-(--color-text-tertiary)" />
             <span className="truncate">{group.title}</span>
             <span className="wss-count">
               {on === total

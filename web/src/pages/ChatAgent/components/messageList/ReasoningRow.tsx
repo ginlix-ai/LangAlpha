@@ -1,8 +1,8 @@
 import React, { memo, useEffect, useMemo, useState, useRef, useId } from 'react';
-import { motion } from '@/lib/framer';
-import { Brain, ChevronDown } from 'lucide-react';
+import { Brain } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { TextShimmer } from '@/components/ui/text-shimmer';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { RollingText } from '@/components/ui/rolling-text';
 import { useAnimatedText } from '@/components/ui/animated-text';
 import Markdown from '../Markdown';
@@ -12,7 +12,6 @@ import { formatThoughtFor } from '@/lib/elapsed';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumber } from '@/lib/format';
 import { useNow } from '@/hooks/useNow';
-import { SPRING_FOLD } from '@/lib/motion';
 import { FoldPanel } from './FoldPanel';
 import { MoreInFlight, RowIcon } from './ActivityRowParts';
 import { SwapCell } from '@/components/ui/crossfade';
@@ -156,14 +155,7 @@ export const ReasoningRow = memo(function ReasoningRow({ item, defaultExpanded =
           {titleNode}
           <MoreInFlight />
           {hasContent && (
-            <motion.div
-              animate={{ rotate: expanded ? 90 : 0 }}
-              transition={SPRING_FOLD}
-              className="shrink-0 inline-flex items-center"
-              style={{ opacity: 0.6, alignSelf: 'center' }}
-            >
-              <ChevronDown className="h-3 w-3 -rotate-90" />
-            </motion.div>
+            <FoldArrow open={expanded} className="size-3 self-center opacity-60" />
           )}
         </button>
         <FoldPanel open={expanded && hasContent}>

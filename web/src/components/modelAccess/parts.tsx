@@ -173,10 +173,13 @@ export function QuietNote({ children, className }: { children: React.ReactNode; 
 
 /** A labelled card of rows, as Model access groups its connections; a
  *  group with no rows says `empty` in their place, or nothing without it. */
-export function Group({ title, children, empty, subgrid = false }: {
+export function Group({ title, children, empty, loading = false, subgrid = false }: {
   title?: string;
   children: React.ReactNode;
   empty?: string;
+  /** The rows are still being read: one row's room is held for them, and
+   *  nothing is said to be missing yet. */
+  loading?: boolean;
   /** Lays its rows on the columns of the grid it sits in, so the rows of
    *  cards stacked in that grid line up with each other. */
   subgrid?: boolean;
@@ -195,6 +198,8 @@ export function Group({ title, children, empty, subgrid = false }: {
       )}
       {rows.length > 0 ? (
         <ul className={cn(ROW_CARD, subgrid && 'col-span-full grid grid-cols-subgrid')}>{rows}</ul>
+      ) : loading ? (
+        <div className={cn(ROW_CARD, 'h-16 animate-pulse', subgrid && 'col-span-full')} aria-busy="true" />
       ) : empty && (
         <QuietNote className={cn(subgrid && 'col-span-full')}>{empty}</QuietNote>
       )}

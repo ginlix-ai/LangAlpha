@@ -111,12 +111,8 @@ export function ModelSelector({
     <div className="flex flex-col gap-1.5">
       {label && <label
         htmlFor={id}
-        className="block font-medium"
-        style={{
-          fontSize: "0.875rem",
-          fontWeight: 500,
-          color: "var(--color-text-secondary)",
-        }}
+        className="block text-[0.8125rem] font-medium"
+        style={{ color: "var(--color-text-primary)" }}
       >
         {label}
         {required && (

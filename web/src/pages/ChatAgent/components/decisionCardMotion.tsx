@@ -1,10 +1,11 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
 import { HeldChildren } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { motion, type ValueAnimationTransition } from '@/lib/framer';
 import { followHeight } from '@/lib/followHeight';
-import { DURATION, EASE_COLLAPSE, EASE_OUT, SPRING_FOLD, TWEEN } from '@/lib/motion';
+import { DURATION, EASE_COLLAPSE, EASE_OUT, TWEEN } from '@/lib/motion';
 import { useMotionSafe } from '@/lib/reducedMotion';
+import { cn } from '@/lib/utils';
 
 /**
  * The motion of the transcript's decision cards (approvals, questions,
@@ -140,14 +141,6 @@ export function FoldChevron({
   className?: string;
 }): React.ReactElement {
   return (
-    <motion.span
-      aria-hidden
-      className="inline-flex shrink-0"
-      initial={false}
-      animate={{ rotate: open ? 90 : 0 }}
-      transition={SPRING_FOLD}
-    >
-      <ChevronRight className={className} style={{ color: 'var(--color-icon-muted)' }} />
-    </motion.span>
+    <FoldArrow open={open} className={cn('text-(--color-icon-muted)', className)} />
   );
 }

@@ -1,7 +1,8 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { motion, AnimatePresence } from "@/lib/framer"
-import { ChevronRight, Lightbulb } from "lucide-react"
+import { FoldArrow } from "@/components/ui/fold-arrow"
+import { Lightbulb } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { TWEEN } from "@/lib/motion"
 import { BACKGROUND_AUTO } from "@/lib/modelPreferences"
@@ -101,13 +102,7 @@ export function ModelTierConfig({
             <span className="text-sm font-medium flex-1">
               {copy.explainerTitle}
             </span>
-            <ChevronRight
-              className={cn(
-                "h-4 w-4 shrink-0 transition-transform duration-fold",
-                explainerOpen && "rotate-90",
-              )}
-              style={{ color: "var(--color-text-tertiary)" }}
-            />
+            <FoldArrow open={explainerOpen} className="size-4 text-(--color-text-tertiary)" />
           </button>
 
           <AnimatePresence initial={false}>

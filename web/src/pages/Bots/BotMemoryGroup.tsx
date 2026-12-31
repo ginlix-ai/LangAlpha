@@ -8,15 +8,15 @@
  */
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight } from 'lucide-react';
+
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { useBotMemory, useChangeBotMemory } from '@/hooks/useBotMemory';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { relativeTime } from '@/lib/format';
-import { cn } from '@/lib/utils';
 import type { BotMemoryFile } from '@/types/botMemory';
 import { SettingsCardBody, SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
 import { LIST_KEY, hasHeader, memoryBody, memoryLine, memoryTitle } from './botMemoryFiles';
@@ -200,7 +200,7 @@ function MemoryFileRow({ id, file, there, name, editable, open, onToggle, onOpen
         {file.modified_at && (
           <span className="settings-machine-desc shrink-0 whitespace-nowrap">{relativeTime(file.modified_at, locale, now)}</span>
         )}
-        <ChevronRight aria-hidden="true" className={cn('settings-row-chevron transition-transform', open && 'rotate-90')} />
+        <FoldArrow open={open} className="settings-row-chevron" />
       </button>
       <Disclosure id={bodyId} open={open} className="bot-memory-open">
         {state.held ? (

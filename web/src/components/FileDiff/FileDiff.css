@@ -17,16 +17,6 @@
 }
 .file-diff > summary::-webkit-details-marker { display: none; }
 .file-diff > summary code { min-width: 0; font-family: var(--font-mono); color: var(--color-text-primary); overflow-wrap: anywhere; }
-.file-diff-chevron {
-  flex-shrink: 0;
-  width: 12px;
-  height: 12px;
-  margin-left: -2px;
-  color: var(--color-text-quaternary);
-  transition: transform var(--motion-quick) var(--ease-out);
-}
-.file-diff[open] > summary .file-diff-chevron { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .file-diff-chevron { transition: none; } }
 .file-diff-kind { flex-shrink: 0; min-width: 56px; font-size: 0.6875rem; color: var(--color-text-tertiary); }
 .file-diff-mode { flex-shrink: 0; margin-left: auto; font-size: 0.6875rem; color: var(--color-text-tertiary); }
 .file-diff-note {

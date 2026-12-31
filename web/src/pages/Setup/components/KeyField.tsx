@@ -86,8 +86,7 @@ export function KeyField({ setupKey, label, description, draft, onDraft, error }
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-10 shrink-0 text-(--color-text-secondary)"
+              className="shrink-0 text-(--color-text-secondary) px-3"
               onClick={() => {
                 onDraft('');
                 setReplacing(false);

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import Markdown from '../Markdown';
 import { useUnclip } from './useUnclip';
 import {
@@ -252,10 +253,7 @@ function StructuredResultBlock({
           className="flex items-center gap-1 text-xs transition-opacity hover:opacity-80"
           style={CONTROL_STYLE}
         >
-          <ChevronRight
-            className="h-3 w-3 transition-transform"
-            style={{ transform: showRaw ? 'rotate(90deg)' : undefined }}
-          />
+          <FoldArrow open={showRaw} className="size-3" />
           {showRaw ? t('chatView:chat.hideRawJson') : t('chatView:chat.showRawJson')}
         </button>
       </div>

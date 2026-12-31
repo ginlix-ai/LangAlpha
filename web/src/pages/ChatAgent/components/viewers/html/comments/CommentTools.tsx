@@ -67,7 +67,7 @@ const HALVES: Record<NonNullable<CommentToolsProps['variant']>, Half> = {
   crumb: { button: 'page-comment-half', modeOn: 'is-on', listOn: 'is-open', words: 'page-comment-mode-words' },
   // The bar's other actions; on a phone the word folds away like theirs.
   bar: {
-    button: buttonClass({ variant: 'outline', size: 'sm', className: 'h-[30px] gap-1.5 px-2 text-xs sm:px-2.5' }),
+    button: buttonClass({ variant: 'outline', size: 'compact', className: 'px-2 text-xs sm:px-2.5' }),
     slot: buttonSlot('outline'),
     slotOn: buttonSlot('default'),
     modeOn: 'is-on',

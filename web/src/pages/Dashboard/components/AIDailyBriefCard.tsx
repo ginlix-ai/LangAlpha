@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { Loader } from '@/components/ui/loader';
@@ -216,11 +216,7 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
               }}
             >
               {t('dashboard:brief.earlierToday', { count: older.length })}
-              <ChevronDown
-                size={11}
-                className="transition-transform"
-                style={{ transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)' }}
-              />
+              <FoldArrow open={expanded} className="size-3" />
             </button>
           )}
           <button

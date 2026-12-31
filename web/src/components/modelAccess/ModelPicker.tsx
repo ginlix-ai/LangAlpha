@@ -1,13 +1,13 @@
 import { useId, useState } from 'react';
-import { ChevronDown, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { CheckboxChoice } from '@/components/ui/choice';
 import { Input } from '@/components/ui/input';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { useLocale } from '@/hooks/useLocale';
 import { createFormatter, formatTokenPrice } from '@/lib/format';
-import { cn } from '@/lib/utils';
 import { modelLabel } from '@/lib/modelLabel';
 import { isSubscriptionProvider } from '@/api/oauth';
 import type { CustomModelEntry } from '@/components/model/types';
@@ -173,7 +173,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
           ) : (
             <QuietNote>{t('models:modelAccess.models.fromList')}</QuietNote>
           )}
-          <Button type="button" variant="ghost" size="sm" onClick={picker.refresh} disabled={picker.refreshing} className="h-7 gap-1.5 px-2 text-xs">
+          <Button type="button" variant="ghost" size="xs" onClick={picker.refresh} disabled={picker.refreshing}>
             <RefreshCw aria-hidden="true" className="h-3 w-3" />
             {t('models:modelAccess.models.refresh')}
           </Button>
@@ -189,10 +189,9 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="xs"
                 onClick={picker.selectAllReady}
                 disabled={picker.ready.every((r) => picker.selected.has(r.name))}
-                className="h-7 px-2 text-xs"
               >
                 {t('models:modelAccess.models.selectAll')}
               </Button>
@@ -269,7 +268,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
               className="inline-flex items-center gap-1 self-start text-xs font-medium hover:opacity-80"
               style={{ color: 'var(--color-text-secondary)' }}
             >
-              <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', showAll && 'rotate-180')} />
+              <FoldArrow open={showAll} />
               {t(showAll ? 'models:modelAccess.models.hideAll' : 'models:modelAccess.models.showAll', { count: visibleOthers.length })}
             </button>
           <Disclosure open={showAll} id={othersId}>

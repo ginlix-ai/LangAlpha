@@ -11,9 +11,10 @@
 
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, Check, ChartCandlestick, ChevronDown, Layers } from 'lucide-react';
+import { ArrowRight, Check, ChartCandlestick, Layers } from 'lucide-react';
 
 import { buttonSlot } from '@/components/ui/button-class';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { INTERVAL_LABEL, displaySpelling } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
@@ -115,7 +116,7 @@ function LayerRow({ layer }: { layer: PublishedLayer }): React.ReactElement {
               className="tap-target mt-1 inline-flex items-center gap-1 text-[0.6875rem] text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
             >
               {open ? t('chatView:chat.chartLayerCard.showLess') : t('chatView:chat.chartLayerCard.showMore')}
-              <ChevronDown size={11} className={cn('transition-transform', open && 'rotate-180')} />
+              <FoldArrow open={open} className="size-3" />
             </button>
           )}
         </>

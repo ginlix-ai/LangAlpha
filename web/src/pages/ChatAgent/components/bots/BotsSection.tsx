@@ -16,7 +16,7 @@
 import { lazy, memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useMatch, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, ChevronsDown, MoreHorizontal, Plus, Settings2 } from 'lucide-react';
+import { MoreHorizontal, Plus, Settings2 } from 'lucide-react';
 import { useBotConversation, useBots, useBotsAtWork, useBotThreads } from '@/hooks/useBots';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLocale } from '@/hooks/useLocale';
@@ -26,6 +26,7 @@ import { withCopy } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { MountOnceOpen } from '@/components/MountOnceOpen';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import type { Bot } from '@/types/bots';
 import type { ThreadsResponse } from '@/types/api';
@@ -37,7 +38,7 @@ import { useRemoveThread } from '../../hooks/useRemoveThread';
 import {
   keepBotFolds, revealInWorkspace, setAllBotsShown, setBotFolded, useAllBotsShown, useBotFolded,
 } from '../navExpansionStore';
-import { CHEVRON_CLASS, ThreadStateMark } from '../navRowMarks';
+import { ThreadStateMark } from '../navRowMarks';
 import { NAV_MENU_PARTS, type NavMenu } from '../navMenuParts';
 import { NavTreeContext, useNavTree, useNavTreeKit } from '../navTreeKit';
 import { BotDisplayOptions } from '../NavDisplayOptions';
@@ -223,7 +224,7 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
                   onClick={() => setAllBotsShown(!allShown)}
                 >
                   <span className="flex shrink-0 justify-center" style={{ width: AVATAR_SIZE }}>
-                    <ChevronsDown className={cn('h-3.5 w-3.5', allShown && 'rotate-180')} style={{ color: 'var(--color-text-tertiary)' }} />
+                    <FoldArrow open={allShown} style={{ color: 'var(--color-text-tertiary)' }} />
                   </span>
                   <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                     {allShown ? t('nav.bots.showFewer') : t('nav.bots.moreBots', { count: unlisted })}
@@ -373,7 +374,7 @@ const BotRow = memo(function BotRow({ bot, isCurrent, behind, currentThreadId, r
     return (<>
       {isMobile && foldable && (
         <Item onSelect={toggleFold}>
-          <ChevronRight className={cn('h-4 w-4', !folded && 'rotate-90')} />
+          <FoldArrow open={!folded} className="size-4" />
           {foldLabel}
         </Item>
       )}
@@ -452,7 +453,7 @@ const BotRow = memo(function BotRow({ bot, isCurrent, behind, currentThreadId, r
                     title={foldLabel}
                     onClick={toggleFold}
                   >
-                    <ChevronRight className={cn(CHEVRON_CLASS, !folded && 'rotate-90')} style={{ color: 'var(--color-text-tertiary)' }} />
+                    <FoldArrow open={!folded} className="size-4 text-(--color-text-tertiary)" />
                   </button>
                 )}
                 {hasMenu && <div className="flex shrink-0 items-center gap-0.5">

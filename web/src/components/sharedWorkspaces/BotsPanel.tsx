@@ -8,7 +8,7 @@
  */
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown } from 'lucide-react';
+import { Bot, ChevronDown } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select } from '@/components/ui/select';
@@ -226,26 +226,31 @@ function BotName({ name, handle, yours, grow }: { name: string; handle: string; 
 /** The button that opens the panel, "Bots N" ("Bots" for none), and the panel: a popover on a
  *  desktop, a bottom sheet on a phone. It opens on the panel itself, so the
  *  field's list does not cover the bots before anyone asks for it. */
-export function BotsPanel({ count, buttonClassName, align = 'start', ...panel }: BotsPanelProps & {
+export function BotsPanel({ count, buttonClassName, asCount = false, align = 'start', ...panel }: BotsPanelProps & {
   count: number;
   buttonClassName: string;
+  /** The button is an icon and the number, its words kept as its name. */
+  asCount?: boolean;
   align?: 'start' | 'center' | 'end';
 }) {
   const { t } = useTranslation();
   const phone = useIsMobile();
+  const label = count ? t('workspaces:sharedWorkspace.bots.button', { count }) : t('workspaces:sharedWorkspace.bots.buttonNone');
   const [open, setOpen] = useState(false);
   const titleId = useId();
   const button: ReactNode = (
     <button
       type="button"
       className={buttonClassName}
+      aria-label={asCount ? label : undefined}
+      title={asCount ? label : undefined}
       aria-haspopup="dialog"
       aria-expanded={open}
       data-state={open ? 'open' : 'closed'}
       onClick={phone ? () => setOpen(true) : undefined}
       data-testid="bots-panel-button"
     >
-      <span>{count ? t('workspaces:sharedWorkspace.bots.button', { count }) : t('workspaces:sharedWorkspace.bots.buttonNone')}</span>
+      {asCount && count ? <><Bot aria-hidden className="h-3.5 w-3.5 shrink-0" /><span aria-hidden className="tabular-nums">{count}</span></> : <span>{label}</span>}
       <ChevronDown aria-hidden className="h-3 w-3 shrink-0" />
     </button>
   );
