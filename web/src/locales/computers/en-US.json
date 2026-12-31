@@ -546,9 +546,12 @@
     },
     "move": {
       "title": "Move {{name}}",
+      "titleTo": "Move {{name}} to {{target}}",
       "titleBack": "Move {{name}} back",
       "entry": "Move to another computer",
       "entryBack": "Move back to the old one",
+      "neverStarted": "You can move it once it has started.",
+      "homeBackup": "Stays on, because Home moves here too.",
       "back": "Move back",
       "to": "Move to",
       "continue": "Continue",

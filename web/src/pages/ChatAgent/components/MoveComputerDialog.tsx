@@ -41,7 +41,7 @@ import { useThisMacAvailability } from '../hooks/useRemoteControl';
 import { useTierQuota } from '../hooks/useTierQuota';
 import { useShowMove } from '../hooks/useWorkspaceMove';
 import { computerNameTakenMessage } from '../utils/computerName';
-import { liveComputers, ownConnection } from '../utils/computerStatus';
+import { homeEligibility, liveComputers, ownConnection, ownMachineOffline, statusIsConnection } from '../utils/computerStatus';
 import { denialMessage } from '../utils/denialMessage';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { createRefusalMessage } from './addComputer';
@@ -129,7 +129,11 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
       facts: makesNone ? [kinds[0].note ?? ''] : [...new Set(kinds.map((k) => k.title))],
     }] : []),
     ...computers.map((c) => {
-      const option = computerOption(t, c, sourceOf(c));
+      const card = computerOption(t, c, sourceOf(c));
+      // Its status says so: a machine of the user's own that is away, or whose setup never finished.
+      const option = ownMachineOffline(c) || (statusIsConnection(c) && !c.provider_ref) ? { ...card, disabled: true } : card;
+      // Home comes along from the primary.
+      if (computer.is_primary && homeEligibility(c).backupOff) return { ...option, disabled: true, facts: [t('computers:computer.removeHome.backupOff')] };
       const free = c.disk?.free_bytes;
       if (option.disabled || !needs || free === undefined || free >= needs.beside_bytes) return option;
       // Why it is held, in place of what it is.
@@ -177,7 +181,11 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
     cancel.mutate(from.move_id, { onSuccess: onClose });
   };
 
-  const title = <span className="block truncate" title={name}>{t((move ? move.back : step === 'back') ? 'computers:computer.move.titleBack' : 'computers:computer.move.title', { name })}</span>;
+  // Where it goes is said for as long as it is followed: a report can be read long after the pick.
+  const to = move ? computerMoveTargetName(move, computers, t) : '';
+  const titleText = (move ? move.back : step === 'back') ? t('computers:computer.move.titleBack', { name })
+    : to ? t('computers:computer.move.titleTo', { name, target: to }) : t('computers:computer.move.title', { name });
+  const title = <span className="block truncate" title={titleText}>{titleText}</span>;
   const refusedAs = apiErrorObject(refused?.error);
   const running = runningOnComputer(refused?.error);
   const heldByWork = refusedAs?.code === 'turn_active' || refusedAs?.code === 'command_running';

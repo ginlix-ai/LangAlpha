@@ -544,9 +544,12 @@
     },
     "move": {
       "title": "迁移 {{name}}",
+      "titleTo": "将 {{name}} 迁移到 {{target}}",
       "titleBack": "迁回 {{name}}",
       "entry": "迁移到其他计算机",
       "entryBack": "迁回旧计算机",
+      "neverStarted": "启动后即可迁移。",
+      "homeBackup": "Home 也会迁移到这里，因此需保持开启。",
       "back": "迁回",
       "to": "迁移到",
       "continue": "继续",

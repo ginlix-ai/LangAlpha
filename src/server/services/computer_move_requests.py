@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
-from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers import BROUGHT_KINDS, provider_class
 from src.server.database.computer import computer_capacity_lock, get_computer
 from src.server.database.computer_move import (
     begin_computer_move,
@@ -21,6 +21,7 @@ from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.workspace import get_live_workspace_ids_for_computer
 from src.server.database.workspace_file import workspace_never_backed_up
 from src.server.database.workspace_move import MoveRefused, check_moves_off
+from src.server.database.workspace_names import HOME_FOLDER
 from src.server.models.computer_move import ComputerMoveConfirm, ComputerMoveRequest
 from src.server.services import computer_allowance
 from src.server.services.background_starts import schedule_start
@@ -130,15 +131,26 @@ async def _admit(manager: Any, user_id: str, kind: str, tier: str, by_totals: bo
     )
 
 
+async def _check_target(computer: Mapping[str, Any], target_id: str, user_id: str) -> None:
+    """Refuse a computer the files could not be laid on, or Home where it comes
+    along. A machine its owner brings whose setup never finished may never
+    finish it, and what moved there would be out of reach until it did."""
+    target = await get_computer(target_id)
+    if target is None or str(target["user_id"]) != str(user_id):
+        raise MoveRefused("target_unavailable")
+    if target["kind"] in BROUGHT_KINDS and target.get("provider_ref") is None:
+        raise MoveRefused("target_unavailable")
+    if await computer_unreachable(target):
+        raise MoveRefused("target_unreachable")
+    if computer.get("is_primary") and not target["files_backup"]:
+        raise MoveRefused("not_backed_up", HOME_FOLDER)
+
+
 async def _check_across(
     computer: Mapping[str, Any], target_id: str, from_backup: bool, user_id: str
 ) -> None:
     """Refuse now what each workspace's own move would refuse later."""
-    target = await get_computer(target_id)
-    if target is None or str(target["user_id"]) != str(user_id):
-        raise MoveRefused("target_unavailable")
-    if await computer_unreachable(target):
-        raise MoveRefused("target_unreachable")
+    await _check_target(computer, target_id, user_id)
     home = get_home_workspace_id(user_id)
     here = await get_live_workspace_ids_for_computer(
         str(computer["computer_id"]), exclude_stand_in=True
@@ -177,6 +189,9 @@ async def go_on_with_move(
     needs, has = report.get("needs_bytes"), report.get("has_bytes")
     if needs is not None and has is not None and needs > has:
         raise MoveRefused("target_full")
+    if row["target_computer_id"] is not None:
+        # It may have gone away, or its backup been turned off, while they read.
+        await _check_target(computer, str(row["target_computer_id"]), user_id)
     created, target = None, row["target"]
     if row["target_computer_id"] is None:
         if not provider_class(computer["kind"]).recreatable:

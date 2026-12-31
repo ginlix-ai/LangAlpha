@@ -59,7 +59,8 @@ export function ComputerMenu({ computer, actions, onRename }: { computer: Comput
         )}
         <DropdownMenuSeparator />
         <Action icon={FolderOutput} label={t('computers:computer.move.entry')} onSelect={() => actions.move()}
-          disabled={isComputerPreparing(computer) || specChange || computer.status === 'deleted'} />
+          disabled={!computer.provider_ref || specChange || computer.status === 'deleted'}
+          detail={computer.provider_ref ? null : t('computers:computer.move.neverStarted')} />
         {computer.kept && !moving && (
           <Action icon={Undo2} label={t('computers:computer.move.entryBack')} onSelect={() => actions.move(true)} disabled={specChange}
             detail={t('computers:computer.move.oldKept', { date: monthDay(new Date(computer.kept.until), locale) })} />

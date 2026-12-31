@@ -266,6 +266,7 @@ export function RemoteControlSetup({
   busy,
   keeps,
   moving = false,
+  takesHome,
 }: {
   state: RemoteControlSetupState;
   /** The account whose files and commands the agent will use, named in the disclosure. */
@@ -277,6 +278,8 @@ export function RemoteControlSetup({
   keeps?: string;
   /** This Mac holds nothing of that computer, which moves here. */
   moving?: boolean;
+  /** Home moves here next. */
+  takesHome?: boolean;
 }) {
   const t = useHereT();
   const headingId = useId();
@@ -288,7 +291,7 @@ export function RemoteControlSetup({
       </h3>
       {phase.kind === 'ready' ? (
         // No "Use a different machine": this Mac is the only one this way adds.
-        <ReadySummary step={state.readyStep} ready={phase.ready} busy={busy} keeps={keeps} moving={moving} />
+        <ReadySummary step={state.readyStep} ready={phase.ready} busy={busy} keeps={keeps} moving={moving} takesHome={takesHome} />
       ) : phase.kind === 'restart' || (phase.kind === 'working' && state.inSteps) ? (
         <Progress state={state} />
       ) : (

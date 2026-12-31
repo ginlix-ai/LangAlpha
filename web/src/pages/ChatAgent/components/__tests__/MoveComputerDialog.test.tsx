@@ -100,6 +100,17 @@ describe('MoveComputerDialog', () => {
     expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
   });
 
+  it.each([
+    ['whose setup failed', { status: 'stopped', provider_ref: null }, false],
+    ['that is away', { status: 'stopped', ssh: { tunnel: true } }, false],
+    ['with no backup, for the primary', { files_backup: false }, true],
+  ] as [string, object, boolean][])('holds a machine of their own %s', async (_, o, primary) => {
+    computers = [ALPHA, computer('m', 'Mine', { kind: 'ssh', ...o } as Partial<Computer>)];
+    show({ ...ALPHA, is_primary: primary });
+    expect(await picker('Mine')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
+  });
+
   it('moves to the computer picked from the menu, and leaves a held one be', async () => {
     computers = [ALPHA, BETA, computer('c', 'Gamma'), computer('d', 'Delta', { status: 'starting', provider_ref: null })];
     show();
