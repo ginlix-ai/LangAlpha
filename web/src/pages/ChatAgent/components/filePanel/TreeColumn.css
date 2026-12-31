@@ -22,6 +22,13 @@
 .file-tree-row {
   @apply row-inset;
   position: relative;
+  /* A row out of view is neither styled nor laid out: ticking one of 5,000
+     files restyled all of them, seconds of a frozen page. Every row is one
+     line of this height, so the scrollbar does not move as they come in. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 1rem;
+  /* The indent guides run on through the edge above and below. */
+  overflow-clip-margin: 1px;
 }
 /* Rows rove with tabIndex -1, which the focus layer keeps quiet; the arrow
    keys still have to show where they landed. */

@@ -21,6 +21,7 @@ import { Crumbs } from './Crumbs';
 import { DriveRow } from './DriveRow';
 import { RowsSkeleton } from './RowsSkeleton';
 import { DriveViews } from './DriveViews';
+import { useNearRows } from '../useNearRows';
 import { PaneAction, PaneFrame } from './PaneFrame';
 import { SpaceTitle } from './SpaceSwitcher';
 
@@ -56,6 +57,9 @@ const SORTS: { key: SortKey; label: string; className: string }[] = [
   { key: 'modified', label: 'drive:columns.modified', className: 'drive-col-when' },
   { key: 'size', label: 'drive:columns.size', className: 'drive-col-size' },
 ];
+
+/** The first rows of a folder, more than a tall window shows, are drawn in full at once. */
+const ROWS_AT_ONCE = 50;
 
 function Columns({ sort, onSort }: { sort: SortKey; onSort: (key: SortKey) => void }) {
   const { t } = useTranslation();
@@ -104,6 +108,7 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
   const pickers = useFilePickers(dir, upload);
   const locale = useLocale();
   const sorted = entries ? sortEntries(entries, sort, locale) : [];
+  const watch = useNearRows();
   // The URL may spell the open file in another case than the listing does.
   const openKey = openPath === null ? null : drivePathKey(openPath);
 
@@ -146,8 +151,16 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
       <>
         {!compact && <Columns sort={sort} onSort={setSort} />}
         <div role="list" data-drive-rows aria-label={t('drive:listLabel')}>
-          {sorted.map((entry) => (
-            <DriveRow key={entry.id} entry={entry} compact={compact} active={openKey !== null && drivePathKey(entry.path) === openKey} drop={drop} />
+          {sorted.map((entry, i) => (
+            <DriveRow
+              key={entry.id}
+              entry={entry}
+              compact={compact}
+              active={openKey !== null && drivePathKey(entry.path) === openKey}
+              drop={drop}
+              atOnce={i < ROWS_AT_ONCE}
+              watch={watch}
+            />
           ))}
         </div>
       </>

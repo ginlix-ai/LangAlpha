@@ -265,6 +265,21 @@ body.drive-resizing iframe { pointer-events: none; }
   border-radius: var(--radius, 8px);
   transition: background-color var(--motion-quick) var(--ease-out);
 }
+/* A folder's row out of view is neither laid out nor painted. Its text is one
+   line (two when compact), so its height is known: the row's padding and its
+   lines, and the border of a memo's chip on the second. */
+.drive-row.is-entry {
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(14px + 0.8125rem * 1.5);
+  /* A touch target of its buttons is taller than the row. */
+  overflow-clip-margin: 6px;
+}
+.drive-row.is-entry.is-compact {
+  contain-intrinsic-height: auto calc(13px + 0.8125rem * 1.5 + 1rem);
+}
+.drive-row.is-entry.is-compact.is-memo {
+  contain-intrinsic-height: auto calc(15px + 0.8125rem * 1.5 + 1rem);
+}
 .drive-row:hover,
 .drive-row[data-state='open'] {
   background-color: var(--color-bg-hover);
