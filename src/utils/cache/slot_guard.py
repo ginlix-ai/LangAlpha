@@ -13,6 +13,7 @@ themselves.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Sequence
@@ -21,6 +22,9 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
+
+# Slots being given back for a cancelled admission, kept until they are.
+_giving_back: set[asyncio.Task] = set()
 
 
 @dataclass(frozen=True)
@@ -57,14 +61,31 @@ async def acquire_slot_member(
     # NX on the key just made, GT on one held longer than this admission needs.
     pipe.expire(key, ttl or stale_after, nx=True)
     pipe.expire(key, ttl or stale_after, gt=True)
-    current = int((await pipe.execute())[2])
-
-    if current > limit:
-        await redis.zrem(key, slot_id)
-        return SlotAdmission(allowed=False, current=current - 1, limit=limit)
+    asked = asyncio.ensure_future(pipe.execute())
+    try:
+        current = int((await asyncio.shield(asked))[2])
+        if current > limit:
+            await redis.zrem(key, slot_id)
+            return SlotAdmission(allowed=False, current=current - 1, limit=limit)
+    except asyncio.CancelledError:
+        # Nobody else knows this member: left there, it holds a slot until it
+        # is reaped.
+        task = asyncio.ensure_future(_give_back(redis, key, slot_id, asked))
+        _giving_back.add(task)
+        task.add_done_callback(_giving_back.discard)
+        raise
     return SlotAdmission(
         allowed=True, current=current, limit=limit, slot_id=slot_id, admitted_at=now
     )
+
+
+async def _give_back(redis, key: str, slot_id: str, asked: asyncio.Future) -> None:
+    """Once the add is answered, so the removal can't overtake it."""
+    try:
+        await asyncio.gather(asked, return_exceptions=True)
+        await redis.zrem(key, slot_id)
+    except Exception as exc:  # noqa: BLE001 - reaped in the end
+        logger.warning("Slot of a cancelled admission not given back: %s", exc)
 
 
 async def slots_held(redis, keys: Sequence[str], *, stale_after: int) -> list[int]:
