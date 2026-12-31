@@ -6,6 +6,7 @@ import random
 import ssl
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from functools import lru_cache
 from typing import TypeVar
 
@@ -27,8 +28,9 @@ _DOWNLOAD_SECONDS = 20
 _T = TypeVar("_T")
 
 
-async def run_held(work: Callable[[], _T]) -> _T:
-    """Release queued bytes on cancellation, but let an active worker finish."""
+async def run_held(work: Callable[[], _T], *, on_cancel: Callable[[], None] = lambda: None) -> _T:
+    """Release queued bytes on cancellation, but let an active worker finish,
+    which ``on_cancel`` may hurry."""
     lock = threading.Lock()
     pending = [work]
     del work
@@ -51,7 +53,10 @@ async def run_held(work: Callable[[], _T]) -> _T:
                 pending.clear()
                 task.cancel()
                 raise
-        await await_settled(task)
+        on_cancel()
+        # How the work ended is no longer the answer: the cancellation is.
+        with suppress(Exception):
+            await await_settled(task)
         raise
 
 

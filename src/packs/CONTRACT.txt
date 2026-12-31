@@ -982,6 +982,7 @@ harness.core.sandbox.SandboxGoneError
 harness.core.sandbox.SandboxTransientError
 harness.core.sandbox.SkillDelivery
 harness.core.sandbox.SyncResult
+harness.core.sandbox.TranscriptSearch
 harness.core.sandbox._DaytonaRetryPolicy
 harness.core.sandbox._hash_dict
 harness.core.sandbox._resolve_local_path

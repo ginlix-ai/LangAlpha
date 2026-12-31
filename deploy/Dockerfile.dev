@@ -32,11 +32,13 @@ FROM python:3.13-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 
-# Install system deps (curl for healthcheck, postgresql-client for DB init).
+# Install system deps (curl for healthcheck, postgresql-client for DB init,
+# ripgrep for a Grep of past conversations, transcript_rg.py).
 # tini is required so `init: true` in compose reaps orphaned browser subprocesses.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     postgresql-client \
+    ripgrep \
     tini \
     && rm -rf /var/lib/apt/lists/*
 

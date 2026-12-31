@@ -23,6 +23,7 @@ that meets it dead restarts it whatever the rows say.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -36,9 +37,9 @@ from typing import Any
 from langchain_core.messages import AnyMessage
 
 from harness.agent.transcript import TranscriptTarget, Window
-from harness.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout, WorkspaceLayout
 from harness.core.sandbox import livefs_mount
-from harness.core.sandbox.livefs_mount import CallContext, MountOutcome
+from harness.core.sandbox.livefs_mount import CallContext, MountOutcome, TranscriptSearch
 from harness.core.sandbox.livefs_runtime.protocol import GENERATIONS, MOUNT, MountError
 from src.server.database import livefs_links as links_db
 from src.server.database import livefs_tokens as db
@@ -47,6 +48,7 @@ from src.server.database.workspace_folders import workspace_folders_lock
 from src.server.services import transcripts
 from src.server.services.egress.reachability import effective_relay_base_url
 from src.server.services.livefs import outcomes, tokens
+from src.server.services.livefs.history_files import computer_history
 from src.server.services.livefs.tokens import lapsed, runs_low
 from src.server.services.livefs.tracker import MountTracker, sandbox_id
 from src.server.services.livefs.tree import POINTS, LivefsTree, MountPoint
@@ -74,6 +76,10 @@ LINK_LAYOUT = _layout(POINTS, livefs_mount.code_version())
 #: mount work. A settle holds it for as long as its sandbox script runs, and
 #: the turn can run on whatever the sandbox has meanwhile.
 TURN_LOCK_WAIT_S = 1.5
+
+#: Seconds a search of past conversations has here, its lookups and its wait
+#: for a turn included, before the sandbox's rg runs instead.
+_TRANSCRIPT_SEARCH_S = 10.0
 
 #: What a second ``serve`` right after would answer again; the rest (code a
 #: sync was still replacing, a settle holding the folders, no clear answer)
@@ -607,6 +613,31 @@ class Handle:
         self, target: TranscriptTarget, messages: Sequence[AnyMessage], *, window: Window
     ) -> TranscriptTarget | None:
         return await transcripts.save_live(target, messages, window=window)
+
+    async def search_transcripts(self, search: TranscriptSearch) -> str | None:
+        """Only where the mount serves the folder, so a Grep finds nothing
+        here that Bash would not."""
+        if (
+            f"/{WorkspaceLayout.TRANSCRIPTS_DIR}/" not in f"{search.path}/"
+            or posixpath.normpath(search.path) != search.path
+            or not self.serving
+        ):
+            return None
+        deadline = time.monotonic() + _TRANSCRIPT_SEARCH_S
+        try:
+            async with asyncio.timeout(_TRANSCRIPT_SEARCH_S):
+                history = await computer_history(self._computer_id)
+                at = history.folder_at(self._sandbox.layout.root, search.path)
+                if at is None or not self._tracker.serves(self._sandbox, at[0]):
+                    return None
+                return await at[1].search_as_rg(search, deadline)
+        except Exception:
+            logger.warning(
+                "transcript grep on computer %s goes through the mount",
+                self._computer_id,
+                exc_info=True,
+            )
+            return None
 
 
 async def restarted(computer_id: Any, sandbox_id: str) -> None:

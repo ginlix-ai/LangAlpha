@@ -120,6 +120,20 @@ class CallContext:
         return f"{self.thread_id}:{self.run_id}"
 
 
+@dataclass(frozen=True)
+class TranscriptSearch:
+    """One Grep as its rg command would run it: ``options`` then ``pattern``
+    then ``path``, from ``cwd``, both absolute. ``bound`` is how many entries
+    are read from it at most, None for all."""
+
+    options: tuple[str, ...]
+    pattern: str
+    path: str
+    cwd: str
+    output_mode: str
+    bound: int | None = None
+
+
 class MountHandle(Protocol):
     """What a tool asks of the mount around one command. The host
     implements it, since the token, the links and the save outcomes are its
@@ -155,6 +169,12 @@ class MountHandle(Protocol):
         having been trimmed from their head, where the mount serves it. The
         target as it landed, with the files it borrows from the chats it was
         forked from (``TranscriptTarget.origin``), or None when it did not."""
+
+    async def search_transcripts(self, search: TranscriptSearch) -> str | None:
+        """What rg would print for ``search``, answered by the host from the
+        files the mount serves there, since through the mount each file costs
+        a paced request. None where the sandbox's rg has to run: the path is
+        not a folder of transcripts, or the host could not answer."""
 
 
 class HistoryFiles(Protocol):

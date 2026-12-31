@@ -1,9 +1,10 @@
 """What the mount serves of past threads: each workspace's transcripts and
 the computer's thread index. Both are renders of server state, so both are
 read-only. Where the mount serves, the file tools reach them through the
-sandbox paths it links in, so a search over hundreds of megabytes runs in the
-sandbox rather than on the server; a machine it never serves gets them as
-filesystem routes instead (``history_files``).
+sandbox paths it links in, except that the server answers a Grep inside
+one transcripts folder itself, up to a byte limit (``Handle.search_transcripts``);
+a machine it never serves gets them as filesystem routes instead
+(``history_files``).
 
 Each is a ``MountRoute`` of its own, listing a directory from the stored
 digests rather than every file's content. The transcripts list as a tree, so
