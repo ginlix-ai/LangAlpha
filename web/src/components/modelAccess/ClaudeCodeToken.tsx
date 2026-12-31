@@ -9,6 +9,7 @@ import { Loader } from '@/components/ui/loader';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { useNow } from '@/hooks/useNow';
+import { ApiError } from '@/api/client';
 import { apiErrorStatus } from '@/api/errors';
 import { readOAuthError } from '@/api/oauth';
 import { useClaudeCodeComputers, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
@@ -282,7 +283,26 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
   useEffect(() => () => { run.current += 1; }, []);
 
   const pending = phase.kind === 'code' ? phase : null;
-  const now = useNow(1000, !!pending && !submitting);
+  // A limit can outlast this code. Keep it through edits and expiry, and
+  // never send a one-time code when the wait ends without another click.
+  const [limit, setLimit] = useState<{ start: number; until: number } | null>(null);
+  const retryAt = limit?.until ?? 0;
+  const now = useNow(1000, (time) => (!!pending && !submitting) || time < retryAt);
+  const cooling = now < retryAt;
+  const limitKey = pending && retryAt >= pending.deadline
+    ? 'models:modelAccess.claudeCode.signIn.limitedPastExpiry'
+    : 'models:modelAccess.claudeCode.signIn.limited';
+  const cooldown = cooling && limit
+    ? t(limitKey, { time: countdown(retryAt - Math.max(now, limit.start)) })
+    : null;
+
+  const beginCooldown = (err: unknown) => {
+    if (readOAuthError(err)?.code !== 'sign_in_rate_limited') return false;
+    const seconds = err instanceof ApiError ? err.retryAfter : null;
+    const start = Date.now();
+    setLimit({ start, until: start + (seconds ?? 60) * 1000 });
+    return true;
+  };
 
   // Coming back from claude.ai lands the cursor in the field.
   const opened = !!pending?.opened;
@@ -299,6 +319,8 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
   }
 
   const start = async () => {
+    if (cooling) return;
+    setLimit(null);
     const mine = ++run.current;
     setPhase({ kind: 'starting' });
     setCode('');
@@ -307,7 +329,9 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
     try {
       flow = await routes.start();
     } catch (err) {
-      if (run.current === mine) setPhase({ kind: 'start', failure: refusalOf(err) });
+      if (run.current !== mine) return;
+      const failure = beginCooldown(err) ? null : refusalOf(err);
+      setPhase({ kind: 'start', failure });
       return;
     }
     if (run.current !== mine) return;
@@ -319,7 +343,8 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
   const value = code.replace(/\s+/g, '');
 
   const submit = async () => {
-    if (!value || submitting) return;
+    if (!value || submitting || cooling) return;
+    setLimit(null);
     const mine = run.current;
     setSubmitting(true);
     setRefusal(null);
@@ -328,8 +353,9 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
       await routes.submit(value);
     } catch (err) {
       if (run.current !== mine) return;
-      const r = refusalOf(err);
       setSubmitting(false);
+      if (beginCooldown(err)) return;
+      const r = refusalOf(err);
       if (r.retryable) {
         setRefusal(r);
       } else {
@@ -350,10 +376,10 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
     const failure = phase.kind === 'start' ? phase.failure : null;
     return (
       <section className="flex flex-col items-start gap-3 rounded-lg p-4" style={card}>
-        <p role={failure ? 'alert' : undefined} className="min-h-10 text-sm" style={{ color: failure ? 'var(--color-loss)' : 'var(--color-text-secondary)' }}>
-          {failure ? say(t, 'models:modelAccess.claudeCode.signIn', failure) : intro}
+        <p role={cooling ? 'timer' : failure ? 'alert' : undefined} className="min-h-10 text-sm" style={{ color: cooling || failure ? 'var(--color-loss)' : 'var(--color-text-secondary)' }}>
+          {cooldown ?? (failure ? say(t, 'models:modelAccess.claudeCode.signIn', failure) : intro)}
         </p>
-        <Button type="button" onClick={start} disabled={starting || waiting} aria-busy={starting} className="gap-1.5">
+        <Button type="button" onClick={start} disabled={starting || waiting || cooling} aria-busy={starting} className="gap-1.5">
           {starting && <Loader size={14} className="text-current" />}
           {starting ? t('models:modelAccess.claudeCode.signIn.starting') : t('models:modelAccess.claudeCode.signIn.start')}
         </Button>
@@ -361,6 +387,9 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
     );
   }
 
+  const hint = limit && value
+    ? t('models:modelAccess.claudeCode.signIn.retryReady')
+    : t('models:modelAccess.claudeCode.signIn.codeHint');
   return (
     <form
       className="flex flex-col gap-3 rounded-lg p-4"
@@ -408,7 +437,7 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
           />
           <Button
             type="submit"
-            disabled={!value || submitting || waiting}
+            disabled={!value || submitting || waiting || cooling}
             aria-busy={submitting}
             aria-label={submitting ? t('models:modelAccess.claudeCode.checking') : undefined}
             className="relative shrink-0"
@@ -419,11 +448,11 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
         </div>
         <p
           id={errorId}
-          role={refusal ? 'alert' : undefined}
+          role={cooling ? 'timer' : refusal ? 'alert' : undefined}
           className="min-h-20 text-xs min-[22.5rem]:min-h-16 sm:min-h-12"
-          style={{ color: refusal ? 'var(--color-loss)' : 'var(--color-text-secondary)' }}
+          style={{ color: cooling || refusal ? 'var(--color-loss)' : 'var(--color-text-secondary)' }}
         >
-          {refusal ? say(t, 'models:modelAccess.claudeCode.signIn', refusal) : t('models:modelAccess.claudeCode.signIn.codeHint')}
+          {cooldown ?? (refusal ? say(t, 'models:modelAccess.claudeCode.signIn', refusal) : hint)}
         </p>
       </div>
     </form>

@@ -17,9 +17,11 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -128,9 +130,9 @@ async def _remote_request(link: ShellLink, body: dict) -> httpx.Response:
     from harness.agent.claude_code.machine_token import STREAM_BOOT, word
 
     command = (
-        "printf 'langalpha-grant\\n'; head -n 1 | curl -q -s --max-time 25 "
+        "printf 'langalpha-grant\\n'; head -n 1 | curl -q -s --include --suppress-connect-headers --max-time 25 "
         "-H 'Content-Type: application/json' --data-binary @- "
-        f"-w '\\n%{{http_code}}\\n' {word(TOKEN_URL)} 2>/dev/null"
+        f"{word(TOKEN_URL)} 2>/dev/null"
     )
     try:
         async with link.cli_hold(5) as hold:
@@ -149,10 +151,24 @@ async def _remote_request(link: ShellLink, body: dict) -> httpx.Response:
             finally:
                 process.close()
         _, marker, reply = bytes(out).partition(b"langalpha-grant\n")
-        data, _, status = reply.rstrip().rpartition(b"\n")
-        if not marker or len(status) != 3 or not status.isdigit() or int(status) < 100:
+        if not marker:
             raise ValueError
-        return httpx.Response(int(status), content=data, request=httpx.Request("POST", TOKEN_URL))
+        # Read only Retry-After from the final response, never forwarding
+        # cookies or treating an interim 100 Continue as the grant.
+        while True:
+            head, separator, reply = reply.partition(b"\r\n\r\n")
+            if not separator or not head.startswith(b"HTTP/"):
+                raise ValueError
+            status = int(head.splitlines()[0].split()[1])
+            if not 100 <= status < 200:
+                break
+        headers = {}
+        if status == 429:
+            for line in head.splitlines()[1:]:
+                name, _, value = line.partition(b":")
+                if name.lower() == b"retry-after":
+                    headers["Retry-After"] = value.strip()
+        return httpx.Response(status, headers=headers, content=reply, request=httpx.Request("POST", TOKEN_URL))
     except Exception:
         # A transport exception can include the input or the reply.
         raise httpx.TransportError("Claude sign-in on the computer failed") from None
@@ -217,6 +233,33 @@ async def mint(code: str, state: str, code_verifier: str, *, link: ShellLink | N
     )
 
 
+def _retry_seconds(value: str | None) -> int:
+    """Retry-After is a delay or an HTTP date. Without a usable delay,
+    wait a minute rather than immediately spending another attempt."""
+    if value:
+        try:
+            if value.isascii() and value.isdecimal():
+                seconds = int(value)
+            else:
+                when = parsedate_to_datetime(value)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                seconds = math.ceil((when - datetime.now(timezone.utc)).total_seconds())
+            if 0 < seconds <= 2**31 - 1:
+                return seconds
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return 60
+
+
+def _rate_limited(seconds: int) -> OAuthRefusal:
+    refusal = OAuthRefusal(
+        429, "sign_in_rate_limited", "Claude is limiting sign-ins. Wait before trying again.", retryable=True,
+    )
+    refusal.headers = {"Retry-After": str(seconds)}
+    return refusal
+
+
 class PendingSignIn:
     """A sign-in waiting for the code Claude's page shows, kept in Redis under
     ``key``: its verifier and state, and once a paste of its code saved, a
@@ -230,6 +273,18 @@ class PendingSignIn:
     def __init__(self, key: str) -> None:
         self.cache = require_cache()
         self.key = key
+        self.cooldown = f"{key}:cooldown"
+
+    async def require_ready(self) -> None:
+        """A new sign-in cannot shorten the wait or extend the old code's life."""
+        remaining = await self.cache.client.pttl(self.cooldown)
+        if remaining > 0:
+            raise _rate_limited(math.ceil(remaining / 1000))
+
+    async def rate_limited(self, response: httpx.Response) -> OAuthRefusal:
+        seconds = _retry_seconds(response.headers.get("Retry-After"))
+        await self.cache.client.set(self.cooldown, "1", ex=seconds)
+        return _rate_limited(seconds)
 
     @staticmethod
     def expired() -> OAuthRefusal:
@@ -242,6 +297,7 @@ class PendingSignIn:
         """Keep a new sign-in, replacing any pending one, and return its
         authorize URL. Once the pair expires a pasted code has nothing to
         match, so the page counts down to the same moment."""
+        await self.require_ready()
         authorize_url, verifier, state = authorize()
         await self.cache.client.set(self.key, json.dumps({"verifier": verifier, "state": state}), ex=SIGN_IN_TTL_S)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=SIGN_IN_TTL_S)

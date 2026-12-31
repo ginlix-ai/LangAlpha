@@ -129,6 +129,9 @@
       "signIn": {
         "intro": "登录以创建 Claude Code setup token。",
         "start": "使用 Claude 登录",
+        "limited": "Claude 暂时限制了登录。请在 {{time}} 后重试。",
+        "retryReady": "现在可以重试了。点击“连接”提交代码。",
+        "limitedPastExpiry": "Claude 暂时限制了登录。此代码会先过期，请在 {{time}} 后重新登录。",
         "codeHint": "批准后，Claude 会显示一段代码。请完整复制并粘贴到这里。",
         "fieldLabel": "来自 Claude 的代码",
         "fieldPlaceholder": "粘贴代码",

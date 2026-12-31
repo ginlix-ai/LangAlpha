@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
+import { ApiError } from '@/api/client';
 import { CLAUDE_CODE_DOCS } from '@/lib/claudeCode';
 import { queryKeys } from '@/lib/queryKeys';
 
@@ -200,6 +201,8 @@ describe('ClaudeCodeTokenSheet: Sign in with Claude', () => {
     clock.now = Date.parse('2026-10-29T12:00:00Z');
     opened = vi.spyOn(window, 'open') as unknown as Mock;
     startSignIn.mockResolvedValue({ authorize_url: AUTHORIZE, expires_at: '2026-10-29T12:10:00Z' });
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    return () => { now.mockRestore(); };
   });
 
   const startButton = () => screen.getByRole('button', { name: 'Sign in with Claude' });
@@ -301,6 +304,59 @@ describe('ClaudeCodeTokenSheet: Sign in with Claude', () => {
       fireEvent.click(startButton());
       expect((await screen.findByLabelText('Code from Claude') as HTMLInputElement).value).toBe('');
     }
+  });
+
+  const limited = (seconds: number) => new ApiError('Too many requests', 'ERR_BAD_REQUEST', {
+    status: 429, statusText: 'Too many requests', headers: { 'retry-after': String(seconds) },
+    data: { error: { code: 'sign_in_rate_limited', retryable: true } },
+  });
+
+  it('waits for Retry-After and a new click even if the code is edited or Enter is pressed', async () => {
+    sendCode.mockRejectedValueOnce(limited(35));
+    const { codeField, connect, rerender } = await toCodeStep();
+    fireEvent.change(codeField, { target: { value: CODE } });
+    connect();
+    expect(await screen.findByRole('timer')).toHaveTextContent('Claude is limiting sign-ins. Try again in 0:35.');
+    expect(codeField.value).toBe(CODE);
+    fireEvent.change(codeField, { target: { value: CODE + ' ' } });
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+    fireEvent.submit(codeField.form!);
+    clock.now += 35_000;
+    rerender(<ClaudeCodeTokenSheet onSaved={() => {}} onCancel={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+    expect(sendCode).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/You can try again now/)).toBeInTheDocument();
+    sendCode.mockRejectedValueOnce(limited(10));
+    connect();
+    expect(await screen.findByRole('timer')).toHaveTextContent('0:10');
+    expect(sendCode).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears an expired code but holds the next sign-in until the wait ends', async () => {
+    sendCode.mockRejectedValueOnce(limited(660));
+    const { codeField, connect, rerender } = await toCodeStep();
+    fireEvent.change(codeField, { target: { value: CODE } });
+    connect();
+    expect(await screen.findByRole('timer')).toHaveTextContent(/This code will expire first/);
+    clock.now += 600_000;
+    rerender(<ClaudeCodeTokenSheet onSaved={() => {}} onCancel={() => {}} />);
+    expect(screen.queryByLabelText('Code from Claude')).toBeNull();
+    expect(startButton()).toBeDisabled();
+    expect(screen.getByRole('timer')).toHaveTextContent('1:00');
+    clock.now += 60_000;
+    rerender(<ClaudeCodeTokenSheet onSaved={() => {}} onCancel={() => {}} />);
+    expect(startButton()).toBeEnabled();
+    expect(startSignIn).toHaveBeenCalledTimes(1);
+    expect(sendCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the remaining wait when a reopened sheet tries to start again', async () => {
+    startSignIn.mockRejectedValueOnce(limited(12));
+    setup({ paste: false });
+    fireEvent.click(startButton());
+    expect(await screen.findByRole('timer')).toHaveTextContent('0:12');
+    expect(startButton()).toBeDisabled();
+    expect(sendCode).not.toHaveBeenCalled();
   });
 
   it("shows the server's words for a refusal it does not know", async () => {

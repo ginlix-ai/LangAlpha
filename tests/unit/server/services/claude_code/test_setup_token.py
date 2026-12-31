@@ -4,6 +4,7 @@ asked for and checked the way ``claude setup-token`` asks."""
 import base64
 import hashlib
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
@@ -61,3 +62,9 @@ async def test_a_grant_that_is_not_a_setup_token_is_refused(change):
     with patch.object(setup_token, "_token_request", AsyncMock(return_value={**GRANT, **change})):
         with pytest.raises(setup_token.UnexpectedGrant):
             await setup_token.mint("code", "state", "verifier", link=None)
+
+def test_retry_after_accepts_http_dates_and_waits_without_a_usable_header():
+    later = format_datetime(datetime.now(timezone.utc) + timedelta(minutes=3), usegmt=True)
+    assert 179 <= setup_token._retry_seconds(later) <= 180
+    for header in (None, "not a date", "-1", "0", "9" * 100):
+        assert setup_token._retry_seconds(header) == 60

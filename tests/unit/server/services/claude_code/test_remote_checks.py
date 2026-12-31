@@ -84,7 +84,12 @@ async def test_code_is_spent_over_stdin_even_where_the_provider_cannot_close_it(
     curl = tmp_path / "curl"
     curl.write_text(
         '#!/bin/sh\necho "$@" > "$OUT/args"\ncat > "$OUT/body"\n'
-        + (f"echo '{json.dumps(GRANT)}'\necho {status}\n" if status else "exit 7\n")
+        + (
+            "printf 'HTTP/1.1 100 Continue\\r\\n\\r\\n'"
+            f"\nprintf 'HTTP/2 {status}\\r\\nrEtRy-AfTeR: 75\\r\\nSet-Cookie: private\\r\\n\\r\\n'\n"
+            f"echo '{json.dumps(GRANT)}'\n"
+            if status else "exit 7\n"
+        )
     )
     curl.chmod(0o755)
     env = {"OUT": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
@@ -99,6 +104,9 @@ async def test_code_is_spent_over_stdin_even_where_the_provider_cannot_close_it(
             with pytest.raises(httpx.HTTPStatusError) as e:
                 await exchange
             assert e.value.response.status_code == status
+            assert "set-cookie" not in e.value.response.headers
+            if status == 429:
+                assert e.value.response.headers["Retry-After"] == "75"
         else:
             with pytest.raises(httpx.TransportError):
                 await exchange

@@ -129,6 +129,9 @@
       "signIn": {
         "intro": "Sign in to create a Claude Code setup token.",
         "start": "Sign in with Claude",
+        "limited": "Claude is limiting sign-ins. Try again in {{time}}.",
+        "retryReady": "You can try again now. Select Connect to send your code.",
+        "limitedPastExpiry": "Claude is limiting sign-ins. This code will expire first. Sign in again in {{time}}.",
         "codeHint": "After you approve, Claude shows a code. Copy all of it and paste it here.",
         "fieldLabel": "Code from Claude",
         "fieldPlaceholder": "Paste the code",

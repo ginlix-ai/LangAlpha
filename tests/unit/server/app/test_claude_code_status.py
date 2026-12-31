@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 import pytest_asyncio
-from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
 from harness.core import claude_code_managed
 from src.server.app import claude_code as route
+from src.server.app.errors import _oauth_refusal_handler
 from src.server.services.claude_code import setup_token
 from src.server.services.claude_code import checks, flow
 from src.server.services.claude_code.saved import token_check_key
@@ -32,9 +32,7 @@ SAVED = "src.server.services.claude_code.saved"
 @pytest_asyncio.fixture
 async def client():
     app = create_test_app(route.router)
-    app.add_exception_handler(
-        OAuthRefusal, lambda _, exc: JSONResponse({"detail": exc.detail, "error": exc.error}, exc.status_code)
-    )
+    app.add_exception_handler(OAuthRefusal, _oauth_refusal_handler)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
 
@@ -383,7 +381,7 @@ async def test_a_signed_in_token_is_checked_then_saved_with_its_account_and_the_
         ("code#st\u00e4te", None, True, 400, "state_mismatch", False, True),
         ("code#state-1", _refused(400), True, 400, "code_rejected", False, False),
         ("code#state-1", _refused(403), True, 400, "code_rejected", False, False),
-        ("code#state-1", _refused(429), True, 503, "check_unavailable", True, True),
+        ("code#state-1", _refused(429), True, 429, "sign_in_rate_limited", True, True),
         ("code#state-1", _refused(503), True, 503, "check_unavailable", True, True),
         ("code#state-1", httpx.ConnectError("down"), True, 503, "check_unavailable", True, True),
         ("code#state-1", setup_token.UnexpectedGrant("scope"), True, 502, "unexpected_grant", False, False),
@@ -402,6 +400,40 @@ async def test_a_sign_in_that_does_not_end_in_a_working_token_saves_nothing(
     assert response.status_code == status
     assert response.json()["error"]["code"] == error and response.json()["error"]["retryable"] is retryable
     assert store.writes == [] and (FLOW_KEY in cache.values) is flow_kept
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limit_holds_across_requests_without_spending_the_code_or_replacing_a_token(client):
+    cache, store = _flow_cache(), _Store("old")
+    pending = cache.values[FLOW_KEY]
+    error = _refused(429)
+    error.response.headers["Retry-After"] = "120"
+    mint = AsyncMock(side_effect=error)
+    body = {"code": "code#state-1"}
+
+    async def submit():
+        response, check, _ = await _token_call(
+            client, "POST", path=f"{SIGN_IN}/code", body=body, cache=cache, store=store, mint=mint,
+        )
+        check.assert_not_awaited()
+        return response
+
+    first = await submit()
+    assert first.status_code == 429 and first.headers["Retry-After"] == "120"
+    assert first.json()["error"]["code"] == "sign_in_rate_limited"
+    cache.ttls[f"{FLOW_KEY}:cooldown"] = 17
+    for held in (await submit(), (await _token_call(client, "POST", path=SIGN_IN, cache=cache))[0]):
+        assert held.status_code == 429 and held.headers["Retry-After"] == "17"
+    mint.assert_awaited_once()
+    assert cache.values[FLOW_KEY] == pending and store.token == "old" and not store.writes
+
+    await cache.delete(f"{FLOW_KEY}:cooldown")
+    mint.side_effect = None
+    mint.return_value = MINTED
+    saved, _, _ = await _token_call(
+        client, "POST", path=f"{SIGN_IN}/code", body=body, cache=cache, store=store, mint=mint,
+    )
+    assert saved.status_code == 200 and mint.await_count == 2 and FLOW_KEY not in cache.values
 
 
 @pytest.mark.asyncio
@@ -503,9 +535,9 @@ async def test_a_saved_token_reaches_no_log_response_error_or_cache(caplog, path
 
     raised = []
 
-    def refused(_, exc):
+    async def refused(request, exc):
         raised.append(exc)
-        return JSONResponse({"detail": exc.detail, "error": exc.error}, exc.status_code)
+        return await _oauth_refusal_handler(request, exc)
 
     app = create_test_app(route.router)
     app.add_exception_handler(OAuthRefusal, refused)

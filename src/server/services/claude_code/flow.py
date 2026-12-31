@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Protocol
 
+import httpx
 from pydantic import BaseModel
 
 from src.config.product import get_product
@@ -213,6 +214,8 @@ async def _mint(home: TokenHome, raw: str, link: setup_token.ShellLink | None) -
             return None
         raise
     code = flow.code(raw, state)
+    # Another exchange can have been limited while this one readied its computer.
+    await flow.require_ready()
     try:
         async with asyncio.timeout(MINT_S):
             minted = await setup_token.mint(code, state, verifier, link=link)
@@ -225,6 +228,8 @@ async def _mint(home: TokenHome, raw: str, link: setup_token.ShellLink | None) -
         ) from None
     except Exception as e:
         logger.warning(f"[claude_code] sign-in exchange failed for {who}: {type(e).__name__}")
+        if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
+            raise await flow.rate_limited(e.response) from None
         if exchange_failure("Claude", e).error["retryable"]:
             raise OAuthRefusal(503, "check_unavailable", "Claude could not be reached. Try again.", retryable=True) from None
         await flow.claim(stored)
@@ -272,6 +277,7 @@ async def finish_sign_in[S: BaseModel](home: TokenHome[S], raw: str) -> S:
     The home is readied before the code is spent, so a machine that is off
     leaves the sign-in standing for another try.
     """
+    await home.sign_in.require_ready()
     async with (
         home.ready() as link,
         changing(home.lock, hold_s=MINT_S + CHECK_S + CHECK_CLEANUP_S + home.place_s) as held,
