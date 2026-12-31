@@ -512,6 +512,8 @@ async def test_a_connection_opened_with_no_shared_feed_takes_one_up_when_it_can(
 
     personal = [("message", {"v": 1, "type": feed.REACH_EVENT})] if told else []
     subscribed: list[tuple] = []
+    forgotten: list[int] = []
+    monkeypatch.setattr(user_events, "forget_shared_read", lambda: forgotten.append(asked))
 
     def _subscription(*channels):
         @asynccontextmanager
@@ -547,6 +549,10 @@ async def test_a_connection_opened_with_no_shared_feed_takes_one_up_when_it_can(
         # The event itself still reaches the page, which reads its list again.
         events = [json.loads(f.split("data: ", 1)[1]) for f in frames if f.startswith("event: thread_lifecycle")]
         assert [e["type"] for e in events] == [feed.REACH_EVENT]
+        # Around the attach's read and before the notice's, which an answer
+        # shared with the request from before would otherwise serve, and
+        # around the read of the attach that follows.
+        assert forgotten == [1, 1, 1, 2, 3]
 
 
 @pytest.mark.asyncio
@@ -597,3 +603,44 @@ async def test_a_connection_follows_its_account_to_another_organization(monkeypa
     ]
     events = [json.loads(f.split("data: ", 1)[1]) for f in frames if f.startswith("event: thread_lifecycle")]
     assert [(e["type"], e["workspace_id"]) for e in events] == [("shared_access_ended", "ws-org-n")]
+
+
+@pytest.mark.asyncio
+async def test_what_the_account_came_to_reach_before_the_subscribe_is_read_at_attach(monkeypatch):
+    """A change published between the open and the SUBSCRIBE is heard by
+    nobody, and one on the account's side moves no workspace's revision."""
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from src.server.services.shared_workspaces import feed
+
+    reach = {"ws-desk"}
+
+    async def _reach(user_id, **_):
+        return feed.Reach("org-n", frozenset(reach))
+
+    read_on: list[list[str]] = []
+
+    async def _snap(user_id, shared=None):
+        read_on.append(shared.workspace_ids)
+        return {"as_of_seq": len(read_on)}
+
+    @asynccontextmanager
+    async def _channels(*channels):
+        reach.add("ws-new")
+
+        async def _wait(timeout):
+            await asyncio.sleep(0.01)
+            return "timeout", None
+
+        yield _wait
+
+    monkeypatch.setattr(feed, "reach_of", _reach)
+    monkeypatch.setattr(user_events, "subscribe_to_channels", _channels)
+    monkeypatch.setattr(user_events, "_read_snapshot", _snap)
+    monkeypatch.setattr(user_events, "_MAX_DURATION_S", 0.05)
+
+    response = await user_events.user_thread_events("u-1")
+    _ = [chunk async for chunk in response.body_iterator]
+
+    assert read_on == [["ws-desk"], ["ws-desk", "ws-new"]]

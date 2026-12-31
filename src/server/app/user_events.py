@@ -50,6 +50,7 @@ from src.server.database.conversation import get_thread_lifecycle_rows
 from src.server.database.conversation.viewer_threads import shared_lifecycle_rows
 from src.server.database.runs.running_work import count_running
 from src.server.services import cli_approvals, vault_generation, vendor_terms
+from src.server.services.membership import forget_shared_read
 from src.server.services.shared_workspaces.feed import REACH_EVENT, SharedFeed
 from src.server.contracts.thread_lifecycle import project_lifecycle
 from src.server.ports.thread_lifecycle_feed import (
@@ -225,11 +226,11 @@ async def user_thread_events(x_user_id: CurrentUserId):
             shared = moved
             return True
 
-        async def reconcile_frames():
+        async def reconcile_frames(*, attaching: bool = False):
             """The reach read again before the snapshot that uses it, and
             what it lost said once."""
             if shared is not None:
-                for lost in await shared.reconcile():
+                for lost in await shared.reconcile(attaching=attaching):
                     yield lifecycle_frame(lost)
             event = await snapshot_frame()
             if event:
@@ -249,6 +250,7 @@ async def user_thread_events(x_user_id: CurrentUserId):
             if payload.get("channel") != shared.channel:
                 data = payload.get("data") or {}
                 if data.get("type") == REACH_EVENT:
+                    forget_shared_read()
                     for lost in await shared.reconcile():
                         yield lifecycle_frame(lost)
                 yield lifecycle_frame(data)
@@ -264,10 +266,13 @@ async def user_thread_events(x_user_id: CurrentUserId):
             async with subscribe() as wait:
                 if wait is not None:
                     # Gapless attach: a publish between the snapshot read and
-                    # the SUBSCRIBE would otherwise be lost — re-read.
-                    event = await snapshot_frame()
-                    if event:
+                    # the SUBSCRIBE would otherwise be lost, one that changed
+                    # what the account reaches included, so re-read both.
+                    forget_shared_read()
+                    async for event in reconcile_frames(attaching=True):
                         yield event
+                    # Nor does the first event make do with that read's answer.
+                    forget_shared_read()
                     next_reconcile = time.monotonic() + _RECONCILE_S
                     while time.monotonic() - started < _MAX_DURATION_S:
                         timeout = min(
@@ -287,6 +292,7 @@ async def user_thread_events(x_user_id: CurrentUserId):
                                 yield event
                         if kind == "message":
                             if shared is None and payload.get("type") == REACH_EVENT:
+                                forget_shared_read()
                                 ask_reach = True
                             async for event in message_frames(payload):
                                 yield event

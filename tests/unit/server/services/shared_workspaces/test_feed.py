@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from typing import Optional
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -345,6 +346,133 @@ async def test_a_reconcile_renews_the_reach_progress_is_passed_on_by(reaches, cl
 
 
 # ---------------------------------------------------------------------------
+# A workspace the account does not reach is not asked about at every event
+# ---------------------------------------------------------------------------
+
+
+def _at(revision: int, workspace_id: str = W, **extra) -> dict:
+    return _thread_event(workspace_id, **{feed_mod.ACCESS_REVISION_KEY: revision, **extra})
+
+
+async def test_events_of_a_workspace_outside_the_reach_are_asked_about_once(reaches):
+    nate = await _open(reaches, "nate", W2)
+    reaches.reads = 0
+
+    for event in (_at(3), _at(3), _at(3, type="run_settled"), _at(2), _progress() | _at(3, type="command_progress")):
+        assert await nate.on_event(event) == []
+    assert reaches.reads == 1
+    # Another workspace outside is a question of its own.
+    assert await nate.on_event(_at(3, "ws-third")) == []
+    assert reaches.reads == 2
+
+
+async def test_a_member_added_hears_the_next_event_though_the_change_was_never_told(reaches):
+    """The ``shared_members`` event is best effort. The revision on the
+    workspace's next event says its access moved."""
+    nate = await _open(reaches, "nate", W2)
+    assert await nate.on_event(_at(3)) == []
+    reaches.by_user["nate"] = Reach(ORG, frozenset({W, W2}))
+
+    (frame,) = await nate.on_event(_at(4))
+    assert frame["type"] == "run_started"
+    assert feed_mod.ACCESS_REVISION_KEY not in frame
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"v": 1, "type": MEMBERS_EVENT, "workspace_id": W},
+        {"v": 1, "type": WORKSPACE_EVENT, "workspace_id": W, "change": "updated"},
+        _thread_event(),
+    ],
+    ids=["members", "workspace", "no revision"],
+)
+async def test_an_event_that_cannot_rule_out_a_change_reads_the_reach(reaches, event):
+    nate = await _open(reaches, "nate", W2)
+    assert await nate.on_event(_at(3)) == []
+    reaches.by_user["nate"] = Reach(ORG, frozenset({W, W2}))
+
+    assert len(await nate.on_event(event)) == 1
+
+
+async def test_a_workspace_reached_is_read_again_at_every_event_of_an_unmoved_revision(reaches):
+    """What the account has comes from its own side too (its team, its
+    organization, a suspension), which moves no workspace's revision."""
+    lee = await _open(reaches, LEE, W)
+    assert len(await lee.on_event(_at(3))) == 1
+    reaches.by_user[LEE] = Reach(ORG, frozenset())
+    assert [f["type"] for f in await lee.on_event(_at(3))] == [ACCESS_ENDED_EVENT]
+
+    # Lost, then reached again through a team: the reconcile finds it.
+    assert await lee.on_event(_at(3)) == []
+    reaches.by_user[LEE] = Reach(ORG, frozenset({W}))
+    await lee.reconcile()
+    assert len(await lee.on_event(_at(3))) == 1
+
+
+async def test_a_failed_read_leaves_nothing_ruled_out(reaches):
+    nate = await _open(reaches, "nate", W2)
+    assert await nate.on_event(_at(3)) == []
+    reaches.fail = True
+    assert await nate.reconcile() == []
+    reaches.fail = False
+    reaches.by_user["nate"] = Reach(ORG, frozenset({W, W2}))
+
+    assert len(await nate.on_event(_at(3))) == 1
+    assert nate.fresh
+
+
+async def test_an_account_shut_out_of_shared_workspaces_rules_nothing_out(reaches):
+    """The feature turned off and on again for the account moves no
+    workspace's revision, and nothing tells the feed of it."""
+    nate = await _open(reaches, "nate", W2)
+    reaches.by_user["nate"] = None
+    await nate.on_event(_at(3))
+    reaches.by_user["nate"] = Reach(ORG, frozenset({W, W2}))
+
+    assert len(await nate.on_event(_at(3))) == 1
+
+
+async def test_an_account_let_back_in_is_asked_about_what_was_outside_before(reaches):
+    """It can be let back in with a team it did not have, and a read made
+    while it was out is all that says so."""
+    nate = await _open(reaches, "nate", W2)
+    assert await nate.on_event(_at(3)) == []
+    reaches.by_user["nate"] = None
+    await nate.reconcile()
+    reaches.by_user["nate"] = Reach(ORG, frozenset({W, W2}))
+
+    assert len(await nate.on_event(_at(3))) == 1
+
+
+async def test_the_read_made_as_it_subscribes_lets_no_progress_by(reaches, clock):
+    lee = await _open(reaches, LEE, W)
+    await lee.reconcile(attaching=True)
+    reaches.by_user[LEE] = Reach(ORG, frozenset())
+
+    assert [f["type"] for f in await lee.on_event(_progress())] == [ACCESS_ENDED_EVENT]
+
+
+async def test_progress_is_not_passed_on_by_a_reach_whose_last_read_failed(reaches, clock):
+    lee = await _open(reaches, LEE, W)
+    assert len(await lee.on_event(_progress())) == 1
+    reaches.fail = True
+    assert await lee.reconcile() == []
+
+    assert await lee.on_event(_progress()) == []
+
+
+async def test_a_progress_event_passed_by_on_an_older_read_rules_nothing_out(reaches, clock):
+    """Within the pace no read is made, so nothing is known as of this event."""
+    nate = await _open(reaches, "nate", W2)
+    await nate.reconcile()
+    reaches.by_user["nate"] = Reach(ORG, frozenset({W, W2}))
+
+    assert await nate.on_event(_at(4, type="command_progress")) == []
+    assert len(await nate.on_event(_at(4))) == 1
+
+
+# ---------------------------------------------------------------------------
 # Which channel an event goes to
 # ---------------------------------------------------------------------------
 
@@ -367,6 +495,16 @@ def redis(monkeypatch) -> _Redis:
 
     monkeypatch.setattr(feed_mod, "get_cache_client", lambda: _Cache())
     return r
+
+
+async def test_a_reach_notice_that_cannot_be_sent_fails(redis, monkeypatch):
+    """No workspace's event tells of it later, so the auth service has to know
+    to send it again."""
+    await feed.publish_reach_changed(LEE)
+    assert [c for c, _ in redis.sent] == [feed_mod.user_events_channel(LEE)]
+    monkeypatch.setattr(redis, "publish", AsyncMock(side_effect=ConnectionError("redis is gone")))
+    with pytest.raises(ConnectionError):
+        await feed.publish_reach_changed(LEE)
 
 
 async def test_a_personal_event_goes_to_its_user_only(redis):

@@ -52,6 +52,11 @@ SENDER_KEY = "sender"
 #: On a shared workspace's event about a thread its starter keeps private:
 #: that starter, the one member it is passed to; taken off before.
 PRIVATE_TO_KEY = "private_to"
+#: On a shared workspace's event about a thread: the workspace's access
+#: revision when it was published, by which a feed connection that does not
+#: reach the workspace knows whether that can have changed since it last
+#: looked; taken off before it is passed on.
+ACCESS_REVISION_KEY = "access_revision"
 #: A thread was shared with its workspace or made private: passed to everyone
 #: reaching the workspace, so a member with a now private thread open leaves it.
 VISIBILITY_EVENT = "thread_visibility"
@@ -217,7 +222,9 @@ async def _addressed(event: Dict[str, Any]) -> Dict[str, Any]:
     """A shared workspace's event as its organization's feeds pass it on: one
     about a thread its starter keeps private names them (``PRIVATE_TO_KEY``),
     read once here rather than by every member's connection. A delete names
-    them itself, since its row is gone by then."""
+    them itself, since its row is gone by then. That read brings the
+    workspace's access revision too, which spares the connections outside it
+    a read of their reach each (``ACCESS_REVISION_KEY``)."""
     thread_id = event.get("thread_id")
     if (
         PRIVATE_TO_KEY in event
@@ -225,8 +232,11 @@ async def _addressed(event: Dict[str, Any]) -> Dict[str, Any]:
         or event.get("type") == VISIBILITY_EVENT
     ):
         return event
-    starter = await thread_reach.private_to(thread_id)
-    return event if starter is None else {**event, PRIVATE_TO_KEY: starter}
+    starter, revision = await thread_reach.event_address(
+        thread_id, event.get("workspace_id")
+    )
+    found = {PRIVATE_TO_KEY: starter, ACCESS_REVISION_KEY: revision}
+    return event | {key: value for key, value in found.items() if value is not None}
 
 
 async def publish_user_event(

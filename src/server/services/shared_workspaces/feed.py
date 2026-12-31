@@ -7,13 +7,16 @@ published once, on its organization's channel
 member of that organization with the feature listens there beside the user's
 own channel, and passes an event on only when its account reaches the
 workspace at that moment: the reach is read again from Postgres for each event
-and at each reconcile, so a removal, a suspension or a workspace closed to
-everyone stops the next event on every worker, with nothing held in process
-memory between connections. An event about a thread its starter keeps
-private names them when published, and goes to them alone. Redis carries the
-events; the snapshot each connection reads every 30 seconds is the truth a
-missed one falls back to. A ``command_progress`` event, which can come
-every second, reads the reach at most every ``PROGRESS_REACH_S``.
+it may pass on and at each reconcile, so a removal, a suspension or a workspace
+closed to everyone stops the next event on every worker, with nothing held in
+process memory between connections. An event of a workspace the account was
+found not to reach is dropped without that read until the workspace's access
+revision, which the event carries, moves (``SharedFeed._still_outside``). An
+event about a thread its starter keeps private names them when published, and
+goes to them alone. Redis carries the events; the snapshot each connection
+reads every 30 seconds is the truth a missed one falls back to.
+A ``command_progress`` event, which can come every second, reads the reach at
+most every ``PROGRESS_REACH_S``.
 
 A connection whose account stops reaching a workspace says so once
 (``shared_access_ended``), naming only that workspace, which the account
@@ -37,10 +40,12 @@ from src.server.services import account
 from src.server.services.shared_workspaces import access
 from src.server.services.shared_workspaces.viewer import as_seen_by
 from src.server.ports.thread_lifecycle_feed import (
+    ACCESS_REVISION_KEY,
     EVENT_VERSION,
     PRIVATE_TO_KEY,
     SENDER_KEY,
     publish_user_event,
+    publish_user_event_strict,
     shared_events_channel,
 )
 
@@ -128,7 +133,10 @@ async def publish_members_changed(org_id: str, workspace_id: str) -> None:
 
 
 async def publish_reach_changed(user_id: str) -> None:
-    await publish_user_event(user_id, {"v": EVENT_VERSION, "type": REACH_EVENT})
+    """Raises when it cannot be sent, so the auth service sees its notice fail
+    and sends it again: no event of a workspace says that an account's own
+    side changed (``SharedFeed._still_outside``)."""
+    await publish_user_event_strict(user_id, {"v": EVENT_VERSION, "type": REACH_EVENT})
 
 
 async def publish_workspace_changed(
@@ -157,6 +165,13 @@ class SharedFeed:
         #: on: a snapshot read on a reach held past a failed read could show
         #: what the account has since lost.
         self.fresh = True
+        #: The last read found the account able to reach shared workspaces of
+        #: this organization at all. Its not reaching one is the workspace's
+        #: answer only then, and otherwise the account's own.
+        self._seated = True
+        #: The workspaces a read found this account does not reach, each with
+        #: the access revision the event that asked carried.
+        self._outside: dict[str, int] = {}
 
     def moved_on(self) -> Optional["SharedFeed"]:
         """The feed to listen with from now on, when the account has moved
@@ -187,7 +202,11 @@ class SharedFeed:
         a failure: taken for a loss, an outage would tell every open page its
         access had ended. Another organization than the one this connection
         listens to reaches nothing on it."""
-        if self._read_at is not None and time.monotonic() - self._read_at < max_age_s:
+        if (
+            self.fresh
+            and self._read_at is not None
+            and time.monotonic() - self._read_at < max_age_s
+        ):
             return self.reach
         try:
             reach = await reach_of(self.user_id, unknown_raises=True)
@@ -197,6 +216,10 @@ class SharedFeed:
             return None
         self._read_at = time.monotonic()
         self.fresh = True
+        self._seated = reach is not None and reach.org_id == self.reach.org_id
+        if not self._seated:
+            # Let back in, it may reach what it did not before.
+            self._outside.clear()
         if reach is None:
             return Reach(self.reach.org_id, frozenset())
         if reach.org_id != self.reach.org_id:
@@ -221,8 +244,12 @@ class SharedFeed:
                 frames.append(_event(ACCESS_ENDED_EVENT, w))
         return frames
 
-    async def reconcile(self) -> list[dict]:
+    async def reconcile(self, *, attaching: bool = False) -> list[dict]:
+        """``attaching`` is the read a connection makes as it subscribes: the
+        first progress event it hears still reads the reach itself."""
         now = await self._refresh()
+        if attaching:
+            self._read_at = None
         return [] if now is None else await self._settle(now)
 
     def _thread_view(self, event: dict) -> Optional[dict]:
@@ -236,6 +263,7 @@ class SharedFeed:
     def _for_viewer(self, event: dict) -> dict:
         out = dict(event)
         out.pop(PRIVATE_TO_KEY, None)
+        out.pop(ACCESS_REVISION_KEY, None)
         sender = out.pop(SENDER_KEY, None)
         status, reason = as_seen_by(
             out.get("status"), out.get("interrupt_reason"), sender, self.user_id
@@ -244,12 +272,26 @@ class SharedFeed:
             out.update(status=status, interrupt_reason=reason)
         return out
 
+    def _still_outside(self, workspace_id: str, event: dict) -> bool:
+        """Whether the account cannot have come to reach the workspace since a
+        read found it outside: nobody's access to it has changed. So a lost
+        ``shared_members`` event is caught at the workspace's next event. A
+        change on the account's side (its teams, its organization) moves no
+        workspace's revision: ``REACH_EVENT`` tells of it, which the auth
+        service's notice does not succeed without."""
+        if workspace_id in self.reach.workspace_ids or not self.fresh:
+            return False
+        seen, revision = self._outside.get(workspace_id), event.get(ACCESS_REVISION_KEY)
+        return seen is not None and revision is not None and revision <= seen
+
     async def on_event(self, event: dict) -> list[dict]:
         """The frames an event on the organization's channel gives this
         connection: none unless its account reaches the workspace now, as of
         a read at most ``_REACH_MAX_AGE_S`` old for its kind."""
         workspace_id = event.get("workspace_id")
         if not isinstance(workspace_id, str):
+            return []
+        if self._still_outside(workspace_id, event):
             return []
         before = self.reach.workspace_ids
         now = await self._refresh(_REACH_MAX_AGE_S.get(event.get("type"), 0.0))
@@ -266,6 +308,14 @@ class SharedFeed:
             frames = [self._for_viewer(event)] if told else []
             return frames + await self._settle(now, told=told)
         frames = await self._settle(now)
+        if (
+            self._seated
+            and workspace_id not in now.workspace_ids
+            and ACCESS_REVISION_KEY in event
+            # Passed by on an older read, it says nothing as of this event.
+            and event.get("type") not in _REACH_MAX_AGE_S
+        ):
+            self._outside[workspace_id] = event[ACCESS_REVISION_KEY]
         shown = self._thread_view(event) if workspace_id in now.workspace_ids else None
         if shown is not None:
             frames.append(self._for_viewer(shown))

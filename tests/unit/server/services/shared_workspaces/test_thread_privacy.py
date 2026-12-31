@@ -485,20 +485,20 @@ def channel(monkeypatch):
 
 
 async def test_a_private_threads_event_names_its_starter_once_when_published(channel):
-    starter = AsyncMock(return_value=MAYA)
-    with patch.object(thread_reach, "private_to", starter):
+    read = AsyncMock(return_value=(MAYA, 7))
+    with patch.object(thread_reach, "event_address", read):
         await feed_mod.publish_user_event(None, _run_event(), shared_org=ORG)
         await feed_mod.publish_user_event(None, _run_event(type="thread_visibility"), shared_org=ORG)
         await feed_mod.publish_user_event(MAYA, _run_event())
     (_, private), (_, flip), (_, own) = channel
-    assert private[feed_mod.PRIVATE_TO_KEY] == MAYA
+    assert private[feed_mod.PRIVATE_TO_KEY] == MAYA and private[feed_mod.ACCESS_REVISION_KEY] == 7
     # A flip goes to everyone, and a person's own channel needs no address.
     assert feed_mod.PRIVATE_TO_KEY not in flip and feed_mod.PRIVATE_TO_KEY not in own
-    starter.assert_awaited_once_with(T)
+    read.assert_awaited_once_with(T, W)
 
 
 async def test_an_unreadable_starter_drops_the_event(channel):
-    with patch.object(thread_reach, "private_to", AsyncMock(side_effect=RuntimeError("down"))):
+    with patch.object(thread_reach, "event_address", AsyncMock(side_effect=RuntimeError("down"))):
         await feed_mod.publish_user_event(None, _run_event(), shared_org=ORG)
         with pytest.raises(RuntimeError):
             await feed_mod.publish_user_event_strict(None, _run_event(), shared_org=ORG)
@@ -506,12 +506,12 @@ async def test_an_unreadable_starter_drops_the_event(channel):
 
 
 async def test_a_deleted_private_thread_is_told_to_its_starter_alone(opened, channel):
-    starter = AsyncMock()
-    with patch.object(thread_reach, "private_to", starter):
+    read = AsyncMock()
+    with patch.object(thread_reach, "event_address", read):
         await thread_feed.publish_thread_deleted(
             user_id=MAYA, thread_id=T, workspace_id=W, shared_org=ORG, private_to=MAYA
         )
-    starter.assert_not_called()
+    read.assert_not_called()
     ((_, event),) = channel
     (frame,) = await (await opened(MAYA)).on_event(dict(event))
     assert feed_mod.PRIVATE_TO_KEY not in frame
