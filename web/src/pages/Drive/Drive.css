@@ -114,7 +114,7 @@ body.drive-resizing iframe { pointer-events: none; }
 .drive-space-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   max-width: 100%;
   min-width: 0;
   padding: 0 6px;
@@ -124,6 +124,8 @@ body.drive-resizing iframe { pointer-events: none; }
   color: inherit;
   transition: background-color var(--motion-quick) var(--ease-out);
 }
+.drive-space-title { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.drive-space-glyph { width: 18px; height: 18px; flex-shrink: 0; color: var(--color-icon-muted); }
 .drive-space-trigger:hover,
 .drive-space-trigger[data-state='open'] { background-color: var(--color-bg-hover); }
 .drive-space-name {
@@ -152,21 +154,18 @@ body.drive-resizing iframe { pointer-events: none; }
 }
 .drive-views {
   display: flex;
-  gap: 2px;
+  gap: 16px;
   margin-right: auto;
   flex-shrink: 0;
 }
 .drive-pane.is-compact .drive-pane-title-row { flex-wrap: nowrap; }
-.drive-views .drive-tab { padding: 4px 6px 5px; }
+.drive-views .drive-tab { padding: 4px 0 5px; }
 .drive-pane-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-left: auto;
 }
-/* One height for the row's actions: an icon alone is shorter than a label,
-   so a button that drops its label would stand 4px under its neighbour. */
-.drive-pane-actions > button { height: 30px; }
 .drive-subtitle {
   margin-top: 4px;
   font-size: 0.8125rem;
@@ -228,17 +227,23 @@ body.drive-resizing iframe { pointer-events: none; }
   column-gap: 12px;
 }
 .drive-columns {
-  /* The row's kebab (28px and its 2px margin) sits outside its grid, so the
-     headings keep that room on the right to stand over their columns. */
+  /* Under a finger the row's menu (28px and its 2px margin) always shows and
+     sits outside its grid, so the headings keep that room on the right. */
   padding: 6px 38px 4px 8px;
   font-size: 0.6875rem;
   color: var(--color-text-tertiary);
-  border-bottom: 1px solid var(--color-border-muted);
   margin-bottom: 2px;
   position: sticky;
   top: 0;
   z-index: 1;
   background-color: var(--color-bg-page);
+}
+/* Its line keeps to the title's and the actions' edges; only a row's hover runs past them. */
+.drive-columns::after {
+  content: '';
+  position: absolute;
+  inset: auto 8px 0;
+  border-bottom: 1px solid var(--color-border-muted);
 }
 .drive-columns .drive-col {
   text-align: left;
@@ -406,6 +411,16 @@ body.drive-resizing iframe { pointer-events: none; }
 .drive-row-kebab:hover { background-color: var(--color-border-muted); color: var(--color-text-secondary); }
 @media (pointer: coarse) {
   .drive-row-kebab { opacity: 1; }
+}
+/* Under a mouse a row in columns shows its menu over its size, which gives way
+   to it, so the last column ends at the list's edge. */
+@media not (pointer: coarse) {
+  .drive-row:not(.is-compact) .drive-row-kebab { position: absolute; right: 4px; margin: 0; }
+  .drive-columns { padding-right: 8px; }
+  .drive-row .drive-col-size { transition: opacity var(--motion-quick) var(--ease-out); }
+  .drive-row:hover .drive-col-size,
+  .drive-row:focus-within .drive-col-size,
+  .drive-row:has(.drive-row-kebab[data-state='open']) .drive-col-size { opacity: 0; }
 }
 
 /* Compact: icon, then name over its details. */

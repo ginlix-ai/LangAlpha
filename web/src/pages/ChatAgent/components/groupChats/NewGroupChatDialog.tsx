@@ -10,7 +10,8 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { apiErrorReason } from '@/api/errors';
 import { MentionField } from '@/components/sharedWorkspaces/MentionField';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/use-toast';
 import { useMyBotPlaces, usePlaceBot, useSeatedBots } from '@/hooks/useBotSeats';
@@ -120,7 +121,7 @@ export default function NewGroupChatDialog({ open, workspaceId, workspaceName, o
         }}
         data-testid="new-group-chat-dialog"
       >
-        <div className="flex flex-col gap-1">
+        <div data-slot="dialog-header" className="flex flex-col gap-1">
           <DialogTitle className="text-lg font-semibold" style={{ color: 'var(--color-text-primary)' }}>
             {t('bots:groupChat.new')}
           </DialogTitle>
@@ -211,27 +212,14 @@ export default function NewGroupChatDialog({ open, workspaceId, workspaceName, o
               {t('bots:groupChat.alreadyHere', { count: already.length, names: formatList(alreadyNames, locale) })}
             </p>
           )}
-          {error && <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>{error}</p>}
-          <div className="flex justify-end gap-3">
-            <button
-              type="button"
-              onClick={close}
-              disabled={busy}
-              className="tap-target rounded-md border px-4 py-2 text-sm font-medium transition-colors hover:bg-foreground/5 disabled:opacity-50"
-              style={{ borderColor: 'var(--color-border-default)', color: 'var(--color-text-primary)' }}
-            >
+          <DialogFooter message={error}>
+            <Button type="button" variant="ghost" onClick={close} disabled={busy}>
               {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={busy || !name.trim()}
-              className="tap-target rounded-md px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-              style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
-              data-testid="create-group-chat"
-            >
+            </Button>
+            <Button type="submit" disabled={busy || !name.trim()} data-testid="create-group-chat">
               {busy ? t('bots:groupChat.creating') : t('bots:groupChat.create')}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

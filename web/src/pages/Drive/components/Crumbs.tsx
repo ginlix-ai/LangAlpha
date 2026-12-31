@@ -84,6 +84,7 @@ function FoldedCrumbs({ folded, drop }: { folded: { name: string; path: string }
  * pushed the list down by a row as the pane narrowed. Past a few folders the
  * ones between the root and the last few fold into a menu, the last two
  * beside a file and three at full width, so a deep path never runs past the pane.
+ * At the root there is no path, so nothing is drawn.
  * Above a folder's list the last crumb is that folder and takes the reader
  * nowhere; above a file (`here` false) each one is a way back to its folder.
  * With `drop`, a crumb takes a row dragged onto it.
@@ -103,8 +104,8 @@ export function Crumbs({ dir, drop, compact, here = true, className }: {
   const crumbs = within
     ? [{ name: within.name, path: within.path }, ...crumbsOf(dir).slice(crumbsOf(within.path).length)]
     : [{ name: inView.title, path: '' }, ...crumbsOf(dir)];
-  // Held to a folder and at it, the one crumb would name the place the reader is in.
-  if (within && here && crumbs.length === 1) return null;
+  // At the root the one crumb would only repeat the title above it.
+  if (here && crumbs.length === 1) return null;
   const kept = compact ? 2 : 3;
   const folded = crumbs.length > kept + 1 ? crumbs.slice(1, -kept) : [];
   const shown = folded.length ? [crumbs[0], null, ...crumbs.slice(-kept)] : crumbs;

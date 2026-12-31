@@ -3,7 +3,9 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { HeaderButton, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { Input } from '@/components/ui/input';
-import { ChevronRight, MoreHorizontal, Trash2 } from 'lucide-react';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
+import { MoreHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { recordEnd, useDriveRecord, useDriveVersions } from '@/hooks/useDrive';
@@ -256,18 +258,18 @@ function ChangeRow({ entry, versions, onPick }: {
         type="button"
         className="drive-record-toggle tap-target"
         aria-expanded={open}
-        aria-controls={open ? listId : undefined}
+        aria-controls={listId}
         aria-label={t('drive:record.changeVersions', { count })}
         onClick={() => setOpen((o) => !o)}
       >
-        <ChevronRight className="drive-record-chevron" aria-hidden="true" />
+        <FoldArrow open={open} />
         {t('drive:record.versionCount', { count })}
       </button>
-      {open && (
-        <ol id={listId} className="drive-record-sublist" aria-label={t('drive:record.changeVersions', { count })}>
+      <Disclosure open={open} id={listId}>
+        <ol className="drive-record-sublist" aria-label={t('drive:record.changeVersions', { count })}>
           {versions.map((v) => <ChangeVersionRow key={v.seq} entry={entry} v={v} lead={newest} onPick={onPick} />)}
         </ol>
-      )}
+      </Disclosure>
     </li>
   );
 }
@@ -333,7 +335,7 @@ function RecordMenu({ entry }: { entry: DriveEntry }) {
     <div className="drive-record-head">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} aria-label={t('drive:record.menu')}>
+          <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} aria-label={t('drive:record.menu')}>
             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>

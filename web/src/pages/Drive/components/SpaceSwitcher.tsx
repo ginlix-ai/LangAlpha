@@ -1,3 +1,4 @@
+import { createElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, LibraryBig } from 'lucide-react';
 import {
@@ -17,6 +18,10 @@ import { SPACE_GLYPHS, spaceLabel, spaceName } from '../driveSpaces';
 /** The chosen row's check. Off, it keeps its place, so the rows' names line up. */
 function Mark({ on }: { on: boolean }) {
   return <Check className="h-3.5 w-3.5 shrink-0" style={{ opacity: on ? 1 : 0 }} aria-hidden="true" />;
+}
+
+function SpaceGlyph({ space, className }: { space: DriveSpace; className?: string }) {
+  return createElement(isKnowledgeBase(space) ? LibraryBig : SPACE_GLYPHS[space.kind], { className, 'aria-hidden': true });
 }
 
 function SpaceItem({ space, label, hint, on }: { space: DriveSpace; label: string; hint?: string; on: boolean }) {
@@ -115,12 +120,21 @@ export function SpaceMenu({ spaces, bases = [], current, title, orgName, testid,
   testid: string;
   onPick: (space: DriveSpace) => void;
 }) {
-  if (spaces.length + bases.length < 2) return <span className="drive-space-name">{title}</span>;
+  const { t } = useTranslation();
+  // Its icon says which kind of space this is, a knowledge base as against the drive of the same name.
+  const named = (
+    <>
+      <SpaceGlyph space={current} className="drive-space-glyph" />
+      {isKnowledgeBase(current) && <span className="sr-only">{`${t('drive:spaces.knowledgeBase')} `}</span>}
+      <span className="drive-space-name">{title}</span>
+    </>
+  );
+  if (spaces.length + bases.length < 2) return <span className="drive-space-title">{named}</span>;
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button type="button" className="drive-space-trigger tap-target" title={title} data-testid={testid}>
-          <span className="drive-space-name">{title}</span>
+          {named}
           <ChevronDown className="drive-space-chevron" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>

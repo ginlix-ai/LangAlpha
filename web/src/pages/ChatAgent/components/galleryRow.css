@@ -1,0 +1,23 @@
+/* Over the row's end from the tablet up, on the row's own fill, with what they
+   cover fading out behind them. A phone keeps them in the row. */
+@media (min-width: 768px) {
+  .gallery-row-actions {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    padding-inline: 32px 12px;
+    border-radius: 0 8px 8px 0;
+    opacity: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(hsl(var(--foreground) / 0.05) 0 0),
+      var(--color-bg-page);
+    mask-image: linear-gradient(to right, transparent, black 28px);
+    transition: opacity var(--motion-quick) var(--ease-out);
+  }
+  .gallery-row:hover .gallery-row-actions,
+  .gallery-row-actions:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

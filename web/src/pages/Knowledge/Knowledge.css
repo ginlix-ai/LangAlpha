@@ -7,11 +7,14 @@
   color: var(--color-text-primary);
 }
 
-/* The list of entries under the Drive pane's header, on its left edge and
-   held to a readable width. */
+/* The list of entries under the Drive pane's header, between its two edges. */
 .knowledge-list {
-  max-width: 760px;
   padding: 8px 8px 36px;
+}
+
+/* A row's own padding runs past the edges the title keeps, so its icon and its menu stand on them. */
+.knowledge-rows {
+  margin: 0 -12px;
 }
 
 .knowledge-tile {

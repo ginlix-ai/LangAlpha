@@ -20,6 +20,8 @@ export function EntryRow({ entry, onOpen, asks }: { entry: KnowledgeEntry; onOpe
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
+  const shape = entryShape(entry);
+  const label = t(SHAPE_LABEL[shape]);
   return (
     <ServerRowShell
       testid={`knowledge-entry-${entry.root_entry_id}`}
@@ -28,7 +30,8 @@ export function EntryRow({ entry, onOpen, asks }: { entry: KnowledgeEntry; onOpe
       main={(
         <>
           <ServerNameLine name={entry.title} onOpen={onOpen}>
-            <TagBadge soft>{t(SHAPE_LABEL[entryShape(entry)])}</TagBadge>
+            {/* A file's and a folder's icon says it already. */}
+            {shape === 'file' || shape === 'folder' ? <span className="sr-only">{label}</span> : <TagBadge soft>{label}</TagBadge>}
             {entry.source_changed && <TagBadge soft>{t('knowledge:entry.changedTag')}</TagBadge>}
           </ServerNameLine>
           {entry.summary && (

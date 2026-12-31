@@ -8,10 +8,11 @@
  */
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, ArchiveRestore, ChevronsDown, Edit2, ExternalLink, Paperclip, Plus, Trash2, Users } from 'lucide-react';
+import { Archive, ArchiveRestore, Bot, ChevronsDown, Edit2, ExternalLink, Paperclip, Plus, Trash2, Users } from 'lucide-react';
 import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
 import { WorkspaceBotsButton } from '@/components/sharedWorkspaces/BotsPanelButton';
 import { MountOnceOpen } from '@/components/MountOnceOpen';
+import { Button } from '@/components/ui/button';
 import { DraftMark } from '@/components/ui/draft-mark';
 import { Loader } from '@/components/ui/loader';
 import { SkeletonBar } from '@/components/ui/skeleton';
@@ -21,6 +22,7 @@ import { cn } from '@/lib/utils';
 import type { GroupChat } from '@/types/groupChats';
 import { threadPath } from '../../utils/chatRoutes';
 import { fileNamesLine } from '../threadPosts/postFileLinks';
+import { GALLERY_ROW, GALLERY_ROW_ACTIONS } from '../galleryRow';
 import { useThreadRowActions } from '../useThreadRowActions';
 import { useGroupChatPages } from './useGroupChatPages';
 import { useGroupChatAccess, useGroupChatUnread } from './useGroupChats';
@@ -55,26 +57,23 @@ export function GroupChatsSection({ workspaceId, workspaceName, archived, onOpen
         <div className="flex items-center gap-2">
           {!archived && <WorkspaceBotsButton workspaceId={workspaceId} />}
           {canMake && (
-            <button
-              type="button"
-              onClick={() => setMaking(true)}
-              className="tap-target inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium transition-colors hover:bg-foreground/5"
-              style={{ borderColor: 'var(--color-border-default)', color: 'var(--color-text-primary)' }}
-              data-testid="new-group-chat"
-            >
+            <Button variant="outline" size="compact" onClick={() => setMaking(true)} data-testid="new-group-chat">
               <Plus className="h-3.5 w-3.5" aria-hidden />
               {t('bots:groupChat.new')}
-            </button>
+            </Button>
           )}
         </div>
       </div>
       {isPending ? (
-        <div className="flex flex-col gap-2 px-4 py-3" aria-busy="true">
-          <SkeletonBar className="w-40" />
-          <SkeletonBar className="w-64" />
+        <div className="flex items-center gap-3 py-3" aria-busy="true">
+          <SkeletonBar className="h-9! w-9 shrink-0 rounded-lg" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm"><SkeletonBar className="w-40" /></div>
+            <div className="mt-0.5 text-xs"><SkeletonBar className="w-64" /></div>
+          </div>
         </div>
       ) : chats.length === 0 ? (
-        <p className="px-1 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('bots:groupChat.none')}</p>
+        <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('bots:groupChat.none')}</p>
       ) : (<>
         <ul className="flex flex-col" aria-labelledby={`group-chats-${workspaceId}`}>
           {chats.map((chat) => (
@@ -98,7 +97,7 @@ export function GroupChatsSection({ workspaceId, workspaceName, archived, onOpen
             onClick={loadingMore ? undefined : loadMore}
             aria-disabled={loadingMore || undefined}
             aria-busy={loadingMore || undefined}
-            className="tap-target flex items-center gap-1.5 self-start rounded-md px-3 py-1 text-xs transition-colors hover:bg-foreground/5"
+            className="tap-target flex items-center gap-1.5 self-start -ml-3 rounded-md px-3 py-1 text-xs transition-colors hover:bg-foreground/5"
             style={{ color: 'var(--color-text-tertiary)' }}
             data-testid="group-chats-more"
           >
@@ -129,9 +128,9 @@ export function GroupChatsSection({ workspaceId, workspaceName, archived, onOpen
 const CLIP = '\u0000';
 
 /** The row's second line: who wrote last and a piece of it (said as a
- *  comment where it is one), clipped to fit, then how many bots are in the
- *  chat, which always shows. Files alone read as their names after a
- *  paperclip. */
+ *  comment where it is one), clipped to fit, and how many bots are in the
+ *  chat, which stands at the row's end. Files alone read as their names after
+ *  a paperclip. */
 function useLastLine(chat: GroupChat): { message: ReactNode; bots: string | null } {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -171,8 +170,7 @@ function GroupChatRow({ chat, onOpen, onRename, onArchive, onUnarchive, onDelete
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
   return (
     <li
-      className="group relative flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 transition-colors hover:bg-foreground/5"
-      style={{ borderBottom: '1px solid var(--color-border-muted)' }}
+      className={GALLERY_ROW}
       onClick={() => onOpen(chat.thread_id)}
       data-testid="group-chat-row"
     >
@@ -192,13 +190,18 @@ function GroupChatRow({ chat, onOpen, onRename, onArchive, onUnarchive, onDelete
         <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           {draft && <><DraftMark /> ·</>}
           <span className="min-w-0 truncate">{message}</span>
-          {bots && ' '}
-          {bots && <span className="shrink-0 whitespace-nowrap">· {bots}</span>}
         </p>
       </div>
+      {bots && (
+        <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums text-(--color-text-tertiary)" title={bots} data-testid="group-chat-bot-count">
+          <Bot className="h-3.5 w-3.5" aria-hidden />
+          <span aria-hidden>{chat.bot_count}</span>
+          <span className="sr-only">{bots}</span>
+        </span>
+      )}
       {/* A phone leaves these to the chat's own menu, which leaves the row its
           words; an archived chat has only its row to be put back from. */}
-      <div className={cn(onUnarchive ? 'flex' : 'hidden md:flex', 'items-center gap-1 opacity-60 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100')}>
+      <div className={cn(onUnarchive ? 'flex' : 'hidden md:flex', GALLERY_ROW_ACTIONS)}>
         {openInNewTab && (
           <button type="button" onClick={stop(() => openInNewTab(threadPath(chat.thread_id)))} className={ACTION} style={{ color: 'var(--color-text-tertiary)' }} title={t('nav.openInNewTab')} aria-label={t('nav.openInNewTab')}>
             <ExternalLink className="h-3.5 w-3.5" />

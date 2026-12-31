@@ -91,7 +91,7 @@ export function UploadTray({ items, usage, onCancel, onRetry, onResume, onDiscar
         <span className="drive-uploads-summary">{summary}</span>
         {/* Nothing to clear while only uploads another tab owns are left: they stay until it lets go. */}
         {!running && !paused && elsewhere < items.length && (
-          <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} onClick={onDismiss} aria-label={t('drive:upload.dismiss')}>
+          <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} onClick={onDismiss} aria-label={t('drive:upload.dismiss')}>
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         )}
@@ -155,7 +155,7 @@ export function UploadTray({ items, usage, onCancel, onRetry, onResume, onDiscar
               {item.status === 'sending' && !item.busy && <span className="drive-upload-pct">{`${pct}%`}</span>}
               {item.status === 'queued' && <span className="drive-upload-pct">{t('drive:upload.waiting')}</span>}
               {(item.status === 'queued' || item.status === 'sending') && (
-                <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} onClick={() => onCancel(item.id)} aria-label={t('drive:upload.cancel', { name: item.name })}>
+                <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} onClick={() => onCancel(item.id)} aria-label={t('drive:upload.cancel', { name: item.name })}>
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               )}
@@ -170,7 +170,7 @@ export function UploadTray({ items, usage, onCancel, onRetry, onResume, onDiscar
                 </span>
               )}
               {canRetry(item) && (
-                <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} onClick={() => onRetry(item.id)} aria-label={t('drive:upload.retry', { name: item.name })}>
+                <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} onClick={() => onRetry(item.id)} aria-label={t('drive:upload.retry', { name: item.name })}>
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               )}

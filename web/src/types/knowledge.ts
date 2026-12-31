@@ -85,7 +85,8 @@ export interface KnowledgePublishedIn {
 
 /** What a publish reads, as the server takes it: a Drive item by its space ref and path, or a thread. */
 export type KnowledgeSourceIn =
-  | { kind: 'drive'; space: string; path: string }
+  /** `entry_id` is the item picked: published from where it is now, refused once it is gone. */
+  | { kind: 'drive'; space: string; path: string; entry_id: string }
   | { kind: 'thread'; thread_id: string };
 
 export interface PublishBody {

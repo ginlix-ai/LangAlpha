@@ -162,11 +162,6 @@
 }
 .drive-record-toggle[aria-expanded="true"] { --tap-target-h: calc(100% + 8px); --tap-target-y: 0px; }
 .drive-record-toggle:hover { color: var(--color-text-secondary); }
-.drive-record-chevron { width: 14px; height: 14px; flex-shrink: 0; transition: transform var(--motion-quick) var(--ease-out); }
-.drive-record-toggle[aria-expanded="true"] .drive-record-chevron { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) {
-  .drive-record-chevron { transition: none; }
-}
 .drive-record-sublist { display: flex; flex-direction: column; margin: 2px 0 0 14px; }
 .drive-record-subitem { padding: 6px 0 6px 2px; }
 .drive-record-addwhy {
