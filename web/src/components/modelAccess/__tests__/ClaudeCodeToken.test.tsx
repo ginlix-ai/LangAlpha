@@ -89,6 +89,8 @@ describe('ClaudeCodeTokenSheet', () => {
   it.each([
     ['token_missing', 'Paste your setup token first.'],
     ['token_rejected', /Claude refused this token\. It may be incomplete, expired or revoked/],
+    ['check_busy', /All available computers are busy/],
+    ['no_check_computer', /Start a Medium or larger cloud computer/],
     ['check_unavailable', /Couldn't reach Claude to check the token, so nothing was saved/],
     ['check_in_progress', /A token is already being checked/],
     ['unavailable', /Claude Code isn't on for your account/],
@@ -213,7 +215,7 @@ describe('ClaudeCodeTokenSheet: Sign in with Claude', () => {
     setup({ paste: false });
     const toggle = screen.getByRole('button', { name: PASTE });
     expect(startButton().compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText(/LangAlpha makes the token for you/)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in to create a Claude Code setup token/)).toBeInTheDocument();
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByLabelText('Setup token')).toBeNull();
     fireEvent.click(toggle);
@@ -266,6 +268,8 @@ describe('ClaudeCodeTokenSheet: Sign in with Claude', () => {
   it.each([
     ['code_missing', true, 'Paste the code from Claude first.'],
     ['invalid_callback_input', true, /doesn't look like the code from Claude's page/],
+    ['check_busy', true, /All available computers are busy/],
+    ['no_check_computer', true, /Start a Medium or larger cloud computer/],
     ['check_unavailable', true, "Couldn't reach Claude to check the token. Send the code again."],
     ['check_in_progress', true, /A token is already being checked/],
     ['state_mismatch', false, /belongs to a different sign-in/],

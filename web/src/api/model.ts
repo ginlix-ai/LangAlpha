@@ -370,15 +370,13 @@ export async function saveClaudeCodeToken(token: string): Promise<ClaudeCodeStat
   return data as ClaudeCodeStatus;
 }
 
-/** Starts a Claude sign-in that ends in a setup token the server makes for
- *  the user: the page to approve it on, and when the sign-in lapses. */
+/** Starts a Claude sign-in for a setup token: the page to approve it on, and when the sign-in lapses. */
 export async function startClaudeCodeSignIn(): Promise<{ authorize_url: string; expires_at: string }> {
   const { data } = await api.post('/api/v1/claude-code/sign-in');
   return data as { authorize_url: string; expires_at: string };
 }
 
-/** Finishes that sign-in with the code Claude's page showed, which the server
- *  exchanges for a token and checks before saving, so it answers in seconds. */
+/** The computer exchanges the code and checks the token before the server saves it. */
 export async function submitClaudeCodeSignInCode(code: string): Promise<ClaudeCodeStatus> {
   const { data } = await api.post('/api/v1/claude-code/sign-in/code', { code });
   return data as ClaudeCodeStatus;

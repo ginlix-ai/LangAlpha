@@ -151,7 +151,7 @@ describe('ModelAccessSection: Claude Code on cloud computers', () => {
     fireEvent.click(await screen.findByText('On cloud computers, with your setup token stored by LangAlpha'));
     const dialog = consentDialog()!;
     expect(dialog.closest('[inert]')).toBeNull();
-    expect(dialog).toHaveTextContent(/LangAlpha keeps your token encrypted.*servers also use the token to check.*Usage counts against your Claude plan.*Anthropic may limit or suspend accounts.*switch back at any time/);
+    expect(dialog).toHaveTextContent(/Claude Code connects to Anthropic directly from your computer or cloud VM.*LangAlpha stores your token encrypted.*Usage counts against your Claude plan.*Anthropic may limit or suspend accounts.*switch back at any time/);
     const terms = within(dialog).getByRole('link', { name: "Read Anthropic's terms" });
     expect(terms).toHaveAttribute('href', 'https://www.anthropic.com/legal/consumer-terms');
     expect(terms).toHaveAttribute('target', '_blank');
@@ -159,7 +159,7 @@ describe('ModelAccessSection: Claude Code on cloud computers', () => {
     expect(setClaudeCodeCustody).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Store my token' }));
     // The version of the copy this bundle showed, not the one the server reads out.
-    await waitFor(() => expect(setClaudeCodeCustody).toHaveBeenCalledWith('stored', '2026-11-v2'));
+    await waitFor(() => expect(setClaudeCodeCustody).toHaveBeenCalledWith('stored', '2026-12-v3'));
     expect(await screen.findByRole('dialog', { name: 'Add a setup token' })).toBeInTheDocument();
     expect(consentDialog()).toBeNull();
     expect(stored()).toBeChecked();
