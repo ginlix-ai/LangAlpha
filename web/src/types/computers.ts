@@ -441,6 +441,9 @@ export interface ComputerKeyRemoval {
   comment: string | null;
 }
 
+/** What a computer is made of. */
+export type ComputerSize = Omit<ComputerTierSpec, 'tier'>;
+
 /** One entry of `GET /api/v1/computers/providers`. */
 export interface ComputerProviderOption {
   /** A sandbox backend, plain like {@link Computer.kind}: a deployment can

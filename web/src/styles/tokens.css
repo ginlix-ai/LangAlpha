@@ -271,26 +271,27 @@ html {
 
   /* Machine drawings (Computers dialog, machineArt/). An illustration carries
      its own shading (DESIGN.md § Illustrations): lit from the upper left, a
-     top and four side shades, hairlines in three weights, a soft contact
+     top and four side shades, hairlines in two weights, a soft contact
      shadow. Glass stays near black in both themes, as a screen does. */
   --color-art-ground: #191919;
-  --color-art-top: #2A2A2A;
-  --color-art-s3: #252525;
-  --color-art-s2: #212121;
-  --color-art-s1: #1D1D1D;
-  --color-art-s0: #191919;
+  --color-art-top: #46464A;
+  --color-art-s3: #353538;
+  --color-art-s2: #2E2E31;
+  --color-art-s1: #262629;
+  --color-art-s0: #1E1E20;
+  --color-art-well: #161618;
+  --color-art-mesh: rgba(230, 230, 230, 0.75);
   --color-art-line-hi: #D4D4D4;
   --color-art-line-mid: #707074;
   --color-art-line-lo: #48484C;
-  --color-art-line-faint: #333336;
-  --color-art-dot: rgba(230, 230, 230, 0.3);
-  --color-art-mesh: rgba(230, 230, 230, 0.75);
   --color-art-port: #0D0D0E;
   --color-art-glass: #121214;
   --color-art-halo: rgba(0, 0, 0, 0.8);
   --color-art-glare: rgba(255, 255, 255, 0.035);
   --color-art-term-ink: #C9C8C4;
   --color-art-term-prompt: #7FBF8E;
+  --color-art-tile: #1B1B1E;
+  --color-art-tile-edge: #333337;
 
   /* Bot characters (components/botCharacter/). An illustration, so one set
      for both themes (the light theme inherits these): a flat body in its hue,
@@ -546,12 +547,11 @@ html {
   --color-art-s2: #ECECEC;
   --color-art-s1: #E4E4E4;
   --color-art-s0: #DBDBDB;
+  --color-art-well: #CFCFD1;
+  --color-art-mesh: rgba(58, 58, 62, 0.75);
   --color-art-line-hi: #26262A;
   --color-art-line-mid: #8A8A8F;
   --color-art-line-lo: #B4B4B8;
-  --color-art-line-faint: #D4D4D6;
-  --color-art-dot: rgba(58, 58, 62, 0.3);
-  --color-art-mesh: rgba(58, 58, 62, 0.75);
   --color-art-port: #2B2B2E;
   --color-art-glass: #121214;
   --color-art-halo: rgba(138, 138, 128, 0.3);

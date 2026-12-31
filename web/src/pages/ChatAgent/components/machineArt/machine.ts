@@ -9,7 +9,7 @@ import type { SshReady } from '../sshTarget';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
-export type MachineArtKind = 'macbook' | 'macStudio' | 'macMini' | 'imac' | 'cloud' | 'linux';
+export type MachineArtKind = 'macbook' | 'macStudio' | 'macMini' | 'imac' | 'windows' | 'linux' | 'cloud';
 /** `prep` is getting ready (made, prepared or starting), `stopping` on its way down. */
 export type MachineState = 'on' | 'off' | 'prep' | 'stopping';
 
