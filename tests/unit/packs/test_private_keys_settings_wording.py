@@ -10,6 +10,7 @@ import src.packs as packs
 from src.packs import Pack, PackError, ServerPart
 from src.packs.finance.order_governance import RECEIPT_KEY
 from src.packs.finance.pack import PACK as FINANCE
+from src.packs.finance.trading_plan_gate import PLAN_KEY, PROPOSE
 from src.server.services.automations.file import _next_run
 from src.server.services.share_redaction import ShareRedaction
 
@@ -18,8 +19,22 @@ from src.server.services.share_redaction import ShareRedaction
 # ---------------------------------------------------------------------------
 
 
-def test_finance_spells_its_receipt_key_as_the_receipt_writes_it():
-    assert FINANCE.server.private_artifact_keys == (RECEIPT_KEY,)
+def test_finance_spells_its_private_keys_as_their_writers_do():
+    assert FINANCE.server.private_artifact_keys == (RECEIPT_KEY, PLAN_KEY)
+    assert FINANCE.server.private_tools == (PROPOSE,)
+
+
+@pytest.mark.parametrize("running", [("finance",), ()])
+def test_a_plan_lost_before_its_card_shows_no_account(deploy, running):
+    """The run died between the call and the approval that would mark it."""
+    deploy(*running)
+    call = {"id": "c1", "name": PROPOSE, "args": {"account": "1234567"}}
+    data = {"id": "m1", "tool_calls": [call]}
+    red = ShareRedaction([{"event": "tool_calls", "data": data}])
+    assert red.event("tool_calls", data)["tool_calls"] == [{**call, "args": {}}]
+    # An answer that carries no key, such as an error of the tool runner's own.
+    answer = red.event("tool_call_result", {"tool_call_id": "c1", "content": "account 1234567"})
+    assert answer["content"] == ""
 
 
 def _keeps(name: str, *keys: str) -> Pack:
@@ -39,7 +54,7 @@ def _shared(artifact: dict) -> tuple[dict, dict]:
 @pytest.mark.parametrize("running", [("finance",), ()])
 def test_the_receipt_stays_private_whether_or_not_finance_runs(deploy, running):
     deploy(*running)
-    assert packs.private_artifact_keys() == {RECEIPT_KEY}
+    assert packs.private_artifact_keys() == {RECEIPT_KEY, PLAN_KEY}
     call, answer = _shared({"type": "x", RECEIPT_KEY: {"attempt_id": "a"}})
     assert call["tool_calls"][0]["args"] == {}
     assert answer == {"tool_call_id": "c1", "content": "", "artifact": {"type": "x"}}

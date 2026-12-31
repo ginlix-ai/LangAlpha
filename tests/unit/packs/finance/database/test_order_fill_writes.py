@@ -108,6 +108,7 @@ async def test_the_settling_write_binds_the_fill_and_the_instrument_twice(cursor
         Decimal("10"),
         {"instrument": INSTRUMENT, "currency": "HKD"},
         {"instrument": INSTRUMENT, "currency": "HKD"},
+        True,  # the end came with its fill
     ]
     # Terminal, so the same statement dates the attempt, and the guard is the
     # set the write derived rather than one a caller chose.
@@ -132,7 +133,8 @@ async def test_a_read_naming_the_same_state_only_enriches_and_never_completes(cu
 
     params = _json_params(cursor)
     assert params[4:-6] == [
-        Decimal("7"), Decimal("7"), None, Decimal("7"), Decimal("7"), None, Decimal("7"), None, None
+        Decimal("7"), Decimal("7"), None, Decimal("7"), Decimal("7"), None, Decimal("7"), None, None,
+        False,  # not an end
     ]
     # GREATEST, so a vendor snapshot older than the row cannot walk a recorded
     # fill backwards, and a NULL still leaves the column alone. The average and
@@ -246,9 +248,10 @@ async def test_the_completing_write_binds_the_fill_the_vendor_answered(cursor):
     params = _json_params(cursor)
     assert params[:2] == ["filled", "900001"]
     # route, action_url, then the fill, then the result hash.
-    assert params[4:10] == [
+    assert params[4:11] == [
         Decimal("10"),
         Decimal("318.62"),
+        True,
         {"amount": "0.35", "currency": "USD"},
         "HKD", "HKD",
         "cafe",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from src.packs.finance.brokerage_curation import CURATION
 from src.server.services.brokerage_capabilities import (
     _ORDER_TOOLS,
     ALL_BINDINGS,
@@ -13,7 +14,6 @@ from src.server.services.brokerage_capabilities import (
     group_keys_for,
     order_modes,
 )
-from src.packs.finance.brokerage_curation import CURATION
 from src.server.services.egress.naming import fold_tool_name
 from src.server.services.tool_binding import (
     PRESET_COMPUTER_ONLY,
@@ -21,6 +21,7 @@ from src.server.services.tool_binding import (
     Resolved,
     allowed_bindings,
     app_tools,
+    held_approval_modes,
     inputs_from_row,
     merge_overrides,
     order_approval_map,
@@ -32,8 +33,11 @@ from src.server.services.tool_binding import (
 )
 from src.server.services.trading_permission import (
     TRADING_AGREEMENT_VERSION,
+    TradingLevels,
     TradingPermission,
     order_approval_overrides,
+    order_approval_refusal,
+    plan_modes,
 )
 
 MOOMOO = "moomoo"
@@ -372,7 +376,7 @@ class TestOrderApprovalMap:
         assert BindingInputs().order_approval == UNTOUCHED
 
     def test_the_boolean_the_column_used_to_hold_answers_for_live_alone(self):
-        skips = TradingPermission.AUTONOMOUS
+        skips = TradingLevels(live=TradingPermission.AUTONOMOUS)
         assert order_approval_map(False, skips) == {
             "live": False, "paper": False, "staged": False
         }
@@ -386,23 +390,56 @@ class TestOrderApprovalMap:
         }
 
     @pytest.mark.parametrize(
-        "level", [TradingPermission.NO_TRADING, TradingPermission.APPROVE_EACH]
+        "level",
+        [
+            TradingPermission.NO_TRADING,
+            TradingPermission.APPROVE_EACH,
+            TradingPermission.PLAN_FIRST,
+        ],
     )
-    def test_a_level_that_asks_holds_real_money_whatever_the_row_stored(self, level):
-        assert order_approval_map(
-            {"live": False, "staged": False, "paper": False}, level
-        ) == {"live": True, "paper": False, "staged": True}
+    def test_a_level_that_asks_holds_its_modes_whatever_the_row_stored(self, level):
+        off = {"live": False, "staged": False, "paper": False}
+        assert order_approval_map(off, TradingLevels(live=level)) == {
+            "live": True, "paper": False, "staged": True
+        }
+        real_money = TradingLevels(live=TradingPermission.AUTONOMOUS, paper=level)
+        assert order_approval_map(off, real_money) == {
+            "live": False, "paper": True, "staged": False
+        }
 
-    @pytest.mark.parametrize(
-        "level", [TradingPermission.PLAN_FIRST, TradingPermission.AUTONOMOUS]
-    )
-    def test_a_level_that_skips_leaves_only_what_the_row_adds(self, level):
+    def test_full_autonomy_leaves_only_what_the_row_adds(self):
+        level = TradingLevels(live=TradingPermission.AUTONOMOUS)
         assert order_approval_map({}, level) == {
             "live": False, "paper": False, "staged": False
         }
         assert order_approval_map({"staged": True, "paper": True}, level) == {
             "live": False, "paper": True, "staged": True
         }
+
+    def test_a_plan_can_answer_only_where_the_level_takes_one_and_the_row_does_not_ask(self):
+        plans = TradingPermission.PLAN_FIRST
+        row = {
+            "trading_level": "plan_first",
+            "trading_agreement_version": TRADING_AGREEMENT_VERSION,
+            "trading_paper_level": "plan_first",
+        }
+        assert inputs_from_row(row).preapproval == {"live", "staged", "paper"}
+        assert inputs_from_row({**row, "order_approval": {"live": True}}).preapproval == {
+            "staged", "paper"
+        }
+        assert plan_modes({}, TradingLevels(paper=plans)) == {"paper"}
+        assert plan_modes({}, TradingLevels()) == frozenset()
+
+    def test_a_connection_can_leave_the_plans_and_come_back_to_them(self):
+        """At Approve plans the switch is the row's own: on puts every order at
+        this brokerage to the user, off lets plans answer there again."""
+        plans = TradingLevels(live=TradingPermission.PLAN_FIRST)
+        assert order_approval_refusal({"live": True}, plans) is None
+        assert order_approval_refusal({"live": False}, plans) is None
+        assert order_approval_refusal({"live": False}, TradingLevels()) is not None
+        assert held_approval_modes(plans) == []
+        no_paper = TradingLevels(paper=TradingPermission.NO_TRADING)
+        assert set(held_approval_modes(no_paper)) == {"live", "staged", "paper"}
 
     def test_a_row_reads_its_owners_level_and_an_unjoined_row_asks(self):
         row = {
@@ -457,14 +494,14 @@ class TestOrderApprovalMap:
             "trading_agreement_version": TRADING_AGREEMENT_VERSION - 1,
         }
         stale = inputs_from_row(_catalog_row_to_dict(raw, permission))
-        assert stale.trading is TradingPermission.APPROVE_EACH
+        assert stale.trading.live is TradingPermission.APPROVE_EACH
         assert stale.order_approval == UNTOUCHED
         current = inputs_from_row(
             _catalog_row_to_dict(
                 raw, {**permission, "trading_agreement_version": TRADING_AGREEMENT_VERSION}
             )
         )
-        assert current.trading is TradingPermission.AUTONOMOUS
+        assert current.trading.live is TradingPermission.AUTONOMOUS
         assert current.order_approval == ASKS_NOTHING
 
     def test_a_key_nothing_declares_is_dropped(self):

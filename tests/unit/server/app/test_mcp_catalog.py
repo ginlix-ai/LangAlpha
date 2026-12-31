@@ -3256,6 +3256,35 @@ async def test_binding_writes_the_order_approval_switch(client, value):
 
 
 @finance
+@pytest.mark.parametrize("own_switch", [False, True])
+def test_at_approve_plans_only_a_connections_own_switch_reads_as_asking_each_time(own_switch):
+    """A plan can answer for an order there, so neither the switch nor the
+    tool's mark says every call stops, unless this connection asks itself."""
+    from src.server.app.mcp_catalog import _binding_fields
+    from src.server.models.mcp_server import catalog_row_to_response
+    from src.server.services.tool_binding import inputs_from_row
+
+    row = _row(
+        "moomoo", url=MOOMOO_URL, order_approval={"live": True} if own_switch else {},
+        trading_level="plan_first", trading_agreement_version=TRADING_AGREEMENT_VERSION,
+    )
+    echoed = catalog_row_to_response(row)
+    assert echoed.order_approval["live"] is own_switch
+    assert echoed.order_approval_held == []
+    tool = _binding_fields("moomoo", "trading_order_place", inputs_from_row(row))
+    assert tool["approval"] is own_switch
+
+
+@finance
+def test_a_level_that_asks_about_every_order_holds_its_switches():
+    from src.server.models.mcp_server import catalog_row_to_response
+
+    echoed = catalog_row_to_response(_row("moomoo", url=MOOMOO_URL, order_approval={}))
+    assert echoed.order_approval["live"] is True
+    assert echoed.order_approval_held == ["live", "staged"]
+
+
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["live", "staged"])
 async def test_binding_refuses_unasking_while_the_trading_permission_asks(

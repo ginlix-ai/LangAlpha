@@ -164,6 +164,10 @@ class FakeLedger:
         self.sweeps.append("proposals")
         return [dict(row) for row in self.abandoned]
 
+    async def refuse_abandoned_plans(self, **_kwargs):
+        self.sweeps.append("plans")
+        return []
+
     async def lapse_unspent_approvals(self, **_kwargs):
         self.lapse_calls += 1
         self.sweeps.append("approvals")
@@ -375,6 +379,7 @@ def _patches(
         patch(f"{_MOD}.list_stale_attempts", ledger.list_stale_attempts),
         patch(f"{_MOD}.lapse_unspent_approvals", ledger.lapse_unspent_approvals),
         patch(f"{_MOD}.refuse_abandoned_proposals", ledger.refuse_abandoned_proposals),
+        patch(f"{_MOD}.refuse_abandoned_plans", ledger.refuse_abandoned_plans),
         patch(f"{_MOD}.fail_undispatched_attempts", ledger.fail_undispatched_attempts),
         patch(f"{_MOD}.claimed_vendor_order_ids", ledger.claimed_vendor_order_ids),
         patch(f"{_MOD}.unanswered_attempts", ledger.unanswered_attempts),
@@ -1043,7 +1048,7 @@ async def test_abandoned_proposals_are_refused_before_approvals_lapse():
     # An approval waits while a sibling is still proposed, so order is the point.
     # The undispatched statement runs last of the three and still before the
     # listing, so a row it settles is out of the population the sweep reads.
-    assert ledger.sweeps == ["proposals", "approvals", "undispatched"]
+    assert ledger.sweeps == ["proposals", "plans", "approvals", "undispatched"]
     assert report.lapsed == 2
     assert client.calls == []
 

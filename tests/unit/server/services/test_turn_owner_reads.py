@@ -49,6 +49,33 @@ async def test_the_inputs_bind_the_owners_connectors_and_carry_both_accounts():
     assert inputs.identity.sender == SENDER
 
 
+@pytest.mark.parametrize(
+    ("asked", "asks"), [({}, False), ({"ask_every_order": True}, True), ({"teammate": "user-mate"}, True)]
+)
+@pytest.mark.asyncio
+async def test_a_teammates_call_asks_the_owner_about_every_order(asked, asks):
+    """It runs as the owner, whose level and plans speak for their own words alone."""
+    manager = MagicMock()
+    manager.tool_view.return_value = MagicMock(turn_profile=None)
+    direct = MagicMock(name="direct")
+    with (
+        patch("src.server.services.workspace_manager.WorkspaceManager.get_instance", return_value=manager),
+        patch("src.server.services.thread_agent.resolve_project_context", AsyncMock(return_value=None)),
+        patch("src.server.services.egress.direct_tools.direct_tools_for_turn", AsyncMock(return_value=direct)),
+    ):
+        await AgentInputs.read(
+            SimpleNamespace(computer_id="c-1"),
+            identity=TurnIdentity(OWNER, OWNER, OWNER),
+            workspace_id="ws-1",
+            thread_id="t-1",
+            role="analyst",
+            user_profile=None,
+            **asked,
+        )
+
+    assert direct.ask_every_order.called is asks
+
+
 @pytest.mark.asyncio
 async def test_the_skills_are_the_owners_and_the_flags_the_senders():
     from src.server.services.llm.config import load_user_context

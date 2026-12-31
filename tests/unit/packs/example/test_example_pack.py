@@ -29,7 +29,7 @@ from src.packs import TurnIds, turn_inputs
 from src.packs.example import reading_list
 from src.packs.example.agent import AGENT
 from src.packs.example.routes import router
-from src.packs.example.tool import make_add_reading_item
+from src.packs.example.tool import NAME, make_add_reading_item
 from src.packs.example.user_data import READING_LIST_FILE, ReadingListFile
 from src.server import runtime
 from src.server.agent_files import db_json_route
@@ -39,6 +39,7 @@ from src.server.ports.thread_lifecycle_feed import EVENT_VERSION
 from src.server.services import pack_feed
 from src.server.services.commands import outbox as command_outbox
 from src.server.services.profile_files import profile_files
+from src.server.services.share_redaction import ShareRedaction
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
 from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build, _direct_build
@@ -369,6 +370,19 @@ async def test_the_list_written_back_as_it_was_read_is_accepted_unchanged(store)
     admit.assert_not_awaited()
     opened.assert_not_called()
     assert await profile.aread_text(path) == content
+
+
+@pytest.mark.parametrize("running", [("example",), ()])
+def test_a_shared_chat_shows_that_a_page_was_saved_and_not_which(deploy, running):
+    """Whether or not the sample still runs, and with no answer to go by."""
+    deploy(*running)
+    call = {"id": "c1", "name": NAME, "args": {"url": "https://private.example/a", "title": "Mine"}}
+    data = {"id": "m1", "tool_calls": [call]}
+    shared = ShareRedaction([{"event": "tool_calls", "data": data}])
+
+    assert shared.event("tool_calls", data)["tool_calls"] == [{**call, "args": {}}]
+    answer = {"tool_call_id": "c1", "content": "Added 'Mine' to the reading list."}
+    assert shared.event("tool_call_result", answer)["content"] == ""
 
 
 def test_beside_finance_the_samples_tool_follows_finances(deploy):

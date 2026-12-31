@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
@@ -42,6 +43,9 @@ def refused(monkeypatch) -> list[tuple[str, str, str]]:
 
     monkeypatch.setattr(
         "src.packs.finance.database.order_reconciliation.refuse_cut_off_proposal", refuse
+    )
+    monkeypatch.setattr(
+        "src.packs.finance.database.trading_plans.refuse_proposed_plans", AsyncMock()
     )
     return seen
 
@@ -375,3 +379,54 @@ async def test_a_checkpoint_inside_another_models_turn_opens_claude_codes_turn_a
 
     assert await opens_afresh(claude, "thread-1", inside)
     assert not await opens_afresh(claude, "thread-1", at_model)
+
+
+class _Card(AgentMiddleware):
+    """A guard that puts a call to the user from its own node, as the order
+    gate does, and is built only beside the tools it guards."""
+
+    tools = [_quote]
+
+    async def aafter_model(self, state, runtime):
+        if state["messages"][-1].tool_calls:
+            interrupt({"action_requests": [{"attempt_id": "a-1"}]})
+
+
+async def _card_whose_guard_is_gone(saver):
+    """A turn whose card waits on a guard the next turn's agent has not got,
+    and that agent."""
+
+    def build(reply, *middleware):
+        return create_agent(
+            _Model(messages=iter([reply])), tools=[_ask], middleware=middleware,
+            checkpointer=saver, state_schema=DeltaAgentState,
+        )
+
+    call = {"name": "get_quote", "args": {"symbol": "F"}, "id": "call-o", "type": "tool_call"}
+    asking = build(AIMessage(content="", id="a-1", tool_calls=[call]), _Card())
+    await asking.ainvoke({"messages": [HumanMessage("go", id="h-1")]}, CONFIG)
+    # With the guard still there, the card is the guard's to answer.
+    assert await cancel_tool_calls_it_lacks(asking, "thread-1", user_id="user-1", by_name=False) == []
+    return build(AIMessage(content="it was disconnected", id="a-2"))
+
+
+@pytest.mark.asyncio
+async def test_a_card_whose_guard_is_gone_is_answered_rather_than_run_past():
+    """A brokerage disconnected while its order waits takes the gate with it,
+    and LangGraph runs nothing on a resume of a node the graph lacks."""
+    after = await _card_whose_guard_is_gone(InMemorySaver())
+
+    [answer] = await cancel_tool_calls_it_lacks(after, "thread-1", user_id="user-1", by_name=False)
+    out = await after.ainvoke(Command(resume={"order_decisions": {"a-1": {"type": "approve"}}}), CONFIG)
+
+    assert (answer.tool_call_id, answer.status) == ("call-o", "error")
+    assert "disconnected or turned off" in answer.content
+    assert out["messages"][-1].content == "it was disconnected"
+
+
+@pytest.mark.pack("finance")  # an order attempt is finance's to refuse
+@pytest.mark.asyncio
+async def test_an_order_whose_guard_is_gone_is_refused(refused):
+    after = await _card_whose_guard_is_gone(InMemorySaver())
+    await cancel_tool_calls_it_lacks(after, "thread-1", user_id="user-1", by_name=False)
+    assert refused == [("user-1", "a-1", "call-o")]

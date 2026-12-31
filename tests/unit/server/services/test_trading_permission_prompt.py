@@ -158,6 +158,43 @@ def test_nothing_is_named_at_a_level_that_asks_for_every_order():
     assert "trading_asks_on" not in profile
 
 
+def test_at_the_level_that_takes_plans_only_a_brokerage_no_plan_reaches_is_named():
+    level = TradingPermission.PLAN_FIRST
+    profile = _profile(
+        _resolved(moomoo=_plan("moomoo", level), robinhood=_plan("robinhood", level, live=True))
+    )
+    assert profile["trading_asks_on"] == ["robinhood"]
+    assert "propose_trading_plan" in _section(profile)
+
+
+@pytest.mark.parametrize(
+    ("paper", "said"),
+    [
+        ("no_trading", "Paper orders are turned off the same way"),
+        ("approve_each", "Paper orders each stop"),
+        ("plan_first", "which you propose with `propose_trading_plan`"),
+        ("autonomous", None),
+        (None, None),
+    ],
+)
+def test_a_paper_level_is_said_only_where_it_changes_what_paper_orders_do(paper, said):
+    row = {**_row("moomoo", TradingPermission.APPROVE_EACH, {}), "trading_paper_level": paper}
+    for granted, live in ((TRADES["moomoo"], True), (("account", "paper_trading"), False)):
+        plan = resolve_plan("moomoo", granted, inputs_from_row(row))
+        profile = _profile(_resolved(moomoo=plan))
+        if said is None:
+            assert "trading_paper_permission" not in profile
+            assert ("trading_permission" in profile) is live
+        else:
+            assert said in _section(profile)
+
+
+def test_no_trading_does_not_tell_the_agent_to_submit_what_will_be_refused():
+    said = _section(_profile(_resolved(moomoo=_plan("moomoo", TradingPermission.NO_TRADING))))
+    assert "are refused at every brokerage" in said
+    assert "submit it" not in said
+
+
 def test_a_paper_switch_that_asks_names_nothing():
     # Paper orders sit outside the permission, so their switch says nothing
     # about whether real money goes out unasked.
@@ -209,8 +246,8 @@ def test_every_level_links_where_the_user_changes_it(level):
     # The agent hands this to the user, often outside the app, so it is the
     # absolute address rather than the path the web app links with.
     profile = _profile(_resolved(moomoo=_plan("moomoo", level)))
-    place = f"Settings > Preferences > Trading permission ({TRADING_SETTINGS_URL})"
-    assert TRADING_SETTINGS_URL.endswith("/settings?tab=preferences#trading-permission")
+    place = f"Settings > Trading > Trading permission ({TRADING_SETTINGS_URL})"
+    assert TRADING_SETTINGS_URL.endswith("/settings?tab=trading#trading-permission")
     assert place in _section(profile)
     assert place in ProfileSnapshot(user_profile=profile).fields()["Trading permission"]
 

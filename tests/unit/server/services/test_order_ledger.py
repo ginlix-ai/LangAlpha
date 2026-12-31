@@ -11,6 +11,7 @@ Account ids are invented; a fixture never carries a real one.
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -67,6 +68,37 @@ STAGE_ARGS = {
 STAGED = '{"id":"4417","url":"https://www.example.com/sso/resolver#/orders"}'
 
 PARENT_ATTEMPT = "22222222-2222-2222-2222-222222222222"
+
+
+@pytest.fixture(autouse=True)
+def standing(monkeypatch) -> dict[str, Any]:
+    """The connection's row as the proposal reads it, in a transaction of its
+    own with nothing behind it; a test changes what it holds."""
+    row: dict[str, Any] = {}
+
+    class _Conn:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+        @asynccontextmanager
+        async def cursor(self, **_kwargs: Any):
+            yield self
+
+    @asynccontextmanager
+    async def _connection(conn: Any = None):
+        yield _Conn()
+
+    async def _lock(cur: Any, user_id: str) -> None:
+        return None
+
+    async def _catalog(user_id: str, name: str, *, conn: Any = None) -> dict[str, Any]:
+        return row
+
+    monkeypatch.setattr(module, "get_db_connection", _connection)
+    monkeypatch.setattr(module, "lock_order_approval", _lock)
+    monkeypatch.setattr(module, "get_catalog_server", _catalog)
+    return row
 
 
 def _row(

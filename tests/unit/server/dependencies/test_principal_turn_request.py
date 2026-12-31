@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from src.packs.finance.database import order_attempts
+from src.packs.finance.database import order_attempts, trading_plans
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.dependencies.principal import (
     _CLI_CALL,
@@ -49,7 +49,12 @@ def world(monkeypatch) -> ReachWorld:
     async def awaits(thread_id):
         return thread_id in world.awaiting_orders
 
+    async def awaits_plan(thread_id):
+        return thread_id in world.awaiting_plans
+
+    world.awaiting_plans = set()
     monkeypatch.setattr(order_attempts, "thread_awaits_order", awaits)
+    monkeypatch.setattr(trading_plans, "thread_awaits_plan", awaits_plan)
     return world
 
 
@@ -128,11 +133,12 @@ async def test_an_order_mixed_into_an_otherwise_plain_answer_is_still_an_order(w
 
 @pytest.mark.pack("finance")
 @pytest.mark.asyncio
+@pytest.mark.parametrize("waiting", ["awaiting_orders", "awaiting_plans"])
 @pytest.mark.parametrize("principal", NOT_A_COMPUTER)
-async def test_no_token_answers_a_thread_whose_order_waits(world, principal):
+async def test_no_token_answers_a_thread_whose_order_or_plan_waits(world, principal, waiting):
     """The order gate refuses an attempt given no keyed verdict, so a plain
     answer, or an empty order map, would decide the order all the same."""
-    world.awaiting_orders.add(THREAD)
+    getattr(world, waiting).add(THREAD)
 
     for answer in (_approval(), {"interrupt-1": HITLResponse(order_decisions={})}):
         refusal = await _refused(principal, _body(hitl_response=answer))

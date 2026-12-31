@@ -18,7 +18,7 @@ from src.server.database.wakeups import cancel, contract, read
 
 #: Every table only finance creates.
 FINANCE_TABLES = re.compile(
-    r"\b(trading_permissions|trading_permission_events|order_attempts|chart_annotations"
+    r"\b(trading_permissions|trading_plans|trading_permission_events|order_attempts|chart_annotations"
     r"|watchlists|watchlist_items|user_portfolios|market_insights|market_watch_targets)\b"
 )
 
@@ -111,7 +111,7 @@ def _catalog_answer(sql):
             }
         ]
     if "FROM trading_permissions" in sql:
-        return [{"level": "autonomous", "agreement_version": 2}]
+        return [{"level": "autonomous", "paper_level": None, "agreement_version": 2}]
     if "RETURNING user_mcp_server_id" in sql:
         return [{"user_mcp_server_id": uuid.UUID(int=1)}]
     return []
@@ -134,6 +134,7 @@ async def test_a_catalog_row_carries_the_owners_trading_permission_where_finance
     assert keys[keys.index("order_approval") + 1 : keys.index("probe_kicked_at")] == [
         "trading_level",
         "trading_agreement_version",
+        "trading_paper_level",
     ]
     assert (row["trading_level"], row["trading_agreement_version"]) == ("autonomous", 2)
 
@@ -281,7 +282,7 @@ def test_every_pack_on_disk_accounts_for_its_own_tables_and_none_of_the_servers(
         name: set(fold.moves) | set(fold.stays) for name, fold in home_fold.pack_folds()
     }
 
-    assert by_pack["finance"] == {"chart_annotations", "order_attempts"}
+    assert by_pack["finance"] == {"chart_annotations", "order_attempts", "trading_plans"}
     assert home_fold.running_folds() == ()
     assert not any(FINANCE_TABLES.search(table) for table in base)
     assert all(not (tables & base) for tables in by_pack.values())

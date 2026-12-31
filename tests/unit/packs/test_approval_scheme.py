@@ -55,6 +55,9 @@ class _Scheme:
     def approval_map(self, stored, level):
         return {mode: mode == "loud" for mode in self.modes}
 
+    def preapproval_modes(self, stored, level):
+        return frozenset({"loud"} if level == "ahead" else ())
+
     def refusal(self, changes, level):
         return self.REFUSAL
 
@@ -227,6 +230,14 @@ class TestAMadeUpGroup:
         assert tool_binding.order_payload(got.order) == {"action": "do", "mode": "loud"}
         assert got.approval is True
         assert connector_families.approval_modes(_HOST) == ("loud",)
+
+    @pytest.mark.parametrize("standing", ["plain", "ahead"])
+    def test_something_approved_ahead_can_answer_only_where_the_scheme_says(self, standing):
+        got = resolve_tool(
+            _HOST, "act", inputs_from_row({"transport": "http", "standing": standing})
+        )
+        assert got.approval is True
+        assert got.order.preapproval is (standing == "ahead")
 
 
 @pytest_asyncio.fixture

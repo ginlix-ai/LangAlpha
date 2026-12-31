@@ -67,15 +67,16 @@ async def test_only_unasked_attempts_no_frame_has_carried_are_refused():
     )
 
     assert refused == [ATTEMPT]
-    failure, user_id, modes, server, _, waiting = (
+    failure, user_id, modes, server, _, planned, waiting = (
         getattr(p, "obj", p) for p in conn.params
     )
     assert (user_id, modes, server) == ("user-1", ["live", "staged"], "moomoo")
-    assert waiting == ["approved"]
+    assert waiting == ["approved"] and planned is True
     assert (
         "WHERE user_id = %s AND NOT approval_required "
         "AND COALESCE(order_json->>'approval_mode', mode) = ANY(%s) "
-        "AND (%s::text IS NULL OR server = %s) AND (status = ANY(%s) "
+        "AND (%s::text IS NULL OR server = %s) AND (%s OR plan_id IS NULL) "
+        "AND (status = ANY(%s) "
         "OR (status = 'submitting' AND (dispatched_at IS NULL OR failure IS NULL)))"
     ) in conn.sql
     assert "SET status = CASE WHEN dispatched_at IS NULL THEN 'refused' ELSE status END" in conn.sql
@@ -88,7 +89,7 @@ async def test_without_a_server_every_connection_is_refused():
 
     await refuse_unasked_attempts("user-1", ["live"], conn=conn)
 
-    *_, server, also, _waiting = conn.params
+    *_, server, also, _planned, _waiting = conn.params
     assert server is None and also is None
 
 
@@ -139,7 +140,9 @@ class _Tx:
         return None
 
 
-def _consume_patches(monkeypatch, *, level: str, found: dict | None):
+def _consume_patches(
+    monkeypatch, *, level: str, found: dict | None, in_force: bool = True
+):
     log: list = []
     tx = _Tx(found, log)
 
@@ -157,6 +160,10 @@ def _consume_patches(monkeypatch, *, level: str, found: dict | None):
             "trading_agreement_version": TRADING_AGREEMENT_VERSION,
         }
 
+    async def _in_force(cur, plan_id):
+        return in_force
+
+    monkeypatch.setattr(module, "plan_in_force", _in_force)
     monkeypatch.setattr(module, "get_db_connection", _connection)
     monkeypatch.setattr(module, "get_catalog_server", _catalog, raising=False)
     return log
@@ -167,6 +174,11 @@ UNASKED = {
     "server": "moomoo",
     "vendor": "moomoo",
     "tool": "trading_order_place",
+    "action": "place",
+    "approval_required": False,
+    "plan_id": None,
+    "judged_as": "live",
+    "held_at": None,
 }
 
 
@@ -213,13 +225,57 @@ async def test_an_unasked_attempt_that_still_does_not_ask_is_consumed(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_an_asked_attempt_is_consumed_without_the_approval_lock(monkeypatch):
-    """The user answered this one, so no later answer can take it back, and
-    the select that finds unasked attempts returns nothing for it."""
-    log = _consume_patches(monkeypatch, level="approve_each", found=None)
+@pytest.mark.parametrize("level", ["approve_each", "plan_first", "autonomous"])
+async def test_an_order_the_user_approved_outlives_a_change_of_level(monkeypatch, level):
+    asked = {**UNASKED, "approval_required": True}
+    _consume_patches(monkeypatch, level=level, found=asked)
+
+    assert (await consume_attempt(ATTEMPT))["status"] == "submitting"
+
+
+def _refused_with(log: list) -> str | None:
+    refusal = next((v for s, v in _statements(log).items() if "SET status = 'refused'" in s), None)
+    return Failure.from_json(refusal[0]).code if refusal else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [True, False])
+async def test_no_trading_stops_even_an_order_the_user_approved(monkeypatch, asked):
+    log = _consume_patches(
+        monkeypatch, level="no_trading", found={**UNASKED, "approval_required": asked}
+    )
+
+    assert await consume_attempt(ATTEMPT) is None
+    assert _refused_with(log) == "trading_disabled"
+
+
+@pytest.mark.asyncio
+async def test_no_trading_lets_an_approved_cancellation_out(monkeypatch):
+    asked = {
+        **UNASKED, "approval_required": True, "action": "cancel", "tool": "trading_order_cancel",
+    }
+    _consume_patches(monkeypatch, level="no_trading", found=asked)
+
+    assert (await consume_attempt(ATTEMPT))["status"] == "submitting"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("level", "in_force", "refused"),
+    [
+        ("plan_first", True, None),
+        ("autonomous", False, None),
+        ("plan_first", False, "plan_ended"),
+        ("approve_each", True, "approval_changed"),
+    ],
+)
+async def test_an_order_under_a_plan_goes_out_while_the_plan_and_the_level_hold(
+    monkeypatch, level, in_force, refused
+):
+    planned = {**UNASKED, "plan_id": "33333333-3333-4333-8333-333333333333"}
+    log = _consume_patches(monkeypatch, level=level, found=planned, in_force=in_force)
 
     row = await consume_attempt(ATTEMPT)
 
-    assert row["status"] == "submitting"
-    assert LOCK not in _sql(log)
-    assert ("catalog", "user-1", "moomoo") not in log
+    assert _refused_with(log) == refused
+    assert (row is None) == (refused is not None)
