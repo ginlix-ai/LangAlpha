@@ -85,7 +85,7 @@ With the cause gone, the user starts it again from the failed message or from th
 
 A message sent to this machine does not wait: it fails with the same reason, as does one that waited for the machine to come back.
 
-To go on without that machine, the user moves all of it from Manage computer on the computer's page, to a computer they have or a new one, or moves its workspaces one at a time from that page when they have another computer, or restores the workspace on a cloud computer from the failed message. Files can't be copied off a computer that can't start, so a workspace is restored from its last backup, which needs file backup on.
+To go on without that machine, the user moves all of it from the ⋯ menu on the computer's page, to a computer they have or a new one, or moves its workspaces one at a time from that page when they have another computer, or restores the workspace on a cloud computer from the failed message. Files can't be copied off a computer that can't start, so a workspace is restored from its last backup, which needs file backup on.
 
 ## Code fails on a computer that starts
 

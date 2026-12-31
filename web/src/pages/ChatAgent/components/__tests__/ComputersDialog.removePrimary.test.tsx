@@ -148,7 +148,7 @@ async function openRemove(name: string) {
   const user = userEvent.setup();
   open();
   await openDetails(user, name, 'Manage computer');
-  await user.click(screen.getByRole('button', { name: 'Remove' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
   return { user, confirm: await screen.findByRole('dialog', { name: `Remove ${name}?` }) };
 }
 
@@ -246,7 +246,7 @@ describe('ComputersDialog: removing a primary the user brought', () => {
     const user = userEvent.setup();
     const view = open();
     await openDetails(user, 'Office Mac', 'Manage computer');
-    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
     const confirm = await screen.findByRole('dialog', { name: 'Remove Office Mac?' });
     await user.click(within(confirm).getByRole('button', { name: 'Remove computer' }));
     expect(await within(confirm).findByRole('button', { name: 'Moving Home…' })).toBeDisabled();

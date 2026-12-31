@@ -56,7 +56,7 @@ async function openRemove(name = 'Second machine') {
   const view = open();
   client = view.queryClient;
   await openDetails(user, name, 'Manage computer');
-  await user.click(screen.getByRole('button', { name: 'Remove' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
   return { user, ...view, confirm: await screen.findByRole('dialog', { name: `Remove ${name}?` }) };
 }
 
@@ -287,7 +287,8 @@ describe('ComputersDialog: removing a computer, its workspaces moved first', () 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: TITLE })).not.toBeInTheDocument());
 
     // Still on the computer's own page.
-    await user.click(await screen.findByRole('button', { name: 'Remove' }));
+    await user.click(await screen.findByRole('button', { name: 'Manage computer' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
     const again = await screen.findByRole('dialog', { name: TITLE });
     expect(await within(again).findByText('Moving Research (1 of 2)')).toBeInTheDocument();
     expect(mockDelete).toHaveBeenCalledTimes(1);

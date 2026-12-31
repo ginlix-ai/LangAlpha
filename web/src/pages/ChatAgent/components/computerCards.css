@@ -278,7 +278,7 @@
   height: 66px;
   flex-shrink: 0;
 }
-.computer-summary h2, .computer-page-title {
+.computer-summary h2, .computer-page-title, .computer-name-field {
   font-size: 23px;
   font-weight: 600;
   letter-spacing: -0.025em;
@@ -295,6 +295,20 @@
   margin-top: 5px;
   color: var(--color-text-secondary);
 }
+/* The name's own box, so nothing moves as it turns into a field. */
+.computer-name-field {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.25em;
+  margin-inline: -7px;
+  padding-inline: 6px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 5px;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-input);
+}
+.computer-name-field[aria-invalid] { border-color: var(--color-icon-danger); }
+.computer-name-refusal { margin-top: 5px; font-size: 13px; color: var(--color-icon-danger); }
 .computer-summary-facts > span + span::before {
   content: '·';
   margin-right: 8px;
@@ -323,28 +337,16 @@
   text-align: right;
   color: var(--color-text-secondary);
 }
-.computer-details-actions { display: flex; flex-direction: column; gap: 16px; }
 @container (max-width: 460px) {
   .computer-summary { gap: 10px; flex-wrap: wrap; }
   .computer-summary > .machine-art { width: 72px; height: 48px; }
   .computer-summary > div { flex: 1 1 175px; }
-  .computer-summary h2 { font-size: 20px; }
+  .computer-summary h2, .computer-name-field { font-size: 20px; }
   .computer-summary-facts { font-size: 12px; }
   .computer-summary-count { display: none; }
   .computer-details-head { margin-bottom: 14px; }
   .computer-links { margin-top: 24px; }
   .computer-detail-value { max-width: 43%; }
-}
-.computer-details-rarer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.computer-details-hint {
-  font-size: 12px;
-  line-height: 1.35;
-  text-align: right;
-  color: var(--color-text-tertiary);
 }
 .computer-details-group {
   display: flex;
