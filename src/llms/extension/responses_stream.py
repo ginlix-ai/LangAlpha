@@ -7,8 +7,8 @@ once here and each client that needs an event rescued brings its own
 ``ChatDashScope`` and ``ChatResponses``, each beside its client.
 
 Two things are handled for every Responses backend, since neither can mean
-anything else: ``response.failed``, whose code upstream reads only OpenAI's own
-way, and a response whose ``output`` is null, which upstream iterates.
+anything else: a ``response.failed`` or ``error`` event, whose code upstream does
+not read, and a response whose ``output`` is null, which upstream iterates.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from collections.abc import Callable
 from typing import Any
 
 from langchain_openai import ChatOpenAI
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -113,13 +114,17 @@ class ScopedResponsesStream(ChatOpenAI):
 
 
 class ResponsesStreamFailedError(RuntimeError):
-    """A Responses stream ended in ``response.failed``, quoting the provider.
+    """A Responses stream ended in ``response.failed`` or ``error``, quoting the provider.
 
     ``status_code`` is what the adapter concluded the failure is, and it is
     read ahead of the message: ``src.llms.error_classification`` prefers this
     attribute and only falls back to regex-matching a bare 4xx/5xx out of the
     text. Leaving it ``None`` is therefore how an adapter says "I do not know",
     which restores exactly that older guess rather than asserting a wrong one.
+
+    ``body`` is the error as the provider sent it, under the name the SDKs keep
+    theirs, so a refusal reads the same as one sent before the stream opened: a
+    plan's limit can share its code with a rate limit and differ by its type.
     """
 
     # Reported inside an established stream, so the model-resilience middleware
@@ -133,9 +138,11 @@ class ResponsesStreamFailedError(RuntimeError):
         *,
         code: str | None = None,
         status_code: int | None = None,
+        body: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
+        self.body = body
         self.status_code = status_code
 
 
@@ -146,6 +153,17 @@ class ResponsesStreamFailedError(RuntimeError):
 _TERMINAL_SERVER_ERROR_TOKENS = ("DataInspectionFailed",)
 
 
+# The statuses OpenAI sends the same codes with when it refuses before the stream
+# opens. A code's meaning must never be decided by a number that happens to sit
+# in its own message ("quota is 400 tokens").
+_FAILURE_STATUSES: dict[str | None, int] = {
+    "rate_limit_exceeded": 429,
+    "slow_down": 503,
+    "server_is_overloaded": 503,
+    "model_not_found": 404,
+}
+
+
 def _status_for_failure_code(code: str | None, message: str) -> int | None:
     """What a failed stream's error code means as an HTTP status, or None if unknown.
 
@@ -154,7 +172,7 @@ def _status_for_failure_code(code: str | None, message: str) -> int | None:
     holds up rather than merely not having broken yet: ``InvalidParameter`` is
     DashScope's own spelling and is not in the OpenAI SDK's error vocabulary at
     all, ``server_error`` turns permanent only on prose no other provider
-    writes, and ``rate_limit_exceeded`` means 429 wherever it appears.
+    writes, and OpenAI's own codes mean the same wherever they appear.
 
     Anything unrecognised returns None, which leaves the older message-regex
     guess in ``src.llms.error_classification`` exactly as it was.
@@ -165,11 +183,7 @@ def _status_for_failure_code(code: str | None, message: str) -> int | None:
         if any(token in message for token in _TERMINAL_SERVER_ERROR_TOKENS):
             return 400
         return None
-    # Not observed from this provider, but a rate limit must never be decided by
-    # a number that happens to sit in its own message ("quota is 400 tokens").
-    if code == "rate_limit_exceeded":
-        return 429
-    return None
+    return _FAILURE_STATUSES.get(code)
 
 
 def _field(value: Any, name: str) -> Any:
@@ -181,13 +195,15 @@ def _field(value: Any, name: str) -> Any:
 def _raise_failed(event: Any) -> None:
     """Surface a mid-stream failure with its code and what that means.
 
-    The OpenAI SDK only raises for a top-level ``error`` key, and
-    ``response.failed`` nests its own at ``response.error``, so the frame
-    arrives here intact. langchain-openai would raise a plain ``ValueError``,
-    which carries neither a status nor that the request was accepted. The event
-    type is the whole signal, so a missing ``error`` payload still raises.
+    The OpenAI SDK only raises for a top-level ``error`` key. ``response.failed``
+    nests its error under ``response`` and an ``error`` event is the error
+    itself, so both arrive here intact. langchain-openai would raise a plain
+    ``ValueError``, which carries neither a status nor that the request was
+    accepted. The event type is the whole signal, so a missing payload still
+    raises.
     """
-    error = _field(_field(event, "response"), "error")
+    failed = _field(event, "type") == "response.failed"
+    error = _field(_field(event, "response"), "error") if failed else event
     code = _one_line(_field(error, "code"))
     message = _one_line(_field(error, "message")) or "no reason given"
     logger.warning("Responses stream failed: %s: %s", code, message)
@@ -195,6 +211,7 @@ def _raise_failed(event: Any) -> None:
         f"Responses stream failed ({code}): {message}",
         code=code,
         status_code=_status_for_failure_code(code, message),
+        body=error.model_dump() if isinstance(error, BaseModel) else error,
     )
 
 
@@ -239,7 +256,7 @@ def install_responses_stream_hook() -> None:
 
     def _hooked(event, *args, **kwargs):
         event_type = getattr(event, "type", None)
-        if event_type == "response.failed":
+        if event_type in ("response.failed", "error"):
             _raise_failed(event)
         if event_type in ("response.completed", "response.incomplete"):
             _fill_null_output(getattr(event, "response", None))
