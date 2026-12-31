@@ -41,6 +41,35 @@ class TestNeedsBrowser:
         html = "<html><body>" + "<p>Real content here.</p>" * 20 + "</body></html>"
         assert _needs_browser(html, 200) is False
 
+    @pytest.mark.parametrize(
+        "furniture",
+        [
+            '<script src="https://cdnjs.cloudflare.com/a.js"></script>',
+            '<script src="https://www.google.com/recaptcha/api.js"></script>',
+            "<p>Shares of Cloudflare gained four percent.</p>",
+        ],
+    )
+    def test_a_full_page_naming_a_challenge_is_kept(self, furniture):
+        article = "<p>Revenue rose twelve percent on services.</p>" * 60
+        page = f"<html><body>{article}{furniture}</body></html>"
+        assert _needs_browser(page, 200) is False
+
+    @pytest.mark.parametrize("title", ["Access Denied", "403 Forbidden", "Just a moment..."])
+    def test_a_long_page_titled_as_a_refusal_goes_to_the_browser(self, title):
+        menu = "<li>A menu entry the server rendered</li>" * 100
+        page = f"<html><head><title>{title}</title></head><body>{menu}</body></html>"
+        assert _needs_browser(page, 200) is True
+
+    def test_text_a_challenge_does_not_show_is_not_counted(self):
+        hidden = f"<script>{'x ' * 4000}</script><noscript>{'y ' * 4000}</noscript>"
+        page = f"<html><body>Checking your browser{hidden}</body></html>"
+        assert _needs_browser(page, 200) is True
+
+    def test_a_page_asking_for_javascript_goes_to_the_browser(self):
+        menu = "<li>A menu entry the server rendered</li>" * 100
+        page = f"<html><body>{menu}<noscript>Enable JavaScript</noscript></body></html>"
+        assert _needs_browser(page, 200) is True
+
     def test_case_insensitive(self):
         html = "<html><body>ACCESS DENIED" + "x" * 200 + "</body></html>"
         assert _needs_browser(html, 200) is True
