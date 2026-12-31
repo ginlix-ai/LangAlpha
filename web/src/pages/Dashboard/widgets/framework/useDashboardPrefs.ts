@@ -45,6 +45,10 @@ export function useDashboardPrefs() {
   // An adjustment made while a write is saving, kept on the page until that
   // write lands (see `update`).
   const heldAdjust = useRef(false);
+  // The last write was rejected, so an adjustment is not sent on its own until
+  // one lands. The grid makes it again on the layout a rejected write is rolled
+  // back to, and sent each time it would go round for as long as writes fail.
+  const lastRejected = useRef(false);
   const bcRef = useRef<BroadcastChannel | null>(null);
   // Whether a dashboard write is saving. The observer's `isPending` reaches a
   // render a beat after the write starts (TanStack batches its notifications),
@@ -129,13 +133,17 @@ export function useDashboardPrefs() {
         fallbackOther: preferences === null
           ? undefined
           : ((preferences as { other_preference?: Record<string, unknown> }).other_preference ?? null),
-        onSuccess: runReplay,
+        onSuccess: () => {
+          lastRejected.current = false;
+          runReplay();
+        },
         onError: () => {
           // Server rejected the write. The refetch after it settles brings the
           // server copy back over local; tell the user their change didn't stick.
           // An adjustment held for it goes too: the grid makes it again on
           // the layout it is given back.
           heldAdjust.current = false;
+          lastRejected.current = true;
           toast({
             variant: 'destructive',
             title: t('dashboard:saveFailed'),
@@ -175,7 +183,8 @@ export function useDashboardPrefs() {
    * its widgets' bounds, a cell fitted to its content) rather than one the
    * reader made. On a saved layout it saves like any other; on the unsaved
    * default it stays on the page, so viewing the default never writes it, and
-   * the reader's first edit saves it whole.
+   * the reader's first edit saves it whole. After a rejected write it stays
+   * there too, until the next edit that lands.
    */
   const update = useCallback(
     (
@@ -196,11 +205,12 @@ export function useDashboardPrefs() {
       // An adjustment joins an edit waiting to save. With none waiting, it
       // is not saved on its own while a write is saving: it waits for that
       // write and is saved if it lands, so a rejected write is never sent
-      // again under it. On the unsaved default it stays on the page.
+      // again under it. On the unsaved default, or after a rejected write, it
+      // stays on the page.
       if (opts?.adjust && pendingTimer.current === null) {
         const held = writing();
         if (held) heldAdjust.current = true;
-        if (held || !saved) {
+        if (held || !saved || lastRejected.current) {
           setLocal(apply);
           return;
         }

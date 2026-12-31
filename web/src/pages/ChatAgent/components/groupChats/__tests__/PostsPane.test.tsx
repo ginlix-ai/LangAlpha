@@ -5,7 +5,7 @@ import { MemoryRouter, useNavigate } from 'react-router';
 import { callKey } from '@/lib/threadPostCalls';
 import type { ThreadPostCall } from '@/types/bots';
 import type { PlaceCalls } from '../useOpenCalls';
-import type { ShownPost } from '../useGroupChatPosts';
+import type { ShownPost, useGroupChatPosts } from '../useGroupChatPosts';
 import { ThreadPostRow } from '../../threadPosts/ThreadPostRow';
 
 const toast = vi.hoisted(() => vi.fn());
@@ -24,10 +24,10 @@ const ask: ShownPost = {
 };
 const call: ThreadPostCall = { post_id: 'p1', answered_in: null, bot: bea, state: 'working', since: '2026-12-17T09:00:00Z' };
 
-function pane(calls: Partial<PlaceCalls>, post: ShownPost = ask) {
+function pane(calls: Partial<PlaceCalls>, post: ShownPost = ask, older: Partial<ReturnType<typeof useGroupChatPosts>> = {}) {
   const place = {
     posts: [post], calls: { here: [], under: () => [], open: new Set<string>(), refused: new Map(), ...calls }, parent: null, unseenComments: [], latestComment: null,
-    hasMore: false, isPending: false, isError: false, refetch: vi.fn(), loadOlder: vi.fn(), loadingOlder: false, olderFailed: false, reveal: vi.fn(), send: vi.fn(),
+    hasMore: false, isPending: false, isError: false, refetch: vi.fn(), loadOlder: vi.fn(), loadingOlder: false, olderFailed: false, reveal: vi.fn(), send: vi.fn(), ...older,
   };
   return render(
     <MemoryRouter>
@@ -40,6 +40,20 @@ function pane(calls: Partial<PlaceCalls>, post: ShownPost = ask) {
 }
 const atWork = () => document.querySelector('[data-bot-at-work]');
 const standing = () => screen.queryByTestId('post-sent-to')?.textContent;
+
+describe('a list too short to scroll', () => {
+  it('reads further back on its own, but leaves a page that failed to its button', () => {
+    const loadOlder = vi.fn(() => Promise.resolve(false));
+    const { unmount } = pane({}, ask, { hasMore: true, loadOlder });
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+    unmount();
+    loadOlder.mockClear();
+    pane({}, ask, { hasMore: true, olderFailed: true, loadOlder });
+    expect(loadOlder).not.toHaveBeenCalled();
+    act(() => screen.getByRole('button', { name: /older messages/i }).click());
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('a called bot in the chat', () => {
   it('shows at work by its avatar and name, the post saying nothing more', () => {
