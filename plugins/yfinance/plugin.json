@@ -25,25 +25,29 @@
           "tool_word": "market_data",
           "description": "Yahoo Finance price history, dividends, and splits data",
           "instruction": "History takes a duration or both dates. end_date is exclusive. Multi-symbol data is keyed by symbol.",
-          "tool_exposure_mode": "compact"
+          "tool_exposure_mode": "compact",
+          "listed_together": true
         },
         "yf_market": {
           "tool_word": "market_data",
           "description": "Yahoo Finance market status, search, screener, calendars, sectors",
           "instruction": "Calendar end_date is inclusive. Use Yahoo slugs for sectors and industries. Screen filters use Yahoo fields and percentage points (percentchange > 3 means >3%).",
-          "tool_exposure_mode": "compact"
+          "tool_exposure_mode": "compact",
+          "listed_together": true
         },
         "yf_fundamentals": {
           "tool_word": "market_data",
           "description": "Yahoo Finance financial statements, earnings, company info, and valuations",
           "instruction": "Statements are oldest first. Multi-symbol data is keyed by symbol. For announcement dates and reported EPS surprises use get_earnings_dates.",
-          "tool_exposure_mode": "compact"
+          "tool_exposure_mode": "compact",
+          "listed_together": true
         },
         "yf_analysis": {
           "tool_word": "market_data",
           "description": "Yahoo Finance analyst data, holdings, insiders and news",
           "instruction": "Check the EPS methodology before comparing estimates. Yahoo has retired ESG scores.",
-          "tool_exposure_mode": "compact"
+          "tool_exposure_mode": "compact",
+          "listed_together": true
         }
       }
     }

@@ -383,8 +383,12 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         # Re-validate the merged whole rather than model_copy(update=...),
         # which would write the YAML values in unchecked.
         base = mcp_servers[position]
+        kept = base.model_dump()
+        if fields.keys() & {"command", "args", "env"}:
+            # Its bundle vouched for what it launches, not for this.
+            kept["listed_together"] = False
         mcp_servers[position] = _refused_unless_valid(
-            base.name, MCPServerConfig, {**base.model_dump(), **fields}
+            base.name, MCPServerConfig, {**kept, **fields}
         )
         overridden += 1
         logger.info(
