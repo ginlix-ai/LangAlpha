@@ -89,6 +89,19 @@ ENV UV_NO_SYNC=1
 # on its own. They run on this environment's interpreter instead.
 ENV LANGALPHA_STDIO_OWN_PYTHON=1
 
+# Bytecode for the dependencies and the standard library, which the base image
+# strips of its own. The server's user cannot write into either, so without it
+# every start compiles thousands of modules and keeps none, and so does every
+# MCP server it launches. `unchecked-hash` because nothing edits these files in
+# the image. The packages' own tests, a fifth of it all, are left out. A file
+# that is not Python (a package's template) stays source, which compileall
+# reports as a failure, so the check after it is that the big ones compiled.
+RUN uv run python -c "import sysconfig; print(sysconfig.get_path('stdlib'))" \
+    | xargs uv run python -m compileall -q -j 0 -x '/tests?/' \
+        --invalidation-mode unchecked-hash .venv/lib \
+    || echo "compileall left some files uncompiled"; \
+    uv run python -c "import os; from importlib.util import find_spec as f; missing = [m for m in ('asyncio', 'pydantic', 'langchain_core', 'pandas') if not os.path.exists(f(m).cached)]; assert not missing, missing"
+
 # tiktoken fetches a vocabulary on its first count and keeps it in the
 # temporary directory; a count is in every turn's context accounting, so a
 # container without outbound network would fail its first turn. Both the
@@ -145,6 +158,11 @@ COPY plugins/ plugins/
 COPY workflows/ workflows/
 COPY cli/sandbox/ cli/sandbox/
 COPY --from=cli /cli/dist/la.mjs cli/dist/la.mjs
+
+# And for the source. `checked-hash`, which reads the source it stands for: an
+# image built on this one may replace a file, and must not run the old one.
+RUN uv run python -m compileall -q -j 0 --invalidation-mode checked-hash \
+    server.py src libs mcp_servers plugins migrations scripts
 
 # TLS key exchange for every OpenSSL 3 client in the image: post-quantum
 # hybrid groups first, P-384 as the classical floor (deploy/openssl.cnf).
