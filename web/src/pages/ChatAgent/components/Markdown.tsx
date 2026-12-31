@@ -100,8 +100,8 @@ function LiveCode({ children, ...props }: React.ComponentProps<'code'>): React.R
   // highlighter gives at every prefix; only a line too long to wrap scrolls
   // 1rem less far until the fence settles. Each part in its own element also
   // keeps a finished line an append: landing in front of the typing line, it
-  // restyled the whole <code>, since the sibling-space rules (`.x > * ~ *`)
-  // have a universal right side.
+  // restyled the whole <code>, since the sibling-space rules count
+  // the children before each one.
   return <code {...props}><span style={DONE_LINES_STYLE}>{children}</span><span>{typing.line}</span></code>;
 }
 

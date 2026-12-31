@@ -56,7 +56,7 @@
   vertical-align: middle;
 }
 
-.legend-lead-quote > * + * {
+.legend-lead-quote > :where(:not(:first-child)) {
   margin-left: 8px;
 }
 

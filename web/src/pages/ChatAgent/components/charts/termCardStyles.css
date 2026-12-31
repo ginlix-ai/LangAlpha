@@ -59,7 +59,7 @@
 :root:is([data-card-style='soft'], [data-card-style='balanced']) [data-card-join] > .term-card::before { border-top-style: solid; }
 :root:is([data-card-style='soft'], [data-card-style='balanced']) :is(
   .term-panel .term-web-results, .term-panel .term-web-results > li + li,
-  .term-panel .term-direct-blocks > * + *, .order-term-ticket + .order-term-rest
+  .term-panel .term-direct-blocks > :where(:not(:first-child)), .order-term-ticket + .order-term-rest
 ) {
   border-top-style: solid;
 }

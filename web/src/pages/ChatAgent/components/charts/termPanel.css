@@ -487,7 +487,7 @@ button.term-delivery-path:focus-visible {
 .term-direct-json {
   padding-left: 1rem;
 }
-.term-direct-blocks > * + * {
+.term-direct-blocks > :where(:not(:first-child)) {
   margin-top: 0.625rem;
   padding-top: 0.625rem;
   border-top: 1px dashed var(--color-term-edge);

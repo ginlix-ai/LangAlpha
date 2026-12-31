@@ -1,5 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { trackOffscreen } from '@/lib/offscreen';
 import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { CardColumn } from './charts/TermCard';
 import { useStableArray } from '@/hooks/useStableArray';
@@ -753,7 +754,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         // A run of one member's messages sits closer together than the
         // list's rhythm, as a group chat stacks them.
         return (
-          <div key={message.id as string} style={continuing.has(i) ? RUN_GAP : undefined}>
+          <div key={message.id as string} ref={trackOffscreen} style={continuing.has(i) ? RUN_GAP : undefined}>
             {above}
             {foldRow && turnIndex !== null && foldRow.rowPos === i && !inHeldTurn && (
               <TurnFold
