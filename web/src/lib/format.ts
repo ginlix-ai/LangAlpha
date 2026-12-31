@@ -31,7 +31,10 @@ function perLocale<T>(make: (locale: string | undefined) => T): (locale: string)
   };
 }
 
-export function createFormatter(opts: Intl.NumberFormatOptions): (n: number, locale: string) => string {
+/** A figure given as text keeps every digit it carries, past what a float holds. */
+export function createFormatter(
+  opts: Intl.NumberFormatOptions,
+): (n: number | Intl.StringNumericLiteral, locale: string) => string {
   const format = perLocale((locale) => new Intl.NumberFormat(locale, opts));
   return (n, locale) => format(locale).format(n);
 }
