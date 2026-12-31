@@ -7,7 +7,7 @@
  * or the report still waiting to be read. How one ended when nobody was
  * looking is told by `ComputerMoveOutcomes`.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, CircleAlert, Undo2 } from 'lucide-react';
 
@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { InfoHint } from '@/components/ui/info-hint';
 import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { AnimatePresence } from '@/lib/framer';
@@ -46,11 +47,11 @@ import { folderMarkedOwner } from '../utils/sshLimit';
 import { createRefusalMessage } from './addComputer';
 import { backupDay } from './backupAge';
 import { computerOption } from './computerOption';
+import { ComputerSelect } from './ComputerSelect';
 import CreateComputerDialog from './CreateComputerDialog';
 import { unsavedReasonLabel } from './filePanel/unsavedReason';
 import { computerMoveTargetName, freeBytes, neededBytes } from './computerMoveText';
 import { providerLabel, providerManagesSpec, providerOptions, takesMoveFrom } from './providerUi';
-import { RadioCardGroup } from './radioCardGroup';
 import { SizeRefusal } from './specPicker';
 
 /** The pick that is not a computer there is. */
@@ -110,7 +111,7 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
 
   const { data: computerData } = useComputers();
   const computers = liveComputers(computerData?.computers).filter((c) => c.computer_id !== id);
-  const { data: providerData } = useComputerProviders({ enabled: true });
+  const { data: providerData, isPending: providersPending } = useComputerProviders({ enabled: true });
   const { data: needs } = useComputerMoveNeeds(id);
   const sourceOf = useComputerSource(computers, { enabled: true });
   const hosted = providerManagesSpec(computer.kind);
@@ -136,12 +137,6 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
   ];
   const open = options.filter((o) => !o.disabled);
   const [picked, setPicked] = useState<string | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const [added, setAdded] = useState<string | null>(null);
-  // Its row can land below the fold.
-  useEffect(() => {
-    if (added) listRef.current?.querySelector(':checked')?.scrollIntoView?.({ block: 'nearest' });
-  }, [added]);
   // One just added stays picked while it is set up, rather than hand its place to another.
   const selected = options.some((o) => o.value === picked) ? picked : open[0]?.value ?? null;
   const ready = open.some((o) => o.value === selected);
@@ -230,7 +225,7 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
           : main(t('computers:computer.move.tryAgain'), () => (target ? send({ target }) : choose('pick')))}
       </>
     );
-  } else if (isPending && isComputerMoveOpen(computer.move)) {
+  } else if (!move && (isPending && isComputerMoveOpen(computer.move) || step !== 'back' && providersPending)) {
     body = <Status icon={<Loader size={14} />} title={t('computers:computer.loading')} detail="" />;
     buttons = close;
   } else if (!move) {
@@ -241,12 +236,9 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
       );
       buttons = <>{close}{main(t('computers:computer.move.continue'), () => send({ target: { back: true } }))}</>;
     } else {
-      body = (
-        <div ref={listRef} className="computer-move-list">
-          <RadioCardGroup options={options} value={selected} onChange={setPicked} label={t('computers:computer.move.to')} />
-        </div>
-      );
-      if (options.length === 0) refusal = t('computers:computer.move.nowhere');
+      body = options.length
+        ? <ComputerSelect options={options} value={selected} onChange={setPicked} label={t('computers:computer.move.to')} disabled={busy} />
+        : <Status icon={<Failed />} title={t('computers:computer.move.nowhere')} detail="" />;
       buttons = <>{close}{main(t('computers:computer.move.continue'), () => (selected === NEW ? choose('setup') : selected && send({ target: { computer_id: selected } })), !ready)}</>;
     }
   } else if (isComputerMoveRunning(move)) {
@@ -323,7 +315,8 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
             <div className="flex shrink-0 items-center gap-2">{buttons}</div>
           </div>
         }>
-        {body}
+        {/* As tall as the choice of a computer, so one step gives way to the next in place. */}
+        <div className="flex min-h-[84px] flex-col gap-4">{body}</div>
       </ModalShell>
       <AnimatePresence propagate>
         {settingUp && (
@@ -336,7 +329,6 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
                   onSuccess: ({ computer_id }) => {
                     choose('pick');
                     setPicked(computer_id);
-                    setAdded(computer_id);
                   },
                 });
                 return;
@@ -380,6 +372,9 @@ function Report({ computer, move, now, busy, onAgain }: { computer: Computer; mo
     ? t(leaves.length ? 'computers:computer.move.keptUntil' : 'computers:computer.move.oldKept', { date })
     : leaves.length ? t(hosted ? 'computers:computer.move.staysHosted' : 'computers:computer.move.stays', { name: computer.name, date }) : null;
   const day = backupDay(report.backup_at, locale, now);
+  if (!n && !leaves.length && !move.from_backup) {
+    return <Status icon={<CheckCircle2 className="h-4 w-4" style={{ color: 'var(--color-success)' }} />} title={t('computers:computer.move.saved')} detail={kept ?? ''} />;
+  }
   return (
     <>
       <section className="flex flex-col gap-1.5">
@@ -394,17 +389,15 @@ function Report({ computer, move, now, busy, onAgain }: { computer: Computer; mo
           )}
         </div>
         {n > 0 && (
-          <ul tabIndex={n > 5 ? 0 : undefined} aria-label={t('computers:computer.move.unsaved')}
-            className="flex flex-col gap-1.5 overflow-y-auto rounded-md border px-3 py-2 text-xs" style={{ maxHeight: 132, borderColor: 'var(--color-border-muted)' }}>
-            {report.unsaved.map((f) => (
-              <li key={`${f.workspace_id}/${f.path}`} className="flex shrink-0 items-baseline gap-3" title={`${f.workspace}/${f.path}\n${unsavedReasonLabel(t, f, locale)}`}>
+          <ShortList label={t('computers:computer.move.unsaved')} total={n}
+            rows={report.unsaved.map((f) => (
+              <div key={`${f.workspace_id}/${f.path}`} className="flex items-baseline gap-3" title={`${f.workspace}/${f.path}\n${unsavedReasonLabel(t, f, locale)}`}>
                 <FileName path={`${f.workspace}/${f.path}`} />
                 <span className="shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
                   {t(`computers:computer.move.why.${f.reason}`, { defaultValue: t('computers:computer.move.why.failed') })}
                 </span>
-              </li>
-            ))}
-          </ul>
+              </div>
+            ))} />
         )}
         {move.from_backup && <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{t('computers:computer.move.sinceBackup')}</p>}
       </section>
@@ -452,6 +445,40 @@ function Left({ label, names }: { label: string; names: string[] }) {
   );
 }
 
+/** Rows a list shows where it stands. */
+const ROWS = 5;
+
+/** A few rows whole, and the others a press away, so the dialog never scrolls for them. */
+function ShortList({ label, rows, total }: { label: string; rows: ReactElement[]; total: number }) {
+  const { t } = useTranslation();
+  const shown = rows.length > ROWS ? ROWS - 1 : rows.length;
+  const more = total - shown;
+  const beyond = total - rows.length;
+  return (
+    <ul aria-label={label} className="flex flex-col gap-1.5 rounded-md border px-3 py-2 text-xs"
+      style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}>
+      {rows.slice(0, shown).map((row) => <li key={row.key}>{row}</li>)}
+      {more > 0 && (
+        <li className="flex">
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" className="tap-target tabular-nums underline underline-offset-2 text-(--color-text-secondary) hover:text-(--color-text-primary)">
+                {t('computers:homePlacement.andMore', { count: more })}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="max-h-[min(280px,var(--radix-popover-content-available-height))] w-[min(440px,calc(100vw-32px))] overflow-y-auto p-3">
+              <ul aria-label={label} className="flex flex-col gap-1.5 text-xs">
+                {rows.slice(shown).map((row) => <li key={row.key}>{row}</li>)}
+                {beyond > 0 && <li className="tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>+{beyond}</li>}
+              </ul>
+            </PopoverContent>
+          </Popover>
+        </li>
+      )}
+    </ul>
+  );
+}
+
 function RunningList({ running }: { running: readonly RunningThread[] }) {
   const { t } = useTranslation();
   return (
@@ -462,10 +489,8 @@ function RunningList({ running }: { running: readonly RunningThread[] }) {
         {running.length > 0 && <span className="tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>{running.length}</span>}
       </div>
       {running.length > 0 && (
-        <ul tabIndex={running.length > 5 ? 0 : undefined} className="flex flex-col gap-1.5 overflow-y-auto rounded-md border px-3 py-2 text-xs"
-          style={{ maxHeight: 132, borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}>
-          {running.map((r, i) => <li key={r.thread_id ?? i} className="shrink-0 truncate" title={r.title ?? undefined}>{r.title || t('nav.untitledThread', 'Untitled')}</li>)}
-        </ul>
+        <ShortList label={t('computers:computer.move.stillRunning')} total={running.length}
+          rows={running.map((r, i) => <div key={r.thread_id ?? i} className="truncate" title={r.title ?? undefined}>{r.title || t('nav.untitledThread', 'Untitled')}</div>)} />
       )}
       <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{t('computers:computer.move.unfinished')}</p>
     </section>
@@ -475,12 +500,14 @@ function RunningList({ running }: { running: readonly RunningThread[] }) {
 /** One box of one height for every state the move passes through. */
 function Status({ icon, title, detail, wraps = false }: { icon: ReactNode; title: string; detail: string; wraps?: boolean }) {
   return (
-    <div className="flex items-start gap-2 rounded-md px-3 py-2.5 text-sm" role="status" aria-live="polite"
+    <div className="flex flex-1 items-center rounded-md px-3 py-2.5 text-sm" role="status" aria-live="polite"
       style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-text-primary)' }}>
-      <span className="grid h-5 w-4 shrink-0 place-items-center text-(--color-accent-primary)">{icon}</span>
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate font-medium" title={title}>{title}</span>
-        <span className={wraps ? 'text-xs' : 'min-h-4 truncate text-xs tabular-nums'} style={{ color: 'var(--color-text-secondary)' }}>{detail}</span>
+      <span className="flex min-w-0 items-start gap-2">
+        <span className="grid h-5 w-4 shrink-0 place-items-center text-(--color-accent-primary)">{icon}</span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="truncate font-medium" title={title}>{title}</span>
+          {detail && <span className={wraps ? 'text-xs' : 'truncate text-xs tabular-nums'} style={{ color: 'var(--color-text-secondary)' }}>{detail}</span>}
+        </span>
       </span>
     </div>
   );

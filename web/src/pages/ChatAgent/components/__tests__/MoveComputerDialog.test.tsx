@@ -62,6 +62,7 @@ const refusal = (detail: Record<string, unknown>) =>
 let server: ComputerMove | null;
 let computers: Computer[];
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const picker = (name: string) => screen.findByRole('button', { name: new RegExp(`${name}.*${t('to')}`) });
 const show = (c = ALPHA, props = {}) => renderWithProviders(<MoveComputerDialog computer={c} onClose={vi.fn()} {...props} />);
 
 beforeEach(() => {
@@ -81,7 +82,7 @@ describe('MoveComputerDialog', () => {
   it('names what is running and stops it only on a second word', async () => {
     mock.moveComputer.mockRejectedValueOnce(refusal({ code: 'turn_active', message: 'x', running: [{ thread_id: 't', title: 'Morning brief' }] }));
     show();
-    await screen.findByText('Beta');
+    await picker('Beta');
     press(t('continue'));
     expect(await screen.findByText('Morning brief')).toBeInTheDocument();
     press(t('stopChats', { count: 1 }));
@@ -96,8 +97,29 @@ describe('MoveComputerDialog', () => {
     mock.getComputerMoveNeeds.mockResolvedValue({ new_bytes: 3 * G, beside_bytes: 3 * G });
     show();
     expect(await screen.findByText(t('noRoom', { needs: '3 GB', free: '1 GB' }))).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Beta' })).toBeDisabled();
     expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
+  });
+
+  it('moves to the computer picked from the menu, and leaves a held one be', async () => {
+    computers = [ALPHA, BETA, computer('c', 'Gamma'), computer('d', 'Delta', { status: 'starting', provider_ref: null })];
+    show();
+    fireEvent.click(await picker('Beta'));
+    expect(await screen.findByRole('option', { name: 'Delta' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('option', { name: 'Gamma' }));
+    expect(await picker('Gamma')).toBeInTheDocument();
+    press(t('continue'));
+    await waitFor(() => expect(mock.moveComputer).toHaveBeenCalledWith('a', { computer_id: 'c' }, expect.anything()));
+  });
+
+  it('shows a few of many files and the rest a press away', async () => {
+    const unsaved = Array.from({ length: 9 }, (_, i) => ({ workspace_id: 'w', workspace: 'research', path: `f${i}.csv`, reason: 'changed' as const }));
+    server = move('ready', { report: report({ unsaved_count: 12, unsaved }) });
+    show({ ...ALPHA, move: move('ready') });
+    expect(await screen.findByText('f3.csv')).toBeInTheDocument();
+    expect(screen.queryByText('f4.csv')).toBeNull();
+    press(i18n.t('computers:homePlacement.andMore', { count: 8 }));
+    expect(await screen.findByText('f8.csv')).toBeInTheDocument();
+    expect(screen.getByText('+3')).toBeInTheDocument();
   });
 
   it('goes on without the files the report names, and only as many as it named', async () => {
@@ -113,7 +135,7 @@ describe('MoveComputerDialog', () => {
     expect(await screen.findByText(t('noRoom', { needs: '12 GB', free: '10 GB' }))).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: i18n.t('workspace.move.submit') })).toBeNull();
     press(t('chooseAnother'));
-    expect(await screen.findByRole('radio', { name: 'Beta' })).toBeInTheDocument();
+    expect(await picker('Beta')).toBeInTheDocument();
   });
 
   it('says a shortage of a hair as one', async () => {
@@ -126,7 +148,7 @@ describe('MoveComputerDialog', () => {
     server = move('ready', { report: report({ needs_bytes: 12 * G }) });
     show();
     fireEvent.click(await screen.findByRole('button', { name: t('chooseAnother') }));
-    expect(await screen.findByRole('radio', { name: 'Beta' })).toBeInTheDocument();
+    expect(await picker('Beta')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: t('chooseAnother') })).toBeNull();
   });
 
@@ -145,7 +167,7 @@ describe('MoveComputerDialog', () => {
   it('offers the last backup of a computer it cannot reach', async () => {
     mock.moveComputer.mockRejectedValueOnce(refusal({ code: 'source_unavailable', message: 'x', backup_at: '2026-12-30T00:00:00Z' }));
     show();
-    await screen.findByText('Beta');
+    await picker('Beta');
     press(t('continue'));
     fireEvent.click(await screen.findByRole('button', { name: t('useBackup') }));
     await waitFor(() => expect(mock.moveComputer).toHaveBeenLastCalledWith('a', { computer_id: 'b' }, { fromBackup: true, stopRunning: false }));
@@ -162,10 +184,11 @@ describe('MoveComputerDialog', () => {
   ] };
 
   it('holds a new computer where the plan has no other provider', async () => {
+    computers = [ALPHA];
     mock.getComputerProviders.mockResolvedValue({ providers: [{ ...E2B, allowed: false }], default: 'daytona' });
     show();
     expect(await screen.findByText(i18n.t('workspace.quotaNotOnPlan'))).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: i18n.t('computer.newComputer') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
   });
 
   it('starts a new computer at the size of the one it takes over from', async () => {
@@ -173,7 +196,7 @@ describe('MoveComputerDialog', () => {
     const medium = { ...ALPHA, resource_tier: 'performance' as const };
     computers = [medium];
     show(medium);
-    await screen.findByText(i18n.t('computer.newComputer'));
+    await picker(i18n.t('computer.newComputer'));
     press(t('continue'));
     const form = await screen.findByRole('textbox');
     expect(form).toHaveValue('Alpha');
@@ -192,7 +215,7 @@ describe('MoveComputerDialog', () => {
     const studio = computer('c', 'studio', { kind: 'ssh', status: 'starting', provider_ref: null });
     mock.createComputer.mockImplementation(async () => { computers = [ALPHA, BETA, studio]; return studio; });
     const { queryClient } = show();
-    await screen.findByText(i18n.t('computer.newComputer'));
+    await picker(i18n.t('computer.newComputer'));
     press(t('continue'));
     fireEvent.click(await screen.findByRole('radio', { name: i18n.t('computer.provider.sshLabel') }));
     fireEvent.click(await screen.findByRole('button', { name: 'Set it up by hand' }));
@@ -201,7 +224,7 @@ describe('MoveComputerDialog', () => {
     // Named as the machine is, not as the computer that moves.
     expect(await screen.findByDisplayValue('studio')).toBeInTheDocument();
     press(i18n.t('computer.add'));
-    expect(await screen.findByRole('radio', { name: 'studio' })).toBeChecked();
+    expect(await picker('studio')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
     expect(mock.createComputer.mock.calls[0][0]).toMatchObject({ kind: 'ssh', ssh: { host: 'studio', username: 'me' } });
 
@@ -238,7 +261,7 @@ describe('MoveComputerDialog', () => {
   it('starts from the choices again after a move that ended before it opened', async () => {
     server = move('failed', { error: { code: 'unknown', message: 'Old news', workspace_name: null } });
     show({ ...ALPHA, move: server });
-    expect(await screen.findByRole('radio', { name: 'Beta' })).toBeInTheDocument();
+    expect(await picker('Beta')).toBeInTheDocument();
     expect(screen.queryByText('Old news')).toBeNull();
   });
 });
