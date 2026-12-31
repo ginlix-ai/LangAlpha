@@ -7,7 +7,7 @@ import { api } from '@/api/client';
 import { authSessionCheck } from '@/lib/authResets';
 import { getAuthHeaders } from '@/lib/authToken';
 import { sseEvent, sseReader, type SseFrame } from '@/lib/sse';
-import { holdReload } from '@/lib/reloadHolds';
+import { holdPageLeave, holdReload } from '@/lib/reloadHolds';
 import { RUN_STREAM_BEAT_MS, watchStreamSilence, type StreamSilenceWatch } from '@/lib/streamSilence';
 import { noteIfSuspended } from '@/lib/accountSuspension';
 import { edgeBlockKind, edgeBlockMessage, noteEdgeBlock, type EdgeBlockKind } from '@/lib/edgeBlock';
@@ -269,6 +269,9 @@ export async function postSSEStream(
   // never start, so the caller learns of it only with the first frame past a
   // hold, which is the one setup frame sent ahead of the run's row.
   const release = holdReload();
+  // A message held behind a move or a /compact is saved nowhere yet, and a
+  // closed tab drops it, so the browser asks first.
+  let releasePage = () => {};
   let runLocation: string | null = null;
   try {
     const authHeaders = await getAuthHeaders();
@@ -279,7 +282,13 @@ export async function postSSEStream(
     let duplicate: Record<string, unknown> | null = null;
     const onEvent = (event: Record<string, unknown>) => {
       if (event.event === 'metadata' || event.event === 'steering_accepted') release();
-      if (event.event !== 'turn_held') {
+      if (event.event === 'turn_held') {
+        if (event.status === 'held') {
+          releasePage();
+          releasePage = holdPageLeave();
+        }
+      } else {
+        releasePage();
         const runId = parseRunIdFromContentLocation(runLocation);
         if (runId && onRunIdResolved) onRunIdResolved(runId, parseThreadIdFromContentLocation(runLocation));
         runLocation = null;
@@ -312,6 +321,7 @@ export async function postSSEStream(
     return result;
   } finally {
     release();
+    releasePage();
   }
 }
 
