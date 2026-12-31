@@ -206,15 +206,15 @@ describe('MoveComputerDialog', () => {
     ));
   });
 
-  it('adds a machine of their own, and moves there only once it is set up', async () => {
+  /** Adds the machine at `me@studio` from the move, which the server answers with `row`. */
+  const addStudio = async (row: Computer) => {
     mock.getComputerProviders.mockResolvedValue({ providers: [E2B, { kind: 'ssh', default_name: 'SSH', allowed: true }], default: 'daytona' });
     mock.probeSsh.mockResolvedValue({
       host_key: 'k', fingerprint: 'SHA256:x', os: 'Linux', arch: 'x86_64', distro: 'Ubuntu 24.04', home: '/home/me', shell: '/bin/bash', is_root: false,
       has_sudo: true, disk_free_bytes: 50 * G, supported: true, problems: [], suggested_root_dir: '/home/me/langalpha', hostname: 'studio', helper: false,
     });
-    const studio = computer('c', 'studio', { kind: 'ssh', status: 'starting', provider_ref: null });
-    mock.createComputer.mockImplementation(async () => { computers = [ALPHA, BETA, studio]; return studio; });
-    const { queryClient } = show();
+    mock.createComputer.mockImplementation(async () => { computers = [ALPHA, BETA, row]; return row; });
+    const view = show();
     await picker(i18n.t('computer.newComputer'));
     press(t('continue'));
     fireEvent.click(await screen.findByRole('radio', { name: i18n.t('computer.provider.sshLabel') }));
@@ -224,7 +224,14 @@ describe('MoveComputerDialog', () => {
     // Named as the machine is, not as the computer that moves.
     expect(await screen.findByDisplayValue('studio')).toBeInTheDocument();
     press(i18n.t('computer.add'));
+    return view;
+  };
+
+  it('adds a machine of their own, and moves there only once it is set up', async () => {
+    const studio = computer('c', 'studio', { kind: 'ssh', status: 'starting', provider_ref: null });
+    const { queryClient } = await addStudio(studio);
     expect(await picker('studio')).toBeInTheDocument();
+    expect(screen.queryByTestId('keep-awake-dialog')).toBeNull();
     expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
     expect(mock.createComputer.mock.calls[0][0]).toMatchObject({ kind: 'ssh', ssh: { host: 'studio', username: 'me' } });
 
@@ -233,6 +240,16 @@ describe('MoveComputerDialog', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: t('continue') })).toBeEnabled());
     press(t('continue'));
     await waitFor(() => expect(mock.moveComputer).toHaveBeenCalledWith('a', { computer_id: 'c' }, expect.anything()));
+  });
+
+  it('asks whether this Mac stays awake once it is added, then goes back to the choice', async () => {
+    await addStudio(computer('c', 'studio', {
+      kind: 'ssh', status: 'starting', provider_ref: null, ssh: { tunnel: true, helper: true, os: 'Darwin', keep_awake: null, health: null } as never,
+    }));
+    expect(await screen.findByTestId('keep-awake-dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('computer.keepAwake.no') }));
+    await waitFor(() => expect(screen.queryByTestId('keep-awake-dialog')).toBeNull());
+    expect(await picker('studio')).toBeInTheDocument();
   });
 
   it('asks again for the computer already made for it, once some of it is there', async () => {

@@ -41,7 +41,7 @@ import { useThisMacAvailability } from '../hooks/useRemoteControl';
 import { useTierQuota } from '../hooks/useTierQuota';
 import { useShowMove } from '../hooks/useWorkspaceMove';
 import { computerNameTakenMessage } from '../utils/computerName';
-import { liveComputers } from '../utils/computerStatus';
+import { liveComputers, ownConnection } from '../utils/computerStatus';
 import { denialMessage } from '../utils/denialMessage';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { createRefusalMessage } from './addComputer';
@@ -49,6 +49,7 @@ import { backupDay } from './backupAge';
 import { computerOption } from './computerOption';
 import { ComputerSelect } from './ComputerSelect';
 import CreateComputerDialog from './CreateComputerDialog';
+import KeepAwakeDialog from './KeepAwakeDialog';
 import { unsavedReasonLabel } from './filePanel/unsavedReason';
 import { computerMoveTargetName, freeBytes, neededBytes } from './computerMoveText';
 import { providerLabel, providerManagesSpec, providerOptions, takesMoveFrom } from './providerUi';
@@ -140,6 +141,8 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
   // One just added stays picked while it is set up, rather than hand its place to another.
   const selected = options.some((o) => o.value === picked) ? picked : open[0]?.value ?? null;
   const ready = open.some((o) => o.value === selected);
+  // This Mac, just added: asked once whether it stays awake.
+  const [asksAwake, setAsksAwake] = useState<string | null>(null);
 
   const send = (ask: Ask, stopRunning = false) => {
     cancel.reset();
@@ -307,7 +310,7 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
 
   return (
     <>
-      <ModalShell labelId={titleId} title={title} onClose={onClose} closeDisabled={busy} covered={settingUp} stacked={stacked}
+      <ModalShell labelId={titleId} title={title} onClose={onClose} closeDisabled={busy} covered={settingUp || !!asksAwake} stacked={stacked}
         width="standard" density="form" anchor="top"
         footer={
           <div className="computer-move-foot flex flex-wrap items-center justify-end gap-2">
@@ -326,9 +329,10 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
             onSubmit={(form, stopFirst) => {
               if (form.ssh) {
                 create.mutate(form, {
-                  onSuccess: ({ computer_id }) => {
+                  onSuccess: (row) => {
                     choose('pick');
-                    setPicked(computer_id);
+                    setPicked(row.computer_id);
+                    if (ownConnection(row)?.keepAwake === 'unasked') setAsksAwake(row.computer_id);
                   },
                 });
                 return;
@@ -343,6 +347,9 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
             error={room.error ? denialMessage(room.error, t) : create.error && !nameTaken ? createRefusalMessage(create.error, t) : error}
           />
         )}
+      </AnimatePresence>
+      <AnimatePresence propagate>
+        {asksAwake && <KeepAwakeDialog computerId={asksAwake} onClose={() => setAsksAwake(null)} />}
       </AnimatePresence>
     </>
   );
