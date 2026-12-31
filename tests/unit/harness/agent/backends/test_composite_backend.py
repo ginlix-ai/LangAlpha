@@ -270,6 +270,35 @@ class TestSearchFanOut:
         assert getattr(found, "notes", ()) == (("[cut]",) if noted else ())
         assert getattr(found, "cut", False) is noted
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("path", "inside", "asked"),
+        [("work", "other", 5), (WORKING_DIR, "other", None), ("work", "work", None)],
+        ids=["nothing joins", "a route's files join", "a closed route's are dropped"],
+    )
+    async def test_the_sandbox_is_asked_for_a_page_where_its_entries_are_the_page(
+        self, sandbox, store, path, inside, asked
+    ):
+        sandbox.workspace_dir = sandbox.computer_root = WORKING_DIR
+        memory, closed = (
+            StoreBackend(
+                store=store,
+                namespace_factory=lambda: ("user_abc", "memory"),
+                root_prefix=root,
+                sandbox_backend=sandbox,
+            )
+            for root in (USER_PREFIX, f"{WORKING_DIR}/{inside}/kept/")
+        )
+        closed.reached_only_inside = True
+        files = [f"{WORKING_DIR}/work/{n}.md" for n in range(5)]
+        sandbox.agrep_rich.return_value = files
+        composite = CompositeFilesystemBackend(sandbox=sandbox, routes=[memory, closed])
+
+        found = await composite.agrep_rich("x", path, head_limit=2, offset=3)
+
+        assert list(found) == files[3:]
+        assert sandbox.agrep_rich.await_args.kwargs["head_limit"] == asked
+
 
 # A read-only store tier whose name shares memory's first letters, so a route
 # matched by string prefix would take memory's paths.

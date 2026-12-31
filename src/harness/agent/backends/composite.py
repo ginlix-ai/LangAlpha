@@ -792,8 +792,9 @@ class CompositeFilesystemBackend:
 
         searched: list[tuple[FilesystemRoute, str, str, str]] = []
         told: list[dict[str, Any]] = []
+        below = self._routes_below(normalized)
         if walk is not None:
-            starts = self._grep_starts(normalized, self._routes_below(normalized))
+            starts = self._grep_starts(normalized, below)
             searched = await _matched(functools.partial(reads, starts, walk), glob)
             # No limit: which of a route's entries survive rg's own is only
             # known once both have answered.
@@ -803,9 +804,17 @@ class CompositeFilesystemBackend:
                 )
                 for route, rel, start, _ in searched
             ]
+        # Where no route adds entries or has its own dropped, rg's are the page,
+        # so it needs no more of them than the page's end.
+        inside = f"{normalized.rstrip('/')}/"
+        others = bool(below) or any(
+            getattr(route, "reached_only_inside", False) and route.root_prefix.startswith(inside)
+            for route in self._routes
+        )
+        wanted = None if others or (head_limit or 0) <= 0 else max(0, offset) + head_limit
         sandbox_result, *route_results = await asyncio.gather(
             self._sandbox.agrep_rich(
-                pattern, path=normalized, head_limit=None, offset=0, **sandbox_kwargs
+                pattern, path=normalized, head_limit=wanted, offset=0, **sandbox_kwargs
             ),
             *(
                 self._route_grep(
