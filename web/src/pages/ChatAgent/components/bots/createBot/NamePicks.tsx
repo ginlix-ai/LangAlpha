@@ -4,8 +4,9 @@
  */
 import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowUp, ChevronDown, RefreshCw } from 'lucide-react';
+import { ArrowUp, RefreshCw } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Loader } from '@/components/ui/loader';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { isImeComposing } from '@/lib/ime';
@@ -57,7 +58,7 @@ export function NamePicks({ names, name, handle, onPick }: {
             className={cn(QUIET_CONTROL, 'p-1')}
             style={{ color: tuning ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
           >
-            <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', tuning && 'rotate-180')} />
+            <FoldArrow open={tuning} />
           </button>
         </div>
       </div>
@@ -141,7 +142,7 @@ function NameTuning({ style, note, busy, onStyle, onNote, onSend, onClose }: {
   const ids = { styles: useId(), note: useId() };
   const canSend = !!note.trim() && !busy;
   return (
-    <div className="flex flex-col gap-2 pt-1">
+    <div className="flex flex-wrap items-center gap-2 pt-1">
       <span id={ids.styles} className="sr-only">{t('bots:create.styleLabel')}</span>
       <div role="group" aria-labelledby={ids.styles} className="flex flex-wrap gap-1.5">
         {BOT_NAME_STYLES.map((s) => {
@@ -163,7 +164,7 @@ function NameTuning({ style, note, busy, onStyle, onNote, onSend, onClose }: {
           );
         })}
       </div>
-      <div className="relative" data-name-note="">
+      <div className="relative min-w-44 flex-1" data-name-note="">
         <label htmlFor={ids.note} className="sr-only">{t('bots:create.noteLabel')}</label>
         <Input
           id={ids.note}

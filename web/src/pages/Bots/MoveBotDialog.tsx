@@ -12,7 +12,6 @@ import { Select } from '@/components/ui/select';
 import { apiErrorDetailMessage, apiErrorObject } from '@/api/errors';
 import { useBotWorkspaceChoices, useMoveWorkspaceBot } from '@/hooks/useWorkspaceBots';
 import type { WorkspaceBot } from '@/types/workspaceBots';
-import { RowError } from './rowParts';
 
 export function MoveBotDialog({ bot, open, onOpenChange }: {
   bot: WorkspaceBot;
@@ -71,8 +70,7 @@ export function MoveBotDialog({ bot, open, onOpenChange }: {
         ) : (
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{t('bots:move.nowhere')}</p>
         )}
-        {error && <RowError message={error} />}
-        <DialogFooter>
+        <DialogFooter message={error}>
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>{t('common.cancel')}</Button>
           <Button onClick={() => void submit()} disabled={!target || busy} aria-busy={busy}>
             {t('bots:move.submit')}

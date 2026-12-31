@@ -154,6 +154,79 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
       density="form"
       stacked
       footer={footer}
+      message={refusal && (moveTo || takeBack ? (
+        <div className="flex flex-col gap-1.5">
+          <p>
+            {!moveTo
+              ? refusal.message
+              : backupOn
+                ? way === 'thisMac'
+                  ? t(
+                      'computers:computer.reconnect.notThisMac',
+                      "This Mac isn't the one {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old Mac.",
+                      { name: computer.name },
+                    )
+                  : t(
+                      'computers:computer.reconnect.notThisMachine',
+                      "This isn't the machine {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old machine.",
+                      { name: computer.name },
+                    )
+                : way === 'thisMac'
+                  ? t(
+                      'computers:computer.reconnect.notThisMacNoBackup',
+                      "This Mac isn't the one {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old Mac; a workspace backed up before then offers to restore that backup.",
+                      { name: computer.name },
+                    )
+                  : t(
+                      'computers:computer.reconnect.notThisMachineNoBackup',
+                      "This isn't the machine {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old machine; a workspace backed up before then offers to restore that backup.",
+                      { name: computer.name },
+                    )}
+          </p>
+          {moveTo && onAddInstead && (
+            <p className="text-(--color-text-secondary)">
+              {way === 'thisMac'
+                ? t(
+                    'computers:computer.reconnect.keepBothMacNote',
+                    'To keep both, add this Mac as a computer of its own, and reconnect {{name}} from the Mac it was on.',
+                    { name: computer.name },
+                  )
+                : t(
+                    'computers:computer.reconnect.keepBothNote',
+                    'To keep both, add this machine as a computer of its own, and reconnect {{name}} to the machine it was on.',
+                    { name: computer.name },
+                  )}{' '}
+              <button
+                type="button"
+                className="underline font-medium"
+                style={{ color: 'var(--color-text-primary)' }}
+                onClick={() => onAddInstead(way === 'thisMac' ? THIS_MAC_OPTION : 'ssh')}
+              >
+                {way === 'thisMac'
+                  ? t('computers:computer.reconnect.addThisMac', 'Add this Mac as a new computer')
+                  : t('computers:computer.reconnect.addThisMachine', 'Add this machine as a new computer')}
+              </button>
+            </p>
+          )}
+          {takeBack && (
+            <p className="text-(--color-text-secondary)">
+              {t(
+                'computers:computer.reconnect.takeBackNote',
+                '{{folder}} is this computer\'s folder. Taking it back stops the other computer working there. The files in it stay.',
+                { folder: computer.root_dir },
+              )}{' '}
+              <button
+                type="button"
+                className="underline font-medium"
+                style={{ color: 'var(--color-text-primary)' }}
+                onClick={() => send(takeBack)}
+              >
+                {t('computers:computer.reinstall.takeBack', 'Take the folder back')}
+              </button>
+            </p>
+          )}
+        </div>
+      ) : refusal.message)}
     >
       <div className="flex flex-col gap-4">
         {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
@@ -197,83 +270,6 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
               { other: thisMacIs, name: computer.name },
             )}
           </p>
-        )}
-        {refusal && (
-          <div
-            role="alert"
-            className="flex flex-col gap-1.5 rounded-md px-3 py-2 text-sm"
-            style={{ backgroundColor: 'var(--color-loss-soft)', color: 'var(--color-text-primary)' }}
-          >
-            <p>
-              {!moveTo
-                ? refusal.message
-                : backupOn
-                  ? way === 'thisMac'
-                    ? t(
-                        'computers:computer.reconnect.notThisMac',
-                        "This Mac isn't the one {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old Mac.",
-                        { name: computer.name },
-                      )
-                    : t(
-                        'computers:computer.reconnect.notThisMachine',
-                        "This isn't the machine {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old machine.",
-                        { name: computer.name },
-                      )
-                  : way === 'thisMac'
-                    ? t(
-                        'computers:computer.reconnect.notThisMacNoBackup',
-                        "This Mac isn't the one {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old Mac; a workspace backed up before then offers to restore that backup.",
-                        { name: computer.name },
-                      )
-                    : t(
-                        'computers:computer.reconnect.notThisMachineNoBackup',
-                        "This isn't the machine {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old machine; a workspace backed up before then offers to restore that backup.",
-                        { name: computer.name },
-                      )}
-            </p>
-            {moveTo && onAddInstead && (
-              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                {way === 'thisMac'
-                  ? t(
-                      'computers:computer.reconnect.keepBothMacNote',
-                      'To keep both, add this Mac as a computer of its own, and reconnect {{name}} from the Mac it was on.',
-                      { name: computer.name },
-                    )
-                  : t(
-                      'computers:computer.reconnect.keepBothNote',
-                      'To keep both, add this machine as a computer of its own, and reconnect {{name}} to the machine it was on.',
-                      { name: computer.name },
-                    )}{' '}
-                <button
-                  type="button"
-                  className="underline font-medium"
-                  style={{ color: 'var(--color-text-primary)' }}
-                  onClick={() => onAddInstead(way === 'thisMac' ? THIS_MAC_OPTION : 'ssh')}
-                >
-                  {way === 'thisMac'
-                    ? t('computers:computer.reconnect.addThisMac', 'Add this Mac as a new computer')
-                    : t('computers:computer.reconnect.addThisMachine', 'Add this machine as a new computer')}
-                </button>
-              </p>
-            )}
-            {takeBack && (
-              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                {t(
-                  'computers:computer.reconnect.takeBackNote',
-                  '{{folder}} is this computer\'s folder. Taking it back stops the other computer working there. The files in it stay.',
-                  { folder: computer.root_dir },
-                )}{' '}
-                <button
-                  type="button"
-                  className="underline font-medium"
-                  style={{ color: 'var(--color-text-primary)' }}
-                  onClick={() => send(takeBack)}
-                >
-                  {t('computers:computer.reinstall.takeBack', 'Take the folder back')}
-                </button>
-              </p>
-            )}
-          </div>
         )}
       </div>
     </ModalShell>

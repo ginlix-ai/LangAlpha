@@ -32,6 +32,8 @@ interface RadioCardGroupProps<V extends string> {
   onChange: (value: V) => void;
   /** Shown above the options, and the group's accessible name. */
   label: string;
+  /** Read out only, where what stands above the options already says it. */
+  labelHidden?: boolean;
   /**
    * Cards side by side once the group is wide enough for that many, stacked
    * below it. Read off the group's own width, not the window's: a dialog is
@@ -58,6 +60,7 @@ export function RadioCardGroup<V extends string>({
   value,
   onChange,
   label,
+  labelHidden = false,
   columns = 1,
   layout = 'cards',
 }: RadioCardGroupProps<V>) {
@@ -72,7 +75,7 @@ export function RadioCardGroup<V extends string>({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span id={labelId} className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+      <span id={labelId} className={labelHidden ? 'sr-only' : 'text-xs font-medium'} style={{ color: 'var(--color-text-secondary)' }}>
         {label}
       </span>
       <div className="@container">

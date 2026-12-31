@@ -205,14 +205,23 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
           </div>
         )}
 
-        {problem && (
-          <p className="text-xs" role="alert" style={{ color: 'var(--color-loss)' }}>{problem}</p>
-        )}
-
-        <DialogFooter className="flex-row items-center gap-2 sm:gap-2">
+        <DialogFooter
+          row
+          message={problem}
+          start={!confirming && (
+            <button
+              type="button"
+              onClick={() => { setPhase('confirmWithdraw'); setProblem(null); }}
+              disabled={busy}
+              className="text-xs underline underline-offset-2 disabled:opacity-50"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              {t('chatView:report.followUp.withdraw')}
+            </button>
+          )}
+            >
           {confirming ? (
             <>
-              <span className="flex-1" />
               <Button variant="ghost" onClick={() => { setPhase('view'); setProblem(null); }} disabled={busy}>
                 {t('chatView:report.followUp.keep')}
               </Button>
@@ -222,15 +231,6 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
             </>
           ) : (
             <>
-              <button
-                type="button"
-                onClick={() => { setPhase('confirmWithdraw'); setProblem(null); }}
-                disabled={busy}
-                className="text-xs underline underline-offset-2 mr-auto disabled:opacity-50"
-                style={{ color: 'var(--color-text-secondary)' }}
-              >
-                {t('chatView:report.followUp.withdraw')}
-              </button>
               <Button variant="ghost" onClick={close} disabled={busy}>
                 {t('common.close')}
               </Button>

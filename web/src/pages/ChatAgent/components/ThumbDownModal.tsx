@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -155,24 +156,13 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
         )}
 
         {/* Action buttons */}
-        <DialogFooter className="flex-row justify-end gap-3 sm:gap-3">
-          <button
-            onClick={onCancel}
-            className="px-5 py-2 rounded-lg text-sm font-medium transition-colors"
-            style={{
-              color: 'var(--color-text-secondary)',
-              border: '1px solid var(--color-border-muted)',
-            }}
-          >
+        <DialogFooter>
+          <Button variant="ghost" onClick={onCancel}>
             {t('common.cancel')}
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={selectedCategories.size === 0}
-            className="px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-(--color-btn-danger) text-white"
-          >
+          </Button>
+          <Button onClick={handleSubmit} disabled={selectedCategories.size === 0}>
             {t('chatView:report.thumbs.submit')}
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

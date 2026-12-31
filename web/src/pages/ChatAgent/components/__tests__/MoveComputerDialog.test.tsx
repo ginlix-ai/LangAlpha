@@ -149,6 +149,15 @@ describe('MoveComputerDialog', () => {
     expect(await picker('Beta')).toBeInTheDocument();
   });
 
+  it('says a cancel that failed over the room that is short', async () => {
+    server = move('ready', { report: report({ needs_bytes: 12 * G }) });
+    mock.cancelComputerMove.mockRejectedValueOnce(refusal({ code: 'x', message: 'It could not be cancelled.' }));
+    show({ ...ALPHA, move: move('ready') });
+    await screen.findByText(t('noRoom', { needs: '12 GB', free: '10 GB' }));
+    press(i18n.t('common.cancel'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('It could not be cancelled.');
+  });
+
   it('says a shortage of a hair as one', async () => {
     server = move('ready', { report: report({ needs_bytes: 5 * G + 1, has_bytes: 5 * G }) });
     show({ ...ALPHA, move: move('ready') });

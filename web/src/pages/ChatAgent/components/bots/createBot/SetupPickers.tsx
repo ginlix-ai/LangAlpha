@@ -57,8 +57,9 @@ export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, 
           />
         </div>
       </div>
-      <p id={ids.note} className="mt-1.5 text-xs leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
-        {shared ? t('bots:create.sharedShortNote', { workspace: sharedWith ?? '' }) : t(livesIn ? 'bots:create.shortNoteInWorkspace' : 'bots:create.shortNote')}
+      {/* A workspace's bot is everyone's there, so what that means takes the note's place. */}
+      <p id={ids.note} data-testid={shared ? 'shared-bot-disclosure' : undefined} className="mt-1.5 text-xs leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
+        {shared ? t('bots:create.sharedDisclosure', { workspace: sharedWith ?? '' }) : t(livesIn ? 'bots:create.shortNoteInWorkspace' : 'bots:create.shortNote')}
       </p>
       {modelError && (
         <p role="alert" className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--color-loss)' }}>{modelError}</p>

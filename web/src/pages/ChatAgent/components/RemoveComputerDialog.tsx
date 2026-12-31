@@ -46,7 +46,7 @@ import { RadioCardGroup } from './radioCardGroup';
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 /** Workspaces the list shows whole before it scrolls. */
-const ROWS_SHOWN = 6;
+const ROWS_SHOWN = 3;
 
 /** What happens to the workspaces. */
 const DELETE = 'delete';
@@ -145,7 +145,8 @@ function RemoveComputerDialog({
   const { data, isPending, isError } = useAllWorkspaces({ enabled: hasWorkspaces });
   const workspaces = hasWorkspaces ? (data?.workspaces ?? []).filter((w) => w.computer_id === computerId) : [];
   const listWaiting = hasWorkspaces && isPending;
-  const count = workspaces.length;
+  // While it waits it counts the row's own, so the dialog opens at its size.
+  const count = listWaiting ? workspaceCount : workspaces.length;
   // Deleting workspaces is the part a reflex click would regret, so the
   // button waits for the user to say they read the list. The tick holds for
   // the list they read: one that changes under it (a workspace made in
@@ -215,10 +216,17 @@ function RemoveComputerDialog({
       title={t('computers:computer.removeTitle', 'Remove {{name}}?', { name })}
       onClose={onClose}
       closeDisabled={!mayClose}
-      width="narrow"
+      width={hasWorkspaces || homeTargets ? 'standard' : 'narrow'}
       density="form"
       stacked
       footer={footer}
+      message={error && !busy && !onlyComputer && (running.length > 0
+        ? t(
+          'computers:computer.removeRunning.message',
+          'Still running on this computer: {{chats}}. Going on stops everything running on it; unfinished work is lost.',
+          { chats: namedFiles(t, running.map((r) => r.title || t('nav.untitledThread', 'Untitled')), locale) },
+        )
+        : error)}
     >
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         {filesKeptIn
@@ -249,7 +257,13 @@ function RemoveComputerDialog({
             disabled={busy}
           />
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {homeFromBackup && homeName
+            {homeFromBackup && homeName && moveTarget
+              ? t(
+                'computers:computer.removeMove.withHomeFromBackup',
+                "{{from}} can't be reached, so Home and the workspaces are restored on {{name}} from their last backups. Changes since then aren't included.",
+                { from: name, name: homeName },
+              )
+              : homeFromBackup && homeName
               ? t(
                 'computers:computer.makePrimary.fromBackup',
                 "{{from}} can't be reached, so Home is restored on {{name}} from its last backup.",
@@ -267,12 +281,6 @@ function RemoveComputerDialog({
           alert={onlyComputer}
           disabled={busy}
         />
-      )}
-      {listWaiting && (
-        <p className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-          <Loader size={12} style={{ color: 'var(--color-accent-primary)' }} />
-          {t('computers:computer.removeWorkspacesLoading', 'Finding the workspaces on it...')}
-        </p>
       )}
       {hasWorkspaces && isError && (
         <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
@@ -292,9 +300,19 @@ function RemoveComputerDialog({
             // keyboard scroll it.
             tabIndex={count > ROWS_SHOWN ? 0 : undefined}
             aria-labelledby={listLabelId}
-            className="flex max-h-38 flex-col gap-0.5 overflow-y-auto rounded-md border px-3 py-2 text-sm"
+            className="flex max-h-21 flex-col gap-0.5 overflow-y-auto rounded-md border px-3 py-2 text-sm"
             style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}
           >
+            {listWaiting && Array.from({ length: Math.min(count, ROWS_SHOWN + 1) }, (_, i) => (
+              <li key={i} className="flex shrink-0 items-center gap-2" style={{ color: 'var(--color-text-tertiary)' }}>
+                {i === 0 ? (
+                  <>
+                    <Loader size={12} style={{ color: 'var(--color-accent-primary)' }} />
+                    {t('computers:computer.removeWorkspacesLoading', 'Finding the workspaces on it...')}
+                  </>
+                ) : '\u00a0'}
+              </li>
+            ))}
             {workspaces.map((w) => (
               <li key={w.workspace_id} className="shrink-0 truncate">{w.name}</li>
             ))}
@@ -320,6 +338,8 @@ function RemoveComputerDialog({
                 disabled: busy,
               },
             ]}
+            columns={2}
+            labelHidden
             value={moveTarget ? MOVE : DELETE}
             onChange={chooseFate}
             label={t('computers:computer.removeMove.label', { count })}
@@ -333,7 +353,7 @@ function RemoveComputerDialog({
               disabled={busy}
             />
           )}
-          {moveTarget && (
+          {moveTarget && !(homeFromBackup && homeTargets) && (
             <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
               {homeFromBackup
                 ? t(
@@ -366,13 +386,11 @@ function RemoveComputerDialog({
               {moveTarget
                 ? t(
                   'computers:computer.removeMove.deleteFilesHint',
-                  "Deletes {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. A copy of each moved workspace's folder stays in {{folder}}, as do files you put there yourself. The machine has to be connected.",
-                  { folder: filesKeptIn },
+                  "Deletes the runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Copies of the moved workspaces and your own files stay. The machine has to be connected.",
                 )
                 : t(
                 'computers:computer.alsoDeleteFilesHint',
-                "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected. Unchecked, the runtime still goes the next time another computer on this login updates its runtime.",
-                { folder: filesKeptIn },
+                "Deletes the workspaces' folders and the runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Your own files stay. The machine has to be connected. Unchecked, the runtime still goes the next time another computer on this login updates its runtime.",
               )}
             </span>
           </span>
@@ -410,7 +428,7 @@ function RemoveComputerDialog({
           style={{ color: 'var(--color-text-primary)' }}
         >
           <span>
-            {count === 1
+            {count === 1 && workspaces[0]
               ? t('computers:computer.removeWorkspacesAcknowledgeOne', 'I understand {{name}} and its threads are deleted for good', { name: workspaces[0].name })
               : t('computers:computer.removeWorkspacesAcknowledge', { count })}
           </span>
@@ -437,17 +455,6 @@ function RemoveComputerDialog({
           </span>
         </div>
       )}
-      {error && !busy && !onlyComputer && (
-        <p ref={bringIntoView} className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
-          {running.length > 0
-            ? t(
-              'computers:computer.removeRunning.message',
-              'Still running on this computer: {{chats}}. Going on stops everything running on it; unfinished work is lost.',
-              { chats: namedFiles(t, running.map((r) => r.title || t('nav.untitledThread', 'Untitled')), locale) },
-            )
-            : error}
-        </p>
-      )}
     </ModalShell>
   );
 }
@@ -467,11 +474,6 @@ function confirmLabel(
   if (moves) return t('computers:computer.removeMove.confirm', 'Move and remove');
   if (count > 0) return t('computers:computer.removeWithWorkspaces', { count });
   return t('computers:computer.removeConfirm', 'Remove computer');
-}
-
-/** Below the choices, a refusal can land out of sight on a phone. */
-function bringIntoView(el: HTMLElement | null) {
-  el?.scrollIntoView?.({ block: 'nearest' });
 }
 
 /** Why a computer can't hold Home now; undefined when it can. */

@@ -112,6 +112,7 @@ function MakePrimaryDialog({ computer, placement, onClose, onConfirm, busy, erro
       density="form"
       stacked
       footer={footer}
+      message={error != null && !busy && !(asksBackup && refusal?.code === 'not_backed_up') && refusalMessage(error, t)}
     >
       {asksBackup && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
@@ -124,11 +125,6 @@ function MakePrimaryDialog({ computer, placement, onClose, onConfirm, busy, erro
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         {copyText(copy, { name, placement }, t)}
       </p>
-      {error != null && !busy && !(asksBackup && refusal?.code === 'not_backed_up') && (
-        <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
-          {refusalMessage(error, t)}
-        </p>
-      )}
     </ModalShell>
   );
 }

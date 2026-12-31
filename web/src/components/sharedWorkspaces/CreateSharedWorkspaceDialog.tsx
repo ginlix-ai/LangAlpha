@@ -123,7 +123,7 @@ export function CreateSharedWorkspaceDialog({ open, allowed = true, onClose, onC
           <>
             {!allowed && <p role="status" className="text-sm">{t('workspaces:sharedWorkspace.create.unavailable')}</p>}
             {refusal && <SharedRefusalRow refusal={refusal} />}
-            <DialogFooter className="flex-row justify-end gap-2 sm:space-x-0">
+            <DialogFooter row>
               <Button type="button" variant="ghost" onClick={close} disabled={busy}>{t('common.cancel')}</Button>
               <Button type="submit" form={ids.form} disabled={!trimmed || busy || !valid}>
                 {busy ? t('workspaces:sharedWorkspace.create.creating') : t('workspaces:sharedWorkspace.create.submit')}

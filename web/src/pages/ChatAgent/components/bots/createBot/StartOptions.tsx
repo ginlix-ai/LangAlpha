@@ -42,24 +42,19 @@ export function StartOptions({ setup, options, onCustomize, focusCustomize, disa
     if (focusCustomize) buttonRef.current?.focus();
   }, [focusCustomize]);
   return (
-    <div className="flex flex-col border-t pt-3" style={{ borderColor: 'var(--color-border-muted)' }}>
-      <div className="flex items-baseline gap-3">
-        <p className="min-w-0 flex-1 text-xs leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('bots:create.startsIntro')}
-        </p>
-        <button
-          ref={buttonRef}
-          type="button"
-          onClick={onCustomize}
-          disabled={disabled}
-          className={cn(QUIET_CONTROL, 'gap-0.5')}
-          style={{ color: 'var(--color-text-secondary)' }}
-        >
-          {t('bots:create.customize')}
-          <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
-        </button>
-      </div>
+    <div className="flex items-baseline gap-3 border-t pt-3" style={{ borderColor: 'var(--color-border-muted)' }}>
       <StartsSummary setup={setup} options={options} apart={apart} />
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={onCustomize}
+        disabled={disabled}
+        className={cn(QUIET_CONTROL, 'gap-0.5')}
+        style={{ color: 'var(--color-text-secondary)' }}
+      >
+        {t('bots:create.customize')}
+        <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+      </button>
     </div>
   );
 }
@@ -105,10 +100,11 @@ function StartsSummary({ setup, options, apart }: { setup: BotSetup; options: Bo
   lines.push(replyStyle === 'one_answer' ? t('bots:create.startsOneAnswer') : t('bots:create.startsReplies'));
   lines.push(...briefLines(setup, options, t, locale));
   return (
-    <ul className="flex flex-col gap-0.5 pt-1.5 text-[0.8125rem]" style={{ color: 'var(--color-text-secondary)' }}>
-      {lines.map((line) => (
-        <li key={line} className="flex items-baseline gap-2">
-          <span aria-hidden="true" style={{ color: 'var(--color-text-tertiary)' }}>·</span>
+    // One dotted line that wraps, so a third fact costs no row of its own.
+    <ul className="min-w-0 flex-1 text-[0.8125rem] leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+      {lines.map((line, i) => (
+        <li key={line} className="inline">
+          {i > 0 && <span aria-hidden="true" style={{ color: 'var(--color-text-tertiary)' }}>{' · '}</span>}
           <span>{line}</span>
         </li>
       ))}

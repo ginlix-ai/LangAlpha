@@ -12,7 +12,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Loader } from '@/components/ui/loader';
 import { isImeComposing } from '@/lib/ime';
 import { BOT_DESCRIPTION_MAX } from '@/lib/bots';
-import { FIELD_LABEL, StickyFooter } from './layout';
+import { DialogFooter } from '@/components/ui/dialog';
+import { FIELD_LABEL } from './layout';
 import type { BotPreset } from './presets';
 
 export function DescribeStep({
@@ -76,7 +77,7 @@ export function DescribeStep({
       <Textarea
         id={ids.description}
         autoFocus
-        rows={5}
+        rows={4}
         value={description}
         maxLength={BOT_DESCRIPTION_MAX}
         placeholder={t('bots:create.whatPlaceholder')}
@@ -121,14 +122,14 @@ export function DescribeStep({
           style={{ color: 'var(--color-text-tertiary)' }}
         />
       </button>}
-      <StickyFooter>
+      <DialogFooter>
         <Button type="button" variant="ghost" onClick={onCancel} disabled={!!asking}>
           {t('common.cancel')}
         </Button>
         <Button type="submit" disabled={!description.trim() || !!asking} aria-busy={asking === 'described'}>
           {t('bots:create.continue')}
         </Button>
-      </StickyFooter>
+      </DialogFooter>
     </form>
   );
 }

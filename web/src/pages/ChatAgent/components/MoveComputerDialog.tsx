@@ -53,7 +53,6 @@ import KeepAwakeDialog from './KeepAwakeDialog';
 import { unsavedReasonLabel } from './filePanel/unsavedReason';
 import { computerMoveTargetName, freeBytes, neededBytes } from './computerMoveText';
 import { providerLabel, providerManagesSpec, providerOptions, takesMoveFrom } from './providerUi';
-import { SizeRefusal } from './specPicker';
 
 /** The pick that is not a computer there is. */
 const NEW = 'new';
@@ -278,7 +277,8 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
     const n = report.unsaved_count;
     body = <Report computer={computer} move={move} now={now} busy={busy} onAgain={() => again(move)} />;
     if (short) {
-      refusal = t(move.target_kind ? 'computers:computer.move.noFit' : 'computers:computer.move.noRoom', {
+      // A cancel that failed is the news; the room is still short after it.
+      refusal ??= t(move.target_kind ? 'computers:computer.move.noFit' : 'computers:computer.move.noRoom', {
         needs: neededBytes(report.needs_bytes ?? 0, locale), free: freeBytes(report.has_bytes ?? 0, locale),
       });
     }
@@ -320,12 +320,8 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
     <>
       <ModalShell labelId={titleId} title={title} onClose={onClose} closeDisabled={busy} covered={settingUp || !!asksAwake} stacked={stacked}
         width="standard" density="form" anchor="top"
-        footer={
-          <div className="computer-move-foot flex flex-wrap items-center justify-end gap-2">
-            {refusal && <SizeRefusal>{refusal}</SizeRefusal>}
-            <div className="flex shrink-0 items-center gap-2">{buttons}</div>
-          </div>
-        }>
+        message={refusal}
+        footer={<div className="flex flex-wrap items-center justify-end gap-2">{buttons}</div>}>
         {/* As tall as the choice of a computer, so one step gives way to the next in place. */}
         <div className="flex min-h-[84px] flex-col gap-4">{body}</div>
       </ModalShell>
@@ -398,7 +394,7 @@ function Report({ computer, move, now, busy, onAgain }: { computer: Computer; mo
           {move.from_backup ? t('computers:computer.move.fromBackup', { when: day }) : t(n ? 'computers:computer.move.unsaved' : 'computers:computer.move.saved')}
           {n > 0 && <span className="tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>{n}</span>}
           {n > 0 && (
-            <Button type="button" variant="outline" size="sm" className="ms-auto h-7 shrink-0 px-2.5 text-xs" onClick={onAgain} disabled={busy}>
+            <Button type="button" variant="outline" size="xs" className="ms-auto shrink-0" onClick={onAgain} disabled={busy}>
               {t('computers:computer.move.again')}
             </Button>
           )}

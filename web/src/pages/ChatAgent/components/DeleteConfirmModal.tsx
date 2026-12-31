@@ -5,8 +5,10 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 import { CheckboxChoice } from '@/components/ui/choice';
 
 /** A workspace's folder on a machine the user brought, which a delete leaves unless asked. */
@@ -72,7 +74,7 @@ function DeleteConfirmModal({
         }}
       >
         {/* Warning icon + title */}
-        <div className="flex items-center gap-3">
+        <div data-slot="dialog-header" className="flex items-center gap-3">
           <div
             className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
             style={{ backgroundColor: 'rgba(255, 56, 60, 0.2)' }}
@@ -135,35 +137,14 @@ function DeleteConfirmModal({
           </CheckboxChoice>
         )}
 
-        {/* Error message */}
-        {error && (
-          <div className="p-3 rounded-md" style={{ backgroundColor: 'rgba(255, 56, 60, 0.1)', border: '1px solid rgba(255, 56, 60, 0.3)' }}>
-            <p className="text-sm" style={{ color: 'var(--color-loss)' }}>
-              {error}
-            </p>
-          </div>
-        )}
-
-        {/* Action buttons */}
-        <div className="flex gap-3 justify-end pt-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isDeleting}
-            className="px-4 py-2 rounded-md text-sm font-medium transition-colors hover:bg-foreground/10 disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{ color: 'var(--color-text-primary)' }}
-          >
+        <DialogFooter message={error}>
+          <Button variant="ghost" onClick={onCancel} disabled={isDeleting}>
             {t('common.cancel')}
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isDeleting}
-            className="px-4 py-2 rounded-md text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed bg-(--color-btn-danger) text-white"
-          >
+          </Button>
+          <Button variant="destructive" onClick={onConfirm} disabled={isDeleting}>
             {isDeleting ? t('common.deleting') : t('common.delete')}
-          </button>
-        </div>
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

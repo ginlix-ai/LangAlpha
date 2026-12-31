@@ -9,7 +9,8 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { FIELD_LABEL, StickyFooter } from './layout';
+import { DialogFooter } from '@/components/ui/dialog';
+import { FIELD_LABEL } from './layout';
 
 export function SubPage({ title, intro, onCancel, onDone, children }: {
   title: string;
@@ -33,14 +34,14 @@ export function SubPage({ title, intro, onCancel, onDone, children }: {
         )}
       </div>
       {children}
-      <StickyFooter>
+      <DialogFooter>
         <Button type="button" variant="ghost" onClick={onCancel}>
           {t('common.cancel')}
         </Button>
         <Button type="button" onClick={onDone}>
           {t('bots:create.doneLook')}
         </Button>
-      </StickyFooter>
+      </DialogFooter>
     </div>
   );
 }

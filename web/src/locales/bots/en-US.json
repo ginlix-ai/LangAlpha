@@ -35,12 +35,11 @@
       "mythic": "Mythic"
     },
     "noteLabel": "What you want in a name",
-    "notePlaceholder": "Anything else? Like Greek gods",
+    "notePlaceholder": "Like Greek gods",
     "noteSend": "Suggest names",
     "newNamesFailed": "Couldn't get new names. Try again.",
     "newNamesRanOut": "You've seen every name on this list. Try a style or a note.",
     "handleTaken": "@{{handle}} is taken. Try another.",
-    "startsIntro": "It starts out like this. You can change it later in its settings.",
     "startsHandsTo": "Hands deep work to a thread in {{workspace}}",
     "startsHandsToAny": "Hands deep work to a thread in one of your workspaces",
     "startsReplies": "Answers in short messages",
@@ -61,7 +60,7 @@
     "startsOneAnswer": "Answers once, when it's done",
     "whereLabel": "Where it works",
     "whereAll": "All workspaces",
-    "shortNote": "Where it works can't be changed later. Work it hands off runs on your default model.",
+    "shortNote": "Where it works can't change later. Handed-off work uses your default model.",
     "shortNoteInWorkspace": "Where it works can't be changed later.",
     "whereAllHint": "Works across all your workspaces and hands work to the one that fits.",
     "presetsLabel": "Start from",
@@ -93,8 +92,7 @@
     "ownerMe": "Just me",
     "sharedWhatLabel": "What should it do for {{workspace}}?",
     "sharedWhatHint": "A few sentences is plenty. Everyone who calls it works from this, and you and the workspace's managers can change it later.",
-    "sharedShortNote": "It runs in {{workspace}}, on its computer.",
-    "sharedDisclosure": "Everyone in {{workspace}} can chat with it on their own and call it in group chats, each on their own credits. It works with {{workspace}}'s memory, and its answers stay in the chats it was called in. {{workspace}}'s managers can change it.",
+    "sharedDisclosure": "Everyone in {{workspace}} can chat with it on their own and call it in group chats, each on their own credits. It works with the workspace's memory, its answers stay in the chats it was called in, and the workspace's managers can change it.",
     "makersManagers": "Only managers of {{workspace}} can make bots there."
   },
   "fields": {

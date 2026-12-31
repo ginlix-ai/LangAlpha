@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Edit2 } from 'lucide-react';
-import { Input } from '../../../components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogTitle,
 } from '@/components/ui/dialog';
 
@@ -95,38 +97,14 @@ function RenameThreadModal({ isOpen, currentTitle, onConfirm, onCancel, isRenami
             </p>
           </div>
 
-          {/* Error message */}
-          {error && (
-            <div className="mb-4 p-3 rounded-md" style={{ backgroundColor: 'rgba(255, 56, 60, 0.1)', border: '1px solid var(--color-border-loss)' }}>
-              <p className="text-sm" style={{ color: 'var(--color-loss)' }}>
-                {error}
-              </p>
-            </div>
-          )}
-
-          {/* Action buttons */}
-          <div className="flex gap-3 justify-end">
-            <button
-              type="button"
-              onClick={onCancel}
-              disabled={isRenaming}
-              className="px-4 py-2 rounded-md text-sm font-medium transition-colors hover:bg-foreground/10 disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ color: 'var(--color-text-primary)' }}
-            >
+          <DialogFooter message={error}>
+            <Button type="button" variant="ghost" onClick={onCancel} disabled={isRenaming}>
               {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={isRenaming || !newTitle.trim() || newTitle.trim() === currentTitle}
-              className="px-4 py-2 rounded-md text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{
-                backgroundColor: 'var(--color-btn-primary-bg)',
-                color: 'var(--color-btn-primary-text)',
-              }}
-            >
+            </Button>
+            <Button type="submit" disabled={isRenaming || !newTitle.trim() || newTitle.trim() === currentTitle}>
               {isRenaming ? t('thread.renaming') : t('nav.renameThread')}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

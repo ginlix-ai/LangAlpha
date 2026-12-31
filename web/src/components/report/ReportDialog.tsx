@@ -169,15 +169,10 @@ export function ReportDialog({ open, onOpenChange, subject }: ReportDialogProps)
               <ShieldCheck className="h-3.5 w-3.5 shrink-0 mt-px" aria-hidden="true" />
               {isError ? t('report.privacyError') : t('report.privacy')}
             </p>
-            {refusal && (
-              <p className="text-xs" role="alert" style={{ color: 'var(--color-loss)' }}>
-                {refusalMessage(t, refusal)}
-              </p>
-            )}
           </div>
         )}
 
-        <DialogFooter className="flex-row justify-end gap-2 sm:gap-2">
+        <DialogFooter message={!done && refusal && refusalMessage(t, refusal)} row>
           {done ? (
             <Button onClick={() => handleOpenChange(false)}>{t('common.close')}</Button>
           ) : (
