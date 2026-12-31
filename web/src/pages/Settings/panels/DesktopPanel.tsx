@@ -295,8 +295,8 @@ function ShortcutRow({
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          className="h-8 min-w-24 font-mono"
+          size="compact"
+          className="min-w-24 font-mono"
           aria-pressed={recording}
           onClick={() => setRecording((r) => !r)}
           onKeyDown={onKeyDown}
@@ -308,8 +308,7 @@ function ShortcutRow({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="h-8"
+            size="compact"
             style={{ color: 'var(--color-text-secondary)' }}
             onClick={() => onSave('')}
           >

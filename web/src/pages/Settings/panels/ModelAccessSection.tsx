@@ -129,7 +129,7 @@ export function ModelAccessSection() {
   const navigate = useNavigate();
   const sheetTitleId = useId();
   const { keyGroups, planGroups, localEntries, placeOf, optionFor } = useProviderCatalog();
-  const { providers, withdrawn, configuredSet, statusLoading, statusError } = useConfiguredProviders();
+  const { providers, withdrawn, configuredSet, isLoading: accessLoading, statusError } = useConfiguredProviders();
   const tokenRows = useClaudeCodeTokenRows();
   const { custody, isLoading: custodyLoading, unread: custodyUnread } = useClaudeCodeCustody();
   const { setup, unread: setupUnread } = useClaudeCodeSetup();
@@ -279,7 +279,7 @@ export function ModelAccessSection() {
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.description')}</p>
 
       <SummaryTable on={!!summary}>
-      <Group subgrid={!!summary} title={t('models:modelAccess.subscriptions')} empty={statusLoading ? '' : statusError ? t('models:modelAccess.status.unknownLong') : t('models:modelAccess.noneSubscriptions')}>
+      <Group subgrid={!!summary} title={t('models:modelAccess.subscriptions')} loading={accessLoading} empty={statusError ? t('models:modelAccess.status.unknownLong') : t('models:modelAccess.noneSubscriptions')}>
         {[
           ...(summary ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []),
           ...subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
@@ -323,7 +323,7 @@ export function ModelAccessSection() {
       </Group>
       </SummaryTable>
 
-      <Group title={t('models:modelAccess.apiKeys')} empty={t('models:modelAccess.noneKeys')}>
+      <Group title={t('models:modelAccess.apiKeys')} loading={accessLoading} empty={t('models:modelAccess.noneKeys')}>
         {[
           ...keyRows.map((p) => (
             <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
@@ -347,7 +347,7 @@ export function ModelAccessSection() {
       </Group>
 
       {!isPlatformMode && (
-        <Group title={t('models:modelAccess.localServers')} empty={t('models:modelAccess.noneLocal')}>
+        <Group title={t('models:modelAccess.localServers')} loading={accessLoading} empty={t('models:modelAccess.noneLocal')}>
           {localRows.map((p) => (
             <KeyRow key={p.provider} p={p} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           ))}

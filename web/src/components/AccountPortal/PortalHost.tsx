@@ -32,6 +32,8 @@ interface PortalHostValue {
   status: PortalStatus;
   /** The portal's pages as it last listed them. */
   nav: PortalNavGroup[] | null;
+  /** The portal is on its way and has never listed its pages here. */
+  listing: boolean;
   /** Open a portal page (a path in the portal) in Settings. */
   open: (path: string) => void;
   /** The element the frame is laid over while a portal page is shown. */
@@ -157,9 +159,18 @@ export function PortalHostProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('click', onClick);
   }, [enabled]);
 
+  // A listing that has not come in this long is not waited for.
+  const [overdue, setOverdue] = useState(false);
+  const unlisted = wanted && nav === null;
+  useEffect(() => {
+    if (!unlisted) return;
+    const timer = setTimeout(() => setOverdue(true), READY_TIMEOUT_MS);
+    return () => { clearTimeout(timer); setOverdue(false); };
+  }, [unlisted]);
+
   const value = useMemo<PortalHostValue | null>(
-    () => (enabled ? { want, status, nav, open, setSlot } : null),
-    [enabled, want, status, nav, open],
+    () => (enabled ? { want, status, nav, listing: wanted && nav === null && status !== 'stuck' && !overdue, open, setSlot } : null),
+    [enabled, want, wanted, status, nav, overdue, open],
   );
   return (
     <PortalHostContext.Provider value={value}>

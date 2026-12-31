@@ -26,7 +26,7 @@ export function ConsoleLink({ path, children }: { path: string; children: ReactN
       {...buttonSlot('outline')}
       href={href}
       {...(newTab && { target: '_blank', rel: 'noopener noreferrer' })}
-      className={buttonClass({ variant: 'outline', size: 'sm', className: 'h-8 shrink-0 gap-1.5' })}
+      className={buttonClass({ variant: 'outline', size: 'compact', className: 'shrink-0' })}
     >
       {children}
       <Icon className="h-3.5 w-3.5 text-(--color-text-tertiary)" aria-hidden />

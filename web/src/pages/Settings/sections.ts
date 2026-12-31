@@ -78,7 +78,7 @@ interface SettingsGroup<S extends Section = Section> {
   labelKey: string;
   sections: readonly S[];
   /** Where the account portal's pages for the account itself join the
-   *  group, and the portal's other groups follow it. */
+   *  group. The portal's other groups come after every group here. */
   portalAfter?: S;
   /** Base's own place for them, where a pack moved them after a section of its own. */
   basePortalAfter?: S;
@@ -162,7 +162,7 @@ export function sectionOffered(section: Section, portalListed: boolean, offered:
 }
 
 /** The rail's groups. `portalAfter` is where the account portal's pages for
- *  the account itself join the group, and the portal's other groups follow it. */
+ *  the account itself join the group; its other groups are the rail's last. */
 export const GROUPS: readonly SettingsGroup[] = merged.groups;
 
 /**

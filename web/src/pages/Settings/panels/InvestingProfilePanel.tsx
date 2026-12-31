@@ -81,7 +81,7 @@ export function InvestingProfilePanel() {
       {welcomeOffer && hasAnswers && (
         <SettingsGroup>
           <SettingRow label={t('settings:completeProfile')} description={t('settings:completeProfileDesc')}>
-            <Button type="button" size="sm" className="h-8" onClick={() => welcomeOffer.open()}>
+            <Button type="button" size="compact" onClick={() => welcomeOffer.open()}>
               {welcomeOffer.label}
             </Button>
           </SettingRow>
@@ -95,8 +95,8 @@ export function InvestingProfilePanel() {
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8 gap-1.5 shrink-0"
+            size="compact"
+            className="shrink-0"
             onClick={editProfile}
             data-testid="settings-edit-profile"
           >
@@ -128,8 +128,7 @@ export function InvestingProfilePanel() {
             </div>
             <Button
               type="button"
-              size="sm"
-              className="h-8 gap-1.5"
+              size="compact"
               onClick={welcomeOffer ? () => welcomeOffer.open() : editProfile}
               data-testid="settings-edit-profile"
             >
@@ -149,8 +148,7 @@ export function InvestingProfilePanel() {
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8 gap-1.5"
+            size="compact"
             tone="danger"
             style={{ color: 'var(--color-loss)' }}
             onClick={() => setShowResetConfirm(true)}
