@@ -268,6 +268,7 @@
     },
     "tierFact": {
       "cpu": "{{count}} vCPU",
+      "gb": "{{count}} GB",
       "memory": "{{count}} GB RAM",
       "disk": "{{count}} GB disk"
     },
@@ -344,7 +345,7 @@
     "provider": {
       "label": "Provider",
       "daytonaDesc": "Container-based sandbox",
-      "daytonaV2Desc": "MicroVM, picks up where it left off",
+      "daytonaV2Desc": "MicroVM, keeps state",
       "e2bDesc": "MicroVM",
       "dockerDesc": "Runs on this machine",
       "sshDesc": "Any Linux server or Mac",

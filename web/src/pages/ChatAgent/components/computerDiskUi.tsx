@@ -9,9 +9,9 @@ import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { ComputerDisk, ComputerDiskLevel, ResourceTier, WorkspaceQuota } from '@/types/api';
+import type { ComputerDisk, ComputerDiskLevel, ComputerSize, ComputerSizeId, ComputerSizeRange, ResourceTier, WorkspaceQuota } from '@/types/api';
 
-import { isTierBlocked, tierCapacity, type TierOffer } from './tierUi';
+import { customSize, isLargerTier, isTierBlocked, sizeBlockReason, sizeOf, tierCapacity, type TierOffer } from './tierUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -51,11 +51,14 @@ export function diskLevelColor(level: ComputerDiskLevel | null | undefined): str
  * Large share a disk, so the next size up is not always one. Without the
  * provider's specs (an older server) the next size up stands in.
  */
-export function largerDiskTiers(tier: ResourceTier, offer: TierOffer): ResourceTier[] {
+export function largerDiskTiers(tier: ComputerSizeId, offer: TierOffer): ResourceTier[] {
+  const own = customSize(tier);
+  // From a size of the user's own, only a size that gives up nothing else.
+  if (own) return offer.tiers.filter((id) => isLargerTier(offer.specs, id, tier) && (sizeOf(offer.specs, id)?.disk_gib ?? 0) > own.disk_gib);
   const diskOf = (id: ResourceTier) => offer.specs.find((s) => s.tier === id)?.disk_gib;
-  const current = diskOf(tier);
+  const current = diskOf(tier as ResourceTier);
   if (current === undefined) {
-    const index = offer.tiers.indexOf(tier);
+    const index = offer.tiers.indexOf(tier as ResourceTier);
     return index >= 0 && index < offer.tiers.length - 1 ? [offer.tiers[index + 1]] : [];
   }
   return offer.tiers.filter((id) => (diskOf(id) ?? 0) > current);
@@ -68,11 +71,29 @@ export function largerDiskTiers(tier: ResourceTier, offer: TierOffer): ResourceT
  * `quotaForSpecChange`, or the slot it holds reads as taken.
  */
 export function diskUpgradeTier(
-  tier: ResourceTier,
+  tier: ComputerSizeId,
   offer: TierOffer,
   quota: WorkspaceQuota | null | undefined,
 ): ResourceTier | null {
   return largerDiskTiers(tier, offer).find((id) => !isTierBlocked(tierCapacity(quota, id))) ?? null;
+}
+
+/**
+ * `size` with the next disk up and nothing else changed, where the provider
+ * runs sizes of the user's own and the plan opens that one; else null.
+ */
+export function roomierSize(
+  size: ComputerSize | null,
+  sizes: ComputerSizeRange | null | undefined,
+  offer: TierOffer,
+  quota: WorkspaceQuota | null | undefined,
+): ComputerSize | null {
+  // The CPU and memory stay as they are, so they have to be on offer still.
+  if (!size || !sizes?.cpu.includes(size.cpu) || !sizes.memory_gib.includes(size.memory_gib)) return null;
+  const disk_gib = sizes.disk_gib.find((gib) => gib > size.disk_gib);
+  if (!disk_gib) return null;
+  const next = { cpu: size.cpu, memory_gib: size.memory_gib, disk_gib };
+  return sizeBlockReason(offer, quota, next) === null ? next : null;
 }
 
 export function diskUsageLabel(t: Translate, disk: ComputerDisk, locale: string): string {

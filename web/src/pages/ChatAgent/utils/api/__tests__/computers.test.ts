@@ -40,6 +40,7 @@ import {
   reconnectComputer,
   reinstallComputer,
   setComputerFilesBackup,
+  setComputerSpec,
   startComputer,
   stopComputer,
   streamComputerEvents,
@@ -182,6 +183,18 @@ describe('createComputer', () => {
       status: 429,
       rateLimitInfo: { message: 'You have reached the 3 workspace limit on the Starter plan.' },
     });
+  });
+});
+
+describe("a size of the user's own", () => {
+  const spec = { cpu: 4, memory_gib: 6, disk_gib: 30 };
+
+  it('is posted as numbers on a create and on a change, where a named one is its name', async () => {
+    mockPost.mockResolvedValue({ data: {} });
+    await createComputer({ kind: 'e2b', spec });
+    await setComputerSpec('c1', spec);
+    await setComputerSpec('c1', 'max');
+    expect(mockPost.mock.calls.map((c) => c[1])).toEqual([{ kind: 'e2b', spec }, { spec }, { tier: 'max' }]);
   });
 });
 

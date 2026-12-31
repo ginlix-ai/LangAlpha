@@ -1,0 +1,214 @@
+/* A computer's size: the machine on its stage, and the dials beside it. */
+.spec-form { container-type: inline-size; display: flex; flex-direction: column; gap: 14px; }
+.spec-form-grid { display: grid; gap: 14px; }
+.spec-form .art-frame.is-stage {
+  height: 100px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+}
+.spec-form .art-frame.is-stage .art-frame-figure { inset: 8px 18px 8px; justify-content: flex-end; }
+/* As wide as it is drawn, so a machine scaled to a short stage still stands at its right. */
+.spec-form .art-frame.is-stage .hosted-machine { width: auto; height: 100%; }
+/* A phone's stage is short, so the labels stack at the left of the machine. */
+.spec-form .art-frame.is-stage .is-tr { right: auto; left: 14px; top: 30px; max-width: 50%; }
+.spec-form .art-frame.is-stage .art-frame-foot { right: 50%; }
+/* The provider's prices take the whole width, so the machine stands above them. */
+.spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-figure { bottom: 25px; }
+.spec-form .art-frame.is-stage:has(.spec-credits small + small) .art-frame-figure { bottom: 39px; }
+.spec-form .art-frame.is-stage:has(.spec-credits) .is-tl { top: 8px; }
+.spec-form .art-frame.is-stage:has(.spec-credits) .is-tr { top: 22px; }
+.spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-foot { right: 14px; bottom: 6px; }
+@container (min-width: 600px) {
+  .spec-form-grid { grid-template-columns: 276px minmax(0, 1fr); gap: 24px; }
+  .spec-form .art-frame.is-stage { height: auto; min-height: 236px; }
+  .spec-form .art-frame.is-stage .is-tr { right: 14px; left: auto; top: 12px; max-width: 70%; }
+  .spec-form .art-frame.is-stage .art-frame-foot { right: 14px; }
+  .spec-form .art-frame.is-stage .art-frame-figure { inset: 40px 18px 44px; justify-content: center; }
+  .spec-form .art-frame.is-stage:has(.spec-credits) :is(.is-tl, .is-tr) { top: 12px; }
+  .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-foot { bottom: 9px; }
+  .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-figure { bottom: 70px; }
+  .spec-form .art-frame.is-stage:has(.spec-credits small + small) .art-frame-figure { bottom: 86px; }
+  /* Alone on its stage, the machine is drawn as large as the stage allows. */
+  .spec-form .art-frame.is-stage .hosted-machine { width: 100%; height: 100%; }
+}
+.spec-form-side { display: flex; min-width: 0; flex-direction: column; gap: 14px; }
+
+.spec-picker { display: flex; flex-direction: column; gap: 10px; }
+.spec-presets { --color-shell-fill: color-mix(in srgb, var(--color-text-primary) 10%, transparent); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.spec-presets [data-slot='segmented'] { max-width: 100%; }
+.spec-dials { display: grid; gap: 10px 20px; }
+/* Five names on a phone share the row rather than run off it. */
+@container (max-width: 400px) {
+  .spec-form-grid, .spec-form-side { gap: 10px; }
+  .spec-picker { gap: 6px; }
+  .spec-dials { row-gap: 5px; }
+  .spec-presets [data-slot='segmented'] button { padding-inline: 7px; font-size: 12px; white-space: nowrap; }
+}
+@media (max-width: 640px) { .spec-form { gap: 10px; } }
+.spec-label { flex-shrink: 0; font-size: 12px; font-weight: 500; color: var(--color-text-secondary); }
+
+.spec-dial-head { display: flex; align-items: baseline; gap: 8px; }
+.spec-dial-note { font-size: 12px; color: var(--color-text-tertiary); }
+.spec-dial-value {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+.spec-dial-was {
+  margin-right: 8px;
+  font-weight: 400;
+  color: var(--color-text-tertiary);
+}
+
+/* Under the machine: what the size uses. The corner's label style is for names, not a sentence. */
+.spec-credits { font-family: var(--font-ui); font-size: 12px; letter-spacing: normal; text-transform: none; font-weight: 400; color: var(--color-text-secondary); }
+.spec-credits b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text-primary); }
+.spec-credits small { display: block; margin-top: 1px; font-size: 11px; line-height: 15px; color: var(--color-text-tertiary); text-wrap: pretty; }
+.spec-credits s { margin-right: 6px; font-variant-numeric: tabular-nums; color: var(--color-text-tertiary); }
+
+/* The plan's totals: what the other computers hold, then what this size adds. */
+.spec-allowance { display: flex; flex-direction: column; gap: 5px; }
+/* With the totals under them, CPU and memory share a row at any height. */
+.spec-picker:has(+ .spec-allowance) .spec-dials { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.spec-picker:has(+ .spec-allowance) .spec-dials > :last-child { grid-column: 1 / -1; }
+.spec-allowance-parts { display: flex; gap: 14px; }
+.spec-allowance-parts > div { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 6px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.spec-allowance-parts b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--color-text-primary); white-space: nowrap; }
+.spec-allowance-parts > div > i { display: flex; flex-basis: 100%; height: 4px; margin-top: 4px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--color-text-primary) 14%, transparent); }
+.spec-allowance-parts i > i { background: var(--color-text-tertiary); transition: width var(--motion-quick) var(--ease-out); }
+.spec-allowance-parts i > [data-adds] { background: var(--color-text-primary); }
+.spec-allowance-parts [data-over] b { color: var(--color-loss); }
+.spec-allowance-parts [data-over] i > [data-adds] { background: var(--color-loss); }
+.spec-allowance p { font-size: 12px; line-height: 17px; color: var(--color-text-secondary); text-wrap: pretty; }
+.spec-allowance p b { font-weight: 600; color: var(--color-text-primary); }
+
+/* The knob's middle travels between half a knob in from either end, as the
+   native thumb under it does, so everything drawn is placed the same way. */
+.spec-dial-track { position: relative; height: 40px; --knob: 18px; }
+.spec-dial-track > span { position: absolute; pointer-events: none; }
+.spec-dial-rail, .spec-dial-fill, .spec-dial-held { left: 0; top: 11px; height: 6px; border-radius: 3px; }
+.spec-dial-rail { right: 0; background: color-mix(in srgb, var(--color-text-primary) 14%, transparent); }
+.spec-dial-fill, .spec-dial-held { width: calc(var(--knob) / 2 + var(--at) * (100% - var(--knob))); }
+.spec-dial-fill { background: var(--color-text-secondary); transition: width var(--motion-quick) var(--ease-out); }
+/* Disk in use: the part of the dial that is spoken for. */
+.spec-dial-held { background: var(--color-text-primary); }
+.spec-dial-notch {
+  top: 11px;
+  left: calc(var(--knob) / 2 + var(--at) * (100% - var(--knob)));
+  width: 0;
+}
+.spec-dial-notch::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 2px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--color-text-tertiary);
+}
+.spec-dial-notch[data-on]::before { background: var(--color-bg-page); opacity: 0.7; }
+.spec-dial-notch > span {
+  position: absolute;
+  top: 15px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
+}
+.spec-dial-notch > span[data-picked] { font-weight: 600; color: var(--color-text-primary); }
+.spec-dial-notch > span[data-held] { opacity: 0.45; }
+/* Where the computer is now. */
+.spec-dial-notch[data-now]::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -5px;
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--color-text-primary);
+}
+.spec-dial-knob {
+  top: 5px;
+  left: calc(var(--at) * (100% - var(--knob)));
+  width: var(--knob);
+  height: var(--knob);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-btn-primary-text);
+  box-shadow: var(--shadow-card);
+  transition: left var(--motion-quick) var(--ease-out);
+}
+[data-theme='dark'] .spec-dial-knob { background: var(--color-text-primary); }
+.spec-dial-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+/* A finger's height, taken from the label's row over it. */
+@media (pointer: coarse) { .spec-dial-track input { inset: auto 0 0; height: 44px; } }
+.spec-dial-track:has(input:focus-visible) .spec-dial-knob { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
+
+.spec-refusal { flex: 1 1 260px; min-width: 0; font-size: 12px; line-height: 16px; text-wrap: pretty; color: var(--color-icon-danger); }
+/* The files in the way stand in for what a change keeps, and scroll by themselves. */
+.spec-refused-files { max-height: 110px; overflow-y: auto; list-style: none; font-family: var(--font-mono); font-size: 11px; word-break: break-all; }
+
+/* What a change keeps and what it does not, said where the change is made. */
+.spec-effects { display: grid; gap: 6px; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, var(--color-text-primary) 5%, transparent); font-size: 12.5px; line-height: 1.5; color: var(--color-text-secondary); }
+.spec-effects p { text-wrap: pretty; }
+.spec-effects b { font-weight: 500; color: var(--color-text-primary); }
+
+/* A short window: CPU and memory share a row, so the form still shows whole. */
+@media (max-height: 740px) {
+  .spec-dials { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .spec-dials > :last-child { grid-column: 1 / -1; }
+  /* A small phone has room for what the size uses, not for its drawing. */
+  @container (max-width: 599px) {
+    .spec-form .art-frame.is-stage { height: 34px; }
+    .spec-form .art-frame.is-stage:has(.spec-credits) { height: 39px; }
+    .spec-form .art-frame.is-stage :is(.art-frame-figure, .is-tr) { display: none; }
+    .spec-form-grid, .spec-form-side { gap: 6px; }
+    .spec-form .art-frame.is-stage .is-tl { top: 9px; }
+    .spec-form .art-frame.is-stage:has(.spec-credits) .is-tl { top: 5px; }
+    .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-foot { bottom: 2px; }
+    .spec-dial-track { height: 37px; }
+    /* The sizes name themselves; the line says what the plan allows. */
+    .spec-presets .spec-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .spec-form .art-frame.is-stage .art-frame-foot { right: 14px; bottom: 3px; justify-content: flex-end; text-align: right; }
+    .spec-credits small { margin-top: 0; line-height: 14px; text-align: left; }
+    /* One line of the two fits: the month's, which the prices only explain. */
+    .spec-credits small + small { display: none; }
+    /* The totals while they fit, and what is in the way once they do not. */
+    .spec-allowance:not([data-over]) p, .spec-allowance[data-over] .spec-allowance-parts { display: none; }
+    .spec-allowance-parts > div > i { margin-top: 1px; }
+  }
+}
+/* A short, wide window: the presets sit beside their label. */
+@media (max-height: 700px) {
+  @container (min-width: 600px) {
+    .spec-form-side:has(.spec-allowance) { gap: 5px; }
+    .spec-form-side:has(.spec-allowance) .spec-picker { gap: 7px; }
+    .spec-form-side:has(.spec-allowance) .spec-presets { flex-direction: row; align-items: center; gap: 10px; }
+    .spec-form-side:has(.spec-allowance) .spec-dial-track { height: 35px; }
+  }
+}
+@media (max-width: 640px) and (max-height: 740px) { .spec-form { gap: 6px; } }
+/* On a phone a refusal takes a line of its own over the buttons, and the
+   drawing gives up the room it takes: with it a small one's credits and totals. */
+@media (max-width: 640px) {
+  .spec-refusal { flex-basis: 100%; }
+  .spec-form[data-refused] .art-frame.is-stage:has(.spec-credits) { height: 66px; }
+  .spec-form[data-refused] .art-frame.is-stage:not(:has(.spec-credits)) { display: none; }
+  .spec-form[data-refused] .art-frame.is-stage :is(.art-frame-figure, .is-tl, .is-tr) { display: none; }
+}
+@media (max-width: 640px) and (max-height: 740px) {
+  .spec-form[data-refused] :is(.art-frame.is-stage, .spec-allowance) { display: none; }
+}

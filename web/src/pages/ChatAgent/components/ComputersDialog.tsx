@@ -34,6 +34,7 @@ import {
   removeRefusalMessage,
   runningOnComputer,
   useComputerActions,
+  useStopFirst,
   type ReconnectComputerVariables,
   type RemoveComputerVariables,
 } from '../hooks/useComputerActions';
@@ -244,6 +245,7 @@ function ComputersPanel({
     reinstall,
     reconnect,
   } = useComputerActions();
+  const room = useStopFirst();
   const queryClient = useQueryClient();
   // In the desktop app, the row whose host key is this Mac's helper is this Mac.
   const thisMac = useThisMac({ enabled: true });
@@ -355,10 +357,11 @@ function ComputersPanel({
 
   const openCreate = () => {
     create.reset();
+    room.forget();
     setCreateForm('fromRail');
   };
 
-  const submitCreate = (body: ComputerCreate) => {
+  const submitCreate = (body: ComputerCreate, stopFirst: Computer | null) => room.run(stopFirst, () => {
     create.mutate(body, {
       onSuccess: (row) => {
         // This Mac, just paired: asked once whether it stays awake.
@@ -375,7 +378,7 @@ function ComputersPanel({
         setArrivingId(row.computer_id);
       },
     });
-  };
+  });
 
   // The computers a workspace could move to instead of going with this one.
   const moveTargets = removeTarget
@@ -563,7 +566,7 @@ function ComputersPanel({
           <Suspense fallback={null}>
             <CreateComputerDialog
               onClose={() => {
-                if (create.isPending) return;
+                if (create.isPending || room.stopping) return;
                 // Opened onto the form, leaving it leaves the panel.
                 if (createForm === 'destination') onClose();
                 else setCreateForm('closed');
@@ -574,8 +577,8 @@ function ComputersPanel({
                 createPick
                 ?? (opened.view === 'create' && opened.pick === 'thisMac' && createForm === 'destination' ? THIS_MAC_OPTION : null)
               }
-              busy={create.isPending}
-              error={createError}
+              busy={create.isPending || room.stopping}
+              error={room.error ? denialMessage(room.error, t) : createError}
               nameError={createNameError}
               // A refused name stands until it is edited.
               onNameEdit={createNameError ? () => create.reset() : undefined}

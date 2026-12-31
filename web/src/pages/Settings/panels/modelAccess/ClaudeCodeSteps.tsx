@@ -15,16 +15,18 @@ import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
 import { planPageUrl } from '@/lib/planTrip';
 import { userSessionStorage } from '@/lib/userStorage';
 import { cn } from '@/lib/utils';
+import { AllowanceMeter } from '@/pages/ChatAgent/components/AllowanceMeter';
+import { fitTier, shortName, stopsFirst } from '@/pages/ChatAgent/components/computerAllowance';
 import { TierRadioGroup } from '@/pages/ChatAgent/components/tierRadioGroup';
-import { tierLabel } from '@/pages/ChatAgent/components/tierUi';
+import { knownTier, tierLabel } from '@/pages/ChatAgent/components/tierUi';
 import { useTierPick } from '@/pages/ChatAgent/components/tierPick';
 import { specErrorFiles, specErrorFrom, type SpecError } from '@/pages/ChatAgent/components/specErrors';
 import { specChangeEffect } from '@/pages/ChatAgent/components/specChangeEffect';
 import { effectiveTier, specChangeLabel } from '@/pages/ChatAgent/components/specChangeUi';
 import { useLocale } from '@/hooks/useLocale';
 import { PLAN_CHANGED_PARAM, plansOpenInPlace } from '@/pages/ChatAgent/hooks/computerPanelStore';
-import { useComputerActions } from '@/pages/ChatAgent/hooks/useComputerActions';
-import { useComputerProviders } from '@/pages/ChatAgent/hooks/useComputers';
+import { useComputerActions, useStopFirst } from '@/pages/ChatAgent/hooks/useComputerActions';
+import { useComputerProviders, useComputers } from '@/pages/ChatAgent/hooks/useComputers';
 import { readPlanAfterChange, useTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
 import type { Computer, ComputerSpecChange, ResourceTier } from '@/types/api';
 
@@ -114,14 +116,25 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
   const provider = providers?.providers.find((p) => p.kind === computer.kind);
   const { data: planQuota } = useTierQuota({ enabled: true });
   const { currentTier, offer, quota, tier, setPicked } = useTierPick(computer, provider, planQuota, wanted);
+  const { data: list } = useComputers({ enabled: true });
   const { spec } = useComputerActions();
-  const [error, setError] = useState<SpecError | null>(null);
+  const room = useStopFirst();
+  const [specError, setError] = useState<SpecError | null>(null);
+  const error = room.error ? specErrorFrom(room.error, t) : specError;
   const files = specErrorFiles(error?.files, t, locale);
+  const named = knownTier(tier);
+  // For a user whose computers are held to totals, what the size picked comes to.
+  const fit = named && named !== currentTier ? fitTier(planQuota, list?.computers ?? [], computer, offer.specs, named) : null;
+  const stop = stopsFirst(fit);
+  const busy = spec.isPending || room.stopping;
   const submit = () => {
+    // A size of the user's own is only ever the one it is on now.
+    if (!named) return;
     setError(null);
-    spec.mutate(
-      { computerId: computer.computer_id, tier, planChanged: rereadPlan },
-      { onError: (err) => setError(specErrorFrom(err, t, tier)) },
+    room.change(
+      stop,
+      (onError) => spec.mutate({ computerId: computer.computer_id, size: named, planChanged: rereadPlan }, { onError }),
+      (err) => setError(specErrorFrom(err, t, named)),
     );
   };
   return (
@@ -134,12 +147,13 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
         quota={quota}
         currentTier={currentTier}
       />
+      {fit && <AllowanceMeter fit={fit} />}
       {!provider?.keeps_disk_on_resize && (
         <p role="note" className="rounded-md px-3 py-2 text-xs leading-relaxed" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-text-primary)' }}>
           {t('computers:computer.spec.gitNotKept')} {t(`${K}.medium.pushFirst`)}
         </p>
       )}
-      {error && !spec.isPending && (
+      {error && !busy && (
         <div role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>
           <p>{error.message}</p>
           {files.length > 0 && (
@@ -153,11 +167,14 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
         type="button"
         size="sm"
         className="tap-target self-end"
-        disabled={spec.isPending || tier === currentTier}
-        aria-busy={spec.isPending}
+        disabled={busy || tier === currentTier || (!!fit?.block && !stop)}
+        aria-busy={busy}
+        data-computer-power={stop ? '' : undefined}
         onClick={submit}
       >
-        {spec.isPending ? t('computers:computer.spec.applying') : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
+        {busy ? t('computers:computer.spec.applying')
+          : stop ? t('computers:computer.allowance.stopAndChange', { name: shortName(stop.name) })
+          : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
       </Button>
     </div>
   );

@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   custody: null as unknown,
   home: null as unknown,
   feature: null as unknown,
+  quota: null as unknown,
 }));
 
 vi.mock('@/hooks/useAccount', () => ({
@@ -39,7 +40,7 @@ vi.mock('@/hooks/useUser', () => ({
 }));
 vi.mock('@/pages/ChatAgent/hooks/useTierQuota', async (orig) => ({
   ...(await orig<object>()),
-  useTierQuota: () => ({ data: null, isLoading: false }),
+  useTierQuota: () => ({ data: h.quota, isLoading: false }),
 }));
 vi.mock('@/pages/ChatAgent/hooks/useComputers', async (orig) => ({
   ...(await orig<object>()),
@@ -65,6 +66,7 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     h.setup = { on: true, cloud: true, computers: [] };
     h.custody = { mode: 'local', offered: ['stored'] };
     h.home = HOME;
+    h.quota = null;
     h.feature = { key: 'claude_code_runtime', gate: 'opt_in', enabled: false, set_by_organization: false };
   });
 
@@ -112,6 +114,19 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     h.custody = null;
     h.setup = { on: false, cloud: true, computers: [] };
     h.feature = { key: 'claude_code_runtime', gate: 'opt_in', enabled: false, set_by_organization: true };
+    expect(status()).toBe('none');
+  });
+
+  it('names the largest size the totals hold, and none where the smallest that works is over them', () => {
+    const tiers = [['standard', 1, 2], ['performance', 2, 4], ['max', 4, 8]].map(([tier, cpu, memory_gib]) => ({ tier, cpu, memory_gib, disk_gib: 5 }));
+    h.providers = { providers: [{ kind: 'docker', tiers }] };
+    const held = (vcpu: number) => ({ performance: null, max: null, xlarge: null, allowance: { vcpu, memory_gib: 16, disk_gib: 50, can_grow: false } });
+    const size = () => renderHook(() => useClaudeCodeSteps()).result.current.size;
+    h.quota = held(4);
+    expect([status(), size()]).toEqual(['pending', 'max']);
+    h.quota = held(2);
+    expect([status(), size()]).toEqual(['pending', 'performance']);
+    h.quota = held(1);
     expect(status()).toBe('none');
   });
 

@@ -94,7 +94,7 @@ function specErrorForCode(
 }
 
 /** The refusal a spec request got up front. */
-export function specErrorFrom(err: unknown, t: Translate, tier: ResourceTier): SpecError {
+export function specErrorFrom(err: unknown, t: Translate, tier?: ResourceTier): SpecError {
   const conflict = specConflictDetail(err);
   if (conflict) return specErrorForCode(t, conflict.code, conflict.message, conflict.files ?? []);
   return { message: entitlementErrorMessage(err, t, tier) };

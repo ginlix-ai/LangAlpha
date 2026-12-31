@@ -14,7 +14,7 @@ import type { useTranslation } from 'react-i18next';
 import { isClientError } from '@/api/errors';
 import type { Computer, Workspace, WorkspaceBackupFailing } from '@/types/api';
 
-import { machineArtOf } from '../components/machineArt/machine';
+import { isMacArt, machineArtOf } from '../components/machineArt/machine';
 import type { ReadFrom } from './api/readFrom';
 import { ownConnection, type OwnMachineWay, type ShownAway } from './computerStatus';
 import { underRemoteControl } from './underRemoteControl';
@@ -72,8 +72,7 @@ const UNKNOWN_MACHINE: AwayMachine = { mac: false, remoteControl: false, name: n
 
 export function awayMachineOf(computer: Pick<Computer, 'kind' | 'name' | 'ssh'> | null | undefined): AwayMachine {
   if (!computer) return UNKNOWN_MACHINE;
-  const art = machineArtOf(computer);
-  const mac = art !== 'cloud' && art !== 'linux';
+  const mac = isMacArt(machineArtOf(computer));
   return { mac, remoteControl: mac && underRemoteControl(computer.ssh), name: computer.name?.trim() || null };
 }
 

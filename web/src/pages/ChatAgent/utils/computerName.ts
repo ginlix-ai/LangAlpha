@@ -12,6 +12,14 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 /** The server's column width for a computer's name. */
 export const COMPUTER_NAME_MAX = 255;
 
+/** A name as the server's index compares it. */
+const fold = (name: string) => name.trim().split(/\s+/).join(' ').toLowerCase();
+
+/** Whether the server would refuse `a` beside `b`. */
+export function sameComputerName(a: string, b: string): boolean {
+  return fold(a) === fold(b);
+}
+
 /**
  * The name to suggest for a computer created unnamed under `base`: `base`
  * itself, or the first free "base 2", "base 3" past `taken`, compared as the
@@ -20,7 +28,6 @@ export const COMPUTER_NAME_MAX = 255;
  * is never sent, and the server picks its own.
  */
 export function nextComputerName(base: string, taken: readonly (string | null | undefined)[]): string {
-  const fold = (name: string) => name.trim().split(/\s+/).join(' ').toLowerCase();
   const stem = base.trim().slice(0, COMPUTER_NAME_MAX);
   const used = new Set(taken.flatMap((name) => (name ? [fold(name)] : [])));
   if (!used.has(fold(stem))) return stem;
@@ -43,6 +50,10 @@ export function nameTakenBy(err: unknown): string | null {
 /** Copy for a name another of the user's computers has, or null for any other failure. */
 export function computerNameTakenMessage(err: unknown, t: Translate): string | null {
   const name = nameTakenBy(err);
-  if (name === null) return null;
-  return t('computer.nameTaken', 'You already have a computer named "{{name}}". Choose another name.', { name });
+  return name === null ? null : nameTakenMessage(t, name);
+}
+
+/** Copy for a name the user's computer `holder` has. */
+export function nameTakenMessage(t: Translate, holder: string): string {
+  return t('computer.nameTaken', 'You already have a computer named "{{name}}". Choose another name.', { name: holder });
 }

@@ -4,6 +4,7 @@ import type { Computer, ComputerSsh } from '@/types/api';
 
 import { machineArtOf, machineModelOf } from '../machineArt/machine';
 import { computerSourceLabel } from '../providerUi';
+import { awayMachineOf } from '../../utils/computerAway';
 import { underRemoteControl } from '../../utils/underRemoteControl';
 
 const t = ((key: string) => (key === 'computer.provider.sshLabel' ? 'SSH' : key)) as never;
@@ -25,6 +26,16 @@ describe('a machine running the helper', () => {
     expect(computerSourceLabel(t, linux, false)).toBe('SSH');
     expect(machineArtOf(linux)).toBe('linux');
     expect(machineModelOf(linux)).toBe('Linux');
+  });
+
+  it.each([
+    ['named by its probe', { distro: 'Windows (Ubuntu 24.04 LTS)' }],
+    ['told by its helper', { distro: 'Ubuntu 24.04 LTS', health: { detail: { wsl: true } } as ComputerSsh['health'] }],
+  ])('is drawn as a Windows PC, and never called a Mac, when %s', (_, facts) => {
+    const pc = sshComputer({ os: 'Linux', ...facts });
+    expect(machineArtOf(pc)).toBe('windows');
+    expect(machineModelOf(pc)).toBe('Windows');
+    expect(awayMachineOf({ name: 'PC', ...pc }).mac).toBe(false);
   });
 
   it('is labelled Remote control when it is a Mac', () => {

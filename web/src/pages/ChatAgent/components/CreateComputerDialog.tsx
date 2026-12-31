@@ -18,16 +18,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { isPlatformMode } from '@/config/hostMode';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { clientOs } from '@/lib/clientOs';
 import { appOnPc, isDesktopShell } from '@/lib/desktop';
 import { useHereT } from '@/lib/hereT';
 import { DesktopDownloadLink } from '@/pages/Plugins/components/DesktopDownloadLink';
-import type { ComputerCreate, ComputerProviderOption, ResourceTier, WorkspaceQuota } from '@/types/api';
+import type { Computer, ComputerCreate, ComputerProviderOption, ComputerSize, ResourceTier, WorkspaceQuota } from '@/types/api';
 
 import { useComputerProviders, useComputers } from '../hooks/useComputers';
 import { serverTakesRemoteControl, serverTakesWindows, useThisMacAvailability } from '../hooks/useRemoteControl';
 import { useTierQuota } from '../hooks/useTierQuota';
-import { COMPUTER_NAME_MAX, nextComputerName } from '../utils/computerName';
+import { COMPUTER_NAME_MAX, nameTakenMessage, nextComputerName, sameComputerName } from '../utils/computerName';
 import { NameRefusal } from './computerParts';
 import { SshSetup } from './sshSetup';
 import { useSshSetup } from './sshSetupState';
@@ -52,15 +53,21 @@ import {
 } from './providerUi';
 import { useProviderGate } from '../hooks/useProviderGate';
 import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
-import { MachinePreview } from './machineArt/MachinePreview';
+import { CreditsPerHour, planTier, SizeRefusal, SpecPicker, specInRange, specName, tierOfSpec } from './specPicker';
+import { MachinePreview, MachineStage } from './machineArt/MachinePreview';
+import type { MachinePart } from './machineArt/HostedMachine';
 import { hostedPreview, localPreview, ownPreview } from './machineArt/machine';
 import { TierRadioGroup } from './tierRadioGroup';
+import { AllowanceMeter } from './AllowanceMeter';
+import { fitAllowance, shortName, stopsFirst } from './computerAllowance';
 import {
   TIER_ORDER,
   isTierBlocked,
   needsBiggerPlan,
   offeredTiers,
   tierCapacity,
+  sizeBlockReason,
+  sizeOf,
   tierLabel,
 } from './tierUi';
 
@@ -101,7 +108,8 @@ const FORM_HEIGHT = 800;
 
 interface CreateComputerDialogProps {
   onClose: () => void;
-  onSubmit: (body: ComputerCreate) => void;
+  /** `stopFirst` is the computer to stop first, for room on the plan. */
+  onSubmit: (body: ComputerCreate, stopFirst: Computer | null) => void;
   /** The request is in flight. */
   busy: boolean;
   /** The last refusal, already worded for the user. */
@@ -122,7 +130,7 @@ function CreateComputerDialog({
   onSubmit,
   busy,
   error,
-  nameError = null,
+  nameError: nameRefused = null,
   onNameEdit,
   takeOver = null,
   initialPick = null,
@@ -131,10 +139,14 @@ function CreateComputerDialog({
   const titleId = useId();
   const formId = useId();
   const nameId = useId();
+  const refusalId = useId();
   // What the user typed, null until they do: the field shows the name the
   // computer would get until then.
   const [typed, setTyped] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  // The computer that has the name typed, found before another is stopped for this one.
+  const [nameHeldBy, setNameHeldBy] = useState<string | null>(null);
+  const nameError = nameHeldBy === null ? nameRefused : nameTakenMessage(t, nameHeldBy);
   const [picked, setPicked] = useState<string | null>(initialPick);
   const [pickedTier, setPickedTier] = useState<ResourceTier>('standard');
   const [sizeLeftToPlan, setSizeLeftToPlan] = useState(true);
@@ -152,6 +164,7 @@ function CreateComputerDialog({
 
   const { data: providerData } = useComputerProviders({ enabled: true });
   const { data: quota } = useTierQuota({ enabled: true });
+  const isMobile = useIsMobile();
   const { data: computerList } = useComputers({ enabled: true });
   const providers = providerData?.providers ?? [];
   // One provider is no choice: the request then names none and the server
@@ -188,6 +201,11 @@ function CreateComputerDialog({
   const offer = offeredTiers(providers.find((p) => p.kind === hosted));
   const tier: ResourceTier =
     offer.tiers.includes(pickedTier) && !isTierBlocked(tierCapacity(quota, pickedTier)) ? pickedTier : 'standard';
+  // Where the picked provider runs sizes of the user's own, dials stand in for
+  // the list. A size its values do not hold falls back as a named one does.
+  const sizes = hosted !== null ? providers.find((p) => p.kind === hosted)?.sizes : undefined;
+  const [ownSpec, setOwnSpec] = useState<ComputerSize | null>(null);
+  const [part, setPart] = useState<MachinePart | null>(null);
   // This PC is paired as any machine over SSH is, by a command of its own.
   const pairs = source === 'ssh' || source === 'pcByCommand';
   // Each has a pairing and a way in of its own, so nothing of one shows for the other.
@@ -215,10 +233,36 @@ function CreateComputerDialog({
   const followsPlan =
     isPlatformMode && typeof source === 'object' && !!computerList && !computerList.computers.some((c) => c.is_primary);
   const automaticSelected = followsPlan && sizeLeftToPlan;
+  // Left to the plan, what is drawn is the size the plan gives.
+  const spec = automaticSelected
+    ? sizeOf(offer.specs, planTier(offer, quota))
+    : ownSpec && sizes && specInRange(sizes, ownSpec) ? ownSpec : sizeOf(offer.specs, tier);
+  // The dials' size where no name is it, sent in numbers.
+  const ownSize = spec && spec === ownSpec && !tierOfSpec(offer, spec) ? spec : null;
+  const staged = hosted !== null && !hostedMachine && !!spec;
+  const automatic = followsPlan ? { checked: automaticSelected, onSelect: () => setSizeLeftToPlan(true) } : undefined;
   const pickSize = (size: ResourceTier) => {
     setPickedTier(size);
     setSizeLeftToPlan(false);
   };
+  // The dials' pick, kept by name too where it has one: the numbers of a name
+  // are each provider's own, so a named pick moves to another by its name.
+  const pickSpec = (next: ComputerSize) => {
+    setOwnSpec(next);
+    pickSize(tierOfSpec(offer, next) ?? pickedTier);
+  };
+  const pickSource = (kind: string) => {
+    if (ownSpec && tierOfSpec(offer, ownSpec)) setOwnSpec(null);
+    setPicked(kind);
+  };
+
+  // For a user whose computers are held to totals, what this one comes to.
+  const fitOf = (size: ComputerSize | null) => quota?.allowance && computerList && size && hosted !== null && !hostedMachine
+    ? fitAllowance(quota.allowance, computerList.computers, size) : null;
+  // Left to the plan, it is made at Small and grows only where there is room.
+  const planned = fitOf(spec);
+  const fit = automaticSelected && planned?.block ? fitOf(sizeOf(offer.specs, 'standard')) : planned;
+  const stop = stopsFirst(fit);
 
   // A size the plan allows that this provider does not run but another open
   // one does (Extra Large, on E2B alone) is named with the way there, in
@@ -236,7 +280,7 @@ function CreateComputerDialog({
       ? t('computers:computer.planLimitedBoth', "Need a provider or spec your plan doesn't include?")
       : providerLocked
         ? t('computers:computer.planLimitedProvider', "Need a provider your plan doesn't include?")
-        : tierLocked
+        : tierLocked || (fit?.block && !stop && quota?.allowance?.can_grow)
           ? t('computers:computer.spec.planLimited', 'Need a bigger spec than your plan includes?')
           : null;
   // The body the form would send, or null while it cannot send one. A machine
@@ -255,23 +299,39 @@ function CreateComputerDialog({
         ...(trimmedName ? { name: trimmedName } : {}),
         // Sent rather than left to the server's same default: a size sent
         // marks the computer as sized by its owner (`sized_by_owner`).
-        ...(hostedMachine ? { resource_tier: 'standard' } : automaticSelected ? {} : { resource_tier: tier }),
+        ...(hostedMachine ? { resource_tier: 'standard' } : automaticSelected ? {} : ownSize ? { spec: ownSize } : { resource_tier: (spec && tierOfSpec(offer, spec)) ?? tier }),
         ...(choosesProvider && hosted ? { kind: hosted } : {}),
       };
   // Every provider on offer locked leaves nothing to create on. The cap locks
   // even a lone provider, which the form shows no choice for.
-  const blocked = ((choosesProvider || atCap) && !own && hosted === null) || !fields;
+  const blocked = ((choosesProvider || atCap) && !own && hosted === null) || !fields
+    || (staged && !automaticSelected && sizeBlockReason(offer, quota, spec) !== null)
+    || (!!fit?.block && !stop);
   // The same body taking over the folder a computer of another account holds.
   const takeOverBody = takeOver && fields?.ssh ? { ...fields, ssh: { ...fields.ssh, take_over: takeOver } } : null;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (busy || blocked) return;
-    onSubmit(fields);
+    // A name already taken would only be refused once the other had stopped.
+    const holder = stop && trimmedName ? computerList?.computers.find((c) => sameComputerName(c.name, trimmedName)) : null;
+    if (holder) {
+      setNameHeldBy(holder.name);
+      return;
+    }
+    onSubmit(fields, stop);
   };
 
+  const sizeRefusal = staged && !busy ? nameError ?? error : null;
   const footer = (
-    <div className="flex items-center justify-end gap-2">
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {sizeRefusal && <SizeRefusal id={refusalId}>{sizeRefusal}</SizeRefusal>}
+      {/* Beside the buttons, so a plan's limits never push the form past its panel. */}
+      {upgradeLead && !sizeRefusal && (
+        <div className="me-auto max-sm:basis-full">
+          <PlanUpgradeHint lead={upgradeLead} testId="create-computer-plan-cta" />
+        </div>
+      )}
       <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
         {t('common.cancel')}
       </Button>
@@ -280,10 +340,12 @@ function CreateComputerDialog({
       {source === 'thisMac' && mac.action ? (
         <RemoteControlActionButton state={mac} busy={busy} />
       ) : (
-        <Button type="submit" form={formId} disabled={busy || blocked} aria-busy={busy}>
+        <Button type="submit" form={formId} disabled={busy || blocked} aria-busy={busy} data-computer-power={stop ? '' : undefined}>
           {own
             ? (busy ? t('computer.adding', 'Adding...') : t('computer.add', 'Add computer'))
-            : (busy ? t('computers:computer.creating', 'Creating...') : t('computer.create', 'Create computer'))}
+            : busy ? t('computers:computer.creating', 'Creating...')
+              : stop ? t('computers:computer.allowance.stopAndCreate', 'Stop {{name}} and create', { name: shortName(stop.name) })
+                : t('computer.create', 'Create computer')}
         </Button>
       )}
     </div>
@@ -310,32 +372,71 @@ function CreateComputerDialog({
     <ModalShell
       labelId={titleId}
       title={t('computer.newComputer', 'New computer')}
-      subtitle={own ? undefined : t(
+      subtitle={own || isMobile ? undefined : t(
         'computer.createDesc',
         'A separate machine with its own files. Workspaces you put on it start and stop with it.',
       )}
       onClose={onClose}
       closeDisabled={busy}
-      // Wide enough for three providers side by side, each name on one line.
-      width="wide"
+      // One width whatever is picked, so the row of providers holds still under the pointer.
+      width="table"
       density="form"
       // Every provider shows the same name field and cards over a body of its
       // own, so a pick changes only that body: the panel holds its size and a
       // longer body (this Mac's disclosure) scrolls. Sized for the spec list.
       // A machine reached by a command has neither field nor picture yet, and
       // would leave that size half empty, so it takes its own.
-      fixedHeight={options.length > 1 && !pairs ? FORM_HEIGHT : undefined}
+      fixedHeight={options.length > 1 && !pairs && !staged ? FORM_HEIGHT : undefined}
       stacked
       footer={footer}
     >
-      <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-        {!reaching && (
+      <form id={formId} onSubmit={submit} className="spec-form" data-refused={sizeRefusal ? '' : undefined}>
+        {options.length > 1 && !(pairs && ssh.ready) && (
+          <RadioCardGroup
+            options={options}
+            value={source === 'thisMac' ? THIS_MAC_OPTION : source === 'pcByCommand' ? THIS_PC_OPTION : source === 'ssh' ? 'ssh' : hosted}
+            onChange={pickSource}
+            label={t('computer.provider.label', 'Provider')}
+            layout="tiles"
+          />
+        )}
+
+        {thisMacCard === 'needsApp' && source !== 'ssh' && (
+          <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-needs-app">
+            <Trans
+              t={t}
+              i18nKey="computer.remoteControl.needsAppHint"
+              defaults="To add this Mac, <download>get the desktop app</download> and open this form there."
+              components={{ download: <DesktopDownloadLink /> }}
+            />
+          </p>
+        )}
+
+        {/* Each Mac pairs itself, from the app running on it. */}
+        {thisMacCard === 'added' && source !== 'ssh' && (
+          <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-another">
+            <Trans
+              t={t}
+              i18nKey="computers:computer.remoteControl.anotherMacHint"
+              defaults="To add another Mac, <download>get the desktop app</download> on it and open this form there."
+              components={{ download: <DesktopDownloadLink /> }}
+            />
+          </p>
+        )}
+
+        <div className={staged ? 'spec-form-grid' : undefined} inert={staged && busy}>
+        {staged && (
+          <MachineStage brand={providerLabel(hosted ?? '', t)} name={specName(t, offer, spec)} spec={spec} part={part}
+            foot={<CreditsPerHour cost={quota?.running_cost} kind={hosted} spec={spec} />} />
+        )}
+        <div className="spec-form-side">
+        {!reaching && !staged && (
           <MachinePreview
             machine={
               own
-                ? ownPreview(t, own.ready, source === 'thisMac' ? (appOnPc() ? 'linux' : 'macbook') : null)
+                ? ownPreview(t, own.ready, source === 'thisMac' ? (appOnPc() ? 'windows' : 'macbook') : null)
                 : hostedMachine
-                  ? localPreview(t, hosted, clientOs() === 'mac')
+                  ? localPreview(t, hosted, clientOs())
                   : hostedPreview(t, hosted ?? providers[0]?.kind ?? null, offer, tier)
             }
           />
@@ -352,7 +453,7 @@ function CreateComputerDialog({
                 </>
               )}
             </label>
-            <NameRefusal refusal={nameError} edge="var(--color-shell-edge, var(--color-border-muted))">
+            <NameRefusal refusal={nameError} saidIn={staged ? refusalId : undefined} edge="var(--color-shell-edge, var(--color-border-muted))">
               {(field, borderColor) => (
                 <Input
                   ref={nameRef}
@@ -361,6 +462,7 @@ function CreateComputerDialog({
                   maxLength={COMPUTER_NAME_MAX}
                   onChange={(e) => {
                     setTyped(e.target.value);
+                    setNameHeldBy(null);
                     onNameEdit?.();
                   }}
                   // The suggested name is replaced by typing, as a rename field's is;
@@ -385,41 +487,6 @@ function CreateComputerDialog({
           </div>
         )}
 
-        {options.length > 1 && !(pairs && ssh.ready) && (
-          <RadioCardGroup
-            options={options}
-            value={source === 'thisMac' ? THIS_MAC_OPTION : source === 'pcByCommand' ? THIS_PC_OPTION : source === 'ssh' ? 'ssh' : hosted}
-            onChange={setPicked}
-            label={t('computer.provider.label', 'Provider')}
-            // Side by side keeps the form short; a third option joins the row,
-            // and four, This Mac among them, go two by two rather than leave
-            // one alone or squeeze each name onto two lines.
-            columns={options.length === 3 ? 3 : 2}
-          />
-        )}
-
-        {thisMacCard === 'needsApp' && source !== 'ssh' && (
-          <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-needs-app">
-            <Trans
-              i18nKey="computer.remoteControl.needsAppHint"
-              defaults="To add this Mac, <download>get the desktop app</download> and open this form there."
-              components={{ download: <DesktopDownloadLink /> }}
-            />
-          </p>
-        )}
-
-        {/* Each Mac pairs itself, from the app running on it. */}
-        {thisMacCard === 'added' && source !== 'ssh' && (
-          <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-another">
-            <Trans
-              t={t}
-              i18nKey="computers:computer.remoteControl.anotherMacHint"
-              defaults="To add another Mac, <download>get the desktop app</download> on it and open this form there."
-              components={{ download: <DesktopDownloadLink /> }}
-            />
-          </p>
-        )}
-
         {source === 'thisMac' ? (
           <RemoteControlSetup
             state={mac}
@@ -429,7 +496,17 @@ function CreateComputerDialog({
           />
         ) : pairs ? (
           <SshSetup key={source} state={ssh} busy={busy} only={source === 'pcByCommand' ? 'windows' : undefined} />
-        ) : hostedMachine ? null : (
+        ) : hostedMachine ? null : staged && sizes ? (
+          <SpecPicker
+            offer={offer}
+            sizes={sizes}
+            value={spec}
+            onChange={pickSpec}
+            quota={quota}
+            automatic={automatic}
+            onPart={setPart}
+          />
+        ) : (
           // Before the list answers whether the size may be left to the plan,
           // a click on the size shown is a pick too, though the radio already
           // checked changes nothing: the answer must not take it back.
@@ -440,12 +517,12 @@ function CreateComputerDialog({
               onChange={pickSize}
               label={t('computer.tierLabel', 'Computer spec')}
               quota={quota}
-              automatic={
-                followsPlan ? { checked: automaticSelected, onSelect: () => setSizeLeftToPlan(true) } : undefined
-              }
+              automatic={automatic}
             />
           </div>
         )}
+
+        {fit && <AllowanceMeter fit={fit} />}
 
         {elsewhere && (
           <p className="text-xs" data-testid="create-computer-tier-elsewhere" style={{ color: 'var(--color-text-secondary)' }}>
@@ -460,6 +537,7 @@ function CreateComputerDialog({
               disabled={busy}
               onClick={() => {
                 setPicked(elsewhere.kind);
+                setOwnSpec(null);
                 pickSize(elsewhere.tier);
               }}
             >
@@ -468,15 +546,15 @@ function CreateComputerDialog({
           </p>
         )}
 
-        {upgradeLead && <PlanUpgradeHint lead={upgradeLead} testId="create-computer-plan-cta" />}
-
-        {error && !busy && (
+        {error && !busy && !staged && (
           <CreateRefusal
             ref={errorRef}
             message={error}
-            onTakeOver={takeOverBody ? () => onSubmit(takeOverBody) : undefined}
+            onTakeOver={takeOverBody ? () => onSubmit(takeOverBody, null) : undefined}
           />
         )}
+        </div>
+        </div>
       </form>
     </ModalShell>
   );

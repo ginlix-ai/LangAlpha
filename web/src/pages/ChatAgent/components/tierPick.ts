@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { Computer, ComputerProviderOption, ResourceTier, WorkspaceQuota } from '@/types/api';
-import { TIER_ORDER, isTierBlocked, normalizeTier, offeredTiers, quotaForSpecChange, tierCapacity, type TierOffer } from './tierUi';
+import type { Computer, ComputerProviderOption, ComputerSizeId, ResourceTier, WorkspaceQuota } from '@/types/api';
+import { isLargerTier, isTierBlocked, normalizeTier, offeredTiers, quotaForSpecChange, countedTier, tierCapacity, type TierOffer } from './tierUi';
 import { diskUpgradeTier, isDiskAlertLevel } from './computerDiskUi';
 import { effectiveTier } from './specChangeUi';
 
@@ -24,14 +24,14 @@ export function useTierPick(
   // larger sizes the plan allows stay open to it. The slot is the size the row
   // holds, which the server counts, even when an interrupted change shows the
   // size it came from.
-  const quota = quotaForSpecChange(planQuota, normalizeTier(target.resource_tier));
+  const quota = quotaForSpecChange(planQuota, countedTier(offer, normalizeTier(target.resource_tier)));
   // Derived rather than seeded: the quota and the provider's sizes land after
   // the form opens and can refetch while it is open, and the row behind
   // `target` is replaced on every list refetch. A pick holds while the
   // provider offers it and the plan allows it (the current tier always does);
   // otherwise the seed stands.
   const [picked, setPicked] = useState<ResourceTier | null>(null);
-  const tier =
+  const tier: ComputerSizeId =
     picked && offer.tiers.includes(picked) && (picked === currentTier || !isTierBlocked(tierCapacity(quota, picked)))
       ? picked
       : seedTier(currentTier, target, offer, quota, wanted);
@@ -39,17 +39,17 @@ export function useTierPick(
 }
 
 function seedTier(
-  current: ResourceTier,
+  current: ComputerSizeId,
   target: SpecTarget,
   offer: TierOffer,
   quota: WorkspaceQuota | null | undefined,
   wanted: ResourceTier | null,
-): ResourceTier {
+): ComputerSizeId {
   // Only above the size it is now: the row the request was read off can be
   // replaced by one already at or past it, which no request takes down.
   if (
     wanted &&
-    TIER_ORDER.indexOf(wanted) > TIER_ORDER.indexOf(current) &&
+    isLargerTier(offer.specs, wanted, current) &&
     offer.tiers.includes(wanted) &&
     !isTierBlocked(tierCapacity(quota, wanted))
   ) {

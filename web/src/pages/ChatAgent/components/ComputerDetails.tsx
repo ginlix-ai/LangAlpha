@@ -44,11 +44,11 @@ import {
   statusIsConnection,
 } from '../utils/computerStatus';
 import { DiskBar, DiskUsageText, diskLevelColor } from './computerDiskUi';
-import { activeSpecChange, effectiveTier } from './specChangeUi';
+import { activeSpecChange, effectiveSize, effectiveSizeLabel } from './specChangeUi';
 import { COMPUTER_NAME_MAX, computerNameTakenMessage } from '../utils/computerName';
 import { MakePrimaryButton } from './MakePrimaryDialog';
 import { providerLabel, providerIsOwnMachine, providerManagesSpec } from './providerUi';
-import { isWindows, localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
+import { hostedSize, isWindows, localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { ComputerFacts } from './computerFacts';
 import { ComputerClaudeCode } from './ComputerClaudeCode';
 import { ComputerConnection } from './ComputerConnection';
@@ -140,7 +140,8 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const canCheck = !upgrading && !away && !!computer.ssh && !!computer.provider_ref && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
-  const summary = [
+  // A hosted computer's size is what the row leads to changing; a machine of the user's own says what it has.
+  const summary = managesSpec ? effectiveSizeLabel(t, computer) : [
     machine?.cores && t('computers:computer.page.cores', { count: machine.cores }),
     machine?.memory_bytes && t('computers:computer.machine.gb', { count: Math.round(machine.memory_bytes / 2 ** 30) }),
   ].filter(Boolean).join(' · ');
@@ -203,7 +204,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         <>
           <header className="computer-summary">
             <MachineArt art={machineArtOf(computer)} state={machineStateOf(computer, isComputerPreparing(computer))}
-              label={system} tier={effectiveTier(computer)} brand={providerLabel(computer.kind, t)} />
+              label={system} {...hostedSize(computer)} brand={providerLabel(computer.kind, t)} />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2>{computer.name}</h2>
@@ -472,9 +473,7 @@ function MachineFacts({ computer, onChangeSpec }: { computer: Computer; onChange
     add('cores', t('computers:computer.machine.cores', 'Cores'), ssh.cores ? String(ssh.cores) : null);
     add('memory', t('computers:computer.machine.memory', 'Memory'), ssh.memory_bytes ? gb(Math.round(ssh.memory_bytes / 2 ** 30)) : null);
   } else {
-    const spec = data?.providers
-      .find((p) => p.kind === computer.kind)
-      ?.tiers?.find((s) => s.tier === effectiveTier(computer));
+    const spec = effectiveSize(computer, data?.providers.find((p) => p.kind === computer.kind)?.tiers);
     add('system', t('computers:computer.machine.system', 'System'), 'Linux');
     add('processor', t('computers:computer.machine.processor', 'Processor'), spec && t('workspace.tierFact.cpu', '{{count}} vCPU', { count: spec.cpu }));
     add('memory', t('computers:computer.machine.memory', 'Memory'), spec && gb(spec.memory_gib));

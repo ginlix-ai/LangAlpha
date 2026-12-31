@@ -40,12 +40,15 @@ interface RadioCardGroupProps<V extends string> {
    * `rows` sets each option on one compact row, its facts on a single line
    * after the title and its note at the far end, for options told apart by a
    * few facts (the sizes). The facts drop under the title, whole, on a row
-   * too narrow for them.
+   * too narrow for them. `tiles` sets every option across one line, or two by
+   * two where that is too narrow, each a title over a single short line: its
+   * note, or its description where it has none.
    */
-  layout?: 'cards' | 'rows';
+  layout?: 'cards' | 'rows' | 'tiles';
 }
 
 // Literal class names, so Tailwind's scanner sees them.
+const TILE_COLUMNS = ['', '', 'grid-cols-2', 'grid-cols-2 @md:grid-cols-3', 'grid-cols-2 @2xl:grid-cols-4'];
 const GRID_COLUMNS = { 1: '', 2: '@sm:grid-cols-2', 3: '@md:grid-cols-3' } as const;
 
 export function RadioCardGroup<V extends string>({
@@ -60,6 +63,7 @@ export function RadioCardGroup<V extends string>({
   const name = useId();
   const labelId = `${name}-label`;
   const rows = layout === 'rows';
+  const tiles = layout === 'tiles';
   // Three across leaves a card little room: its padding tightens there, and
   // its note moves under the text.
   const narrow = !rows && columns === 3;
@@ -71,7 +75,7 @@ export function RadioCardGroup<V extends string>({
       </span>
       <div className="@container">
         <div
-          className={cn('grid', rows ? 'gap-1.5' : cn('gap-2', GRID_COLUMNS[columns]))}
+          className={cn('grid', rows ? 'gap-1.5' : cn('gap-2', tiles ? TILE_COLUMNS[Math.min(options.length, 4)] : GRID_COLUMNS[columns]))}
           role="radiogroup"
           aria-labelledby={labelId}
         >
@@ -88,7 +92,7 @@ export function RadioCardGroup<V extends string>({
             const titleEl = (
               <span
                 id={titleId}
-                className={cn('text-sm font-medium', rows && 'w-24 shrink-0')}
+                className={cn('font-medium', tiles ? 'truncate pe-[1.125rem] text-[0.8125rem] max-[380px]:text-xs' : 'text-sm', rows && 'w-24 shrink-0')}
                 style={{ color: 'var(--color-text-primary)' }}
               >
                 {title}
@@ -141,10 +145,12 @@ export function RadioCardGroup<V extends string>({
                 size="md"
                 aria-labelledby={titleId}
                 aria-describedby={describedBy}
-                markClassName={rows ? undefined : 'mt-0.5'}
+                // A tile's mark sits in its corner, so its line runs the tile's whole width.
+                markClassName={tiles ? 'absolute end-2.5 top-2.5' : rows ? undefined : 'mt-0.5'}
                 className={cn(
-                  'gap-3 rounded-lg border transition-colors',
-                  rows ? 'items-center px-3 py-2.5' : 'items-start p-3',
+                  'rounded-lg border transition-colors',
+                  tiles ? 'min-w-0' : 'gap-3',
+                  rows ? 'items-center px-3 py-2.5 max-sm:[@media(max-height:740px)]:py-0.5' : tiles ? 'items-start px-2.5 py-2' : 'items-start p-3',
                   narrow && '@md:p-2.5',
                   !selected && !disabled && 'hover:bg-(--color-bg-subtle)',
                 )}
@@ -156,7 +162,18 @@ export function RadioCardGroup<V extends string>({
                   backgroundColor: selected ? 'var(--color-bg-hover)' : undefined,
                 }}
               >
-                {rows ? (
+                {tiles ? (
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    {titleEl}
+                    {note && <span id={noteId} className="truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{note}</span>}
+                    {hasDetail && (
+                      <span id={detailId} // On a small phone the names stand alone; a note, which says why one is closed, stays.
+                        className={note ? 'sr-only' : 'truncate text-xs max-sm:[@media(max-height:740px)]:sr-only'} style={{ color: 'var(--color-text-tertiary)' }}>
+                        {description ?? facts?.join(' · ')}
+                      </span>
+                    )}
+                  </span>
+                ) : rows ? (
                   <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                     {titleEl}
                     {detailEl}

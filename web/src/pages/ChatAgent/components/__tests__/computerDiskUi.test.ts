@@ -15,7 +15,7 @@ vi.mock('@/config/hostMode', () => ({
   APP_ENTRY_PATH: '/app',
 }));
 
-import { diskUpgradeTier, largerDiskTiers } from '../computerDiskUi';
+import { diskUpgradeTier, largerDiskTiers, roomierSize } from '../computerDiskUi';
 import { offeredTiers, quotaForSpecChange } from '../tierUi';
 
 // As `GET /computers/providers` lists them: Daytona runs three sizes, E2B four.
@@ -107,5 +107,26 @@ describe('quotaForSpecChange', () => {
   it('keeps unlimited and unknown sizes as they are', () => {
     const quota: WorkspaceQuota = { performance: { used: 3, limit: -1 }, max: null, always_on: null };
     expect(quotaForSpecChange(quota, 'performance')).toEqual({ ...quota, xlarge: undefined });
+  });
+});
+
+describe("a disk on a size of the user's own", () => {
+  const sizes = { cpu: [1, 2, 4], memory_gib: [2, 4, 6, 8], disk_gib: [5, 10, 20] };
+
+  it('points only to a named size that takes nothing away', () => {
+    expect(largerDiskTiers('c2-m6-d10', offeredTiers(E2B))).toEqual(['xlarge']);
+    expect(largerDiskTiers('c1-m2-d5', offeredTiers(E2B))).toEqual(['performance', 'max', 'xlarge']);
+  });
+
+  it('takes the next disk up and leaves the rest, while the plan opens it', () => {
+    const size = { cpu: 2, memory_gib: 6, disk_gib: 5 };
+    expect(roomierSize(size, sizes, offeredTiers(E2B), PRO)).toEqual({ ...size, disk_gib: 10 });
+    // Only Extra Large has 20 GB by name, but disk needs no bigger plan.
+    expect(roomierSize({ ...size, disk_gib: 10 }, sizes, offeredTiers(E2B), PRO)).toEqual({ ...size, disk_gib: 20 });
+    expect(roomierSize({ ...size, cpu: 4 }, sizes, offeredTiers(E2B), PRO)).toBeNull();
+    expect(roomierSize({ ...size, disk_gib: 20 }, sizes, offeredTiers(E2B), undefined)).toBeNull();
+    // A number its provider no longer offers cannot be asked for again.
+    expect(roomierSize({ ...size, memory_gib: 5 }, sizes, offeredTiers(E2B), undefined)).toBeNull();
+    expect(roomierSize(size, null, offeredTiers(E2B), undefined)).toBeNull();
   });
 });

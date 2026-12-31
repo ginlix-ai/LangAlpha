@@ -7,7 +7,7 @@
  * there, and `web/.env` would otherwise decide the mode for the run.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/utils';
@@ -77,7 +77,7 @@ function radio(name: string) {
 }
 
 function apply() {
-  return screen.getByRole('button', { name: 'Back up and change spec' });
+  return screen.getByRole('button', { name: /^(Change size|Back up and change spec)$/ });
 }
 
 describe('ChangeSpecDialog, seeding on a low-disk machine', () => {
@@ -148,6 +148,21 @@ describe('ChangeSpecDialog, after an interrupted change', () => {
     await userEvent.click(radio('Medium'));
     expect(apply()).toBeEnabled();
   });
+
+  // The row's own numbers are the target's too.
+  it.each([['named sizes', {}], ['dials', { sizes: { cpu: [1, 2], memory_gib: [2, 4, 8], disk_gib: [5, 10] } }]])(
+    'retries the target where the row gives its numbers, with %s', async (_, more) => {
+      const onSubmit = vi.fn();
+      const target = { ...INTERRUPTED, spec: { cpu: 2, memory_gib: 4, disk_gib: 10 } };
+      renderWithProviders(
+        <ChangeSpecDialog target={target} onClose={() => {}} onSubmit={onSubmit} busy={false} quota={ON_PLAN} provider={{ ...DAYTONA, ...more }} />,
+      );
+      const change = () => screen.getByRole('button', { name: 'Change size' });
+      expect(change()).toBeDisabled();
+      await userEvent.click('sizes' in more ? screen.getByRole('button', { name: 'Medium' }) : radio('Medium'));
+      await userEvent.click(change());
+      expect(onSubmit).toHaveBeenCalledWith('performance', null);
+    });
 
   it('judges the slot by the size the row holds, as the server does', () => {
     // A Large moved to Small and was interrupted after the row took Small, and
@@ -330,7 +345,7 @@ describe('ChangeSpecDialog, the slot a larger computer holds', () => {
 
     await userEvent.click(radio('Medium'));
     await userEvent.click(apply());
-    expect(onSubmit).toHaveBeenCalledWith('performance');
+    expect(onSubmit).toHaveBeenCalledWith('performance', null);
   });
 
   it('opens every other larger size on a Max plan to the Medium that holds its slot', () => {
@@ -501,7 +516,74 @@ describe('ChangeSpecDialog, what a change keeps', () => {
         provider={{ ...DAYTONA, keeps_disk_on_resize: true }}
       />,
     );
-    expect(screen.getByText(/Your files and installed programs move to the new spec/)).toBeInTheDocument();
-    expect(screen.queryByText(/not kept/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('size-effects')).toHaveTextContent('Kept: your files, installed programs and git history.');
+    expect(screen.queryByText(/unpushed git/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("ChangeSpecDialog, a size of the user's own", () => {
+  const SIZED: ComputerProviderOption = {
+    ...E2B, sizes: { cpu: [1, 2, 4], memory_gib: [2, 4, 6, 8], disk_gib: [5, 10, 20, 30] },
+  };
+  const OWN = { ...LOW_DISK, kind: 'e2b', disk: null, resource_tier: 'c2-m6-d10' } as const;
+  const slide = (name: RegExp, notch: number) => (
+    fireEvent.change(screen.getByRole('slider', { name }), { target: { value: String(notch) } }));
+  const slider = (name: RegExp) => screen.getByRole('slider', { name });
+
+  function open(target: Parameters<typeof ChangeSpecDialog>[0]['target'], quota?: WorkspaceQuota) {
+    const onSubmit = vi.fn();
+    renderWithProviders(
+      <ChangeSpecDialog target={target} onClose={() => {}} onSubmit={onSubmit} busy={false} provider={SIZED} quota={quota} />,
+    );
+    return onSubmit;
+  }
+
+  it('starts on the size it has, and sends the new one in numbers', async () => {
+    const onSubmit = open(OWN);
+    expect(slider(/Memory/)).toHaveAttribute('aria-valuetext', '6 GB');
+    expect(apply()).toBeDisabled();
+    slide(/Disk/, 2);
+    await userEvent.click(apply());
+    expect(onSubmit).toHaveBeenCalledWith({ cpu: 2, memory_gib: 6, disk_gib: 20 }, null);
+  });
+
+  it('sends the name of a named size', async () => {
+    const onSubmit = open(OWN);
+    slide(/Memory/, 3);
+    await userEvent.click(apply());
+    expect(onSubmit).toHaveBeenCalledWith('max', null);
+  });
+
+  it.each([['c2-m6-d10', '6 GB'], ['performance', '4 GB']] as const)(
+    'starts a full disk on %s one step roomier, with the CPU and memory it has', (resource_tier, memory) => {
+      open({ ...OWN, resource_tier, disk: LOW_DISK.disk });
+      expect(slider(/Disk/)).toHaveAttribute('aria-valuetext', '20 GB');
+      expect(slider(/Memory/)).toHaveAttribute('aria-valuetext', memory);
+      expect(apply()).toBeEnabled();
+    },
+  );
+
+  it('holds Apply on a size the plan does not include', () => {
+    open(OWN, holdingOne(PRO));
+    slide(/CPU/, 2);
+    expect(apply()).toBeDisabled();
+  });
+});
+
+describe('ChangeSpecDialog, the named sizes beside the machine', () => {
+  const show = (target: object) => renderWithProviders(
+    <ChangeSpecDialog target={{ ...LOW_DISK, spec: { cpu: 1, memory_gib: 2, disk_gib: 5 }, ...target }} onClose={() => {}} onSubmit={() => {}}
+      busy={false} quota={ON_PLAN} provider={DAYTONA} />,
+  );
+
+  it('says how full the disk is', () => {
+    show({});
+    expect(screen.getByTestId('machine-stage')).toBeInTheDocument();
+    expect(screen.getByText(/9\.6 GB of 10 GB used/)).toBeInTheDocument();
+  });
+
+  it("says the numbers of a size of the user's own, which no name here is", () => {
+    show({ resource_tier: 'c1-m6-d5', disk: null, spec: { cpu: 1, memory_gib: 6, disk_gib: 5 } });
+    expect(screen.getByRole('radiogroup', { name: 'Computer spec, now 1 vCPU · 6 GB · 5 GB' })).toBeInTheDocument();
   });
 });

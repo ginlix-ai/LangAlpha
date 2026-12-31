@@ -16,9 +16,10 @@ import { planPageUrl } from '@/lib/planTrip';
 import { CLAUDE_CODE_CHOICE_URL, CLAUDE_CODE_MIN_TIER } from '@/lib/claudeCode';
 import type { ComputerSpecChange, ResourceTier } from '@/types/api';
 
+import { fitTier, planTooSmall } from '../components/computerAllowance';
 import { providerManagesSpec } from '../components/providerUi';
 import { activeSpecChange, effectiveTier, smallerThan } from '../components/specChangeUi';
-import { knownTier, needsBiggerPlan, normalizeTier, offeredTiers, quotaForSpecChange, tierLabel } from '../components/tierUi';
+import { knownTier, normalizeTier, offeredTiers, quotaForSpecChange, countedTier, tierLabel } from '../components/tierUi';
 import {
   PLAN_CHANGED_PARAM,
   RESIZE_HOME,
@@ -108,16 +109,17 @@ export function useResizeParam() {
     let live = true;
     void Promise.all([
       fetchComputerList(queryClient).then(({ computers }) => computers, () => null),
-      home ? null : fetchComputerProviders(queryClient).then(({ providers }) => providers, () => null),
+      fetchComputerProviders(queryClient).then(({ providers }) => providers, () => null),
     ]).then(([computers, providers]) => {
       if (!live) return;
       clear();
       if (home) {
         const computer = primaryComputer(computers ?? []);
         if (!computer || !providerManagesSpec(computer.kind)) return;
-        if (wanted && !activeSpecChange(computer) && !smallerThan(computer, wanted)) return;
+        const provider = providers?.find((p) => p.kind === computer.kind);
+        if (wanted && !activeSpecChange(computer) && !smallerThan(computer, wanted, provider)) return;
         openComputerSpec(computer.computer_id, {
-          tier: wanted ?? effectiveTier(computer),
+          tier: wanted ?? knownTier(effectiveTier(computer)) ?? 'standard',
           planUrl: null,
           leadKey: 'computers:computer.spec.planLimited',
           planChanged: true,
@@ -127,9 +129,9 @@ export function useResizeParam() {
       // A list that could not be read leaves the size unknown, so the dialog
       // opens as the link asks; it reads the computer itself.
       const computer = computers?.find((c) => c.computer_id === resize);
-      if (computers && (!computer || !providerManagesSpec(computer.kind)
-        || (!activeSpecChange(computer) && !smallerThan(computer, CLAUDE_CODE_MIN_TIER)))) return;
       const provider = providers?.find((p) => p.kind === computer?.kind);
+      if (computers && (!computer || !providerManagesSpec(computer.kind)
+        || (!activeSpecChange(computer) && !smallerThan(computer, CLAUDE_CODE_MIN_TIER, provider)))) return;
       const largest = provider ? offeredTiers(provider).tiers.at(-1) : undefined;
       openComputerSpec(resize, { ...claudeCodeSpecRequest(resize, backTo(pathname), largest), planChanged });
     });
@@ -160,16 +162,18 @@ export function useMediumAction(computerId: string | null | undefined): MediumAc
   const openSpec = (request: SpecRequest | null) => () =>
     computersHostMounted() ? openComputerSpec(computerId, request) : navigate(resizeUrlFor(computerId));
   const change = activeSpecChange(computer);
-  // A change to a smaller size is not the way to Claude Code's.
-  if (change) return smallerThan(computer, CLAUDE_CODE_MIN_TIER) ? null : { kind: 'resizing', change, go: openSpec(null) };
-  if (!smallerThan(computer, CLAUDE_CODE_MIN_TIER)) return null;
-  const tier = effectiveTier(computer);
   const provider = providers?.providers.find((p) => p.kind === computer.kind);
+  // A change to a smaller size is not the way to Claude Code's.
+  if (change) return smallerThan(computer, CLAUDE_CODE_MIN_TIER, provider) ? null : { kind: 'resizing', change, go: openSpec(null) };
+  if (!smallerThan(computer, CLAUDE_CODE_MIN_TIER, provider)) return null;
+  const tier = effectiveTier(computer);
   if (!offeredTiers(provider, tier).tiers.includes(CLAUDE_CODE_MIN_TIER)) return null;
   const back = backTo(pathname);
   const largest = provider ? offeredTiers(provider).tiers.at(-1) : undefined;
   const planUrl = planUrlFor(computerId, back, largest);
-  if (planUrl && needsBiggerPlan(quotaForSpecChange(quota, normalizeTier(computer.resource_tier)), CLAUDE_CODE_MIN_TIER)) {
+  const slotQuota = quotaForSpecChange(quota, countedTier(offeredTiers(provider), normalizeTier(computer.resource_tier)));
+  const fit = fitTier(quota, data?.computers ?? [], computer, offeredTiers(provider).specs, CLAUDE_CODE_MIN_TIER);
+  if (planUrl && planTooSmall(slotQuota, CLAUDE_CODE_MIN_TIER, fit)) {
     return { kind: 'plan', go: () => openConsole(planUrl, { inPlace: plansOpenInPlace() }) };
   }
   return { kind: 'resize', go: openSpec(claudeCodeSpecRequest(computerId, back, largest)) };
