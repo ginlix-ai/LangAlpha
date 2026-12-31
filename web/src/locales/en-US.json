@@ -345,8 +345,7 @@
     "provider": {
       "label": "Provider",
       "daytonaDesc": "Container-based sandbox",
-      "daytonaV2Desc": "MicroVM, keeps state",
-      "e2bDesc": "MicroVM",
+      "microVmDesc": "MicroVM",
       "dockerDesc": "Runs on this machine",
       "sshDesc": "Any Linux server or Mac",
       "sshLabel": "Your machine (SSH)",

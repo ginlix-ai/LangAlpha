@@ -30,8 +30,8 @@ interface ProviderUi {
 
 const PROVIDER_UI: Partial<Record<string, ProviderUi>> = {
   daytona: { label: 'Daytona', descKey: 'computer.provider.daytonaDesc' },
-  daytona_v2: { label: 'Daytona', descKey: 'computer.provider.daytonaV2Desc' },
-  e2b: { label: 'E2B', descKey: 'computer.provider.e2bDesc' },
+  daytona_v2: { label: 'Daytona', descKey: 'computer.provider.microVmDesc' },
+  e2b: { label: 'E2B', descKey: 'computer.provider.microVmDesc' },
   docker: { label: 'Docker', descKey: 'computer.provider.dockerDesc' },
   ssh: {
     labelKey: 'computer.provider.sshLabel', descKey: 'computer.provider.sshDesc', ownMachine: true, loginKey: true, connects: true,

@@ -345,8 +345,7 @@
     "provider": {
       "label": "提供商",
       "daytonaDesc": "基于容器的沙箱",
-      "daytonaV2Desc": "微虚拟机，保留运行状态",
-      "e2bDesc": "微虚拟机（MicroVM）",
+      "microVmDesc": "微虚拟机（MicroVM）",
       "dockerDesc": "在本机运行",
       "sshDesc": "任何 Linux 服务器或 Mac",
       "sshLabel": "你的机器 (SSH)",
