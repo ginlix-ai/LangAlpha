@@ -64,4 +64,6 @@ class DaytonaV2SecretReconciler(PlatformSecretReconciler):
         return exc.status_code if isinstance(exc, DaytonaError) else None
 
     def _retryable(self, exc: Exception, status: int | None) -> bool:
-        return is_transient(exc)
+        # Daytona refuses all but one of several first writes at once, as when a
+        # server's workers boot together; the Secret exists by the next attempt.
+        return status == 409 or is_transient(exc)
