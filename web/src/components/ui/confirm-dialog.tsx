@@ -1,5 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from './button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './dialog';
 import { lastInputWasPointer } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
@@ -65,26 +66,14 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, onConf
           </DialogTitle>
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{message}</p>
         </DialogHeader>
-        <DialogFooter className="gap-2 pt-4">
-          <button
-            type="button"
-            onClick={() => onOpenChange?.(false)}
-            className="px-3 py-1.5 rounded text-sm border hover:bg-(--color-border-muted)"
-            style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-default)' }}
-          >
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange?.(false)}>
             {cancelLabel || t('common.cancel')}
-          </button>
-          <button
-            ref={confirmRef}
-            type="button"
-            onClick={handleConfirm}
-            // A second press would send what the first is still doing.
-            disabled={pending}
-            className="px-4 py-1.5 rounded text-sm font-medium hover:opacity-90 disabled:opacity-60"
-            style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
-          >
+          </Button>
+          {/* A second press would send what the first is still doing. */}
+          <Button ref={confirmRef} onClick={handleConfirm} disabled={pending}>
             {confirmLabel || t('common.delete')}
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
