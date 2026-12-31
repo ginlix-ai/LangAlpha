@@ -236,6 +236,28 @@ async def test_a_hold_hands_its_rows_to_a_full_check_when_one_ends():
 
 
 @pytest.mark.asyncio
+async def test_a_command_just_handed_off_is_held_under_a_short_lease_at_first():
+    """Were its worker to die then, the others would have found it unclaimed
+    but for the hand-off's own pass: it comes due for them soon."""
+    now = datetime.now(UTC)
+    young = _row("bg-00000000000a", next_check_at=CLAIMED, handed_off_at=now)
+    older = {**young, "handed_off_at": now - timedelta(seconds=w.CHECK_INTERVAL_S + 1)}
+    scheduled = AsyncMock(side_effect=[[older], []])
+    read = AsyncMock(return_value={"bg-00000000000a": _state()})
+    watcher = w.CommandWatcher()
+    with (
+        patch.object(w.cr_db, "schedule_next_check", new=scheduled),
+        patch.object(w.cr_db, "thread_coverage", new=AsyncMock(return_value={})),
+        _on_computer(),
+        patch.object(w.CommandWatcher, "_held_read", new=read),
+    ):
+        await _hold(watcher, [young])
+
+    assert [c.args[1] for c in scheduled.await_args_list] == [w.YOUNG_LEASE_S, w.HOLD_LEASE_S]
+    assert [c.args[2] for c in read.await_args_list] == [w.YOUNG_HOLD_S]
+
+
+@pytest.mark.asyncio
 async def test_the_check_a_hold_runs_holds_the_commands_still_running_in_the_same_wait():
     """The check hands the running row back to the hold that called it, which
     renews it off the check's claim and waits on it alone."""

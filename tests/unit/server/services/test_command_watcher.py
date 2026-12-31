@@ -1145,3 +1145,122 @@ async def test_a_covered_command_keeps_its_computer_up_when_the_sweep_would_stop
     h.manager.keep_computer_alive.assert_awaited_once_with(
         _computer(), "sbx-1", runtime=h.runtime
     )
+
+
+@pytest.mark.asyncio
+async def test_a_command_just_handed_off_keeps_its_computer_up_only_from_its_first_review():
+    """Its hand-off's own pass reads commands that end within seconds, and a
+    stamp for each would keep a computer an automation used up as long as one a
+    person did. The review an interval on stamps for one still running."""
+    row = _row(handed_off_at=NOW - timedelta(seconds=1))
+    near = IdleWindow(NOW + timedelta(minutes=2), TIMEOUT_S)
+    holdable: dict = {}
+    with _Harness(_computer(), {row["command_id"]: _state()}, window=near) as h:
+        await _pass(h, [row], coverage=settle.Coverage(live=True), holdable=holdable)
+    h.manager.keep_computer_alive.assert_not_awaited()
+    assert holdable[COMPUTER].review_by == NOW + timedelta(seconds=w.CHECK_INTERVAL_S)
+
+
+# --- when a pass runs --------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_hand_off_brings_a_pass_now_and_one_more_for_those_during_it():
+    """A command that ends before the next interval's pass is noticed late
+    unless its hand-off starts one. Those handed off while a pass runs may
+    have missed its claim, so together they bring one more."""
+    from src.server.agent_runtime.host import HOST
+
+    gate, passes = asyncio.Event(), []
+
+    async def sweep(*, handed_off):
+        passes.append(handed_off)
+        await gate.wait()
+        return 0
+
+    async def passed(count):
+        async with asyncio.timeout(1):
+            while len(passes) < count:
+                await asyncio.sleep(0)
+
+    watcher = w.CommandWatcher()
+    with (
+        patch.object(w.CommandWatcher, "_instance", watcher),
+        patch.object(watcher, "sweep_once", new=sweep),
+        patch(
+            "src.server.database.runs.command_runs.record_handoff",
+            new=AsyncMock(return_value={"command_id": "bg-000000000001"}),
+        ),
+    ):
+        watcher.start()
+        try:
+            await asyncio.sleep(0.01)
+            assert passes == []
+            await HOST.commands.record_handoff(command_id="bg-000000000001")
+            await passed(1)
+            for _ in range(5):
+                await HOST.commands.record_handoff(command_id="bg-000000000001")
+            assert len(passes) == 1
+            gate.set()
+            await passed(2)
+            await asyncio.sleep(0.01)
+            assert passes == [True, True]
+        finally:
+            await watcher.stop()
+
+
+@pytest.mark.asyncio
+async def test_hand_offs_never_put_off_the_intervals_own_pass():
+    """Other commands wait for it, and a computer too slow for a hand-off's
+    short pass is read by no other."""
+    kinds = []
+
+    async def sweep(*, handed_off):
+        kinds.append(handed_off)
+        return 0
+
+    watcher = w.CommandWatcher(interval=0.2)
+    with patch.object(watcher, "sweep_once", new=sweep), patch.object(w, "_JITTER_S", 0.0):
+        watcher.start()
+        try:
+            async with asyncio.timeout(2):
+                while False not in kinds:
+                    watcher.nudge()
+                    await asyncio.sleep(0.02)
+        finally:
+            await watcher.stop()
+    assert 3 <= len(kinds) <= 12
+
+
+@pytest.mark.parametrize("handed_off", [False, True])
+@pytest.mark.asyncio
+async def test_a_hand_offs_own_pass_claims_only_new_commands_under_a_short_lease(handed_off):
+    """A worker that dies in it leaves the row to the others about as soon as
+    if none had claimed it yet. One it was too short for is no longer new when
+    its lease ends, so hand-offs coming in a row leave it to an interval's
+    pass."""
+    watcher = w.CommandWatcher()
+    claim = AsyncMock(return_value=[{"command_id": "bg-000000000001"}])
+    with (
+        patch("src.server.services.workspace_manager.WorkspaceManager.current"),
+        patch.object(w, "take_owed", new=AsyncMock()),
+        patch.object(w.cr_db, "claim_due", new=claim),
+        patch.object(watcher, "check", new=AsyncMock(return_value=0)) as check,
+    ):
+        before = asyncio.get_running_loop().time()
+        await watcher.sweep_once(handed_off=handed_off)
+    lease_s, deadline = claim.await_args.kwargs["interval_s"], check.await_args.args[1]
+    assert lease_s == (w.YOUNG_LEASE_S if handed_off else w.CLAIM_LEASE_S)
+    assert deadline < before + lease_s
+    within_s = claim.await_args.kwargs["handed_off_within_s"]
+    assert within_s < lease_s if handed_off else within_s is None
+
+
+@pytest.mark.asyncio
+async def test_a_stop_ends_the_wait_between_passes_without_another_pass():
+    watcher = w.CommandWatcher()
+    with patch.object(watcher, "sweep_once", new=AsyncMock()) as sweep:
+        watcher.start()
+        await asyncio.sleep(0)
+        await asyncio.wait_for(watcher.stop(), timeout=1)
+    sweep.assert_not_awaited()

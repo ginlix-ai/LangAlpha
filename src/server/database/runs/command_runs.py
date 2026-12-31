@@ -272,7 +272,9 @@ async def record_handoff(
     return dict(row)
 
 
-async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[str, Any]]:
+async def claim_due(
+    *, limit: int = 200, interval_s: float = 15, handed_off_within_s: Optional[float] = None
+) -> List[Dict[str, Any]]:
     """Lease up to ``limit`` running commands whose check is due, soonest
     first, by moving each one's ``next_check_at`` ``interval_s`` ahead.
 
@@ -280,7 +282,8 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
     that finishes its look sets the next check (``schedule_next_check``),
     and one that dies has already set it. Rows another claimer holds locked
     are skipped, and one it committed is no longer due when re-read, so
-    concurrent claimers get disjoint rows."""
+    concurrent claimers get disjoint rows. ``handed_off_within_s`` leaves out
+    the commands handed off longer ago."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -288,6 +291,8 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
                 WITH due AS (
                     SELECT command_id FROM command_runs
                     WHERE status = 'running' AND next_check_at <= NOW()
+                      AND (%s::float8 IS NULL
+                           OR handed_off_at > NOW() - make_interval(secs => %s::float8))
                     ORDER BY next_check_at
                     LIMIT %s
                     FOR UPDATE SKIP LOCKED
@@ -299,7 +304,7 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
                 WHERE c.command_id = due.command_id
                 RETURNING c.*
                 """,
-                (limit, float(interval_s)),
+                (handed_off_within_s, handed_off_within_s, limit, float(interval_s)),
             )
             return [dict(r) for r in await cur.fetchall()]
 

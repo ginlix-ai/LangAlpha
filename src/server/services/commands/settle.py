@@ -260,6 +260,10 @@ async def settle(
     if ended is None:
         return None
     await end_job(address_from_row(ended))
+    # Before the computer is asked again, which can outlast the caller's time:
+    # an ended command does not come round for a mirror it missed.
+    if runtime is not None:
+        await mirror_after_end(ended)
     if found:
         try:
             await jobs.discard_jobs(runtime.exec, [ref])
@@ -267,8 +271,6 @@ async def settle(
             logger.debug(f"[COMMANDS] discard after {row['command_id']} ended failed: {e}")
     if outcome.report == "now":
         _nudge_hook_drainer()
-    if runtime is not None:
-        await mirror_after_end(ended)
     return ended
 
 
