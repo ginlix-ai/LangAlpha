@@ -8,6 +8,8 @@ import type { TFunction } from 'i18next';
 import { orderStatusTone } from '@/components/orders/OrderStatusPill';
 import { ORDER_TYPE_KEY, orderWordKey } from '@/components/orders/labels';
 import { ORDER_MODE_KEY } from '@/components/orders/mode';
+import { orderPlanText } from '@/components/orders/plan';
+import { useLocale } from '@/hooks/useLocale';
 import { orderStatusLabel, orderStatusShortLabel } from '@/components/orders/status';
 import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { TermCard, TermKV, TermStatus, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
@@ -63,6 +65,7 @@ export function OrderReceiptCard({ artifact, onClick }: InlineCardProps): React.
   const word = t(orderStatusShortLabel(status, mode, vendorNamedEnd));
   const modeWord = mode ? t(ORDER_MODE_KEY[mode]) : null;
   const answered = !!(
+    receipt.plan ||
     receipt.outcome.decisionMessage ||
     receipt.outcome.failure ||
     receipt.outcome.fill.length ||
@@ -295,7 +298,8 @@ function ReceiptFigures({
  */
 function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.ReactElement | null {
   const { t } = useTranslation();
-  const { status, mode, vendorLabel, attemptId, actionUrl, vendorNamedEnd } = receipt;
+  const locale = useLocale();
+  const { status, mode, vendorLabel, attemptId, actionUrl, vendorNamedEnd, plan } = receipt;
   const { decisionMessage, failure, fill } = receipt.outcome;
   const reason = orderFailureText(t, { vendor: receipt.vendor, status, failure });
   const code = isOwnFailure(failure) ? null : failure?.code;
@@ -309,7 +313,7 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
   const said =
     fillSentence.length === 0 && sentence.toLowerCase() !== word.toLowerCase() ? sentence : null;
   const foot = !!(said || fillSentence.length || actionUrl || attemptId);
-  if (!decisionMessage && !reason && !code && !foot) return null;
+  if (!decisionMessage && !reason && !code && !plan && !foot) return null;
   return (
     <div className="order-term-outcome" data-testid="order-outcome">
       {decisionMessage && (
@@ -318,6 +322,7 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
           {decisionMessage}
         </p>
       )}
+      {plan && <p className="order-term-prose term-t2" data-testid="order-plan">{orderPlanText(t, plan, { locale })}</p>}
       {(reason || code) && (
         // The vendor's own sentence first, since it is what a person can act
         // on; the code is for matching against the broker's documentation.

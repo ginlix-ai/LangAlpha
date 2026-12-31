@@ -30,8 +30,14 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, onConf
   // Radix hands focus back to a Dialog.Trigger, and this dialog opens from
   // state without one, so it hands focus back to what held it itself.
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
+  const [pending, setPending] = React.useState(false);
   const handleConfirm = async () => {
-    if (onConfirm) await onConfirm();
+    setPending(true);
+    try {
+      if (onConfirm) await onConfirm();
+    } finally {
+      setPending(false);
+    }
     onOpenChange?.(false);
   };
 
@@ -72,7 +78,9 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, onConf
             ref={confirmRef}
             type="button"
             onClick={handleConfirm}
-            className="px-4 py-1.5 rounded text-sm font-medium hover:opacity-90"
+            // A second press would send what the first is still doing.
+            disabled={pending}
+            className="px-4 py-1.5 rounded text-sm font-medium hover:opacity-90 disabled:opacity-60"
             style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
           >
             {confirmLabel || t('common.delete')}

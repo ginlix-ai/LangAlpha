@@ -53,6 +53,23 @@ class OrderFailure(BaseModel):
     message: str | None = None
 
 
+class OrderPlanMiss(BaseModel):
+    """Why no plan covered an order: a code the client words, and the figures
+    its sentence holds."""
+
+    code: str
+    params: dict[str, str] = {}
+
+
+class OrderPlan(BaseModel):
+    """The trading plan an order went out under, or with a ``miss`` the one
+    that came closest to covering it."""
+
+    plan_id: str
+    name: str
+    miss: OrderPlanMiss | None = None
+
+
 class OrderFees(BaseModel):
     """What the brokerage charged, as an amount and the currency it is in."""
 
@@ -107,6 +124,8 @@ class OrderAttempt(BaseModel):
     order: OrderSummary | None = None
     status: str
     approval_required: bool = False
+    # None where the user's plans had nothing to say about it.
+    plan: OrderPlan | None = None
     decided_at: datetime | None = None
     decision_message: str | None = None
     # ``executed_at`` spends the approval; only ``dispatched_at`` says the call
@@ -207,6 +226,7 @@ def attempt_row_to_response(
         order=summary,
         status=str(row.get("status") or ""),
         approval_required=bool(row.get("approval_required")),
+        plan=OrderPlan.model_validate(row["plan"]) if row.get("plan") else None,
         decided_at=row.get("decided_at"),
         decision_message=row.get("decision_message"),
         executed_at=row.get("executed_at"),
@@ -264,6 +284,8 @@ def order_summary(attempt: OrderAttempt) -> dict[str, Any]:
     for key, value in order.items():
         if key not in summary:
             summary[key] = value
+    if attempt.plan is not None:
+        summary["plan"] = attempt.plan.model_dump(exclude_none=True)
     return summary
 
 

@@ -135,16 +135,26 @@ async def test_a_paper_order_is_ungated_by_default_and_gated_when_asked(monkeypa
 
 @finance
 @pytest.mark.asyncio
-@pytest.mark.parametrize("level", ["plan_first", "autonomous"])
 async def test_a_live_order_the_trading_permission_stopped_asking_about_is_not_refused(
-    monkeypatch, level
+    monkeypatch,
 ):
     """A level that skips approval is the one way to stop being asked, and it
     has to reach the per-call re-read too, or the call the turn bound ungated
     would be refused for not having been gated."""
-    _connected(monkeypatch, [], **_level(level))
+    _connected(monkeypatch, [], **_level("autonomous"))
     binding = DirectMCPBinding(user_id="u1")
     assert await binding.check("moomoo", LIVE, False) is None
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_live_order_bound_ungated_is_refused_where_only_a_plan_lets_it_out(monkeypatch):
+    """Whether a plan covers an order is asked where it is gated, so a call
+    with no gate has not been held to one."""
+    _connected(monkeypatch, [], **_level("plan_first"))
+    binding = DirectMCPBinding(user_id="u1")
+    reason = await binding.check("moomoo", LIVE, False)
+    assert reason and "approval" in reason
 
 
 @finance

@@ -7,7 +7,7 @@ import { useTradingPermission, useUpdateTradingPermission } from '@/hooks/useTra
 import { useLocale } from '@/hooks/useLocale';
 import { mediumDate } from '@/lib/format';
 import { TRADING_AGREEMENT_VERSION, skipsApproval } from '@/lib/tradingPermission';
-import type { AgreementLevel, TradingLevel } from '@/types/api';
+import type { AgreementLevel, TradingLevel, TradingMoney } from '@/types/api';
 
 function formatAgreedAt(ts: string | null, locale: string): string | null {
   if (!ts) return null;
@@ -16,10 +16,10 @@ function formatAgreedAt(ts: string | null, locale: string): string | null {
 }
 
 /**
- * Choosing the trading permission, wherever the levels are drawn. The two
- * levels that ask save on the click; the two that let orders through save only
- * once the agreement is accepted, so nothing ever shows a level the server has
- * not taken. Settings and the welcome flow draw the levels each their own way
+ * Choosing the trading permission, wherever the levels are drawn, for live
+ * orders and for paper ones. The two live levels that let orders through save
+ * only once the agreement is accepted, so nothing ever shows a level the server
+ * has not taken; every other pick saves on the click. Settings and the welcome flow draw the levels each their own way
  * and share this, so the consent behind them cannot drift apart.
  *
  * `dialog` is the agreement, to render beside the levels.
@@ -57,9 +57,11 @@ export function useTradingPermissionChoice({
   // A pick made while a save is in flight is dropped rather than queued. The
   // inputs stay enabled through it: disabling the one that holds focus would
   // throw a keyboard user's focus back to the page on every arrow key.
-  const select = (level: TradingLevel) => {
-    if (!data || level === data.level || update.isPending) return;
-    if (skipsApproval(level)) setAgreeing(level);
+  const select = (level: TradingLevel, money: TradingMoney = 'live') => {
+    if (!data || update.isPending) return;
+    if (level === (money === 'live' ? data.level : data.paper_level)) return;
+    if (money === 'paper') started(update.mutateAsync({ paper_level: level }).catch(saveFailed));
+    else if (skipsApproval(level)) setAgreeing(level);
     else started(update.mutateAsync({ level }).catch(saveFailed));
   };
 
@@ -77,8 +79,9 @@ export function useTradingPermissionChoice({
   // A level that saves on the click shows as chosen while it is on its way,
   // and goes back if the server refuses it. One behind the agreement is shown
   // by its dialog instead.
-  const pendingLevel =
-    update.isPending && update.variables && !skipsApproval(update.variables.level) ? update.variables.level : null;
+  const sent = update.isPending ? update.variables : undefined;
+  const pendingLive = sent && 'level' in sent && !skipsApproval(sent.level) ? sent.level : null;
+  const pendingPaper = sent && 'paper_level' in sent ? sent.paper_level : null;
 
   const dialog = (
     <AnimatePresence>
@@ -97,10 +100,12 @@ export function useTradingPermissionChoice({
 
   return {
     permission,
-    /** The level to draw as chosen. */
-    shown: pendingLevel ?? data?.level,
-    /** A level saving on the click, for a "Saving…" beside the title. */
-    pendingLevel,
+    /** The live level to draw as chosen. */
+    shown: pendingLive ?? data?.level,
+    /** The paper one. */
+    shownPaper: pendingPaper ?? data?.paper_level,
+    /** A pick saving on the click, for a "Saving…" beside the title. */
+    saving: pendingLive !== null || pendingPaper !== null,
     /** When the current agreement was accepted, formatted for the reader. */
     agreedDate: formatAgreedAt(data?.agreed_at ?? null, locale),
     select,

@@ -404,7 +404,7 @@ export interface CatalogServer {
    */
   probe_kicked_at?: string | null;
   binding_preset?: McpBindingPreset | null;
-  /** Whether an order stops for confirmation, per kind of order, with every
+  /** Whether every order stops for confirmation, per kind of order, with each
    *  mode answered under `trading_permission`. Absent on a backend that
    *  predates the map; `ORDER_APPROVAL_DEFAULTS` is the answer then. */
   order_approval?: McpOrderApproval;
@@ -414,6 +414,10 @@ export interface CatalogServer {
    *  that may not have landed. Absent on a backend that predates the level;
    *  the row then reads as the default. */
   trading_permission?: TradingLevel;
+  /** The modes whose question the trading permission holds on, so their switch
+   *  is drawn locked. Absent on a backend that predates it, which holds what
+   *  `trading_permission` alone says. */
+  order_approval_held?: McpOrderMode[];
   /** Host-side discovered tool count for the current config (OAuth servers). */
   tool_count?: number | null;
   /** Path on this origin to the mark the server declared in its handshake.

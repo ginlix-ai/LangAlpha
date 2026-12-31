@@ -125,6 +125,14 @@ export interface OrderMoney {
   currency?: string | null;
 }
 
+/** The trading plan an order went out under or, with a `miss`, the one that
+ *  came closest to covering it and why it did not. */
+export interface OrderPlan {
+  plan_id: string;
+  name: string;
+  miss?: { code: string; params?: Record<string, string> } | null;
+}
+
 /** Why an attempt ended anywhere but at a fill. `kind` says whose fault it
  *  was (vendor, policy, transport); `code` is the vendor's own, when it sent one. */
 export interface OrderFailure {

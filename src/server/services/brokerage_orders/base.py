@@ -13,6 +13,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, ClassVar
 
 from src.server.services.brokerage_orders.models import (
@@ -144,6 +145,9 @@ class VendorOrder:
     match_key: MatchKey | None = None
     placed_at: datetime | None = None
     instrument: InstrumentRef | None = None
+    #: Its whole size as it stands, what already filled included: an edit made
+    #: at the brokerage shows here alone. None where the listing gives none.
+    qty: Decimal | None = None
     #: The order itself as the listing describes it, for an order no attempt
     #: of ours sent: what a watch records, so the ledger and its wakeup can
     #: name it, and the instrument it records is this order's own, so an
@@ -271,6 +275,27 @@ class OrderAdapter(ABC):
         which refuses the watch.
         """
         return []
+
+    def sells_only_what_is_held(self, order: BrokerOrder) -> bool:
+        """Whether this vendor never fills ``order``, a plain sell, past what
+        the account holds, which would leave it short.
+
+        Most fill it: a short sale there is a sell like any other. True only
+        where the vendor keeps one apart from it, or for crypto, which every
+        vendor here sells only out of what is held.
+        """
+        return order.asset_class == "crypto"
+
+    def holdings_query(self, order: BrokerOrder) -> StatusQuery | None:
+        """The read that says how much of what ``order`` sells is held, or
+        None for a vendor whose answer this adapter cannot read."""
+        return None
+
+    def free_to_sell(self, order: BrokerOrder, body: ResultBody) -> Decimal | None:
+        """How much of what ``order`` sells is held with no open order over it,
+        out of :meth:`holdings_query`'s answer: zero where the account holds
+        none, None where the answer does not say."""
+        return None
 
     def absent_status(self, action: str | None) -> AttemptStatus | None:
         """The state an open attempt reaches by leaving a complete listing, or None.

@@ -1,10 +1,13 @@
 /**
  * A radio option and a checkbox in the app's own drawn marks.
  *
- * The native input stays, visually hidden, so it keeps the keyboard (arrow
- * keys within a radio group, Space on a checkbox) and takes its accessible
- * name from the label around it. `rings-within` rings the row on its behalf,
- * which only works while the input is the label's direct child. The row's
+ * The native input stays, unseen over the row it covers, so it keeps the
+ * keyboard (arrow keys within a radio group, Space on a checkbox) and takes its
+ * accessible name from the label around it. It is the row's size because what
+ * clicks a control by its own box, assistive software and test tools among
+ * them, would otherwise aim at a clipped pixel beside the mark. `rings-within`
+ * rings the row on its behalf, which only works while the input is the label's
+ * direct child. The row's
  * layout and surface are the caller's; the cursor and the disabled fade are
  * decided here, so every unavailable choice reads the same.
  */
@@ -27,11 +30,16 @@ interface ChoiceProps {
   /** For a row whose text holds more than its name, such as a description. */
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
+  /** The row's tooltip, for a name that may be cut short. */
+  title?: string;
   children: ReactNode;
 }
 
-// `relative` keeps the hidden input inside its row. Placed against a farther
-// box, focusing it scrolls that box: inside a dialog, the whole panel.
+// `relative` keeps the input inside its row. Placed against a farther box,
+// focusing it scrolls that box: inside a dialog, the whole panel.
+// The pointer passes through it to the row, which is its label.
+const INPUT = 'pointer-events-none absolute inset-0 m-0 h-full w-full opacity-0';
+
 function rowClassName(disabled: boolean | undefined, className: string | undefined): string {
   return cn('rings-within relative flex', disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer', className);
 }
@@ -56,6 +64,7 @@ export function RadioChoice<V extends string>({
   markClassName,
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
+  title,
   children,
 }: ChoiceProps & {
   name: string;
@@ -67,7 +76,7 @@ export function RadioChoice<V extends string>({
 }) {
   const dims = RADIO_SIZE[size];
   return (
-    <label className={rowClassName(disabled, className)} style={style}>
+    <label className={rowClassName(disabled, className)} style={style} title={title}>
       <input
         type="radio"
         name={name}
@@ -85,7 +94,7 @@ export function RadioChoice<V extends string>({
             onReselect(value);
           }
         }}
-        className="sr-only"
+        className={INPUT}
       />
       <span
         aria-hidden="true"
@@ -118,6 +127,7 @@ export function CheckboxChoice({
   markClassName,
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
+  title,
   children,
 }: ChoiceProps & {
   onCheckedChange: (checked: boolean) => void;
@@ -125,7 +135,7 @@ export function CheckboxChoice({
 }) {
   const dims = CHECKBOX_SIZE[size];
   return (
-    <label className={rowClassName(disabled, className)} style={style}>
+    <label className={rowClassName(disabled, className)} style={style} title={title}>
       <input
         type="checkbox"
         checked={checked}
@@ -134,7 +144,7 @@ export function CheckboxChoice({
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         onChange={(e) => onCheckedChange(e.target.checked)}
-        className="sr-only"
+        className={INPUT}
       />
       <span
         aria-hidden="true"

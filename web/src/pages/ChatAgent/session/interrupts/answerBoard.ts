@@ -30,6 +30,8 @@ export interface ApprovalClick {
   approved: boolean;
   /** The reject reason the user typed, if any. */
   message?: string;
+  /** The proposal as the approved card showed it, where its terms can change. */
+  terms?: Record<string, unknown>;
 }
 
 /**
@@ -131,7 +133,10 @@ function decisionOf(click: ApprovalClick): {
   reason: string | null;
   body: HitlDecisionBody;
 } {
-  if (click.approved) return { status: 'approved', reason: null, body: { type: 'approve' } };
+  if (click.approved) {
+    const body = click.terms ? { type: 'approve', overrides: { terms: click.terms } } : { type: 'approve' };
+    return { status: 'approved', reason: null, body };
+  }
   const reason = click.message?.trim() || null;
   return {
     status: 'rejected',

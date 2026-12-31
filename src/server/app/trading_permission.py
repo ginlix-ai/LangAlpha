@@ -10,19 +10,19 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from src.packs.finance.database.trading_permission import (
+    current_levels,
     get_trading_permission_row,
+    levels_of_row,
     set_trading_permission,
 )
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.trading_permission import (
-    DEFAULT_TRADING_PERMISSION,
     TRADING_AGREEMENT_VERSION,
     TradingPermission,
-    effective_permission,
 )
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
 
@@ -32,7 +32,10 @@ router = APIRouter(prefix="/api/v1", tags=["Users"])
 
 
 class TradingPermissionResponse(BaseModel):
+    #: The level for real money, instructions staged at a brokerage included.
     level: TradingPermission
+    #: The level for orders in a brokerage's simulated account.
+    paper_level: TradingPermission
     #: The agreement a client must send back to choose a level that needs one.
     agreement_version: int = TRADING_AGREEMENT_VERSION
     agreed_at: Optional[datetime] = None
@@ -40,21 +43,28 @@ class TradingPermissionResponse(BaseModel):
 
 
 class TradingPermissionUpdate(BaseModel):
-    level: TradingPermission
-    #: Required, and must be the current version, for a level that skips
-    #: approval; ignored for one that asks.
+    #: Either level, or both; one left out stays as it is.
+    level: Optional[TradingPermission] = None
+    paper_level: Optional[TradingPermission] = None
+    #: Required, and must be the current version, for a live level that lets
+    #: an order out with no approval of its own; ignored for one that asks.
     agreement_version: Optional[int] = None
+
+    @model_validator(mode="after")
+    def _names_a_level(self) -> "TradingPermissionUpdate":
+        if self.level is None and self.paper_level is None:
+            raise ValueError("name a level or a paper_level")
+        return self
 
 
 def _response(row: dict | None) -> TradingPermissionResponse:
-    if row is None:
-        return TradingPermissionResponse(level=DEFAULT_TRADING_PERMISSION)
-    level = effective_permission(row["level"], row["agreement_version"])
+    levels = levels_of_row(row)
     return TradingPermissionResponse(
-        level=level,
+        level=levels.live,
+        paper_level=levels.paper,
         # A stale acceptance granted nothing, so it is not shown as agreed.
-        agreed_at=row["agreed_at"] if level.needs_agreement else None,
-        updated_at=row["updated_at"],
+        agreed_at=row["agreed_at"] if row and levels.live.needs_agreement else None,
+        updated_at=row["updated_at"] if row else None,
     )
 
 
@@ -74,7 +84,8 @@ async def update_trading_permission(
     body: TradingPermissionUpdate, user_id: CurrentUserId
 ):
     if (
-        body.level.needs_agreement
+        body.level is not None
+        and body.level.needs_agreement
         and body.agreement_version != TRADING_AGREEMENT_VERSION
     ):
         raise HTTPException(
@@ -84,30 +95,29 @@ async def update_trading_permission(
                 f"current agreement (version {TRADING_AGREEMENT_VERSION}) accepted"
             ),
         )
-    await _refuse_raise_under_policy(user_id, body.level)
-    row = await set_trading_permission(user_id, body.level, body.agreement_version)
-    # A user who never chose was at the default, so choosing it changes nothing.
-    previous = row.get("previous_level") or DEFAULT_TRADING_PERMISSION.value
-    if previous != body.level.value:
+    if body.level is not None:
+        await _refuse_raise_under_policy(user_id, body.level)
+    row, previous = await set_trading_permission(
+        user_id,
+        live=body.level,
+        paper=body.paper_level,
+    )
+    levels = levels_of_row(row)
+    if levels != previous:
         activity.record(
             user_id, Action.TRADING_PERMISSION_CHANGED,
-            detail={"from": previous, "to": body.level.value},
+            detail={
+                "from": previous.live.value, "to": levels.live.value,
+                "paper_from": previous.paper.value, "paper_to": levels.paper.value,
+            },
         )
     return _response(row)
 
 
-# Least to most the agent may do with orders on its own.
-_RANK = {
-    TradingPermission.NO_TRADING: 0,
-    TradingPermission.APPROVE_EACH: 1,
-    TradingPermission.PLAN_FIRST: 2,
-    TradingPermission.AUTONOMOUS: 3,
-}
-
-
 async def _refuse_raise_under_policy(user_id: str, level: TradingPermission) -> None:
-    """Refuse raising the level while the policy withholds trading; keeping
-    or lowering it always works. The row is read only when the policy asks."""
+    """Refuse raising the live level while the policy withholds trading;
+    keeping or lowering it always works. The row is read only when the policy
+    asks."""
     from src.server.services.policy import TRADING
     from src.server.services.account import require_policy
 
@@ -116,6 +126,5 @@ async def _refuse_raise_under_policy(user_id: str, level: TradingPermission) -> 
     policy = await require_policy(user_id)
     if policy.allows(TRADING):
         return
-    current = _response(await get_trading_permission_row(user_id)).level
-    if _RANK[level] > _RANK[current]:
+    if level.rank > (await current_levels(user_id)).live.rank:
         policy.require(TRADING, "Raising the trading permission")

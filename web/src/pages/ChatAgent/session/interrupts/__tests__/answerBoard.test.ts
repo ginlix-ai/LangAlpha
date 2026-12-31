@@ -72,6 +72,14 @@ describe('the answer board', () => {
     });
   });
 
+  it('sends the terms an approved card showed, and none with a rejection', () => {
+    const board = createAnswerBoard(makeDeps().deps);
+    const decide = (approved: boolean) =>
+      board.decideToolCall('a', 'int-a', { index: 0, count: 1 }, { approved, terms: { max: '5' } }, 'p1')?.order_decisions;
+    expect(decide(true)).toEqual({ p1: { type: 'approve', overrides: { terms: { max: '5' } } } });
+    expect(decide(false)).toEqual({ p1: { type: 'reject' } });
+  });
+
   it('puts the board and both kinds of card back when the resume is refused', () => {
     const { deps, cards } = makeDeps();
     const board = createAnswerBoard(deps);

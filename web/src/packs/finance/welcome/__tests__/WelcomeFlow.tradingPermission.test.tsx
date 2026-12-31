@@ -112,7 +112,7 @@ describe('WelcomeFlow: a trading level still being saved at Start', () => {
     mockUpdate.mockImplementation(
       (body: TradingPermissionUpdate) =>
         new Promise((resolve, reject) => {
-          land = () => resolve(permission({ level: body.level }));
+          land = () => resolve(permission(body));
           refuse = reject;
         }),
     );

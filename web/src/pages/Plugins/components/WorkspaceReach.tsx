@@ -200,9 +200,10 @@ export function WorkspaceReach({
                       disabled={saving}
                       onCheckedChange={(on) => pick([w.id], on)}
                       className="reach-row"
+                      title={w.name}
                     >
                       {w === home && <House className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-                      <span className="truncate" title={w.name}>{w.name}</span>
+                      <span className="truncate">{w.name}</span>
                     </CheckboxChoice>
                   ))}
                 </div>

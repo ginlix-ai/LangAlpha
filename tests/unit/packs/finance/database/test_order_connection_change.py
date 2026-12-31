@@ -122,7 +122,12 @@ async def test_a_marked_frame_is_refused_at_its_reopen_not_handed_back(status):
         assert await reopen_dispatch(ATTEMPT) == status
 
     assert conn.params == {
-        "held": ["connection_changed", "approval_changed"],
+        "held": [
+            "connection_changed",
+            "approval_changed",
+            "plan_ended",
+            "trading_disabled",
+        ],
         "attempt_id": ATTEMPT,
     }
     assert "WHERE attempt_id = %(attempt_id)s AND status = 'submitting' AND dispatched_at IS NOT NULL" in conn.sql

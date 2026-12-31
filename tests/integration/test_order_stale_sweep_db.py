@@ -8,6 +8,7 @@ to keep every pass in the fleet from asking the vendor the same question again.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 
@@ -210,7 +211,8 @@ async def test_revocation_uses_the_approval_mode_recorded_at_proposal(
     assert await refuse_unasked_attempts(user_id, [refused_by], conn=db_conn) == [proposal.attempt_id]
 
 
-async def test_larger_submission_fill_cannot_inherit_a_partial_average(user_id, db_conn):
+@pytest.mark.parametrize("submitted", [{"submission_id": "exact"}, {}])
+async def test_a_larger_fill_cannot_inherit_a_partial_average(user_id, db_conn, submitted):
     from decimal import Decimal
 
     from src.packs.finance.database.order_attempts import get_attempt
@@ -220,9 +222,8 @@ async def test_larger_submission_fill_cannot_inherit_a_partial_average(user_id, 
     attempt = await _attempt(db_conn, user_id, swept_ago=None, **_POPULATIONS["open"])
     await db_conn.execute(
         """UPDATE order_attempts SET action = 'place',
-           order_json = '{"submission_id": "exact", "qty": "10"}'
-           WHERE attempt_id = %s""",
-        (attempt,),
+           order_json = %s::jsonb WHERE attempt_id = %s""",
+        (json.dumps({"qty": "10", **submitted}), attempt),
     )
     await record_observation(
         attempt, AttemptStatus.WORKING,
@@ -242,4 +243,4 @@ async def test_larger_submission_fill_cannot_inherit_a_partial_average(user_id, 
     final = await get_attempt(attempt)
     assert str(final["filled_qty"]) == "10"
     assert final["avg_fill_price"] is None and final["fees"] is None
-    assert final["order_json"]["submission_id"] == "exact"
+    assert final["order_json"].get("submission_id") == submitted.get("submission_id")

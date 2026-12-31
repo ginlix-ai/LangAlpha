@@ -106,9 +106,8 @@ _USER_ID_PAIR_FIRST = re.compile(_USER_ID_PAIR + r",\s*")
 # start a match at each of its own positions, quadratic in a long note.
 _USER_ID_PAIR_LAST = re.compile(r"(?:,\s*)?" + _USER_ID_PAIR)
 # What a tool's own answer becomes on a share, by the kind of the call it
-# answers.
+# answers. One to a tool shown by name alone is blank too.
 _ANSWER_RULES: dict[str, Literal["blank", "scrub_user_id"]] = {
-    **dict.fromkeys(_SECRETARY_TOOL_NAMES, "blank"),
     **dict.fromkeys(_USER_DATA_TOOL_NAMES, "scrub_user_id"),
     WAKEUP_TOOL_NAME: "blank",
 }
@@ -255,6 +254,7 @@ class ShareRedaction:
         # Read once per replay rather than per event.
         self._pack_keys = packs.private_artifact_keys()
         self._private_keys = _PRIVATE_ARTIFACT_KEYS | self._pack_keys
+        self._private_tools = _SECRETARY_TOOL_NAMES | packs.private_tools()
         self._order_calls = _order_call_ids(events, self._pack_keys)
         self._cleared_calls = _cleared_call_ids(events, self._pack_keys)
         # The latest kind each call id was made as, None once a result has
@@ -328,7 +328,8 @@ class ShareRedaction:
 
     def _tool_calls(self, data: dict[str, Any]) -> None:
         """Note each call's kind, and empty the arguments of each possible
-        order call and each secretary call, an `la` run among them.
+        order call, each call to a pack's private tool and each secretary
+        call, an `la` run among them.
 
         Emptied rather than dropped, as the stream does for arguments it cannot
         parse: the call keeps its card and its id, so its result still lands.
@@ -346,7 +347,7 @@ class ShareRedaction:
                     self._call_names[str(call["id"])] = (
                         kind if isinstance(kind, str) else ""
                     )
-                if kind in _SECRETARY_TOOL_NAMES or self._may_be_order(
+                if kind in self._private_tools or self._may_be_order(
                     call, data.get("id")
                 ):
                     call = {**call, "args": {}}
@@ -399,7 +400,11 @@ class ShareRedaction:
         if call_id := data.get("tool_call_id"):
             call_name = self._call_names.get(str(call_id))
             self._call_names[str(call_id)] = None
-        rule = "blank" if call_name is None else _ANSWER_RULES.get(call_name)
+        rule = (
+            "blank"
+            if call_name is None or call_name in self._private_tools
+            else _ANSWER_RULES.get(call_name)
+        )
         # An answer no call can be named for may be a wakeup's too.
         if call_name in (None, WAKEUP_TOOL_NAME) and isinstance(data.get("artifact"), dict):
             data["artifact"] = without_keys(data["artifact"], _WAKEUP_ORDER_KEYS)

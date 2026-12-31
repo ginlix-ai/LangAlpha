@@ -48,6 +48,7 @@ from src.packs.finance.database.order_reconciliation import (
     reconcile_group_lock,
     reconcile_pass_lock,
     record_observation,
+    refuse_abandoned_plans,
     refuse_abandoned_proposals,
     unanswered_attempts,
 )
@@ -349,6 +350,7 @@ class OrderReconciler:
                     "[OrderReconcile] attempt %s: proposed, no answer can reach it; refused",
                     row["attempt_id"],
                 )
+            await refuse_abandoned_plans(grace_seconds=config.approved_grace_seconds)
             lapsed = await lapse_unspent_approvals(
                 grace_seconds=config.approved_grace_seconds
             )

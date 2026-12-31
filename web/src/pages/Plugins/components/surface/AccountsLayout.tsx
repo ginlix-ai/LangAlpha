@@ -14,8 +14,8 @@ export function AccountsLayout({
   hidden,
   children,
 }: {
-  /** What the section is: the side column's first line. */
-  lead: ReactNode;
+  /** What the section is: the side column's first line, where it has one. */
+  lead?: ReactNode;
   /** The side column's blocks after the lead. */
   aside: ReactNode;
   className?: string;
@@ -26,7 +26,7 @@ export function AccountsLayout({
     <div className={cn('accounts', className)} hidden={hidden}>
       <div className="accounts-main">{children}</div>
       <aside className="accounts-aside">
-        <p className="accounts-aside-lead">{lead}</p>
+        {lead && <p className="accounts-aside-lead">{lead}</p>}
         {aside}
       </aside>
     </div>

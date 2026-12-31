@@ -15,6 +15,7 @@ import type {
   OrderAction,
   OrderMode,
   OrderOutcome,
+  OrderPlan,
   OrderProposal,
   OrderReceipt,
   OrderStatus,
@@ -228,6 +229,8 @@ export interface OrderReceiptView {
   ticket: OrderTicketView | null;
   outcome: OrderOutcomeView;
   actionUrl: string | null;
+  /** The plan that let it out unasked; one it fell outside of was the approval card's to say. */
+  plan: OrderPlan | null;
 }
 
 export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceiptView | null {
@@ -270,5 +273,6 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
     ticket: order ? orderTicket({ ...order, instrument }, { ...shown, fill: receipt.outcome }) : null,
     outcome: orderOutcomeView(receipt.outcome, order, shown),
     actionUrl: receipt.outcome.action_url ?? null,
+    plan: order?.plan && !order.plan.miss ? order.plan : null,
   };
 }

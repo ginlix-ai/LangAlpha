@@ -137,6 +137,7 @@ ORDER_BUILD_MIDDLEWARE = [
     "SteeringMiddleware",
     "CommentGuidanceMiddleware",
     "OrderGovernanceMiddleware",
+    "TradingPlanGate",
     "DirectMcpPolicyMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
@@ -1310,6 +1311,11 @@ _ORDER = _direct_tool("place_order", order=True)
 _QUOTE = _direct_tool("get_quote", order=False)
 
 
+def _ledger() -> MagicMock:
+    """The turn's order ledger, as finance's guards read it."""
+    return MagicMock(ids={"user_id": "u-1", "workspace_id": "w-1", "thread_id": "t-1", "run_id": "r-1"})
+
+
 def _direct_build(
     tools: list[Any], *, features: dict[str, bool] | None = None, **create: Any
 ) -> SimpleNamespace:
@@ -1379,7 +1385,7 @@ def test_the_agent_library_alone_puts_only_the_consent_gate_around_a_direct_tool
     which this does not settle."""
     installing(())
 
-    build = _direct_build([_ORDER], part_inputs={"finance": MagicMock()})
+    build = _direct_build([_ORDER], part_inputs={"finance": _ledger()})
 
     assert "DirectMcpPolicyMiddleware" in build.names
     assert "OrderGovernanceMiddleware" not in build.names
@@ -1390,7 +1396,7 @@ def test_the_agent_library_alone_puts_only_the_consent_gate_around_a_direct_tool
 @finance
 def test_the_middleware_of_a_build_with_an_order_tool_keeps_its_order():
     build = _direct_build(
-        [_ORDER], part_inputs={"finance": MagicMock()}, features={"market_watch": True}
+        [_ORDER], part_inputs={"finance": _ledger()}, features={"market_watch": True}
     )
 
     assert build.names == ORDER_BUILD_MIDDLEWARE
@@ -1409,11 +1415,12 @@ def test_a_guard_that_is_no_direct_tool_guard_is_refused(installing):
 @finance
 def test_finances_order_gate_sits_just_outside_the_consent_gate():
     """So a consent refusal is an answer the gate records."""
-    build = _direct_build([_ORDER, _QUOTE], part_inputs={"finance": MagicMock()})
+    build = _direct_build([_ORDER, _QUOTE], part_inputs={"finance": _ledger()})
 
     at = build.names.index("DirectMcpPolicyMiddleware")
-    assert build.names[at - 1] == "OrderGovernanceMiddleware"
-    assert build.middleware[at - 1].held_tools == {"mcp__broker__place_order"}
+    # The plan gate between them passes every call but a proposal on.
+    assert build.names[at - 2 : at] == ["OrderGovernanceMiddleware", "TradingPlanGate"]
+    assert build.middleware[at - 2].held_tools == {"mcp__broker__place_order"}
 
 
 def test_without_a_ledger_finance_puts_no_gate_around_direct_tools():
@@ -1430,7 +1437,7 @@ def test_without_a_ledger_finance_puts_no_gate_around_direct_tools():
 def test_the_order_guide_is_kept_exactly_where_a_direct_tool_places_an_order(
     tools, kept
 ):
-    build = _direct_build(tools, part_inputs={"finance": MagicMock()})
+    build = _direct_build(tools, part_inputs={"finance": _ledger()})
 
     assert ("order-execution" in build.skills) is kept
 
@@ -1446,15 +1453,14 @@ def test_a_claude_code_turn_holds_finances_order_calls_and_abandons_their_cards(
     ):
         graph = _built(
             direct_mcp=MagicMock(tools=[_ORDER, _QUOTE]),
-            part_inputs={"finance": MagicMock()},
+            part_inputs={"finance": _ledger()},
         )
 
     waits = graph.turn(_RUN).spec.waits
     assert waits("mcp__broker__place_order", {})
     assert not waits("mcp__broker__get_quote", {})
     assert "OrderGovernanceMiddleware.after_model" in [n for n, _ in seen[0]["pause"]]
-    gate = seen[0]["abandon"].__self__
-    assert type(gate).__name__ == "OrderGovernanceMiddleware"
+    assert "TradingPlanGate.after_model" in [n for n, _ in seen[0]["pause"]]
 
 
 class _ProbeGuard(AgentMiddleware):

@@ -130,6 +130,10 @@ class HITLOverrides(BaseModel):
         default=None,
         description="Effort chosen for the analyst's thread. An empty string keeps the thread or account setting.",
     )
+    terms: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="The terms the card showed when the user approved, for a proposal whose terms they can change",
+    )
 
 
 class HITLDecision(BaseModel):

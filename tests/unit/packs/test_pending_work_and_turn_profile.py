@@ -83,6 +83,10 @@ def _record_finance(monkeypatch, calls: list) -> None:
         "src.packs.finance.database.order_reconciliation.refuse_cut_off_proposal",
         recorder("refuse_cut_off_proposal"),
     )
+    for name, result in (("refuse_proposed_plans", []), ("thread_awaits_plan", True)):
+        monkeypatch.setattr(
+            f"src.packs.finance.database.trading_plans.{name}", recorder(name, result)
+        )
 
 
 @pytest.mark.asyncio
@@ -91,6 +95,14 @@ async def test_with_finance_each_hook_reaches_the_same_order_function(deploy, mo
     calls: list = []
     _record_finance(monkeypatch, calls)
     assert await _every_hook() == [True]
+    # A plan still waiting ends by the same three; its own tests say how.
+    plans = [c for c in calls if c[0] == "refuse_proposed_plans"]
+    assert [(c[1][1], c[1][2]) for c in plans] == [
+        (("t-1",), "thread_deleted"),
+        (("t-1", 3), "turn_replaced"),
+        (("u-1", "m-1", "c-1"), "never_decided"),
+    ]
+    calls = [c for c in calls if c not in plans]
     assert calls == [
         ("refuse_attempts_on_thread_delete", ("t-1",), {"conn": CONN}),
         ("refuse_attempts_on_fork", ("t-1", 3), {"conn": CONN}),

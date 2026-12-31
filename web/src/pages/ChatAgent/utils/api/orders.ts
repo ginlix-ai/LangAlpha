@@ -5,6 +5,7 @@ import type {
   OrderFailure,
   OrderMode,
   OrderMoney,
+  OrderPlan,
   OrderStatus,
   OrderSummary,
 } from '@/types/orders';
@@ -117,6 +118,7 @@ export interface OrderAttempt {
   order: OrderSummary | null;
   status: OrderStatus;
   approval_required: boolean;
+  plan?: OrderPlan | null;
   decided_at: string | null;
   decision_message: string | null;
   /** When its approval was spent. Only `dispatched_at` says it left for the broker. */

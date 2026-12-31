@@ -91,6 +91,8 @@ const toggleBrokerage = vi.fn(async () => ({}));
 let shipped: Brokerage[] = [];
 // False is the registry not having answered: in flight, or asked and failed.
 let registryAnswered = true;
+let registryError: Error | null = null;
+const refetchRegistry = vi.fn();
 let catalogServers: CatalogServer[] = [];
 const deleteServer = vi.fn(async () => ({}));
 vi.mock('@/hooks/useMcpServers', async (importOriginal) => {
@@ -100,7 +102,8 @@ vi.mock('@/hooks/useMcpServers', async (importOriginal) => {
     useBrokerages: () => ({
       data: registryAnswered ? shipped : undefined,
       isLoading: false,
-      error: null,
+      error: registryError,
+      refetch: refetchRegistry,
     }),
     useToggleBrokerage: () => ({ mutateAsync: toggleBrokerage }),
     useMcpCatalog: () => ({
@@ -296,6 +299,21 @@ describe('the brokerages tab', () => {
     // Under the vendor's name, not the catalog row's.
     expect(screen.getByText('Robinhood')).toBeInTheDocument();
     expect(screen.getByText('Interactive Brokers')).toBeInTheDocument();
+  });
+
+  it('says a failed list once, with one thing to press', async () => {
+    registryError = new Error('network');
+    tradingLevel = 'autonomous';
+    try {
+      await renderTab();
+
+      expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load brokerages.");
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(refetchRegistry).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('heading', { name: 'Trading permission' })).toBeNull();
+    } finally {
+      registryError = null;
+    }
   });
 
   it('says which ones the user has not added', async () => {
@@ -915,7 +933,7 @@ describe('the brokerages tab', () => {
       await renderTab();
 
       expect(screen.getByRole('heading', { name: 'Trading permission' })).toBeInTheDocument();
-      expect(screen.getByText('Full autonomy')).toBeInTheDocument();
+      expect(screen.getByText('Live orders: Full autonomy')).toBeInTheDocument();
       expect(
         screen.getByRole('link', { name: 'Manage trading permission' }),
       ).toHaveAttribute('href', '/settings?tab=trading#trading-permission');

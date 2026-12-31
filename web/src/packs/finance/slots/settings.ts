@@ -1,5 +1,5 @@
 import { InvestingProfilePanel } from '@/pages/Settings/panels/InvestingProfilePanel';
-import { TradingPermissionSection } from '@/pages/Settings/panels/TradingPermissionSection';
+import { TradingPanel } from '../tradingPlans/TradingPanel';
 import type { SettingsPart } from '@/packs/slots/settings';
 import {
   ExtendedHoursRow,
@@ -13,7 +13,7 @@ import { FINANCE_DESKTOP_SETTINGS } from './settingsMeta';
 const settings: SettingsPart = {
   panels: {
     preferences: InvestingProfilePanel,
-    trading: TradingPermissionSection,
+    trading: TradingPanel,
   },
   desktopRows: [
     { id: 'items', group: 'menubar', place: { after: 'icon' }, anchor: FINANCE_DESKTOP_SETTINGS.menubarItems.anchor, Row: MenubarItemsRow },

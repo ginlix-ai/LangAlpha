@@ -22,6 +22,7 @@ from src.server.services.egress.direct_tools import DirectMCPBinding
 from src.server.services.policy import ALLOW_ALL, TRADING, merge
 from src.server.services.trading_permission import (
     TRADING_AGREEMENT_VERSION,
+    TradingLevels,
     TradingPermission,
 )
 from tests.unit.server.services.test_direct_tool_approval_gate import (
@@ -251,6 +252,7 @@ def _row(level: TradingPermission | None):
     return {
         "level": level.value,
         "agreement_version": TRADING_AGREEMENT_VERSION,
+        "paper_level": None,
         "agreed_at": None,
         "updated_at": None,
     }
@@ -268,15 +270,16 @@ def _row(level: TradingPermission | None):
     ],
 )
 async def test_the_trading_permission_cannot_be_raised(current, requested, refused):
+    from src.packs.finance.database.trading_permission import levels_of_row
     from src.server.app import trading_permission as route
 
     body = route.TradingPermissionUpdate(
         level=requested, agreement_version=TRADING_AGREEMENT_VERSION
     )
-    saved = AsyncMock(return_value=_row(requested))
+    saved = AsyncMock(return_value=(_row(requested), TradingLevels()))
     with (
         patch("src.server.services.account.require_policy", new_callable=AsyncMock, return_value=NO_TRADING),
-        patch.object(route, "get_trading_permission_row", AsyncMock(return_value=_row(current))),
+        patch.object(route, "current_levels", AsyncMock(return_value=levels_of_row(_row(current)))),
         patch.object(route, "set_trading_permission", saved),
     ):
         if refused:

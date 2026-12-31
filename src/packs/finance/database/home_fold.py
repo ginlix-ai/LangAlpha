@@ -1,8 +1,8 @@
 """Finance's tables in the fold of a former Home into Home
 (``src.server.database.home_fold``).
 
-A chart's layers follow the chart into Home, and an order attempt stays as a
-record of where it ran.
+A chart's layers follow the chart into Home, and a trading plan the conversation
+that proposed it. An order attempt stays as a record of where it ran.
 """
 
 from __future__ import annotations
@@ -134,6 +134,11 @@ FOLD = PackFold(
             WHERE h.workspace_id = %(home)s
               AND h.chart_id = a.chart_id AND h.annotation_id = a.annotation_id
         )
+    """,
+        # With the conversation that proposed it, which is where it is used.
+        "trading_plans": """
+        UPDATE trading_plans SET workspace_id = %(home)s
+        WHERE workspace_id = %(former)s
     """,
     }),
     stays=MappingProxyType({"order_attempts": "a record of where it ran"}),

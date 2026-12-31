@@ -44,6 +44,11 @@ let catalogServers: CatalogServer[] = [];
 
 // Mocked at the module, not the barrel: the broker check imports these clients
 // itself, when its queries run.
+vi.mock('@/packs/finance/tradingPlans/api', () => ({ getTradingPlans: vi.fn(async () => []) }));
+vi.mock('@/api/tradingPermission', () => ({
+  getTradingPermission: vi.fn(async () => ({ level: 'plan_first', paper_level: 'plan_first', agreement_version: 1 })),
+}));
+
 vi.mock('@/packs/finance/plugins/brokerageApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/packs/finance/plugins/brokerageApi')>()),
   getBrokerages: vi.fn(async () => [MOOMOO]),
@@ -442,21 +447,26 @@ describe('the orders page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
 
     expect(
-      await screen.findByText('Could not load more orders.'),
+      await screen.findByText("Couldn't load more orders."),
     ).toBeInTheDocument();
     // Still on screen, and still offering the page that failed.
     expect(screen.getByTestId(`order-row-${ATTEMPT}`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.queryByText('Could not load orders.')).toBeNull();
+    expect(screen.queryByText("Couldn't load your orders.")).toBeNull();
   });
 
   it('still says the whole list failed when nothing loaded', async () => {
     getOrders.mockReset();
     getOrders.mockRejectedValue(new Error('network'));
     renderPage('/orders');
-    expect(
-      await screen.findByText('Could not load orders.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load your orders.")).toBeInTheDocument();
+    // Nothing to filter, and one thing to do.
+    expect(screen.queryByRole('button', { name: 'Filled' })).toBeNull();
+
+    getOrders.mockResolvedValue({ items: [attempt()], next_cursor: null });
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId(`order-row-${ATTEMPT}`)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('hides amounts across the list when the eye is off', async () => {
@@ -480,7 +490,7 @@ describe('the orders page', () => {
     getOrderFacets.mockResolvedValue({ vendors: ['moomoo', 'ibkr'], modes: ['live', 'paper'], asset_classes: ['equity'], handed_off: true });
     renderPage('/orders');
     const mode = await screen.findByRole('combobox', { name: 'Order mode' });
-    expect(within(mode).getAllByRole('option').map((o) => o.textContent)).toEqual(['All modes', 'live', 'paper']);
+    expect(within(mode).getAllByRole('option').map((o) => o.textContent)).toEqual(['All modes', 'Live', 'Paper']);
     expect(screen.getByRole('combobox', { name: 'Broker' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Handed off' })).toBeInTheDocument();
     await userEvent.selectOptions(mode, 'live');

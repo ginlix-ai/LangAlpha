@@ -24,6 +24,7 @@ import { ServerDetail, type ServerDetailData } from './ServerDetail';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { pluginPartsFor } from '../packParts';
 import { LoadFailed } from './LoadFailed';
+import { WorkspacesLoadNote } from './WorkspacesLoadNote';
 import { AccountsLayout } from './surface/AccountsLayout';
 
 /**
@@ -155,6 +156,7 @@ export function Brokerages() {
 
   return (
     <>
+      {!listError && <WorkspacesLoadNote />}
       {/* Hidden rather than unmounted while a broker's page is open, so Back
           lands on the list as it was left. */}
       <AccountsLayout
@@ -164,7 +166,8 @@ export function Brokerages() {
         // the button it stops; said again up here it was the same sentence
         // twice on one screen.
         lead={t('plugins:brokerages.intro')}
-        aside={BrokeragesAside && <BrokeragesAside />}
+        // With no list, the list's failure is the one thing to act on.
+        aside={!listError && BrokeragesAside && <BrokeragesAside />}
       >
         {/* Where the column stacks, the aside falls below every card, and
             what a brokerage connection is would be read after the choice it

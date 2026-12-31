@@ -95,9 +95,9 @@ describe('an order as a row', () => {
       attempt({ attempt_id: 'staged', mode: 'staged', action: 'stage' }),
       attempt({ attempt_id: 'live', mode: 'live' }),
     ]);
-    expect(row()).toHaveTextContent('paper');
-    expect(row('staged')).toHaveTextContent('staged');
-    expect(row('live')).not.toHaveTextContent('live');
+    expect(row()).toHaveTextContent('Paper');
+    expect(row('staged')).toHaveTextContent('Staged');
+    expect(row('live')).not.toHaveTextContent('Live');
   });
 
   it('keeps a venue the reader would not assume, and drops the zeros a column pads with', () => {

@@ -4,6 +4,7 @@ import type {
   OrderFailure,
   OrderMode,
   OrderMoney,
+  OrderPlan,
   OrderStatus,
   OrderSummary,
 } from './orders';
@@ -408,6 +409,7 @@ export type {
   OrderInstrument,
   OrderMode,
   OrderMoney,
+  OrderPlan,
   OrderStatus,
   OrderSummary,
 } from './orders';
@@ -429,6 +431,8 @@ export interface OrderProposal extends OrderSummary {
   tool?: string | null;
   /** The vendor account, masked on every surface that draws it. */
   account_ref?: string | null;
+  /** Absent where the user has no trading plan that speaks for it. */
+  plan?: OrderPlan | null;
 }
 
 /** What the brokerage answered, mapped onto the attempt lifecycle. */

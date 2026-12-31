@@ -445,7 +445,8 @@ def _binding_fields(vendor: str | None, tool: str, inputs) -> dict:
         "binding": carried_binding(resolved.binding),
         "binding_source": resolved.source,
         "allowed": sorted(carried_binding(b) for b in resolved.allowed),
-        "approval": resolved.approval,
+        # On every call: one something approved ahead can answer is not that.
+        "approval": resolved.approval and not resolved.order.preapproval,
         "order": order_payload(resolved.order),
     }
 

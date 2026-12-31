@@ -4,12 +4,13 @@ import { ORDERS_VIEW } from '../ordersHref';
 import type { PluginsPart } from '@/packs/slots/plugins';
 import { OrderApprovalSwitches } from '../plugins/OrderApprovalSwitches';
 import { OrderToolBadge } from '../plugins/OrderToolBadge';
-import { TradingPermissionBlock } from '../plugins/TradingPermissionBlock';
+import { TradingAside } from '../plugins/TradingAside';
+import { TradingLine } from '../plugins/TradingLine';
 
 const plugins: PluginsPart = {
   toolBadges: [{ key: 'orderMode', Badge: OrderToolBadge }],
   serverSwitches: [{ key: 'orderApproval', Switches: OrderApprovalSwitches }],
-  blocks: { brokeragesAside: TradingPermissionBlock },
+  blocks: { brokeragesAside: TradingAside, brokeragesLine: TradingLine },
   brokerageTabs: [{
     id: ORDERS_VIEW,
     labelKey: 'plugins:brokerages.orders',

@@ -10,6 +10,7 @@ import { act, waitFor } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { renderHookWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
+import { tradingPlanKeys } from '@/packs/finance/tradingPlans/keys';
 import type { TradingPermission } from '@/types/api';
 
 vi.mock('@/api/tradingPermission', () => ({
@@ -41,6 +42,7 @@ function client() {
     },
   });
   queryClient.setQueryData(queryKeys.mcp.catalog(), { servers: [] });
+  queryClient.setQueryData(tradingPlanKeys.list(), []);
   return queryClient;
 }
 
@@ -61,7 +63,7 @@ describe('useUpdateTradingPermission', () => {
     mockUpdate.mockReset();
   });
 
-  it('stores a success as answered, without rereading it, and marks the catalog stale', async () => {
+  it('stores a success as answered, without rereading it, and marks the catalog and the plans stale', async () => {
     mockGet.mockResolvedValue(row());
     const saved = row({ level: 'plan_first', agreed_at: '2026-10-06T00:00:00Z' });
     mockUpdate.mockResolvedValue(saved);
@@ -79,6 +81,8 @@ describe('useUpdateTradingPermission', () => {
     expect(queryClient.getQueryState(queryKeys.user.tradingPermission())?.isInvalidated).toBe(false);
     expect(mockGet).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryState(queryKeys.mcp.catalog())?.isInvalidated).toBe(true);
+    // The server pauses the plans a stricter level no longer takes.
+    expect(queryClient.getQueryState(tradingPlanKeys.list())?.isInvalidated).toBe(true);
   });
 
   // A focus refetch that left before the write and lands after it carries the

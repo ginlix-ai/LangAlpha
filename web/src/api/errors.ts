@@ -58,13 +58,17 @@ export interface ApiValidationError {
   /** Pydantic's sentence, without the "Value error, " a model validator
    *  puts before its own text. */
   message: string;
+  /** Pydantic's code for the failure, and the values its sentence names: for a
+   *  surface that words it in the reader's language. */
+  type: string;
+  ctx: Record<string, unknown>;
 }
 
 /** The entries of a FastAPI validation refusal; empty for any other error. */
 export function apiValidationErrors(err: unknown): ApiValidationError[] {
   const detail = apiErrorDetail(err);
   if (!Array.isArray(detail)) return [];
-  return detail.flatMap((entry: { loc?: unknown; msg?: unknown } | null) => {
+  return detail.flatMap((entry: { loc?: unknown; msg?: unknown; type?: unknown; ctx?: unknown } | null) => {
     const msg = entry?.msg;
     if (typeof msg !== 'string' || !msg) return [];
     const loc: unknown[] = Array.isArray(entry?.loc) ? entry.loc : [];
@@ -74,6 +78,8 @@ export function apiValidationErrors(err: unknown): ApiValidationError[] {
         field: named.at(-1) ?? null,
         loc: loc.map(String).join('.'),
         message: msg.replace(/^Value error,\s*/, ''),
+        type: typeof entry?.type === 'string' ? entry.type : '',
+        ctx: entry?.ctx && typeof entry.ctx === 'object' ? (entry.ctx as Record<string, unknown>) : {},
       },
     ];
   });

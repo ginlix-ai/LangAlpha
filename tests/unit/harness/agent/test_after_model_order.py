@@ -16,6 +16,7 @@ from langchain_core.tools import StructuredTool
 
 from harness.agent.middleware.direct_mcp import METADATA_KEY
 from src.packs.finance.order_governance import OrderGovernanceMiddleware
+from src.packs.finance.trading_plan_gate import TradingPlanGate
 from harness.agent.middleware.plan_close_out import PlanCloseOutMiddleware
 from harness.agent.middleware.runtime_context.frozen_prompt import SystemPinMiddleware
 from harness.config.agent import AgentConfig, LLMConfig
@@ -49,7 +50,7 @@ def _main_stack() -> list:
     ):
         AgentBuilder(config).build(
             llm=llm, thread_id="t-1", user_id="u-1", sandbox=MagicMock(), mcp_registry=MagicMock(),
-            role="chief_of_staff", direct_mcp=MagicMock(tools=[order]), part_inputs={"finance": MagicMock()},
+            role="chief_of_staff", direct_mcp=MagicMock(tools=[order]), part_inputs={"finance": MagicMock(ids={"user_id": "u-1", "workspace_id": "w-1", "thread_id": "t-1", "run_id": "r-1"})},
         )
     return built[0]
 
@@ -72,7 +73,9 @@ def test_the_order_hook_runs_ahead_of_any_after_model_hook_that_writes_a_message
     order = _after_model_order(_main_stack())
     assert OrderGovernanceMiddleware in order
     ahead = order[: order.index(OrderGovernanceMiddleware)]
-    assert set(ahead) <= {StandingApprovalMiddleware, SystemPinMiddleware}
+    # The plan gate writes only the answer of a proposal it was called with, and
+    # orders sent beside one are judged once it is answered.
+    assert set(ahead) <= {StandingApprovalMiddleware, SystemPinMiddleware, TradingPlanGate}
 
 
 def test_the_plan_close_out_runs_last_so_its_jump_back_to_the_model_skips_no_hook():

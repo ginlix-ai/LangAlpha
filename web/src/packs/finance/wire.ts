@@ -1,6 +1,7 @@
 import type { ChartView } from '@/pages/MarketView/types/chartView';
 import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
 import type { OrderProposal } from '@/types/sse';
+import type { TradingPlan } from './tradingPlans/types';
 import type { ThreadQuote } from './chat/threadQuotesContext';
 import type { WakeupOrder, WakeupPrice } from './wakeups/types';
 import type { PriceFormFields, PriceTriggerConfig } from './automations/types';
@@ -29,6 +30,8 @@ declare module '@/packs/wire' {
     /** The order this call would place, for the card that asks about the
      *  trade. Null for a call that places none. */
     order?: OrderProposal | null;
+    /** The trading plan this call puts to the user. Null for any other call. */
+    tradingPlan?: TradingPlan | null;
   }
 
   interface PackThreadReadings {

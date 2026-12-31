@@ -10,11 +10,14 @@ about whether a call has already been sent to a vendor.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from typing import Any, Sequence
 from uuid import UUID
 
 from psycopg.rows import dict_row
 
+from src.packs.finance.database.trading_plans import lock_order_approval, plan_in_force
+from src.packs.finance.trading_plans import WITHDRAWING
 from src.server.pack_api.db import SafeJson, get_db_connection, strip_pg_nul_str
 from src.server.pack_api.mcp_catalog import get_catalog_server
 from src.server.services.brokerage_capabilities import OrderAction
@@ -26,6 +29,7 @@ from src.server.services.brokerage_orders.models import (
     TERMINAL_STATUSES,
 )
 from src.server.services.tool_binding import inputs_from_row, order_policy
+from src.server.services.trading_permission import level_of
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +42,7 @@ _COLUMNS = """
     decided_at,
     decision_message, executed_at, dispatched_at, completed_at, vendor_order_id, route,
     action_url, filled_qty, avg_fill_price, fees, parent_attempt_id,
-    result_sha256, failure, created_at, updated_at, unlisted_at
+    result_sha256, failure, created_at, updated_at, unlisted_at, plan_id, plan
 """
 
 # What a decision means in the ledger's vocabulary.
@@ -65,6 +69,13 @@ TAKEN_STATUSES: tuple[AttemptStatus, ...] = (
     AttemptStatus.EXPIRED,
     AttemptStatus.HANDED_OFF,
 )
+
+
+def fill_final(status: AttemptStatus, filled_qty: Decimal | None) -> bool:
+    """Whether an answer that ends an order also says how much of it filled.
+    One that does not leaves the last fill read, which may be behind."""
+    ended = (AttemptStatus.FILLED, AttemptStatus.CANCELLED, AttemptStatus.EXPIRED)
+    return status in ended and filled_qty is not None
 
 
 def renamed_sql(call: str) -> str:
@@ -111,6 +122,9 @@ async def insert_attempt(
     status: AttemptStatus = AttemptStatus.PROPOSED,
     parent_attempt_id: str | None = None,
     outcome: OrderOutcome | None = None,
+    plan_id: str | None = None,
+    plan: dict[str, Any] | None = None,
+    conn=None,
 ) -> dict[str, Any]:
     """Write the attempt for one tool call, or return the one already there.
 
@@ -123,12 +137,13 @@ async def insert_attempt(
 
     ``outcome`` writes the row already answered, in its state with its id and
     fills, for a row no call will ever answer; it overrides ``status``. With no
-    ``workspace_id`` the row takes its thread's.
+    ``workspace_id`` the row takes its thread's. ``plan_id`` is the trading
+    plan that let the order out, ``plan`` what its card says about one.
     """
     if outcome is not None:
         status = outcome.status
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
+    async with get_db_connection(conn) as db:
+        async with db.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
                 INSERT INTO order_attempts (
@@ -136,7 +151,8 @@ async def insert_attempt(
                     turn_index, message_id, tool_call_id, server, vendor, tool,
                     action, mode, account_ref, args, args_sha256, order_json,
                     approval_required, status, parent_attempt_id,
-                    vendor_order_id, route, filled_qty, avg_fill_price
+                    plan_id, plan,
+                    vendor_order_id, route, filled_qty, avg_fill_price, fill_final
                 ) VALUES (
                     %s,
                     COALESCE(%s::uuid, (
@@ -145,7 +161,8 @@ async def insert_attempt(
                     )),
                     %s, %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s
+                    %s, %s,
+                    %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (user_id, message_id, tool_call_id)
                 DO UPDATE SET updated_at = order_attempts.updated_at
@@ -172,15 +189,18 @@ async def insert_attempt(
                     approval_required,
                     str(status),
                     parent_attempt_id,
+                    plan_id,
+                    SafeJson(plan) if plan is not None else None,
                     *(
                         (
                             strip_pg_nul_str(outcome.vendor_order_id),
                             SafeJson(dict(outcome.route or {})),
                             outcome.filled_qty,
                             outcome.avg_fill_price,
+                            fill_final(outcome.status, outcome.filled_qty),
                         )
                         if outcome is not None
-                        else (None, None, None, None)
+                        else (None, None, None, None, None)
                     ),
                 ),
             )
@@ -261,8 +281,10 @@ async def consume_attempt(attempt_id: str) -> dict[str, Any] | None:
     a second concurrent handler all reach this statement, and exactly one of
     them finds the row ``approved``.
 
-    An attempt approved unasked is judged again first, under the lock
-    ``refuse_unasked_attempts`` holds. That refusal cannot see one proposed
+    Every attempt is judged again first, under the lock whatever turns asking
+    or trading off holds. An approval a user gave outlives neither no longer
+    trading nor the order itself, and one let out unasked needs what let it
+    out to stand. A refusal cannot see one proposed
     after its snapshot, by another worker while its write is open or by a turn
     whose tools predate it, and such an attempt can wait behind another order's
     approval card and resume under tools that ask, which the per-call re-read
@@ -270,7 +292,7 @@ async def consume_attempt(attempt_id: str) -> dict[str, Any] | None:
     """
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
-            if await _refused_as_asking(cur, attempt_id):
+            if await _refused_on_second_look(cur, attempt_id):
                 return None
             await cur.execute(
                 f"""
@@ -433,6 +455,7 @@ async def complete_attempt(
                        action_url = COALESCE(%s, action_url),
                        filled_qty = COALESCE(%s, filled_qty),
                        avg_fill_price = COALESCE(%s, avg_fill_price),
+                       fill_final = %s,
                        fees = COALESCE(%s::jsonb, fees),
                        order_json = CASE WHEN %s::text IS NULL THEN order_json
                            ELSE COALESCE(order_json, '{{}}'::jsonb)
@@ -463,6 +486,7 @@ async def complete_attempt(
                     strip_pg_nul_str(outcome.action_url),
                     outcome.filled_qty,
                     outcome.avg_fill_price,
+                    fill_final(outcome.status, outcome.filled_qty),
                     SafeJson(outcome.fees.to_json()) if outcome.fees else None,
                     outcome.price_currency, outcome.price_currency,
                     strip_pg_nul_str(result_sha256),
@@ -554,47 +578,79 @@ _APPROVAL_CHANGED = {
     ),
 }
 
+
+_PLAN_ENDED = {
+    "kind": "policy",
+    "code": "plan_ended",
+    "message": (
+        "the trading plan this order went out under ended before it was sent, "
+        "so it was not sent; propose it again"
+    ),
+}
+
+_HOLDINGS_OLD = {
+    "kind": "policy",
+    "code": "holdings_old",
+    "message": (
+        "what the account holds was read too long before this sell could go "
+        "out, so it was not sent; propose it again"
+    ),
+}
+
+#: How long a sell may rest on what the account was read to hold. One that
+#: waited behind another order's card may since have become a short sale.
+_HOLDINGS_LAST = "30 seconds"
+
+TRADING_DISABLED = "trading_disabled"
+_TRADING_DISABLED = {
+    "kind": "policy",
+    "code": TRADING_DISABLED,
+    "message": (
+        "the user's trading permission is set to No trading, so new orders and "
+        "changes are not sent, even ones the user asks for here"
+    ),
+}
+
+
 # The refusals that wait on a frame out with the vendor (``_refuse_unsent``).
-_AWAITS_DISPATCH = (_CONNECTION_CHANGED["code"], _APPROVAL_CHANGED["code"])
-
-# Salted so the key cannot collide with another per-user lock.
-_APPROVAL_LOCK_KEY_PREFIX = "orders:approval:"
-
-
-async def _lock_order_approval(cur, user_id: str) -> None:
-    """The lock between a write turning asking on and the consume of an unasked
-    attempt; it holds until the transaction ends."""
-    await cur.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-        (_APPROVAL_LOCK_KEY_PREFIX + user_id,),
-    )
+_AWAITS_DISPATCH = (
+    _CONNECTION_CHANGED["code"],
+    _APPROVAL_CHANGED["code"],
+    _PLAN_ENDED["code"],
+    TRADING_DISABLED,
+)
 
 
-async def _refused_as_asking(cur, attempt_id: str) -> bool:
-    """Refuse an attempt approved unasked whose order asks now; whether it did.
+def trading_disabled(action: object) -> str | None:
+    """What a call is refused with where trading is off, None for one that
+    only takes an order back."""
+    return None if action in WITHDRAWING else _TRADING_DISABLED["message"]
 
-    Read after the lock, so the policy is either what the last write turning
-    asking on committed, or that write is waiting on this consume and its
+
+async def _refused_on_second_look(cur, attempt_id: str) -> bool:
+    """Refuse an approved attempt that what the user has set since no longer
+    lets out; whether it did.
+
+    Read after the lock, so the policy is either what the last write that
+    tightened it committed, or that write is waiting on this consume and its
     refusal will find the attempt unsent.
     """
     await cur.execute(
-        "SELECT user_id, server, vendor, tool FROM order_attempts "
-        "WHERE attempt_id = %s AND status = 'approved' AND NOT approval_required",
+        "SELECT user_id, server, vendor, tool, action, approval_required, plan_id, "
+        "COALESCE(order_json->>'approval_mode', mode) AS judged_as, "
+        "plan->>'held_at' AS held_at "
+        "FROM order_attempts WHERE attempt_id = %s AND status = 'approved'",
         (attempt_id,),
     )
     found = await cur.fetchone()
     if found is None:
         return False
-    await _lock_order_approval(cur, found["user_id"])
+    await lock_order_approval(cur, found["user_id"])
     row = await get_catalog_server(
         found["user_id"], found["server"] or "", conn=cur.connection
     )
-    policy = order_policy(
-        found["vendor"],
-        found["tool"] or "",
-        order_approval=inputs_from_row(row).order_approval,
-    )
-    if policy is None or not policy.approval:
+    failure = await _second_look(cur, found, row)
+    if failure is None:
         return False
     await cur.execute(
         """
@@ -606,13 +662,89 @@ async def _refused_as_asking(cur, attempt_id: str) -> bool:
                updated_at = NOW()
          WHERE attempt_id = %s AND status = 'approved'
         """,
-        (SafeJson(_APPROVAL_CHANGED), attempt_id),
+        (SafeJson(failure), attempt_id),
     )
     return True
 
 
+async def _second_look(
+    cur, found: dict[str, Any], row: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """What refuses ``found`` under its connection's ``row`` as it reads now."""
+    levels = level_of(row)
+    if levels.of(found["judged_as"]).blocks and trading_disabled(found["action"]):
+        return _TRADING_DISABLED
+    if found["approval_required"]:
+        return None
+    inputs = inputs_from_row(row)
+    policy = order_policy(
+        found["vendor"],
+        found["tool"] or "",
+        order_approval=inputs.order_approval,
+    )
+    if policy is None or not policy.approval:
+        return None
+    if not found["plan_id"]:
+        return _APPROVAL_CHANGED
+    if found["judged_as"] not in inputs.preapproval:
+        return _APPROVAL_CHANGED
+    if not await plan_in_force(cur, str(found["plan_id"])):
+        return _PLAN_ENDED
+    if not found["held_at"]:
+        return None
+    # Judged here rather than where it was read, which was before the lock.
+    await cur.execute(
+        "SELECT %s::timestamptz < clock_timestamp() - %s::interval AS old",
+        (found["held_at"], _HOLDINGS_LAST),
+    )
+    return _HOLDINGS_OLD if (await cur.fetchone())["old"] else None
+
+
+async def refuse_disabled_attempts(
+    user_id: str, modes: Sequence[str], *, conn
+) -> list[str]:
+    """Refuse every order in ``modes`` that no frame has carried, asked about
+    or not, except one that only takes an order back: the user turned trading
+    off. Run inside that write, under the approval lock."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        refused = await _refuse_unsent(
+            cur,
+            _TRADING_DISABLED,
+            "user_id = %s AND COALESCE(order_json->>'approval_mode', mode) = ANY(%s)"
+            " AND NOT (COALESCE(action, '') = ANY(%s))",
+            (user_id, list(modes), [str(a) for a in WITHDRAWING]),
+            ("proposed", "approved"),
+        )
+    if refused:
+        logger.info("[ORDERS] user=%s: trading turned off, refused %s", user_id, refused)
+    return refused
+
+
+async def refuse_plan_attempts(
+    user_id: str, plan_ids: Sequence[str], *, conn
+) -> list[str]:
+    """Refuse the orders these plans let out that no frame has carried. Run
+    inside the write that ends the plans, under the approval lock."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        refused = await _refuse_unsent(
+            cur,
+            _PLAN_ENDED,
+            "user_id = %s AND plan_id = ANY(%s::uuid[])",
+            (user_id, list(plan_ids)),
+            ("approved",),
+        )
+    if refused:
+        logger.info("[ORDERS] user=%s: plan ended, refused %s", user_id, refused)
+    return refused
+
+
 async def refuse_unasked_attempts(
-    user_id: str, modes: Sequence[str], *, server: str | None = None, conn
+    user_id: str,
+    modes: Sequence[str],
+    *,
+    server: str | None = None,
+    planned: bool = True,
+    conn,
 ) -> list[str]:
     """Refuse this user's unasked orders in ``modes`` that no frame has carried.
 
@@ -622,18 +754,20 @@ async def refuse_unasked_attempts(
     and the call's own re-read stops only a call whose tools still say it does
     not ask: a resume built on the new answer passes it, and nothing would put
     it to the user. Run inside the write that turns asking on; ``server``
-    narrows it to one connection's switch. Under the lock ``consume_attempt``
+    narrows it to one connection's switch, and ``planned`` False leaves those a
+    trading plan let out, at a level that still takes plans. Under the lock ``consume_attempt``
     takes, so an attempt this statement cannot see is judged there instead.
     """
     async with conn.cursor(row_factory=dict_row) as cur:
-        await _lock_order_approval(cur, user_id)
+        await lock_order_approval(cur, user_id)
         refused = await _refuse_unsent(
             cur,
             _APPROVAL_CHANGED,
             "user_id = %s AND NOT approval_required"
             " AND COALESCE(order_json->>'approval_mode', mode) = ANY(%s)"
-            " AND (%s::text IS NULL OR server = %s)",
-            (user_id, list(modes), server, server),
+            " AND (%s::text IS NULL OR server = %s)"
+            " AND (%s OR plan_id IS NULL)",
+            (user_id, list(modes), server, server, planned),
             ("approved",),
         )
     if refused:

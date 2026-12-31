@@ -54,6 +54,7 @@ export const shortMonthDay = createDateFormatter({ month: 'short', day: 'numeric
 export const clockTime = createDateFormatter({ hour: 'numeric', minute: '2-digit' });
 export const paddedClockTime = createDateFormatter({ hour: '2-digit', minute: '2-digit' });
 export const mediumDate = createDateFormatter({ dateStyle: 'medium' });
+export const mediumDateTime = createDateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 export const mediumTime = createDateFormatter({ timeStyle: 'medium' });
 export const shortWeekday = createDateFormatter({ weekday: 'short' });
 export const weekdayMonthDay = createDateFormatter({ weekday: 'long', month: 'short', day: 'numeric' });

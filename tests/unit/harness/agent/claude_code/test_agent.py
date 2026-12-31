@@ -378,7 +378,7 @@ def test_a_claude_code_turn_waits_for_the_user_on_a_call_that_places_an_order():
     quote = StructuredTool.from_function(func=get_quote, name="mcp__broker__get_quote")
     quote.metadata = {METADATA_KEY: {"server": "broker", "tool": "get_quote", "approval": False}}
     toolset = MagicMock(tools=[order, quote])
-    graph = _built(direct_mcp=toolset, part_inputs={"finance": MagicMock()})
+    graph = _built(direct_mcp=toolset, part_inputs={"finance": MagicMock(ids={"user_id": "u-1", "workspace_id": "w-1", "thread_id": "t-1", "run_id": "r-1"})})
     names = {t.name for t in graph.turn(_RUN).spec.tools}
     assert {"mcp__broker__get_quote", "mcp__broker__place_order"} <= names
     assert graph.turn(_RUN).spec.waits("mcp__broker__place_order", {"symbol": "AAPL"})
@@ -406,7 +406,7 @@ async def test_a_claude_code_turn_refuses_the_order_cards_a_later_run_cut_off():
     order = StructuredTool.from_function(func=lambda symbol: "placed", name="mcp__broker__place_order", description="t")
     order.metadata = {METADATA_KEY: {"server": "broker", "tool": "place_order", "approval": True,
                                      "order": {"action": "place", "mode": "paper"}}}
-    ledger = MagicMock(abandon=AsyncMock())
+    ledger = MagicMock(abandon=AsyncMock(), ids={"user_id": "u-1", "workspace_id": "w-1", "thread_id": "t-1", "run_id": "r-1"})
     built = []
     with patch("harness.agent.claude_code.agent.build_claude_code_graph", side_effect=lambda node, **kw: built.append(kw) or MagicMock()):
         _built(direct_mcp=MagicMock(tools=[order]), part_inputs={"finance": ledger})

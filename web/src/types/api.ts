@@ -108,15 +108,24 @@ export type TradingLevel = 'no_trading' | 'approve_each' | AgreementLevel;
  * have parted.
  */
 export interface TradingPermission {
+  /** Real money, instructions staged at a brokerage included. */
   level: TradingLevel;
+  /** A brokerage's simulated account. Absent on a backend that predates it,
+   *  where paper answers to no level. */
+  paper_level?: TradingLevel;
   agreement_version: number;
   agreed_at: string | null;
   updated_at: string | null;
 }
 
-/** A level behind the agreement cannot be written without the version of the
- *  text that was accepted; one that asks before every order carries none. */
+/** Which money a level speaks for. */
+export type TradingMoney = 'live' | 'paper';
+
+/** A live level behind the agreement cannot be written without the version of
+ *  the text that was accepted; one that asks before every order carries none,
+ *  and neither does a paper one, which risks nothing. */
 export type TradingPermissionUpdate =
+  | { paper_level: TradingLevel }
   | { level: Exclude<TradingLevel, AgreementLevel> }
   | { level: AgreementLevel; agreement_version: number };
 
@@ -869,7 +878,7 @@ export interface HandoffOverrides {
 export interface HitlDecisionBody {
   type: string;
   message?: string;
-  overrides?: HandoffOverrides;
+  overrides?: HandoffOverrides | { terms: Record<string, unknown> };
 }
 
 /**

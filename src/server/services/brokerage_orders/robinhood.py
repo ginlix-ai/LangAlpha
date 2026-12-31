@@ -1300,6 +1300,16 @@ class RobinhoodOrderAdapter(OrderAdapter):
             args["order_id"] = vendor_order_id
         return StatusQuery(tool, args)
 
+    def sells_only_what_is_held(self, order: BrokerOrder) -> bool:
+        """A short sale of a stock is an action of its own at Robinhood. An
+        option's leg says whether it opens a position or closes one."""
+        if order.asset_class != "option":
+            return order.asset_class in ("equity", "crypto")
+        legs = order.raw.get("legs")
+        leg = legs[0] if isinstance(legs, list) and len(legs) == 1 else None
+        effect = leg.get("position_effect") if isinstance(leg, Mapping) else None
+        return str(effect or "").strip().casefold() == "close"
+
     def watch_queries(self, account: str, vendor_order_id: str) -> list[StatusQuery]:
         # Every list takes the id, so each read is one order or none. The
         # crypto list names the account its own way, and a watch is given

@@ -256,6 +256,11 @@ class ServerPart:
     whether or not it runs, since its stamps stay in the threads it ran in;
     no two packs on disk declare one key.
 
+    ``private_tools`` name the pack's tools whose every call is its owner's
+    alone. A shared thread shows one with no arguments and no answer from its
+    name, so a call lost before its answer carried a private key stays private
+    too. Every pack on disk counts, as with the keys.
+
     ``settings_changed`` is told the names of the settings a save in the
     setup step changed, in the worker applying it, before the config is
     rebuilt from them, so the pack can drop what it built with the old
@@ -378,6 +383,7 @@ class ServerPart:
     pending_work: Callable[[], PendingWork] | None = None
     turn_profile: Callable[[ResolvedMCP], Mapping[str, Any] | None] | None = None
     private_artifact_keys: tuple[str, ...] = ()
+    private_tools: tuple[str, ...] = ()
     settings_changed: Callable[[frozenset[str]], Awaitable[None]] | None = None
     automation_text: Callable[[str, Any], str | None] | None = None
     automation_saved: Callable[[str, Any], Any] | None = None
@@ -720,6 +726,12 @@ def private_artifact_keys() -> frozenset[str]:
     return frozenset(
         key for _, keys in declared("private_artifact_keys").all for key in keys
     )
+
+
+def private_tools() -> frozenset[str]:
+    """The tools a share shows by name alone, every pack's on disk, as
+    ``private_artifact_keys`` are."""
+    return frozenset(name for _, names in declared("private_tools").all for name in names)
 
 
 def pack_tables() -> Mapping[str, tuple[str, ...]]:

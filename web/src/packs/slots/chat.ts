@@ -118,7 +118,9 @@ export interface WakeupRowKind {
 export interface ApprovalCardProps {
   data: ToolApprovalState;
   /** Absent, with `onReject`, on a replay: nobody can answer the stop now. */
-  onApprove?: () => void;
+  /** `terms` is the proposal as the card showed it, from one whose terms the
+   *  user can change: what they said yes to is what their answer carries. */
+  onApprove?: (terms?: Record<string, unknown>) => void;
   onReject?: (message?: string) => void;
   /** The approved call has not answered yet, so no result exists to settle against. */
   resultPending?: boolean;

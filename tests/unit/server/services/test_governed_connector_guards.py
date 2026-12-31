@@ -22,6 +22,7 @@ from src.server.services.egress.jsonrpc import colliding_keys, fold_key
 from src.server.services.egress.order_ledger import OrderAttemptLedger
 from src.server.services.mcp_tool_split import DirectServerTools, DirectTool
 from src.server.services.tool_binding import OrderPolicy, Resolved
+from tests.unit.server.services.test_order_ledger import standing  # noqa: F401 (autouse)
 
 finance = pytest.mark.pack("finance")
 
@@ -282,7 +283,7 @@ def _direct(name: str, *, order: bool) -> DirectTool:
             "properties": {"symbol": {"type": "string"}, "quantity": {"type": "string"}},
         },
     }
-    policy = OrderPolicy("place", "live", True) if order else None
+    policy = OrderPolicy("place", "live", True, preapproval=True) if order else None
     return DirectTool(schema, Resolved("direct", "policy", order=policy))
 
 
@@ -305,6 +306,12 @@ async def test_an_order_tools_stamp_names_its_declared_parameters(monkeypatch):
     stamps = {t.metadata["direct_mcp"]["tool"]: t.metadata["direct_mcp"] for t in binding.tools}
     assert stamps["place_equity_order"]["parameters"] == ["quantity", "symbol"]
     assert "parameters" not in stamps["quote"]
+    # What a trading plan is asked by, until a turn has to ask about each order.
+    assert stamps["place_equity_order"]["preapproval"] is True
+    binding.ask_every_order()
+    assert stamps["place_equity_order"]["approval"] is True
+    assert stamps["place_equity_order"]["preapproval"] is False
+    assert "preapproval" not in stamps["quote"]
 
 
 @pytest.mark.asyncio

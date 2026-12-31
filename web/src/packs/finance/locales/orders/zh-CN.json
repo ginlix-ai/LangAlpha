@@ -139,6 +139,34 @@
     "vendorOrderId": "券商订单号",
     "approvalId": "审批编号",
     "attemptId": "记录编号",
-    "parent": "针对的记录"
+    "parent": "针对的记录",
+    "plan": "计划"
+  },
+  "plan": {
+    "under": "在你的计划“{{name}}”范围内",
+    "outside": "超出你的计划“{{name}}”。{{reason}}",
+    "miss": {
+      "symbol": "计划不包含 {{symbol}}。",
+      "unnamed": "券商没有给出可供计划核对的标的名称。",
+      "severalLegs": "计划不适用于多腿订单。",
+      "assetClass": "计划不包含这类品种。",
+      "brokerage": "计划用于另一家券商。",
+      "account": "计划用于另一个账户。",
+      "unread": "无法完整读取这笔订单。",
+      "side": "计划不包含这个方向。",
+      "short": "计划不允许卖空。",
+      "mayShort": "卖出数量可能超过你的持仓，而计划不允许卖空。",
+      "currency": "计划的限制以 {{currency}} 计。",
+      "noLimitPrice": "订单没有限价，无法与计划核对。",
+      "noQuantity": "订单没有数量，无法与计划核对。",
+      "noValue": "无法算出这笔订单的总额，不能与计划核对。",
+      "sellValue": "卖出金额可能高于按限价算出的金额，无法与金额上限核对。",
+      "uncounted": "之前有一笔订单的数量未知，无法算出计划的剩余额度。",
+      "buyPrice": "{{asked}} 高于 {{limit}} 的上限。",
+      "sellPrice": "{{asked}} 低于 {{limit}} 的下限。",
+      "quantity": "{{limit}} 中只剩 {{left}}。",
+      "value": "加上这笔合计 {{asked}}，超过 {{limit}} 的上限。",
+      "other": "这笔订单不符合计划的限制。"
+    }
   }
 }

@@ -3,6 +3,7 @@ import { AlertTriangle, Check, MinusCircle, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { OrderStatusPill } from '@/components/orders/OrderStatusPill';
 import { OrdersPageLink } from '@/components/orders/OrdersPageLink';
+import { orderPlanText } from '@/components/orders/plan';
 import { useLocale } from '@/hooks/useLocale';
 import { useOrder } from '@/hooks/useOrders';
 import { useNoteOrderExists } from '@/hooks/useOrdersVisible';
@@ -134,7 +135,16 @@ export function OrderApprovalCard({
           account={order.account_ref ? maskAccountId(order.account_ref) : null}
           pill={pill}
           ticket={orderTicket(order, { hidden: false, locale })}
-          notice={readFully ? null : <IncompleteNotice />}
+          notice={
+            <>
+              {order.plan && canAct && (
+                <p className="pt-2 text-xs leading-relaxed text-(--color-text-secondary)" data-testid="order-plan">
+                  {orderPlanText(t, order.plan, { locale })}
+                </p>
+              )}
+              {!readFully && <IncompleteNotice />}
+            </>
+          }
           testid="order-approval"
           footer={
             canAct && !isApproved ? (

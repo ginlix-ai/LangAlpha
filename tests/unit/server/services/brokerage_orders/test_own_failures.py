@@ -17,7 +17,7 @@ WRITERS = (
     "src/server/services/egress/order_ledger.py",
     "src/server/services/orders/reconcile.py",
 )
-CODE = re.compile(r'(?:"code": |\bcode=|problem_code = )"([a-z_]+)"')
+CODE = re.compile(r'(?:"code": |\bcode=|problem_code = |^TRADING_DISABLED = )"([a-z_]+)"', re.M)
 
 
 def test_the_web_words_every_code_the_ledger_writes():

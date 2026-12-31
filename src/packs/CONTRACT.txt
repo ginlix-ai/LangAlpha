@@ -44,6 +44,7 @@ src.packs.ServerPart.outbox_alerts: field Callable[[], Mapping[str, OutboxAlert]
 src.packs.ServerPart.outbox_executors: field tuple[Callable[[], None], ...] = ()
 src.packs.ServerPart.pending_work: field Callable[[], PendingWork] | None = None
 src.packs.ServerPart.private_artifact_keys: field tuple[str, ...] = ()
+src.packs.ServerPart.private_tools: field tuple[str, ...] = ()
 src.packs.ServerPart.profile_files: field tuple[str, ...] = ()
 src.packs.ServerPart.services: field tuple[Callable[[], AbstractAsyncContextManager[None]], ...] = ()
 src.packs.ServerPart.settings_changed: field Callable[[frozenset[str]], Awaitable[None]] | None = None
@@ -73,6 +74,7 @@ src.packs.owner_words: def (*names: str) -> str
 src.packs.pack_tables: def () -> Mapping[str, tuple[str, ...]]
 src.packs.packs_listed: def (config: Mapping[str, Any]) -> tuple[str, ...]
 src.packs.private_artifact_keys: def () -> frozenset[str]
+src.packs.private_tools: def () -> frozenset[str]
 src.packs.refuse_clashes: def (declared_as: Callable[[str], Declared]) -> None
 src.packs.settings_changed: async def (changed: frozenset[str]) -> None
 src.packs.stored_name_problem: def (name: str, width: int) -> str | None
@@ -353,6 +355,8 @@ src.server.pack_api.connectors.Group.rule_gated: field #5 bool = False
 src.server.pack_api.connectors.Group.words: field #4 str = ''
 src.server.pack_api.connectors.Level: protocol
 src.server.pack_api.connectors.Level.value: implement property str
+src.server.pack_api.connectors.PreapprovalScheme: protocol
+src.server.pack_api.connectors.PreapprovalScheme.preapproval_modes: implement method def (self, stored: object, level: Level) -> frozenset[str]
 src.server.pack_api.connectors.Preset: dataclass frozen
 src.server.pack_api.connectors.Preset.description: required field #4 str
 src.server.pack_api.connectors.Preset.exclusive_connection: field #5 bool = False
@@ -384,7 +388,9 @@ src.server.pack_api.home_fold.PackFold.moves: field #1 Mapping[str, str] = ...
 src.server.pack_api.home_fold.PackFold.prepare: field #3 Callable[[Any, Mapping[str, str]], Awaitable[None]] | None = None
 src.server.pack_api.home_fold.PackFold.stays: field #2 Mapping[str, str] = ...
 src.server.pack_api.http: module
+src.server.pack_api.http.CallWorkspaceId: alias Annotated[str | None, ...]
 src.server.pack_api.http.CurrentUserId: alias Annotated[str, ...]
+src.server.pack_api.http.FromComputer: alias Annotated[bool, ...]
 src.server.pack_api.http.PersonalAgentUserId: alias Annotated[str, ...]
 src.server.pack_api.http.Refusal: exception
 src.server.pack_api.http.pack_refusal: def (pack: str, name: str, message: str, /, *, status_code: int = 409, **fields: Any) -> Refusal
@@ -1131,6 +1137,7 @@ src.packs.owner_words
 src.packs.pack_tables
 src.packs.packs_listed
 src.packs.private_artifact_keys
+src.packs.private_tools
 src.packs.refuse_clashes
 src.packs.settings_changed
 src.packs.stored_name_problem

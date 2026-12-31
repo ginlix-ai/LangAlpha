@@ -27,13 +27,14 @@ import { TradingPermissionSection } from '../panels/TradingPermissionSection';
 const mockGet = vi.mocked(getTradingPermission);
 const mockUpdate = vi.mocked(updateTradingPermission);
 
-const PLAN_FIRST = 'Trade without approval, plan first';
+const PLAN_FIRST = 'Live Approve plans';
 const CHECKBOX = 'I understand that orders the agent places are my responsibility.';
 const AGREE = 'Agree and turn on';
 const CHANGED = 'This agreement has changed since the page loaded. Reload to read the current version.';
 
 const row = (over: Partial<TradingPermission> = {}): TradingPermission => ({
   level: 'approve_each',
+  paper_level: 'autonomous',
   agreement_version: TRADING_AGREEMENT_VERSION,
   agreed_at: null,
   updated_at: null,
@@ -105,7 +106,7 @@ describe('TradingPermissionSection agreement', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(mockUpdate).not.toHaveBeenCalled();
-    expect(screen.getByRole('radio', { name: 'Approve each order' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Live Approve each order' })).toBeChecked();
   });
 
   // A failure that is not a version move keeps the question exactly as it was,
@@ -124,7 +125,7 @@ describe('TradingPermissionSection agreement', () => {
     );
     expect(within(dialog).getByRole('checkbox', { name: CHECKBOX })).toBeChecked();
     expect(within(dialog).queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('radio', { name: 'Approve each order' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Live Approve each order' })).toBeChecked();
   });
 
   // The save may have landed with its answer lost, so the level still drawn
@@ -141,5 +142,34 @@ describe('TradingPermissionSection agreement', () => {
 
     expect(await screen.findByText("Couldn't load your trading permission.")).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+});
+
+describe('TradingPermissionSection, live and paper', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+    mockUpdate.mockReset();
+  });
+
+  it('changes paper on the click, with no agreement and no word on live', async () => {
+    mockGet.mockResolvedValue(row());
+    mockUpdate.mockResolvedValue(row({ paper_level: 'plan_first' }));
+    renderWithProviders(<TradingPermissionSection />);
+    expect(await screen.findByRole('radio', { name: 'Paper Full autonomy' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Paper Approve plans' }));
+
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Paper Approve plans' })).toBeChecked());
+    expect(mockUpdate).toHaveBeenCalledExactlyOnceWith({ paper_level: 'plan_first' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Live Approve each order' })).toBeChecked();
+  });
+
+  it('draws live alone on a server that keeps no paper level', async () => {
+    mockGet.mockResolvedValue(row({ paper_level: undefined }));
+    renderWithProviders(<TradingPermissionSection />);
+    await screen.findByRole('radio', { name: 'Live No trading' });
+    expect(screen.getAllByRole('radio')).toHaveLength(4);
+    expect(screen.queryByText('Paper')).toBeNull();
   });
 });

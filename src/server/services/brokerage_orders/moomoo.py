@@ -4,10 +4,11 @@ One server carries all three: the live tools take ``exchange.code`` strings
 and answer ``{"s": "ok", "d": ...}``, the simulated ones take integer markets
 and sides and answer ``{"ret_code": 0, "data": ...}``, and the crypto ones take
 a pair such as ``BTCUSD`` and answer ``{"code": 0, "msg": ..., "data": ...}``.
-A business failure arrives inside a ToolMessage whose status is "success" in
-every family -- live as ``{"s": "error", "errcode": 28, "errmsg": ...}``, paper
-as ``ret_code: -5``, crypto as a non-zero ``code`` -- which is why the envelope
-decides the outcome and the tool status never does.
+A business failure is named in the envelope of every family -- live as
+``{"s": "error", "errcode": 28, "errmsg": ...}``, paper as ``ret_code: -5``,
+crypto as a non-zero ``code`` -- and arrives under a tool status of "success"
+or "error", which is why the envelope decides the outcome and the status never
+does.
 
 A third answer is not an envelope at all: a live replace, cancel or confirm
 whose upstream call returned no payload comes back as the bare word ``no
@@ -85,6 +86,9 @@ PAPER_HISTORY = "sim_trade_history_order_list"
 # thing reconciliation acts on. The detail read names the order whatever its
 # state, which needs the id the place answered with.
 CRYPTO_DETAIL = "crypto_account_order_detail"
+# What an account holds, whole in one answer.
+LIVE_POSITIONS = "account_positions"
+PAPER_POSITIONS = "sim_trade_position_list"
 
 _SIDES = {
     "BUY": "buy",
@@ -282,6 +286,18 @@ def _live_venue(code: Any) -> str | None:
     return head.upper() if dot and head else None
 
 
+def _paper_code(symbol: Any, venue: str | None) -> str:
+    """A paper order's code without the market it may be written under.
+
+    The paper book takes ``US.F`` and ``F`` alike. A prefix that is not the
+    book's own market stays: ``BRK.B`` is a share, and ``HK.00700`` on the US
+    book is nothing this file can name.
+    """
+    code = str(symbol or "").strip()
+    head, dot, tail = code.partition(".")
+    return tail if dot and tail and head.upper() == venue else code
+
+
 def _micros(value: Any) -> datetime | None:
     """A moomoo microsecond timestamp, which it sends as a string."""
     micros = as_int(value)
@@ -431,6 +447,18 @@ def _live_amend(args: Mapping[str, Any], action: OrderAction) -> BrokerOrder | N
     )
 
 
+def _paper_instrument(
+    said: Mapping[str, Any],
+) -> tuple[AssetClass, InstrumentRef | None]:
+    """What a paper order or position names by its ``market`` and ``symbol``."""
+    venue, asset_class = _PAPER_MARKETS.get(as_int(said.get("market"))) or (None, "equity")
+    symbol = _paper_code(said.get("symbol"), venue)
+    # The US book takes options as well as shares, under the same market.
+    if asset_class == "future":
+        return asset_class, FutureRef(symbol=symbol, venue=venue)
+    return _instrument(venue, symbol, symbol)
+
+
 def _paper_place(args: Mapping[str, Any]) -> BrokerOrder:
     consumed = {
         "acc_id",
@@ -443,14 +471,8 @@ def _paper_place(args: Mapping[str, Any]) -> BrokerOrder:
         "text",
         "order_trade_time_type",
     }
-    market = as_int(args.get("market"))
-    venue, asset_class = _PAPER_MARKETS.get(market) or (None, "equity")
-    symbol = str(args.get("symbol") or "")
-    # The US book takes options as well as shares, under the same market.
-    if asset_class == "future":
-        instrument: InstrumentRef = FutureRef(symbol=symbol, venue=venue)
-    else:
-        asset_class, instrument = _instrument(venue, symbol, symbol)
+    venue, _ = _PAPER_MARKETS.get(as_int(args.get("market"))) or (None, "equity")
+    asset_class, instrument = _paper_instrument(args)
     return BrokerOrder(
         vendor=VENDOR,
         account_ref=str(args.get("acc_id") or ""),
@@ -601,6 +623,10 @@ def _route(
     return {"exchange": str(exchange)} if exchange else {}
 
 
+def _refusal(code: Any, message: Any) -> Failure:
+    return Failure(kind="vendor", code=as_text(code), message=as_text(message))
+
+
 def _vendor_rejection(
     *,
     code: Any,
@@ -611,7 +637,7 @@ def _vendor_rejection(
 ) -> OrderOutcome:
     return OrderOutcome(
         status=AttemptStatus.REJECTED_BY_VENDOR,
-        failure=Failure(kind="vendor", code=as_text(code), message=as_text(message)),
+        failure=_refusal(code, message),
         vendor_order_id=vendor_order_id,
         route=route,
         raw=dict(envelope),
@@ -962,6 +988,7 @@ def _fingerprint(
 def _paper_key(
     *,
     acc: Any,
+    market: Any,
     symbol: Any,
     side: Any,
     order_type: Any,
@@ -974,9 +1001,10 @@ def _paper_key(
         _PAPER_ORDER_TYPES.get(as_int(order_type))
         or str(order_type or "").strip().casefold()
     )
+    venue, _ = _PAPER_MARKETS.get(as_int(market)) or (None, None)
     return _fingerprint(
         acc=acc,
-        symbol=symbol,
+        symbol=_paper_code(symbol, venue),
         side=direction,
         order_type=kind,
         qty=qty,
@@ -1111,6 +1139,7 @@ def _paper_status(query: StatusQuery, envelope: Mapping[str, Any]) -> list[Vendo
                 outcome=_paper_row(row, route=route),
                 match_key=_paper_key(
                     acc=query.args.get("acc_id"),
+                    market=market,
                     symbol=row.get("symbol"),
                     side=row.get("side"),
                     order_type=row.get("order_type"),
@@ -1119,6 +1148,7 @@ def _paper_status(query: StatusQuery, envelope: Mapping[str, Any]) -> list[Vendo
                     note=row.get("text"),
                 ),
                 placed_at=_micros(row.get("create_time")),
+                qty=as_decimal(row.get("qty")),
             )
         )
     return listed
@@ -1157,6 +1187,7 @@ def _live_status(query: StatusQuery, envelope: Mapping[str, Any]) -> list[Vendor
                     note=row.get("remark"),
                 ),
                 placed_at=_micros(row.get("create_time")),
+                qty=as_decimal(row.get("qty")),
             )
         )
     return listed
@@ -1182,6 +1213,18 @@ def _crypto_status(envelope: Mapping[str, Any]) -> list[VendorOrder]:
             )
         )
     return listed
+
+
+def _live_held(row: Mapping[str, Any]) -> InstrumentRef | None:
+    """What a live position is in, spelled as an order for it is."""
+    code = str(row.get("code") or "").strip()
+    head, dot, tail = code.partition(".")
+    venue, symbol = (head.upper(), tail) if dot else (None, code)
+    return _instrument(venue, symbol, code)[1] if code else None
+
+
+def _paper_held(row: Mapping[str, Any]) -> InstrumentRef | None:
+    return _paper_instrument(row)[1]
 
 
 class MoomooOrderAdapter(OrderAdapter):
@@ -1231,14 +1274,21 @@ class MoomooOrderAdapter(OrderAdapter):
     def vendor_error(
         self, envelope: Mapping[str, Any] | None, text: str
     ) -> Failure | None:
-        """None: moomoo turns an order down in the body, under a success status.
+        """moomoo's no, in the envelope of whichever family answered.
 
-        Both families do -- live as ``{"s": "error", ...}``, paper as a
-        non-zero ``ret_code`` -- so a tool error here really is the transport's,
-        and reading one as a rejection would say an order that may be in the
-        book never reached it.
+        It comes on this channel as well as under a success status. Only an
+        envelope naming the vendor's own code is a no: any other error is the
+        transport's, and reading one as a rejection would say an order that
+        may be in the book never reached it.
         """
-        return None
+        said = envelope or {}
+        if str(said.get("s") or "").strip().casefold() == "error":
+            code, message = said.get("errcode"), said.get("errmsg")
+        elif "ret_code" in said:
+            code, message = said.get("ret_code"), said.get("ret_msg")
+        else:
+            code, message = said.get("code"), said.get("msg")
+        return _refusal(code, message) if as_int(code) else None
 
     def status_query(
         self,
@@ -1289,6 +1339,52 @@ class MoomooOrderAdapter(OrderAdapter):
         if query.tool == CRYPTO_DETAIL:
             return _crypto_status(envelope)
         return _live_status(query, envelope)
+
+    def holdings_query(self, order: BrokerOrder) -> StatusQuery | None:
+        if not order.account_ref or order.asset_class == "crypto":
+            return None
+        if order.mode != OrderMode.PAPER:
+            return StatusQuery(LIVE_POSITIONS, {"acc_id": order.account_ref})
+        market = _paper_market(order, None)
+        if market is None:
+            return None
+        return StatusQuery(
+            PAPER_POSITIONS, {"acc_id": order.account_ref, "market": market}
+        )
+
+    def free_to_sell(self, order: BrokerOrder, body: ResultBody) -> Decimal | None:
+        """Live answers ``{"s": "ok", "d": [{"code", "position_side",
+        "can_sell_qty"}]}`` and paper ``{"ret_code": 0, "data": {"positions":
+        [{"symbol", "pstn_type", "qty_avbl"}]}}``, where type 0 is a long one."""
+        envelope, _ = body_parts(body)
+        paper = order.mode == OrderMode.PAPER
+        if envelope is None or order.instrument is None:
+            return None
+        if paper:
+            data = envelope.get("data") if as_int(envelope.get("ret_code")) == 0 else None
+            rows = data.get("positions") if isinstance(data, Mapping) else None
+        else:
+            rows = envelope.get("d") if envelope.get("s") == "ok" else None
+        if not isinstance(rows, list):
+            return None
+        free = Decimal(0)
+        for row in rows:
+            if not isinstance(row, Mapping):
+                return None
+            held = _paper_held(row) if paper else _live_held(row)
+            if held != order.instrument:
+                continue
+            long = (
+                as_int(row.get("pstn_type")) == 0
+                if paper
+                else str(row.get("position_side") or "").strip().upper() == "LONG"
+            )
+            amount = as_decimal(row.get("qty_avbl" if paper else "can_sell_qty"))
+            if amount is None:
+                return None
+            if long and amount > 0:
+                free += amount
+        return free
 
     def next_page(self, query: StatusQuery, body: ResultBody) -> StatusQuery | None:
         """Both list families page, each in its own words; a crypto detail
@@ -1343,6 +1439,7 @@ class MoomooOrderAdapter(OrderAdapter):
         if order.mode == OrderMode.PAPER:
             return _paper_key(
                 acc=order.account_ref,
+                market=_paper_market(order, None),
                 symbol=getattr(instrument, "symbol", None) or raw.get("symbol"),
                 side=order.side if order.side is not None else raw.get("order_side"),
                 order_type=(

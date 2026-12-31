@@ -143,7 +143,7 @@ PAPER_HISTORY_RESULT = {
 # A simulated Hong Kong order, as the account that placed it was sent it. The
 # HK book leaves ``market``, ``order_trade_time_type`` and ``time_in_force``
 # null where the US one fills them in, and the symbol is the five-digit code
-# with no market prefix -- "HK.00700" and "700" are both refused.
+# with no market prefix.
 PAPER_HK_PLACE_ARGS = {
     "acc_id": "1234567",
     "market": 1,
@@ -489,6 +489,36 @@ def test_paper_place_request():
     assert order.extras == {"market": 100}
 
 
+@pytest.mark.parametrize(
+    ("market", "sent", "instrument"),
+    [
+        (100, "US.F", EquityRef(symbol="F", venue="US")),
+        (100, "BRK.B", EquityRef(symbol="BRK.B", venue="US")),
+        (100, "US.BRK.B", EquityRef(symbol="BRK.B", venue="US")),
+        (1, "HK.02605", EquityRef(symbol="02605", venue="HK")),
+        (11, "US.ESmain", FutureRef(symbol="ESmain", venue="US")),
+        # Another market's code is not this book's share of the same letters.
+        (100, "HK.00700", EquityRef(symbol="HK.00700", venue="US")),
+    ],
+)
+def test_a_paper_code_reads_the_same_with_its_market_and_without(market, sent, instrument):
+    order = MOOMOO.parse_request(
+        "sim_trade_input_order", {**PAPER_PLACE_ARGS, "market": market, "symbol": sent}
+    )
+
+    assert order.instrument == instrument
+
+
+@pytest.mark.parametrize("code", ["AAPL", "AAPL261016C130000"])
+def test_a_paper_order_sent_with_its_market_pairs_with_the_bare_listing(code):
+    def key(symbol):
+        return MOOMOO.match_key(
+            MOOMOO.parse_request("sim_trade_input_order", {**PAPER_PLACE_ARGS, "symbol": symbol})
+        )
+
+    assert key(f"US.{code}") == key(code) is not None
+
+
 def test_paper_futures_market_is_a_future():
     order = MOOMOO.parse_request(
         "sim_trade_input_order",
@@ -636,6 +666,7 @@ def test_paper_listed_fill_is_read_from_cum_qty_and_avg_fill_price():
         MOOMOO.parse_request("sim_trade_input_order", PAPER_HK_PLACE_ARGS)
     )
     (listed,) = MOOMOO.parse_status(query, PAPER_HK_FILLED_LIST)
+    assert listed.qty == Decimal("24000")
 
     outcome = listed.outcome
     assert outcome.status is AttemptStatus.FILLED
@@ -797,6 +828,28 @@ def test_live_rejection_names_the_vendor_errcode_and_errmsg():
     assert unfunded.failure.message.startswith("Insufficient buying power")
 
 
+@pytest.mark.parametrize(
+    ("tool", "answer", "code"),
+    [
+        ("trading_order_place", LIVE_DEVIATION_ERROR, "28"),
+        ("sim_trade_input_order", '{"ret_code":-5,"ret_msg":"no"}', "-5"),
+        ("crypto_account_create_order", '{"code":1001,"msg":"no"}', "1001"),
+    ],
+)
+def test_a_refusal_marked_as_a_failed_call_is_still_the_vendors(tool, answer, code):
+    outcome = MOOMOO.parse_result(tool, answer, tool_status="error")
+
+    assert outcome.status is AttemptStatus.REJECTED_BY_VENDOR
+    assert (outcome.failure.kind, outcome.failure.code) == ("vendor", code)
+
+
+@pytest.mark.parametrize("answer", ['{"s":"error"}', '{"error":"bad gateway"}', '{"ret_code":0}'])
+def test_a_failed_call_naming_no_vendor_code_stays_the_transports(answer):
+    outcome = MOOMOO.parse_result("trading_order_place", answer, tool_status="error")
+
+    assert outcome.failure.kind == "transport"
+
+
 def test_live_rejection_of_an_amend_names_the_order_it_was_about():
     request = MOOMOO.parse_request(
         "trading_order_cancel",
@@ -880,6 +933,7 @@ def test_live_listed_order_reads_the_vendors_own_vocabulary():
     )
     (listed,) = MOOMOO.parse_status(query, LIVE_ORDER_LIST)
 
+    assert listed.qty == Decimal("1")
     assert listed.vendor_order_id == "7654321"
     assert listed.outcome.status is AttemptStatus.REJECTED_BY_VENDOR
     assert listed.outcome.raw_status == "FAILED"
@@ -1430,3 +1484,59 @@ def test_a_crypto_read_the_vendor_refused_is_not_an_empty_list():
         MOOMOO.parse_status(query, {"code": 1, "msg": "Error Message."})
     with pytest.raises(StatusReadError):
         MOOMOO.parse_status(query, {"code": 0, "msg": "success", "data": {}})
+
+
+# -- what is held --------------------------------------------------------------
+
+LIVE_HELD = {
+    "s": "ok",
+    "d": [
+        {"code": "US.BB", "position_side": "LONG", "qty": "200", "can_sell_qty": "150"},
+        {"code": "US.TSLA", "position_side": "SHORT", "qty": "-5", "can_sell_qty": "5"},
+        {"code": "US.AAPL261218C300000", "position_side": "LONG", "qty": "2", "can_sell_qty": "2"},
+    ],
+}
+PAPER_HELD = {
+    "ret_code": 0, "ret_msg": "success",
+    "data": {"positions": [
+        {"symbol": "AAPL", "market": 100, "pstn_type": 0, "qty": "10", "qty_avbl": "7"},
+        {"symbol": "TSLA", "market": 100, "pstn_type": 1, "qty": "3", "qty_avbl": "3"},
+    ]},
+}
+
+
+@pytest.mark.parametrize(
+    ("code", "free"),
+    [("US.BB", 150), ("US.TSLA", 0), ("US.MSFT", 0), ("US.AAPL261218C300000", 2), ("US.AAPL", 0)],
+)
+def test_what_a_live_account_holds_free_to_sell(code, free):
+    adapter = adapter_for("moomoo")
+    order = adapter.parse_request("trading_order_place", {"acc_id": "77", "code": code, "side": "SELL"})
+    query = adapter.holdings_query(order)
+    assert (query.tool, query.args) == ("account_positions", {"acc_id": "77"})
+    assert adapter.free_to_sell(order, json.dumps(LIVE_HELD)) == free
+
+
+@pytest.mark.parametrize(("symbol", "free"), [("AAPL", 7), ("US.AAPL", 7), ("TSLA", 0), ("F", 0)])
+def test_what_a_paper_account_holds_free_to_sell(symbol, free):
+    adapter = adapter_for("moomoo")
+    order = adapter.parse_request(
+        "sim_trade_input_order", {"acc_id": "9", "market": 100, "symbol": symbol, "order_side": 2}
+    )
+    query = adapter.holdings_query(order)
+    assert (query.tool, query.args) == ("sim_trade_position_list", {"acc_id": "9", "market": 100})
+    assert adapter.free_to_sell(order, json.dumps(PAPER_HELD)) == free
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "", "no", {"s": "error", "errmsg": "x"}, {"s": "ok"}, {"s": "ok", "d": {}},
+        {"s": "ok", "d": [{"code": "US.BB", "position_side": "LONG"}]},
+        {"s": "ok", "d": ["US.BB"]},
+    ],
+)
+def test_an_answer_that_does_not_say_what_is_held_is_not_nothing_held(body):
+    adapter = adapter_for("moomoo")
+    order = adapter.parse_request("trading_order_place", {"acc_id": "77", "code": "US.BB", "side": "SELL"})
+    assert adapter.free_to_sell(order, body) is None
