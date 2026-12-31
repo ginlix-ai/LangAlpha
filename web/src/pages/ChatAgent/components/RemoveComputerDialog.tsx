@@ -42,11 +42,12 @@ import { machineName, namedFiles } from '../hooks/useHomePlacement';
 import { computerStatusUi, homeEligibility, isComputerPreparing } from '../utils/computerStatus';
 import { ComputerRefusal } from './ComputerRefusal';
 import { RadioCardGroup } from './radioCardGroup';
+import { ShortList } from './ShortList';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
-/** Workspaces the list shows whole before it scrolls. */
-const ROWS_SHOWN = 3;
+/** Rows the list of workspaces takes, the one that opens the rest included. */
+const ROWS_SHOWN = 4;
 
 /** What happens to the workspaces. */
 const DELETE = 'delete';
@@ -131,7 +132,6 @@ function RemoveComputerDialog({
   const t = useHereT();
   const locale = useLocale();
   const titleId = useId();
-  const listLabelId = useId();
   // On by default: a login left behind on a machine we no longer use is the
   // surprise, taking it out is not. Mounted only while open, so each open starts here.
   const [removeKey, setRemoveKey] = useState(true);
@@ -181,6 +181,9 @@ function RemoveComputerDialog({
   const mayClose = !busy || !!moving;
   // What was chosen is settled by then: only what is left and how far it is show.
   const choosing = !moving;
+  const listLabel = moving || canMoveTo.length > 0
+    ? t('computers:computer.removeMove.list', { count })
+    : t('computers:computer.removeWorkspaces', { count });
 
   const footer = (
     <div className="flex items-center justify-end gap-2">
@@ -289,34 +292,20 @@ function RemoveComputerDialog({
       )}
       {count > 0 && (
         <div className="flex flex-col gap-1.5" data-testid="remove-computer-workspaces">
-          <p id={listLabelId} className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-            {moving || canMoveTo.length > 0
-              ? t('computers:computer.removeMove.list', { count })
-              : t('computers:computer.removeWorkspaces', { count })}
-          </p>
-          <ul
-            // Every one is named, since they are what goes. The half row at the
-            // bottom of a long list says it scrolls, and a tab stop lets the
-            // keyboard scroll it.
-            tabIndex={count > ROWS_SHOWN ? 0 : undefined}
-            aria-labelledby={listLabelId}
-            className="flex max-h-21 flex-col gap-0.5 overflow-y-auto rounded-md border px-3 py-2 text-sm"
-            style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}
-          >
-            {listWaiting && Array.from({ length: Math.min(count, ROWS_SHOWN + 1) }, (_, i) => (
-              <li key={i} className="flex shrink-0 items-center gap-2" style={{ color: 'var(--color-text-tertiary)' }}>
+          <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{listLabel}</p>
+          {/* As many rows while they are read as once they are. */}
+          <ShortList label={listLabel} shows={ROWS_SHOWN} rows={listWaiting
+            ? Array.from({ length: Math.min(count, ROWS_SHOWN) }, (_, i) => (
+              <div key={i} className="flex items-center gap-2" style={{ color: 'var(--color-text-tertiary)' }}>
                 {i === 0 ? (
                   <>
                     <Loader size={12} style={{ color: 'var(--color-accent-primary)' }} />
                     {t('computers:computer.removeWorkspacesLoading', 'Finding the workspaces on it...')}
                   </>
                 ) : '\u00a0'}
-              </li>
-            ))}
-            {workspaces.map((w) => (
-              <li key={w.workspace_id} className="shrink-0 truncate">{w.name}</li>
-            ))}
-          </ul>
+              </div>
+            ))
+            : workspaces.map((w) => <div key={w.workspace_id} className="truncate" title={w.name}>{w.name}</div>)} />
         </div>
       )}
       {choosing && count > 0 && canMoveTo.length > 0 && (

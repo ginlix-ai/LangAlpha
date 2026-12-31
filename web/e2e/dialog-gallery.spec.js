@@ -16,6 +16,8 @@ const CASES = [...source.matchAll(/^ {2}'?([\w-]+)'?: \['(confirm|form|viewer)'/
 
 // `whole`: a laptop shows a form or a confirmation without scrolling.
 const LAPTOP = { name: 'laptop', width: 1280, height: 720, whole: true };
+// Where a dialog held at the top of the window would stand far from its middle.
+const TALL = { width: 2560, height: 1300 };
 const SHORT = { name: 'short window', width: 1024, height: 560, whole: false };
 const PHONE = { name: 'phone', width: 390, height: 844, whole: false };
 const SMALL_PHONE = { name: 'small phone', width: 390, height: 568, whole: false };
@@ -33,8 +35,8 @@ const refuse = (textarea) => async (page) => {
   await expect(page.locator('[data-slot=dialog-message]')).toBeVisible();
 };
 const askToMove = async (page, shows) => {
-  // Its row, which a click waits to see at rest.
-  await page.locator('label:has([type=radio])').last().click();
+  await page.locator('[role=dialog] button[aria-haspopup=listbox]').click();
+  await page.locator('[role=option]:not([aria-disabled=true])').last().click();
   await page.locator('[data-slot=dialog-footer] button').last().click();
   await expect(page.locator(shows).first()).toBeVisible();
 };
@@ -52,9 +54,9 @@ const STEPS = {
   },
   'move-workspace-refused': async (page) => {
     await page.locator('[data-slot=dialog-footer] button').last().click();
-    await expect(page.locator('[data-slot=dialog-message] li')).toHaveCount(20);
+    await expect(page.locator('[data-slot=dialog-message] li')).toHaveCount(4);
   },
-  'move-computer': (page) => expect(page.getByRole('radio').first()).toBeAttached(),
+  'move-computer': (page) => expect(page.locator('[role=dialog] button[aria-haspopup=listbox]')).toBeVisible(),
   'move-computer-refused': (page) => askToMove(page, '[data-slot=dialog-message]'),
   'move-computer-running': (page) => askToMove(page, '[role=dialog] li'),
   'move-computer-report': (page) => expect(page.locator('[data-slot=dialog-message]')).toBeVisible(),
@@ -133,6 +135,21 @@ for (const { id, kind } of CASES) {
     }
   });
 }
+
+test('on a tall window a dialog stands near the middle', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: TALL.width, height: TALL.height });
+  // One held by its top edge, one centred, one of the shared Dialog.
+  for (const id of ['move-computer', 'move-workspace', 'delete-workspace']) {
+    await page.goto(`/dialogs-preview.html?case=${id}&locale=en-US`);
+    await expect(dialog(page)).toBeVisible();
+    await expect(async () => {
+      const { y, height } = await dialog(page).boundingBox();
+      expect(y, id).toBeGreaterThan(TALL.height * 0.2);
+      expect(y + height, id).toBeLessThan(TALL.height * 0.8);
+    }).toPass({ timeout: 4000 });
+  }
+});
 
 test('opening a fold in a form leaves its button where it was', async ({ page }) => {
   await page.goto('/dialogs-preview.html?case=mcp-server-add');

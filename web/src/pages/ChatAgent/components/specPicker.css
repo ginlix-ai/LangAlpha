@@ -161,8 +161,6 @@
 @media (pointer: coarse) { .spec-dial-track input { inset: auto 0 0; height: 44px; } }
 .spec-dial-track:has(input:focus-visible) .spec-dial-knob { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
 
-/* The files in the way stand in for what a change keeps, and scroll by themselves. */
-.spec-refused-files { max-height: 110px; overflow-y: auto; list-style: none; font-family: var(--font-mono); font-size: 11px; word-break: break-all; }
 
 /* What a change keeps and what it does not, said where the change is made. */
 .spec-effects { display: grid; gap: 6px; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, var(--color-text-primary) 5%, transparent); font-size: 12.5px; line-height: 1.5; color: var(--color-text-secondary); }

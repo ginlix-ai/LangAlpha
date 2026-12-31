@@ -124,7 +124,11 @@ describe('ComputersDialog: removing a computer, its workspaces moved first', () 
     const { user, confirm } = await openRemove();
     expect(await within(confirm).findByRole('radio', { name: 'Move to another computer' })).toBeChecked();
     expect(within(confirm).getAllByRole('radio')).toHaveLength(2);
-    expect(within(confirm).getAllByRole('listitem').map((li) => li.textContent)).toEqual(names);
+    expect(within(confirm).getAllByRole('listitem').map((li) => li.textContent)).toEqual([...names.slice(0, 3), '9 more']);
+    await user.click(within(confirm).getByRole('button', { name: '9 more' }));
+    const rest = within(await screen.findByRole('dialog', { name: '' })).getAllByRole('listitem');
+    expect(rest.map((li) => li.textContent)).toEqual(names.slice(3));
+    await user.keyboard('{Escape}');
 
     const where = within(confirm).getByRole('combobox', { name: 'Workspaces move to' });
     expect(where).toHaveValue(PRIMARY_ID);

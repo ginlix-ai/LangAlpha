@@ -41,8 +41,7 @@ import { backupAge } from './backupAge';
 import { backupRestoreOffer, type MoveAttempt } from './moveFromBackup';
 import { computerOption } from './computerOption';
 import { ComputerSelect } from './ComputerSelect';
-import { RefusedFiles } from './RefusedFiles';
-import { specErrorFiles } from './specErrors';
+import { UnsavedFiles } from './UnsavedFiles';
 import { providerManagesSpec } from './providerUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -272,7 +271,7 @@ function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: Move
       ) : formError && (formError.files?.length ? (
         <>
           <p>{formError.message}</p>
-          <RefusedFiles lines={specErrorFiles(formError.files, t, locale)} />
+          <div className="mt-1.5"><UnsavedFiles files={formError.files} shows={4} /></div>
         </>
       ) : formError.message);
 

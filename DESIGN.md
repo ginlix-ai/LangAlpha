@@ -288,9 +288,14 @@ has the screens: nothing outside its box, nothing that moves as it is pressed.
 
 - **The title and the buttons are always on screen.** Only the middle can scroll,
   and in a form or a confirmation it does not need to: at 1280 by 720, in either
-  language, in its tallest state, a centred one fits whole. A picker's list or a
-  box to paste into may scroll inside itself, and so may a form held at one
-  height so that its own choices do not move (`fixedHeight`).
+  language, in its tallest state, a centred one fits whole.
+- **Nothing scrolls inside it either.** A choice among things is one field that
+  opens a menu (`ComputerSelect`), and a list shows a few rows with the rest a
+  press away (`ShortList`). Only two things scroll in place: a folder being
+  browsed, and a box to type or paste into.
+- **It keeps its size from step to step.** The steps of one flow share one body
+  height (a `min-h` on the smallest) and one dimming (`covered` and `stacked`),
+  so asking, working and done do not jump or flash between them.
 - **Dialog or drawer: does the reader still need the page behind it?** If they
   answer and carry on, it is a centred dialog: a confirmation, a short form,
   anything risky, since a panel at the side is easy to overlook. If they work
@@ -301,13 +306,14 @@ has the screens: nothing outside its box, nothing that moves as it is pressed.
   about one control is a popover; a long task that needs nothing from the page
   is a page of its own.
 - **Too tall is no reason for a drawer.** Cut it: put two short choices side by
-  side, let a long list scroll in its own box, say a thing once. A drawer that
+  side, put a long list behind a press, say a thing once. A drawer that
   stands half empty, its buttons far from what they act on, was a dialog.
 - **A drawer** is `ModalShell anchor="side"` or `DialogContent
   variant="drawer"`. Its middle scrolls under a fixed title and over fixed
   buttons.
-- **The top edge does not move.** A dialog opens a little above the middle and
-  then grows and shrinks from its bottom edge only.
+- **The top edge does not move.** A dialog opens a little above the middle, on a
+  tall window too, and then grows and shrinks from its bottom edge only, its
+  buttons riding on that edge.
 - **A refusal goes beside the buttons**, through the `message` of `ModalShell` or
   `DialogFooter`, where the reader is already looking. In the body it pushes the
   form and can land out of sight.
@@ -504,6 +510,10 @@ its screen rather than opening.
   rows' badges reach the edge (the computer filter). A menu of choices alone,
   where the labels must not move as the choice does (the sort menu), keeps
   its check column.
+- **A page of only a few buttons is a menu.** An item that has to wait stays in
+  it, dimmed, with why in a line under it (`ComputerMenu`).
+- **Cards side by side say the same kind of thing** on the same line: all give
+  the kind of machine, or none does. A tag never takes that line's place.
 - **Drawings side by side share one floor**: each stands on the bottom of its
   frame (§ Illustrations), so a laptop and a box beside it line up.
 

@@ -20,11 +20,12 @@ import { lazyWithMotion } from '@/lib/lazyWithMotion';
 import type { OwnMachineFolder } from './DeleteConfirmModal';
 import { DeleteConfirmModal, DuplicateWorkspaceDialog } from './lazyDialogs';
 import { MountOnceOpen } from '@/components/MountOnceOpen';
+import { withCopy } from '@/i18n';
 import { WorkspaceMoveOutcomes } from './WorkspaceMoveOutcomes';
 
 // Lazy: the sidebar mounts these actions on every page, and the dialog brings
 // framer, which stays off the first load.
-const MoveWorkspaceDialog = lazyWithMotion(() => import('./MoveWorkspaceDialog'));
+const MoveWorkspaceDialog = lazyWithMotion(withCopy(() => import('./MoveWorkspaceDialog'), ['computers']));
 
 /** Minimal workspace shape the menu + actions need — both the gallery's richer
  *  record and the nav tree's loose entry satisfy it. */

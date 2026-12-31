@@ -10,8 +10,8 @@ import type { Computer, ComputerDisk, ComputerProviderOption, ComputerSize, Reso
 import { TierRadioGroup } from './tierRadioGroup';
 import { customSize, isLargerTier, knownTier, needsBiggerPlan, normalizeTier, sizeBlockReason, sizeOf, tierLabel } from './tierUi';
 import { DiskBar, diskUsageLabel, isDiskAlertLevel, roomierSize } from './computerDiskUi';
-import { RefusedFiles } from './RefusedFiles';
-import { specErrorFiles, type SpecError } from './specErrors';
+import { UnsavedFiles } from './UnsavedFiles';
+import type { SpecError } from './specErrors';
 import { specChangeEffect } from './specChangeEffect';
 import { activeSpecChange, effectiveSize, specChangeLabel } from './specChangeUi';
 import { PlanUpgradeHint } from './planUpgradeHint';
@@ -84,7 +84,6 @@ function ChangeSpecPanel({
   planInPlace = false,
 }: Omit<ChangeSpecDialogProps, 'target'> & { target: SpecTarget }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   const titleId = useId();
   const { currentTier, offer, quota, tier, setPicked } = useTierPick(target, provider, planQuota, request?.tier ?? null);
   // Where the provider runs sizes of the user's own, the dials stand in for
@@ -110,7 +109,7 @@ function ChangeSpecPanel({
     ? fitAllowance(planQuota.allowance, computers, spec, { computer_id: target.computer_id ?? '', status: target.status, spec: target.spec ?? now }) : null;
   const block = unchanged ? null : fit?.block ?? null;
   const stop = block ? stopsFirst(fit) : null;
-  const errorFiles = specErrorFiles(error?.files, t, locale);
+  const errorFiles = error?.files ?? [];
   const change = activeSpecChange(target);
   // The box it becomes: the size picked, or the one a running change moves to.
   const shownTier = change ? normalizeTier(change.target_tier) : tier;
@@ -195,7 +194,7 @@ function ChangeSpecPanel({
       message={refused && (!staged && errorFiles.length > 0 ? (
         <>
           <p>{refused.message}</p>
-          <RefusedFiles lines={errorFiles} />
+          <div className="mt-1.5"><UnsavedFiles files={errorFiles} shows={4} /></div>
         </>
       ) : refused.message)}
     >
@@ -215,9 +214,7 @@ function ChangeSpecPanel({
               )}
               {fit && <AllowanceMeter fit={fit} />}
               {refused && errorFiles.length > 0 ? (
-                <ul className="spec-effects spec-refused-files" tabIndex={0}>
-                  {errorFiles.map((line) => <li key={line}>{line}</li>)}
-                </ul>
+                <UnsavedFiles files={errorFiles} shows={4} />
               ) : (
                 <SizeEffects running={isRunning} keepsDisk={!!provider?.keeps_disk_on_resize} />
               )}
