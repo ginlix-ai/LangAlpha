@@ -143,7 +143,7 @@ PAPER_HISTORY_RESULT = {
 # A simulated Hong Kong order, as the account that placed it was sent it. The
 # HK book leaves ``market``, ``order_trade_time_type`` and ``time_in_force``
 # null where the US one fills them in, and the symbol is the five-digit code
-# with no market prefix -- "HK.00700" and "700" are both refused.
+# with no market prefix.
 PAPER_HK_PLACE_ARGS = {
     "acc_id": "1234567",
     "market": 1,
@@ -487,6 +487,36 @@ def test_paper_place_request():
     assert order.note == "Test order"
     # The integer the cancel API wants back, kept exactly as it was sent.
     assert order.extras == {"market": 100}
+
+
+@pytest.mark.parametrize(
+    ("market", "sent", "instrument"),
+    [
+        (100, "US.F", EquityRef(symbol="F", venue="US")),
+        (100, "BRK.B", EquityRef(symbol="BRK.B", venue="US")),
+        (100, "US.BRK.B", EquityRef(symbol="BRK.B", venue="US")),
+        (1, "HK.02605", EquityRef(symbol="02605", venue="HK")),
+        (11, "US.ESmain", FutureRef(symbol="ESmain", venue="US")),
+        # Another market's code is not this book's share of the same letters.
+        (100, "HK.00700", EquityRef(symbol="HK.00700", venue="US")),
+    ],
+)
+def test_a_paper_code_reads_the_same_with_its_market_and_without(market, sent, instrument):
+    order = MOOMOO.parse_request(
+        "sim_trade_input_order", {**PAPER_PLACE_ARGS, "market": market, "symbol": sent}
+    )
+
+    assert order.instrument == instrument
+
+
+@pytest.mark.parametrize("code", ["AAPL", "AAPL261016C130000"])
+def test_a_paper_order_sent_with_its_market_pairs_with_the_bare_listing(code):
+    def key(symbol):
+        return MOOMOO.match_key(
+            MOOMOO.parse_request("sim_trade_input_order", {**PAPER_PLACE_ARGS, "symbol": symbol})
+        )
+
+    assert key(f"US.{code}") == key(code) is not None
 
 
 def test_paper_futures_market_is_a_future():

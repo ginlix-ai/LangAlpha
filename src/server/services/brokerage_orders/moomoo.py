@@ -282,6 +282,18 @@ def _live_venue(code: Any) -> str | None:
     return head.upper() if dot and head else None
 
 
+def _paper_code(symbol: Any, venue: str | None) -> str:
+    """A paper order's code without the market it may be written under.
+
+    The paper book takes ``US.F`` and ``F`` alike. A prefix that is not the
+    book's own market stays: ``BRK.B`` is a share, and ``HK.00700`` on the US
+    book is nothing this file can name.
+    """
+    code = str(symbol or "").strip()
+    head, dot, tail = code.partition(".")
+    return tail if dot and tail and head.upper() == venue else code
+
+
 def _micros(value: Any) -> datetime | None:
     """A moomoo microsecond timestamp, which it sends as a string."""
     micros = as_int(value)
@@ -445,7 +457,7 @@ def _paper_place(args: Mapping[str, Any]) -> BrokerOrder:
     }
     market = as_int(args.get("market"))
     venue, asset_class = _PAPER_MARKETS.get(market) or (None, "equity")
-    symbol = str(args.get("symbol") or "")
+    symbol = _paper_code(args.get("symbol"), venue)
     # The US book takes options as well as shares, under the same market.
     if asset_class == "future":
         instrument: InstrumentRef = FutureRef(symbol=symbol, venue=venue)
@@ -962,6 +974,7 @@ def _fingerprint(
 def _paper_key(
     *,
     acc: Any,
+    market: Any,
     symbol: Any,
     side: Any,
     order_type: Any,
@@ -974,9 +987,10 @@ def _paper_key(
         _PAPER_ORDER_TYPES.get(as_int(order_type))
         or str(order_type or "").strip().casefold()
     )
+    venue, _ = _PAPER_MARKETS.get(as_int(market)) or (None, None)
     return _fingerprint(
         acc=acc,
-        symbol=symbol,
+        symbol=_paper_code(symbol, venue),
         side=direction,
         order_type=kind,
         qty=qty,
@@ -1111,6 +1125,7 @@ def _paper_status(query: StatusQuery, envelope: Mapping[str, Any]) -> list[Vendo
                 outcome=_paper_row(row, route=route),
                 match_key=_paper_key(
                     acc=query.args.get("acc_id"),
+                    market=market,
                     symbol=row.get("symbol"),
                     side=row.get("side"),
                     order_type=row.get("order_type"),
@@ -1343,6 +1358,7 @@ class MoomooOrderAdapter(OrderAdapter):
         if order.mode == OrderMode.PAPER:
             return _paper_key(
                 acc=order.account_ref,
+                market=_paper_market(order, None),
                 symbol=getattr(instrument, "symbol", None) or raw.get("symbol"),
                 side=order.side if order.side is not None else raw.get("order_side"),
                 order_type=(
