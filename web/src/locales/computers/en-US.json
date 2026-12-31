@@ -330,7 +330,7 @@
     },
     "ssh": {
       "newCommand": "Get a new command",
-      "anyMachine": "Any Windows, Linux or Mac machine",
+      "anyMachine": "Windows, Linux or Mac",
       "runOnPc": "Run this in PowerShell on your Windows PC",
       "windowsNote": "Needs WSL, Windows' own support for Linux. If it is missing, the command offers to install it, and the PC then needs a restart.",
       "helperUnreachable": "The connection did not come up. Make sure the computer is awake and online, and that no VPN or firewall blocks it.",

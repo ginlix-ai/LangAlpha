@@ -104,7 +104,7 @@ export default function ComputerStep() {
               testId="setup-computer-mac"
               icon={<Laptop />}
               name={t(S + '.mac.name')}
-              tag={t('computer.ssh.previewLabel')}
+              tag={t('computer.remoteControl.previewLabel')}
               wrapDetail
               detail={t(mac.detail)}
               action={macAction && <RowButton onClick={() => navigate(macAction.to)}>{t(macAction.label)}</RowButton>}
@@ -114,7 +114,6 @@ export default function ComputerStep() {
             testId="setup-computer-ssh"
             icon={<SquareTerminal />}
             name={t(S + '.ssh.name')}
-            tag={t('computer.ssh.previewLabel')}
             wrapDetail
             detail={t(S + '.ssh.note')}
             action={<RowButton onClick={() => navigate('/setup/ssh')}>{t(S + '.ssh.add')}</RowButton>}

@@ -351,7 +351,7 @@ export function RemoteControlSetup({
         <h3 id={headingId} className="text-sm font-medium" style={primaryStyle}>
           {t('computers:computer.remoteControl.title', 'Remote control of this Mac')}
         </h3>
-        <Pill tone="warning">{t('computer.ssh.previewLabel', 'Preview')}</Pill>
+        <Pill tone="warning">{t('computer.remoteControl.previewLabel', 'Preview')}</Pill>
       </div>
       {phase.kind === 'ready' ? (
         // No "Use a different machine": this Mac is the only one this way adds.

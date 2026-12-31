@@ -344,10 +344,10 @@
     "primaryOption": "{{name}}（默认）",
     "provider": {
       "label": "提供商",
-      "daytonaDesc": "基于容器的沙箱",
+      "daytonaDesc": "容器",
       "microVmDesc": "微虚拟机（MicroVM）",
       "dockerDesc": "在本机运行",
-      "sshDesc": "任何 Linux 服务器或 Mac",
+      "sshDesc": "Linux 或 Mac",
       "sshLabel": "你的机器 (SSH)",
       "localLabel": "这台电脑",
       "localDesc": "Agent 以你的账户在本机直接运行，没有隔离",
@@ -523,7 +523,6 @@
     "ssh": {
       "filesBackup": "备份工作区文件",
       "filesBackupHint": "在服务器上保留副本，文件夹丢失时可以恢复。",
-      "previewLabel": "预览",
       "previewNotice": "Agent 可以执行你在那台计算机上的账户能做的任何操作。",
       "pairIntro": "在你的 Linux 计算机或 Mac 上运行",
       "existingHelper": "现有助手",
@@ -633,6 +632,7 @@
       "useSshServer": "改用 SSH"
     },
     "remoteControl": {
+      "previewLabel": "预览",
       "cardTitle": "这台 Mac",
       "cardDesc": "关闭 {{brand}} 后仍可工作",
       "alreadyAdded": "已添加",

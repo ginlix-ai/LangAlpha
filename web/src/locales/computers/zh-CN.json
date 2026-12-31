@@ -329,7 +329,7 @@
     },
     "ssh": {
       "newCommand": "获取新命令",
-      "anyMachine": "任何 Windows、Linux 或 Mac 计算机",
+      "anyMachine": "Windows、Linux 或 Mac",
       "runOnPc": "在你的 Windows 电脑上用 PowerShell 运行",
       "windowsNote": "需要 WSL，即 Windows 自带的 Linux 支持。如果没有，命令可以帮你安装，装完需要重启电脑。",
       "helperUnreachable": "连接没有建立。请确认这台电脑已唤醒并联网，并且没有被 VPN 或防火墙拦截。",

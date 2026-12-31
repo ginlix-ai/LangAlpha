@@ -344,10 +344,10 @@
     "primaryOption": "{{name}} (Primary)",
     "provider": {
       "label": "Provider",
-      "daytonaDesc": "Container-based sandbox",
+      "daytonaDesc": "Container",
       "microVmDesc": "MicroVM",
       "dockerDesc": "Runs on this machine",
-      "sshDesc": "Any Linux server or Mac",
+      "sshDesc": "Linux or Mac",
       "sshLabel": "Your machine (SSH)",
       "localLabel": "This computer",
       "localDesc": "The agent runs on this machine as you, with no isolation",
@@ -526,7 +526,6 @@
     "ssh": {
       "filesBackup": "Back up workspace files",
       "filesBackupHint": "A copy on the server, so a lost folder can be restored.",
-      "previewLabel": "Preview",
       "previewNotice": "The agent will be able to do anything your account there can.",
       "pairIntro": "Run this on your Linux computer or Mac",
       "existingHelper": "Existing helper",
@@ -637,6 +636,7 @@
       "useSshServer": "Use SSH instead"
     },
     "remoteControl": {
+      "previewLabel": "Preview",
       "cardTitle": "This Mac",
       "cardDesc": "Works even with {{brand}} closed",
       "alreadyAdded": "Already added",

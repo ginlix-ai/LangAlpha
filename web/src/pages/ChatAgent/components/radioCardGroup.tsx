@@ -92,7 +92,7 @@ export function RadioCardGroup<V extends string>({
             const titleEl = (
               <span
                 id={titleId}
-                className={cn('font-medium', tiles ? 'truncate pe-[1.125rem] text-[0.8125rem] max-[380px]:text-xs' : 'text-sm', rows && 'w-24 shrink-0')}
+                className={cn('font-medium', tiles ? 'truncate pe-[1.125rem] text-[0.8125rem] max-[420px]:text-xs' : 'text-sm', rows && 'w-24 shrink-0')}
                 style={{ color: 'var(--color-text-primary)' }}
               >
                 {title}
@@ -163,7 +163,7 @@ export function RadioCardGroup<V extends string>({
                 }}
               >
                 {tiles ? (
-                  <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 flex-1 flex-col max-[380px]:tracking-tight">
                     {titleEl}
                     {note && <span id={noteId} className="truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{note}</span>}
                     {hasDetail && (

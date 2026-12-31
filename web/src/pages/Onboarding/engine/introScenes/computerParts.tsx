@@ -124,14 +124,13 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
       id: 'mac',
       title: t('computer.remoteControl.cardTitle'),
       description: t('computer.remoteControl.cardDesc'),
-      note: t('computer.ssh.previewLabel'),
+      note: t('computer.remoteControl.previewLabel'),
       on: mac,
     },
     {
       id: 'ssh',
       title: t('computer.provider.sshLabel'),
       description: t('computer.provider.sshDesc'),
-      note: t('computer.ssh.previewLabel'),
       on: false,
     },
   ];
@@ -227,7 +226,7 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
                 className="rounded-full px-[3px] py-[1.5px] text-[5px] font-medium leading-none"
                 style={{ background: 'var(--color-warning-soft)', color: 'var(--color-warning)' }}
               >
-                {t('computer.ssh.previewLabel')}
+                {t('computer.remoteControl.previewLabel')}
               </span>
             </span>
             <span style={{ color: 'var(--color-text-secondary)' }}>

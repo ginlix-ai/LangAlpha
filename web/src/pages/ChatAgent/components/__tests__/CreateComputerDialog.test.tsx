@@ -250,9 +250,9 @@ describe('CreateComputerDialog, the providers', () => {
       'e2b',
       'ssh',
     ]);
-    expect(radio('Daytona')).toHaveAccessibleDescription('Container-based sandbox');
+    expect(radio('Daytona')).toHaveAccessibleDescription('Container');
     expect(radio('E2B')).toHaveAccessibleDescription('MicroVM');
-    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/^Preview\s*Any Linux server or Mac$/);
+    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription('Linux or Mac');
   });
 
   it('offers the Windows PC it is open on, by its own command alone', async () => {
@@ -267,7 +267,7 @@ describe('CreateComputerDialog, the providers', () => {
     for (const name of ['Windows', 'Linux', 'Use SSH instead', 'Set it up by hand']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
-    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/Any Windows, Linux or Mac machine/);
+    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription('Windows, Linux or Mac');
   });
 
   it('asks again rather than for an address where the command could not be had', async () => {

@@ -670,7 +670,7 @@ export function PreviewNotice({ children, className, testId }: { children: React
       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-warning)' }} aria-hidden="true" />
       <p style={labelStyle}>
         <span className="font-medium" style={{ color: 'var(--color-warning)' }}>
-          {t('computer.ssh.previewLabel', 'Preview')}
+          {t('computer.remoteControl.previewLabel', 'Preview')}
         </span>{' '}
         {children}
       </p>

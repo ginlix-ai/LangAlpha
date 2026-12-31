@@ -385,14 +385,12 @@ function CreateComputerDialog({
   );
 
   // The hosted sandboxes come first, then the user's own machines: This Mac,
-  // then SSH, both in preview.
+  // then SSH.
   const providerCards = providerOptions(t, providers, gate).map((o) =>
-    // Beside the title, where a lock note would sit; a lock note wins.
-    o.value === 'ssh' && !o.note ? {
-      ...o,
-      ...(serverTakesWindows(providerData) ? { description: t('computers:computer.ssh.anyMachine') } : {}),
-      note: t('computer.ssh.previewLabel', 'Preview'),
-    } : o,
+    // A lock's own reason stays.
+    o.value === 'ssh' && !o.note && serverTakesWindows(providerData)
+      ? { ...o, description: t('computers:computer.ssh.anyMachine') }
+      : o,
   );
   const options: RadioCardOption<string>[] = [
     ...providerCards.filter((o) => providerManagesSpec(o.value)),
