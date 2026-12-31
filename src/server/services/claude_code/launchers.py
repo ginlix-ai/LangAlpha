@@ -38,11 +38,10 @@ from .hosted import OnOwn, Refused, cli_placement, cloud_runs_in, local_executio
 from .machine import RUNS_CLI, ComputerToken, relay_machine
 from .plan import UserPlan
 from .saved import refusal_stamp, refuse, stored_row
+from .setup_token import ExchangeTarget
 
 if TYPE_CHECKING:
     from harness.core.sandbox import Sandbox
-
-    from .setup_token import ShellLink
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +95,7 @@ async def _sandbox_machine(computer: dict, stack: AsyncExitStack) -> Machine[San
     return Machine(connect, lambda: root)
 
 
-async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: bool) -> tuple[SSHLauncher, ShellLink]:
+async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: bool) -> tuple[SSHLauncher, ExchangeTarget]:
     """Find a ready computer before spending a code or handing over a
     token. After that point there is no retry on another computer."""
     from src.server.services.computer_manager import attach_only
@@ -144,7 +143,8 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                 logger.info("[claude_code] cannot prepare computer_id=%s for check: %s", cid, type(exc).__name__)
                 continue
             await stack.enter_async_context(attempt.pop_all())
-            return launcher, link
+            ssh_id = computer["provider_ref"] if is_own_computer(computer) else None
+            return launcher, ExchangeTarget(link, ssh_id)
     if full:
         raise OAuthRefusal(
             503, "check_busy", "All available computers are busy with Claude Code. Try again shortly.", retryable=True,

@@ -54,7 +54,7 @@ from .flow import MACHINE_IO_S, POLICY_BLOCKED, busy, changing, require, rows_on
 from .hosted import CLIS_KEY, automatic_clis, chosen_clis, own_clis, saved_token_runs
 from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
 from .saved import refusal_stamp, refuse, stored_row, token_hash, token_state, usable
-from .setup_token import PendingSignIn
+from .setup_token import ExchangeTarget, PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Credential
@@ -736,7 +736,7 @@ class MachineHome:
         return self._machine
 
     @asynccontextmanager
-    async def ready(self, *, install: bool = True) -> AsyncIterator[Link | None]:
+    async def ready(self, *, install: bool = True) -> AsyncIterator[ExchangeTarget | None]:
         """The machine reached, and with ``install`` readied as a turn's
         launcher readies it: refused where Claude Code cannot run there, and
         the CLI the check runs installed.
@@ -778,7 +778,7 @@ class MachineHome:
                 503, "cli_unavailable", "Claude Code could not be set up on this computer. Try again.", retryable=True,
             ) from None
 
-        yield link
+        yield ExchangeTarget(link, self.computer["provider_ref"])
 
     @asynccontextmanager
     async def placed(self, token: str, *, held: Held, retryable: bool) -> AsyncIterator[SSHLauncher]:

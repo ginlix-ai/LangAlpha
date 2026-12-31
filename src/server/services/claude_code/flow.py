@@ -84,7 +84,7 @@ class TokenHome[Status: BaseModel](Protocol):
         """Start, without waiting, anything a sign-in's check will need, as
         the user starts the sign-in."""
 
-    def ready(self, *, install: bool = True) -> AbstractAsyncContextManager[setup_token.ShellLink | None]:
+    def ready(self, *, install: bool = True) -> AbstractAsyncContextManager[setup_token.ExchangeTarget | None]:
         """Anything the change needs before its hold: reaching a machine, and
         with ``install`` its CLI."""
 
@@ -195,7 +195,7 @@ def _minted_rejected() -> OAuthRefusal:
     )
 
 
-async def _mint(home: TokenHome, raw: str, link: setup_token.ShellLink | None) -> tuple[setup_token.SetupToken, str] | None:
+async def _mint(home: TokenHome, raw: str, target: setup_token.ExchangeTarget | None) -> tuple[setup_token.SetupToken, str] | None:
     """Exchange the code pasted for ``flow`` for a setup token, and the
     sign-in's state; None when a paste just ahead of this one already saved
     this sign-in.
@@ -218,7 +218,7 @@ async def _mint(home: TokenHome, raw: str, link: setup_token.ShellLink | None) -
     await flow.require_ready()
     try:
         async with asyncio.timeout(MINT_S):
-            minted = await setup_token.mint(code, state, verifier, link=link)
+            minted = await setup_token.mint(code, state, verifier, target=target)
     except setup_token.UnexpectedGrant:
         await flow.claim(stored)
         logger.error(f"[claude_code] sign-in got an unexpected grant for {who}")
@@ -279,10 +279,10 @@ async def finish_sign_in[S: BaseModel](home: TokenHome[S], raw: str) -> S:
     """
     await home.sign_in.require_ready()
     async with (
-        home.ready() as link,
+        home.ready() as target,
         changing(home.lock, hold_s=MINT_S + CHECK_S + CHECK_CLEANUP_S + home.place_s) as held,
     ):
-        done = await _mint(home, raw, link)
+        done = await _mint(home, raw, target)
         if done is None:
             return await home.current()
         minted, state = done

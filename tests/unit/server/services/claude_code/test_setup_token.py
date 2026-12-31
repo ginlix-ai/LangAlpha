@@ -44,7 +44,7 @@ GRANT = {
 async def test_a_setup_token_is_asked_for_a_year_with_no_scope_and_its_refresh_token_dropped():
     request = AsyncMock(return_value=GRANT)
     with patch.object(setup_token, "_token_request", request):
-        minted = await setup_token.mint("code", "state", "verifier", link=None)
+        minted = await setup_token.mint("code", "state", "verifier", target=None)
     body = request.await_args.args[0]
     assert body["expires_in"] == 31_536_000 and "scope" not in body
     assert (body["code"], body["state"], body["code_verifier"]) == ("code", "state", "verifier")
@@ -61,7 +61,7 @@ async def test_a_setup_token_is_asked_for_a_year_with_no_scope_and_its_refresh_t
 async def test_a_grant_that_is_not_a_setup_token_is_refused(change):
     with patch.object(setup_token, "_token_request", AsyncMock(return_value={**GRANT, **change})):
         with pytest.raises(setup_token.UnexpectedGrant):
-            await setup_token.mint("code", "state", "verifier", link=None)
+            await setup_token.mint("code", "state", "verifier", target=None)
 
 def test_retry_after_accepts_http_dates_and_waits_without_a_usable_header():
     later = format_datetime(datetime.now(timezone.utc) + timedelta(minutes=3), usegmt=True)

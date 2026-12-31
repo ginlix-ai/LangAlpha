@@ -54,7 +54,7 @@ from .setup_token import PendingSignIn
 
 if TYPE_CHECKING:
     from .launchers import Launcher, SSHLauncher
-    from .setup_token import ShellLink
+    from .setup_token import ExchangeTarget
 
 logger = logging.getLogger(__name__)
 
@@ -329,7 +329,7 @@ class SavedHome:
             fetch_worker_cli()
 
     @asynccontextmanager
-    async def ready(self, *, install: bool = True, background: bool = False) -> AsyncIterator[ShellLink | None]:
+    async def ready(self, *, install: bool = True, background: bool = False) -> AsyncIterator[ExchangeTarget | None]:
         """An explicit save or check can install the CLI before taking a hold.
         A read never installs it. A removal needs no computer at all."""
         if not install:
@@ -344,12 +344,12 @@ class SavedHome:
 
         async with AsyncExitStack() as stack:
             async with asyncio.timeout(MACHINE_IO_S if background else None):
-                launcher, link = await saved_check_launcher(self.user_id, stack, install=not background)
+                launcher, target = await saved_check_launcher(self.user_id, stack, install=not background)
             if not await saved_token_runs(self.user_id):
                 raise OAuthRefusal(409, "unavailable", STORE_ENDED, retryable=False)
             self.remote = launcher
             try:
-                yield link
+                yield target
             finally:
                 self.remote = None
 

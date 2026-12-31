@@ -123,19 +123,43 @@ def parse_callback_input(raw: str) -> tuple[str, str]:
     )
 
 
-async def _remote_request(link: ShellLink, body: dict) -> httpx.Response:
-    """Spend a code once on the machine that will check it. A sandbox stream
-    may never deliver EOF, so give curl one JSON line. Neither the command nor
-    a file carries the code or verifier. Ignore the login shell's banner."""
-    from harness.agent.claude_code.machine_token import STREAM_BOOT, word
+@dataclass(frozen=True)
+class ExchangeTarget:
+    """A ready link and, on a shared SSH login, which computer's runtime to use."""
 
-    command = (
-        "printf 'langalpha-grant\\n'; head -n 1 | curl -q -s --include --suppress-connect-headers --max-time 25 "
-        "-H 'Content-Type: application/json' --data-binary @- "
-        f"{word(TOKEN_URL)} 2>/dev/null"
-    )
+    link: ShellLink
+    ssh_id: str | None = None
+
+
+# Read one line because some providers cannot close stdin. Send only the
+# status and cooldown on refusal. A provider error may quote the request.
+_EXCHANGE = """
+import asyncio, json, signal, sys
+import httpx
+
+async def exchange():
+    body = json.loads(sys.stdin.buffer.readline())
+    async with httpx.AsyncClient(timeout=25) as client:
+        async with client.stream("POST", sys.argv[1], json=body) as response:
+            status = response.status_code
+            retry = response.headers.get("Retry-After") if status == 429 else None
+            print("langalpha-grant", json.dumps([status, retry]), flush=True)
+            if response.is_success:
+                async for chunk in response.aiter_bytes():
+                    sys.stdout.buffer.write(chunk)
+
+signal.alarm(25)
+asyncio.run(exchange())
+"""
+
+
+async def _remote_request(target: ExchangeTarget, body: dict) -> httpx.Response:
+    """Exchange once on the check's machine. Only stdin carries the code and verifier."""
+    from harness.agent.claude_code.machine_token import STREAM_BOOT, exchange_command
+
+    command = exchange_command(_EXCHANGE, TOKEN_URL, ssh_id=target.ssh_id)
     try:
-        async with link.cli_hold(5) as hold:
+        async with target.link.cli_hold(5) as hold:
             process = await hold.start(STREAM_BOOT)
             try:
                 process.stdin.write(command.encode() + b"\n" + json.dumps(body).encode() + b"\n")
@@ -150,34 +174,25 @@ async def _remote_request(link: ShellLink, body: dict) -> httpx.Response:
                     raise OSError
             finally:
                 process.close()
-        _, marker, reply = bytes(out).partition(b"langalpha-grant\n")
-        if not marker:
+        # Ignore the login shell's banner.
+        _, marker, frame = bytes(out).partition(b"langalpha-grant ")
+        meta, separator, reply = frame.partition(b"\n")
+        if not marker or not separator:
             raise ValueError
-        # Read only Retry-After from the final response, never forwarding
-        # cookies or treating an interim 100 Continue as the grant.
-        while True:
-            head, separator, reply = reply.partition(b"\r\n\r\n")
-            if not separator or not head.startswith(b"HTTP/"):
-                raise ValueError
-            status = int(head.splitlines()[0].split()[1])
-            if not 100 <= status < 200:
-                break
-        headers = {}
-        if status == 429:
-            for line in head.splitlines()[1:]:
-                name, _, value = line.partition(b":")
-                if name.lower() == b"retry-after":
-                    headers["Retry-After"] = value.strip()
+        status, retry = json.loads(meta)
+        if not isinstance(status, int) or not 200 <= status < 600:
+            raise ValueError
+        headers = {"Retry-After": retry} if status == 429 and isinstance(retry, str) else {}
         return httpx.Response(status, headers=headers, content=reply, request=httpx.Request("POST", TOKEN_URL))
     except Exception:
         # A transport exception can include the input or the reply.
         raise httpx.TransportError("Claude sign-in on the computer failed") from None
 
 
-async def _token_request(body: dict, *, link: ShellLink | None) -> dict:
+async def _token_request(body: dict, *, target: ExchangeTarget | None) -> dict:
     body = {**body, "client_id": CLIENT_ID}
-    if link is not None:
-        resp = await _remote_request(link, body)
+    if target is not None:
+        resp = await _remote_request(target, body)
     elif local_execution():
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(TOKEN_URL, json=body)
@@ -207,7 +222,7 @@ class SetupToken:
     email: str | None
 
 
-async def mint(code: str, state: str, code_verifier: str, *, link: ShellLink | None) -> SetupToken:
+async def mint(code: str, state: str, code_verifier: str, *, target: ExchangeTarget | None) -> SetupToken:
     """Exchange a setup-token sign-in's code, as the CLI does: a year asked
     for, and no scope, which the authorize step fixed."""
     data = await _token_request({
@@ -217,7 +232,7 @@ async def mint(code: str, state: str, code_verifier: str, *, link: ShellLink | N
         "redirect_uri": REDIRECT_URI,
         "code_verifier": code_verifier,
         "expires_in": LIFETIME_S,
-    }, link=link)
+    }, target=target)
     lifetime, token, account = data.get("expires_in"), data.get("access_token"), data.get("account") or {}
     if (
         data.get("scope") != SCOPE or not isinstance(lifetime, int) or lifetime < MIN_LIFETIME_S

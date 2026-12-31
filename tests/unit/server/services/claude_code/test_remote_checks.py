@@ -1,8 +1,8 @@
 """A platform worker coordinates a check but never talks to Anthropic."""
 
 import asyncio
-import json
 import os
+import sys
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+from aiohttp import web
 
 from harness.agent.claude_code import cli_install, machine_token
 from harness.agent.claude_code.machine_token import MachineState
@@ -78,42 +79,67 @@ def hosted(monkeypatch, tmp_path):
     launchers.LocalLauncher.assert_not_called()
 
 
+@pytest.mark.enable_socket
 @pytest.mark.parametrize("vm", [True, False])
 @pytest.mark.parametrize("status", [200, 400, 429, 503, 0])
-async def test_code_is_spent_over_stdin_even_where_the_provider_cannot_close_it(hosted, tmp_path, vm, status, caplog):
-    curl = tmp_path / "curl"
-    curl.write_text(
-        '#!/bin/sh\necho "$@" > "$OUT/args"\ncat > "$OUT/body"\n'
-        + (
-            "printf 'HTTP/1.1 100 Continue\\r\\n\\r\\n'"
-            f"\nprintf 'HTTP/2 {status}\\r\\nrEtRy-AfTeR: 75\\r\\nSet-Cookie: private\\r\\n\\r\\n'\n"
-            f"echo '{json.dumps(GRANT)}'\n"
-            if status else "exit 7\n"
-        )
-    )
-    curl.chmod(0o755)
-    env = {"OUT": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
-    hosted.runtime.env.update(env)
-    link = SandboxLink(hosted.runtime) if vm else local_link(**env)
-    async with asyncio.timeout(8):
-        exchange = setup_token.mint("test\ncode", "test-state", "test-verifier", link=link)
-        if status == 200:
-            minted = await exchange
-            assert minted.access_token == GRANT["access_token"]
-        elif status:
-            with pytest.raises(httpx.HTTPStatusError) as e:
-                await exchange
-            assert e.value.response.status_code == status
-            assert "set-cookie" not in e.value.response.headers
-            if status == 429:
-                assert e.value.response.headers["Retry-After"] == "75"
+async def test_code_is_spent_over_stdin_even_where_the_provider_cannot_close_it(hosted, tmp_path, vm, status, caplog, monkeypatch):
+    requests = []
+
+    async def endpoint(request):
+        requests.append((request.headers["User-Agent"], await request.json()))
+        if not status:
+            request.transport.close()
+            return web.Response()
+        return web.json_response(GRANT, status=status, headers={"rEtRy-AfTeR": "75", "Set-Cookie": "private"})
+
+    app = web.Application()
+    app.router.add_post("/exchange", endpoint)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        monkeypatch.setattr(setup_token, "TOKEN_URL", f"http://127.0.0.1:{runner.addresses[0][1]}/exchange")
+        # No workspace imports, no system HTTPX needed on the SSH login.
+        (tmp_path / "httpx.py").write_text("raise AssertionError()")
+        if vm:
+            interpreter = tmp_path / "python3"
+            hosted.runtime.env["PATH"] = f"{tmp_path}:{os.environ['PATH']}"
+            target = setup_token.ExchangeTarget(SandboxLink(hosted.runtime))
         else:
-            with pytest.raises(httpx.TransportError):
-                await exchange
-    args = (tmp_path / "args").read_text()
-    assert setup_token.TOKEN_URL in args and "--data-binary @-" in args
-    body = json.loads((tmp_path / "body").read_text())
+            computer = tmp_path / ".langalpha/computers/ref"
+            computer.mkdir(parents=True)
+            (computer / "runtime").write_text("selected\n")
+            interpreter = tmp_path / ".langalpha/runtime/selected/venv/bin/python"
+            interpreter.parent.mkdir(parents=True)
+            target = setup_token.ExchangeTarget(local_link(HOME=str(tmp_path)), "ref")
+        interpreter.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/args"\n'
+            f'exec "{sys.executable}" "$@"\n'
+        )
+        interpreter.chmod(0o755)
+        if vm:
+            hosted.runtime.env["HOME"] = str(tmp_path)
+        async with asyncio.timeout(8):
+            exchange = setup_token.mint("test\ncode", "test-state", "test-verifier", target=target)
+            if status == 200:
+                minted = await exchange
+                assert minted.access_token == GRANT["access_token"]
+            elif status:
+                with pytest.raises(httpx.HTTPStatusError) as e:
+                    await exchange
+                assert e.value.response.status_code == status
+                assert not e.value.response.content and "set-cookie" not in e.value.response.headers
+                assert e.value.response.headers.get("Retry-After") == ("75" if status == 429 else None)
+            else:
+                with pytest.raises(httpx.TransportError):
+                    await exchange
+    finally:
+        await runner.cleanup()
+    [(agent, body)] = requests
+    assert agent.startswith("python-httpx/")
     assert (body["code"], body["code_verifier"]) == ("test\ncode", "test-verifier")
+    args = (tmp_path / "args").read_text()
+    assert setup_token.TOKEN_URL in args
     for secret in ("test-verifier", "test-state", GRANT["access_token"], GRANT["refresh_token"]):
         assert secret not in args + caplog.text
 
@@ -141,7 +167,7 @@ async def test_a_missing_computer_cannot_contact_claude_or_launch_in_the_worker(
     client = Mock(side_effect=AssertionError)
     monkeypatch.setattr(httpx, "AsyncClient", client)
     with pytest.raises(httpx.TransportError):
-        await setup_token.mint("code", "state", "verifier", link=None)
+        await setup_token.mint("code", "state", "verifier", target=None)
     client.assert_not_called()
     sandbox = SimpleNamespace(provider=SimpleNamespace(recreatable=False))
     with pytest.raises(ClaudeTurnFailed) as failed:
@@ -153,10 +179,11 @@ async def test_a_missing_computer_cannot_contact_claude_or_launch_in_the_worker(
 async def test_vm_save_and_validation_share_the_connection_and_recheck_consent(hosted):
     hosted.computers.append(hosted.cloud)
     home = saved.SavedHome("user")
-    async with home.ready() as link:
-        assert isinstance(link, SandboxLink) and link.runtime is hosted.runtime and hosted.attached == ["vm"]
+    async with home.ready() as target:
+        assert target.ssh_id is None
+        assert isinstance(target.link, SandboxLink) and target.link.runtime is hosted.runtime and hosted.attached == ["vm"]
         async with home.placed("candidate", held=AsyncMock(return_value=True), retryable=False) as launcher:
-            assert await launcher.machine.link() is link
+            assert await launcher.machine.link() is target.link
             assert launcher.token_file is None and (await launcher.credential.read()).secret == "candidate"
             hosted.allowed.return_value = False
             with pytest.raises(ClaudeTurnFailed):
@@ -185,14 +212,14 @@ async def test_background_check_uses_installed_cli_and_refuses_a_replaced_row(ho
 
 
 async def test_an_own_computer_with_a_separate_sign_in_is_skipped(hosted, monkeypatch, tmp_path):
-    hosted.computers.extend(dict(kind="ssh", status="running", computer_id=str(uuid.uuid4())) for _ in range(2))
+    hosted.computers.extend(dict(kind="ssh", status="running", computer_id=str(uuid.uuid4()), provider_ref=f"ref{i}") for i in range(2))
     link = local_link(HOME=str(tmp_path))
     machine = Machine(AsyncMock(return_value=link), lambda: str(tmp_path))
     monkeypatch.setattr(machines, "machine_of", AsyncMock(return_value=machine))
     monkeypatch.setattr(machine_token, "machine_state", AsyncMock(side_effect=[MachineState("file"), MachineState("none")]))
     monkeypatch.setattr(launchers, "tunnels_for", AsyncMock(return_value={}))
     async with saved.SavedHome("user").ready() as ready:
-        assert ready is link
+        assert ready.link is link and ready.ssh_id == "ref1"
     assert machines.machine_of.await_count == 2
 
 
@@ -254,8 +281,8 @@ async def test_a_full_computer_is_passed_over_before_the_code_is_spent(hosted, m
     mint.assert_not_awaited()
     hosted.computers.append({**hosted.cloud, "computer_id": "free"})
 
-    async def exchange(*args, link):
-        assert hosted.slots == ["free"] and await home.remote.machine.link() is link
+    async def exchange(*args, target):
+        assert hosted.slots == ["free"] and await home.remote.machine.link() is target.link
         raise httpx.TransportError("endpoint unavailable")
 
     mint.side_effect = exchange

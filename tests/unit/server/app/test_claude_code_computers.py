@@ -762,7 +762,8 @@ async def test_a_signed_in_token_is_placed_with_its_account(client, world):
     assert response.status_code == 200, response.text
     assert response.json() == _entry("signed_in", "machine", "user@example.com", "2027-10-29T00:00:00Z")
     assert mint.await_args.args == ("code", "state-1", "verifier")
-    assert mint.await_args.kwargs["link"] is world.handle.link.return_value
+    target = mint.await_args.kwargs["target"]
+    assert target.link is world.handle.link.return_value and target.ssh_id == "ref"
     assert world.machine.token == MINTED.access_token
 
 

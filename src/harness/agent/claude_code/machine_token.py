@@ -114,6 +114,19 @@ def word(s: str) -> str:
     return f"$'{escaped}'"
 
 
+def exchange_command(script: str, url: str, *, ssh_id: str | None) -> str:
+    """Run isolated from the workspace's imports. An SSH login's PATH
+    does not include the Python that LangAlpha prepared for this computer."""
+    from harness.core.sandbox.providers._ssh_bootstrap import COMPUTERS, RUNS_ON_SH
+
+    args = f"-IB -c {word(script)} {word(url)}"
+    if ssh_id is None:
+        return f"exec python3 {args} 2>/dev/null"
+    select = f'D="$HOME/{COMPUTERS}/"{shlex.quote(ssh_id)}\n{RUNS_ON_SH}'
+    command = select + f'[ -n "$r" ] && exec "$r/venv/bin/python" {args}'
+    return f"exec bash --noprofile --norc -c {word(command)} 2>/dev/null"
+
+
 async def _capped(link: Link, stream: Any) -> bytes:
     """``stream`` to its end, failing once it passes ``OUTPUT_CAP``."""
     out = bytearray()
