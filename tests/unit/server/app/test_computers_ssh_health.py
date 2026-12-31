@@ -24,6 +24,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from httpx import ASGITransport, AsyncClient
 
+from src.server.models.computer_ssh import ComputerLimits
+from src.server.services import computer_limits
 from tests.conftest import create_test_app
 
 TUNNEL = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -380,6 +382,47 @@ class TestDiagnostics:
 
         assert resp.status_code in (403, 404)
         db["ask"].assert_not_awaited()
+
+
+class TestLimits:
+    URL = f"/api/v1/computers/{COMPUTER_ID}/ssh/limits"
+
+    @pytest.fixture
+    def linux(self, sample_computer_dict):
+        computer = sample_computer_dict(
+            computer_id=COMPUTER_ID,
+            kind="ssh",
+            provider_config={"tunnel": TUNNEL, "helper": True, "os": "Linux"},
+        )
+        with patch("src.server.app.computers.get_computer", AsyncMock(return_value=computer)):
+            yield computer
+
+    @pytest.mark.asyncio
+    async def test_only_the_limit_named_changes_and_open_pages_hear_of_it(self, client, db, linux):
+        now = ComputerLimits(memory_gb=8)
+        with patch.object(computer_limits, "change", AsyncMock(return_value=now)) as change:
+            resp = await client.patch(self.URL, json={"cores": None})
+
+        assert (resp.status_code, resp.json()) == (200, {"memory_gb": 8, "cores": None})
+        assert change.await_args.args[1] == {"cores": None}
+        db["told"].assert_awaited_once_with("test-user-123", {"type": "computer_health"})
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("outcome", [computer_limits.LimitsRefused(), None])
+    async def test_limits_not_taken_are_a_conflict(self, client, db, linux, outcome):
+        with patch.object(computer_limits, "change", AsyncMock(side_effect=[outcome])):
+            resp = await client.patch(self.URL, json={"cores": 2})
+
+        assert resp.status_code == 409
+        db["told"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_machine_that_cannot_be_limited_is_not_asked(self, client, db, owned):
+        with patch.object(computer_limits, "change", AsyncMock()) as change:
+            resp = await client.patch(self.URL, json={"cores": 2})
+
+        assert resp.status_code == 409
+        change.assert_not_awaited()
 
 
 class TestKeepAwake:

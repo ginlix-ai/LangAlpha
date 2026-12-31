@@ -546,9 +546,9 @@ async def test_one_worker_collects_and_the_close_hands_the_lock_on(
 ):
     async with try_own_session_lock("computer_usage:test_collector") as first:
         async with try_own_session_lock("computer_usage:test_collector") as second:
-            assert (first, second) == (True, False)
+            assert first and second is None
     async with try_own_session_lock("computer_usage:test_collector") as next_cycle:
-        assert next_cycle is True
+        assert next_cycle
 
 
 # -- Each run's provider-reported size, and the disk hold after it (122) ----

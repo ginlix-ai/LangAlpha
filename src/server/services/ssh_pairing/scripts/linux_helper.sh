@@ -62,6 +62,7 @@ ExecStart="%h/.langalpha/helpers/$deployment/current/langalpha-helper" run --dir
 Restart=always
 RestartSec=5
 KillMode=process
+OOMPolicy=continue
 [Install]
 WantedBy=default.target
 UNIT
@@ -88,6 +89,8 @@ set -eu
 systemctl --user disable --now $unit-update 2>/dev/null || :
 systemctl --user disable --now $unit
 rm -f "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit.service" "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit-update.service"
+rm -f "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit.service.d/50-langalpha.conf"
+rmdir "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit.service.d" 2>/dev/null || :
 systemctl --user daemon-reload
 rm -rf -- "\$HOME/.langalpha/helpers/$deployment"
 REMOVE

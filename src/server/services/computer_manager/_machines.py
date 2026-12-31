@@ -1304,28 +1304,14 @@ class MachineLifecycleMixin:
         )
 
     def _read_machine_facts_soon(self, computer_id: str, kind: str, runtime: Any) -> None:
-        """Read what a whole machine (``MACHINE_KINDS``) says of itself (its
-        system and hardware) and keep it for its details. Off the start's path, since only
-        the Computers dialog reads it; a failure keeps the last reading."""
-        from harness.core.sandbox.providers.ssh import MACHINE_FACTS_SCRIPT, read_machine
-        from src.server.database.computer import record_machine_facts
-        from src.server.services.ssh_computers import machine_config
+        """Read what a whole machine (``MACHINE_KINDS``) says of itself, off the
+        start's path."""
+        from src.server.services.machine_facts import read_machine_facts
 
-        if kind not in MACHINE_KINDS:
-            return
-
-        async def read() -> None:
-            try:
-                result = await runtime.exec(MACHINE_FACTS_SCRIPT, timeout=30)
-                model, machine = read_machine(result.stdout or "")
-                if machine:
-                    await record_machine_facts(computer_id, machine_config(model, machine))
-            except Exception as e:  # noqa: BLE001 - display data, never worth a start
-                logger.info(f"Could not read the machine facts of computer {computer_id}: {e}")
-
-        task = asyncio.create_task(read())
-        self._facts_tasks.add(task)
-        task.add_done_callback(self._facts_tasks.discard)
+        if kind in MACHINE_KINDS:
+            task = asyncio.create_task(read_machine_facts(computer_id, runtime))
+            self._facts_tasks.add(task)
+            task.add_done_callback(self._facts_tasks.discard)
 
     async def _start_machine(
         self,

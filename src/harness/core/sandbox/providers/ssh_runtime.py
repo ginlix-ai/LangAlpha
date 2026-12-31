@@ -289,11 +289,6 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
         result = await self._script(link, script, timeout=timeout, long=True)
         return self._checked_stdout(result)
 
-    async def run_on_machine(self, script: str, *, timeout: float) -> str:
-        """A script's output, for work on the machine itself: it runs whether
-        or not the computer there is started, which ``exec`` refuses."""
-        return await self._run_transfer(await self._link(), script, timeout=timeout)
-
     async def stage_file(self, artifact: Artifact, *, timeout: int) -> None:
         """Put a release file in the machine's ``~/.langalpha/downloads``,
         verified, from the mirror or else from this server's copy."""

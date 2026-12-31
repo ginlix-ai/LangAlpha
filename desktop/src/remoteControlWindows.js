@@ -11,6 +11,7 @@ const store = require('./store')
 const { parseState, toStatus, menuState } = require('./remoteControlState')
 const { account, pairingUrl, show, askNatively, createConsent } = require('./remoteControlConsent')
 const pc = require('./windowsPc')
+const memory = require('./windowsMemory')
 
 // ---------------------------------------------------------------------------
 // Remote control of this PC (Preview).
@@ -41,6 +42,8 @@ const TIMING = {
   setup: 20 * 60_000,
   /** For the setup script itself to arrive, whole. */
   download: 60_000,
+  /** For all of Linux to stop. */
+  stop: 60_000,
   /** For the fix, the pause and the disconnect. */
   tool: 10 * 60_000,
   /** How long a yes holds for the restart it waits on. */
@@ -109,6 +112,7 @@ async function fetchText(url) {
 /** The same calls as a Mac's (remoteControl.js); the options are what a test stands in for. */
 function createWindowsRemoteControl({
   root = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'langalpha-computers'),
+  home = os.homedir(),
   run = pc.runUnseen,
   download = fetchText,
   // What the page keeps for after the restart sits in memory for a while, and a
@@ -437,6 +441,56 @@ function createWindowsRemoteControl({
     return status()
   }
 
+  /** What Windows gives Linux of this PC's memory, null where its settings cannot be read. */
+  function linuxMemory() {
+    try {
+      return { ...memory.bounds(), share: memory.shareIn(memory.readConfig(home)) }
+    } catch (err) {
+      console.warn(`[remote] could not read Windows' settings for Linux: ${err.message}`)
+      return null
+    }
+  }
+
+  /**
+   * Gives Linux `gb` of this PC's memory, or with null what Windows would. All of
+   * Linux stops for it, the person's own included, so they agree first to what is
+   * running. Where ours does not start with the new one, only this setting goes
+   * back: the file is theirs, and may have been edited meanwhile.
+   */
+  async function setLinuxMemory(gb, { win } = {}) {
+    const has = linuxMemory()
+    if (!has || !(gb === null || (Number.isInteger(gb) && gb >= has.least && gb <= has.most))) return { ok: false, error: 'kept' }
+    const { code, stdout } = await wsl(['-l', '--running', '-q'])
+    // Not the same as none, which is an empty list: the person would not hear what stops.
+    if (code !== 0) return { ok: false, error: 'kept' }
+    const running = pc.namesIn(stdout)
+    // An environment of theirs that the agent works in is theirs to hear of too.
+    const theirs = running.filter((name) => !(seen.place?.own && name === seen.place.name))
+    const agreed = await consent.ask(() => askNatively(win, {
+      title: t('remotePc.memory.title'),
+      message: gb === null ? t('remotePc.memory.messageWindows') : t('remotePc.memory.message', { gb: String(gb) }),
+      detail: theirs.length ? t('remotePc.memory.detailRunning', { names: theirs.join(', ') }) : t('remotePc.memory.detail'),
+      yes: t('remotePc.memory.yes'),
+    }))
+    if (!agreed) return { ok: false, error: 'cancelled' }
+    // One that is paused stays so, with nothing of ours to come back.
+    const restartLinux = async () =>
+      (await wsl(['--shutdown'], timing.stop)).code === 0
+      && ['ok', 'paused'].includes((await runTool(server, 'fix.ps1'))?.name)
+    const error = await alone(async () => {
+      goneSince = now()
+      const putBack = memory.change(gb, home)
+      if (await restartLinux()) return null
+      const back = putBack()
+      await restartLinux()
+      return back ? 'kept' : 'failed'
+    }).catch((err) => {
+      console.warn(`[remote] could not change Linux's memory: ${err.message}`)
+      return 'failed'
+    })
+    return error === null ? { ok: true } : { ok: false, error: error ?? 'busy' }
+  }
+
   function confirmResume(win) {
     return askNatively(win, {
       title: t('remote.resumeTitle'),
@@ -478,6 +532,8 @@ function createWindowsRemoteControl({
     pause,
     resume,
     restartComputer,
+    linuxMemory,
+    setLinuxMemory,
     menuState: () => menuState(status()),
     watch,
     unwatch,

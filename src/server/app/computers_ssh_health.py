@@ -7,6 +7,7 @@ Endpoints:
 - POST /api/v1/computers/{computer_id}/ssh/diagnostics (the owner's ask)
 - GET  /api/v1/computers/{computer_id}/ssh/diagnostics (what came back)
 - PUT  /api/v1/computers/{computer_id}/ssh/keep-awake (the owner's choice)
+- PATCH /api/v1/computers/{computer_id}/ssh/limits (the owner's choice)
 - PUT  /api/v1/computers/{computer_id}/ssh/helper-updates (the owner's choice)
 
 A helper whose tunnel cannot come up has no control channel to say why, so
@@ -38,6 +39,7 @@ from src.server.database import helper_updates
 from src.server.database import ssh_tunnel_health as health_db
 from src.server.database import ssh_tunnels as tunnels_db
 from src.server.models.computer_ssh import (
+    ComputerLimits,
     ComputerSSHDiagnostics,
     ComputerSSHDiagnosticsAsked,
     ComputerSSHDiagnosticsRequest,
@@ -46,6 +48,7 @@ from src.server.models.computer_ssh import (
     HelperReport,
 )
 from src.server.ports.thread_lifecycle_feed import publish_user_event
+from src.server.services import computer_limits
 from src.server.services.ssh_tunnel_status import HEALTH_EVENT
 from src.server.services.ssh_tunnel_report import signed_text, verifies
 from src.server.services.ssh_tunnel_reach import not_connected_for, tunnel_of
@@ -238,6 +241,37 @@ async def set_keep_awake(
             status_code=409, detail="This machine's connection was removed."
         )
     return Response(status_code=204)
+
+
+@router.patch("/{computer_id}/ssh/limits", response_model=ComputerLimits)
+async def change_limits(
+    computer_id: str, body: ComputerLimits, x_user_id: CurrentUserId
+) -> ComputerLimits:
+    """The most of the machine the agent may use. A limit left out stays as it
+    is, and null lifts one. The person's to make, so a computer's own token is
+    refused. A machine's choice: every computer on its tunnel shares it.
+
+    The machine takes them before this answers, its running work included:
+    work over a new memory limit is ended. 409 for a machine that cannot be
+    limited, or that did not take these, which then keeps the ones it had, and
+    503 for one that is not connected.
+    """
+    computer = await computers.owned_computer(computer_id, x_user_id)
+    if not computer_limits.available(computer):
+        raise HTTPException(status_code=409, detail="This computer can't be limited.")
+    changes = body.model_dump(exclude_unset=True)
+    async with computers._computer_action_errors("limit", computer_id):
+        try:
+            limits = await computer_limits.change(computer, changes)
+        except computer_limits.LimitsRefused:
+            raise HTTPException(
+                status_code=409, detail="This machine's Linux can't set these limits."
+            ) from None
+    if limits is None:
+        raise HTTPException(status_code=409, detail="This machine's connection was removed.")
+    logger.info(f"Changed computer {computer_id} limits by {changes} for user {x_user_id}")
+    await publish_user_event(x_user_id, {"type": HEALTH_EVENT})
+    return limits
 
 
 @router.put("/{computer_id}/ssh/helper-updates", status_code=204)

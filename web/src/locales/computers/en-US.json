@@ -233,6 +233,21 @@
       "folder": "Folder",
       "gb": "{{count}} GB"
     },
+    "limits": {
+      "title": "What the agent can use",
+      "all": "All {{all}}",
+      "none": "No limit",
+      "upTo": "Up to {{most}}",
+      "hint": "Takes effect right away. A task that goes over the memory limit is stopped, and the computer stays connected.",
+      "failed": "Couldn't change what the agent can use",
+      "share": "Memory for Linux",
+      "shareWindows": "Half (default)",
+      "shareHint": "How much of this PC's {{total}} Windows lends to Linux, for every Linux on it. Changing it restarts Linux.",
+      "shareChanging": "Confirm in the window that opened. Linux then takes up to a minute to restart.",
+      "shareFailed": "Couldn't change the memory for Linux",
+      "shareBusy": "This PC is still being set up. Try again in a minute.",
+      "shareKept": "The setting is back to what it was."
+    },
     "prepare": {
       "blocksWorkspace": "{{name}} is being prepared. You can create a workspace on it once it's ready.",
       "readyTitle": "{{name}} is ready",

@@ -240,6 +240,11 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         """``_run`` for a script that may take long, off any channel others wait for."""
         return await self._run(link, script, timeout=timeout)
 
+    async def run_on_machine(self, script: str, *, timeout: float) -> str:
+        """A script's output, for work on the machine itself: it runs whether
+        or not the computer there is started, which ``exec`` refuses."""
+        return await self._run_transfer(await self._link(), script, timeout=timeout)
+
     def _checked_stdout(self, result: ScriptResult) -> str:
         if result.exit_code != 0:
             detail = (result.stderr or result.stdout).decode(errors="replace").strip()

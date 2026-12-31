@@ -163,4 +163,31 @@ async def repoint_computer_machine(
                     old_root=None,
                     backed_up=row.get("files_backup") is not False,
                 )
+            if row is not None:
+                await _carry_limits(cur, computer_id, expected_provider_config, provider_config)
     return dict(row) if row else None
+
+
+async def _carry_limits(
+    cur, computer_id: str, old: Dict[str, Any], new: Dict[str, Any]
+) -> None:
+    """Take what the owner lets the agent use of the machine to the tunnel it
+    was paired again on, unless another computer is on that one already."""
+    if not old.get("tunnel") or not new.get("tunnel") or old["tunnel"] == new["tunnel"]:
+        return
+    await cur.execute(
+        """
+        UPDATE ssh_tunnels t
+        SET limits = was.limits, limits_settled_for = NULL
+        FROM ssh_tunnels was
+        WHERE t.tunnel_id = %(new)s::uuid AND was.tunnel_id = %(old)s::uuid
+          AND t.limits IS NULL AND was.limits IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM computers other
+              WHERE other.provider_config->>'tunnel' = %(new)s::text
+                AND other.computer_id <> %(computer_id)s
+                AND other.status <> 'deleted'
+          )
+        """,
+        {"new": new["tunnel"], "old": old["tunnel"], "computer_id": computer_id},
+    )

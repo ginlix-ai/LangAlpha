@@ -199,6 +199,12 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
   /** Restart the PC, once the user agrees in a native dialog. Windows only: false elsewhere. */
   restartComputer: () => ipcRenderer.invoke('shell:restart-computer'),
 
+  /** What Windows gives Linux of this PC's memory, in GB: `{ total, least, most, share }`, `share` null for Windows' own half. Null elsewhere. */
+  getLinuxMemory: () => ipcRenderer.invoke('shell:linux-memory'),
+
+  /** Change it, null for Windows' own. Every Linux on the PC restarts, once the user agrees in a native dialog. */
+  setLinuxMemory: (gb) => ipcRenderer.invoke('shell:set-linux-memory', gb),
+
   /** Turn the helper off and delete its folder, keys and tunnel with it. Safe to repeat. */
   disableRemoteControl: () => ipcRenderer.invoke('shell:remote-control-disable'),
 

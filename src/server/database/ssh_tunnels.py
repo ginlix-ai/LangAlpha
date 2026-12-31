@@ -112,7 +112,7 @@ _COLUMNS = (
     "username, host_key, port, created_at, paired_at, "
     "helper_version, helper_os, health, health_detail, health_since, unclean_runs, "
     "drops, slow_at, "
-    "reported_at, keep_awake, "
+    "reported_at, keep_awake, limits, "
     "helper_auto_update, helper_install, helper_update_failed, "
     f"connected_at, disconnected_at, seen_at, {LIVE_SQL} AS live, "
     f"CASE WHEN {_PAIRED_ELSEWHERE} THEN 'paired_elsewhere' "

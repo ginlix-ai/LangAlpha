@@ -123,7 +123,15 @@
     "notPaused": "无法暂停远程控制",
     "notConnected": "这台电脑未连接",
     "gone": "这个 Linux 环境已不在这台电脑上。",
-    "noReason": "请重启这台电脑，然后重试。"
+    "noReason": "请重启这台电脑，然后重试。",
+    "memory": {
+      "title": "Linux 内存",
+      "message": "最多给 Linux 分配这台电脑的 {{gb}} GB 内存？",
+      "messageWindows": "由 Windows 决定分给 Linux 多少内存？",
+      "detail": "这台电脑上的所有 Linux 都会重启，Agent 在这台电脑上运行的任务会中断。",
+      "detailRunning": "这台电脑上的所有 Linux 都会重启。以下环境正在运行，它们和其中打开的内容都会停止：{{names}}。Agent 在这台电脑上运行的任务也会中断。",
+      "yes": "重启 Linux"
+    }
   },
   "tray": {
     "portfolio": "持仓",

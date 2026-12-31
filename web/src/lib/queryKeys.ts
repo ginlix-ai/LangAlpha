@@ -297,6 +297,7 @@ export const queryKeys = {
     all:           ['desktop'],
     finder: (account: string | null) => [...queryKeys.desktop.all, 'finder', account],
     remoteControl: () => [...queryKeys.desktop.all, 'remote-control'],
+    linuxMemory: () => [...queryKeys.desktop.all, 'linux-memory'],
   },
   threads: {
     all:         ['threads'],

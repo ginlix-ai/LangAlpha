@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, List, Literal, Optional, get_args
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from harness.core.sandbox.runtime import RuntimeHealth
 from src.config.product import get_product
@@ -22,6 +22,15 @@ class ComputerSSHKeyResponse(BaseModel):
             "authorized_keys, run once on the machine"
         )
     )
+
+
+class ComputerLimits(BaseModel):
+    """The most of a machine its agent may use; None leaves that unlimited."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    memory_gb: Optional[int] = Field(None, ge=2, le=4096)
+    cores: Optional[int] = Field(None, ge=1, le=1024)
 
 
 class ComputerRuntimeChoice(BaseModel):
@@ -573,6 +582,13 @@ class ComputerSSHInfo(BaseModel):
     cpu: Optional[str] = Field(None, description="The processor as the system names it")
     cores: Optional[int] = None
     memory_bytes: Optional[int] = None
+    limits: Optional[ComputerLimits] = Field(
+        None,
+        description=(
+            "The most of the machine the agent may use, as its owner chose; "
+            "null where the machine cannot be limited"
+        ),
+    )
     runtime_note: Optional[ComputerSSHRuntimeNote] = Field(
         None, description="A Python update that did not install; null when there is none"
     )

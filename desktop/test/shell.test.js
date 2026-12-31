@@ -1886,12 +1886,12 @@ describe('the bridge says what the shell can do', () => {
     const callable = Object.keys(bridge).filter((k) => typeof bridge[k] === 'function').sort()
     assert.deepEqual(callable, [
       'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
-      'enableRemoteControl', 'finder', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
+      'enableRemoteControl', 'finder', 'getBrowserPage', 'getDesktopSettings', 'getLinuxMemory', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
       'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserKey', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onRemoteControlProgress', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
       'restartComputer', 'restartRemoteControl',
-      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',
+      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setLinuxMemory', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',
       'showBrowser',
     ])
   })

@@ -86,6 +86,9 @@ export interface ComputerSsh {
   cpu?: string | null;
   cores?: number | null;
   memory_bytes?: number | null;
+  /** The most of the machine its agent may use, null each where unlimited.
+   *  Null on a machine that cannot be limited, and from an older server. */
+  limits?: ComputerLimits | null;
   /** What the owner should know of our key's line on the machine, as the
    *  server words it: that it cannot carry a restriction the service asks of
    *  it. Null when there is nothing to say, and from an older server. */
@@ -93,6 +96,11 @@ export interface ComputerSsh {
   /** A Python update the machine could not take, so it runs on the
    *  environment it had. Null when there is none, and from an older server. */
   runtime_note?: ComputerRuntimeNote | null;
+}
+
+export interface ComputerLimits {
+  memory_gb: number | null;
+  cores: number | null;
 }
 
 export interface ComputerRuntimeNote {

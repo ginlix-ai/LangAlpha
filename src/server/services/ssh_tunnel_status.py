@@ -22,6 +22,9 @@ counts moves nothing; the gateway, which has no feed of its own, stamps the
 tunnel's row instead, and each pass takes the stamps and tells each owner
 (``computer_health``). Taking a stamp clears it, so passes on two workers
 tell an owner once.
+
+A pass also gives each machine that connected anew the limits its owner set on
+what the agent may use of it (``computer_limits``).
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from src.server.database import ssh_tunnels as db
 from src.server.database.computer import computer_advisory_key
 from src.server.database.session_lock import try_session_lock
 from src.server.ports.thread_lifecycle_feed import publish_user_event
+from src.server.services import computer_limits
 from src.server.services.account import refuse_machine_use
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
@@ -52,8 +56,9 @@ logger = logging.getLogger(__name__)
 
 PASS_INTERVAL_S = 5.0
 # The user feed event that has the owner's app read their computers again:
-# a helper reported why it cannot connect (the report's route), or its crash
-# count grew, neither of which moves the computer's status.
+# a helper reported why it cannot connect (the report's route), its crash count
+# grew, or the machine has another size or other limits than before, none of
+# which moves the computer's status.
 HEALTH_EVENT = "computer_health"
 # Shorter than the interval, so the next worker's pass is never refused for
 # the one before it.
@@ -267,8 +272,8 @@ class TunnelStatusReconciler:
                 pass
             if not await throttle(_PASS_KEY, 1, _PASS_WINDOW_S):
                 continue
-            # Each on its own, so a pass that fails one still runs the other.
-            for step in (reconcile_once, tell_untold_health):
+            # Each on its own, so a pass that fails one still runs the others.
+            for step in (reconcile_once, tell_untold_health, computer_limits.settle_due):
                 try:
                     await step()
                 except Exception:

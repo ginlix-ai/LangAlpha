@@ -708,6 +708,13 @@ function registerIpc(remote) {
     const win = appWindowOf(event)
     return win && remote.restartComputer ? remote.restartComputer({ win }) : false
   })
+
+  ipcMain.handle('shell:linux-memory', (event) => (appWindowOf(event) && remote.linuxMemory ? remote.linuxMemory() : null))
+
+  ipcMain.handle('shell:set-linux-memory', (event, gb) => {
+    const win = appWindowOf(event)
+    return win && remote.setLinuxMemory ? remote.setLinuxMemory(gb, { win }) : null
+  })
 }
 
 module.exports = { createRemoteControl, registerIpc, writePairing, helperDir, SERVICE_NAME, LOGIN_ITEMS_URL }
