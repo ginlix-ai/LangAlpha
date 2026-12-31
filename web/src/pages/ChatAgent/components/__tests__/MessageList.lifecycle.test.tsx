@@ -199,7 +199,7 @@ describe('MessageContentSegments, immediate fold on stream end', () => {
 
 describe('MessageContentSegments, a call its bubble stopped streaming under', () => {
   it('stays in the live zone until its own record ends, then folds', () => {
-    // A drop mid-command moves the stream to a new bubble, and the call stays
+    // A steer mid-command moves the stream to a new bubble, and the call stays
     // on this one: folded, its row would read as finished while it runs.
     const props = (call: Record<string, unknown>): SegmentsProps => ({
       ...baseProps,

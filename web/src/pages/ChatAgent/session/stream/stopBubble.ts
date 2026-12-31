@@ -1,7 +1,6 @@
 import type { StructuredError } from '@/utils/rateLimitError';
 import type { EarlyEnd, TurnStop } from '@/types/chat';
-import { failAssistantMessage, finalizeAssistantMessage } from './finalizeMessage';
-import { continuationChain, endBearer, holdsContent } from './continuedBubbles';
+import { failAssistantMessage, finalizeAssistantMessage, holdsContent } from './finalizeMessage';
 import { endOpenCalls } from './openCalls';
 import { withoutStreamDrafts } from './toolCallChunks';
 import type { MessageRecord, SetMessages } from '../../hooks/utils/types';
@@ -30,15 +29,6 @@ export function withCallEnd(msg: MessageRecord, reason: string | undefined): Mes
   return { ...msg, stopped: next };
 }
 
-/** Marks how the call streaming to `bubbleId` ended (`reason`). After a drop
- *  that bubble may hold none of the reply and go when its stream ends, so the
- *  mark lands on the one that does. */
-export function markCallEnd(messages: MessageRecord[], bubbleId: string, reason: string | undefined): MessageRecord[] {
-  const byId = new Map(messages.map((msg) => [msg.id as string, msg]));
-  const bearer = endBearer(continuationChain((id) => byId.get(id), bubbleId));
-  return messages.map((msg) => (msg === bearer ? withCallEnd(msg, reason) : msg));
-}
-
 /** How `msg` says its turn ended, once that is the turn's end to tell. A
  *  reply cut short is only while it is the turn's last word: with the turn
  *  running, or more of it below, the model went on, and a failure's own card
@@ -55,9 +45,7 @@ export function withThoughtTokens<T extends MessageRecord>(msg: T, reasoningId: 
   return { ...msg, reasoningProcesses: { ...thoughts, [reasoningId]: { ...thoughts[reasoningId], tokens } } };
 }
 
-// Closes every open thought as handleReasoningSignal closes the current one,
-// since a reconnect starts with no current thought and so cannot name one the
-// dropped stream left open.
+// Closes every open thought as handleReasoningSignal closes the current one.
 function closeThoughts(msg: MessageRecord, completedAt: number, fromBacklog: boolean): Record<string, MessageRecord> {
   const rp: Record<string, MessageRecord> = {};
   for (const [id, val] of Object.entries((msg.reasoningProcesses as Record<string, MessageRecord>) || {})) {
@@ -78,15 +66,11 @@ function closeThoughts(msg: MessageRecord, completedAt: number, fromBacklog: boo
 }
 
 /**
- * Settles the bubbles of a turn whose run ended where its stream could not
- * close what it left open (continuedBubbles.ts). The end lands on the bubble
- * that holds the turn's content: the stream's own, or when a reconnect's
- * bubble holds nothing yet, the nearest bubble it continues that does, and the
- * first of them when none does. A stop or a failure cuts the model call off
- * with none of the closes a finished one sends, so the thoughts it left open
- * close on every bubble of the chain, which after a drop no stream can close
- * any more, and the calls it left out end; the partial tool call it was writing is dropped,
- * since it never ran.
+ * Settles the bubble of a turn whose run ended where its stream could not
+ * close what it left open. A stop or a failure cuts the model call off with
+ * none of the closes a finished one sends, so the thoughts it left open close
+ * and the calls it left out end; the partial tool call it was writing is
+ * dropped, since it never ran.
  */
 function settleTurnEnd(
   { assistantMessageId, refs, setMessages }: { assistantMessageId: string; refs: StreamRefs; setMessages: SetMessages },
@@ -98,27 +82,17 @@ function settleTurnEnd(
   const closedAt = fromBacklog ? 1 : Date.now();
   refs.currentReasoningIdRef.current = null;
   setMessages((prev: MessageRecord[]) => {
-    const byId = new Map(prev.map((msg) => [msg.id as string, msg]));
-    const chain = continuationChain((id) => byId.get(id), assistantMessageId);
-    if (chain.length === 0) return prev;
-    const target = endBearer(chain);
-    const settled = new Map(chain.map((msg): [string, MessageRecord] => {
-      const closed = withoutStreamDrafts({
-        ...msg,
-        reasoningProcesses: closeThoughts(msg, closedAt, fromBacklog),
-      });
-      if (msg !== target) return [msg.id as string, msg.isStreaming ? finalizeAssistantMessage(closed, 'disconnected') : closed];
-      return [msg.id as string, settle(closed)];
-    }));
-    return endOpenCalls(prev.map((msg) => settled.get(msg.id as string) ?? msg));
+    if (!prev.some((msg) => msg.id === assistantMessageId)) return prev;
+    return endOpenCalls(prev.map((msg) => (msg.id === assistantMessageId
+      ? settle(withoutStreamDrafts({ ...msg, reasoningProcesses: closeThoughts(msg, closedAt, fromBacklog) }))
+      : msg)));
   });
 }
 
 /**
  * Settles a turn whose run was stopped, wherever the stop came from: this
  * tab's Stop, or a cancel from elsewhere that the stream reports as its
- * `run_end`, which after a drop reaches a reconnect's bubble that may hold
- * none of the reply.
+ * `run_end`.
  */
 export function settleStoppedBubble(
   at: { assistantMessageId: string; refs: StreamRefs; setMessages: SetMessages },

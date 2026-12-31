@@ -294,8 +294,8 @@ function verdictOf(bubbles: readonly ReplyRecord[]): boolean | undefined {
  * turn's opener, which is there before its reply streams, so a reply is never
  * drawn as a bubble and then taken back while it runs.
  *
- * Whether a turn posted is read over all its replies, since a steer or a
- * reconnect splits one. A resume carries on the turn before it, so what that
+ * Whether a turn posted is read over all its replies, since a steer splits
+ * one. A resume carries on the turn before it, so what that
  * turn posted counts as posted.
  */
 export function conversationVoice(

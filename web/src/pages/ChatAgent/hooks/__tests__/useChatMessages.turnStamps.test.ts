@@ -669,11 +669,11 @@ describe('useChatMessages: a view that missed turns stamps the turn the server a
     await waitFor(() => expect(mockReconnect).toHaveBeenCalledTimes(1), { timeout: 3000 });
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
 
-    // The question, the send's bubble and the reconnect's.
+    // The question and the send's bubble, which the reconnect answers in.
     const projected = projectTurns(live(hook) as MessageRecord[]);
     const asked = projected.findIndex((p) => p.message.role === 'user' && p.message.content === 'go on');
     expect(projected.slice(asked).map((p) => [p.message.role, p.turnIndex])).toEqual([
-      ['user', 45], ['assistant', 45], ['assistant', 45],
+      ['user', 45], ['assistant', 45],
     ]);
     expect(turnOfText(live(hook), 'assistant', 'the answer')).toBe(45);
     await showsMissedTurns(hook, server);
@@ -717,7 +717,7 @@ describe('useChatMessages: a view that missed turns stamps the turn the server a
 
     const projected = projectTurns(live(hook) as MessageRecord[]);
     const asked = projected.findIndex((p) => p.message.role === 'user' && p.message.content === 'go on');
-    expect(projected.slice(asked).map((p) => p.turnIndex)).toEqual([45, 45, 45, 45, 45]);
+    expect(projected.slice(asked).map((p) => p.turnIndex)).toEqual([45, 45, 45, 45]);
     expect(turnOfText(live(hook), 'user', 'also cover margins')).toBe(45);
     expect(turnOfText(live(hook), 'assistant', 'covering margins')).toBe(45);
     await showsMissedTurns(hook, server);

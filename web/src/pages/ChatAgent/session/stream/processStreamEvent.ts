@@ -14,7 +14,6 @@ import { readStop, settleFailedBubble, settleStoppedBubble } from './stopBubble'
 import { readStreamFailure } from './streamFailure';
 import { readHomeFallback, stampHomeFallback } from './turnPlacement';
 import { readComputerWait } from '../computerWait';
-import { continuationChain } from './continuedBubbles';
 import { readRetryNotice } from './autoRetry';
 import { noteLiveRun } from '../latestRun';
 import type { StructuredError } from '@/utils/rateLimitError';
@@ -184,14 +183,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
   let heldFor: string | null = null;
   // Whether the turn shows its failure already, which a later internal signal
   // for it (a second frame, the run's closing outcome) must not show again.
-  // After a drop the failure sits on a bubble of the turn's chain
-  // (continuedBubbles.ts), which is all a reconnect's processor, never having
-  // seen the frame, can go by.
+  // After a drop the failure on the bubble is all a reconnect's processor,
+  // never having seen the frame, can go by.
   const turnShowsFailure = (): boolean => {
-    if (failureShown) return true;
-    const read = deps.readMessage;
-    if (!read) return false;
-    return continuationChain((id) => read(id) as AssistantMessage | undefined, assistantMessageId).some((msg) => msg.error);
+    return failureShown || !!(deps.readMessage?.(assistantMessageId) as AssistantMessage | undefined)?.error;
   };
 
   // FIFO queue for matching Task tool call IDs to artifact 'spawned' events.
@@ -258,8 +253,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // Every call's result, a subagent's too, may end the job it ran in its lane.
     if (eventType === 'tool_call_result') syncToolCallResult({ threadId: rt.threadIdRef.current, agent: event.agent ?? 'main', toolCallId: event.tool_call_id }, event.artifact);
 
-    // Track last event ID for reconnection (main lane only)
-    if (event._eventId != null && !isSubagent) {
+    // Track last event ID for reconnection (main lane only). A stream that
+    // asked the user something can still end once the answer has its own, whose
+    // cursor its last frames must not move.
+    if (event._eventId != null && !isSubagent && rt.mainStreamAbortRef?.current === reader) {
       rt.lastEventIdRef.current = event._eventId;
     }
 
