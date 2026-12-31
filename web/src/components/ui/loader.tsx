@@ -2,7 +2,7 @@
 // The curated pre-cleanup set lives in git history: blob 3feea2e434deede55dd8040572d7b957c83f767a
 // (was loader.reference.tsx).
 
-import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useMotionSafe } from "@/lib/reducedMotion";
 import { cn } from "@/lib/utils";
@@ -33,13 +33,14 @@ export interface LoaderProps {
 
 interface Ticker {
   frame: number;
-  listeners: Set<() => void>;
+  listeners: Set<(frame: number) => void>;
   id: ReturnType<typeof setInterval>;
 }
 
 const tickers = new Map<number, Ticker>();
 
-function subscribeFrame(stepMs: number, cb: () => void): () => void {
+/** Calls `draw` with the clock's current frame, then with each new one. */
+function subscribeFrame(stepMs: number, draw: (frame: number) => void): () => void {
   let t = tickers.get(stepMs);
   if (!t) {
     const created: Ticker = {
@@ -47,15 +48,16 @@ function subscribeFrame(stepMs: number, cb: () => void): () => void {
       listeners: new Set(),
       id: setInterval(() => {
         created.frame = (created.frame + 1) % ASCII_FRAMES.length;
-        created.listeners.forEach((l) => l());
+        created.listeners.forEach((l) => l(created.frame));
       }, stepMs),
     };
     t = created;
     tickers.set(stepMs, created);
   }
-  t.listeners.add(cb);
+  t.listeners.add(draw);
+  draw(t.frame);
   return () => {
-    t.listeners.delete(cb);
+    t.listeners.delete(draw);
     if (t.listeners.size === 0) {
       clearInterval(t.id);
       // A later generation may already own this cadence slot (React runs all
@@ -78,19 +80,21 @@ export function Loader({
   // swap, not on-screen movement.
   const motionSafe = useMotionSafe();
   const stepMs = ((motionSafe ? speed : speed * 2.5) / ASCII_FRAMES.length) * 1000;
-  // Stable subscribe identity: an inline closure is a NEW function every
-  // render, and useSyncExternalStore resubscribes whenever it changes — each
-  // frame tick would tear the interval down and rebuild it at frame 0,
-  // freezing the glyph while churning timers.
-  const subscribe = useCallback(
-    (cb: () => void) => subscribeFrame(stepMs, cb),
-    [stepMs],
-  );
-  const frame = useSyncExternalStore(
-    subscribe,
-    () => tickers.get(stepMs)?.frame ?? 0,
-    () => 0,
-  );
+  // The clock writes the glyph itself, never through React: a tick would be an
+  // update every 80ms, and each one restarts the time-sliced render of any
+  // Suspense boundary filling in. Content slower to render than one tick then
+  // never shows while a loader spins, least of all the content it stands for.
+  // The rendered text is constant, so no re-render writes over the frame.
+  const glyph = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const draw = (frame: number) => {
+      // The text node's value, as React would set it: replacing the node would
+      // wake every observer of added and removed nodes on each tick.
+      const text = glyph.current?.firstChild;
+      if (text) text.nodeValue = ASCII_FRAMES[frame];
+    };
+    return subscribeFrame(stepMs, draw);
+  }, [stepMs]);
 
   return (
     <span
@@ -103,10 +107,11 @@ export function Loader({
       style={style}
     >
       <span
+        ref={glyph}
         className="font-mono leading-none tabular-nums"
         style={{ fontSize: size, lineHeight: 1 }}
       >
-        {ASCII_FRAMES[frame % ASCII_FRAMES.length]}
+        {ASCII_FRAMES[0]}
       </span>
       <span className="sr-only">{name}</span>
     </span>
