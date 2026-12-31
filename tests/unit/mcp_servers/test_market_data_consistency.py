@@ -1,5 +1,6 @@
 """Cross-server invariants for the four exported market-data servers."""
 
+import asyncio
 import inspect
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
@@ -398,3 +399,113 @@ async def test_chain_filters_reach_provider_in_both_spellings():
                 assert fetch.await_args.kwargs["strike_price_gte"] == 90
                 assert fetch.await_args.kwargs["strike_price_lte"] == 105
                 assert fetch.await_args.kwargs["limit"] == 20
+
+
+@pytest.fixture
+def limited(monkeypatch):
+    """A server on a quick clock, and a vendor that answers ``allowed`` calls a window."""
+    from mcp_servers import _market
+
+    monkeypatch.setattr(_market, "_LIMIT_MAX_WAIT_S", 0.75)
+    monkeypatch.setattr(_market, "_LIMIT_PAUSES_S", (0.02, 0.04, 0.08, 0.16, 0.3))
+    server = _market.NormalizedMarketServer("probe")
+    used: dict[int, int] = {}
+
+    async def vendor(allowed, *, window=0.4, **refusal):
+        now = int(asyncio.get_running_loop().time() / window)
+        await asyncio.sleep(0.001)
+        used[now] = used.get(now, 0) + 1
+        if used[now] > allowed:
+            return {"error": "rate_limited", "detail": "slow down", **refusal}
+        return {"data": []}
+
+    async def fetch(count, allowed, **kwargs):
+        used.clear()
+        calls = (server._within_limit(lambda: vendor(allowed, **kwargs)) for _ in range(count))
+        answers = await asyncio.gather(*calls)
+        return sum("data" in a for a in answers), sum(used.values())
+
+    return fetch
+
+
+@pytest.mark.asyncio
+async def test_a_wide_fetch_past_the_vendors_limit_still_gets_every_answer(limited):
+    answered, _ = await limited(8, allowed=5)
+    assert answered == 8
+
+
+@pytest.mark.asyncio
+async def test_a_limit_that_stays_is_waited_out_once(limited):
+    assert await limited(4, allowed=0) == (0, 4 + 5)
+    # Known to stand now: each call is asked once and refused at once.
+    assert await limited(4, allowed=0) == (0, 4)
+    assert (await limited(2, allowed=9))[0] == 2
+
+
+@pytest.mark.asyncio
+async def test_calls_made_in_turn_are_refused_as_they_come(limited):
+    assert [await limited(1, allowed=0) for _ in range(3)] == [(0, 1)] * 3
+
+
+@pytest.mark.asyncio
+async def test_a_cooldown_longer_than_a_call_may_wait_is_returned(limited):
+    assert await limited(2, allowed=0, retry_after_seconds=3600) == (0, 2)
+
+
+@pytest.mark.asyncio
+async def test_only_calls_made_at_the_same_time_wait(limited):
+    await limited(4, allowed=9)
+    assert await limited(1, allowed=0) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_call_asked_again_ends_with_the_wait(monkeypatch):
+    from mcp_servers import _market
+
+    monkeypatch.setattr(_market, "_LIMIT_MAX_WAIT_S", 0.2)
+    monkeypatch.setattr(_market, "_LIMIT_PAUSES_S", (0.01,))
+    server = _market.NormalizedMarketServer("probe")
+    refusal = {"error": "rate_limited", "detail": "slow down"}
+    asked = 0
+
+    async def slow_the_second_time():
+        nonlocal asked
+        asked += 1
+        await asyncio.sleep(0.01 if asked <= 2 else 60)
+        return refusal
+
+    async def batch():
+        calls = (server._within_limit(slow_the_second_time) for _ in range(2))
+        assert await asyncio.wait_for(asyncio.gather(*calls), 2) == [refusal, refusal]
+
+    await batch()
+    # The limit is known to stand, though the wait ended inside a call.
+    asked = 0
+    await batch()
+    assert asked == 2
+
+
+@pytest.mark.asyncio
+async def test_a_refusals_own_wait_holds_though_another_call_got_through(monkeypatch):
+    """One server can read from two vendors, each with a limit of its own."""
+    from mcp_servers import _market
+
+    monkeypatch.setattr(_market, "_LIMIT_MAX_WAIT_S", 0.5)
+    monkeypatch.setattr(_market, "_LIMIT_PAUSES_S", (0.01,))
+    server = _market.NormalizedMarketServer("probe")
+    refusal = {"error": "rate_limited", "detail": "slow down"}
+    asked = {"brief": 0, "long": 0}
+
+    async def vendor(name, hint):
+        asked[name] += 1
+        await asyncio.sleep(0.01)
+        if name == "brief" and asked[name] > 1:
+            return {"data": []}
+        return {**refusal, **hint}
+
+    answers = await asyncio.gather(
+        server._within_limit(lambda: vendor("brief", {})),
+        server._within_limit(lambda: vendor("long", {"retry_after_seconds": 3600})),
+    )
+    assert answers == [{"data": []}, {**refusal, "retry_after_seconds": 3600}]
+    assert asked == {"brief": 2, "long": 1}

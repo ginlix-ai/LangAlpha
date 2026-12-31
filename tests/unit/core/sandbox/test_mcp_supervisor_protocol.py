@@ -826,6 +826,7 @@ def test_in_process_stdio_queue_wait_uses_the_call_deadline(monkeypatch):
         def release(self):
             raise AssertionError("an unacquired lock must not be released")
 
+    monkeypatch.setitem(c._SERVER_CONFIGS, "alpha", c._normalize("alpha", {"command": "alpha"}))
     monkeypatch.setattr(c, "_get_server_lock", lambda server: BusyLock())
 
     with pytest.raises(RuntimeError, match="queue_timeout"):
@@ -1074,3 +1075,67 @@ def test_client_missing_config_does_not_use_root_and_can_recover(
     client._require_enabled("own")
     with pytest.raises(RuntimeError, match="not enabled"):
         client._require_enabled("sibling")
+
+
+def _overlapping(limit):
+    backend = FakeBackend({"alpha"})
+    backend.call_limit = lambda server: limit
+    backend.gate = threading.Event()
+    return backend
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_a_server_that_allows_it_is_sent_calls_up_to_its_limit(start_supervisor):
+    backend = _overlapping(2)
+    harness = start_supervisor(backend)
+    for i in range(3):
+        harness.connect().send(_call(i + 1, "alpha"))
+    for _ in range(2):
+        assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+    assert not backend.entered.acquire(timeout=0.2)
+    backend.gate.set()
+    assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_rotation_waits_for_every_overlapped_call_and_holds_the_next(start_supervisor):
+    backend = _overlapping(4)
+    backend._running.add("alpha")
+    harness = start_supervisor(backend)
+    for i in range(2):
+        harness.connect().send(_call(i + 1, "alpha"))
+        assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+
+    backend.fingerprint = "secret-1"
+    harness.connect().send(_call(3, "alpha"))
+    # Not sent to the server about to go, and not the cause of it going early.
+    assert not backend.entered.acquire(timeout=0.3)
+    assert backend.drops == []
+
+    backend.gate.set()
+    assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+    assert backend.drops == ["alpha"]
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_a_waiting_call_hears_heartbeats(start_supervisor, monkeypatch):
+    monkeypatch.setitem(globals(), "HEARTBEAT_S", 0.05)
+    backend = _overlapping(1)
+    harness = start_supervisor(backend)
+    harness.connect().send(_call(1, "alpha"))
+    assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+    waiting = harness.connect()
+    waiting.send(_call(2, "alpha"))
+    time.sleep(0.3)
+    backend.gate.set()
+    assert [f["type"] for f in waiting.frames()][0] == "heartbeat"
+
+
+def test_a_server_already_marked_to_go_is_dropped_once():
+    backend = FakeBackend({"alpha"})
+    backend._running.add("alpha")
+    supervisor = d.Supervisor("unused.sock", backend)
+    supervisor._drops.add("alpha")
+    backend.fingerprint = "secret-1"
+    supervisor._refresh_secrets()
+    assert backend.drops == []

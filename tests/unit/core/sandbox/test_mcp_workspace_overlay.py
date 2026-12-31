@@ -177,9 +177,10 @@ class TestUnionLedger:
         assert ledger["config_version"] == first["config_version"]
         assert orphaned == []
 
-    def test_changing_an_entry_bumps_the_config_version(self, union):
+    @pytest.mark.parametrize("change", [{"command": "uvx"}, {"concurrent_calls": 8}])
+    def test_changing_an_entry_bumps_the_config_version(self, union, change):
         first, _ = union.sync({}, "ws1", {"market": _STDIO_ENTRY})
-        changed = {**_STDIO_ENTRY, "command": "uvx"}
+        changed = {**_STDIO_ENTRY, **change}
 
         ledger, _ = union.sync(first, "ws1", {"market": changed})
 

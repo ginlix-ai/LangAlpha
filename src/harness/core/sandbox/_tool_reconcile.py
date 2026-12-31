@@ -160,6 +160,7 @@ def merge_ledger(ledger, *, root, claim, dir_name, servers, held):
         "relay_timeout",
         "credential_files",
         "auth",
+        "concurrent_calls",
     )
     old_executable = {
         name: {key: entry.get(key) for key in executable_keys if key in entry}
