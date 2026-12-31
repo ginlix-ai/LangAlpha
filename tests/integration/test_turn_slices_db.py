@@ -135,3 +135,20 @@ async def test_run_slices_store_in_one_batch_and_a_rewrite_moves_the_tail(
         ("a:in-1", "a1-moved"),
         ("b:in-0", "b0"),
     ]
+
+
+async def test_a_threads_spans_run_from_each_last_checkpoint_to_its_first(
+    seed_workspace, seed_response, patched_get_db_connection
+):
+    from src.server.database.conversation import turn_slices as slices_db
+
+    thread_id, (r0, r1) = await _thread(seed_workspace, seed_response, 2)
+    await slices_db.upsert_turn_slices(
+        [
+            _turn_row(r0, thread_id, 0, tail="t0"),
+            _turn_row(r1, thread_id, 1, tail="t1"),
+        ]
+    )
+
+    assert await slices_db.get_turn_spans(thread_id) == {"t0": "in-0", "t1": "in-1"}
+    assert await slices_db.get_turn_spans(str(uuid.uuid4())) == {}

@@ -22,6 +22,7 @@ from src.server.services.history import slices
 from src.server.utils.checkpoint_helpers import (
     Boundary,
     interrupt_records,
+    run_tail_id,
     walk_current_branch_boundaries,
 )
 
@@ -325,18 +326,10 @@ class CheckpointHistoryReader:
         Found by the run, not the thread's tip, which a later turn may have
         moved past it or compacted.
         """
-        checkpoint = await self._run_tail_id(thread_id, run_id)
+        checkpoint = await run_tail_id(self._checkpointer, thread_id, run_id)
         if checkpoint is None:
             return None
         return await self._aget_state_at(thread_id, checkpoint)
-
-    async def _run_tail_id(self, thread_id: str, run_id: str) -> str | None:
-        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
-        async for step in self._checkpointer.alist(
-            config, filter={"run_id": run_id}, limit=1
-        ):
-            return step.config["configurable"]["checkpoint_id"]
-        return None
 
     async def aget_task_history(
         self, thread_id: str, task_id: str, at: str | None = None
@@ -407,7 +400,7 @@ class CheckpointHistoryReader:
         anchors, _ = await self.aget_turn_anchors(thread_id)
         anchor = next((a for a in reversed(anchors) if a.run_id == run_id), None)
         if anchor is None and any(a.is_resume for a in anchors):
-            tail = await self._run_tail_id(thread_id, run_id)
+            tail = await run_tail_id(self._checkpointer, thread_id, run_id)
             if tail:
                 anchor = next(
                     (
