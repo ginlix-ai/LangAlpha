@@ -7,7 +7,7 @@
  * or the report still waiting to be read. How one ended when nobody was
  * looking is told by `ComputerMoveOutcomes`.
  */
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, CircleAlert, Undo2 } from 'lucide-react';
 
@@ -22,7 +22,7 @@ import { AnimatePresence } from '@/lib/framer';
 import { monthDay } from '@/lib/format';
 import type { Computer, ComputerCreate, ComputerMove, ComputerMoveTarget } from '@/types/api';
 
-import { runningOnComputer, useStopFirst, type RunningThread } from '../hooks/useComputerActions';
+import { runningOnComputer, useComputerActions, useStopFirst, type RunningThread } from '../hooks/useComputerActions';
 import {
   isComputerMoveOpen,
   isComputerMoveRunning,
@@ -36,16 +36,20 @@ import {
 import { useComputerProviders, useComputers } from '../hooks/useComputers';
 import { useComputerSource } from '../hooks/useComputerSource';
 import { useProviderGate } from '../hooks/useProviderGate';
+import { useThisMacAvailability } from '../hooks/useRemoteControl';
 import { useTierQuota } from '../hooks/useTierQuota';
 import { useShowMove } from '../hooks/useWorkspaceMove';
+import { computerNameTakenMessage } from '../utils/computerName';
 import { liveComputers } from '../utils/computerStatus';
 import { denialMessage } from '../utils/denialMessage';
+import { folderMarkedOwner } from '../utils/sshLimit';
+import { createRefusalMessage } from './addComputer';
 import { backupDay } from './backupAge';
 import { computerOption } from './computerOption';
 import CreateComputerDialog from './CreateComputerDialog';
 import { unsavedReasonLabel } from './filePanel/unsavedReason';
 import { computerMoveTargetName, freeBytes, neededBytes } from './computerMoveText';
-import { providerLabel, providerManagesSpec, providerOptions } from './providerUi';
+import { providerLabel, providerManagesSpec, providerOptions, takesMoveFrom } from './providerUi';
 import { RadioCardGroup } from './radioCardGroup';
 import { SizeRefusal } from './specPicker';
 
@@ -83,7 +87,9 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
   const go = useGoOnWithComputerMove(id);
   const cancel = useCancelComputerMove(id);
   const room = useStopFirst();
-  const busy = start.isPending || go.isPending || cancel.isPending || room.stopping;
+  // A machine of the user's own is added first, then moved to as any other.
+  const { create } = useComputerActions();
+  const busy = create.isPending || start.isPending || go.isPending || cancel.isPending || room.stopping;
 
   const { data: read, isPending } = useComputerMove(id);
   // One under way is shown from the row until it is read. One that had ended
@@ -108,7 +114,8 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
   const { data: needs } = useComputerMoveNeeds(id);
   const sourceOf = useComputerSource(computers, { enabled: true });
   const hosted = providerManagesSpec(computer.kind);
-  const makes = (providerData?.providers ?? []).filter((p) => providerManagesSpec(p.kind) && p.kind !== computer.kind);
+  const makes = (providerData?.providers ?? []).filter((p) => takesMoveFrom(p.kind, computer.kind));
+  const thisMac = useThisMacAvailability({ enabled: true });
   const { data: quota } = useTierQuota({ enabled: true });
   const planGate = useProviderGate(quota);
   // The new one takes a cloud computer's place, and is one more beside a machine of the user's own.
@@ -129,7 +136,15 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
   ];
   const open = options.filter((o) => !o.disabled);
   const [picked, setPicked] = useState<string | null>(null);
-  const selected = open.some((o) => o.value === picked) ? picked : open[0]?.value ?? null;
+  const listRef = useRef<HTMLDivElement>(null);
+  const [added, setAdded] = useState<string | null>(null);
+  // Its row can land below the fold.
+  useEffect(() => {
+    if (added) listRef.current?.querySelector(':checked')?.scrollIntoView?.({ block: 'nearest' });
+  }, [added]);
+  // One just added stays picked while it is set up, rather than hand its place to another.
+  const selected = options.some((o) => o.value === picked) ? picked : open[0]?.value ?? null;
+  const ready = open.some((o) => o.value === selected);
 
   const send = (ask: Ask, stopRunning = false) => {
     cancel.reset();
@@ -153,6 +168,7 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
   };
   const choose = (next: Step) => {
     setRefused(null);
+    create.reset();
     setStep(next);
     // It still waits on the server until another move replaces it.
     if (followed) setLeft(followed);
@@ -174,11 +190,13 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
       ? { at: move.backup_at, target: targetOf(move, computers) }
       : null;
   const notCancelled = isComputerMoveOpen(move) ? cancel.error : null;
+  const nameTaken = create.error ? computerNameTakenMessage(create.error, t) : null;
   const error = notCancelled ? denialMessage(notCancelled, t)
     : !refused || heldByWork || lost ? null : denialMessage(refused.error, t);
 
   // Its form opens over the choices, which step back for it and keep the page dimmed.
-  const settingUp = step === 'setup' && !move && !heldByWork && !lost;
+  // It lays out by whether this Mac is a computer already, so it waits to know.
+  const settingUp = step === 'setup' && thisMac.settled && !move && !heldByWork && !lost;
 
   const close = <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>;
   const main = (label: string, onClick: () => void, disabled = false) => (
@@ -224,12 +242,12 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
       buttons = <>{close}{main(t('computers:computer.move.continue'), () => send({ target: { back: true } }))}</>;
     } else {
       body = (
-        <div className="computer-move-list">
+        <div ref={listRef} className="computer-move-list">
           <RadioCardGroup options={options} value={selected} onChange={setPicked} label={t('computers:computer.move.to')} />
         </div>
       );
       if (options.length === 0) refusal = t('computers:computer.move.nowhere');
-      buttons = <>{close}{main(t('computers:computer.move.continue'), () => (selected === NEW ? choose('setup') : selected && send({ target: { computer_id: selected } })), !selected)}</>;
+      buttons = <>{close}{main(t('computers:computer.move.continue'), () => (selected === NEW ? choose('setup') : selected && send({ target: { computer_id: selected } })), !ready)}</>;
     }
   } else if (isComputerMoveRunning(move)) {
     const total = move.total_count || computer.workspace_count || 0;
@@ -313,12 +331,24 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
             moving={{ title: t('computers:computer.move.title', { name }), computer, replaced: hosted, needsBytes: needs?.new_bytes ?? null }}
             onClose={() => { if (!busy) choose('pick'); }}
             onSubmit={(form, stopFirst) => {
+              if (form.ssh) {
+                create.mutate(form, {
+                  onSuccess: ({ computer_id }) => {
+                    choose('pick');
+                    setPicked(computer_id);
+                    setAdded(computer_id);
+                  },
+                });
+                return;
+              }
               const target = newTarget(form);
               if (target) room.run(stopFirst, () => send({ target }));
             }}
-            onNameEdit={refused ? () => setRefused(null) : undefined}
+            nameError={nameTaken}
+            onNameEdit={refused || nameTaken ? () => { setRefused(null); create.reset(); } : undefined}
+            takeOver={folderMarkedOwner(create.error)}
             busy={busy}
-            error={room.error ? denialMessage(room.error, t) : error}
+            error={room.error ? denialMessage(room.error, t) : create.error && !nameTaken ? createRefusalMessage(create.error, t) : error}
           />
         )}
       </AnimatePresence>

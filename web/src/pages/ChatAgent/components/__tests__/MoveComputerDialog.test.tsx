@@ -23,6 +23,9 @@ vi.mock('../../utils/api', async (importOriginal) => ({
   moveComputer: vi.fn(),
   goOnWithComputerMove: vi.fn(),
   cancelComputerMove: vi.fn(),
+  createComputer: vi.fn(),
+  createSshPairing: vi.fn(() => new Promise(() => {})),
+  probeSsh: vi.fn(),
 }));
 
 import { toast } from '@/components/ui/use-toast';
@@ -178,6 +181,35 @@ describe('MoveComputerDialog', () => {
     await waitFor(() => expect(mock.moveComputer).toHaveBeenCalledWith(
       'a', { new: { kind: 'e2b', name: 'Alpha', resource_tier: 'performance' } }, expect.anything(),
     ));
+  });
+
+  it('adds a machine of their own, and moves there only once it is set up', async () => {
+    mock.getComputerProviders.mockResolvedValue({ providers: [E2B, { kind: 'ssh', default_name: 'SSH', allowed: true }], default: 'daytona' });
+    mock.probeSsh.mockResolvedValue({
+      host_key: 'k', fingerprint: 'SHA256:x', os: 'Linux', arch: 'x86_64', distro: 'Ubuntu 24.04', home: '/home/me', shell: '/bin/bash', is_root: false,
+      has_sudo: true, disk_free_bytes: 50 * G, supported: true, problems: [], suggested_root_dir: '/home/me/langalpha', hostname: 'studio', helper: false,
+    });
+    const studio = computer('c', 'studio', { kind: 'ssh', status: 'starting', provider_ref: null });
+    mock.createComputer.mockImplementation(async () => { computers = [ALPHA, BETA, studio]; return studio; });
+    const { queryClient } = show();
+    await screen.findByText(i18n.t('computer.newComputer'));
+    press(t('continue'));
+    fireEvent.click(await screen.findByRole('radio', { name: i18n.t('computer.provider.sshLabel') }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Set it up by hand' }));
+    fireEvent.change(screen.getByPlaceholderText('ubuntu@203.0.113.10'), { target: { value: 'me@studio' } });
+    press('Connect');
+    // Named as the machine is, not as the computer that moves.
+    expect(await screen.findByDisplayValue('studio')).toBeInTheDocument();
+    press(i18n.t('computer.add'));
+    expect(await screen.findByRole('radio', { name: 'studio' })).toBeChecked();
+    expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
+    expect(mock.createComputer.mock.calls[0][0]).toMatchObject({ kind: 'ssh', ssh: { host: 'studio', username: 'me' } });
+
+    computers = [ALPHA, BETA, { ...studio, status: 'running', provider_ref: 'x' }];
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.computers.lists() }));
+    await waitFor(() => expect(screen.getByRole('button', { name: t('continue') })).toBeEnabled());
+    press(t('continue'));
+    await waitFor(() => expect(mock.moveComputer).toHaveBeenCalledWith('a', { computer_id: 'c' }, expect.anything()));
   });
 
   it('asks again for the computer already made for it, once some of it is there', async () => {

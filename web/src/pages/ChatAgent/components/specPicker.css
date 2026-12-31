@@ -28,6 +28,10 @@
   .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-foot { bottom: 9px; }
   .spec-form .art-frame.is-stage:has(.spec-credits) .art-frame-figure { bottom: 70px; }
   .spec-form .art-frame.is-stage:has(.spec-credits small + small) .art-frame-figure { bottom: 86px; }
+  /* A machine of the user's own stands beside what it answered. */
+  .spec-form-grid .art-frame.is-preview { height: auto; min-height: 150px; }
+  .spec-form-grid .art-frame.is-preview .art-frame-figure { inset: auto 24px; top: 50%; height: 108px; translate: 0 -50%; }
+  .spec-form-grid .art-frame.is-preview .is-tr { max-width: 50%; }
   /* Alone on its stage, the machine is drawn as large as the stage allows. */
   .spec-form .art-frame.is-stage .hosted-machine { width: 100%; height: 100%; }
 }

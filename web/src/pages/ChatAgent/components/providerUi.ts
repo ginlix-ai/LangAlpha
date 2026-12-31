@@ -64,6 +64,15 @@ export function providerConnects(kind: string): boolean {
   return !!providerUi(kind)?.connects;
 }
 
+/**
+ * Whether a computer made on `kind` can take the move of one on `from`. A new
+ * size on the same provider is Change spec's; another machine of the user's
+ * own is another machine.
+ */
+export function takesMoveFrom(kind: string, from: string): boolean {
+  return providerManagesSpec(kind) ? kind !== from : providerConnects(kind);
+}
+
 /** What New computer adds: a machine reached over SSH only where one is on offer. */
 export function newComputerNote(t: Translate, providers: readonly ComputerProviderOption[] | undefined): string {
   return providers?.some((p) => providerUi(p.kind)?.loginKey)
