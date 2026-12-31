@@ -123,7 +123,7 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
     {
       id: 'mac',
       title: t('computer.remoteControl.cardTitle'),
-      description: t('computer.remoteControl.cardDesc'),
+      description: 'macOS',
       on: mac,
     },
     {

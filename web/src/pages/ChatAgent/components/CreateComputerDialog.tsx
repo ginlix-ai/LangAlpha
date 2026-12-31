@@ -22,6 +22,7 @@ import { DESKTOP_DOWNLOAD_URL } from '@/config/supportLinks';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLocale } from '@/hooks/useLocale';
 import { clientOs } from '@/lib/clientOs';
+import { useClientSystem } from '@/lib/clientSystem';
 import { appOnPc, isDesktopShell } from '@/lib/desktop';
 import { useHereT } from '@/lib/hereT';
 import { DesktopDownloadLink } from '@/pages/Plugins/components/DesktopDownloadLink';
@@ -200,6 +201,7 @@ function CreateComputerDialog({
   const gate = moving?.replaced ? { ...planGate, atCap: false } : planGate;
   const { atCap } = gate;
 
+  const system = useClientSystem();
   // This Mac, where the desktop app can pair it and this server can reach it.
   // Once a computer is this Mac the card says so instead of pairing it again,
   // so the card waits for the list to answer that. Where this server could
@@ -220,13 +222,11 @@ function CreateComputerDialog({
 
   const source = sourceOf(picked, providers, thisMacCard, pcCommandCard, gate);
   // Each Mac or PC adds itself, from the app running on it: said under the
-  // cards for the machine this is, or for any, once one over SSH is picked.
+  // cards for the next one, or for any, once one over SSH is picked.
   const appHint = source === 'ssh' && DESKTOP_DOWNLOAD_URL && serverTakesRemoteControl(providerData)
     ? serverTakesWindows(providerData) ? 'computers:computer.remoteControl.anyMachineHint' : 'computers:computer.remoteControl.anyMacHint'
     : source === 'ssh' ? null
-      : thisMacCard === 'needsApp' ? 'computer.remoteControl.needsAppHint'
-        : thisMacCard === 'added' ? 'computers:computer.remoteControl.anotherMacHint'
-          : pcCommandCard && DESKTOP_DOWNLOAD_URL ? 'computers:computer.remoteControl.thisPcHint' : null;
+      : thisMacCard === 'added' ? 'computers:computer.remoteControl.anotherMacHint' : null;
   const hosted = typeof source === 'object' ? source.hosted : null;
   // A provider whose computer is a whole machine (the server's own), sized by
   // itself: no tiers to offer, and drawn as that machine.
@@ -403,8 +403,8 @@ function CreateComputerDialog({
   );
   const options: RadioCardOption<string>[] = [
     ...providerCards.filter((o) => providerManagesSpec(o.value)),
-    ...(thisMacCard ? [thisMacOption(t, thisMacCard, gate)] : []),
-    ...(pcCommandCard ? [thisPcOption(t, gate)] : []),
+    ...(thisMacCard ? [thisMacOption(t, thisMacCard, gate, system)] : []),
+    ...(pcCommandCard ? [thisPcOption(t, gate, system, isDesktopShell())] : []),
     ...providerCards.filter((o) => !providerManagesSpec(o.value)),
   ];
 

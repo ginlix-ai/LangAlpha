@@ -264,7 +264,7 @@ describe('CreateComputerDialog, the providers', () => {
     open();
     await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
     await screen.findByText('on-windows');
-    expect(screen.getByTestId('desktop-app-hint')).toHaveTextContent('To add this PC with no command, get the desktop app and open this form there.');
+    expect(screen.getByRole('link', { name: 'Get the desktop app' })).toHaveAttribute('href', 'https://langalpha.ai/download');
     for (const name of ['Windows', 'Linux', 'Use SSH instead', 'Set it up by hand']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }

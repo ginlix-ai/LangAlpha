@@ -7,6 +7,7 @@
 import type { useTranslation } from 'react-i18next';
 
 import { isPlatformMode } from '@/config/hostMode';
+import { DESKTOP_DOWNLOAD_URL } from '@/config/supportLinks';
 import type { Computer, ComputerProviderOption, WorkspaceQuota } from '@/types/api';
 
 import { underRemoteControl } from '../utils/underRemoteControl';
@@ -205,8 +206,13 @@ export const THIS_MAC_OPTION = 'this-mac';
  */
 export type ThisMacCard = 'offered' | 'added' | 'needsApp';
 
+/** A card's line in a browser: where to get the app that adds this machine. Null for a product with no download page. */
+function getAppLine(t: Translate): Pick<RadioCardOption<string>, 'link'> | null {
+  return DESKTOP_DOWNLOAD_URL ? { link: { label: t('computer.remoteControl.getApp'), href: DESKTOP_DOWNLOAD_URL } } : null;
+}
+
 /** This Mac's or PC's card, after the hosted providers: offered in the desktop app, held in a browser on a Mac. */
-export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGate): RadioCardOption<string> {
+export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGate, system: string | null): RadioCardOption<string> {
   const title = t('computer.remoteControl.thisMacBadge', 'This Mac');
   if (gate.ownMachinesRule !== null) {
     return {
@@ -220,21 +226,21 @@ export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGa
   return {
     value: THIS_MAC_OPTION,
     title,
-    description: state === 'needsApp'
-      ? t('computer.remoteControl.needsApp', 'Needs the desktop app')
-      : t('computer.remoteControl.cardDesc', 'Runs in the background'),
+    ...(state !== 'needsApp'
+      ? { description: system ?? undefined }
+      : getAppLine(t) ?? { description: t('computer.remoteControl.needsApp', 'Needs the desktop app') }),
     note: state === 'added' ? t('computer.remoteControl.alreadyAdded', 'Already added') : null,
     disabled: state !== 'offered',
   };
 }
 
-/** This PC's card, in a browser on Windows, where this server can set one up. */
-export function thisPcOption(t: Translate, gate: ProviderGate): RadioCardOption<string> {
+/** This PC's card, in a browser on Windows, where this server can set one up, or in an app too old to. */
+export function thisPcOption(t: Translate, gate: ProviderGate, system: string | null, inApp: boolean): RadioCardOption<string> {
   const held = gate.ownMachinesRule;
   return {
     value: THIS_PC_OPTION,
     title: t('computer.remoteControl.cardTitlePc', 'This PC'),
-    description: held ?? t('computer.remoteControl.cardDesc', 'Runs in the background'),
+    ...(held !== null ? { description: held } : (!inApp && getAppLine(t)) || { description: system ?? undefined }),
     note: held === null ? null : t('organization.machines.notAllowed'),
     disabled: held !== null,
   };

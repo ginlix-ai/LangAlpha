@@ -398,7 +398,6 @@
       "removeTurnsOff_pc": "Remote control on this PC turns off too. The Linux environment stays until you remove “{{brand}} on this PC” in Windows Settings, under Apps, Installed apps.",
       "anotherMacHint": "To add another Mac, <download>get the desktop app</download> on it and open this form there.",
       "anotherMacHint_pc": "To add another PC, <download>get the desktop app</download> on it and open this form there.",
-      "thisPcHint": "To add this PC with no command, <download>get the desktop app</download> and open this form there.",
       "anyMachineHint": "To add a Mac or Windows PC with no command, <download>get the desktop app</download> on it and open this form there.",
       "anyMacHint": "To add a Mac with no command, <download>get the desktop app</download> on it and open this form there.",
       "linux": {

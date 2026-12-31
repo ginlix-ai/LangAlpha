@@ -637,7 +637,6 @@
     },
     "remoteControl": {
       "cardTitle": "This Mac",
-      "cardDesc": "Runs in the background",
       "alreadyAdded": "Already added",
       "turnOn": "Turn on remote control",
       "tryAgain": "Try again",
@@ -648,7 +647,7 @@
       "asAccount": "as {{account}}",
       "cardTitlePc": "This PC",
       "needsApp": "Needs the desktop app",
-      "needsAppHint": "To add this Mac, <download>get the desktop app</download> and open this form there."
+      "getApp": "Get the desktop app"
     },
     "thisMac": {
       "stopped": "Connection stopped",

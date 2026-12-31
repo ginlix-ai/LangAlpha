@@ -633,7 +633,6 @@
     },
     "remoteControl": {
       "cardTitle": "这台 Mac",
-      "cardDesc": "在后台运行",
       "alreadyAdded": "已添加",
       "turnOn": "开启远程控制",
       "tryAgain": "重试",
@@ -644,7 +643,7 @@
       "asAccount": "以 {{account}} 身份",
       "cardTitlePc": "这台电脑",
       "needsApp": "需要桌面应用",
-      "needsAppHint": "要添加这台 Mac，请<download>下载桌面应用</download>，并在应用中打开此表单。"
+      "getApp": "下载桌面应用"
     },
     "thisMac": {
       "stopped": "连接已停止",

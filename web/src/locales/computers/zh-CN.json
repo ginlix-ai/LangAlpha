@@ -397,7 +397,6 @@
       "removeTurnsOff_pc": "这台电脑上的远程控制也会随之关闭。Linux 环境会保留，直到你在 Windows“设置 > 应用 > 安装的应用”中卸载“{{brand}} on this PC”。",
       "anotherMacHint": "要添加另一台 Mac，请在那台 Mac 上<download>下载桌面应用</download>，并在应用中打开此表单。",
       "anotherMacHint_pc": "要添加另一台电脑，请在那台电脑上<download>下载桌面应用</download>，并在应用中打开此表单。",
-      "thisPcHint": "要添加这台电脑，也可以<download>下载桌面应用</download>，并在应用中打开此表单，无需运行命令。",
       "anyMachineHint": "要添加 Mac 或 Windows 电脑，也可以在那台电脑上<download>下载桌面应用</download>，并在应用中打开此表单，无需运行命令。",
       "anyMacHint": "要添加 Mac，也可以在那台 Mac 上<download>下载桌面应用</download>，并在应用中打开此表单，无需运行命令。",
       "linux": {

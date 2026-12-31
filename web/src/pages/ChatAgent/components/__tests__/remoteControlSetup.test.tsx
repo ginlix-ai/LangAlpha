@@ -21,6 +21,7 @@ const bridge = vi.hoisted(() => {
   return b;
 });
 
+vi.mock('@/lib/clientSystem', () => ({ useClientSystem: () => 'macOS 15.4' }));
 vi.mock('@/config/hostMode', () => ({
   HOST_MODE: 'oss',
   isPlatformMode: false,
@@ -164,7 +165,7 @@ describe('the This Mac option', () => {
       card,
       screen.getByRole('radio', { name: 'Your machine (SSH)' }),
     ]);
-    expect(card).toHaveAccessibleDescription('Runs in the background');
+    expect(card).toHaveAccessibleDescription('macOS 15.4');
     expect(card).not.toBeChecked();
   });
 
