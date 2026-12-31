@@ -587,9 +587,10 @@ async def test_a_revival_count_of_another_type_does_not_fail_the_sweep(thread, d
     assert (await _row(db_conn, odd.job))["payload"]["revived"] == 1
 
 
-async def test_the_revive_scan_can_range_on_the_terminal_age_index(thread, db_conn):
-    """The plan the sweep's own statement gets with sequential scans off: a
-    predicate drifting from the index expression would leave it a seq scan."""
+async def test_the_revive_scan_can_range_on_the_dead_rows_index(thread, db_conn):
+    """The plan the sweep's own statement gets over a kept history: a predicate
+    drifting from the index expression would leave it reading that history.
+    On an empty table the older index on finished jobs costs the same."""
     from src.server.database import pool
     from src.server.database.runs import outbox_alerts
 
@@ -613,11 +614,24 @@ async def test_the_revive_scan_can_range_on_the_terminal_age_index(thread, db_co
     with patch.object(pool, "get_db_connection", _recording_connection):
         assert await outbox_alerts.revive_dead_alerts() == []
 
-    async with db_conn.transaction():
+    async with db_conn.transaction(force_rollback=True):
+        await db_conn.execute(
+            "INSERT INTO hook_outbox (conversation_thread_id, hook_type, idempotency_key,"
+            " status, created_at, completed_at)"
+            " SELECT %s, 'push', gen_random_uuid()::text,"
+            " CASE WHEN n %% 100 = 0 THEN 'dead' ELSE 'done' END,"
+            " NOW() - n * interval '1 minute', NOW() - n * interval '1 minute'"
+            " FROM generate_series(1, 5000) n",
+            (thread.id,),
+        )
+        await db_conn.execute("ANALYZE hook_outbox")
         await db_conn.execute("SET LOCAL enable_seqscan = off")
         cur = await db_conn.execute("EXPLAIN " + sent["sql"], sent["params"])
         plan = [r["QUERY PLAN"] for r in await cur.fetchall()]
-    assert any("idx_hook_outbox_terminal_age" in line for line in plan), plan
+    assert any("idx_hook_outbox_dead" in line for line in plan), plan
+    assert any(
+        "Index Cond" in line and "COALESCE(completed_at, created_at)" in line for line in plan
+    ), plan
 
 
 # ---------------------------------------------------------------------------

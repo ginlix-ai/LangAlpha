@@ -160,11 +160,11 @@ def test_the_revive_sweep_revives_a_market_target_where_finance_runs():
 
 
 @pytest.mark.asyncio
-async def test_the_revive_scan_ranges_on_the_terminal_age_index(
+async def test_the_revive_scan_ranges_on_the_dead_rows_index(
     mock_db_connection, mock_cursor
 ):
-    """``idx_hook_outbox_terminal_age`` indexes this exact expression over
-    done and dead rows; dead for the cool-down, within the window."""
+    """``idx_hook_outbox_dead`` indexes this exact expression over dead
+    rows; dead for the cool-down, within the window."""
     await outbox_alerts.revive_dead_alerts()
 
     sql = _statements(mock_cursor)[-1]

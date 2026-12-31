@@ -137,8 +137,8 @@ async def revive_dead_alerts(
     Only a row dead for ``cooldown_seconds`` comes back, so an old color
     still draining is less likely to kill it again, and ``revived`` counts
     revivals up to ``max_revivals``, so one it keeps killing stays dead. Only
-    rows that died within ``window_seconds`` are read, which keeps the scan
-    on the terminal-age index. ``attempts`` is kept, the fence token. A
+    rows that died within ``window_seconds`` are read, a range of
+    ``idx_hook_outbox_dead``. ``attempts`` is kept, the fence token. A
     single guarded UPDATE, so every worker may run it at once: a second one
     waiting on the row finds it no longer dead. Only an alert something here
     delivers comes back: no executor here would take another."""
