@@ -43,18 +43,22 @@ from .egress_proxy import egress_proxy
 
 logger = logging.getLogger(__name__)
 
-# Signals that indicate Tier 1 content is blocked/empty and needs browser rendering
-_BLOCKED_SIGNALS = [
+# A page naming one of these may need its scripts run to show anything
+_SCRIPT_SIGNALS = ("enable javascript", "please enable js")
+
+# Words a challenge or refusal page carries. So does a finished page with a
+# Cloudflare script tag, a captcha on its newsletter form or an article naming
+# either, so they count only in the title or on a page that shows little text.
+_CHALLENGE_SIGNALS = (
     "cloudflare",
     "just a moment",
     "checking your browser",
-    "enable javascript",
-    "please enable js",
     "ray id",
     "access denied",
     "403 forbidden",
     "captcha",
-]
+)
+_CHALLENGE_MAX_SHOWN_CHARS = 1500
 
 # HTTP statuses where retrying through browser tiers won't help. 401 = auth required;
 # 451 = legal block. 403 is excluded — some Cloudflare configs return 403 to curl_cffi
@@ -95,14 +99,44 @@ def _needs_browser(html_body: str, status: int) -> bool:
     """Detect if HTTP-only fetch returned blocked/empty content needing browser tiers.
 
     Returns True for 4xx/5xx (except terminal blocks handled separately by caller),
-    near-empty bodies, or pages containing block-signal keywords.
+    near-empty bodies, pages asking for JavaScript, or short pages carrying a
+    challenge's words.
     """
     if status >= 400:
         return True
     if not html_body or len(html_body.strip()) < 200:
         return True
     lower = html_body.lower()
-    return any(signal in lower for signal in _BLOCKED_SIGNALS)
+    if any(signal in lower for signal in _SCRIPT_SIGNALS):
+        return True
+    if not _names_a_challenge(lower):
+        return False
+    title, shown = _title_and_shown_chars(html_body)
+    # A refusal can come in the site's full frame of menus, but titles itself.
+    return shown < _CHALLENGE_MAX_SHOWN_CHARS or _names_a_challenge(title.lower())
+
+
+def _names_a_challenge(lower: str) -> bool:
+    return any(signal in lower for signal in _CHALLENGE_SIGNALS)
+
+
+def _title_and_shown_chars(html_body: str) -> tuple[str, int]:
+    """The page's title, and how many characters it shows before any script runs."""
+    from lxml import etree
+    from lxml import html as lxml_html
+
+    try:
+        root = lxml_html.document_fromstring(
+            html_body.encode("utf-8", "replace"),
+            parser=lxml_html.HTMLParser(encoding="utf-8"),
+        )
+    except etree.ParserError:
+        return "", 0
+    shown = root.xpath(
+        "//body//text()[not(ancestor::script or ancestor::style"
+        " or ancestor::noscript or ancestor::template)]"
+    )
+    return root.findtext(".//title") or "", sum(len(" ".join(text.split())) for text in shown)
 
 
 def _needs_stealth(
@@ -200,7 +234,7 @@ class ScraplingCrawler:
                     status=status,
                     failure_kind="rate_limited",
                 )
-            if not _needs_browser(html_body, status):
+            if not await asyncio.to_thread(_needs_browser, html_body, status):
                 title = _extract_title(page)
                 markdown = await asyncio.to_thread(_html_to_markdown, html_body)
                 logger.debug(f"Tier 1 (fast) succeeded for {url}")
@@ -337,7 +371,9 @@ class ScraplingCrawler:
                     if proxy.failure is not None:
                         raise proxy.failure from None
                     raise
-                if proxy.failure is not None and _needs_browser(html_body, status):
+                if proxy.failure is not None and await asyncio.to_thread(
+                    _needs_browser, html_body, status
+                ):
                     raise proxy.failure from None
                 return page, html_body, status
 
