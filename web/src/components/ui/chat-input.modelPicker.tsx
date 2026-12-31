@@ -15,12 +15,13 @@ import { cn } from '@/lib/utils';
 import { llmProviderArt } from '@/lib/providerArt';
 import { isClaudeCodeModel } from '@/lib/claudeCode';
 import { CheckNowFor } from '@/components/modelAccess/PlanCheck';
-import { PickerPlanMeter, type PickerMeter } from '@/components/modelAccess/PlanUsage';
+import { PickerPlanMeter, PickerSubscriptionMeter, type PickerMeter } from '@/components/modelAccess/PlanUsage';
 import type { CheckTarget } from '@/components/modelAccess/usePlanCheck';
 import { isImeComposing } from '@/lib/ime';
 import { focusIsLost } from '@/lib/inputModality';
 import { favoriteSections, type ModelConnection, type ModelGroup } from '@/lib/modelGroups';
 import { isSubscription, subscriptionPayer, type Payer } from '@/lib/modelPayer';
+import { SUBSCRIPTIONS } from '@/api/oauth';
 import { usePayerLabel } from '@/hooks/usePayerLabel';
 import { useAccount } from '@/hooks/useAccount';
 import { MODEL_RULE_COPY, modelsRule } from '@/lib/accountRules';
@@ -314,6 +315,7 @@ function ModelList({
   const headerPayer = view.kind === 'brand' ? view.connection.payer : undefined;
   // The tab's own subscription (Claude Code's) is named by its header already.
   const headerNamesPayer = view.kind === 'brand' && headerPayer === subscriptionPayer(view.group.id);
+  const payerBadge = <PayerBadge payer={headerNamesPayer ? undefined : headerPayer} />;
   const inThread = view.kind === 'favorites' ? view.recent : [];
   // Favorites by who pays, each payer's run kept together by brand; the
   // section's header names the payer, so its rows carry no badge of their own.
@@ -325,6 +327,10 @@ function ModelList({
   const isClaudeCode = (m: string | null) => !!m && isClaudeCodeModel(metadata?.[m]);
   const meter = (view.kind === 'brand' && view.connection.models.some(isClaudeCode))
     || (view.kind === 'favorites' && isClaudeCode(selectedModel)) ? planMeter : undefined;
+  // Likewise a sign-in's plan, over its models. Only one whose use can be read.
+  const listedPayer = view.kind === 'brand' ? headerPayer
+    : view.kind === 'favorites' && selectedModel ? payers[selectedModel] : undefined;
+  const usageOf = SUBSCRIPTIONS.find((s) => s.usage && listedPayer === subscriptionPayer(s.provider))?.provider;
   const favoriteSet = new Set(favorites);
   const marksOf = (m: string) => costMarks(metadata?.[m], payers[m]);
   // The column's heading, over the marks, wherever a row on the tab has some.
@@ -384,6 +390,48 @@ function ModelList({
       onToggleFavorite={onToggleFavorite}
     />
   );
+
+  const label = <span data-slot="menu-label" className="min-w-0 flex-1 truncate">{header}</span>;
+  // Which of the brand's connections is listed, where it has more than one.
+  const connectionSwitch = view.kind === 'brand' && view.group.connections.length > 1 ? (
+    <ToggleButtonGroup
+      aria-label={t('chatView:chat.modelSelector.paidBy')}
+      selectionMode="single"
+      disallowEmptySelection
+      selectedKeys={[view.connection.id]}
+      onSelectionChange={(keys) => {
+        const [next] = keys;
+        if (next !== undefined) setConnectionTab(String(next));
+      }}
+      // One of the segmented controls, which the open card
+      // styles draw without a track (styles/cardStyle.css).
+      data-slot="segmented"
+      className="flex flex-none gap-0.5 rounded-md bg-[var(--color-shell-fill,var(--color-bg-tag))] p-0.5"
+    >
+      {view.group.connections.map((c) => (
+        <ToggleButton
+          key={c.id}
+          id={c.id}
+          className={cn(
+            'rounded px-1.5 py-px text-[0.625rem] font-medium leading-normal text-(--color-text-tertiary) outline-hidden',
+            'data-hovered:text-(--color-text-secondary) data-selected:bg-[var(--color-shell-fill,var(--color-bg-elevated))] data-selected:text-(--color-text-primary)',
+            'data-focus-visible:outline-current',
+          )}
+        >
+          {c.payer ? payerLabel(c.payer) : t('chatView:chat.modelSelector.unbilled')}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  ) : null;
+  // A plan's meter names the payer itself, and takes the switch onto its title's line.
+  const metered = meter ? <PickerPlanMeter meter={meter} beside={connectionSwitch} />
+    : usageOf ? (
+      <PickerSubscriptionMeter
+        provider={usageOf}
+        beside={connectionSwitch}
+        fallback={<>{label}{connectionSwitch ?? payerBadge}</>}
+      />
+    ) : null;
 
   return (
     <>
@@ -467,41 +515,8 @@ function ModelList({
             // The list's gutter too, so the cost heading stands over the marks
             // whether or not a scrollbar takes room beside the rows.
             <div className="flex flex-none items-center gap-2 overflow-hidden px-3 pb-1 pt-2 text-xs text-(--color-text-tertiary) [scrollbar-gutter:stable]">
-              {meter
-                ? <span className="min-w-0 flex-1"><PickerPlanMeter meter={meter} /></span>
-                : <span data-slot="menu-label" className="min-w-0 flex-1 truncate">{header}</span>}
-              {view.kind === 'brand' && view.group.connections.length > 1 ? (
-                <ToggleButtonGroup
-                  aria-label={t('chatView:chat.modelSelector.paidBy')}
-                  selectionMode="single"
-                  disallowEmptySelection
-                  selectedKeys={[view.connection.id]}
-                  onSelectionChange={(keys) => {
-                    const [next] = keys;
-                    if (next !== undefined) setConnectionTab(String(next));
-                  }}
-                  // One of the segmented controls, which the open card
-                  // styles draw without a track (styles/cardStyle.css).
-                  data-slot="segmented"
-                  className="flex flex-none gap-0.5 rounded-md bg-[var(--color-shell-fill,var(--color-bg-tag))] p-0.5"
-                >
-                  {view.group.connections.map((c) => (
-                    <ToggleButton
-                      key={c.id}
-                      id={c.id}
-                      className={cn(
-                        'rounded px-1.5 py-px text-[0.625rem] font-medium leading-normal text-(--color-text-tertiary) outline-hidden',
-                        'data-hovered:text-(--color-text-secondary) data-selected:bg-[var(--color-shell-fill,var(--color-bg-elevated))] data-selected:text-(--color-text-primary)',
-                        'data-focus-visible:outline-current',
-                      )}
-                    >
-                      {c.payer ? payerLabel(c.payer) : t('chatView:chat.modelSelector.unbilled')}
-                    </ToggleButton>
-                  ))}
-                </ToggleButtonGroup>
-              ) : (
-                <PayerBadge payer={headerNamesPayer ? undefined : headerPayer} />
-              )}
+              {metered ?? label}
+              {!metered && (connectionSwitch ?? payerBadge)}
               {/* Over the marks, which end each row at its edge. */}
               {showCosts && (
                 <TaskCostHeading note={t('chatView:chat.modelSelector.costMarksNote')} />

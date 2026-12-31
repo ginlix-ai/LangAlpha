@@ -95,11 +95,11 @@ function SetupRow({ icon, name, detail, status, action, plan, setting }: {
           <span className="text-sm font-medium wrap-break-word" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
           {(detail || pending) && (
             <span data-row-detail className={cn('text-xs', !runs && 'text-pretty wrap-break-word')} style={{ color: 'var(--color-text-tertiary)' }}>
-              {runs ? <UsageDetail text={detail} plan={plan} tail={pending ? 'pending' : status === 'connected' ? 'bars' : null} whole={status === 'limit_reached'} /> : detail}
+              {runs ? <UsageDetail text={detail} plan={plan} maker="claude" tail={pending ? 'pending' : status === 'connected' ? 'bars' : null} whole={status === 'limit_reached'} /> : detail}
             </span>
           )}
         </div>
-        {used && <UsageCells plan={plan} />}
+        {used && <UsageCells plan={plan} maker="claude" />}
         <div className={cn('flex basis-full items-center justify-end gap-3', steps.tail)}>
           {status ? <StatusLabel status={status} className="whitespace-nowrap" /> : <span />}
           {/* Ends at the table's edge, under Check now, whichever action the row has. */}

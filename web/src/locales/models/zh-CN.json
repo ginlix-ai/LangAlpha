@@ -404,6 +404,7 @@
     "limitReached": "已达限额",
     "pending": "下一轮 Claude Code 运行后显示套餐用量",
     "asOf": "截至{{ago}}，来自这个 token 最近一次 Claude Code 请求。在 claude.ai 和你自己的 Claude Code 中的使用也计入。",
+    "asOfChatGPT": "截至{{ago}}，来自 ChatGPT。在 ChatGPT 和 Codex 中的使用也计入。",
     "table": {
       "computer": "电脑",
       "token": "Token",
@@ -414,7 +415,11 @@
       "title": "{{name}} 上的 Claude 套餐",
       "tip": "截至{{ago}}。5 小时将于 {{time5}} 重置，7 天将于 {{time7}} 重置。",
       "empty": "首轮运行后显示用量",
-      "resets": "5 小时将于 {{time5}} 重置，7 天将于 {{time7}} 重置。"
+      "resets": "5 小时将于 {{time5}} 重置，7 天将于 {{time7}} 重置。",
+      "resetsOne": "{{window}}将于 {{time}} 重置。",
+      "tipOne": "截至{{ago}}。{{window}}将于 {{time}} 重置。",
+      "reading": "正在读取用量…",
+      "unread": "ChatGPT 未返回用量"
     },
     "check": {
       "now": "立即检查",

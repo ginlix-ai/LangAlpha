@@ -70,6 +70,9 @@ export const queryKeys = {
     all:    ['oauth'],
     /** One subscription's status, by its short name (`SubscriptionKey`). */
     status: (key: string) => [...queryKeys.oauth.all, key],
+    /** Its plan's use, by the account signed in, so a reconnect to another one
+     *  never shows the last one's. Under its status, which a reconnect refreshes. */
+    usage: (key: string, accountId: string | null) => [...queryKeys.oauth.status(key), 'usage', accountId],
   },
   // What each connected key or subscription can run, read from the provider's
   // own list. `q` narrows a searched list (OpenRouter); '' is the whole list.

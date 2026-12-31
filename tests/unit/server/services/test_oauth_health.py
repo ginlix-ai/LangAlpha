@@ -348,7 +348,7 @@ async def test_waiter_that_times_out_is_transient(store):
 
 
 def _status(row):
-    return OAuthStatus.from_row(row).model_dump(mode="json")
+    return OAuthStatus.from_row(row, "codex-oauth").model_dump(mode="json")
 
 
 def test_status_disconnected():
@@ -358,6 +358,7 @@ def test_status_disconnected():
         "account_id": None,
         "email": None,
         "plan_type": None,
+        "plan_name": None,
         "expires_at": None,
         "needs_reauth_at": None,
         "last_error_code": None,
@@ -373,6 +374,7 @@ def test_status_connected_and_needs_reauth():
     }
     ok = _status(row)
     assert ok["connected"] is True and ok["state"] == "connected"
+    assert ok["plan_name"] == "Plus"
     assert ok["expires_at"] == expires.isoformat()
     assert ok["last_error_code"] is None  # only meaningful while flagged
 

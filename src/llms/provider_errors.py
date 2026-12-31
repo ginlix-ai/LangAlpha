@@ -38,9 +38,11 @@ TERMINAL_REASONS: frozenset[Reason] = frozenset({
     "out_of_credit", "quota_exceeded", "plan_limit", "plan_excludes", "invalid_key", "content_blocked",
 })
 
-#: Codex reports a window in minutes, mapped onto the names Claude gives its
-#: plan's windows (``PlanWindow``), which the plan card words.
-_WINDOW_MINUTES: dict[int, PlanWindow] = {300: "five_hour", 10080: "seven_day"}
+#: Codex's windows by their length in seconds, under the names Claude gives its
+#: plan's (``PlanWindow``), which the plan card and the usage meter word. Never
+#: by the slot one came in: a plan with only a weekly limit (Pro, Business
+#: Premium) reports it as the primary one, where Plus has its 5-hour one.
+CODEX_WINDOWS: dict[int, PlanWindow] = {5 * 3600: "five_hour", 7 * 24 * 3600: "seven_day"}
 
 
 @dataclass(frozen=True)
@@ -204,7 +206,7 @@ def _codex_window(
         slot = max(spent, key=lambda s: reset_of(s) or datetime.min.replace(tzinfo=timezone.utc), default=None)
         minutes = _int(_header(headers, f"x-codex-{slot}-window-minutes")) if slot else None
     until = _codex_reset(error) or (reset_of(slot) if slot else None)
-    return _WINDOW_MINUTES.get(minutes) if minutes is not None else None, until
+    return CODEX_WINDOWS.get(minutes * 60) if minutes is not None else None, until
 
 
 _CODEX_SLOTS = ("primary", "secondary")

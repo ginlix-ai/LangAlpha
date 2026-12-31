@@ -13,7 +13,8 @@ from src.llms.provider_errors import ProviderRefusal, Reason, read_refusal
 from src.server.contracts.status import COMPUTER_NOT_READY, COMPUTER_UNREACHABLE
 from src.server.database import computer as computer_db
 from src.server.services.llm.claude_code import claude_code_refusal
-from src.server.services.llm.payers import plan_display_name, source_payer
+from src.server.services.codex_oauth import plan_name
+from src.server.services.llm.payers import source_payer
 from src.server.services.oauth_health import subscription_token_refusal
 from src.utils.error_text import sanitize_error_text
 
@@ -184,7 +185,8 @@ def plan_limit_detail(
     if named.payer != "subscription" or not named.account:
         return None
     return {
-        "plan": plan_display_name(named.account, refusal.tier),
+        # Only Codex reports a tier.
+        "plan": " ".join(filter(None, (named.account, plan_name(refusal.tier)))),
         "window": refusal.window,
         "until": refusal.until.isoformat() if refusal.until else None,
     }

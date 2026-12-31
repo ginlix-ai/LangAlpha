@@ -1,6 +1,6 @@
 /**
  * A subscription's row in the Settings summary's usage table: one with no
- * Claude plan takes the window columns for its text, as a card of the
+ * plan's use takes the window columns for its text, as a card of the
  * Claude Code view does.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -27,7 +27,7 @@ const PLAN = {
 
 const row = (plan?: typeof PLAN) => render(
   <UsageTableContext.Provider value={FULL}>
-    <ul><AccessRow provider="codex" name="ChatGPT" detail="you@example.com · ChatGPT Plus" plan={plan} status="connected" action={null} /></ul>
+    <ul><AccessRow provider="codex" name="ChatGPT" detail="you@example.com · ChatGPT Plus" use={plan && { maker: 'chatgpt', plan, limit: null }} status="connected" action={null} /></ul>
   </UsageTableContext.Provider>,
 ).container;
 

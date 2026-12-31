@@ -29,6 +29,8 @@ export interface ConfiguredProvider {
   /** Connected subscription plan for OAuth providers (e.g. "pro", "team").
    * Consulted by the ``oauth_plans`` per-model gate; null/absent = unknown. */
   plan_type?: string | null;
+  /** That plan's name after the account's (`OAuthStatus.plan_name`). */
+  plan_name?: string | null;
   /** Subscriptions: whether the sign-in still works. Keys are always `connected`. */
   state?: ConnectionState;
   /** Keys: the stored key as the server masks it (first 3 + last 4). */
@@ -102,6 +104,7 @@ export function useConfiguredProviders({ enabled = true }: { enabled?: boolean }
         display_name: s.name,
         access_type: 'oauth',
         plan_type: status.plan_type ?? null,
+        plan_name: status.plan_name,
         state: status.state,
         email: status.email,
         account_id: status.account_id,

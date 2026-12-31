@@ -3,7 +3,7 @@
  * models, and Favorites only while the current model is one of them; its
  * Check now icon shows with the credential the composer gives it.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -23,6 +23,8 @@ vi.mock('@/hooks/usePayerLabel', async () => {
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
 const checkClaudeCodePlan = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock('@/api/model', async (original) => ({ ...(await original<typeof import('@/api/model')>()), checkClaudeCodePlan }));
+const oauth = vi.hoisted(() => ({ getOAuthStatus: vi.fn(), getSubscriptionUsage: vi.fn() }));
+vi.mock('@/api/oauth', async (original) => ({ ...(await original<typeof import('@/api/oauth')>()), ...oauth }));
 
 const metadata = {
   'claude-opus': { display_name: 'Claude Opus 9', provider: 'anthropic', access_type: 'api_key' },
@@ -177,5 +179,63 @@ describe('Check now on a held row', () => {
     const dialog = open({ rowStatus: (m): ModelRowStatus => (m === 'claude-opus-code' ? { unavailable: HELD } : {}) });
     fireEvent.click(tab(dialog, 'Claude Code'));
     expect(within(codeRow(dialog)).queryByRole('button', { name: 'Check now' })).toBeNull();
+  });
+});
+
+describe('the picker\'s ChatGPT plan meter', () => {
+  const chatgptPayers: Record<string, Payer> = { 'gpt-plan': 'subscription:codex-oauth', 'gpt-x': 'own_key', 'grok-plan': 'subscription:grok-oauth' };
+  const chatgpt = (selectedModel = 'gpt-plan') => open({
+    planMeter: undefined,
+    selectedModel,
+    payers: chatgptPayers,
+    favorites: ['gpt-plan', 'gpt-x', 'grok-plan'],
+    groups: modelGroups({
+      models: {
+        openai: { display_name: 'OpenAI', models: ['gpt-plan', 'gpt-x'] },
+        xai: { display_name: 'xAI', models: ['grok-plan'] },
+      },
+      payers: chatgptPayers,
+    }),
+  });
+  const weekly = { five_hour: null, seven_day: { used: 0.23, resets_at: '2099-01-02T00:00:00Z' }, limits: [], observed_at: new Date().toISOString() };
+
+  beforeEach(() => {
+    oauth.getOAuthStatus.mockReset().mockResolvedValue({ connected: true, state: 'connected', plan_name: 'Business' });
+    oauth.getSubscriptionUsage.mockReset().mockResolvedValue(weekly);
+  });
+
+  it('heads the sign-in\'s models with its tier, the switch beside it naming ChatGPT, and only the window it has', async () => {
+    const dialog = chatgpt();
+    fireEvent.click(tab(dialog, 'OpenAI'));
+    await waitFor(() => expect(within(meterOf(dialog) as HTMLElement).getByText('Business plan')).toBeInTheDocument());
+    await waitFor(() => expect(meterOf(dialog)?.querySelector('[data-plan-window="seven_day"]')).toHaveTextContent('23%'));
+    expect(meterOf(dialog)?.querySelector('[data-plan-window="five_hour"]')).toBeNull();
+  });
+
+  it('gives way to the tab\'s name over the key\'s models, reached by the switch on the meter', async () => {
+    const dialog = chatgpt();
+    fireEvent.click(tab(dialog, 'OpenAI'));
+    await waitFor(() => expect(meterOf(dialog)).not.toBeNull());
+    fireEvent.click(within(meterOf(dialog) as HTMLElement).getByRole('radio', { name: 'Your key' }));
+    expect(meterOf(dialog)).toBeNull();
+    expect(within(dialog).getByText('OpenAI', { selector: 'span.truncate' })).toBeInTheDocument();
+  });
+
+  it('heads Favorites only while the current model is on the plan', async () => {
+    const dialog = chatgpt();
+    await waitFor(() => expect(meterOf(dialog)).toHaveTextContent('ChatGPT Business plan'));
+  });
+
+  it('asks nothing for a model on a key, or a sign-in that does not say', () => {
+    const dialog = chatgpt('gpt-x');
+    fireEvent.click(tab(dialog, 'xAI'));
+    expect(meterOf(dialog)).toBeNull();
+    expect(oauth.getSubscriptionUsage).not.toHaveBeenCalled();
+  });
+
+  it('says so where the use could not be read', async () => {
+    oauth.getSubscriptionUsage.mockRejectedValue(new Error('502'));
+    const dialog = chatgpt();
+    await waitFor(() => expect(meterOf(dialog)).toHaveTextContent("ChatGPT didn't report usage"));
   });
 });
