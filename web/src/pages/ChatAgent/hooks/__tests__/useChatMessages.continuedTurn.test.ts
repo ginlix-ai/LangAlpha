@@ -147,6 +147,57 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     expect(turnOfAnswer(result.current.messages, 'and the rest')).toBe(3);
   });
 
+  it('a report-back that attached while a reload read the thread resumes after what it has shown', async () => {
+    mockReplay.mockImplementation(historyThrough(2));
+    mockStatus.mockResolvedValue(threadStatus({ pending_report_back: true, latest_turn_index: 2 }));
+    const watchCalls = captureWatchCalls(mockWatch);
+    const { result } = renderHookWithProviders(() => useChatMessages('ws', 'th-1'));
+    await waitFor(() => expect(mockWatch).toHaveBeenCalledTimes(1));
+    await settleMountEffect();
+
+    // The view is a turn behind, so it reloads, and the reload waits on its status read.
+    const running = threadStatus({ pending_report_back: true, can_reconnect: true, status: 'running', run_id: 'rb-run-1', report_back_run_id: 'rb-run-1', latest_turn_index: 4 });
+    let answerStatus!: () => void;
+    mockStatus
+      .mockResolvedValueOnce(threadStatus({ pending_report_back: true, latest_turn_index: 3 }))
+      .mockImplementationOnce(() => new Promise((resolve) => { answerStatus = () => resolve(running); }))
+      .mockResolvedValue(running);
+    await act(async () => {
+      await result.current.reconnectIfStaleRun();
+      await flush();
+    });
+    await waitFor(() => expect(answerStatus).toBeTypeOf('function'));
+
+    // Meanwhile the report-back attaches and shows its first words.
+    let drop!: () => void;
+    mockReconnect.mockImplementationOnce((_tid: string, _rid: string, _cursor: unknown, onEvent: Emit) => new Promise((resolve) => {
+      drop = () => resolve({ disconnected: true, aborted: false });
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'rb-run-1', turn_index: 4, _eventId: 1 });
+      onEvent({ ...chunk('summary so far'), _eventId: 2 });
+      onEvent({ event: 'caught_up' });
+    }));
+    mockReconnect.mockImplementationOnce(liveReader([{ ...chunk(' and the rest'), _eventId: 3 }]));
+    await act(async () => {
+      void watchCalls[0].cb({ run_id: 'rb-run-1' });
+      await flush();
+    });
+    await waitFor(() => expect(mockReconnect).toHaveBeenCalledTimes(1));
+    mockReplay.mockImplementation(historyThrough(3));
+    await act(async () => {
+      answerStatus();
+      await flush();
+    });
+    await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      drop();
+      await flush();
+    });
+    await waitFor(() => expect(mockReconnect).toHaveBeenCalledTimes(2));
+    expect(mockReconnect.mock.calls[1][2]).toBe(2);
+    await waitFor(() => expect(result.current.messages.at(-1)?.content).toBe('summary so far and the rest'));
+  });
+
   it('a drop inside a thought carries it on, with the summary that comes after', async () => {
     const thought = (content: string, extra = {}) => ({
       event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'reasoning_signal', content, ...extra,

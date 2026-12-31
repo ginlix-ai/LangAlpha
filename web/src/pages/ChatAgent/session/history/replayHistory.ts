@@ -157,14 +157,6 @@ export async function loadConversationHistory(
       rt.setMessages((prev) => prev.filter((m) => !m.isHistory));
     };
 
-    // Fresh attach (refresh or thread switch): clear the live-stream cursor so
-    // the subsequent reconnect replays the run's stream from the start. We
-    // hold no live events yet, and the replay id-space must not leak into the
-    // live reconnect (see the note in the replay handler below). The
-    // mid-stream disconnect-retry path does NOT call this loader, so its
-    // resume cursor is preserved.
-    rt.lastEventIdRef.current = null;
-
     const threadIdToUse = rt.threadId;
     const opening = olderPage ? null : threadOpening(threadIdToUse);
 
@@ -244,13 +236,14 @@ export async function loadConversationHistory(
       const hasRole = event.role !== undefined;
       const hasPairIndex = event.turn_index !== undefined;
 
-      // NOTE: do NOT write `event._eventId` into `rt.lastEventIdRef` here.
+      // NOTE: `event._eventId` is not the live stream's cursor (`lastEventIdRef`),
+      // which this loader has no hold on: a report-back can attach while it reads.
       // Replay (`/messages/replay`) numbers events with a cumulative
       // per-thread counter, while the live workflow stream
       // (`workflow:stream:{tid}:{rid}`) resets its ids to 1 per run. After a
       // refresh, carrying the replay cursor into the live reconnect overshoots
       // the run's id space — the backend's XREAD blocks forever and the stream
-      // delivers zero events (frozen response). `rt.lastEventIdRef` must only ever
+      // delivers zero events (frozen response). The cursor must only ever
       // track ids received on the LIVE stream (set in the streaming
       // `processEvent` handler); history dedup uses deterministic bubble ids.
 

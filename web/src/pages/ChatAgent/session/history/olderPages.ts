@@ -158,7 +158,6 @@ export async function loadOlderHistoryPage(
     latestRunEpochRef: { current: 0 },
     recentlySentTrackerRef: { current: createRecentlySentTracker() },
     requestKeyRef: { current: createRequestKeyTracker() },
-    lastEventIdRef: { current: null },
     // A copy: a re-raise the newer pages already carded stays a re-raise, and
     // a discarded page must not mark ids it never put on screen.
     renderedInterruptIdsRef: { current: renderedInterruptIds },

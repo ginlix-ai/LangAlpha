@@ -131,7 +131,7 @@ export interface RecoveryDeps {
   attachSubagentMux: (tid: string, processEvent: (event: SSEEvent) => void, snapshotAtMs?: number) => void;
   muxOpenTaskIds: () => Set<string>;
   /** `keepQueued` leaves out steers still queued in a run that may go on. */
-  markTranscriptPersisted: (opts?: { keepQueued?: boolean }) => void;
+  markTranscriptPersisted: (opts?: { keepQueued?: boolean; through?: string }) => void;
   clearModelStatus: () => void;
   /** Re-read the machine rows after a turn. */
   refreshComputerAfterTurn: () => void;
@@ -282,6 +282,7 @@ export const reconnectToStream = async (
     // run's end (the replay's settle time, or a finished stream's) closed a settled run,
     // never the one attaching: it is a turn of its own, however empty it ended.
     rt.setMessages((prev) => {
+      // Still streaming since the drop: the retry loop settles it if none resumes.
       if (continuedId && prev.some((m) => m.id === continuedId)) return prev;
       // A steer the reload kept, still queued or with its answer lost, sits
       // below that bubble, as it did below the turn's writes before the
@@ -537,6 +538,13 @@ export const reconnectToStream = async (
       }
       return;
     }
+    // A stream that took over (the answer to what this one asked) has a turn of
+    // its own, which this one's end leaves alone.
+    const superseded = rt.mainStreamAbortRef.current !== abortController;
+    const markStored = () => {
+      if (!superseded) deps.markTranscriptPersisted();
+      else if (wasInterruptedRef.current) deps.markTranscriptPersisted({ through: baseProcessEvent.currentBubble() });
+    };
     if (result?.disconnected) {
       // The retry loop takes a drop of its own stream as it took the first:
       // the turn runs on, left for the attempt that continues it. One the page
@@ -549,12 +557,12 @@ export const reconnectToStream = async (
       // A load's or a report-back's attach that drops is the same mid-run
       // drop, and goes to the loop once this reader lets go, with the idle
       // watchdog it had. Not one another stream has taken over from.
-      if (rt.mainStreamAbortRef.current === abortController) {
+      if (superseded) markStored();
+      else {
         handOff(false, null, !!result.silentOnReturn);
         retryDrop = true;
-        return;
       }
-      throw new Error('Reconnection stream disconnected');
+      return;
     }
     if (unheardEndIsDrop && !receivedEvent) {
       handOff(true);
@@ -567,7 +575,7 @@ export const reconnectToStream = async (
     rt.setMessages((prev) =>
       prev.map((msg) => (settled.has(msg.id) ? finalizeAssistantMessage(msg, end) : msg)),
     );
-    deps.markTranscriptPersisted();
+    markStored();
 
     // Pre-seed subagent cards from history for tasks whose artifact events were
     // cleared from the Redis buffer after the spawning turn persisted to DB.

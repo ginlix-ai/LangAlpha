@@ -563,12 +563,14 @@ export function useChatMessages(
   // Every run this view starts begins here: its assistant message counts
   // content from zero, and its run_id comes from its own metadata frame unless
   // the response header already named it. A stale one would bias a reconnect
-  // into the previous run's stream key.
+  // into the previous run's stream key, and a stale cursor would skip the
+  // start of this one's.
   const beginRun = (runId: string | null = null): void => {
     contentOrderCounterRef.current = 0;
     currentReasoningIdRef.current = null;
     currentToolCallIdRef.current = null;
     currentRunIdRef.current = runId;
+    lastEventIdRef.current = null;
     // A new run says again where it runs; a resume after an interrupt, which
     // skips the stream-end cleanup, must not show the last run's computer.
     setTurnStatus({ homeStandIn: undefined });
@@ -622,18 +624,21 @@ export function useChatMessages(
   // bubbles, so unmarked live bubbles would survive it and the replay would
   // render their twins (duplicated transcript). Failed sends never reach a
   // success finalize, so their (unpersisted) bubbles deliberately stay
-  // unmarked and survive reloads.
-  const markTranscriptPersisted = useCallback(({ keepQueued = false }: { keepQueued?: boolean } = {}) => {
+  // unmarked and survive reloads. `through` stops at the bubble it names: what
+  // sits below is a later run's, which its own end answers for. A bubble no
+  // longer here marks nothing.
+  const markTranscriptPersisted = useCallback(({ keepQueued = false, through }: { keepQueued?: boolean; through?: string } = {}) => {
     // A steer the server refused inside the turn was never stored either, nor
     // yet one still queued in a run that may go on, nor a send it never kept.
     const persisted = (m: ChatMessage) => !m.isHistory && !(m as { queueError?: unknown }).queueError
       && !(keepQueued && (m as { steering?: boolean }).steering)
       && !(m as { unadmitted?: boolean }).unadmitted;
-    setMessages((prev) =>
-      prev.some(persisted)
-        ? prev.map((m) => (persisted(m) ? { ...m, isHistory: true } : m))
-        : prev,
-    );
+    setMessages((prev) => {
+      const end = through === undefined ? prev.length : prev.findIndex((m) => m.id === through) + 1;
+      return prev.slice(0, end).some(persisted)
+        ? prev.map((m, i) => (i < end && persisted(m) ? { ...m, isHistory: true } : m))
+        : prev;
+    });
     // The recently-sent dedup exists to keep a replay from twinning an
     // optimistic user bubble that is still on screen. The bubbles just became
     // clearable-by-reload, so replay is now their only source — keeping the
@@ -1199,6 +1204,13 @@ export function useChatMessages(
   // Expose the latest reader to the report-back watch (wired via a ref up top to
   // break the render-time cycle described at the useReportBackWatch call site).
   reconnectToStreamRef.current = reconnectToStream;
+
+  /** Whether another stream took over from `reader`. One that asked the user
+   *  something stays open until the server closes it, and one stopped while its
+   *  run was being set up until the server has the cancel; by then the answer,
+   *  or the next send, can have a stream of its own. The old one's end, a drop
+   *  included, leaves that turn alone. */
+  const superseded = (reader: AbortController) => mainStreamAbortRef.current !== reader;
 
   const attemptReconnectAfterDisconnect = (assistantMessageId: string, options?: RetryOptions) =>
     attemptReconnectImpl(runtime, recoveryDeps, assistantMessageId, options);
@@ -3074,6 +3086,11 @@ export function useChatMessages(
       const resumed = result?.aborted && backgroundReconnectRef.current && !wasStoppedRef.current;
       if (resumed) backgroundReconnectRef.current = false;
       else if (result?.aborted || wasStoppedRef.current) return;
+      if (superseded(abortController)) {
+        // A paused turn is stored. A stopped one is the stop's to mark.
+        if (wasInterruptedRef.current) markTranscriptPersisted({ through: processStreamFrame.currentBubble() });
+        return;
+      }
 
       if (joined !== null && userMessage) {
         showAsSteer({ userId: userMessage.id, assistantId: assistantMessageId, turnIndex, watermarkBefore, requestKey }, joined);
@@ -3176,17 +3193,18 @@ export function useChatMessages(
           // Skip cleanup on a user stop — stopWorkflow owns the teardown and a
           // second cleanup here would re-toggle loading/subagent state. Also
           // clear the abort ref so a later stop can't abort a finished stream.
-          if (mainStreamAbortRef.current === abortController) {
-            mainStreamAbortRef.current = null;
-          }
+          const tookOver = superseded(abortController);
+          if (!tookOver) mainStreamAbortRef.current = null;
           // wasStoppedRef is shared across streams: if the user stopped THIS
           // stream then sent a new one, the new send resets wasStoppedRef to
           // false, so this stale finally would otherwise run cleanup against
           // currentMessageRef — now the NEW stream's message — clobbering it
           // mid-flight. The per-stream abort signal is the reliable guard: an
           // aborted stream's teardown is always owned elsewhere (stopWorkflow
-          // or the superseding send), never this finally.
+          // or the superseding send), never this finally. Nor is that of one
+          // not aborted yet that another stream took over from.
           if (
+            !tookOver &&
             !wasDisconnected &&
             !wasInterruptedRef.current &&
             !wasStoppedRef.current &&
@@ -3409,6 +3427,12 @@ export function useChatMessages(
         }
         return;
       }
+      if (superseded(abortController)) {
+        // A paused turn is stored. A stopped one is the stop's to mark.
+        if (wasInterruptedRef.current) markTranscriptPersisted({ through: processStreamFrame.currentBubble() });
+        if (!refused) admitted = true;
+        return;
+      }
 
       if (recoverStaleAnswer(refusalFrame)) return;
 
@@ -3492,11 +3516,10 @@ export function useChatMessages(
       // paths are a no-op, so a run that did open is never reverted. A pause a
       // fork replaced is not put back, since answering it is refused again.
       settleResume(admitted || pauseGone);
-      if (mainStreamAbortRef.current === abortController) {
-        mainStreamAbortRef.current = null;
-      }
-      // An aborted stream's teardown is owned elsewhere, as for a send.
-      if (!wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
+      const tookOver = superseded(abortController);
+      if (!tookOver) mainStreamAbortRef.current = null;
+      // An aborted or superseded stream's teardown is owned elsewhere, as for a send.
+      if (!tookOver && !wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
         cleanupAfterStreamEnd();
       }
       // NOTE: an `assistant-hitl-*` bubble that finalizes empty (content landed
@@ -3917,6 +3940,11 @@ export function useChatMessages(
       const resumed = result?.aborted && backgroundReconnectRef.current && !wasStoppedRef.current;
       if (resumed) backgroundReconnectRef.current = false;
       else if (result?.aborted || wasStoppedRef.current) return;
+      if (superseded(abortController)) {
+        // A paused turn is stored. A stopped one is the stop's to mark.
+        if (wasInterruptedRef.current) markTranscriptPersisted({ through: processStreamFrame.currentBubble() });
+        return;
+      }
 
       if (recoverRefusedFork(refusalFrame)) return;
       if (admission?.refused()) {
@@ -3999,11 +4027,10 @@ export function useChatMessages(
       );
     } finally {
       requestKeys.settle(requestKey, ended);
-      if (mainStreamAbortRef.current === abortController) {
-        mainStreamAbortRef.current = null;
-      }
-      // An aborted stream's teardown is owned elsewhere, as for a send.
-      if (!wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
+      const tookOver = superseded(abortController);
+      if (!tookOver) mainStreamAbortRef.current = null;
+      // An aborted or superseded stream's teardown is owned elsewhere, as for a send.
+      if (!tookOver && !wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
         const finalId = currentMessageRef.current || assistantMessageId;
         setMessages((prev) =>
           // Literal, not the ref: the guard above already read it, and React

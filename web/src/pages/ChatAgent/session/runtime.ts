@@ -124,7 +124,6 @@ export interface HistoryRuntime {
   /** Counts the live writes of that run (session/latestRun.ts): a replay
    *  that ran across one keeps the live run over its own. */
   latestRunEpochRef: Ref<number>;
-  lastEventIdRef: Ref<number | string | null>;
   renderedInterruptIdsRef: Ref<Set<string>>;
   subagentHistory: SubagentHistoryStore;
   recentlySentTrackerRef: Ref<RecentlySentTracker>;

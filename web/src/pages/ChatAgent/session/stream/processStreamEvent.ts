@@ -253,8 +253,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // Every call's result, a subagent's too, may end the job it ran in its lane.
     if (eventType === 'tool_call_result') syncToolCallResult({ threadId: rt.threadIdRef.current, agent: event.agent ?? 'main', toolCallId: event.tool_call_id }, event.artifact);
 
-    // Track last event ID for reconnection (main lane only)
-    if (event._eventId != null && !isSubagent) {
+    // Track last event ID for reconnection (main lane only). A stream that
+    // asked the user something can still end once the answer has its own, whose
+    // cursor its last frames must not move.
+    if (event._eventId != null && !isSubagent && rt.mainStreamAbortRef?.current === reader) {
       rt.lastEventIdRef.current = event._eventId;
     }
 

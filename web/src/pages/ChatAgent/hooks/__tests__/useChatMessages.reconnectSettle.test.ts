@@ -31,7 +31,7 @@ vi.mock('../utils/threadStorage', () => ({
 
 vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMockModule());
 
-import { getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream, sendRetryStream } from '../../utils/api';
+import { cancelWorkflow, getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream, sendHitlResponse, sendRetryStream } from '../../utils/api';
 import { useChatMessages } from '../useChatMessages';
 import { latestPlanSteps } from '../../components/messageList/requestPlans';
 import type { PlanSnapshot } from '@/types/chat';
@@ -43,6 +43,7 @@ const mockReconnect = reconnectToWorkflowStream as Mock;
 const mockReplay = replayThreadHistory as Mock;
 const mockSendStream = sendChatMessageStream as Mock;
 const mockRetryStream = sendRetryStream as Mock;
+const mockAnswerStream = sendHitlResponse as Mock;
 
 type Emit = (e: Record<string, unknown>) => void;
 
@@ -242,6 +243,255 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     expect(reply).toMatchObject({ content: whole, isStreaming: false });
     // One segment, or the cut would still break the markdown around it.
     expect((reply.contentSegments as { type: string; content: string }[]).map((s) => [s.type, s.content])).toEqual([['text', whole]]);
+  });
+
+  it('a send that adopts the run its lost copy started reads that run from its first event', async () => {
+    const hook = await mount();
+    mockSendStream
+      .mockImplementationOnce(async (_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => {
+        onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
+        onEvent({ ...chunk('the first answer'), _eventId: 2 });
+        onEvent({ ...chunk('', { finish_reason: 'stop' }), _eventId: 3 });
+        return { disconnected: false };
+      })
+      // The next one drops before a frame of its run, and its resend is told the run is on.
+      .mockImplementationOnce(async () => ({ disconnected: true }))
+      .mockImplementationOnce(async () => {
+        throw Object.assign(new Error('duplicate'), {
+          status: 409, errorInfo: { code: 'duplicate_request', thread_id: 'th-1', run_id: 'run-2', run_status: 'in_progress' },
+        });
+      });
+    mockStatus.mockImplementation(async () => threadStatus({ can_reconnect: true, status: 'running', run_id: 'run-2', latest_turn_index: 2 }));
+    mockReconnect.mockImplementation(endsAfter([
+      { event: 'metadata', thread_id: 'th-1', run_id: 'run-2', turn_index: 2, _eventId: 1 },
+      { ...chunk('the second answer'), _eventId: 2 },
+      { ...chunk('', { finish_reason: 'stop' }), _eventId: 3 },
+    ]));
+    for (const question of ['first', 'second']) {
+      await act(async () => {
+        await hook.result.current.handleSendMessage(question);
+        await flush();
+      });
+    }
+    await waitFor(() => expect(mockReconnect).toHaveBeenCalledTimes(1), { timeout: 4000 });
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+
+    // Not after event 3, which was the first run's.
+    expect(mockReconnect.mock.calls[0].slice(1, 3)).toEqual(['run-2', null]);
+    expect(bubbleShowing(hook, 'the second answer').replayRunId).toBe('run-2');
+  });
+
+  it('a stream that asked a question and drops once it is answered leaves the answer\'s stream alone', async () => {
+    const hook = await mount();
+    let dropAsking!: () => void;
+    let answer!: Emit;
+    mockSendStream.mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => new Promise((resolve) => {
+      dropAsking = () => resolve({ disconnected: true });
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
+      onEvent({
+        event: 'interrupt', interrupt_id: 'q-1', _eventId: 2,
+        action_requests: [{ type: 'ask_user_question', question: 'Which one?', options: ['this', 'that'] }],
+      });
+    }));
+    mockAnswerStream.mockImplementationOnce((_response: unknown, _ws: string, _tid: string, { onEvent }: { onEvent: Emit }) => new Promise(() => {
+      answer = onEvent;
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2', turn_index: 2, _eventId: 1 });
+      onEvent({ ...chunk('I took '), _eventId: 2 });
+    }));
+    await act(async () => {
+      void hook.result.current.handleSendMessage('go on');
+      await flush();
+    });
+    await act(async () => {
+      hook.result.current.handleAnswerQuestion('this', 'q-1', 'q-1');
+      await flush();
+    });
+    mockStatus.mockImplementation(async () => threadStatus({ can_reconnect: true, status: 'running', run_id: 'run-2', latest_turn_index: 2 }));
+    mockReconnect.mockImplementation(staysOpenAfter([{ ...chunk('this.'), _eventId: 3 }]));
+
+    await act(async () => {
+      dropAsking();
+      await flush();
+    });
+    await act(async () => {
+      answer({ ...chunk('this.'), _eventId: 3 });
+      await flush();
+    });
+
+    await waitFor(() => expect(bubbleShowing(hook, 'I took').content).toBe('I took this.'));
+    expect(mockReconnect).not.toHaveBeenCalled();
+  });
+
+  it('a stream that asked a question moves no cursor once it is answered', async () => {
+    const hook = await mount();
+    let asking!: Emit;
+    let dropAnswer!: () => void;
+    mockSendStream.mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => new Promise(() => {
+      asking = onEvent;
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
+      onEvent({
+        event: 'interrupt', interrupt_id: 'q-1', _eventId: 56,
+        action_requests: [{ type: 'ask_user_question', question: 'Which one?', options: ['this', 'that'] }],
+      });
+    }));
+    mockAnswerStream.mockImplementationOnce((_response: unknown, _ws: string, _tid: string, { onEvent }: { onEvent: Emit }) => new Promise((resolve) => {
+      dropAnswer = () => resolve({ disconnected: true });
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2', turn_index: 2, _eventId: 1 });
+    }));
+    await act(async () => {
+      void hook.result.current.handleSendMessage('go on');
+      await flush();
+    });
+    await act(async () => {
+      hook.result.current.handleAnswerQuestion('this', 'q-1', 'q-1');
+      await flush();
+    });
+    mockStatus.mockImplementation(async () => threadStatus({ can_reconnect: true, status: 'running', run_id: 'run-2', latest_turn_index: 2 }));
+    mockReconnect.mockImplementation(staysOpenAfter([{ ...chunk('I took this.'), _eventId: 2 }]));
+
+    await act(async () => {
+      asking({ event: 'credit_usage', thread_id: 'th-1', _eventId: 57 });
+      dropAnswer();
+      await flush();
+    });
+
+    await waitFor(() => expect(mockReconnect).toHaveBeenCalled());
+    expect(mockReconnect.mock.calls[0].slice(1, 3)).toEqual(['run-2', 1]);
+  });
+
+  it.each([['closes', false], ['drops', true]])('a stream that asked a question and %s after the next answer was refused leaves one copy of its reply', async (_how, disconnected) => {
+    const hook = await mount();
+    const asks = (id: string) => ({
+      event: 'interrupt', interrupt_id: id,
+      action_requests: [{ type: 'ask_user_question', question: 'Which one?', options: ['this', 'that'] }],
+    });
+    let end!: () => void;
+    mockSendStream.mockImplementationOnce(async (_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => {
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
+      onEvent({ ...asks('q-1'), _eventId: 2 });
+      return { disconnected: false };
+    });
+    mockAnswerStream
+      .mockImplementationOnce((_response: unknown, _ws: string, _tid: string, { onEvent }: { onEvent: Emit }) => new Promise((resolve) => {
+        end = () => resolve({ disconnected });
+        onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2', turn_index: 2, _eventId: 1 });
+        onEvent({ ...chunk('one more thing'), _eventId: 2 });
+        onEvent({ ...asks('q-2'), _eventId: 3 });
+      }))
+      .mockRejectedValueOnce(Object.assign(new Error('refused'), { status: 429 }));
+    await act(async () => {
+      await hook.result.current.handleSendMessage('go on');
+      await flush();
+    });
+    for (const question of ['q-1', 'q-2']) {
+      await act(async () => {
+        hook.result.current.handleAnswerQuestion('this', question, question);
+        await flush();
+      });
+    }
+    expect(mockAnswerStream).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      end();
+      await flush();
+    });
+    expect(mockReconnect).not.toHaveBeenCalled();
+
+    // Another tab answers, so this one is a turn behind and reloads.
+    mockStatus.mockResolvedValue(threadStatus({ latest_turn_index: 3, latest_run_id: 'run-3' }));
+    mockReplay.mockImplementation(async (_tid: string, onEvent: Emit) => {
+      onEvent({ event: 'user_message', turn_index: 1, content: 'go on', run_id: 'run-1' });
+      onEvent({ ...asks('q-1'), turn_index: 1 });
+      onEvent({ event: 'user_message', turn_index: 2, content: '', metadata: { hitl_interrupt_ids: ['q-1'] }, run_id: 'run-2' });
+      onEvent({ ...chunk('one more thing'), turn_index: 2 });
+      onEvent({ ...asks('q-2'), turn_index: 2 });
+      onEvent({ event: 'user_message', turn_index: 3, content: '', metadata: { hitl_interrupt_ids: ['q-2'] }, run_id: 'run-3' });
+      onEvent({ ...chunk('the other tab\'s answer'), turn_index: 3 });
+      onEvent({ event: 'replay_done', thread_id: 'th-1' });
+    });
+    await act(async () => {
+      await hook.result.current.reconnectIfStaleRun();
+      await flush();
+    });
+    await waitFor(() => expect(bubbleShowing(hook, 'the other tab')).toBeTruthy());
+    const messages = hook.result.current.liveMessages.get() as MessageRecord[];
+    expect(messages.filter((m) => m.content === 'one more thing')).toHaveLength(1);
+    expect(messages.filter((m) => m.role === 'user' && m.content === 'go on')).toHaveLength(1);
+  });
+
+  it.each([['closes', false], ['drops', true]])('a send stopped while its computer started and %s under the next one leaves that one running', async (_how, disconnected) => {
+    const hook = await mount();
+    let endStopped!: () => void;
+    mockSendStream
+      .mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => new Promise((resolve) => {
+        endStopped = () => resolve({ disconnected });
+        onEvent({ event: 'workspace_status', status: 'starting' });
+      }))
+      .mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => new Promise(() => {
+        onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2', turn_index: 1, _eventId: 1 });
+        onEvent({ ...chunk('the next reply'), _eventId: 2 });
+      }));
+    // The stopped stream is let go only once the server has the cancel.
+    (cancelWorkflow as Mock).mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => {
+      void hook.result.current.handleSendMessage('stopped early');
+      await flush();
+    });
+    await act(async () => {
+      void hook.result.current.stopWorkflow();
+      await flush();
+    });
+    await act(async () => {
+      void hook.result.current.handleSendMessage('go on');
+      await flush();
+    });
+    await waitFor(() => expect(bubbleShowing(hook, 'the next reply')).toBeTruthy());
+    await act(async () => {
+      endStopped();
+      await flush();
+    });
+
+    expect(hook.result.current.isLoading).toBe(true);
+    expect(bubbleShowing(hook, 'the next reply')).toMatchObject({ isStreaming: true });
+    expect(mockReconnect).not.toHaveBeenCalled();
+    // No run of the stopped send was stored, so no reload may take it.
+    const stopped = (hook.result.current.liveMessages.get() as MessageRecord[]).find((m) => m.content === 'stopped early');
+    expect(stopped?.isHistory).toBeFalsy();
+  });
+
+  it.each([['closes', false], ['drops', true]])('an attach whose question is answered, then %s, leaves the answer as it is', async (_how, disconnected) => {
+    let endAttach!: () => void;
+    const hook = await openMidTurn((_tid, _rid, _cursor, onEvent) => new Promise((resolve) => {
+      endAttach = () => resolve({ disconnected, aborted: false });
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
+      onEvent({ ...chunk('before I go on'), _eventId: 2 });
+      onEvent({
+        event: 'interrupt', interrupt_id: 'q-1', _eventId: 3,
+        action_requests: [{ type: 'ask_user_question', question: 'Which one?', options: ['this', 'that'] }],
+      });
+      onEvent({ event: 'caught_up' });
+    }));
+    mockAnswerStream.mockImplementationOnce((_response: unknown, _ws: string, _tid: string, { onEvent }: { onEvent: Emit }) => new Promise(() => {
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2', turn_index: 2, _eventId: 1 });
+      onEvent({ ...chunk('I took this.'), _eventId: 2 });
+    }));
+    await act(async () => {
+      hook.result.current.handleAnswerQuestion('this', 'q-1', 'q-1');
+      await flush();
+    });
+    await waitFor(() => expect(bubbleShowing(hook, 'I took this.')).toBeTruthy());
+    await act(async () => {
+      endAttach();
+      await flush();
+    });
+
+    expect(hook.result.current.messageError).toBeNull();
+    expect(hook.result.current.isLoading).toBe(true);
+    expect(mockReconnect).toHaveBeenCalledTimes(1);
+    // The paused turn is stored; the answer's is not yet.
+    expect(bubbleShowing(hook, 'before I go on')).toMatchObject({ isStreaming: false, isHistory: true });
+    const answer = bubbleShowing(hook, 'I took this.');
+    expect(answer.isStreaming).toBe(true);
+    expect(answer.isHistory).toBeFalsy();
   });
 
   it('the dropped bubble settles when the reconnected turn ends', async () => {
