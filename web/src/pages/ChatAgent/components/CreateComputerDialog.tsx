@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { isPlatformMode } from '@/config/hostMode';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useLocale } from '@/hooks/useLocale';
 import { clientOs } from '@/lib/clientOs';
 import { appOnPc, isDesktopShell } from '@/lib/desktop';
 import { useHereT } from '@/lib/hereT';
@@ -29,6 +30,7 @@ import { useComputerProviders, useComputers } from '../hooks/useComputers';
 import { serverTakesRemoteControl, serverTakesWindows, useThisMacAvailability } from '../hooks/useRemoteControl';
 import { useTierQuota } from '../hooks/useTierQuota';
 import { COMPUTER_NAME_MAX, nameTakenMessage, nextComputerName, sameComputerName } from '../utils/computerName';
+import { neededBytes } from './computerMoveText';
 import { NameRefusal } from './computerParts';
 import { SshSetup } from './sshSetup';
 import { useSshSetup } from './sshSetupState';
@@ -63,8 +65,11 @@ import { fitAllowance, shortName, stopsFirst } from './computerAllowance';
 import {
   TIER_ORDER,
   isTierBlocked,
+  countedTier,
   needsBiggerPlan,
+  normalizeTier,
   offeredTiers,
+  quotaForSpecChange,
   tierCapacity,
   sizeBlockReason,
   sizeOf,
@@ -123,6 +128,18 @@ interface CreateComputerDialogProps {
   takeOver?: string | null;
   /** The source picked as it opens; one not on offer falls back as any pick does. */
   initialPick?: string | null;
+  /** The computer whose move this one is for. */
+  moving?: MovingComputer | null;
+}
+
+/** A new cloud computer for another's move: the form keeps its name and holds what is on it. */
+export interface MovingComputer {
+  title: string;
+  computer: Computer;
+  /** It becomes the new one, so its share of the plan is the new one's. Not so for a machine of the user's own, which stays. */
+  replaced: boolean;
+  /** The disk its files need; null while that is not known. */
+  needsBytes: number | null;
 }
 
 function CreateComputerDialog({
@@ -134,8 +151,10 @@ function CreateComputerDialog({
   onNameEdit,
   takeOver = null,
   initialPick = null,
+  moving = null,
 }: CreateComputerDialogProps) {
   const t = useHereT();
+  const locale = useLocale();
   const titleId = useId();
   const formId = useId();
   const nameId = useId();
@@ -148,7 +167,7 @@ function CreateComputerDialog({
   const [nameHeldBy, setNameHeldBy] = useState<string | null>(null);
   const nameError = nameHeldBy === null ? nameRefused : nameTakenMessage(t, nameHeldBy);
   const [picked, setPicked] = useState<string | null>(initialPick);
-  const [pickedTier, setPickedTier] = useState<ResourceTier>('standard');
+  const [pickedTier, setPickedTier] = useState<ResourceTier>(moving ? normalizeTier(moving.computer.resource_tier) as ResourceTier : 'standard');
   const [sizeLeftToPlan, setSizeLeftToPlan] = useState(true);
   const errorRef = useRef<HTMLDivElement>(null);
 
@@ -163,16 +182,21 @@ function CreateComputerDialog({
   }, [nameError]);
 
   const { data: providerData } = useComputerProviders({ enabled: true });
-  const { data: quota } = useTierQuota({ enabled: true });
+  const { data: planQuota } = useTierQuota({ enabled: true });
   const isMobile = useIsMobile();
   const { data: computerList } = useComputers({ enabled: true });
-  const providers = providerData?.providers ?? [];
+  // One it is on already is Change spec's to size, and a machine of the
+  // user's own is picked as the computer it is.
+  const providers = (providerData?.providers ?? []).filter((p) =>
+    !moving || (providerManagesSpec(p.kind) && p.kind !== moving.computer.kind));
   // One provider is no choice: the request then names none and the server
   // uses its default, as it does while the list is still loading.
   const choosesProvider = providers.length > 1;
 
   // A rule against machines the user brings locks their cards in place.
-  const gate = useProviderGate(quota);
+  const planGate = useProviderGate(planQuota);
+  // One that takes another's place is not one more.
+  const gate = moving?.replaced ? { ...planGate, atCap: false } : planGate;
   const { atCap } = gate;
 
   // This Mac, where the desktop app can pair it and this server can reach it.
@@ -182,15 +206,16 @@ function CreateComputerDialog({
   // that it takes the desktop app. The panel opens this form once it has read
   // whether this Mac is one, so the form lays out on that read, not a new one
   // that could land mid-entrance.
-  const thisMac = useThisMacAvailability({ enabled: true, reread: false });
+  // Only a cloud computer is made for a move.
+  const thisMac = useThisMacAvailability({ enabled: !moving, reread: false });
   let thisMacCard: ThisMacCard | null = null;
   if (thisMac.offered) {
     if (thisMac.added !== undefined) thisMacCard = thisMac.added ? 'added' : 'offered';
-  } else if (serverTakesRemoteControl(providerData)) {
+  } else if (!moving && serverTakesRemoteControl(providerData)) {
     if (clientOs() === 'mac' && !isDesktopShell()) thisMacCard = 'needsApp';
   }
   // The desktop app on a PC adds it itself; a browser there, or an app too old to, gives the command.
-  const pcCommandCard = !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
+  const pcCommandCard = !moving && !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
 
   const source = sourceOf(picked, providers, thisMacCard, pcCommandCard, gate);
   const hosted = typeof source === 'object' ? source.hosted : null;
@@ -199,12 +224,17 @@ function CreateComputerDialog({
   const hostedMachine = hosted !== null && !providerManagesSpec(hosted);
   // A size the picked provider does not run falls back the same way.
   const offer = offeredTiers(providers.find((p) => p.kind === hosted));
+  // One that takes another's place moves in the slot that one holds.
+  const quota = moving?.replaced ? quotaForSpecChange(planQuota, countedTier(offer, normalizeTier(moving.computer.resource_tier))) : planQuota;
+  const needsGib = typeof moving?.needsBytes === 'number' ? moving.needsBytes / 2 ** 30 : null;
+  const holds = (id: ResourceTier) => needsGib === null || (sizeOf(offer.specs, id)?.disk_gib ?? needsGib) >= needsGib;
+  const open = (id: ResourceTier) => holds(id) && !isTierBlocked(tierCapacity(quota, id));
   const tier: ResourceTier =
-    offer.tiers.includes(pickedTier) && !isTierBlocked(tierCapacity(quota, pickedTier)) ? pickedTier : 'standard';
+    offer.tiers.includes(pickedTier) && open(pickedTier) ? pickedTier : moving ? offer.tiers.find(open) ?? 'standard' : 'standard';
   // Where the picked provider runs sizes of the user's own, dials stand in for
   // the list. A size its values do not hold falls back as a named one does.
   const sizes = hosted !== null ? providers.find((p) => p.kind === hosted)?.sizes : undefined;
-  const [ownSpec, setOwnSpec] = useState<ComputerSize | null>(null);
+  const [ownSpec, setOwnSpec] = useState<ComputerSize | null>(moving?.computer.spec ?? null);
   const [part, setPart] = useState<MachinePart | null>(null);
   // This PC is paired as any machine over SSH is, by a command of its own.
   const pairs = source === 'ssh' || source === 'pcByCommand';
@@ -224,21 +254,21 @@ function CreateComputerDialog({
   // the user's names as the server numbers it. The field holds it until the
   // user types, and follows the source until then.
   const base = own ? own.defaultName : providers.find((p) => p.kind === (hosted ?? providers[0]?.kind))?.default_name;
-  const suggested = base && computerList ? nextComputerName(base, computerList.computers.map((c) => c.name)) : null;
+  const suggested = moving ? moving.computer.name : base && computerList ? nextComputerName(base, computerList.computers.map((c) => c.name)) : null;
   const name = typed ?? suggested ?? '';
   // A cloud computer made while the user has no primary becomes their Home,
   // which the server sizes by the plan unless a size is sent, so leaving the
   // size to the plan is offered there, and is the selection until a size is
   // picked. A size picked stays picked, whatever it falls back to.
   const followsPlan =
-    isPlatformMode && typeof source === 'object' && !!computerList && !computerList.computers.some((c) => c.is_primary);
+    !moving && isPlatformMode && typeof source === 'object' && !!computerList && !computerList.computers.some((c) => c.is_primary);
   const automaticSelected = followsPlan && sizeLeftToPlan;
   // Left to the plan, what is drawn is the size the plan gives.
   const spec = automaticSelected
     ? sizeOf(offer.specs, planTier(offer, quota))
-    : ownSpec && sizes && specInRange(sizes, ownSpec) ? ownSpec : sizeOf(offer.specs, tier);
+    : withRoom(ownSpec && sizes && specInRange(sizes, ownSpec) ? ownSpec : sizeOf(offer.specs, tier), sizes, needsGib);
   // The dials' size where no name is it, sent in numbers.
-  const ownSize = spec && spec === ownSpec && !tierOfSpec(offer, spec) ? spec : null;
+  const ownSize = spec && !tierOfSpec(offer, spec) ? spec : null;
   const staged = hosted !== null && !hostedMachine && !!spec;
   const automatic = followsPlan ? { checked: automaticSelected, onSelect: () => setSizeLeftToPlan(true) } : undefined;
   const pickSize = (size: ResourceTier) => {
@@ -258,7 +288,7 @@ function CreateComputerDialog({
 
   // For a user whose computers are held to totals, what this one comes to.
   const fitOf = (size: ComputerSize | null) => quota?.allowance && computerList && size && hosted !== null && !hostedMachine
-    ? fitAllowance(quota.allowance, computerList.computers, size) : null;
+    ? fitAllowance(quota.allowance, computerList.computers, size, moving?.replaced ? moving.computer : null) : null;
   // Left to the plan, it is made at Small and grows only where there is room.
   const planned = fitOf(spec);
   const fit = automaticSelected && planned?.block ? fitOf(sizeOf(offer.specs, 'standard')) : planned;
@@ -296,16 +326,17 @@ function CreateComputerDialog({
     : pairs
       ? ssh.create && ownMachineCreate(ssh.create, { name: trimmedName })
       : {
-        ...(trimmedName ? { name: trimmedName } : {}),
+        ...(trimmedName || moving ? { name: trimmedName || name } : {}),
         // Sent rather than left to the server's same default: a size sent
         // marks the computer as sized by its owner (`sized_by_owner`).
         ...(hostedMachine ? { resource_tier: 'standard' } : automaticSelected ? {} : ownSize ? { spec: ownSize } : { resource_tier: (spec && tierOfSpec(offer, spec)) ?? tier }),
-        ...(choosesProvider && hosted ? { kind: hosted } : {}),
+        ...((choosesProvider || moving) && hosted ? { kind: hosted } : {}),
       };
   // Every provider on offer locked leaves nothing to create on. The cap locks
   // even a lone provider, which the form shows no choice for.
-  const blocked = ((choosesProvider || atCap) && !own && hosted === null) || !fields
+  const blocked = ((choosesProvider || atCap || moving) && !own && hosted === null) || !fields
     || (staged && !automaticSelected && sizeBlockReason(offer, quota, spec) !== null)
+    || (needsGib !== null && !!spec && spec.disk_gib < needsGib)
     || (!!fit?.block && !stop);
   // The same body taking over the folder a computer of another account holds.
   const takeOverBody = takeOver && fields?.ssh ? { ...fields, ssh: { ...fields.ssh, take_over: takeOver } } : null;
@@ -314,7 +345,8 @@ function CreateComputerDialog({
     e.preventDefault();
     if (busy || blocked) return;
     // A name already taken would only be refused once the other had stopped.
-    const holder = stop && trimmedName ? computerList?.computers.find((c) => sameComputerName(c.name, trimmedName)) : null;
+    const holder = (stop || moving) && trimmedName
+      ? computerList?.computers.find((c) => c.computer_id !== moving?.computer.computer_id && sameComputerName(c.name, trimmedName)) : null;
     if (holder) {
       setNameHeldBy(holder.name);
       return;
@@ -333,7 +365,7 @@ function CreateComputerDialog({
         </div>
       )}
       <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-        {t('common.cancel')}
+        {moving ? t('common.back', 'Back') : t('common.cancel')}
       </Button>
       {/* Where this Mac's setup waits on the user (the disclosure, an approval,
           a retry), the button is its next step rather than Add computer. */}
@@ -343,6 +375,7 @@ function CreateComputerDialog({
         <Button type="submit" form={formId} disabled={busy || blocked} aria-busy={busy} data-computer-power={stop ? '' : undefined}>
           {own
             ? (busy ? t('computer.adding', 'Adding...') : t('computer.add', 'Add computer'))
+            : moving ? (stop ? t('computers:computer.move.stopAndContinue', { name: shortName(stop.name) }) : t('computers:computer.move.continue'))
             : busy ? t('computers:computer.creating', 'Creating...')
               : stop ? t('computers:computer.allowance.stopAndCreate', 'Stop {{name}} and create', { name: shortName(stop.name) })
                 : t('computer.create', 'Create computer')}
@@ -371,8 +404,8 @@ function CreateComputerDialog({
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.newComputer', 'New computer')}
-      subtitle={own || isMobile ? undefined : t(
+      title={moving?.title ?? t('computer.newComputer', 'New computer')}
+      subtitle={own || isMobile || moving ? undefined : t(
         'computer.createDesc',
         'A separate machine with its own files. Workspaces you put on it start and stop with it.',
       )}
@@ -388,6 +421,7 @@ function CreateComputerDialog({
       // would leave that size half empty, so it takes its own.
       fixedHeight={options.length > 1 && !pairs && !staged ? FORM_HEIGHT : undefined}
       stacked
+      anchor={moving ? 'top' : undefined}
       footer={footer}
     >
       <form id={formId} onSubmit={submit} className="spec-form" data-refused={sizeRefusal ? '' : undefined}>
@@ -505,6 +539,8 @@ function CreateComputerDialog({
             quota={quota}
             automatic={automatic}
             onPart={setPart}
+            usedGib={needsGib}
+            usedNote={typeof moving?.needsBytes === 'number' ? t('computers:computer.move.needs', { size: neededBytes(moving.needsBytes, locale) }) : undefined}
           />
         ) : (
           // Before the list answers whether the size may be left to the plan,
@@ -518,6 +554,7 @@ function CreateComputerDialog({
               label={t('computer.tierLabel', 'Computer spec')}
               quota={quota}
               automatic={automatic}
+              tooSmall={(id) => !holds(id)}
             />
           </div>
         )}
@@ -558,6 +595,12 @@ function CreateComputerDialog({
       </form>
     </ModalShell>
   );
+}
+
+/** `size` with the smallest disk on offer that holds `gib`. */
+function withRoom(size: ComputerSize | null, sizes: ComputerProviderOption['sizes'], gib: number | null): ComputerSize | null {
+  if (!size || !sizes || gib === null || size.disk_gib >= gib) return size;
+  return { ...size, disk_gib: sizes.disk_gib.find((n) => n >= gib) ?? size.disk_gib };
 }
 
 /**

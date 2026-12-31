@@ -8,7 +8,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime
@@ -862,6 +862,8 @@ class ProvisioningMixin:
         held_folder: str | None = None,
         routine: bool = False,
         last_copy: bool = False,
+        whole_history: bool = False,
+        leaving: Collection[str] | None = None,
     ) -> bool:
         """Always fence backups: sync_to_db overwrites the durable file copy.
 
@@ -881,7 +883,10 @@ class ProvisioningMixin:
         signature and stop mirroring turns at all. ``routine`` is a backup the
         computer's switch governs, and ``last_copy`` one that is all that
         is kept (both ``sync_to_db``): nothing it leaves out may be let go, a
-        history past its limit included."""
+        history past its limit included. ``whole_history`` takes the histories
+        of any size, for a move. ``leaving`` are the paths the owner agreed it
+        may leave behind; given, any other file left out is reported, those a
+        backup never takes included."""
         binding = None
         if computer_id is None:
             binding = await self.resolve_binding(workspace_id)
@@ -955,6 +960,7 @@ class ProvisioningMixin:
                     ),
                     routine=routine,
                     last_copy=last_copy,
+                    whole_history=whole_history,
                 )
         except WorkspaceFolderMoving as e:
             message = f"Folder of workspace {workspace_id} is moving; not backed up this pass"
@@ -986,7 +992,9 @@ class ProvisioningMixin:
         # workspace has to stay up holding it until an operator gives it a
         # transfer path that fits. The message names paths because a count
         # gives the user nothing to act on.
-        at_risk = result.unsaved if last_copy else result.at_risk
+        at_risk = result.unsaved if last_copy or leaving is not None else result.at_risk
+        if leaving:
+            at_risk = [f for f in at_risk if f.path not in leaving]
         if at_risk:
             message = (
                 f"File backup for {workspace_id} left {len(at_risk)} "

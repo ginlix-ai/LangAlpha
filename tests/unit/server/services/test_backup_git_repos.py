@@ -351,8 +351,8 @@ async def test_only_the_last_copy_reads_files_that_look_unchanged(last_copy):
 def test_only_the_last_copy_takes_a_history_of_any_size():
     """Without object storage it is one Postgres transaction, still capped."""
     assert history_cap_bytes(blobs_on=True) == GIT_HISTORY_MAX_BYTES
-    assert history_cap_bytes(blobs_on=True, last_copy=True) is None
-    assert history_cap_bytes(blobs_on=False, last_copy=True) == INLINE_MAX_BYTES
+    assert history_cap_bytes(blobs_on=True, whole=True) is None
+    assert history_cap_bytes(blobs_on=False, whole=True) == INLINE_MAX_BYTES
     huge = _file("t/.git/objects/pack/a.pack", size=GIT_HISTORY_MAX_BYTES + 1)
     assert hold_repos([], [_dir("t/.git"), huge]).repos == {"t/.git"}
     assert not hold_repos([], [_dir("t/.git"), huge], max_bytes=None).repos

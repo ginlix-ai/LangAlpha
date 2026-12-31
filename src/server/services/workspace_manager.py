@@ -1243,6 +1243,7 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
                     await asyncio.sleep(self.cleanup_interval)
                     if not self._shutdown:
                         await self.run_asked_kind_moves()
+                        await self.reap_computer_moves()
                 except asyncio.CancelledError:
                     break
                 except Exception as e:

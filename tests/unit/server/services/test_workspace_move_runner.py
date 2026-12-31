@@ -22,14 +22,17 @@ from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.services.computer_manager._move import (
     _PUT_BACK_GIVE_UP_S,
     _check_target_takes,
-    _folder_held,
 )
+from src.server.services.computer_manager._move_run import folder_held
+from src.server.database.workspace_move import MoveRefused
+from src.server.services.computer_room import Room
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME
 from src.server.services.workspace_move import MoveNoRoom, move_error, move_from_row
 from tests.unit.restored_overlay import archive, python3_on_path
 
 _MOVE = "src.server.services.computer_manager._move"
+_RUN = "src.server.services.computer_manager._move_run"
 MOVE_ID = "66666666-6666-4666-8666-666666666666"
 SOURCE = "77777777-7777-4777-8777-777777777777"
 ROOT = "/data/root"
@@ -217,14 +220,38 @@ async def test_a_put_back_reads_where_the_folder_is(
         assert (tmp_path / "Research" / "notes.txt").read_text() == "aside"
 
 
+@pytest.fixture
+def folder_hold():
+    """The folder lock always free, and the folder held as the test sets it."""
+    state = SimpleNamespace(holds=[], tries=0)
+
+    @asynccontextmanager
+    async def folders_lock(computer_id):
+        yield object()
+
+    async def hold(conn, workspace_id):
+        state.tries += 1
+        return state.holds.pop(0) if state.holds else False
+
+    with (
+        patch(f"{_RUN}.workspace_folders_lock", folders_lock),
+        patch(f"{_RUN}.hold_workspace_folder", hold),
+        patch(f"{_RUN}._FOLDER_HOLD_RETRY_S", 0),
+    ):
+        yield state
+
+
 @pytest.mark.asyncio
-async def test_a_runner_that_loses_its_row_stops_its_backup_at_once():
+async def test_a_runner_that_loses_its_row_stops_its_backup_at_once(folder_hold):
     """Held under the source's decision lock, a backup left running would keep
     a new move or a spec change on that computer waiting until it ended."""
     manager = _manager()
     started = asyncio.Event()
 
+    folder_hold.holds = [False, True]
+
     async def backup(*args, **kwargs):
+        assert not folder_hold.holds, "a save already under way was not waited for"
         started.set()
         await asyncio.sleep(3600)
 
@@ -245,42 +272,21 @@ async def test_a_runner_that_loses_its_row_stops_its_backup_at_once():
     manager._set_folder_aside.assert_not_awaited()
 
 
-@pytest.fixture
-def folder_hold():
-    """The folder lock always free, and the folder held as the test sets it."""
-    state = SimpleNamespace(holds=[], tries=0)
-
-    @asynccontextmanager
-    async def folders_lock(computer_id):
-        yield object()
-
-    async def hold(conn, workspace_id):
-        state.tries += 1
-        return state.holds.pop(0) if state.holds else False
-
-    with (
-        patch(f"{_MOVE}.workspace_folders_lock", folders_lock),
-        patch(f"{_MOVE}.hold_workspace_folder", hold),
-        patch(f"{_MOVE}._FOLDER_HOLD_RETRY_S", 0),
-    ):
-        yield state
-
-
 @pytest.mark.asyncio
 async def test_setting_aside_waits_out_the_backup_after_a_turn(folder_hold):
     """A turn's backup holds the folder as it ends; a move right after it waits."""
     folder_hold.holds = [False, False, True]
 
-    async with _folder_held(SOURCE, "ws-1") as conn:
+    async with folder_held(SOURCE, "ws-1") as conn:
         assert conn is not None
     assert folder_hold.tries == 3
 
 
 @pytest.mark.asyncio
 async def test_a_folder_held_past_the_wait_fails_the_move_busy(folder_hold):
-    with patch(f"{_MOVE}._FOLDER_HOLD_WAIT_S", 0):
+    with patch(f"{_RUN}._FOLDER_HOLD_WAIT_S", 0):
         with pytest.raises(ComputerBusyError, match="a file change holds the folder"):
-            async with _folder_held(SOURCE, "ws-1"):
+            async with folder_held(SOURCE, "ws-1"):
                 pass
 
 
@@ -388,7 +394,7 @@ async def test_a_folder_with_no_room_for_its_copy_is_deleted_after_its_backup(
         yield object()
 
     with (
-        patch(f"{_MOVE}._folder_held", held),
+        patch(f"{_MOVE}.folder_held", held),
         patch(f"{_MOVE}.get_workspace_dir_name", AsyncMock(return_value="Research")),
         patch(f"{_MOVE}.stage_workspace_move", AsyncMock(return_value=_staged())),
         patch(f"{_MOVE}.flag_rollback_restore", flag),
@@ -396,7 +402,7 @@ async def test_a_folder_with_no_room_for_its_copy_is_deleted_after_its_backup(
     ):
         staged = await _manager()._set_folder_aside(
             _staged(), _LocalShell(), str(root), back_up, asyncio.Event(),
-            owner_machine=False,
+            keep_whole=False,
         )
 
     assert staged == {"phase": "staged", "leftovers_path": None}
@@ -429,7 +435,7 @@ async def test_a_folder_with_no_room_on_its_owners_machine_stays_and_fails_the_m
         yield object()
 
     with (
-        patch(f"{_MOVE}._folder_held", held),
+        patch(f"{_MOVE}.folder_held", held),
         patch(f"{_MOVE}.get_workspace_dir_name", AsyncMock(return_value="Research")),
         patch(f"{_MOVE}.stage_workspace_move", AsyncMock(return_value=_staged())),
         patch(f"{_MOVE}.flag_rollback_restore", flag),
@@ -437,7 +443,7 @@ async def test_a_folder_with_no_room_on_its_owners_machine_stays_and_fails_the_m
     ):
         await _manager()._set_folder_aside(
             _staged(), _LocalShell(), str(root), back_up, asyncio.Event(),
-            owner_machine=True,
+            keep_whole=True,
         )
 
     back_up.assert_not_awaited()
@@ -496,7 +502,7 @@ async def test_a_sandbox_about_to_be_removed_is_backed_up_again_under_the_hold(
     with (
         patch(f"{_MOVE}.get_computer", AsyncMock(return_value=computer)),
         patch(f"{_MOVE}.advance_workspace_move", AsyncMock(return_value={})),
-        patch(f"{_MOVE}._folder_held", held),
+        patch(f"{_MOVE}.folder_held", held),
         patch(f"{_MOVE}.get_workspace_dir_name", AsyncMock(return_value="Research")),
         patch(f"{_MOVE}.stage_workspace_move", AsyncMock(return_value=_staged())),
         patch(f"{_MOVE}._check_target_takes", AsyncMock()) as takes,
@@ -508,6 +514,34 @@ async def test_a_sandbox_about_to_be_removed_is_backed_up_again_under_the_hold(
     assert last_copies == ([True, True] if again else [False])
     assert takes.await_count == (2 if again else 0)
     assert (root / AWAY / "notes.md").read_text() == "saved meanwhile"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stops_at", ["too_large", "no_room"])
+async def test_a_step_of_a_computers_move_is_checked_against_its_last_backup(tmp_path, stops_at):
+    folder = tmp_path / "root" / "Research"
+    folder.mkdir(parents=True)
+    manager = _manager()
+    manager.backup_project_files = AsyncMock(return_value=True)
+
+    @asynccontextmanager
+    async def held(computer_id, workspace_id):
+        yield object()
+
+    takes = AsyncMock(side_effect=BackupIncomplete("over", []) if stops_at == "too_large" else None)
+    with (
+        patch(f"{_MOVE}.get_computer", AsyncMock(return_value={**_computer(), "root_dir": str(tmp_path / "root")})),
+        patch(f"{_MOVE}.advance_workspace_move", AsyncMock(return_value={})),
+        patch(f"{_MOVE}.folder_held", held),
+        patch(f"{_MOVE}._check_target_takes", takes),
+        patch(f"{_MOVE}.room_on", AsyncMock(return_value=Room(2, 1))),
+        pytest.raises(BackupIncomplete if stops_at == "too_large" else MoveRefused),
+    ):
+        await manager._back_up_and_set_aside(
+            _staged(target_computer_id="target-1"), SimpleNamespace(), asyncio.Event(), {"named.bin"}
+        )
+    takes.assert_awaited_once_with("ws-1", "target-1", {"named.bin"})
+    assert folder.exists()
 
 
 @pytest.mark.asyncio
@@ -524,6 +558,8 @@ async def test_a_file_the_target_can_never_be_given_keeps_the_last_copy_where_it
     ):
         if not refused:
             return await _check_target_takes("ws-1", "target-1")
+        # Its owner read the report that names it, and goes on without it.
+        await _check_target_takes("ws-1", "target-1", {"data/ticks.bin"})
         with pytest.raises(BackupIncomplete) as raised:
             await _check_target_takes("ws-1", "target-1")
     assert "data/ticks.bin (too large to back up)" in raised.value.user_message
@@ -539,7 +575,7 @@ def from_backup(folder_hold):
     manager = _manager()
 
     @asynccontextmanager
-    async def heartbeat(move_id, runner_id, source_id):
+    async def heartbeat(move_id, runner_id, source_id, renew_row):
         yield asyncio.Event()
 
     @asynccontextmanager

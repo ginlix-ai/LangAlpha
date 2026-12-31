@@ -61,6 +61,7 @@ from src.server.database.computer import (
     get_computer_for_workspace,
     get_computer_roster,
 )
+from src.server.database.computer_move import computer_is_moving
 from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_binding import (
     get_computer_folders,
@@ -684,6 +685,11 @@ class TurnComputers:
             raise ComputerUnreachable(
                 f'Computer "{name}" can\'t be reached now, so its files and the '
                 "workspaces on it can't be read until it is back."
+            )
+        if row is not None and await computer_is_moving(computer_id):
+            raise ComputerUnreachable(
+                f'Computer "{name}" is being moved to another one, so nothing on it '
+                "can be used until that is done."
             )
         # Only the row says whether another worker stopped the computer since
         # the last wake; this worker's handle outlives that, and a call on it

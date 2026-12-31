@@ -20,10 +20,10 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { AnimatePresence } from '@/lib/framer';
-import type { Computer, WorkspaceMove, WorkspaceMoveError } from '@/types/api';
+import type { WorkspaceMove, WorkspaceMoveError } from '@/types/api';
 
 import { apiErrorReason, moveRefusal } from '../utils/api';
-import { computerStatusUi, liveComputers, takesWorkspaces } from '../utils/computerStatus';
+import { liveComputers } from '../utils/computerStatus';
 import { useComputers } from '../hooks/useComputers';
 import { useComputerSource } from '../hooks/useComputerSource';
 import {
@@ -39,10 +39,9 @@ import {
 } from '../hooks/useWorkspaceMove';
 import { backupAge } from './backupAge';
 import { backupRestoreOffer, type MoveAttempt } from './moveFromBackup';
-import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
-import { effectiveTier } from './specChangeUi';
+import { computerOption } from './computerOption';
+import { RadioCardGroup } from './radioCardGroup';
 import { specErrorFiles } from './specErrors';
-import { tierLabel } from './tierUi';
 import { providerManagesSpec } from './providerUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -383,29 +382,6 @@ function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: Move
       )}
     </ModalShell>
   );
-}
-
-/**
- * A picker card for one computer, described as the Computers dialog describes
- * it: `source` where that tells it apart, a tier only where the app sizes it.
- * Disabled while it cannot take a workspace.
- */
-function computerOption(t: Translate, computer: Computer, source: string | null): RadioCardOption<string> {
-  const status = computerStatusUi(computer);
-  return {
-    value: computer.computer_id,
-    title: computer.name,
-    facts: [
-      t(status.labelKey, status.fallback),
-      ...(source ? [source] : []),
-      ...(providerManagesSpec(computer.kind) ? [tierLabel(t, effectiveTier(computer))] : []),
-      ...(typeof computer.workspace_count === 'number'
-        ? [t('computer.workspaceCount', { count: computer.workspace_count })]
-        : []),
-    ],
-    note: computer.is_primary ? t('computer.primaryBadge', 'Primary') : null,
-    disabled: !takesWorkspaces(computer),
-  };
 }
 
 /** Copying runs until the folder is set aside; past that the move is finishing on its own. */

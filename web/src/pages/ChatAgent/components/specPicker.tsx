@@ -126,6 +126,8 @@ interface SpecPickerProps {
   current?: ComputerSize | null;
   /** Disk in use, which the disk dial cannot go below. */
   usedGib?: number | null;
+  /** What says so, where it is not what is in use now. */
+  usedNote?: string;
   quota?: WorkspaceQuota | null;
   /** The size it is now, by name, whose larger slot is already its own. */
   currentTier?: ComputerSizeId | null;
@@ -139,7 +141,7 @@ interface SpecPickerProps {
   onPart: Dispatch<SetStateAction<MachinePart | null>>;
 }
 
-export function SpecPicker({ offer, sizes, value, onChange, current = null, usedGib = null, quota, currentTier = null, automatic, onPart }: SpecPickerProps) {
+export function SpecPicker({ offer, sizes, value, onChange, current = null, usedGib = null, usedNote, quota, currentTier = null, automatic, onPart }: SpecPickerProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const presetId = useId();
@@ -210,7 +212,7 @@ export function SpecPicker({ offer, sizes, value, onChange, current = null, used
         current={current?.disk_gib}
         format={gb}
         held={usedGib}
-        heldNote={usedGib === null ? null : t('computers:computer.spec.inUse', '{{n}} GB in use', { n: oneDecimal(usedGib, locale) })}
+        heldNote={usedGib === null ? null : usedNote ?? t('computers:computer.spec.inUse', '{{n}} GB in use', { n: oneDecimal(usedGib, locale) })}
         {...dial('disk', (disk_gib) => onChange({ ...value, disk_gib }))}
       />
       </div>

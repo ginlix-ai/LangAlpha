@@ -13,7 +13,7 @@ import asyncio
 import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
-from typing import Any, AsyncIterator, Dict, Mapping, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Mapping, Optional
 
 from fastapi import HTTPException
 
@@ -43,6 +43,7 @@ from src.server.database.workspace import (
 from src.server.database.workspace_file import get_live_project_sizes_for_computer
 from src.server.models.computer import ComputerStatus
 from src.server.services import computer_allowance
+from src.server.services.computer_room import disk_needed
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.computer_errors import (
     ComputerBusyError,
@@ -53,7 +54,6 @@ from src.server.contracts.computer_errors import (
     UnknownResourceTier,
 )
 from src.server.services.computer_manager._types import ComputerBinding
-from src.server.services.persistence.transfer import PULL_MAX_INFLIGHT_BYTES
 from src.server.services.user_skills.kept_edits import (
     KeptEditsPending,
     adopt_before_teardown,
@@ -69,19 +69,6 @@ from src.server.ports.workspace_status_pubsub import (
 
 logger = logging.getLogger(__name__)
 
-# Disk a restored workspace needs besides its own files, measured on fresh
-# sandboxes of every tier. The image lives in read-only layers the tier's disk
-# does not pay for, so the writable layer starts at a few MiB. A restore then
-# stages up to PULL_MAX_INFLIGHT_BYTES of pack chunks beside the files it has
-# already written, and the agent needs room to work once it runs. Each
-# project restores lazily on its own first start, under its own lock, so two
-# projects opened together stage at once: the machine's allowance carries one
-# staging window per project.
-_SANDBOX_BASELINE_BYTES = 16 * 1024**2
-_WORKING_HEADROOM_BYTES = 512 * 1024**2
-_DISK_SYSTEM_RESERVE_BYTES = (
-    _SANDBOX_BASELINE_BYTES + PULL_MAX_INFLIGHT_BYTES + _WORKING_HEADROOM_BYTES
-)
 _GIB = 1024**3
 
 
@@ -691,13 +678,49 @@ class ComputerSpecMixin:
     async def _back_up_stopped_sandbox(
         self, binding: ComputerBinding, sandbox_id: str, *,
         disk_guard: int | None, origin_workspace_id: Any, user_id: str | None,
+        back_up: Optional[Callable[[Session], Awaitable[Any]]] = None,
     ) -> bool:
         """Start a stopped sandbox, back every file on it up, and stop it again.
 
-        The caller holds the machine's replacement claim. Returns whether the
+        The caller holds the machine's replacement claim, and may bring its
+        own ``back_up`` for the started sandbox. Returns whether the
         sandbox was already gone, which leaves nothing to back up. Raises,
         with the sandbox stopped and intact, when any file could not be saved
         or the files would not fit ``disk_guard``.
+        """
+        computer_id = binding.computer_id
+        gone = False
+        async with AsyncExitStack() as opened:
+            try:
+                session = await opened.enter_async_context(
+                    self._stopped_sandbox_open(binding, sandbox_id)
+                )
+            except SandboxGoneError as e:
+                logger.warning(
+                    f"Sandbox {sandbox_id} of stopped computer {computer_id} "
+                    f"is already gone ({e}); nothing to back up, the next "
+                    "start rebuilds it"
+                )
+                gone = True
+            else:
+                await self._back_up_started_sandbox(
+                    binding, session, sandbox_id,
+                    origin_workspace_id=origin_workspace_id, user_id=user_id,
+                    back_up=back_up,
+                )
+            if disk_guard is not None:
+                await self._assert_machine_disk_fits(computer_id, disk_guard)
+        return gone
+
+    @asynccontextmanager
+    async def _stopped_sandbox_open(
+        self, binding: ComputerBinding, sandbox_id: str
+    ) -> AsyncIterator[Session]:
+        """A session on a stopped sandbox no row says is running, started for
+        the block and stopped again however it ends.
+
+        Raises:
+            SandboxGoneError: The provider has it no more.
         """
         computer_id = binding.computer_id
         # No host policy: a replacement backs up from this sandbox, and calling
@@ -711,20 +734,10 @@ class ComputerSpecMixin:
         try:
             try:
                 await session.initialize(sandbox_id=sandbox_id)
-            except SandboxGoneError as e:
-                logger.warning(
-                    f"Sandbox {sandbox_id} of stopped computer {computer_id} "
-                    f"is already gone ({e}); nothing to back up, the next "
-                    "start rebuilds it"
-                )
+            except SandboxGoneError:
                 gone = True
-            else:
-                await self._back_up_started_sandbox(
-                    binding, session, sandbox_id,
-                    origin_workspace_id=origin_workspace_id, user_id=user_id,
-                )
-            if disk_guard is not None:
-                await self._assert_machine_disk_fits(computer_id, disk_guard)
+                raise
+            yield session
         finally:
             # On any failure, keep the original sandbox stopped and intact.
             # A refused stop must not mask that failure, nor stop a
@@ -744,11 +757,11 @@ class ComputerSpecMixin:
                     "was refused during its replacement",
                     exc_info=True,
                 )
-        return gone
 
     async def _back_up_started_sandbox(
         self, binding: ComputerBinding, session: Session, sandbox_id: str, *,
         origin_workspace_id: Any, user_id: str | None,
+        back_up: Optional[Callable[[Session], Awaitable[Any]]] = None,
     ) -> None:
         """Back every file up from a sandbox started only to be replaced, once
         its folders are in the layout the backup reads. Raises when any file
@@ -758,6 +771,9 @@ class ComputerSpecMixin:
             origin_workspace_id=origin_workspace_id,
         )
         await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
+        if back_up is not None:
+            await back_up(session)
+            return
         await self._backup_machine_files_to_db(
             binding.computer_id, strict=True, expected_sandbox_id=sandbox_id,
             session=session,
@@ -1102,12 +1118,8 @@ class ComputerSpecMixin:
         combined files cannot fit. Call before teardown.
         """
         sizes = await get_live_project_sizes_for_computer(computer_id, conn=conn)
-        # Each project's restore stages at most its own size, never a whole
-        # window, and the base reserve already holds one window.
-        staged = sorted(min(PULL_MAX_INFLIGHT_BYTES, s) for s in sizes)
-        reserve = _DISK_SYSTEM_RESERVE_BYTES + sum(staged[:-1])
-        usable = max(0, target_disk_gib * _GIB - reserve)
         total = sum(sizes)
+        usable = max(0, target_disk_gib * _GIB - (disk_needed(sizes) - total))
         if total > usable:
             raise DiskTooSmallError(
                 f"Cannot downgrade: files on this computer "

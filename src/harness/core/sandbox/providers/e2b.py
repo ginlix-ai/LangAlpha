@@ -56,6 +56,7 @@ from harness.core.sandbox.runtime import (
     MetricSample,
     SandboxAllocation,
     SandboxFailureKind,
+    SandboxGoneError,
     SandboxProvider,
     SandboxRateLimitedError,
     SandboxTransientError,
@@ -96,6 +97,10 @@ _WARM_IMPORTS = (
     "pydantic",
 )
 _WARM_DONE = "/tmp/.warm-done"
+
+
+# An id of E2B's: letters and digits, with a client id after a hyphen on older ones.
+_OWN_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)?")
 
 
 def _warmed(builder: Any) -> Any:
@@ -257,6 +262,10 @@ class E2BProvider(SandboxProvider):
         )
 
     async def get(self, sandbox_id: str) -> E2BRuntime:
+        if not _OWN_ID.fullmatch(sandbox_id):
+            # Another kind's, on a computer that moved here. E2B answers one
+            # with a 400, which says nothing of whether the sandbox is there.
+            raise SandboxGoneError(sandbox_id, "not a sandbox of this platform")
         # A lookup, never a connect: connecting resumes a paused sandbox.
         info = await self._client.AsyncSandbox.get_info(sandbox_id)
         return E2BRuntime(
@@ -361,7 +370,7 @@ class E2BProvider(SandboxProvider):
         """
         if isinstance(exc, (FileNotFoundError, FileNotFoundException)):
             return SandboxFailureKind.PATH_ABSENT
-        if isinstance(exc, SandboxNotFoundException):
+        if isinstance(exc, (SandboxGoneError, SandboxNotFoundException)):
             return SandboxFailureKind.SANDBOX_GONE
         if self.is_transient_error(exc):
             return SandboxFailureKind.TRANSIENT

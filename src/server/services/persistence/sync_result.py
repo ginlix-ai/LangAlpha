@@ -65,6 +65,11 @@ class UnsavedFile:
     size: int | None = None
 
 
+def retried(file: UnsavedFile) -> bool:
+    """Whether the next pass may save it."""
+    return _REASONS[file.reason].retried
+
+
 @dataclass(slots=True)
 class SyncResult:
     synced: int = 0

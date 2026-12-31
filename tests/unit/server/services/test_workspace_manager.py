@@ -2022,7 +2022,7 @@ class TestBackupFilesStrict:
             events.append("read")
             return "Macro"
 
-        async def sync(_workspace_id, _sandbox, *, layout, routine, last_copy):
+        async def sync(_workspace_id, _sandbox, *, layout, routine, last_copy, whole_history):
             events.append(f"sync {layout.root}/{layout.dir_name}")
             return SyncResult(synced=1)
 

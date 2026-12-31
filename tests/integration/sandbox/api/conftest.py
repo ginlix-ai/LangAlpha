@@ -131,7 +131,7 @@ async def files_client(mock_session, sandbox):
         # The folder hold is an advisory lock; the database is mocked here.
         patch(
             "src.server.services.workspace_files.workspace_folder_in_use",
-            lambda _workspace_id: nullcontext(),
+            lambda _workspace_id, *, changing=False: nullcontext(),
         ),
         patch("src.server.app.workspace_files.crud.WorkspaceManager") as MockWM,
         patch(
@@ -208,6 +208,9 @@ async def computers_client():
         ),
         patch(
             "src.server.app.computers._stand_in_host", AsyncMock(return_value=None)
+        ),
+        patch(
+            "src.server.app.computers.latest_computer_moves", AsyncMock(return_value={})
         ),
     ):
         async with AsyncClient(

@@ -11,13 +11,14 @@ import { SwapCell } from '@/components/ui/crossfade';
 import { Loader } from '@/components/ui/loader';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
-import { formatBytes } from '@/lib/format';
+import { formatBytes, monthDay } from '@/lib/format';
 import { useIsPresent } from '@/lib/framer';
 import { useHereT } from '@/lib/hereT';
 import { DURATION } from '@/lib/motion';
 import type { Computer } from '@/types/api';
 
 import { useBrowserHere } from '../hooks/useBrowserHere';
+import { isComputerMoveRunning } from '../hooks/useComputerMove';
 import { useComputerProviders, useComputerStorage } from '../hooks/useComputers';
 import type { DetailsFocus } from '../hooks/computerPanelStore';
 import type { ThisMac } from '../hooks/useRemoteControl';
@@ -102,6 +103,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const isTransitional = isComputerStatusTransitional(computer.status);
   const disk = computer.disk ?? null;
   const specChange = activeSpecChange(computer);
+  const moving = isComputerMoveRunning(computer.move);
   const managesSpec = providerManagesSpec(computer.kind);
   const browserHere = useBrowserHere(computer);
   // A hosted primary is kept, so it offers no Remove at all. Every other
@@ -235,7 +237,8 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
               initialFocus.current = 'keepAwake';
               setPage('connection');
             }}
-            onSeeWhy={() => setPage('connection')} />
+            onSeeWhy={() => setPage('connection')}
+            onMove={() => actions.move()} />
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}
 
@@ -298,11 +301,25 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
             <RolePills computer={computer} />
           </div>
           {computer.is_primary && <p className="computer-detail-copy">{t('computer.primaryBadgeTitle')}</p>}
-          {computer.kind === 'daytona' && computer.status === 'stopped' && computer.provider_ref && (
-            <Button variant="outline" size="sm" disabled={actions.powerBusy || !!specChange}
-              onClick={() => actions.power('archive')}>
-              {t('computers:computer.overview.archive')}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => actions.move()}
+              disabled={isComputerPreparing(computer) || !!specChange || computer.status === 'deleted'}>
+              {t('computers:computer.move.entry')}
             </Button>
+            {computer.kept && !moving && (
+              <Button variant="outline" size="sm" onClick={() => actions.move(true)} disabled={!!specChange}>
+                {t('computers:computer.move.entryBack')}
+              </Button>
+            )}
+            {computer.kind === 'daytona' && computer.status === 'stopped' && computer.provider_ref && (
+              <Button variant="outline" size="sm" disabled={actions.powerBusy || !!specChange || moving}
+                onClick={() => actions.power('archive')}>
+                {t('computers:computer.overview.archive')}
+              </Button>
+            )}
+          </div>
+          {computer.kept && !moving && (
+            <p className="computer-detail-copy">{t('computers:computer.move.oldKept', { date: monthDay(new Date(computer.kept.until), locale) })}</p>
           )}
           {removeHeld === 'preparing' && (
             <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId} />
@@ -312,7 +329,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
               {!computer.is_primary && (
                 <MakePrimaryButton
                   movingHome={actions.movingHome}
-                  disabled={actions.makePrimaryHeld || !!specChange || home.held !== null}
+                  disabled={actions.makePrimaryHeld || !!specChange || moving || home.held !== null}
                   onClick={actions.makePrimary}
                   describedBy={primaryUnreachable && !actions.movingHome ? primaryHintId : undefined}
                 />
@@ -503,10 +520,11 @@ function systemName(os: string | null | undefined): string | null {
 }
 
 /** Why Remove is held, null when the server would take the request. */
-type RemoveBlock = 'preparing' | 'specChange' | 'starting' | 'stopping' | 'busy';
+type RemoveBlock = 'preparing' | 'moving' | 'specChange' | 'starting' | 'stopping' | 'busy';
 
 function removeBlock(computer: Computer, busy: boolean): RemoveBlock | null {
   if (isComputerPreparing(computer)) return 'preparing';
+  if (isComputerMoveRunning(computer.move)) return 'moving';
   if (activeSpecChange(computer)) return 'specChange';
   if (computer.status === 'creating' || computer.status === 'starting') return 'starting';
   if (computer.status === 'stopping') return 'stopping';
@@ -519,6 +537,8 @@ function removeBlock(computer: Computer, busy: boolean): RemoveBlock | null {
 /** The line under a held Remove. A preparing computer has its own hint already. */
 function removeBlockHint(t: Translate, block: RemoveBlock, computer: Pick<Computer, 'kind'>): string | null {
   switch (block) {
+    case 'moving':
+      return t('computers:computer.removeBlocked.moving');
     case 'specChange':
       return t('computers:computer.removeBlocked.specChange', 'You can remove it once the spec change finishes.');
     case 'starting':

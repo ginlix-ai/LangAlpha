@@ -16,7 +16,7 @@ import json
 import logging
 import shlex
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -243,6 +243,13 @@ def transfer_mode(sandbox: Any) -> str:
     return get_blob_transfer_mode(_provider(sandbox))
 
 
+def never_laid(sandbox: Any, sizes: Mapping[str, int | None]) -> set[str]:
+    """Those of the backed-up files, by path and size, that no restore can lay
+    on this kind of computer."""
+    cap = restore_cap_bytes(_provider(sandbox))
+    return set() if cap is None else {p for p, size in sizes.items() if (size or 0) > cap}
+
+
 def sandbox_pulls_from_store(sandbox: Any) -> bool:
     """Whether the sandbox can fetch an object the browser put in the store.
 
@@ -283,17 +290,17 @@ def restore_cap_bytes(kind: str | None) -> int | None:
     return None if get_blob_transfer_mode(kind) == "direct" else RELAY_MAX_BYTES
 
 
-def history_cap_bytes(*, blobs_on: bool, last_copy: bool = False) -> int | None:
+def history_cap_bytes(*, blobs_on: bool, whole: bool = False) -> int | None:
     """The most history one repository may hold here, or ``None`` for any.
 
     Without object storage a history is rows in Postgres, written in one
     transaction, so it gets the cap one file stored there gets. With it, the
-    cap keeps routine passes and rebuilds short, which a pass whose source
-    goes away (``last_copy``) does not trade the only history for.
+    cap keeps routine passes and rebuilds short, which a move, whose source
+    goes away or is left, does not trade the history for (``whole``).
     """
     if not blobs_on:
         return INLINE_MAX_BYTES
-    return None if last_copy else GIT_HISTORY_MAX_BYTES
+    return None if whole else GIT_HISTORY_MAX_BYTES
 
 
 class ByteBudget:

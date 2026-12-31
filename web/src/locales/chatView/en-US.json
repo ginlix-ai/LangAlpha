@@ -858,7 +858,8 @@
       "handoff": "Waiting for the previous model to write out its summary...",
       "brief": "Handing off context to {{model}}...",
       "briefNoModel": "Handing off context to the new model...",
-      "other": "Waiting for the current operation on this conversation to finish..."
+      "other": "Waiting for the current operation on this conversation to finish...",
+      "move": "Waiting for this computer's move to finish..."
     },
     "cliQueue": {
       "waiting_one": "Waiting for Claude Code on {{name}}: {{count}} agent already running there.",

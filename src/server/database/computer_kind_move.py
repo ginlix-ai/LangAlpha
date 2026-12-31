@@ -10,7 +10,7 @@ backup into it, as it does for any sandbox that has gone.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from psycopg.types.json import Json
@@ -26,6 +26,35 @@ MOVED_FROM_KEY = "moved_from"
 RESTED_MINUTES = 15
 RETRY_MINUTES = 60
 MAX_ATTEMPTS = 5
+
+
+#: What the row says of the sandbox it had, which a switch to another kind drops.
+OLD_SANDBOX_DROPPED = """host_unavailable_since = NULL, start_failure = NULL, toolset_version = NULL,
+                disk_total_bytes = NULL, disk_used_bytes = NULL, disk_free_bytes = NULL,
+                disk_measured_at = NULL, disk_sandbox_ref = NULL"""
+
+
+def moved_from_dropped(alias: str = "") -> str:
+    """The ``config`` of a computer that switches, without what its last move left on it."""
+    config = f"{alias}.config" if alias else "config"
+    return (
+        f"(COALESCE({config}, '{{}}'::jsonb)"
+        f" - '{KIND_MOVE_KEY}'::text - '{MOVED_FROM_KEY}'::text)"
+    )
+
+
+def sandboxes_left_behind(computer: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """The sandboxes *computer*'s ``moved_from`` note keeps, by kind and name:
+    the one it is of, and the one before that where a move never finished
+    starting. Not the one the computer is on again, told by its kind too: a
+    computer switched and not yet started still carries the name it left."""
+    current = (computer["kind"], computer.get("provider_ref"))
+    moved_from = (computer.get("config") or {}).get(MOVED_FROM_KEY)
+    while moved_from:
+        left = (moved_from["kind"], moved_from["provider_ref"])
+        if not moved_from.get("gone") and left != current:
+            yield left
+        moved_from = moved_from.get("previous")
 
 
 async def ask_kind_move(computer_ids: Sequence[str], kind: str, *, conn=None) -> list[str]:
@@ -126,14 +155,11 @@ async def switch_computer_kind(
             f"""
             UPDATE computers
             SET kind = %(kind)s,
-                config = (COALESCE(config, '{{}}'::jsonb)
-                          - '{KIND_MOVE_KEY}'::text - '{MOVED_FROM_KEY}'::text)
+                config = {moved_from_dropped()}
                     || CASE WHEN %(moved_from)s::jsonb IS NULL THEN '{{}}'::jsonb
                        ELSE jsonb_build_object('{MOVED_FROM_KEY}',
                             %(moved_from)s::jsonb || jsonb_build_object('at', NOW())) END,
-                host_unavailable_since = NULL, start_failure = NULL, toolset_version = NULL,
-                disk_total_bytes = NULL, disk_used_bytes = NULL, disk_free_bytes = NULL,
-                disk_measured_at = NULL, disk_sandbox_ref = NULL
+                {OLD_SANDBOX_DROPPED}
             WHERE computer_id = %(computer_id)s
               AND provider_ref IS NOT DISTINCT FROM %(provider_ref)s
               AND config->'{KIND_MOVE_KEY}'->>'asked_at' = %(asked_at)s
@@ -149,3 +175,15 @@ async def switch_computer_kind(
             },
         )
         return cur.rowcount == 1
+
+
+async def forget_previous_sandbox(computer_id: str, ref: str, *, conn=None) -> None:
+    """Drop what a move kept of ``ref``, the sandbox before the one it left,
+    once the computer has started where it went."""
+    async with _computer_cursor(conn) as cur:
+        await cur.execute(
+            f"UPDATE computers SET config = config #- '{{{MOVED_FROM_KEY},previous}}'"
+            " WHERE computer_id = %s"
+            f" AND config #>> '{{{MOVED_FROM_KEY},previous,provider_ref}}' = %s",
+            (computer_id, ref),
+        )

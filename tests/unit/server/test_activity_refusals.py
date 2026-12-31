@@ -276,7 +276,7 @@ async def test_a_computer_the_policy_keeps_work_off_is_recorded_when_reached(ins
     with patch.object(
         computer_reach, "get_computer",
         AsyncMock(return_value={"status": "stopped", "kind": "ssh", "user_id": USER}),
-    ):
+    ), patch.object(computer_reach, "computer_is_moving", AsyncMock(return_value=False)):
         with pytest.raises(ComputerUnreachable):
             await _reach_with_row(manager, turn)
     (row,) = await _refusal_rows(insert)

@@ -23,6 +23,7 @@ from src.server.models.computer_browser import (  # noqa: F401
     BrowserSigninBringResponse, BrowserSigninRefusal, BrowserSigninSource,
     BrowserSigninSourcesResponse, ComputerBrowser, ComputerBrowserQualityRequest,
 )
+from src.server.models.computer_move_state import ComputerMoveOut, KeptComputer
 from src.server.models.computer_start_failure import StartFailure
 from src.server.models.computer_ssh import (  # noqa: F401
     _MAX_FORM_FIELD, ComputerRuntimeChoice, ComputerSSHInfo, ComputerSSHKeyResponse, ComputerSSHPairingError,
@@ -857,6 +858,16 @@ class ComputerResponse(BaseModel):
     )
     removal: Optional[ComputerRemovalIntent] = Field(
         None, description="A remove waiting on Home's move off it, or how one ended"
+    )
+    move: Optional[ComputerMoveOut] = Field(
+        None,
+        description=(
+            "The last move of the whole computer, without its report; null when "
+            "none was asked"
+        ),
+    )
+    kept: Optional[KeptComputer] = Field(
+        None, description="The cloud computer its last move left, to move back to"
     )
     start_failure: Optional[StartFailure] = Field(
         None,

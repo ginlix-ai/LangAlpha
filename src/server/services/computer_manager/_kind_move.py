@@ -32,6 +32,7 @@ from src.server.database.computer_kind_move import (
     MOVED_FROM_KEY,
     list_due_kind_moves,
     note_kind_move_failure,
+    sandboxes_left_behind,
     switch_computer_kind,
 )
 from src.server.database.workspace_folders import read_folder_rows
@@ -44,25 +45,22 @@ from src.server.services.spec_change import spec_change_from_row
 logger = logging.getLogger(__name__)
 
 
-def _original(computer: Mapping[str, Any]) -> dict[str, Any] | None:
+def moved_original(computer: Mapping[str, Any]) -> dict[str, Any] | None:
     """The sandbox the computer had before it was last moved."""
     return (computer.get("config") or {}).get(MOVED_FROM_KEY)
 
 
-async def _folders(computer_id: str) -> dict[str, str]:
+async def folders_of(computer_id: str) -> dict[str, str]:
     """Which folder on the computer's disk is each workspace's."""
     _, rows = await read_folder_rows(computer_id)
     return {str(row.workspace_id): row.dir_name for row in rows}
 
 
 async def give_up_moved_original(computer: Mapping[str, Any]) -> None:
-    """Hand the sandbox *computer*'s last move kept to the sweep that deletes
-    them: nothing goes back to it once the computer is retired or moves on."""
-    original = _original(computer)
-    if original and not original["gone"]:
-        await abandoned_sandboxes.record(
-            original["kind"], original["provider_ref"], "left by a computer that moved"
-        )
+    """Hand what *computer*'s last move kept to the sweep that deletes it:
+    nothing goes back to it once the computer is retired or moves on."""
+    for kind, ref in sandboxes_left_behind(computer):
+        await abandoned_sandboxes.record(kind, ref, "left by a computer that moved")
 
 
 class ComputerKindMoveMixin:
@@ -127,7 +125,7 @@ class ComputerKindMoveMixin:
         kind = asked["kind"]
         disk_guard = self._kind_move_disk_guard(computer, kind)
 
-        original = _original(computer)
+        original = moved_original(computer)
         # Not started since it was moved: its old sandbox still holds
         # everything, and the kind it is on now knows no sandbox of it.
         untouched = original is not None and original["provider_ref"] == ref
@@ -137,7 +135,7 @@ class ComputerKindMoveMixin:
         if undo and original["resource_tier"] != computer.get("resource_tier"):
             # Its old sandbox is still the old size.
             raise KindMoveRefused("its size changed since it was moved; start it once first")
-        if undo and original["folders"] != await _folders(computer_id):
+        if undo and original["folders"] != await folders_of(computer_id):
             # A start that failed can have settled renamed or deleted folders
             # on the disk it was building. The old disk has them where they
             # were, and one workspace would read another's files.
@@ -160,19 +158,7 @@ class ComputerKindMoveMixin:
                     origin_workspace_id=computer.get("origin_workspace_id"),
                     user_id=computer.get("user_id"),
                 )
-                left = {
-                    "kind": computer["kind"], "provider_ref": ref, "gone": gone,
-                    "resource_tier": computer.get("resource_tier"),
-                    # After the backup, whose connect can settle a rename.
-                    "folders": await _folders(computer_id),
-                }
-                if not gone:
-                    await self._fold_usage_before_delete(computer_id)
-                    from src.server.services.preview_capabilities import revoke
-
-                    # No proxied preview may open the sandbox left behind.
-                    await revoke(ref)
-                    await self._settle_left_sandbox(binding, ref)
+                left = await self._leave_sandbox(computer, binding, gone=gone)
             if not undo:
                 # Before the row forgets it: a worker that dies in between
                 # would leave it to nobody. It is of no use by now either way,
@@ -193,6 +179,29 @@ class ComputerKindMoveMixin:
             f"Computer {computer_id} moved from {computer['kind']} to {kind}"
             + (" (undone before its first start)" if undo else "")
         )
+
+    async def _leave_sandbox(
+        self, computer: Mapping[str, Any], binding: ComputerBinding, *,
+        gone: bool, settle: bool = True,
+    ) -> dict[str, Any]:
+        """The ``moved_from`` note for the sandbox a move leaves, at rest and
+        out of reach by the time this returns. Called after the backup, whose
+        connect can settle a rename. ``settle`` is off for one whose provider
+        does not answer, which the move leaves as it is."""
+        computer_id, ref = str(computer["computer_id"]), computer["provider_ref"]
+        if not gone:
+            await self._fold_usage_before_delete(computer_id)
+            from src.server.services.preview_capabilities import revoke
+
+            # No proxied preview may open the sandbox left behind.
+            await revoke(ref)
+            if settle:
+                await self._settle_left_sandbox(binding, ref)
+        return {
+            "kind": computer["kind"], "provider_ref": ref, "gone": gone,
+            "resource_tier": computer.get("resource_tier"),
+            "folders": await folders_of(computer_id),
+        }
 
     async def _settle_left_sandbox(self, binding: ComputerBinding, ref: str) -> None:
         """Leave only the disk of the sandbox a move leaves: once the row is on

@@ -235,6 +235,10 @@ export interface Computer {
   /** A remove waiting on Home's move off it (`home_to`), or how one ended
    *  without the computer going. */
   removal?: ComputerRemoval | null;
+  /** Its last move to another computer, without the report. Owner-only. */
+  move?: ComputerMove | null;
+  /** The cloud computer its last move left, kept to move back to. */
+  kept?: { kind: string; until: string } | null;
   /** What its browser is set to. Absent from an older server. */
   browser?: ComputerBrowser;
 }
@@ -596,6 +600,66 @@ export interface WorkspaceMove {
   created_at: string;
   committed_at?: string | null;
   finished_at?: string | null;
+}
+
+/**
+ * `backing_up` until the report is ready to read, `ready` while it waits for
+ * the owner, `moving` once they went on, `starting` where the computer itself
+ * was put on another provider and comes up there.
+ */
+export type ComputerMovePhase = 'backing_up' | 'ready' | 'moving' | 'starting' | 'done' | 'failed' | 'cancelled';
+
+/** What a move would leave behind, by name. */
+export interface ComputerMoveReport {
+  /** The files the backup could not save, the first 200 of `unsaved_count`. */
+  unsaved: (UnsavedFile & { workspace_id: string; workspace: string })[];
+  unsaved_count: number;
+  packages: string[];
+  /** Files and folders outside its workspaces. */
+  outside: string[];
+  /** Folders a backup leaves out, such as node_modules. */
+  left_out: string[];
+  needs_bytes: number | null;
+  /** Null while it is not known. */
+  has_bytes: number | null;
+  /** The backup it moves from, for a move `from_backup`. */
+  backup_at: string | null;
+}
+
+/** `GET /computers/{id}/move`: a whole computer's last move. */
+export interface ComputerMove {
+  move_id: string;
+  source_computer_id: string;
+  /** The computer it goes to, or the one made for it once it is; null where the computer itself is put on `target_kind`. */
+  target_computer_id: string | null;
+  target_kind: string | null;
+  target_name: string | null;
+  target_tier: ComputerSizeId | null;
+  back: boolean;
+  from_backup: boolean;
+  phase: ComputerMovePhase;
+  done_count: number;
+  total_count: number;
+  report: ComputerMoveReport | null;
+  error: { code: string; message: string; workspace_name: string | null } | null;
+  /** After `source_unavailable`, the backup a move could still be made from. */
+  backup_at: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** Where a computer goes: one that is there, a new one, or back to the one its last move left. */
+export type ComputerMoveTarget =
+  | { computer_id: string }
+  | { new: { kind: string; name?: string; resource_tier?: string; spec?: ComputerSize } }
+  | { back: true };
+
+/** The disk a move needs where it goes, by what was last backed up. */
+export interface ComputerMoveNeeds {
+  /** The disk of a computer made for it. */
+  new_bytes: number;
+  /** Free disk on a computer that is there. */
+  beside_bytes: number;
 }
 
 /** `POST /computers/{id}/make-primary`: flipped now, or Home moves first and `move` runs it. */

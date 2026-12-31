@@ -1089,6 +1089,7 @@ harness.core.sandbox.runtime.SandboxTransientError
 harness.core.sandbox.runtime.SessionCommandResult
 harness.core.sandbox.runtime.SessionState
 harness.core.sandbox.runtime.StreamProcess
+harness.core.sandbox.unanswered_code
 harness.core.session: module
 harness.core.session.EgressBinding
 harness.core.session.Session

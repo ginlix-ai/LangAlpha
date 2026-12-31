@@ -612,7 +612,7 @@ async def folder_allocation(computer_id: str, *, conn=None):
 
 
 @asynccontextmanager
-async def workspace_folder_in_use(workspace_id: str):
+async def workspace_folder_in_use(workspace_id: str, *, changing: bool = False):
     """Keep a workspace's folder where it is for one file change.
 
     A settle moves only folders it can hold exclusively, so a change whose
@@ -623,7 +623,9 @@ async def workspace_folder_in_use(workspace_id: str):
     until the move ends, so from staging on the hold is refused. Held on the
     process's shared lock session rather than a pooled connection, so the work
     under it reads through the pool freely, and a hold taken inside another
-    stacks on it.
+    stacks on it. One ``changing`` files is refused from the move's start: let
+    in before it and slow to get here, its change would land after the move had
+    read the files.
     """
     key = f"{_IN_USE_NS}:{workspace_id}"
     locks = shared_lock_session()
@@ -632,19 +634,21 @@ async def workspace_folder_in_use(workspace_id: str):
     except SharedLockBusy as e:
         raise WorkspaceFolderMoving(workspace_id) from e
     try:
-        if await _folder_set_aside(workspace_id):
+        if await _folder_set_aside(workspace_id, moving=changing):
             raise WorkspaceFolderMoving(workspace_id)
         yield
     finally:
         await locks.release(conn, key)
 
 
-async def _folder_set_aside(workspace_id: str) -> bool:
+async def _folder_set_aside(workspace_id: str, *, moving: bool = False) -> bool:
+    """Whether a move has set the folder aside; with ``moving``, or is at work on it."""
+    or_moving = f" OR {workspace_move_fences('%(id)s::uuid')}" if moving else ""
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             "SELECT EXISTS (SELECT 1 FROM workspace_moves"
-            " WHERE workspace_id = %s AND phase = ANY(%s)) AS set_aside",
-            (workspace_id, list(MOVE_SET_ASIDE_PHASES)),
+            f" WHERE workspace_id = %(id)s AND phase = ANY(%(aside)s)){or_moving} AS set_aside",
+            {"id": workspace_id, "aside": list(MOVE_SET_ASIDE_PHASES)},
         )
         return bool((await cur.fetchone())["set_aside"])
 

@@ -5,6 +5,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def moving_computer():
+    """No computer is being moved unless a test says one is."""
+    with patch(
+        "src.server.handlers.chat.agent_run.moving_with_computer", AsyncMock(return_value=False)
+    ) as moving:
+        yield moving
+
+
 @pytest.fixture
 def spend():
     """One model call, made where the agent's model node makes its own: under

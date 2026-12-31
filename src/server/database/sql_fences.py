@@ -127,8 +127,8 @@ def move_stale(qualifier: str = "") -> str:
     )
 
 
-def workspace_move_fences(workspace_column: str) -> str:
-    """Whether a move fences the workspace that ``workspace_column`` names."""
+def own_move_fences(workspace_column: str) -> str:
+    """Whether the workspace that ``workspace_column`` names is itself mid-move."""
     active = ", ".join(f"'{p}'" for p in MOVE_ACTIVE_PHASES)
     early = ", ".join(f"'{p}'" for p in MOVE_EARLY_PHASES)
     return (
@@ -137,6 +137,33 @@ def workspace_move_fences(workspace_column: str) -> str:
         f" AND m.phase IN ({active})"
         f" AND NOT (m.phase IN ({early}) AND {move_stale('m.')}))"
     )
+
+
+# A computer being moved whole (``computer_moves``) holds every workspace on it
+# while its files are read. Not while its owner reads the report, nor once the
+# computer is on its new provider and starting, where a message waits as for
+# any start. A runner gone quiet holds nothing: until the switch nothing has
+# changed, and a workspace that left on its own move has that move's fence.
+COMPUTER_MOVE_ACTIVE_PHASES = ("backing_up", "ready", "moving", "starting")
+COMPUTER_MOVE_FENCING_PHASES = ("backing_up", "moving")
+
+
+def computer_move_fences(workspace_column: str) -> str:
+    """Whether the whole computer that the workspace is on is being moved, with
+    its files being read."""
+    fencing = ", ".join(f"'{p}'" for p in COMPUTER_MOVE_FENCING_PHASES)
+    return (
+        "EXISTS (SELECT 1 FROM computer_moves cm"
+        " JOIN workspaces held ON held.computer_id = cm.source_computer_id"
+        f" WHERE held.workspace_id = {workspace_column}"
+        f" AND cm.phase IN ({fencing}) AND NOT {move_stale('cm.')})"
+    )
+
+
+def workspace_move_fences(workspace_column: str) -> str:
+    """Whether a move of the workspace that ``workspace_column`` names, or of
+    the whole computer it is on, keeps work away from it."""
+    return f"({own_move_fences(workspace_column)} OR {computer_move_fences(workspace_column)})"
 
 
 _COMPUTER_COLUMNS = (

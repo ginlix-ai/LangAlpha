@@ -1097,3 +1097,15 @@ async def store_sandbox_gone(
                     why="gone",
                     answer_age_s=params["age"],
                 )
+
+
+async def sandbox_first_ran_at(kind: str, ref: str) -> Optional[datetime]:
+    """When this sandbox first ran for a computer; None for one the ledger does
+    not know, such as one built before there was a ledger."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "SELECT MIN(started_at) AS at FROM computer_runs"
+            " WHERE provider_kind = %s AND provider_sandbox_id = %s",
+            (kind, ref),
+        )
+        return (await cur.fetchone())["at"]

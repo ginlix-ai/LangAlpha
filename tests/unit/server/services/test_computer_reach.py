@@ -40,6 +40,13 @@ USER = "user-1"
 OWN = SimpleNamespace(sandbox=None)
 
 
+@pytest.fixture(autouse=True)
+def moving():
+    """Whether the computer a test reaches is being moved whole."""
+    with patch.object(computer_reach, "computer_is_moving", AsyncMock(return_value=False)) as asked:
+        yield asked
+
+
 @pytest.mark.parametrize("wanted", [MAC_ID, "studio mac", "STUDIO MAC", '"Studio Mac"', "`Studio Mac`", MAC_ID[:8], MAC_ID[:12]])
 def test_a_computer_is_picked_by_id_name_or_a_long_enough_id_prefix(wanted):
     assert pick_computer(ROWS, wanted)["computer_id"] == MAC_ID
@@ -883,6 +890,21 @@ async def _reach_with_row(manager, turn):
         ),
     ):
         return await turn.reach("Studio Mac")
+
+
+@pytest.mark.asyncio
+async def test_a_computer_being_moved_is_not_reached(moving):
+    manager = _manager()
+    moving.return_value = True
+    with (
+        patch.object(
+            computer_reach, "get_computer",
+            AsyncMock(return_value={"status": "running", "kind": "daytona", "user_id": USER}),
+        ),
+        pytest.raises(ComputerUnreachable, match='"Studio Mac" is being moved to another one'),
+    ):
+        await _reach_with_row(manager, TurnComputers(USER, HOME_ID, OWN))
+    manager.reach_computer.assert_not_awaited()
 
 
 # -- a bot's reach of the shared workspaces it is seated in ---------------------

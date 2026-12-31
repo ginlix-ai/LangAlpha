@@ -406,7 +406,7 @@ class TestWorkspaceScopedPreviewCommands:
         launch recorded by the folder it starts in."""
 
         @asynccontextmanager
-        async def hold(_workspace_id):
+        async def hold(_workspace_id, **_):
             events.append("hold")
             try:
                 yield

@@ -1686,9 +1686,10 @@ class WorkspaceMovingError(SandboxTransientError):
 
 
 async def workspace_is_moving(workspace_id: str, *, conn=None) -> bool:
+    """Whether it is held by its own move, or by one of the computer it is on."""
     async with _ws_cursor(conn) as cur:
         await cur.execute(
-            f"SELECT {workspace_move_fences('%s')} AS moving", (workspace_id,)
+            f"SELECT {workspace_move_fences('%(id)s::uuid')} AS moving", {"id": workspace_id}
         )
         return bool((await cur.fetchone())["moving"])
 

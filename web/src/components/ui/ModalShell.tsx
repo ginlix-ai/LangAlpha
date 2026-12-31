@@ -193,23 +193,47 @@ export function ModalShell({
   const height = useMotionValue<number | 'auto'>('auto');
   const measuredRef = useRef<HTMLDivElement>(null);
   const settledRef = useRef(false);
+  // While the panel grows or shrinks to its content, the footer keeps to the
+  // panel's bottom edge. Written straight to its style: a motion value lands a
+  // frame late, and for that frame the buttons would hop.
+  const footerRef = useRef<HTMLDivElement>(null);
+  // Out of sight, and for the moment it takes to come back, it has no height to follow in view.
+  const unseenRef = useRef(covered);
+  useEffect(() => {
+    if (covered) {
+      unseenRef.current = true;
+      return;
+    }
+    const seen = setTimeout(() => { unseenRef.current = false; }, DURATION.quick * 1000);
+    return () => clearTimeout(seen);
+  }, [covered]);
   useLayoutEffect(() => {
     const el = measuredRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (side || !el || typeof ResizeObserver === 'undefined') return;
+    const ride = () => {
+      const panel = height.get();
+      if (footerRef.current && typeof panel === 'number') footerRef.current.style.translate = `0 ${panel - el.offsetHeight}px`;
+    };
+    const unride = height.on('change', ride);
     const ro = new ResizeObserver(() => {
       const next = el.offsetHeight;
       if (!next) return;
-      if (!settledRef.current) {
+      if (!settledRef.current || unseenRef.current) {
         settledRef.current = true;
-        height.set(next);
+        height.jump(next);
+        ride();
         return;
       }
+      ride();
       if (height.get() === next) return;
       animate(height, next, reducedMotion ? { duration: 0 } : TWEEN.fold);
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [height, reducedMotion]);
+    return () => {
+      ro.disconnect();
+      unride();
+    };
+  }, [height, reducedMotion, side]);
 
   const { contentRef, handleRef, dragY } = useSwipeToDismiss({
     onDismiss: close,
@@ -337,8 +361,11 @@ export function ModalShell({
           </div>
           {footer && (
             <div
+              ref={footerRef}
               data-slot="dialog-footer"
               className={cn('rule-t shrink-0', space.x, space.footer)}
+              // Its own ground, for the body it passes over while the panel grows.
+              style={{ backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))' }}
             >
               {footer}
             </div>
