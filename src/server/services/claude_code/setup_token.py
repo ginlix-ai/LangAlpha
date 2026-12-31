@@ -11,6 +11,8 @@ It asks for inference alone, on the CLI's authorize host, for a year.
   not form-urlencoded.
 """
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import json
@@ -18,12 +20,17 @@ import logging
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
-from src.server.services.oauth_protocol import upstream_error_code
+from src.llms.claude_code import is_token_text
+from src.server.services.claude_code.hosted import local_execution
 from src.server.services.oauth_signin import OAuthRefusal, require_cache
+
+if TYPE_CHECKING:
+    from harness.agent.claude_code.shell_link import ShellLink
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +46,7 @@ LIFETIME_S = 31_536_000
 MIN_LIFETIME_S = 360 * 86_400
 #: How long a sign-in waits for its code.
 SIGN_IN_TTL_S = 600
+TOKEN_MAX_CHARS = 1024
 
 
 def authorize() -> tuple[str, str, str]:
@@ -113,17 +121,59 @@ def parse_callback_input(raw: str) -> tuple[str, str]:
     )
 
 
-async def _token_request(body: dict) -> dict:
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(TOKEN_URL, json={**body, "client_id": CLIENT_ID})
-    if resp.status_code >= 400:
-        # The code only: the body is provider text that may quote the grant.
-        logger.error(
-            f"[claude_code] setup token exchange failed: status={resp.status_code} "
-            f"code={upstream_error_code(resp)}"
-        )
+async def _remote_request(link: ShellLink, body: dict) -> httpx.Response:
+    """Spend a code once on the machine that will check it. A sandbox stream
+    may never deliver EOF, so give curl one JSON line. Neither the command nor
+    a file carries the code or verifier. Ignore the login shell's banner."""
+    from harness.agent.claude_code.machine_token import STREAM_BOOT, word
+
+    command = (
+        "printf 'langalpha-grant\\n'; head -n 1 | curl -q -s --max-time 25 "
+        "-H 'Content-Type: application/json' --data-binary @- "
+        f"-w '\\n%{{http_code}}\\n' {word(TOKEN_URL)} 2>/dev/null"
+    )
+    try:
+        async with link.cli_hold(5) as hold:
+            process = await hold.start(STREAM_BOOT)
+            try:
+                process.stdin.write(command.encode() + b"\n" + json.dumps(body).encode() + b"\n")
+                await process.stdin.drain()
+                out = bytearray()
+                while chunk := await process.stdout.read(16384):
+                    out.extend(chunk)
+                    if len(out) > 65536:
+                        raise ValueError
+                await process.wait_closed()
+                if process.exit_status != 0 or process.exit_signal is not None:
+                    raise OSError
+            finally:
+                process.close()
+        _, marker, reply = bytes(out).partition(b"langalpha-grant\n")
+        data, _, status = reply.rstrip().rpartition(b"\n")
+        if not marker or len(status) != 3 or not status.isdigit() or int(status) < 100:
+            raise ValueError
+        return httpx.Response(int(status), content=data, request=httpx.Request("POST", TOKEN_URL))
+    except Exception:
+        # A transport exception can include the input or the reply.
+        raise httpx.TransportError("Claude sign-in on the computer failed") from None
+
+
+async def _token_request(body: dict, *, link: ShellLink | None) -> dict:
+    body = {**body, "client_id": CLIENT_ID}
+    if link is not None:
+        resp = await _remote_request(link, body)
+    elif local_execution():
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(TOKEN_URL, json=body)
+    else:
+        raise httpx.TransportError("Claude sign-in needs a computer")
+    if resp.is_error:
+        logger.warning("[claude_code] setup token exchange failed: status=%s", resp.status_code)
     resp.raise_for_status()
-    return resp.json()
+    data = resp.json()
+    if not isinstance(data, dict):
+        raise UnexpectedGrant
+    return data
 
 
 class UnexpectedGrant(ValueError):
@@ -132,8 +182,7 @@ class UnexpectedGrant(ValueError):
 
 @dataclass(frozen=True)
 class SetupToken:
-    """A minted setup token and what the UI and logs know it by: its uuid,
-    never the token. The grant's refresh token is dropped, as
+    """A minted setup token. The grant's refresh token is dropped, as
     ``claude setup-token`` drops it: the user signs in again after a year."""
 
     access_token: str = field(repr=False)
@@ -142,7 +191,7 @@ class SetupToken:
     email: str | None
 
 
-async def mint(code: str, state: str, code_verifier: str) -> SetupToken:
+async def mint(code: str, state: str, code_verifier: str, *, link: ShellLink | None) -> SetupToken:
     """Exchange a setup-token sign-in's code, as the CLI does: a year asked
     for, and no scope, which the authorize step fixed."""
     data = await _token_request({
@@ -152,20 +201,17 @@ async def mint(code: str, state: str, code_verifier: str) -> SetupToken:
         "redirect_uri": REDIRECT_URI,
         "code_verifier": code_verifier,
         "expires_in": LIFETIME_S,
-    })
+    }, link=link)
     lifetime, token, account = data.get("expires_in"), data.get("access_token"), data.get("account") or {}
     if (
         data.get("scope") != SCOPE or not isinstance(lifetime, int) or lifetime < MIN_LIFETIME_S
-        or not isinstance(token, str) or not token or not isinstance(account, dict)
+        or not isinstance(token, str) or not is_token_text(token) or len(token) > TOKEN_MAX_CHARS or not isinstance(account, dict)
     ):
-        raise UnexpectedGrant(
-            f"scope={data.get('scope')!r} expires_in={lifetime!r} "
-            f"access_token={type(token).__name__} account={type(account).__name__}"
-        )
+        raise UnexpectedGrant
     email = account.get("email_address")
     return SetupToken(
         access_token=token,
-        expires_at=datetime.now(timezone.utc) + timedelta(seconds=lifetime),
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=min(lifetime, LIFETIME_S)),
         token_uuid=str(data.get("token_uuid") or ""),
         email=email if isinstance(email, str) else None,
     )

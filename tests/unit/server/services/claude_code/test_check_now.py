@@ -120,7 +120,7 @@ def saved_token(monkeypatch, holds):
     async def no(*_):
         return False
 
-    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None):
+    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None, home=None):
         state.checks.append(key)
         if state.skips:
             skipped()
@@ -171,7 +171,7 @@ async def test_a_check_that_could_not_reach_claude_says_so_and_gives_the_hold_ba
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ends", [TimeoutError, asyncio.CancelledError])
 async def test_a_check_cut_off_gives_the_hold_back(saved_token, holds, monkeypatch, ends):
-    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None):
+    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None, home=None):
         raise ends
 
     monkeypatch.setattr(saved, "check_token", check_token)
@@ -216,7 +216,7 @@ async def test_a_hold_being_given_back_outlasts_a_second_cancel(saved_token, hol
 
 @pytest.mark.asyncio
 async def test_a_check_claude_answered_keeps_its_hold_whatever_fails_after(saved_token, holds, monkeypatch):
-    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None):
+    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None, home=None):
         answered()
         raise RuntimeError("the flag could not be cleared")
 

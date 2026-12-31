@@ -25,7 +25,6 @@ from harness.agent.claude_code import cli_install
 from tests.unit.harness.agent.claude_code.test_cli_pins import PLATFORMS, backend_platform
 from harness.agent.claude_code.cli_install import CliInstallError, CliMissing, CliPin, CliUnsupported, PlatformPin, ensure_cli
 from harness.core.sandbox.providers.ssh import musl_unsupported
-from harness.core.sandbox.providers import _ssh_transport
 from harness.core.sandbox.providers._ssh_transport import Link
 from tests.unit.harness.agent.claude_code.bsd_userland import bsd_path, on_linux
 from tests.unit.harness.agent.claude_code.local_link import LocalConn, LocalSftp
@@ -88,7 +87,7 @@ class Env:
         return len(self.hashes.read_text().splitlines()) if self.hashes.exists() else 0
 
     async def ensure(self, pin: CliPin, link: Link | None = None) -> str:
-        return await ensure_cli(link or self.link(), self.root, pin=pin, base_url=self.url, cache_dir=self.cache)
+        return await ensure_cli(link or self.link(), self.root, pin=pin, base_url=self.url)
 
 
 @pytest.fixture
@@ -142,10 +141,10 @@ async def test_only_looking_never_installs_and_finds_a_ready_copy(env):
     """A status check looks for the CLI and never downloads it under its hold."""
     pin = env.publish("1.0.0", V1)
     with pytest.raises(CliMissing):
-        await ensure_cli(env.link(), env.root, install=False, pin=pin, base_url=env.url, cache_dir=env.cache)
+        await ensure_cli(env.link(), env.root, install=False, pin=pin, base_url=env.url)
     assert env.downloads() == 0 and not os.path.exists(f"{env.root}/_internal/claude-code")
     path = await env.ensure(pin)
-    assert await ensure_cli(env.link(), env.root, install=False, pin=pin, base_url=env.url, cache_dir=env.cache) == path
+    assert await ensure_cli(env.link(), env.root, install=False, pin=pin, base_url=env.url) == path
     assert env.downloads() == 1
 
 
@@ -200,64 +199,12 @@ async def test_a_worker_on_the_previous_pin_keeps_its_copy(env):
 
 
 @pytest.mark.needs_host("loopback")
-async def test_without_curl_the_backend_sends_its_copy(env):
+async def test_without_curl_a_remote_install_never_downloads_on_the_worker(env, monkeypatch):
     pin = env.publish("1.0.0", V1)
-    path = await env.ensure(pin, env.link(env.without("curl")))
-    assert Path(path).read_bytes() == V1
-    assert env.downloads() == 0
-    assert len(LocalSftp.sent) == 1 and not os.path.exists(LocalSftp.sent[0])
-    cached = env.cache / "1.0.0" / backend_platform() / "claude"
-    assert cached.read_bytes() == V1
-
-
-def _noting(opener, calls: list[tuple[str, str, bool]]):
-    """``opener``, noting its opens and every call on the files it opens as
-    (path, call, whether it ran on the event loop's thread)."""
-
-    def on_loop() -> bool:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return False
-        return True
-
-    class Noted:
-        def __init__(self, path: str, file) -> None:
-            self.path, self.file = path, file
-
-        def __getattr__(self, name: str):
-            def call(*args, **kwargs):
-                calls.append((self.path, name, on_loop()))
-                return getattr(self.file, name)(*args, **kwargs)
-
-            return call
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc) -> None:
-            self.close()
-
-    def opened(path, *args, **kwargs):
-        calls.append((str(path), "open", on_loop()))
-        return Noted(str(path), opener(path, *args, **kwargs))
-
-    return opened
-
-
-@pytest.mark.needs_host("loopback")
-async def test_the_backend_copy_is_fetched_and_sent_with_its_file_calls_off_the_event_loop(env, monkeypatch):
-    """The copy is about 290 MB: written or read on the event loop, it would
-    hold up every other request on the worker while a slow disk caught up."""
-    pin = env.publish("1.0.0", V1)
-    link = env.link(env.without("curl"))
-    calls: list[tuple[str, str, bool]] = []
-    monkeypatch.setattr(Path, "open", _noting(Path.open, calls))
-    monkeypatch.setattr(_ssh_transport, "open", _noting(open, calls), raising=False)
-    await env.ensure(pin, link)
-    copy = [(name, on_loop) for path, name, on_loop in calls if path.startswith(str(env.cache))]
-    assert {"open", "write", "read", "close"} <= {name for name, _ in copy}
-    assert [name for name, on_loop in copy if on_loop] == []
+    monkeypatch.setattr(cli_install, "backend_copy", lambda *a, **kw: pytest.fail("worker download"))
+    with pytest.raises(CliInstallError, match="no curl"):
+        await env.ensure(pin, env.link(env.without("curl")))
+    assert env.downloads() == 0 and not LocalSftp.sent
 
 
 @pytest.mark.needs_host("loopback")
@@ -269,18 +216,6 @@ async def test_a_download_that_does_not_match_is_never_installed(env):
     folder = Path(env.root) / "_internal/claude-code/cli/1.0.0" / backend_platform()
     assert os.listdir(folder) == []
     assert not any((env.cache / "1.0.0").rglob("*claude*")) if (env.cache / "1.0.0").exists() else True
-
-
-@pytest.mark.needs_host("loopback")
-async def test_a_sent_copy_that_does_not_match_is_refused(env):
-    pin = env.publish("1.0.0", V1)
-    folder = Path(env.root) / "_internal/claude-code/cli/1.0.0" / backend_platform()
-    folder.mkdir(parents=True)
-    sent = folder / ".upload.test"
-    sent.write_bytes(V1.replace(b"one", b"0ne"))
-    with pytest.raises(CliInstallError, match="sent to this computer does not match"):
-        await cli_install._run(env.link(), cli_install._script(pin, env.root, env.url, upload=str(sent)))
-    assert os.listdir(folder) == []
 
 
 @pytest.mark.needs_host("loopback")
@@ -310,7 +245,7 @@ async def test_a_linux_on_musl_is_refused_before_anything_is_fetched(env, instal
         tool.chmod(0o755)
     link = env.link(f"{tools}:{env.path}")
     with pytest.raises(CliUnsupported) as refused:
-        await ensure_cli(link, env.root, install=install, pin=pin, base_url=env.url, cache_dir=env.cache)
+        await ensure_cli(link, env.root, install=install, pin=pin, base_url=env.url)
     assert str(refused.value) == musl_unsupported()
     assert env.downloads() == 0 and not os.path.exists(f"{env.root}/_internal/claude-code")
 
@@ -345,7 +280,7 @@ async def test_a_relative_root_is_refused(env):
 async def test_every_install_path_runs_on_a_macs_userland(env):
     """BSD tools read a ``--`` after an operand as a file, have no long options,
     stat -c or sha256sum, and a Mac has no flock: the download, a marked
-    copy, an unmarked copy hashed again, and a sent copy all install there."""
+    copy, and an unmarked copy hashed again all install there."""
     mac = env.link(bsd_path(env.tmp))
     pin = env.publish("1.0.0", V1)
     path = await env.ensure(pin, mac)
@@ -353,17 +288,10 @@ async def test_every_install_path_runs_on_a_macs_userland(env):
     assert await env.ensure(pin, mac) == path
     os.unlink(path + ".verified")
     assert await env.ensure(pin, mac) == path and os.path.exists(path + ".verified")
-    folder = Path(path).parent
-    shutil.rmtree(folder)
-    folder.mkdir()
-    sent = folder / ".upload.test"
-    sent.write_bytes(V1)
-    outcome = await cli_install._run(mac, cli_install._script(pin, env.root, env.url, upload=str(sent)))
-    assert (outcome.kind, outcome.path) == ("ready", path) and Path(path).read_bytes() == V1
 
 
 @pytest.mark.needs_host("loopback")
-@pytest.mark.parametrize("copy", ["download", "kept", "sent"])
+@pytest.mark.parametrize("copy", ["download", "kept"])
 async def test_a_copy_that_matches_but_cannot_be_put_in_place_says_so(env, copy):
     """Never as a mismatch, and never by asking for the backend's copy instead."""
     pin = env.publish("1.0.0", V1)
@@ -372,9 +300,6 @@ async def test_a_copy_that_matches_but_cannot_be_put_in_place_says_so(env, copy)
     script = cli_install._script(pin, env.root, env.url)
     if copy == "kept":
         (folder / "claude").write_bytes(V1)
-    if copy == "sent":
-        (folder / ".upload.test").write_bytes(V1)
-        script = cli_install._script(pin, env.root, env.url, upload=str(folder / ".upload.test"))
     broken = env.tmp / "broken"
     broken.mkdir()
     (broken / "chmod").write_text("#!/bin/sh\nexit 1\n")

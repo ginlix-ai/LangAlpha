@@ -1,0 +1,276 @@
+"""A platform worker coordinates a check but never talks to Anthropic."""
+
+import asyncio
+import json
+import os
+import uuid
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+
+from harness.agent.claude_code import cli_install, machine_token
+from harness.agent.claude_code.machine_token import MachineState
+from harness.agent.claude_code.sandbox_launcher import SandboxLink
+from harness.core.sandbox.providers._ssh_transport import Machine, SlotWaitTimeout
+from src.config import settings
+from src.llms.claude_code import ClaudeTurnFailed
+from src.server.services.claude_code import checks, flow, launchers, machine as machines, saved, setup_token
+from src.server.services.computer_manager import ComputerManager
+from src.server.services.oauth_signin import OAuthRefusal
+from tests.unit.harness.agent.claude_code.local_link import local_link
+from tests.unit.harness.agent.claude_code.local_sandbox import LocalSandboxRuntime
+
+from .fakes import Cache, serving
+from .test_setup_token import GRANT
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def hosted(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "HOST_MODE", "platform")
+    monkeypatch.setattr(launchers, "cloud_runs_in", lambda: "sandbox")
+    monkeypatch.setattr(launchers, "tier_refusal", lambda c: c.get("too_small"))
+    computers = []
+    monkeypatch.setattr(launchers, "get_computers_for_user", AsyncMock(return_value=computers))
+    allowed = AsyncMock(return_value=True)
+    for module in (launchers, saved):
+        monkeypatch.setattr(module, "saved_token_runs", allowed)
+    monkeypatch.setattr(cli_install, "ensure_cli", AsyncMock(return_value="/cli"))
+    monkeypatch.setattr(cli_install, "fetch_worker_cli", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(launchers, "LocalLauncher", Mock(side_effect=AssertionError))
+    runtime = LocalSandboxRuntime(tmp_path, eof=False)
+    runtime.refresh_state = AsyncMock(return_value="running")
+    attached, slots, busy = [], [], set()
+
+    @asynccontextmanager
+    async def slot(cid, wait_s):
+        if cid in busy:
+            raise SlotWaitTimeout("cli", 1, computer_id=cid)
+        assert not slots
+        slots.append(cid)
+        try:
+            yield
+        finally:
+            slots.pop()
+
+    monkeypatch.setattr(launchers, "computer_cli_slot", slot)
+
+    @asynccontextmanager
+    async def attach(computer, ref):
+        assert ref == "vm"
+        attached.append(ref)
+        try:
+            yield runtime
+        finally:
+            attached.pop()
+
+    manager = SimpleNamespace(computer_runtime=attach)
+    monkeypatch.setattr(ComputerManager, "get_instance", lambda: manager)
+    cloud = dict(kind="daytona", status="running", computer_id="box", root_dir=str(tmp_path), provider_ref="vm")
+    with serving(Cache()):
+        yield SimpleNamespace(computers=computers, runtime=runtime, allowed=allowed, cloud=cloud, attached=attached, slots=slots, busy=busy)
+    assert not attached and not slots
+    cli_install.fetch_worker_cli.assert_not_called()
+    launchers.LocalLauncher.assert_not_called()
+
+
+@pytest.mark.parametrize("vm", [True, False])
+@pytest.mark.parametrize("status", [200, 400, 429, 503, 0])
+async def test_code_is_spent_over_stdin_even_where_the_provider_cannot_close_it(hosted, tmp_path, vm, status, caplog):
+    curl = tmp_path / "curl"
+    curl.write_text(
+        '#!/bin/sh\necho "$@" > "$OUT/args"\ncat > "$OUT/body"\n'
+        + (f"echo '{json.dumps(GRANT)}'\necho {status}\n" if status else "exit 7\n")
+    )
+    curl.chmod(0o755)
+    env = {"OUT": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    hosted.runtime.env.update(env)
+    link = SandboxLink(hosted.runtime) if vm else local_link(**env)
+    async with asyncio.timeout(8):
+        exchange = setup_token.mint("test\ncode", "test-state", "test-verifier", link=link)
+        if status == 200:
+            minted = await exchange
+            assert minted.access_token == GRANT["access_token"]
+        elif status:
+            with pytest.raises(httpx.HTTPStatusError) as e:
+                await exchange
+            assert e.value.response.status_code == status
+        else:
+            with pytest.raises(httpx.TransportError):
+                await exchange
+    args = (tmp_path / "args").read_text()
+    assert setup_token.TOKEN_URL in args and "--data-binary @-" in args
+    body = json.loads((tmp_path / "body").read_text())
+    assert (body["code"], body["code_verifier"]) == ("test\ncode", "test-verifier")
+    for secret in ("test-verifier", "test-state", GRANT["access_token"], GRANT["refresh_token"]):
+        assert secret not in args + caplog.text
+
+
+async def test_offline_preserves_sign_in_and_never_spends_the_code_or_downloads(hosted, monkeypatch):
+    hosted.computers.extend([{**hosted.cloud, "status": "stopped"}, {**hosted.cloud, "too_small": True}, hosted.cloud])
+    hosted.runtime.refresh_state.return_value = "stopped"
+    monkeypatch.setattr(setup_token, "mint", AsyncMock())
+    home = saved.SavedHome("user")
+    await flow.start_sign_in(home)
+    before = await home.sign_in.read()
+    with pytest.raises(OAuthRefusal) as exc:
+        await flow.finish_sign_in(home, "code#" + before[2])
+    assert exc.value.error["code"] == "no_check_computer" and exc.value.error["retryable"]
+    assert await home.sign_in.read() == before
+    setup_token.mint.assert_not_awaited()
+    hosted.runtime.refresh_state.assert_awaited_once()
+    cli_install.ensure_cli.assert_not_awaited()
+    async with home.ready(install=False) as link:
+        assert link is None
+    hosted.runtime.refresh_state.assert_awaited_once()
+
+
+async def test_a_missing_computer_cannot_contact_claude_or_launch_in_the_worker(hosted, monkeypatch):
+    client = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    with pytest.raises(httpx.TransportError):
+        await setup_token.mint("code", "state", "verifier", link=None)
+    client.assert_not_called()
+    sandbox = SimpleNamespace(provider=SimpleNamespace(recreatable=False))
+    with pytest.raises(ClaudeTurnFailed) as failed:
+        launchers.turn_launcher(sandbox, computer_id="box", workspace_id=None, user_id="user",
+                                admitted=SimpleNamespace(cli_computer=None, hosted="stored"))
+    assert failed.value.kind == "choice_changed"
+
+
+async def test_vm_save_and_validation_share_the_connection_and_recheck_consent(hosted):
+    hosted.computers.append(hosted.cloud)
+    home = saved.SavedHome("user")
+    async with home.ready() as link:
+        assert isinstance(link, SandboxLink) and link.runtime is hosted.runtime and hosted.attached == ["vm"]
+        async with home.placed("candidate", held=AsyncMock(return_value=True), retryable=False) as launcher:
+            assert await launcher.machine.link() is link
+            assert launcher.token_file is None and (await launcher.credential.read()).secret == "candidate"
+            hosted.allowed.return_value = False
+            with pytest.raises(ClaudeTurnFailed):
+                await launcher.credential.read()
+    assert not hosted.attached
+
+
+async def test_background_check_uses_installed_cli_and_refuses_a_replaced_row(hosted, monkeypatch):
+    hosted.computers.append(hosted.cloud)
+    row = {"access_token": "old", "updated_at": 1}
+    current = AsyncMock(return_value=row)
+    for module in (saved, launchers):
+        monkeypatch.setattr(module, "stored_row", current)
+
+    async def run(launcher):
+        assert (await launcher.credential.read()).secret == "old"
+        current.return_value = {**row, "updated_at": 2}
+        with pytest.raises(ClaudeTurnFailed):
+            await launcher.credential.read()
+        return True
+
+    monkeypatch.setattr(saved, "run_check", run)
+    monkeypatch.setattr(saved, "check_would_bill", AsyncMock(return_value=False))
+    assert await saved.check_token("user", row, "key", AsyncMock(return_value=True), plan=AsyncMock()) == "works"
+    assert cli_install.ensure_cli.await_args.kwargs["install"] is False
+
+
+async def test_an_own_computer_with_a_separate_sign_in_is_skipped(hosted, monkeypatch, tmp_path):
+    hosted.computers.extend(dict(kind="ssh", status="running", computer_id=str(uuid.uuid4())) for _ in range(2))
+    link = local_link(HOME=str(tmp_path))
+    machine = Machine(AsyncMock(return_value=link), lambda: str(tmp_path))
+    monkeypatch.setattr(machines, "machine_of", AsyncMock(return_value=machine))
+    monkeypatch.setattr(machine_token, "machine_state", AsyncMock(side_effect=[MachineState("file"), MachineState("none")]))
+    monkeypatch.setattr(launchers, "tunnels_for", AsyncMock(return_value={}))
+    async with saved.SavedHome("user").ready() as ready:
+        assert ready is link
+    assert machines.machine_of.await_count == 2
+
+
+@pytest.mark.enable_socket
+async def test_a_real_cli_checks_the_candidate_in_the_vm_and_keeps_no_token(hosted, monkeypatch, tmp_path):
+    from harness.agent.claude_code.runtime import token_works
+    from tests.unit.harness.agent.claude_code.fake_api import TOKEN, FakeMessagesAPI
+
+    monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "only-for-the-test-device-id")
+    cli = cli_install._sdk_cli()
+    if cli is None or not cli_install.host_platform():
+        pytest.skip("a bundled CLI is required")
+    hosted.computers.append(hosted.cloud)
+    cli_install.ensure_cli.return_value = str(cli)
+    home = saved.SavedHome("user")
+    async with FakeMessagesAPI(first_party=True) as api, home.ready():
+        async with home.placed(TOKEN, held=AsyncMock(return_value=True), retryable=True) as launcher:
+            launcher.env = api.cli_env()
+            assert await token_works(launcher, "claude-haiku-5-5")
+            assert set(api.credentials) == {TOKEN} and hosted.slots == ["box"]
+    assert hosted.runtime.streams and all(s.returncode is not None for s in hosted.runtime.streams)
+    assert not any(TOKEN.encode() in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
+
+
+async def test_a_vm_without_a_cli_does_not_hide_one_ready_for_a_background_check(hosted):
+    hosted.computers.extend([hosted.cloud, {**hosted.cloud, "computer_id": "other"}])
+    cli_install.ensure_cli.side_effect = [cli_install.CliMissing(), "/cli"]
+    home = saved.SavedHome("user")
+    async with home.ready(background=True):
+        assert hosted.attached == ["vm"]
+        assert hosted.slots == ["other"]
+        assert home.remote.slot_wait_s == launchers.BACKGROUND_CLI_SLOT_WAIT_S
+    assert not hosted.attached
+    assert [call.kwargs["install"] for call in cli_install.ensure_cli.await_args_list] == [False, False]
+
+
+async def test_offline_status_preserves_a_prior_refusal_and_never_checks_on_the_worker(hosted, monkeypatch):
+    row = {"access_token": "old", "updated_at": 1, "needs_reauth_at": 2}
+    monkeypatch.setattr(saved, "run_check", AsyncMock())
+    monkeypatch.setattr(saved, "check_would_bill", AsyncMock(return_value=False))
+    assert await saved.check_token("user", row, saved.token_check_key("old"), AsyncMock()) == "unknown"
+    assert await saved.token_state("user", row) == "rejected"
+    saved.run_check.assert_not_awaited()
+
+
+async def test_a_full_computer_is_passed_over_before_the_code_is_spent(hosted, monkeypatch):
+    hosted.computers.append(hosted.cloud)
+    hosted.busy.add("box")
+    home = saved.SavedHome("user")
+    await flow.start_sign_in(home)
+    pending = await home.sign_in.read()
+    raw = "code#" + pending[2]
+    mint = AsyncMock()
+    monkeypatch.setattr(setup_token, "mint", mint)
+    with pytest.raises(OAuthRefusal) as exc:
+        await flow.finish_sign_in(home, raw)
+    assert exc.value.error["code"] == "check_busy" and exc.value.error["retryable"]
+    assert await home.sign_in.read() == pending
+    mint.assert_not_awaited()
+    hosted.computers.append({**hosted.cloud, "computer_id": "free"})
+
+    async def exchange(*args, link):
+        assert hosted.slots == ["free"] and await home.remote.machine.link() is link
+        raise httpx.TransportError("endpoint unavailable")
+
+    mint.side_effect = exchange
+    with pytest.raises(OAuthRefusal) as exc:
+        await flow.finish_sign_in(home, raw)
+    assert exc.value.error["code"] == "check_unavailable"
+    mint.assert_awaited_once()
+    assert not hosted.slots
+
+
+async def test_discovery_timeout_is_cached_before_the_background_hold_ends(hosted, monkeypatch):
+    hosted.computers.append(hosted.cloud)
+    monkeypatch.setattr(saved, "MACHINE_IO_S", 0.05)
+    monkeypatch.setattr(saved, "check_would_bill", AsyncMock(return_value=False))
+    monkeypatch.setattr(saved, "run_check", AsyncMock())
+
+    async def slow():
+        await asyncio.sleep(10)
+
+    hosted.runtime.refresh_state.side_effect = slow
+    row = {"access_token": "old", "updated_at": 1}
+    assert await saved.token_state("user", row) == "checking"
+    await asyncio.wait_for(asyncio.gather(*checks._checks), 2)
+    assert await saved.token_state("user", row) == "unverified"
+    hosted.runtime.refresh_state.assert_awaited_once()
+    saved.run_check.assert_not_awaited()

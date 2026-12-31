@@ -11,8 +11,8 @@ never looked up, run or touched.
 
 The machine downloads the release itself, and only when the installed copy's
 marker is missing or its size is wrong is the hash computed again, so a turn
-pays one short exec. A machine that cannot download it is sent the backend's
-copy over SFTP. Either way the machine checks the bytes against the pin before
+pays one short exec. A failed download ends the install on that machine.
+The machine checks the bytes against the pin before
 the binary takes its name, so an unverified file is never run.
 
 An installed copy is never replaced in place: a new pin installs beside it,
@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import gzip
 import hashlib
 import json
 import logging
@@ -37,10 +36,9 @@ import platform as host
 import secrets
 import shlex
 import shutil
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import httpx
 
@@ -60,9 +58,6 @@ _SCRIPT_FILE = Path(__file__).with_name("install_cli.sh")
 #: another waits on its lock.
 _LOCK_WAIT_S = 900
 _RUN_TIMEOUT_S = _LOCK_WAIT_S + 900
-_UPLOAD_TIMEOUT_S = 1800
-#: A crashed upload's partial copy is swept once it is older than any upload.
-_UPLOAD_STALE_MIN = _UPLOAD_TIMEOUT_S // 60 + 30
 _CHUNK = 1 << 20
 
 
@@ -114,7 +109,7 @@ def cli_dir(root: str) -> str:
 
 
 def default_cache_dir() -> Path:
-    """Where the backend keeps the copies it sends to machines that cannot download one."""
+    """Where a self-hosted worker keeps its own CLI."""
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(base) / "langalpha" / "claude-code-cli"
 
@@ -124,27 +119,19 @@ def _install_sh() -> str:
     return _SCRIPT_FILE.read_text()
 
 
-def _script(pin: CliPin, root: str, base_url: str, upload: str = "", *, install: bool = True) -> str:
+def _script(pin: CliPin, root: str, base_url: str, *, install: bool = True) -> str:
     """``install_cli.sh`` with its arguments: bash that makes the pinned CLI
-    ready, printing ``ready <path>``, ``missing <dir>`` or ``upload <dir>``.
+    ready, printing ``ready <path>`` or ``missing <dir>``.
 
-    *upload* is the path a copy sent from the backend was put at; *install*
-    False only looks, so a status check never starts a download.
+    *install* False only looks, so a status check never starts a download.
     """
     pins = [word for name, p in sorted(pin.platforms.items()) for word in (name, p.sha256, str(p.size))]
-    args = [cli_dir(root), pin.version, base_url.rstrip("/"), upload, "1" if install else "0",
-            str(_LOCK_WAIT_S), str(_UPLOAD_STALE_MIN), str(_RUN_TIMEOUT_S), *pins]
+    args = [cli_dir(root), pin.version, base_url.rstrip("/"), "1" if install else "0",
+            str(_LOCK_WAIT_S), str(_RUN_TIMEOUT_S), *pins]
     return f"set -- {shlex.join(args)}\n{LOCK_SH}{IS_MUSL_SH}{_install_sh()}"
 
 
-@dataclass(frozen=True)
-class _Outcome:
-    kind: Literal["ready", "missing", "upload"]
-    path: str
-    platform: str
-
-
-async def _run(link: ShellLink, script: str) -> _Outcome:
+async def _run(link: ShellLink, script: str) -> str:
     """Run *script* in a command slot, since a download can take minutes."""
     try:
         result = await link.run(script, timeout=_RUN_TIMEOUT_S, long=True)
@@ -155,13 +142,15 @@ async def _run(link: ShellLink, script: str) -> _Outcome:
     out = result.stdout.decode(errors="replace").splitlines()
     err = result.stderr.decode(errors="replace").strip()
     found = {key: value for key, _, value in (line.partition(" ") for line in out)}
-    kind = next((k for k in ("ready", "missing", "upload") if k in found), None)
+    kind = next((k for k in ("ready", "missing") if k in found), None)
     if result.exit_code != 0 or kind is None:
         detail = err.splitlines()[-1] if err else f"exit {result.exit_code}"
         raise CliInstallError(f"Claude Code could not be installed on this computer: {detail}")
     if err:
         logger.info("[ClaudeCode] CLI install on %s: %s", found.get("platform"), err)
-    return _Outcome(kind, found[kind], found["platform"])
+    if kind == "missing":
+        raise CliMissing("Claude Code is not installed on this computer yet.")
+    return found[kind]
 
 
 def _matches(path: Path, want: PlatformPin) -> bool:
@@ -325,25 +314,6 @@ def _fetched(task: asyncio.Task[str]) -> None:
         logger.warning("[ClaudeCode] fetching the CLI failed: %s", e)
 
 
-def gzipped(path: Path) -> Path:
-    """``path``, a backend copy of the CLI, gzipped beside it and made once: a
-    fast level, since a sandbox's file API pays for bytes and the backend for
-    compression only the first time. Safe for uploads racing in one worker:
-    each compresses to a temp file of its own and renames it in."""
-    packed = path.with_name(path.name + ".gz")
-    if packed.is_file() and packed.stat().st_mtime >= path.stat().st_mtime:
-        return packed
-    fd, name = tempfile.mkstemp(prefix=f".{packed.name}.", dir=packed.parent)
-    tmp = Path(name)
-    try:
-        with open(fd, "wb") as raw, path.open("rb") as src, gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) as dst:
-            shutil.copyfileobj(src, dst, 1 << 20)
-        tmp.replace(packed)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return packed
-
-
 async def ensure_cli(
     link: ShellLink,
     root: str,
@@ -351,7 +321,6 @@ async def ensure_cli(
     install: bool = True,
     pin: CliPin | None = None,
     base_url: str = RELEASES_URL,
-    cache_dir: Path | None = None,
 ) -> str:
     """The path of a verified pinned CLI on the machine *link* reaches, installing it under *root* first if needed.
 
@@ -369,18 +338,4 @@ async def ensure_cli(
     if not root.startswith("/"):
         raise ValueError(f"root must be absolute: {root!r}")
     pin = pin or pinned()
-    outcome = await _run(link, _script(pin, root, base_url, install=install))
-    if outcome.kind == "ready":
-        return outcome.path
-    if outcome.kind == "missing":
-        raise CliMissing("Claude Code is not installed on this computer yet.")
-    local = await backend_copy(pin, outcome.platform, base_url=base_url, cache_dir=cache_dir)
-    remote = f"{outcome.path}/.upload.{secrets.token_hex(8)}"
-    try:
-        await link.upload(str(local), remote, timeout=_UPLOAD_TIMEOUT_S)
-    except TimeoutError as e:
-        raise CliInstallError("Sending Claude Code to this computer took too long.") from e
-    outcome = await _run(link, _script(pin, root, base_url, upload=remote))
-    if outcome.kind != "ready":
-        raise CliInstallError("Claude Code could not be installed on this computer.")
-    return outcome.path
+    return await _run(link, _script(pin, root, base_url, install=install))

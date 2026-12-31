@@ -29,10 +29,8 @@ import math
 import posixpath
 import shlex
 from collections.abc import AsyncIterator, Callable, Coroutine
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from harness.agent.claude_code import cli_install
 from harness.agent.claude_code.launcher import TokenStore
 from harness.agent.claude_code.plan import PlanLog
 from harness.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S, SSHLauncher
@@ -55,10 +53,6 @@ _STDERR_MARK = "__langalpha_stderr__"
 #: timeout is the one that fires.
 _EXEC_SLACK_S = 5
 _SCRIPT_S = 30
-#: One file-API request of an upload: small enough that a slow link still
-#: sends it within a provider's own per-request cap, and the worker holds one
-#: at a time.
-_PART_BYTES = 32 << 20
 
 
 def _script_word(script: str) -> str:
@@ -188,41 +182,6 @@ class SandboxLink:
         stream = await self.runtime.open_stream(leased_command(command, lease, self.lease_s))
         self.spawn(keep_leased(self.runtime, stream, lease, lease_s=self.lease_s, renew_s=self.renew_s))
         return _Channel(stream, self)
-
-    async def upload(self, local: str, remote: str, *, timeout: float) -> None:
-        """Send a large local file to ``remote`` gzipped (``cli_install.gzipped``),
-        in parts of ``_PART_BYTES``, unpacked there: about half the bytes, which
-        on a cloud provider's file API is about half the time (the CLI: 21.6 s
-        raw, 13.2 s gzipped on E2B). A send that fails leaves nothing at
-        ``remote``.
-
-        Raises:
-            TimeoutError: It ran past ``timeout``.
-        """
-        parts: list[str] = []
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        try:
-            source = await asyncio.to_thread(cli_install.gzipped, Path(local))
-            async with asyncio.timeout_at(deadline):
-                with source.open("rb") as packed:
-                    while data := await asyncio.to_thread(packed.read, _PART_BYTES):
-                        parts.append(f"{remote}.gz.{len(parts)}")
-                        await self.runtime.upload_files([(data, parts[-1])])
-            sent = " ".join(map(shlex.quote, parts))
-            result = await self.run(
-                f"cat -- {sent} | gunzip -c > {shlex.quote(remote)}; e=$?; rm -f -- {sent}; exit $e",
-                timeout=max(1.0, deadline - loop.time()),
-            )
-            if result.exit_code != 0:
-                raise RuntimeError(result.stderr.decode(errors="replace").strip() or f"exit {result.exit_code}")
-        except BaseException:
-            await asyncio.shield(self._remove(remote, *parts))
-            raise
-
-    async def _remove(self, *paths: str) -> None:
-        with contextlib.suppress(Exception):
-            await self.run(f"rm -f -- {' '.join(map(shlex.quote, paths))}", timeout=_SCRIPT_S)
 
     async def write_files(self, files: list[tuple[str, bytes]]) -> None:
         """Write each file whole and private: uploaded beside its path, then renamed in."""

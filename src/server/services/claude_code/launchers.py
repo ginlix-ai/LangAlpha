@@ -1,7 +1,7 @@
 """Where a Claude Code turn's CLI runs, and on which credential.
 
 The one module here that imports the runtime at its top, so it is imported
-only as a Claude Code turn is built (``AgentInputs.claude_code_launcher``):
+only for a Claude Code check or as a turn is built (``AgentInputs.claude_code_launcher``):
 the SDK it loads is an optional extra that no other turn and no startup pays
 for.
 """
@@ -9,34 +9,155 @@ for.
 from __future__ import annotations
 
 import asyncio
+import logging
+from contextlib import AsyncExitStack
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from harness.agent.claude_code.launcher import Credential, Launcher, LocalLauncher
 from harness.agent.claude_code.machine_token import token_name
-from harness.agent.claude_code.sandbox_launcher import sandbox_launcher
+from harness.agent.claude_code.sandbox_launcher import SandboxLink, sandbox_launcher
 from harness.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S, SSHLauncher
 from harness.config.agent import Admitted
 from harness.core.claude_code_clis import CliQueue
-from harness.core.sandbox.providers._ssh_transport import Link, Machine
+from harness.core.sandbox.providers import RECREATABLE_KINDS
+from harness.core.sandbox.providers._ssh_transport import Link, Machine, SlotWaitTimeout
 from harness.core.sandbox.providers.ssh import SSHProvider
 from src.llms.claude_code import ClaudeTurnFailed
+from src.server.database.computer import get_computers_for_user
+from src.server.models.computer import ComputerStatus
+from src.server.services.oauth_signin import OAuthRefusal
 from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.ssh_computer_info import tunnels_for
+from src.server.services.ssh_computers import is_own_computer
 
+from .checks import Held
 from .cli_slots import computer_cli_slot
-from .hosted import OnOwn, Refused, cli_placement, cloud_runs_in, runs_off_computer
-from .machine import RUNS_CLI, ComputerToken
+from .flow import MACHINE_IO_S
+from .hosted import OnOwn, Refused, cli_placement, cloud_runs_in, local_execution, runs_off_computer, saved_token_runs, tier_refusal
+from .machine import RUNS_CLI, ComputerToken, relay_machine
 from .plan import UserPlan
 from .saved import refusal_stamp, refuse, stored_row
 
 if TYPE_CHECKING:
     from harness.core.sandbox import Sandbox
 
+    from .setup_token import ShellLink
+
+logger = logging.getLogger(__name__)
+
 #: How long a CLI started under ``attach_only`` (an idle compaction) waits
 #: for a slot on its computer: one taken by a turn or a subagent there is
 #: theirs, and a compaction that waited would send its summary request ever
 #: nearer the cache entry's expiry.
 BACKGROUND_CLI_SLOT_WAIT_S = 10.0
+
+
+class CheckCredential:
+    """A single check, including a candidate that is not in the store yet.
+    Recheck consent and, for an existing token, its version at handoff."""
+
+    def __init__(self, user_id: str, token: str, row: dict | None, held: Held) -> None:
+        self.user_id = user_id
+        self.token = token
+        self.row = row
+        self.held = held
+
+    async def read(self) -> Credential:
+        if not await self.held() or not await saved_token_runs(self.user_id):
+            raise ClaudeTurnFailed("choice_changed", "The user stopped storing their setup token")
+        if self.row is not None:
+            current = await stored_row(self.user_id)
+            if current is None or refusal_stamp(current) != refusal_stamp(self.row):
+                raise ClaudeTurnFailed("choice_changed", "The setup token changed")
+        return Credential(self.token)
+
+    async def refused(self) -> None:
+        # The check records the verdict against the exact row it checked.
+        pass
+
+
+async def _sandbox_machine(computer: dict, stack: AsyncExitStack) -> Machine[SandboxLink] | None:
+    """Use a detached runtime if another worker serves this computer.
+    The normal session path could start a stopped computer."""
+    from src.server.services.computer_manager import ComputerManager
+
+    async with asyncio.timeout(MACHINE_IO_S):
+        manager = ComputerManager.get_instance()
+        runtime = await stack.enter_async_context(manager.computer_runtime(computer, str(computer["provider_ref"])))
+        if await runtime.refresh_state() != "running":
+            return None
+        root = computer.get("root_dir") or await runtime.fetch_working_dir()
+    link = SandboxLink(runtime)
+
+    async def connect() -> SandboxLink:
+        return link
+
+    return Machine(connect, lambda: root)
+
+
+async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: bool) -> tuple[SSHLauncher, ShellLink]:
+    """Find a ready computer before spending a code or handing over a
+    token. After that point there is no retry on another computer."""
+    from src.server.services.computer_manager import attach_only
+
+    stack.enter_context(attach_only())
+    computers = await get_computers_for_user(user_id)
+    candidates = []
+    if cloud_runs_in() == "sandbox":
+        candidates.extend(
+            c for c in computers if c["kind"] in RECREATABLE_KINDS and c["status"] == ComputerStatus.RUNNING
+            and c.get("provider_ref") and not tier_refusal(c)
+        )
+    own = [c for c in computers if is_own_computer(c)]
+    tunnels = None
+    setup_failed = full = False
+    for computer in [*candidates, *own]:
+        cid = str(computer["computer_id"])
+        async with AsyncExitStack() as attempt:
+            try:
+                if is_own_computer(computer):
+                    if tunnels is None:
+                        tunnels = await tunnels_for(user_id, own) or {}
+                    machine = await relay_machine(computer, tunnels, background=not install)
+                else:
+                    machine = await _sandbox_machine(computer, attempt)
+            except Exception as exc:
+                logger.info("[claude_code] cannot reach computer_id=%s for check: %s", cid, type(exc).__name__)
+                continue
+            if machine is None:
+                continue
+            launcher = SSHLauncher(
+                machine, identity=user_id, token_file=None, install=install, dial_wait_s=0,
+                slot_wait_s=BACKGROUND_CLI_SLOT_WAIT_S,
+            )
+            try:
+                link = await launcher.ready()
+                # A code works once. Secure capacity for the check before
+                # spending it. The launcher must not take a second slot.
+                await attempt.enter_async_context(computer_cli_slot(cid, BACKGROUND_CLI_SLOT_WAIT_S))
+            except SlotWaitTimeout:
+                full = True
+                continue
+            except Exception as exc:
+                setup_failed = True
+                logger.info("[claude_code] cannot prepare computer_id=%s for check: %s", cid, type(exc).__name__)
+                continue
+            await stack.enter_async_context(attempt.pop_all())
+            return launcher, link
+    if full:
+        raise OAuthRefusal(
+            503, "check_busy", "All available computers are busy with Claude Code. Try again shortly.", retryable=True,
+        )
+    if setup_failed:
+        raise OAuthRefusal(
+            503, "cli_unavailable", "Claude Code could not be set up on this computer. Try again.", retryable=True,
+        )
+    raise OAuthRefusal(
+        503, "no_check_computer",
+        "Start a Medium or larger cloud computer or connect a computer of your own without a separate setup token, then try again.",
+        retryable=True,
+    )
 
 
 class HostedCredential:
@@ -120,9 +241,6 @@ def turn_launcher(
     if admitted.cli_computer is not None:
         return _picked_launcher(admitted, user_id, workspace_id, slot_wait_s=slot_wait_s, queue=queue)
     if not isinstance(sandbox.provider, SSHProvider):
-        # Past SSH, a whole machine is the server's own, so there is no
-        # sandbox to run the CLI inside: it runs in this worker, which is
-        # that machine.
         if cloud_runs_in() == "sandbox" and sandbox.provider.recreatable:
             return sandbox_launcher(
                 sandbox, identity=user_id, credential=HostedCredential(user_id, admitted.hosted, workspace_id),
@@ -171,6 +289,8 @@ def _picked_launcher(
 
 def _worker_launcher(admitted: Admitted, user_id: str, workspace_id: str | None) -> LocalLauncher:
     """The CLI in this worker, on the credential of the user's turns on a cloud computer."""
+    if not local_execution():
+        raise ClaudeTurnFailed("choice_changed", "Claude Code needs the user's machine or sandbox")
     return LocalLauncher(saved=HostedCredential(user_id, admitted.hosted, workspace_id), plan=UserPlan(user_id))
 
 

@@ -460,6 +460,25 @@ def _reachable(computer: Mapping[str, Any], tunnels: dict[str, dict[str, Any]] |
     return info is not None and (info.tunnel_connected is True if tunnel_of(dict(computer)) else True)
 
 
+async def relay_machine(
+    computer: dict, tunnels: dict[str, dict[str, Any]] | None, *, background: bool,
+) -> Machine[Link] | None:
+    """An explicit check can use an online machine even after the idle
+    sweep. A status read only dials a running computer. Never borrow one
+    with a separate login, an invalid file or a managed policy."""
+    if not (_awake if background else _reachable)(computer, tunnels):
+        return None
+    from harness.agent.claude_code.machine_token import machine_state
+
+    cid = str(computer["computer_id"])
+    async with asyncio.timeout(MACHINE_IO_S):
+        machine = await machine_of(computer)
+        # The probe also sweeps stale staged files, just as check_machine does.
+        async with changing(change_lock(cid), hold_s=MACHINE_IO_S):
+            state = await machine_state(await machine.link(), cid)
+        return machine if state.file == "none" else None
+
+
 async def pick_cli_computer(user_id: str, *, conn=None) -> tuple[dict | None, str | None]:
     """The own computer that runs the CLI of the user's turns in workspaces on
     cloud computers: of their own computers, those last found signed in with
@@ -716,7 +735,8 @@ class MachineHome:
             raise RuntimeError("ready the home before changing its token")
         return self._machine
 
-    async def ready(self, *, install: bool = True) -> None:
+    @asynccontextmanager
+    async def ready(self, *, install: bool = True) -> AsyncIterator[Link | None]:
         """The machine reached, and with ``install`` readied as a turn's
         launcher readies it: refused where Claude Code cannot run there, and
         the CLI the check runs installed.
@@ -736,6 +756,7 @@ class MachineHome:
                 retryable=True,
             ) from None
         if not install:
+            yield None
             return
         from harness.agent.claude_code.machine_token import token_name
         from harness.agent.claude_code.ssh_launcher import SSHLauncher
@@ -746,7 +767,7 @@ class MachineHome:
             on_blocked=token.blocked, on_no_perl=token.no_perl, on_unsupported=token.unsupported, dial_wait_s=0,
         )
         try:
-            await launcher.ready()
+            link = await launcher.ready()
         except Exception as e:
             if isinstance(e, ClaudeTurnFailed) and e.kind in _NOT_RUNNABLE:
                 words, retryable = _NOT_RUNNABLE[e.kind]
@@ -756,6 +777,8 @@ class MachineHome:
             raise OAuthRefusal(
                 503, "cli_unavailable", "Claude Code could not be set up on this computer. Try again.", retryable=True,
             ) from None
+
+        yield link
 
     @asynccontextmanager
     async def placed(self, token: str, *, held: Held, retryable: bool) -> AsyncIterator[SSHLauncher]:

@@ -4,8 +4,8 @@ on demand, at most once per credential every ``CHECK_EVERY``.
 The plan's windows are as fresh as the last request on the credential, so
 Settings and the model picker offer to read them now. The request is the
 token check (``runtime.token_works``) run where that credential's own check
-runs, by the module that owns it: ``saved.check_now`` on the backend's CLI
-for the saved token, ``machine.check_now`` on the computer for its own. The
+runs, by the module that owns it: ``saved.check_now`` on a computer that can
+use the saved token, ``machine.check_now`` on the computer for its own. The
 CLI reports the plan as it does on a turn, and the run keeps that in the
 credential's row (``UserPlan``), written before the check answers so the
 read after it shows it, waited for up to ``PLAN_WRITTEN_S``, and a check

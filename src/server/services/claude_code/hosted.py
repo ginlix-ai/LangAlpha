@@ -45,7 +45,7 @@ from src.server.models.claude_code import (
 logger = logging.getLogger(__name__)
 
 #: The version of the consent text a user accepts to store their setup token.
-DISCLOSURE = "2026-11-v2"
+DISCLOSURE = "2026-12-v3"
 #: The smallest computer that runs the CLI inside its own sandbox: Medium,
 #: whose resource tier key this is.
 SANDBOX_MIN_TIER = "performance"
@@ -153,6 +153,14 @@ def _platform() -> bool:
 def _offered() -> list[HostedMode]:
     """The modes the operator lets users choose for cloud computers on the platform."""
     return ["stored"] if get_claude_code_config().stored_custody else []
+
+
+def local_execution() -> bool:
+    """Only the user's own self-hosted worker (including the desktop app)
+    can run the CLI or contact Claude itself. A missing sandbox never opts in."""
+    from src.config.settings import multi_user
+
+    return not multi_user() and not get_claude_code_config().sandbox_placement
 
 
 def cloud_runs_in() -> CloudRunsIn | None:

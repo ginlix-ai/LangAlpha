@@ -1,32 +1,17 @@
 # Makes the pinned Claude Code CLI ready on this machine; runs after LOCK_SH
 # and IS_MUSL_SH, which define lock() and is_musl().
 #
-# Arguments: the CLI's folder, the pinned version, the release URL, the path
-# a copy sent from the backend was uploaded to (or empty), 1 to install or 0
-# only to look, the seconds to wait for the install lock, the minutes after
-# which a crashed upload's copy is swept, the seconds the backend gives the
-# whole run, then each platform's pin as three words: its name, its SHA-256
-# and its size.
-#
-# It names the machine's platform first ("platform <name>"), then prints
-# "ready <path>", "missing <dir>" (only looking, and no ready copy) or
-# "upload <dir>". A copy whose marker and size match is ready with no lock
-# and no hash. Otherwise, under the install lock: a copy the right size is
-# hashed and kept if it matches, else replaced by a download verified in a
-# temp file beside it, renamed in only once its hash matches. With no curl,
-# or a download that fails or does not match, it asks for the backend's copy,
-# which a second run given its path verifies and installs the same way. A
-# copy that matches but cannot be put in place fails as that (exit 74),
-# never as a mismatch, and asks for no copy. A Linux on musl, which the
-# Linux builds do not run on, exits 64 before anything is looked at or
-# fetched; a platform with no build at all exits 69.
+# Arguments: the CLI folder, pinned version, release URL, whether to install,
+# lock and run timeouts, then each platform's name, SHA-256 and size.
+# Only this computer fetches the binary. Install it atomically after checking
+# its pin. A marked copy of the right size needs neither a lock nor a hash.
 #
 # It runs on macOS and BusyBox as well as GNU: options go before the first
 # operand (BSD tools read a `--` after one as a file), and no long options.
 set -u
 umask 077
-c=$1; v=$2; r=$3; u=$4; install=$5; lock_wait_s=$6; upload_stale_min=$7; run_s=$8
-shift 8
+c=$1; v=$2; r=$3; install=$4; lock_wait_s=$5; run_s=$6
+shift 6
 k=$(uname -s); a=$(uname -m)
 if [ "$k" = Darwin ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then a=arm64; fi
 case "$a" in x86_64|amd64) a=x64 ;; aarch64|arm64) a=arm64 ;; esac
@@ -47,7 +32,7 @@ echo "platform $p"
 d="$c/$v/$p"; b="$d/claude"; m="$b.verified"
 size() { stat -c %s -- "$1" 2>/dev/null || stat -f %z -- "$1" 2>/dev/null; }
 ready() { [ -f "$b" ] && [ ! -L "$b" ] && [ -x "$b" ] && [ "$(cat -- "$m" 2>/dev/null)" = "$s $n" ] && [ "$(size "$b")" = "$n" ]; }
-if [ -z "$u" ] && ready; then touch -- "$m"; echo "ready $b"; exit 0; fi
+if ready; then touch -- "$m"; echo "ready $b"; exit 0; fi
 if [ "$install" != 1 ]; then echo "missing $d"; exit 0; fi
 
 command -v flock >/dev/null 2>&1 || command -v perl >/dev/null 2>&1 || { echo "This computer has neither flock nor perl, which installing Claude Code needs." >&2; exit 69; }
@@ -73,15 +58,8 @@ prune() {
 }
 finish() { prune; echo "ready $b"; exit 0; }
 
-if ready; then [ -z "$u" ] || rm -f -- "$u"; touch -- "$m"; finish; fi
+if ready; then touch -- "$m"; finish; fi
 rm -f -- "$m" "$d"/.download.*
-find "$d" -name '.upload.*' -mmin +"$upload_stale_min" -exec rm -f -- {} + 2>/dev/null
-if [ -n "$u" ]; then
-  if good "$u"; then place "$u" && finish; unplaced "$u"; fi
-  rm -f -- "$u"
-  echo "The copy of Claude Code sent to this computer does not match its pinned SHA-256." >&2
-  exit 66
-fi
 if good "$b"; then chmod 755 "$b" && mark && finish; unplaced; fi
 rm -rf -- "$b"
 if command -v curl >/dev/null 2>&1; then
@@ -100,4 +78,4 @@ if command -v curl >/dev/null 2>&1; then
 else
   echo "This computer has no curl." >&2
 fi
-echo "upload $d"
+exit 66
