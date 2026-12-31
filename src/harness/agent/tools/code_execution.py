@@ -17,7 +17,7 @@ from harness.agent.backends.sandbox import SandboxBackend
 from harness.agent.tools import command_handoff
 from harness.agent.tools.code_admission import (
     code_run_slot,
-    resource_tiers_of,
+    code_run_tiers_of,
 )
 from harness.agent.tools.command_handoff import CommandCall, HandOff
 from harness.agent.tools.command_wake import Wake
@@ -195,7 +195,7 @@ def create_execute_code_tool(
         return code_run_slot(
             getattr(session, "computer_id", None),
             tier=getattr(session, "resource_tier", None),
-            resource_tiers=resource_tiers_of(session),
+            resource_tiers=code_run_tiers_of(session),
         )
 
     async def _run(call: CommandCall, call_id: str | None) -> tuple[str, dict[str, Any]]:

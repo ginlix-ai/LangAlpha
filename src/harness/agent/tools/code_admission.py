@@ -8,11 +8,14 @@ errors so Redis loss costs the concurrency bound, not the turn.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import contextlib
+import contextvars
 import os
 import random
 import time
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import structlog
@@ -27,9 +30,16 @@ logger = structlog.get_logger(__name__)
 # oversubscription.
 DEFAULT_CODE_SLOTS = 1
 
+# How often a worker looks for free slots while it has runs queued: one Redis
+# round trip a look for all of them. It does not back off with their wait,
+# since a freed slot stands idle until a look finds it.
 # Jitter prevents workers from repeatedly colliding after a release.
-_QUEUE_BASE_DELAY_S = 0.25
-_QUEUE_MAX_DELAY_S = 2.0
+_QUEUE_LOOK_S = 0.1
+
+# How long looks may fail before a queued run goes ahead without a slot. The
+# looks come so often that one always meets a restart of Redis, and going ahead
+# at the first failure would start every queued run at once.
+_LOOKS_LOST_S = 5.0
 
 # A slot is held for the call's wait, which is at most HANDOFF_WAIT_S across
 # all three start_code_job launches (a run and two auto-install reruns, each
@@ -42,8 +52,21 @@ _EXECUTE_TRANSPORT_SLACK_S = 30
 _INSTALL_BOUND_S = 180
 _REAP_MARGIN_S = 60
 
-# Process-local state gates logging only, never admission truth.
+# Process-local state gates logging and wakes queued runs only, never admission truth.
 _fail_open_logged = False
+# This worker's queued runs, longest wait first, and the task that looks for them.
+_queued: list[_Queued] = []
+_looker: asyncio.Task[None] | None = None
+
+
+@dataclass(eq=False)
+class _Queued:
+    """One run waiting for a slot in ``key`` to look free."""
+
+    key: str
+    limit: int
+    since: float
+    free: asyncio.Future[None]
 
 
 def code_run_key(computer_id: str) -> str:
@@ -61,11 +84,12 @@ def code_slots_for_tier(tier: str | None, resource_tiers: Mapping[str, Any] | No
     return cpu if isinstance(cpu, int) and cpu >= 1 else DEFAULT_CODE_SLOTS
 
 
-def resource_tiers_of(session: Any) -> Mapping[str, Any] | None:
-    """The tiers of the provider the session's machine runs on; None when unknown."""
+def code_run_tiers_of(session: Any) -> Mapping[str, Any] | None:
+    """The tiers of the provider the session's machine runs on, as code runs
+    are admitted by them; None when unknown."""
     sandbox = getattr(getattr(session, "config", None), "sandbox", None)
     try:
-        return sandbox.settings_for(sandbox.provider).resource_tiers
+        return sandbox.settings_for(sandbox.provider).code_run_tiers()
     except (AttributeError, ValueError):
         return None
 
@@ -118,17 +142,75 @@ def _redis_client() -> Any | None:
     return cache.client
 
 
+async def _look(client: Any, stale_after: int) -> None:
+    """Wake this worker's queued runs as slots look free, as many as are free
+    and the longest wait first, until none is queued. Once looks have failed
+    for ``_LOOKS_LOST_S`` every queued run gets the look's own error."""
+    from src.utils.cache.slot_guard import slots_held
+
+    lost_at: float | None = None
+    while _queued:
+        await asyncio.sleep(random.uniform(_QUEUE_LOOK_S / 2, _QUEUE_LOOK_S))
+        keys = list({run.key for run in _queued})
+        try:
+            held = dict(zip(keys, await slots_held(client, keys, stale_after=stale_after)))
+        except Exception as exc:
+            now = time.monotonic()
+            lost_at = now if lost_at is None else lost_at
+            if now - lost_at >= _LOOKS_LOST_S:
+                for run in _queued:
+                    if not run.free.done():
+                        run.free.set_exception(exc)
+            continue
+        lost_at = None
+        for run in _queued:
+            # A run queued since the look waits for the next one.
+            if held.get(run.key, run.limit) < run.limit and not run.free.done():
+                run.free.set_result(None)
+                held[run.key] += 1
+
+
+async def _until_slot_looks_free(
+    client: Any, key: str, *, limit: int, stale_after: int, since: float, deadline: float
+) -> None:
+    """Return once a slot looks free for this run or the deadline passes."""
+    global _looker
+    loop = asyncio.get_running_loop()
+    run = _Queued(key, limit, since, loop.create_future())
+    # By its first wait, so a run another worker beat to a slot keeps its place.
+    bisect.insort(_queued, run, key=lambda r: r.since)
+    if _looker is None or _looker.done():
+        # In a context of its own: it outlives the turn that happens to start it.
+        _looker = loop.create_task(
+            _look(client, stale_after), name="code-slot-looks", context=contextvars.Context()
+        )
+    try:
+        await asyncio.wait([run.free], timeout=deadline - time.monotonic())
+        if run.free.done():
+            run.free.result()
+    finally:
+        _queued.remove(run)
+
+
 async def _queue_for_slot(
     client: Any, key: str, *, limit: int, stale_after: int, queue_timeout: int
 ) -> str | None:
     from src.utils.cache.slot_guard import acquire_slot_member
 
     deadline = time.monotonic() + queue_timeout
-    delay = _QUEUE_BASE_DELAY_S
     queued_at: float | None = None
 
     while True:
         try:
+            if queued_at is not None:
+                await _until_slot_looks_free(
+                    client,
+                    key,
+                    limit=limit,
+                    stale_after=stale_after,
+                    since=queued_at,
+                    deadline=deadline,
+                )
             admitted = await acquire_slot_member(
                 client, key, limit=limit, stale_after=stale_after
             )
@@ -164,8 +246,6 @@ async def _queue_for_slot(
                 limit=limit,
                 holders=admitted.current,
             )
-        await asyncio.sleep(min(delay + random.uniform(0.0, delay / 2), remaining))
-        delay = min(delay * 2, _QUEUE_MAX_DELAY_S)
 
 
 @contextlib.asynccontextmanager
