@@ -146,14 +146,22 @@ def _job_outbox() -> Mapping[str, JobOutbox]:
 def _direct_tool_guards(build: DirectToolBuild) -> tuple[Any, ...]:
     """The order gate, which writes each order call down as a durable attempt
     before anyone is asked and runs it only on that attempt's one grant. Its
-    input is the turn's ledger. Without a ledger there is no gate, and no
-    order runs at all, since the binder pins every order tool to the direct
-    path."""
+    input is the turn's ledger. Beside it, the gate that proposes trading
+    plans, at every level: a card waits in the gate's own node, and the user
+    may change their level before they answer it. Without a ledger there is no
+    gate, and no order runs at all, since the binder pins every order tool to
+    the direct path."""
     if build.inputs is None:
         return ()
     from src.packs.finance.order_governance import OrderGovernanceMiddleware
+    from src.packs.finance.trading_plan_gate import TradingPlanGate
 
-    return (OrderGovernanceMiddleware(build.inputs, build.tools),)
+    return (
+        OrderGovernanceMiddleware(build.inputs, build.tools),
+        # After it, so its model hook runs first: an order sent beside the
+        # plan it relies on is judged once the plan is answered.
+        TradingPlanGate(build.tools, **build.inputs.ids),
+    )
 
 
 def _skills() -> tuple[PlacedSkill, ...]:

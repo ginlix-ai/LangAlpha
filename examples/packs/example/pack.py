@@ -87,6 +87,9 @@ PACK = Pack(
         audience_sources=_audience_sources,
         caller_values=_caller_values,
         turn_inputs=_turn_inputs,
+        # ``tool.NAME``: what the user saves to read is theirs, so a chat they
+        # share shows that a page was saved and not which.
+        private_tools=("AddReadingItem",),
         # The pages a handed-off command's job found, for its report; the
         # agent part reads them back for a call that saw its job end.
         command_outbox=_command_outbox,

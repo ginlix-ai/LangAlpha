@@ -25,7 +25,7 @@ approval keeps the stock human-in-the-loop path untouched.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -224,6 +224,32 @@ def places_order(tool: BaseTool) -> bool:
     return _order_of(direct_tool_meta(tool)) is not None
 
 
+def preapproved_servers(tools: Sequence[BaseTool]) -> frozenset[str]:
+    """The servers of the order tools whose calls ask unless something the
+    user approved ahead covers them, as the binder stamped them."""
+    return frozenset(
+        str(stamp.get("server"))
+        for tool in tools
+        if (stamp := direct_tool_meta(tool)) and stamp.get("preapproval")
+    )
+
+
+def calls_to(
+    state: Any, names: Container[str]
+) -> tuple[AIMessage | None, list[dict[str, Any]]]:
+    """The last assistant message and its calls of ``names`` still to run."""
+    messages = (state or {}).get("messages") or []
+    at, pending = runnable_calls(messages)
+    calls = [call for call in pending if call.get("name") in names]
+    return (messages[at], calls) if calls else (None, [])
+
+
+def call_args(call: Mapping[str, Any], text: frozenset[str]) -> dict[str, Any]:
+    """A call's arguments as its tool gets them, ``text`` naming the ones
+    whose JSON-looking strings are left alone."""
+    return parse_tool_args(call.get("args") or {}, call["name"], text)
+
+
 def _describe(tool_call: Mapping[str, Any], stamp: Mapping[str, Any]) -> str:
     """The fallback prompt: the vendor's own tool name and the arguments."""
     return json.dumps(
@@ -301,11 +327,7 @@ class OrderGovernanceMiddleware(AgentMiddleware):
     # -- proposal and verdict ------------------------------------------------
 
     def _order_calls(self, state: Any) -> tuple[AIMessage | None, list[dict[str, Any]]]:
-        """The last assistant message and its order calls still to run."""
-        messages = (state or {}).get("messages") or []
-        at, pending = runnable_calls(messages)
-        calls = [call for call in pending if call.get("name") in self._stamps]
-        return (messages[at], calls) if calls else (None, [])
+        return calls_to(state, self._stamps)
 
     async def abandon(
         self, message: AIMessage, calls: Sequence[Mapping[str, Any]]
@@ -374,12 +396,7 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         # message keeps the args as the model sent them, since every later
         # request carries it and its thinking was produced behind that form.
         calls = [
-            {
-                **call,
-                "args": parse_tool_args(
-                    call.get("args") or {}, call["name"], self._text_args[call["name"]]
-                ),
-            }
+            {**call, "args": call_args(call, self._text_args[call["name"]])}
             for call in calls
         ]
         proposals: dict[str, Proposed] = {}

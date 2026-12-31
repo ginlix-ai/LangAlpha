@@ -5,8 +5,9 @@ on the user (dispatching work, deleting a workspace) can name a tool the Chief
 of Staff does not have. A step Claude Code left waiting runs in a node only
 its own graph has, so a turn on another model cannot resume any of it, and
 the same holds the other way for a step another model left waiting when the
-thread moved to Claude Code. Each is answered as cancelled before the thread
-resumes.
+thread moved to Claude Code. A guard's card can outlive the tools the guard
+came with, such as an order's once its brokerage is disconnected. Each is
+answered as cancelled before the thread resumes.
 
 A question or approval the user left unanswered past
 ``notification_parking.CARD_IDLE`` is answered the same way, in its own
@@ -31,6 +32,11 @@ logger = logging.getLogger(__name__)
 _CANCELLED = (
     "Not run: this chat changed agents before the user answered. Ask again if "
     "it is still wanted."
+)
+
+_GONE = (
+    "Not run: the tool this waited on was disconnected or turned off before the "
+    "user answered. Ask again if it is still wanted and the tool is back."
 )
 
 _SET_ASIDE = (
@@ -66,9 +72,10 @@ async def cancel_tool_calls_it_lacks(
         # answered as cancelled the same way.
         names = _tool_names(graph) if by_name else None
         lacks = names is not None and any(c["name"] not in names for c in step.unanswered)
-        if not (step.unseen or lacks):
+        if not (step.unseen or step.gone or lacks):
             return []
-        return await _answer(graph, thread_id, user_id, step, _CANCELLED)
+        text = _GONE if step.gone else _CANCELLED
+        return await _answer(graph, thread_id, user_id, step, text)
     except Exception:
         logger.warning(
             f"[CHAT] Cancelling another agent's waiting step failed: "
@@ -120,6 +127,8 @@ class _WaitingStep:
     finished: list[ToolMessage]
     # The step is the other graph's, which this one lacks the node for.
     unseen: bool
+    # The step is this agent's, waiting in a node this build lacks.
+    gone: bool
 
 
 async def _waiting_step(graph: Any, thread_id: str, claude_code: bool) -> Optional[_WaitingStep]:
@@ -128,7 +137,10 @@ async def _waiting_step(graph: Any, thread_id: str, claude_code: bool) -> Option
     state = await graph.aget_state(config)
     messages = state.values.get("messages") or []
     unseen = another_model_replied_last(messages) if claude_code else claude_replied_last(messages)
-    if not state.interrupts and not unseen:
+    # LangGraph lists no step for a node the graph lacks, so a resume of one
+    # would run nothing and say nothing.
+    gone = not unseen and not state.next
+    if not (state.interrupts or unseen or gone):
         return None
     last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
     if last_ai is None or not last_ai.tool_calls:
@@ -144,7 +156,7 @@ async def _waiting_step(graph: Any, thread_id: str, claude_code: bool) -> Option
     unanswered = [call for call in last_ai.tool_calls if call["id"] not in answered]
     if not unanswered:
         return None
-    return _WaitingStep(config, last_ai.id, unanswered, finished, unseen)
+    return _WaitingStep(config, last_ai.id, unanswered, finished, unseen, gone)
 
 
 async def _answer(

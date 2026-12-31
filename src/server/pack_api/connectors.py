@@ -11,6 +11,7 @@ from src.server.services.connector_families import Curation as Curation
 from src.server.services.connector_families import GovernedFrame as GovernedFrame
 from src.server.services.connector_families import Group as Group
 from src.server.services.connector_families import Level as Level
+from src.server.services.connector_families import PreapprovalScheme as PreapprovalScheme
 from src.server.services.connector_families import Preset as Preset
 from src.server.services.connector_families import ReopenableFrame as ReopenableFrame
 
@@ -21,6 +22,7 @@ __all__ = [
     "GovernedFrame",
     "Group",
     "Level",
+    "PreapprovalScheme",
     "Preset",
     "ReopenableFrame",
 ]

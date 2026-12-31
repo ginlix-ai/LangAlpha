@@ -40,6 +40,7 @@ INVESTMENT_PROFILE_LABELS = {
 #: order tools, not from the platform reads, so they answer when those do not.
 TRADING_KEYS = (
     "trading_permission",
+    "trading_paper_permission",
     "trading_asks_on",
     "trading_settings_url",
     "trading_order_skill",
@@ -83,6 +84,7 @@ class _FinanceProfile:
                 render_template(
                     "components/trading_permission.md.j2",
                     level=profile["trading_permission"],
+                    paper_level=profile.get("trading_paper_permission"),
                     asks_on=profile.get("trading_asks_on"),
                     trading_settings_url=profile.get("trading_settings_url"),
                     order_skill=bool(profile.get("trading_order_skill")),

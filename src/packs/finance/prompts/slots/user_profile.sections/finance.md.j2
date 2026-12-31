@@ -50,6 +50,7 @@ When handling investment-related queries, check these JSON files under `.agents/
 ## Trading Permission
 
 {% set level = user_profile.trading_permission %}
+{% set paper_level = user_profile.trading_paper_permission %}
 {% set asks_on = user_profile.trading_asks_on %}
 {% set trading_settings_url = user_profile.trading_settings_url %}
 {% set order_skill = user_profile.trading_order_skill %}

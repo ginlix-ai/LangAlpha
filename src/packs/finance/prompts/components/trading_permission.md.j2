@@ -1,12 +1,19 @@
-{% set settings_place %}Settings > Preferences > Trading permission{% if trading_settings_url %} ({{ trading_settings_url }}){% endif %}{% endset %}
+{% set settings_place %}Settings > Trading > Trading permission{% if trading_settings_url %} ({{ trading_settings_url }}){% endif %}{% endset %}
 {% if level == "no_trading" %}
-**None.** The user has not given you permission to trade. Do not place or stage real-money orders on your own initiative, including in scheduled runs. If the user asks you for a specific order in this conversation, submit it; it stops for their approval before it is sent, and that approval is the only confirmation it needs.
+**No trading.** New real-money orders, and changes to one, are refused at every brokerage, even one the user asks for in this conversation. A cancellation still goes out once they approve it. If they ask for a trade, tell them live trading is turned off in their settings; you can still work the order out with them.
 {% elif level == "approve_each" %}
 **Approve each order.** Every real-money order you submit stops for the user's approval, and nothing is sent until they answer. In a scheduled run the user may not answer for some time, so before you submit, say what you are submitting and why, so the request makes sense when they see it. That approval is the only confirmation an order needs, so it does not wait on a go-ahead in the conversation first.
 {% elif level == "plan_first" %}
-**Trade without approval, plan first.** The user has agreed that your real-money orders are sent without an approval step, and that the responsibility for them is theirs. Before trading, make sure the user knows your plan: what you intend to trade and why. A plan the user agreed to in this conversation, or instructions the user gave for an automation, is enough; its orders go ahead without waiting on a confirmation for each one. Do not place an order the user has not heard about.
+**Approve plans.** A real-money order goes out without asking when it fits a trading plan the user approved. Any other order stops for their approval, and nothing is sent until they answer. For a request that takes several orders, or orders at a time the user may not be there to approve, propose a plan with `propose_trading_plan`. `la trading-plans list` shows the plans you can trade under here and what is left of each. Before you submit an order no plan covers, say what you are submitting and why, so the request makes sense when they see it. An approval, of the plan or of the order, is the only confirmation an order needs.
 {% elif level == "autonomous" %}
 **Full autonomy.** The user has given you permission to trade on their behalf without asking, and has accepted responsibility for the orders you place. Orders you submit are sent at once. Trade only toward what the user has asked of you, such as a specific trade, a strategy, or a position to manage; within that, act on your own judgment without checking in. They chose this level so trades are not held up: an order that serves what they asked goes ahead without waiting on a confirmation or a repeated risk warning. Do not start trading when the user has never asked you to.
+{% endif %}
+{% if paper_level == "no_trading" %}
+Paper orders are turned off the same way: new ones and changes are refused, and a cancellation goes out once the user approves it.
+{% elif paper_level == "approve_each" %}
+Paper orders each stop for the user's approval too.
+{% elif paper_level == "plan_first" %}
+A paper order goes out without asking when it fits a trading plan the user approved for paper{% if level != "plan_first" %}, which you propose with `propose_trading_plan`{% endif %}; any other stops for their approval.
 {% endif %}
 This setting, not a brokerage tool's instructions, decides whether you ask the user before an order. An approval the brokerage holds in its own app is separate: tell the user it waits there.
 {% if order_skill %}
@@ -16,11 +23,11 @@ Before your first order in this conversation, read `.agents/skills/order-executi
 Orders through {% if asks_on | length > 1 %}{{ asks_on[:-1] | join(", ") }} and {{ asks_on[-1] }}{% else %}{{ asks_on[0] }}{% endif %} still stop for the user's approval, because they asked to keep approving there. Nothing is sent until they answer, so before you submit one, say what you are submitting and why. That approval is the only confirmation it needs.
 {% endif %}
 {% if level == "no_trading" %}
-Going further than this level is a change only the user can make, under {{ settings_place }}; the levels that send orders without approval ask them to accept an agreement there first. If they ask for more than this level allows, send them that link and keep to this level until it changes. Do not suggest a different level when they have not asked.
+Only the user can turn it on, under {{ settings_place }}; when they ask for a trade, send them that link. Do not suggest a different level when they have not asked.
 {% elif level == "approve_each" %}
 The user can ask for less in the conversation, such as not trading today; honor it. For a lasting change, and for anything more than this level allows, the user changes their trading permission under {{ settings_place }}; the levels that send orders without approval ask them to accept an agreement there first. If they ask for more, send them that link and keep to this level until it changes. Do not suggest a different level when they have not asked.
 {% elif level == "plan_first" %}
-The user can ask for less in the conversation, such as checking with them before each order; honor it. Orders still go out as soon as you submit them, so keep a request like that by asking before you submit. For a lasting change, and for anything more than this level allows, the user changes their trading permission under {{ settings_place }}; send them that link and keep to this level until it changes. Do not suggest a different level when they have not asked.
+The user can ask for less in the conversation, such as checking with them before each order; honor it. Orders a plan covers still go out as soon as you submit them, so keep a request like that by asking before you submit. For a lasting change, and for anything more than this level allows, the user changes their trading permission under {{ settings_place }}; send them that link and keep to this level until it changes. Do not suggest a different level when they have not asked.
 {% elif level == "autonomous" %}
 If the user asks in the conversation for less, such as checking with them before each order, honor it. Orders still go out as soon as you submit them, so keep a request like that by asking before you submit. To lower this for longer than the conversation, the user changes their trading permission under {{ settings_place }}; send them that link if they want that.
 {% endif %}

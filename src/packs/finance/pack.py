@@ -236,6 +236,7 @@ async def _brokerage_marks() -> AsyncIterator[None]:
 
 def _http() -> HttpPart:
     from src.packs.finance.market_layouts import router as market_layouts_router
+    from src.packs.finance.trading_plan_api import router as trading_plans_router
     from src.server.app.bars import router as bars_router
     from src.server.app.calendar import router as calendar_router
     from src.server.app.chart_annotations import router as chart_annotations_router
@@ -259,6 +260,7 @@ def _http() -> HttpPart:
             logos_router,  # /api/v1/market-data/logos/{symbol} - Public logo relay
             bars_router,  # /api/v1/market-data/bars/* - Protocol-native progressive bars
             trading_permission_router,  # /api/v1/users/me/trading-permission - Order approval level
+            trading_plans_router,  # /api/v1/users/me/trading-plans/* - Orders approved ahead
             watchlist_router,  # /api/v1/users/me/watchlist/* - Watchlist management
             thread_market_watch_router,  # /api/v1/threads/{id}/market-watch* - A thread's market watch
             portfolio_router,  # /api/v1/users/me/portfolio/* - Portfolio management
@@ -339,6 +341,11 @@ class _OrderApprovals:
         from src.server.services.trading_permission import order_approval_map
 
         return order_approval_map(stored, level)  # type: ignore[arg-type]
+
+    def preapproval_modes(self, stored: object, level: Level) -> frozenset[str]:
+        from src.server.services.trading_permission import plan_modes
+
+        return plan_modes(stored, level)  # type: ignore[arg-type]
 
     def refusal(self, changes: Mapping[str, bool], level: Level) -> str | None:
         from src.server.services.trading_permission import order_approval_refusal
@@ -434,8 +441,14 @@ def _connector_families() -> tuple[ConnectorFamily, ...]:
     return (_Brokerages(),)
 
 
+async def _refuse_plans(where: str, params: tuple, reason: str, *, conn: Any = None) -> None:
+    from src.packs.finance.database.trading_plans import refuse_proposed_plans
+
+    await refuse_proposed_plans(where, params, reason, conn=conn)
+
+
 class _OrdersInFlight:
-    """Orders still waiting on a verdict or a call, refused when what they
+    """Orders and trading plans still waiting on a verdict or a call, refused when what they
     hang off is taken away: nothing would settle them after. Each refusal
     runs on the connection it is handed, so the server's rollback undoes it."""
 
@@ -443,11 +456,20 @@ class _OrdersInFlight:
         from src.packs.finance.database.order_attempts import refuse_attempts_on_thread_delete
 
         await refuse_attempts_on_thread_delete(thread_id, conn=conn)
+        await _refuse_plans("p.thread_id = %s", (thread_id,), "thread_deleted", conn=conn)
 
     async def turns_cut(self, thread_id: str, from_turn: int, *, conn: Any) -> None:
         from src.packs.finance.database.order_attempts import refuse_attempts_on_fork
 
         await refuse_attempts_on_fork(thread_id, from_turn, conn=conn)
+        await _refuse_plans(
+            "p.conversation_response_id IN ("
+            "SELECT conversation_response_id FROM conversation_responses "
+            "WHERE conversation_thread_id = %s AND turn_index >= %s)",
+            (thread_id, from_turn),
+            "turn_replaced",
+            conn=conn,
+        )
 
     async def connection_changed(self, user_id: str, server: str, *, conn: Any) -> None:
         # Another brokerage login may now be behind the same row.
@@ -468,12 +490,19 @@ class _OrdersInFlight:
         from src.packs.finance.database.order_reconciliation import refuse_cut_off_proposal
 
         await refuse_cut_off_proposal(user_id, message_id, tool_call_id)
+        await _refuse_plans(
+            "p.user_id = %s AND p.message_id = %s AND p.tool_call_id = %s",
+            (user_id, message_id, tool_call_id),
+            "never_decided",
+        )
 
     async def awaits_app_answer(self, thread_id: str) -> bool:
-        # An answer to a pending order decides it, so only a session gives one.
+        # An answer to a pending order or trading plan decides it, so only a
+        # session gives one.
         from src.packs.finance.database.order_attempts import thread_awaits_order
+        from src.packs.finance.database.trading_plans import thread_awaits_plan
 
-        return await thread_awaits_order(thread_id)
+        return await thread_awaits_order(thread_id) or await thread_awaits_plan(thread_id)
 
 
 def _turn_profile(resolved: ResolvedMCP) -> Mapping[str, Any]:
@@ -630,8 +659,11 @@ PACK = Pack(
         pending_work=_OrdersInFlight,
         turn_profile=_turn_profile,
         # ``order_governance.RECEIPT_KEY``, spelled out so the pack loads
-        # without it: the order receipt names the owner's brokerage account.
-        private_artifact_keys=("order_receipt",),
+        # without it: the order receipt names the owner's brokerage account, and
+        # ``trading_plan_gate.PLAN_KEY``, a plan's limits and account.
+        private_artifact_keys=("order_receipt", "trading_plan"),
+        # ``trading_plan_gate.PROPOSE``: its arguments can name the account too.
+        private_tools=("propose_trading_plan",),
         settings_changed=_settings_changed,
         automation_text=_automation_text,
         automation_saved=_automation_saved,
@@ -661,6 +693,7 @@ PACK = Pack(
             "chart_annotations",
             "trading_permissions",
             "trading_permission_events",
+            "trading_plans",
         ),
     ),
 )

@@ -47,7 +47,7 @@ from src.server.models.mcp_names import (
     RUNTIME_MODULE,
 )
 from src.server.services.mcp_config import Origin
-from src.server.services.tool_binding import Binding, inputs_from_row
+from src.server.services.tool_binding import Binding, held_approval_modes, inputs_from_row
 
 # ---------------------------------------------------------------------------
 # Shared constants — single source of truth for validators (also mirrored
@@ -863,7 +863,9 @@ class CatalogServer(BaseModel):
     # take, are on the tools endpoint, which sees the vendor's list.
     # ``order_approval`` is stored only; see ``BindingInput``. Echoed whole
     # rather than as stored, and under the user's trading permission, so a
-    # mode the row never set still tells the page what it does.
+    # mode the row never set still tells the page what it does. True means
+    # every order of the mode asks: where something the user approved ahead can
+    # let one out, the row's own switch is what is shown.
     tool_binding: dict[str, str] = Field(default_factory=dict)
     binding_preset: Optional[str] = None
     order_approval: dict[str, bool] = Field(default_factory=dict)
@@ -872,6 +874,8 @@ class CatalogServer(BaseModel):
     # that could answer for another moment. The approval scheme's stored word
     # for it; null where no running pack gives a scheme.
     trading_permission: Optional[str] = None
+    # The modes that standing holds on, whose switch the page draws locked.
+    order_approval_held: list[str] = Field(default_factory=list)
     # Non-blocking policy nudges (isolation etc.) — populated on create/update
     # responses only, never stored.
     warnings: Optional[list[str]] = None
@@ -1055,10 +1059,14 @@ def catalog_row_to_response(
         discovery_uses_secrets=bool(row.get("discovery_uses_secrets", False)),
         tool_binding=carried_bindings(row.get("tool_binding") or {}),
         binding_preset=carried_preset(row.get("binding_preset")),
-        order_approval=dict(binding.order_approval),
+        order_approval={
+            mode: asks and mode not in binding.preapproval
+            for mode, asks in binding.order_approval.items()
+        },
         trading_permission=(
             binding.trading.value if binding.trading is not None else None
         ),
+        order_approval_held=held_approval_modes(binding.trading),
         probe_kicked_at=row.get("probe_kicked_at"),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),

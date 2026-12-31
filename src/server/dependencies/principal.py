@@ -507,6 +507,26 @@ async def _personal_agent_user(
 
 
 PersonalAgentUserId = Annotated[str, Depends(_personal_agent_user)]
+
+
+async def _call_workspace(
+    request: Request, _principal: Principal = Depends(get_principal)
+) -> str | None:
+    call = filed_call(request.scope)
+    return call.workspace_id if call is not None else None
+
+
+async def _from_computer(
+    request: Request, _principal: Principal = Depends(get_principal)
+) -> bool:
+    return computer_call(request.scope) is not None
+
+
+#: The workspace an agent's command ran in; None for a person's request, and
+#: for a command that did not say which call it is.
+CallWorkspaceId = Annotated[str | None, Depends(_call_workspace)]
+#: Whether one of the user's computers asks, for its agent or a terminal on it.
+FromComputer = Annotated[bool, Depends(_from_computer)]
 ReadUserId = Annotated[str, Depends(_user_of(_READ))]
 RunUserId = Annotated[str, Depends(_user_of(_RUN))]
 WorkspaceWriteUserId = Annotated[str, Depends(_user_of(_WORKSPACE_WRITE))]

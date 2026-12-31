@@ -26,7 +26,8 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from src.packs.finance.wakeups.fire import fire_order_wakeups
-from src.packs.finance.database.order_attempts import row_as_json
+from src.packs.finance.database.order_attempts import fill_final, row_as_json
+from src.packs.finance.database.trading_plans import refuse_proposed_plans
 from src.server.pack_api.db import SafeJson, get_db_connection, strip_pg_nul_str, try_session_lock
 from src.server.pack_api.wakeup_rows import pending_sql
 from src.server.services.brokerage_capabilities import OrderAction
@@ -107,20 +108,20 @@ _RANK: dict[AttemptStatus, int] = {
 # state a fill that never happened: seven shares at the average of four. Either
 # side being NULL makes the comparison NULL and falls through to the COALESCE,
 # so a first fill still lands and a listing silent about one still erases
-# nothing. For exact submissions a larger fill starts a new aggregate.
-# Never report an earlier partial average or fee as the new total.
+# nothing. A larger fill starts a new aggregate: an earlier partial average or
+# fee is never reported as the new total's.
 # Indented to sit under the ``SET`` at the depth the statement below uses.
 _LEARNED_SET = """filled_qty = GREATEST(%s, filled_qty),
                        avg_fill_price = CASE
                            WHEN %s < filled_qty THEN avg_fill_price
                            ELSE COALESCE(%s, CASE
-                               WHEN order_json ? 'submission_id' AND %s > filled_qty THEN NULL
+                               WHEN %s > filled_qty THEN NULL
                                ELSE avg_fill_price END)
                        END,
                        fees = CASE
                            WHEN %s < filled_qty THEN fees
                            ELSE COALESCE(%s::jsonb, CASE
-                               WHEN order_json ? 'submission_id' AND %s > filled_qty THEN NULL
+                               WHEN %s > filled_qty THEN NULL
                                ELSE fees END)
                        END,
                        order_json = CASE WHEN %s::jsonb IS NULL THEN order_json
@@ -236,6 +237,7 @@ async def record_observation(
                        -- read that names the order's state is that answer.
                        failure = %s::jsonb,
                        {_LEARNED_SET},
+                       fill_final = %s,
                        -- NOW(), not COALESCE: the row this overtakes was open,
                        -- so any completion time already on it predates the
                        -- answer that actually settled the order.
@@ -269,6 +271,7 @@ async def record_observation(
                     observation.filled_qty,
                     patch,
                     patch,
+                    fill_final(status, observation.filled_qty),
                     status in TERMINAL_STATUSES,
                     observation.from_absence,
                     attempt_id,
@@ -545,6 +548,37 @@ _ABANDONED = {
 }
 
 
+# A run ``r`` whose proposals no answer can reach any more.
+_GONE_BY = """
+       r.status IN ('cancelled', 'completed')
+    OR (r.status = 'interrupted' AND EXISTS (
+          SELECT 1 FROM conversation_responses later
+            JOIN conversation_queries q
+              ON q.conversation_thread_id = later.conversation_thread_id
+             AND q.turn_index = later.turn_index
+           WHERE later.conversation_thread_id = r.conversation_thread_id
+             AND later.run_seq > r.run_seq
+             AND later.status <> 'in_progress'
+             AND NOT (later.metadata ? 'pending_input')
+             AND q.type <> 'resume_feedback'
+       ))
+"""
+
+
+async def refuse_abandoned_plans(*, grace_seconds: float) -> list[str]:
+    """The same for the trading plans a run left on the table: a thread that
+    holds one is answered only in the app, so one nobody can answer would keep
+    every other caller out of it."""
+    return await refuse_proposed_plans(
+        f"""p.updated_at < NOW() - make_interval(secs => %s)
+            AND EXISTS (SELECT 1 FROM conversation_responses r
+                         WHERE r.conversation_response_id = p.conversation_response_id
+                           AND ({_GONE_BY}))""",
+        (float(grace_seconds),),
+        "never_decided",
+    )
+
+
 async def refuse_abandoned_proposals(*, grace_seconds: float) -> list[dict[str, Any]]:
     """Refuse the proposals no answer can reach any more.
 
@@ -562,7 +596,7 @@ async def refuse_abandoned_proposals(*, grace_seconds: float) -> list[dict[str, 
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 UPDATE order_attempts a
                    SET status = 'refused',
                        failure = %s,
@@ -574,18 +608,7 @@ async def refuse_abandoned_proposals(*, grace_seconds: float) -> list[dict[str, 
                    AND a.updated_at < NOW() - make_interval(secs => %s)
                    AND r.conversation_response_id = a.conversation_response_id
                    AND (
-                         r.status IN ('cancelled', 'completed')
-                      OR (r.status = 'interrupted' AND EXISTS (
-                            SELECT 1 FROM conversation_responses later
-                              JOIN conversation_queries q
-                                ON q.conversation_thread_id = later.conversation_thread_id
-                               AND q.turn_index = later.turn_index
-                             WHERE later.conversation_thread_id = r.conversation_thread_id
-                               AND later.run_seq > r.run_seq
-                               AND later.status <> 'in_progress'
-                               AND NOT (later.metadata ? 'pending_input')
-                               AND q.type <> 'resume_feedback'
-                         ))
+                         {_GONE_BY}
                        )
                 RETURNING a.attempt_id, a.user_id, a.vendor, a.tool
                 """,

@@ -242,7 +242,8 @@ class AgentInputs:
         whose call every one of its turns answers. ``teammate`` is the member
         whose call led to a turn of another person's bot
         (``bots.teammate_turns``). ``ask_every_order`` puts each order to the
-        user first (``DirectMCPBinding.ask_every_order``)."""
+        user first (``DirectMCPBinding.ask_every_order``), and so does a
+        teammate's call."""
         from dataclasses import replace
 
         from harness.agent.subagents.ceiling import registry_servers, turn_reach
@@ -293,7 +294,9 @@ class AgentInputs:
             _chat_handle(thread_id if bot.bot_id else None),
             bot_memory.refusals(bot, sender=identity.sender, teammate=teammate),
         )
-        if ask_every_order:
+        # A teammate's call runs as the owner, who said yes in advance to their
+        # own agents' orders alone.
+        if ask_every_order or teammate is not None:
             direct_mcp.ask_every_order()
         if bot.bot is not None and bot.bot.memory_from_home:
             # Before the build, whose first read of the bot's memory finds it.

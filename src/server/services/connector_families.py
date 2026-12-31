@@ -246,6 +246,15 @@ class ApprovalScheme(Protocol):
     def to_store(self, stored: object, changes: Mapping[str, bool]) -> dict[str, bool]: ...
 
 
+@runtime_checkable
+class PreapprovalScheme(Protocol):
+    """What an :class:`ApprovalScheme` has as well where the user can approve
+    calls ahead: the modes it asks in, under a row's stored switches and that
+    standing, where something they approved can still let a call out."""
+
+    def preapproval_modes(self, stored: object, level: Level) -> frozenset[str]: ...
+
+
 class ConnectorFamily(Protocol):
     """A kind of connector one pack governs.
 

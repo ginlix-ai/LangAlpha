@@ -54,7 +54,7 @@ _COLUMNS = ", ".join(
     vendor tool action mode account_ref order_json approval_required
     decided_at decision_message executed_at dispatched_at
     vendor_order_id route action_url parent_attempt_id failure created_at
-    unlisted_at
+    unlisted_at plan_id plan
     """.split()
 )
 
