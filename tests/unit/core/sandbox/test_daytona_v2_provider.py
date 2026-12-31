@@ -392,6 +392,13 @@ class TestCreate:
 
 
 class TestSecrets:
+    SECRET = SimpleNamespace(
+        name="ns-fmp", value="v",
+        definition=SimpleNamespace(
+            sandbox_env_var="FMP_API_KEY", hosts=("example.com",), description="d"
+        ),
+    )
+
     def test_a_placeholder_is_known_by_its_shape(self):
         assert re.fullmatch(PLACEHOLDER_PATTERN, "dtns_" + "a1B2" * 8)
         assert not re.fullmatch(PLACEHOLDER_PATTERN, "real-key-value")
@@ -404,15 +411,21 @@ class TestSecrets:
         api = SimpleNamespace(
             secrets=SimpleNamespace(set=AsyncMock(return_value=SimpleNamespace(name="ns-fmp")))
         )
-        secret = SimpleNamespace(
-            name="ns-fmp", value="v",
-            definition=SimpleNamespace(
-                sandbox_env_var="FMP_API_KEY", hosts=("example.com",), description="d"
-            ),
-        )
-        made = await DaytonaV2SecretReconciler(api)._reconcile_one(secret)
+        made = await DaytonaV2SecretReconciler(api)._reconcile_one(self.SECRET)
         assert made.placeholder == placeholder_marker("FMP_API_KEY")
         assert "v" not in (made.name, made.placeholder)
+
+    @pytest.mark.asyncio
+    async def test_a_first_write_another_worker_beat_is_written_again(self, monkeypatch):
+        monkeypatch.setattr(
+            "harness.core.sandbox.platform_secrets.asyncio.sleep", AsyncMock()
+        )
+        beaten = _error(ConflictError, "created concurrently", status_code=409)
+        write = AsyncMock(side_effect=[beaten, SimpleNamespace(name="ns-fmp")])
+        api = SimpleNamespace(secrets=SimpleNamespace(set=write))
+        made = await DaytonaV2SecretReconciler(api).reconcile([self.SECRET])
+        assert [secret.name for secret in made] == ["ns-fmp"]
+        assert write.await_count == 2
 
 
 @pytest.mark.asyncio
