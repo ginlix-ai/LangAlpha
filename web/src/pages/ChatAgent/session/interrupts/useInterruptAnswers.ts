@@ -10,7 +10,7 @@ import type { HandoffOverrides, HitlResponseBody, HitlResumeEntry } from '@/type
 import type { AssistantMessage, AnalystProposalState, ToolApprovalPosition } from '@/types/chat';
 import type { ReportBackWatch } from '../../hooks/useReportBackWatch';
 import type { PendingInterrupt, SetMessages } from '../types';
-import type { AnswerBoard } from './answerBoard';
+import type { AnswerBoard, ApprovalClick } from './answerBoard';
 import { PROPOSAL_DATA_KEY_MAP, setCardFields, setCardStatus } from './buckets';
 
 type ProposalBucket = keyof AssistantMessage & ('workspaceProposals' | 'questionProposals' | 'secretaryActionProposals');
@@ -143,7 +143,7 @@ export function useInterruptAnswers({
     approvalId: string,
     interruptId: string,
     position: ToolApprovalPosition,
-    click: { approved: boolean; message?: string },
+    click: ApprovalClick,
     attemptId?: string,
   ) => {
     if (!approvalId || !interruptId) return;
@@ -153,8 +153,9 @@ export function useInterruptAnswers({
 
   const handleApproveToolCall = useCallback((
     approvalId: string, interruptId: string, position: ToolApprovalPosition, attemptId?: string,
+    terms?: Record<string, unknown>,
   ) => {
-    settleToolApproval(approvalId, interruptId, position, { approved: true }, attemptId);
+    settleToolApproval(approvalId, interruptId, position, { approved: true, terms }, attemptId);
   }, [settleToolApproval]);
 
   const handleRejectToolCall = useCallback((

@@ -28,8 +28,9 @@ export interface ServerSwitches {
   Switches: ComponentType<ServerSwitchesProps>;
 }
 
-/** The places on the Plugins page that draw a pack's block. */
-export type PluginBlockPlace = 'brokeragesAside';
+/** The places on the Plugins page that draw a pack's block: the column beside a
+ *  Brokerages tab, and the one line said above the orders where it has no room. */
+export type PluginBlockPlace = 'brokeragesAside' | 'brokeragesLine';
 
 /** A tab of the Brokerages section, before the connections themselves. */
 export interface BrokerageTab {

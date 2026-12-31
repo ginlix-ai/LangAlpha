@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 import { ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { orderFailureText } from '@/components/orders/failure';
+import { orderPlanText } from '@/components/orders/plan';
 import { HIDDEN, orderAmount, orderCurrency } from '@/components/orders/format';
 import { instrumentLabel } from '@/components/orders/instrument';
 import { ORDER_ASSET_CLASS_KEY, ORDER_SESSION_KEY, ORDER_TIME_IN_FORCE_KEY } from '@/components/orders/labels';
@@ -72,7 +73,7 @@ function stepsOf(t: TFunction, order: OrderAttempt, vendorLabel: string, opts: {
     steps.push({
       label: t('orders:detail.sent', { vendor: vendorLabel }),
       at: order.dispatched_at,
-      note: order.approval_required ? null : t('orders:detail.noApproval'),
+      note: order.approval_required || order.plan ? null : t('orders:detail.noApproval'),
     });
   }
   for (const amendment of order.amendments ?? []) {
@@ -190,6 +191,7 @@ function Body({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vendo
           [t('orders:detail.fees'), orderAmount(order.fees?.amount, order.fees?.currency, opts)],
           [t('orders:detail.duration'), duration.filter(Boolean).join(' · ')],
           [t('orders:detail.account'), accountLabel(order, vendorLabel)],
+          [t('orders:detail.plan'), order.plan && orderPlanText(t, order.plan, opts)],
           [t('orders:detail.note'), trade?.note],
         ]}
       />

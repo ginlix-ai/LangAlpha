@@ -5,22 +5,23 @@ import { RadioChoice } from '@/components/ui/choice';
 import { useTradingPermissionChoice } from '@/hooks/useTradingPermissionChoice';
 import { TRADING_LEVELS, TRADING_LEVEL_INFO, TRADING_PERMISSION_ANCHOR } from '@/lib/tradingPermission';
 import { cn } from '@/lib/utils';
-import type { TradingLevel } from '@/types/api';
+import type { TradingLevel, TradingMoney } from '@/types/api';
 import { useRule } from '@/hooks/useAccount';
 import { RULE } from '@/lib/accountRules';
 import { RuleNote } from '@/components/organization/RuleRow';
 
 /**
  * The user's trading permission: how far the agent may go with orders at their
- * brokerages. What a pick does, and the agreement behind the two levels that
- * skip approval, is `useTradingPermissionChoice`'s; this draws it for Settings.
+ * brokerages, with real money and in a simulated account. What a pick does, and
+ * the agreement behind the two live levels that skip approval, is
+ * `useTradingPermissionChoice`'s; this draws it for Settings.
  */
 export function TradingPermissionSection() {
   const { t } = useTranslation();
   const headingId = useId();
   const descId = useId();
   const groupName = useId();
-  const { permission, shown, pendingLevel, agreedDate, select, dialog } = useTradingPermissionChoice();
+  const { permission, shown, shownPaper, saving, agreedDate, select, dialog } = useTradingPermissionChoice();
   const loaded = permission.data !== undefined;
   // Under a rule against trading no level places an order, so none is offered.
   const trading = useRule(RULE.trading);
@@ -33,7 +34,7 @@ export function TradingPermissionSection() {
           <h2 id={headingId} className="settings-group-title open-style:label-voice">
             {t('settings:tradingPermission.title')}
           </h2>
-          {pendingLevel && (
+          {saving && (
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
               {t('common.saving')}
             </span>
@@ -71,19 +72,19 @@ export function TradingPermissionSection() {
       {loaded && !tradingOff && (
         // The anchor is on the levels, which draw once the permission has
         // loaded: a link or a search lands on them, not on an empty section.
-        <div
-          id={TRADING_PERMISSION_ANCHOR}
-          role="radiogroup"
-          aria-labelledby={headingId}
-          aria-describedby={descId}
-          className="settings-levels flex flex-col gap-2"
-        >
+        <div id={TRADING_PERMISSION_ANCHOR} className="settings-card settings-levels">
+          <div className={cn(ROW, 'pt-2.5')} aria-hidden="true">
+            <span />
+            <span id={`${groupName}-live`} className={COLUMN}>{t('settings:tradingPermission.live')}</span>
+            {shownPaper && <span id={`${groupName}-paper`} className={COLUMN}>{t('settings:tradingPermission.paper')}</span>}
+          </div>
           {TRADING_LEVELS.map((level) => (
-            <LevelCard
+            <LevelRow
               key={level}
               name={groupName}
               level={level}
-              checked={shown === level}
+              live={shown === level}
+              paper={shownPaper && shownPaper === level}
               agreedDate={agreedDate}
               onSelect={select}
             />
@@ -96,62 +97,63 @@ export function TradingPermissionSection() {
   );
 }
 
-function LevelCard({
+/** A level's words, then a column for each kind of money. */
+const ROW = 'grid grid-flow-col grid-cols-[minmax(0,1fr)] auto-cols-[3.75rem] pl-4 pr-1';
+const COLUMN = 'pb-1.5 text-center text-xs font-medium text-(--color-text-secondary)';
+
+/**
+ * One level across both kinds of money. The two marks of a row belong to
+ * different groups, a radio group a column, so each is named by its column and
+ * its level, and the arrow keys walk down the column they are in.
+ */
+function LevelRow({
   name,
   level,
-  checked,
+  live,
+  paper,
   agreedDate,
   onSelect,
 }: {
   name: string;
   level: TradingLevel;
-  checked: boolean;
-  /** When the current agreement was accepted; drawn only on the chosen card
-   *  of a level that needed it. */
+  live: boolean;
+  /** Undefined on a server that keeps no paper level, whose column is not drawn. */
+  paper: boolean | undefined;
+  /** When the current agreement was accepted; drawn only under the live level
+   *  that needed it. */
   agreedDate: string | null;
-  onSelect: (level: TradingLevel) => void;
+  onSelect: (level: TradingLevel, money: TradingMoney) => void;
 }) {
   const { t } = useTranslation();
   const labelId = useId();
   const descId = useId();
   const info = TRADING_LEVEL_INFO[level];
-
-  // Named by its label alone, so the description is read as one rather than
-  // as part of the name.
-  return (
+  const mark = (money: TradingMoney, checked: boolean) => (
     <RadioChoice
-      name={name}
+      name={`${name}-${money}`}
       value={level}
       checked={checked}
-      onSelect={onSelect}
-      aria-labelledby={labelId}
+      onSelect={(picked) => onSelect(picked, money)}
+      aria-labelledby={`${name}-${money} ${labelId}`}
       aria-describedby={descId}
-      markClassName="mt-0.5"
-      // The open card styles draw each level as an open box and the chosen
-      // one by its edge in full ink, with no wash.
-      className={cn(
-        'items-start gap-3 rounded-[var(--cs-radius-choice,0.5rem)] px-3 py-2.5 transition-colors',
-        checked
-          ? 'bg-[var(--color-shell-fill,var(--color-bg-tag))]'
-          : 'bg-[var(--color-shell-fill,var(--color-bg-card))] hover:bg-[var(--color-shell-fill,var(--color-bg-hover))]',
-      )}
-      style={{
-        border: `1px solid ${checked ? 'var(--color-shell-ink, var(--color-text-primary))' : 'var(--color-shell-edge, var(--color-border-muted))'}`,
-      }}
+      size="md"
+      className="items-center justify-center rounded-md transition-colors hover:bg-(--color-bg-hover)"
     >
-      <span className="min-w-0 flex-1">
+      {null}
+    </RadioChoice>
+  );
+  return (
+    <div className={ROW}>
+      <div className="min-w-0 py-2.5 pr-3">
         {/* No glyph per level here, so the warning is drawn on the name. */}
-        <TradingLevelName level={level} id={labelId} flagWarning className="text-[0.8125rem] font-medium" />
-        <span id={descId} className="mt-0.5 block text-xs leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
+        <TradingLevelName level={level} id={labelId} flagWarning tagDefault={false} className="text-[0.8125rem] font-medium" />
+        <span id={descId} className="mt-0.5 block text-xs leading-relaxed text-(--color-text-tertiary)">
           {t(info.descriptionKey)}
         </span>
-        <TradingLevelAgreedOn
-          level={level}
-          chosen={checked}
-          agreedDate={agreedDate}
-          className="text-(--color-text-quaternary)"
-        />
-      </span>
-    </RadioChoice>
+        <TradingLevelAgreedOn level={level} chosen={live} agreedDate={agreedDate} className="text-(--color-text-quaternary)" />
+      </div>
+      {mark('live', live)}
+      {paper !== undefined && mark('paper', paper)}
+    </div>
   );
 }

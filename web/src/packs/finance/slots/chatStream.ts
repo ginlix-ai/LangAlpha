@@ -1,6 +1,7 @@
 import type { ChatStreamPart } from '@/packs/slots/chatStream';
 import { applyChartLayerEvent, invalidateReportedLayers } from '@/pages/MarketView/utils/chartLayerCache';
 import type { ChartLayerArtifactPayload } from '@/pages/MarketView/types/chartLayer';
+import type { TradingPlan } from '../tradingPlans/types';
 
 const chatStream: ChatStreamPart = {
   // The watch's chip and the Status panel re-read the watched symbols the call changed.
@@ -17,9 +18,12 @@ const chatStream: ChatStreamPart = {
   },
   // Layers a command published after its hand-off came with no stream.
   reported: (source, queryClient) => invalidateReportedLayers(queryClient, source.chart_layers),
-  // Null for a call that places no order, so every card carries the field.
-  approvalFields: (request) => ({ order: request.order ?? null }),
-  // The order gate's interrupt, and an order request whatever it is named.
+  // Null for a call that places no order or proposes no plan, so every card carries both.
+  approvalFields: (request) => ({
+    order: request.order ?? null,
+    tradingPlan: (request as { trading_plan?: TradingPlan }).trading_plan ?? null,
+  }),
+  // The order gate's interrupt, a plan's included, and an order request whatever it is named.
   claimsInterrupt: (kind, request) => kind === 'order_approval' || !!request?.order,
 };
 

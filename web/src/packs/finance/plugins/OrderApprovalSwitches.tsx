@@ -16,10 +16,9 @@ const ORDER_MODE_LADDER: readonly McpOrderMode[] = ['live', 'paper', 'staged'];
  * real money. The badge naming the mode is `OrderModeBadge`, shared with the
  * chat card that answers a stopped order.
  *
- * A live or staged switch is held on while the level asks before every
- * order, and then says where the real control is (the `setting` tag links
- * there); otherwise it says what switching on keeps. The level never speaks
- * for paper, so paper has the one sentence.
+ * A switch is held on while the level puts every order of its kind to the
+ * user, and then says where the real control is (the `setting` tag links
+ * there); otherwise it says what switching on keeps.
  */
 const ORDER_COPY = {
   live: {
@@ -30,13 +29,14 @@ const ORDER_COPY = {
   paper: {
     label: 'plugins:detail.orderApprovalPaper',
     desc: 'plugins:detail.orderApprovalPaperDesc',
+    locked: 'plugins:detail.orderApprovalPaperLockedDesc',
   },
   staged: {
     label: 'plugins:detail.orderApprovalStaged',
     desc: 'plugins:detail.orderApprovalStagedDesc',
     locked: 'plugins:detail.orderApprovalStagedLockedDesc',
   },
-} as const satisfies Record<McpOrderMode, { label: string; desc: string; locked?: string }>;
+} as const satisfies Record<McpOrderMode, { label: string; desc: string; locked: string }>;
 
 /**
  * Whether an order stops for the user: one gate per kind of order the
@@ -44,11 +44,11 @@ const ORDER_COPY = {
  * priced them all at whichever one the user was thinking of. A vendor with no
  * order tool gets none of them.
  *
- * The live and staged gates answer to the user's trading permission, and can
- * only tighten it: under a level that asks they are held on, and under one
- * that does not they default off and switching one on keeps this connection
- * asking. The checked state still comes from `order_approval`, which the
- * server echoes already folded with the level.
+ * The gates answer to the user's trading permission, and can only tighten it:
+ * under a level that puts every order to the user they are held on, and under
+ * any other, plans included, they default off and switching one on keeps this
+ * connection asking. The checked state still comes from `order_approval`,
+ * which the server echoes already folded with the level.
  */
 export function OrderApprovalSwitches({ catalog, orderModes, busy, onPatch }: ServerSwitchesProps) {
   const { t } = useTranslation();
@@ -56,18 +56,18 @@ export function OrderApprovalSwitches({ catalog, orderModes, busy, onPatch }: Se
   const gates = ORDER_MODE_LADDER.filter((mode) => orderModes?.includes(mode));
   return gates.map((mode) => {
     const copy = ORDER_COPY[mode];
-    // The server's rule: the level holds real money on when it asks. A row
-    // without one comes from a backend that has no level and honors the
-    // stored map as written, so it stays a plain switch there.
+    // The server names the modes it holds. A backend from before it did holds
+    // real money where the level asks, and one with no level holds nothing.
     const level = catalog.trading_permission;
-    const locked = mode !== 'paper' && level !== undefined && !skipsApproval(level);
+    const locked = catalog.order_approval_held?.includes(mode)
+      ?? (mode !== 'paper' && level !== undefined && !skipsApproval(level));
     return (
       <SwitchRow
         key={mode}
         label={t(copy.label)}
         desc={
           <Trans
-            i18nKey={locked ? ORDER_COPY[mode].locked : copy.desc}
+            i18nKey={locked ? copy.locked : copy.desc}
             // Not `link`: the Trans parser reads that as the void HTML
             // element and drops the words inside it.
             components={{

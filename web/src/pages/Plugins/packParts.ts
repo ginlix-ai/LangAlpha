@@ -6,7 +6,7 @@ import { PackClash } from '@/packs/types';
 import type { BrokerageTab, PluginBlockPlace, ServerSwitches, ToolBadge } from '@/packs/slots/plugins';
 import { CONNECTIONS_VIEW } from './utils/detailParam';
 
-const BLOCK_PLACES = { brokeragesAside: true } satisfies Record<PluginBlockPlace, true>;
+const BLOCK_PLACES = { brokeragesAside: true, brokeragesLine: true } satisfies Record<PluginBlockPlace, true>;
 
 export interface OwnedBrokerageTab extends BrokerageTab {
   /** Whose gates answer for it. */

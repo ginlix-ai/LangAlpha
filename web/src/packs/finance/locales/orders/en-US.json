@@ -6,8 +6,8 @@
   },
   "scope": "This page lists only orders placed through {{brand}} Agent, plus any you asked it to watch.",
   "noMatches": "No orders match these filters.",
-  "loadFailed": "Could not load orders.",
-  "loadMoreFailed": "Could not load more orders.",
+  "loadFailed": "Couldn't load your orders.",
+  "loadMoreFailed": "Couldn't load more orders.",
   "loadMore": "Load more",
   "loading": "Loading",
   "hideValues": "Hide amounts",
@@ -139,6 +139,34 @@
     "vendorOrderId": "Broker order",
     "approvalId": "Approval ID",
     "attemptId": "Attempt",
-    "parent": "Acts on attempt"
+    "parent": "Acts on attempt",
+    "plan": "Plan"
+  },
+  "plan": {
+    "under": "Under your plan “{{name}}”",
+    "outside": "Outside your plan “{{name}}”. {{reason}}",
+    "miss": {
+      "symbol": "It doesn't cover {{symbol}}.",
+      "unnamed": "The brokerage doesn't name what this trades in a way a plan can check.",
+      "severalLegs": "A plan can't cover an order with several legs.",
+      "assetClass": "It doesn't cover this kind of instrument.",
+      "brokerage": "It is for another brokerage.",
+      "account": "It is for another account.",
+      "unread": "The order couldn't be read in full.",
+      "side": "It doesn't cover this side.",
+      "short": "It doesn't allow short selling.",
+      "mayShort": "This could sell more than you hold, and it doesn't allow short selling.",
+      "currency": "Its limits are in {{currency}}.",
+      "noLimitPrice": "The order has no limit price to check against it.",
+      "noQuantity": "The order has no quantity to check against it.",
+      "noValue": "This order's total can't be worked out to check against it.",
+      "sellValue": "A sell can bring in more than its limit price, so its money limit can't be checked.",
+      "uncounted": "An earlier order's size isn't known, so what is left can't be worked out.",
+      "buyPrice": "{{asked}} is above its {{limit}} limit.",
+      "sellPrice": "{{asked}} is below its {{limit}} limit.",
+      "quantity": "Only {{left}} of {{limit}} left.",
+      "value": "This would bring it to {{asked}}, over its {{limit}} limit.",
+      "other": "This order doesn't fit its limits."
+    }
   }
 }

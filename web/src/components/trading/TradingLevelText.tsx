@@ -17,12 +17,15 @@ export function TradingLevelName({
   level,
   id,
   flagWarning = false,
+  tagDefault = true,
   className,
 }: {
   level: TradingLevel;
   /** For a control named by the label alone, without the tag. */
   id?: string;
   flagWarning?: boolean;
+  /** Off where the levels are drawn for paper too, whose default is another. */
+  tagDefault?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -38,7 +41,7 @@ export function TradingLevelName({
         {warning && <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
         <span>{t(info.labelKey)}</span>
       </span>
-      {level === DEFAULT_TRADING_LEVEL && (
+      {tagDefault && level === DEFAULT_TRADING_LEVEL && (
         <span className="rounded-full border border-(--color-border-muted) px-1.5 text-[0.6875rem] font-medium leading-4 text-(--color-text-tertiary)">
           {t('settings:tradingPermission.defaultTag')}
         </span>

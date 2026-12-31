@@ -42,7 +42,7 @@ const shell: ShellPart = {
       section: 'market',
       paths: ['/market'],
       load: withCopy(() => import('../../../pages/MarketView/MarketView'), [
-        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'workspaces',
+        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'tradingPlans', 'workspaces',
       ]),
       warm: { after: 'chat' },
     },

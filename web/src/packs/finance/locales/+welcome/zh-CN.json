@@ -48,7 +48,7 @@
         "failed": "连接 {{brokerage}} 失败。请重试，或先跳过这一步。",
         "desktopOnly": "{{brokerages}} 只能在桌面应用中连接。<download>下载桌面应用</download>",
         "desktopOutdated": "更新桌面应用后才能连接券商。<download>下载最新版本</download>",
-        "permissionHelper": "选择 Agent 如何处理已连接的券商账户中的订单，之后也可以在设置中修改。",
+        "permissionHelper": "选择 Agent 如何处理已连接券商的实盘订单。之后可以在设置中修改，模拟订单也在那里单独设置。",
         "elsewhereTitle": "找不到你的券商？",
         "elsewhereBody": "也可以用截图或搜索添加持仓。",
         "elsewhereAction": "不连接，继续"

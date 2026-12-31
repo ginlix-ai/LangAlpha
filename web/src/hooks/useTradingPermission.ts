@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
+import { tradingPlanKeys } from '@/packs/finance/tradingPlans/keys';
 import { getTradingPermission, updateTradingPermission } from '../api/tradingPermission';
 import type { TradingPermission, TradingPermissionUpdate } from '../types/api';
 
@@ -48,6 +49,8 @@ export function useUpdateTradingPermission() {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.mcp.all });
+      // A stricter level pauses the plans it no longer takes.
+      void queryClient.invalidateQueries({ queryKey: tradingPlanKeys.all });
     },
   });
 }

@@ -183,7 +183,8 @@
     "manageAnnotations": "管理标注",
     "manageChartLayers": "管理图表图层",
     "optionsChain": "期权链",
-    "marketMovers": "市场异动"
+    "marketMovers": "市场异动",
+    "proposeTradingPlan": "交易计划"
   },
   "inProgress": {
     "fetchingPrices": "获取价格...",
@@ -205,7 +206,8 @@
     "fetchingSymbolOptions": "获取 {{symbol}} 期权...",
     "fetchingOptions": "获取期权...",
     "fetchingGainers": "获取涨幅榜...",
-    "fetchingLosers": "获取跌幅榜..."
+    "fetchingLosers": "获取跌幅榜...",
+    "proposingTradingPlan": "提出交易计划..."
   },
   "directTool": {
     "orderAction": {
@@ -292,7 +294,10 @@
       "neverDecided": "订单没有及时获得批准，未发送。",
       "notFound": "券商没有这笔订单的记录，下单未成功。",
       "questionDeclined": "券商询问的内容不在你的批准范围内，订单未提交。",
-      "nothingQueued": "没有待处理的行权可以撤销。"
+      "nothingQueued": "没有待处理的行权可以撤销。",
+      "tradingDisabled": "你的交易权限设为“不交易”，订单未发送。",
+      "planEnded": "允许这笔订单的计划在发出前已失效，订单未发送。",
+      "holdingsOld": "核对持仓后等待时间过长，订单未发送。"
     },
     "orderOutcome": {
       "orderId": "订单号",

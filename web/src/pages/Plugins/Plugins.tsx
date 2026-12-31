@@ -196,7 +196,8 @@ function Plugins() {
               {/* Keyed so a section switch swaps at once with a short fade
                   rather than sliding: the rail already says where you went. */}
               <div key={`${section}:${view}`} className="plugins-content">
-                {SCOPED.has(section) && <WorkspacesLoadNote />}
+                {/* Brokerages says it on its connections: its orders have no reach to explain. */}
+                {SCOPED.has(section) && section !== 'brokerages' && <WorkspacesLoadNote />}
                 <SectionBody section={section} view={view} detail={detailRef} />
               </div>
             </DetailPageProvider>

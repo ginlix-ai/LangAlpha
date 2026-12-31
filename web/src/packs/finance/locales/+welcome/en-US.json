@@ -48,7 +48,7 @@
         "failed": "Couldn't connect {{brokerage}}. Try again, or continue without connecting.",
         "desktopOnly": "{{brokerages}} can only be connected from the desktop app. <download>Download the desktop app</download>",
         "desktopOutdated": "Update the desktop app to connect a brokerage. <download>Download the latest version</download>",
-        "permissionHelper": "How the agent handles orders at your connected brokerages. You can change this later in Settings.",
+        "permissionHelper": "How the agent handles live orders at your connected brokerages. You can change this later in Settings, where paper orders have a level of their own.",
         "elsewhereTitle": "Don't see your brokerage?",
         "elsewhereBody": "You can still add your holdings from screenshots or by search.",
         "elsewhereAction": "Continue without connecting"

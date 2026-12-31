@@ -89,7 +89,7 @@ export interface MessageActions {
    *  sits, so it says rather than the hook looking it up. */
   /** `attemptId` rides along for a call the order gate keyed: the resume names
    *  it rather than trusting the slot, so a batch cannot misassign a verdict. */
-  onApproveToolCall?: (approvalId: string, interruptId: string, position: ToolApprovalPosition, attemptId?: string) => void;
+  onApproveToolCall?: (approvalId: string, interruptId: string, position: ToolApprovalPosition, attemptId?: string, terms?: Record<string, unknown>) => void;
   onRejectToolCall?: (approvalId: string, interruptId: string, position: ToolApprovalPosition, message?: string, attemptId?: string) => void;
   onEditMessage?: (messageId: string, content: string) => void;
   /** Puts the focus in the composer: where a keyboard user goes after saving

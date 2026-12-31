@@ -3,13 +3,17 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence } from '@/lib/framer';
 import { Blocks } from 'lucide-react';
-import { HeaderButton, ListEmpty, ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
+import { HeaderButton, ListEmpty, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { ORDER_MODES } from '@/components/orders/mode';
 import { EmptyState } from '@/pages/Plugins/components/EmptyState';
+import { LoadFailed } from '@/pages/Plugins/components/LoadFailed';
+import { AccountsLayout } from '@/pages/Plugins/components/surface/AccountsLayout';
+import { pluginPartsFor } from '@/pages/Plugins/packParts';
 import { CONNECTIONS_HREF } from '@/pages/Plugins/utils/detailParam';
 import { useHasConnectedBrokerage } from '@/hooks/useConnectedBrokerage';
 import { useOrderFacets, useOrders } from '@/hooks/useOrders';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { ORDER_ASSET_CLASSES, ORDER_STATES, type OrderFilters } from '@/pages/ChatAgent/utils/api';
 import { OrderDetail } from './components/OrderDetail';
 import { OrdersList } from './components/OrdersList';
@@ -39,6 +43,7 @@ function Orders() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [valuesHidden, toggleValuesHidden] = useValuesHidden();
+  const { brokeragesAside: Aside, brokeragesLine: Line } = pluginPartsFor(useServerPacks()).blocks;
 
   // Derived from the URL rather than mirrored into state, so back and forward
   // move the filters and cannot disagree with the address bar.
@@ -84,74 +89,82 @@ function Orders() {
   const hasBrokerage = useHasConnectedBrokerage();
   const filtered = FILTER_PARAMS.some((key) => filters[key]);
   const empty = orders.length === 0;
+  // Nothing to filter and nothing beside it to read: the failure is the page,
+  // and its retry the one thing to do. An order opened by link keeps the tools,
+  // since the eye there is what hides its amounts.
+  const failed = !!list.error && empty;
 
   return (
     <>
-      <div className="orders">
-        {/* Left to the empty states where they say it themselves. */}
-        {(!empty || filtered) && <p className="orders-scope">{t('orders:scope')}</p>}
-        {/* A failed list keeps it too: an open order can still load, and the
-            eye is what hides its amounts. */}
-        {(!empty || filtered || list.error) && (
-          <OrdersToolbar
-            filters={filters}
-            facets={offered}
-            valuesHidden={valuesHidden}
-            onChange={setFilters}
-            onToggleValues={toggleValuesHidden}
-          />
-        )}
-
-        {/* Only when there is nothing to show. The same `error` is raised by a
-            later page failing, and the pages already read stay in the cache
-            throughout, so reading it alone threw away a list the query was
-            still holding. */}
-        {list.error && empty ? (
-          <ListError>{t('orders:loadFailed')}</ListError>
-        ) : list.isLoading ? (
-          <ListSkeleton rows={5} />
-        ) : empty ? (
-          filtered ? (
-            <ListEmpty>{t('orders:noMatches')}</ListEmpty>
-          ) : hasBrokerage === false ? (
-            <EmptyState
-              message={t('orders:empty.noBrokerage')}
-              action={
-                <HeaderButton
-                  variant="primary"
-                  icon={Blocks}
-                  onClick={() => navigate(CONNECTIONS_HREF)}
-                >
-                  {t('orders:empty.noBrokerageAction')}
-                </HeaderButton>
-              }
-            />
-          ) : (
-            <EmptyState message={t('orders:empty.noOrders')} />
-          )
-        ) : (
-          <>
-            <OrdersList orders={orders} hasMore={!!list.hasNextPage} valuesHidden={valuesHidden} onOpen={openDetail} />
-            {list.hasNextPage && (
-              <div className="orders-more">
-                {list.isFetchNextPageError && <span className="order-sub">{t('orders:loadMoreFailed')}</span>}
-                <HeaderButton
-                  variant="secondary"
-                  onClick={() => void list.fetchNextPage()}
-                  disabled={list.isFetchingNextPage}
-                >
-                  {t(
-                    list.isFetchingNextPage
-                      ? 'orders:loading'
-                      : list.isFetchNextPageError
-                        ? 'common.retry'
-                        : 'orders:loadMore',
-                  )}
-                </HeaderButton>
-              </div>
+      <div className="orders-page">
+        <AccountsLayout className="orders-layout" aside={!failed && Aside && <Aside />}>
+          {/* Outside the list, whose own width its container queries read. */}
+          {!failed && Line && <Line />}
+          <div className="orders">
+            {/* Left to the empty states where they say it themselves. */}
+            {!failed && (!empty || filtered) && <p className="orders-scope">{t('orders:scope')}</p>}
+            {(failed ? detailId : !empty || filtered) && (
+              <OrdersToolbar
+                filters={filters}
+                facets={offered}
+                valuesHidden={valuesHidden}
+                onChange={setFilters}
+                onToggleValues={toggleValuesHidden}
+              />
             )}
-          </>
-        )}
+
+            {/* Only when there is nothing to show. The same `error` is raised by a
+                later page failing, and the pages already read stay in the cache
+                throughout, so reading it alone threw away a list the query was
+                still holding. */}
+            {failed ? (
+              <LoadFailed what={t('orders:loadFailed')} error={list.error} onRetry={() => void list.refetch()} />
+            ) : list.isLoading ? (
+              <ListSkeleton rows={5} />
+            ) : empty ? (
+              filtered ? (
+                <ListEmpty>{t('orders:noMatches')}</ListEmpty>
+              ) : hasBrokerage === false ? (
+                <EmptyState
+                  message={t('orders:empty.noBrokerage')}
+                  action={
+                    <HeaderButton
+                      variant="primary"
+                      icon={Blocks}
+                      onClick={() => navigate(CONNECTIONS_HREF)}
+                    >
+                      {t('orders:empty.noBrokerageAction')}
+                    </HeaderButton>
+                  }
+                />
+              ) : (
+                <EmptyState message={t('orders:empty.noOrders')} />
+              )
+            ) : (
+              <>
+                <OrdersList orders={orders} hasMore={!!list.hasNextPage} valuesHidden={valuesHidden} onOpen={openDetail} />
+                {list.hasNextPage && (
+                  <div className="orders-more">
+                    {list.isFetchNextPageError && <span className="order-sub">{t('orders:loadMoreFailed')}</span>}
+                    <HeaderButton
+                      variant="secondary"
+                      onClick={() => void list.fetchNextPage()}
+                      disabled={list.isFetchingNextPage}
+                    >
+                      {t(
+                        list.isFetchingNextPage
+                          ? 'orders:loading'
+                          : list.isFetchNextPageError
+                            ? 'common.retry'
+                            : 'orders:loadMore',
+                      )}
+                    </HeaderButton>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </AccountsLayout>
       </div>
       {/* Beside the list, not in it: the list is a query container, which in older
           browsers holds a fixed overlay to itself rather than to the screen. */}

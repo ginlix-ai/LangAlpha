@@ -5,6 +5,27 @@
   container-type: inline-size;
 }
 
+/* The list keeps its width and the column sits by it, not at the page's far edge.
+   Below 840px of page the two would leave a row no room for its name, so the
+   column gives way to one line above the list. */
+.orders-page { container-type: inline-size; }
+.accounts.orders-layout { grid-template-columns: minmax(0, 880px) 280px; }
+.trading-line { display: none; }
+@container (max-width: 839px) {
+  .accounts.orders-layout { grid-template-columns: minmax(0, 1fr); }
+  .orders-layout > .accounts-aside { display: none; }
+  .trading-line {
+    display: block;
+    height: 20px;
+    margin: 0 0 12px;
+    font-size: 0.8125rem;
+    line-height: 20px;
+  }
+  .trading-line a { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--color-text-primary); }
+  .trading-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trading-line svg { flex-shrink: 0; width: 14px; height: 14px; color: var(--color-text-tertiary); }
+}
+
 /* What the list covers, since an order placed in the broker's app is not in it. */
 .orders-scope {
   margin: 0 0 12px;

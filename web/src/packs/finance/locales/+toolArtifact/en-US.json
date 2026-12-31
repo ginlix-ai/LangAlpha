@@ -189,7 +189,8 @@
     "manageAnnotations": "Manage Annotations",
     "manageChartLayers": "Manage Chart Layers",
     "optionsChain": "Options Chain",
-    "marketMovers": "Market Movers"
+    "marketMovers": "Market Movers",
+    "proposeTradingPlan": "Trading Plan"
   },
   "inProgress": {
     "fetchingPrices": "fetching prices...",
@@ -211,7 +212,8 @@
     "fetchingSymbolOptions": "fetching {{symbol}} options...",
     "fetchingOptions": "fetching options...",
     "fetchingGainers": "fetching top gainers...",
-    "fetchingLosers": "fetching top losers..."
+    "fetchingLosers": "fetching top losers...",
+    "proposingTradingPlan": "proposing a trading plan..."
   },
   "directTool": {
     "orderAction": {
@@ -298,7 +300,10 @@
       "neverDecided": "It was not approved in time, so it was not sent.",
       "notFound": "The brokerage has no record of this order, so it was not placed.",
       "questionDeclined": "The brokerage asked about something your approval did not cover, so the order was not placed.",
-      "nothingQueued": "There was no queued exercise to cancel."
+      "nothingQueued": "There was no queued exercise to cancel.",
+      "tradingDisabled": "Your trading permission is set to No trading, so it was not sent.",
+      "planEnded": "The plan that allowed it was no longer in force when it was due to go out, so it was not sent.",
+      "holdingsOld": "It waited too long after we checked what you hold, so it was not sent."
     },
     "orderOutcome": {
       "orderId": "Order id",

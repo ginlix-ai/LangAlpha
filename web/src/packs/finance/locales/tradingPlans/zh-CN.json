@@ -1,0 +1,137 @@
+{
+  "title": "交易计划",
+  "limit": {
+    "what": "标的",
+    "side": "方向",
+    "price": "价格",
+    "amount": "数量",
+    "where": "券商",
+    "until": "有效期至",
+    "scope": "适用范围"
+  },
+  "kind": {
+    "equity": "股票和 ETF",
+    "option": "期权",
+    "future": "期货",
+    "crypto": "加密货币",
+    "warrant": "权证"
+  },
+  "any": {
+    "kind": "任意品种",
+    "of": "任意{{kinds}}",
+    "instrument": "任意标的",
+    "inMarkets": "{{any}}（{{markets}}）",
+    "price": "任意价格",
+    "amount": "任意数量",
+    "brokerage": "任意已连接的券商",
+    "time": "你手动停止",
+    "workspace": "所有工作区"
+  },
+  "price": {
+    "buy": "买入价不高于 {{price}}",
+    "sell": "卖出价不低于 {{price}}",
+    "buyAny": "买入价格不限",
+    "sellAny": "卖出价格不限"
+  },
+  "amount": {
+    "shares_other": "合计 {{quantity}} 股",
+    "units_other": "合计 {{quantity}} 个单位",
+    "value": "合计 {{value}}"
+  },
+  "until": {
+    "date": "有效期至 {{date}}",
+    "stopped": "直到你停止"
+  },
+  "used": "已用 {{used}} / {{limit}}",
+  "wide": {
+    "live": "没有限制交易数量。Agent 可以用完账户里的全部资金，不再询问你。",
+    "paper": "没有限制在模拟账户中的交易数量。"
+  },
+  "short": {
+    "allow": "同时允许卖空",
+    "live": "Agent 可以卖出你并未持有的资产，之后需要由你买回。价格上涨时，亏损没有上限。券商可能收取融券费用，也可能随时强制平仓。",
+    "paper": "Agent 可以卖出账户并未持有的资产，之后再买回。这是模拟账户，不涉及真实资金。",
+    "example_other": "以 {{price}} 卖空 {{quantity}} 股，价格翻倍时亏损 {{loss}}。",
+    "doubles": "价格翻倍时，亏损金额与卖出所得相当。",
+    "unlimited": "这个计划没有数量上限，卖空规模不受限制。"
+  },
+  "sellsAsk": "按数量卖出的订单仍会询问你：成交金额可能高于按限价算出的金额，金额上限无法约束。",
+  "status": {
+    "proposed": "等待你批准",
+    "active": "生效中",
+    "paused": "已暂停",
+    "stopped": "已停止",
+    "rejected": "已拒绝",
+    "refused": "未获批准",
+    "expired": "已过期"
+  },
+  "card": {
+    "edit": "修改限制",
+    "approve": "批准计划",
+    "approved": "已批准计划",
+    "rejected": "已拒绝计划",
+    "asked": "Agent 提出的限制",
+    "loadFailed": "当前限制加载失败，暂时无法批准这个计划。",
+    "asksFirst": "在限制范围内的订单会直接发出，不再询问你。其他订单仍会先询问。",
+    "reasonPlaceholder": "拒绝原因（可选）",
+    "edited": "限制已由你修改。"
+  },
+  "form": {
+    "symbols": "代码",
+    "symbolsHint": "用逗号分隔，留空表示不限。",
+    "kinds": "品种",
+    "sides": "方向",
+    "buyPrice": "最高买入价",
+    "sellPrice": "最低卖出价",
+    "quantity": "合计最多数量",
+    "shares": "合计最多股数",
+    "value": "合计最多金额",
+    "currency": "币种",
+    "brokerage": "券商",
+    "anyBrokerage": "不限",
+    "account": "仅限账户 {{account}}",
+    "until": "最后一天",
+    "endsAt": "当天 {{time}} 结束。",
+    "thisWorkspace": "仅限此工作区",
+    "noLimit": "不限",
+    "save": "保存限制",
+    "saveFailed": "限制保存失败。",
+    "answered": "这个计划已经有了答复，限制不能再改。",
+    "needSide": "请至少选择一个方向。",
+    "needKind": "请至少选择一个品种。",
+    "needCurrency": "请填写限制所用的币种。",
+    "notNumber": "请输入大于零的数字，例如 1250.50。",
+    "past": "请选择尚未过去的日期。",
+    "tooLong": "数字位数过多。",
+    "currencyMixed": "这些代码以 {{currencies}} 交易，价格和金额限制只能使用一个币种。",
+    "currencyCode": "请使用币种代码，例如 USD。",
+    "badSymbol": "{{symbol}} 不是可以下单的标的。",
+    "tooManySymbols": "最多填写 {{max}} 个代码，留空表示不限。",
+    "priceOneKind": "价格限制一次只能用于一个品种。",
+    "isCrypto": "{{symbol}} 是加密货币。请在品种中加选加密货币，或移除这个代码。",
+    "notCrypto": "{{symbol}} 不是加密货币。请用交易对填写，例如 BTC-USD。"
+  },
+  "settings": {
+    "title": "交易计划",
+    "desc": "你批准的计划范围内的订单会直接发出，不再询问。计划由 Agent 在对话中提出。",
+    "empty": "还没有计划。可以在任意对话中让 Agent 提出一个。",
+    "pausedByLevel": "交易权限已修改，计划已暂停",
+    "stop": "停止",
+    "pause": "暂停",
+    "resume": "恢复",
+    "openChat": "打开对话",
+    "loadFailed": "计划加载失败。",
+    "changeFailed": "计划修改失败。",
+    "stopTitle": "停止这个计划？",
+    "stopBody": "之后的订单不会再按此计划发出，其他计划和交易权限仍然有效。停止后的计划无法恢复。已发出的订单仍留在券商处。"
+  },
+  "manage": "管理计划",
+  "moneyFirst": {
+    "shares_other": "按 {{price}} 计算，买卖到 {{quantity}} 股就会达到金额上限。",
+    "units_other": "按 {{price}} 计算，买卖到 {{quantity}} 个单位就会达到金额上限。"
+  },
+  "usedShare": "已用 {{percent}}",
+  "aside": {
+    "all_other": "全部 {{count}} 个计划"
+  }
+}

@@ -842,7 +842,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ con
               data={ta}
               resultPending={resultPending}
               resultLost={resultLost}
-              onApprove={answers && onApproveToolCall && interruptId ? () => onApproveToolCall(approvalId, interruptId, position, attemptId) : undefined}
+              onApprove={answers && onApproveToolCall && interruptId ? (terms) => onApproveToolCall(approvalId, interruptId, position, attemptId, terms) : undefined}
               onReject={answers && onRejectToolCall && interruptId ? (message?: string) => onRejectToolCall(approvalId, interruptId, position, message, attemptId) : undefined}
             />
           );

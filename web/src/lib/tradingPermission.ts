@@ -10,7 +10,9 @@ export const TRADING_PERMISSION_HREF = `/settings?tab=trading#${TRADING_PERMISSI
 
 /** The version of the agreement text this bundle shows
  *  (`settings:tradingPermission.agreement.*`), and the one opting in sends.
- *  Bump it together with that copy. The server refuses any other version, so
+ *  Bump it, with the server's, when that copy asks more of the user than it
+ *  did: everyone who accepted the version before goes back to approving each
+ *  order until they accept this one. The server refuses any other version, so
  *  a tab still on an older bundle cannot accept text it never displayed. */
 export const TRADING_AGREEMENT_VERSION = 1;
 
@@ -67,8 +69,8 @@ export const TRADING_LEVELS = Object.keys(TRADING_LEVEL_INFO) as readonly Tradin
 /** The level a user has until they choose one, tagged as the default. */
 export const DEFAULT_TRADING_LEVEL: TradingLevel = 'approve_each';
 
-/** The levels that let a live or staged order go without approval, which are
- *  the ones the server refuses without the signed agreement. */
+/** The levels that let a live or staged order go without an approval of its
+ *  own, which are the ones the server refuses without the signed agreement. */
 export function skipsApproval(level: TradingLevel): level is AgreementLevel {
   return TRADING_LEVEL_INFO[level].agreement !== null;
 }

@@ -1,5 +1,5 @@
 import {
-  ArrowUpDown, BarChart3, Building2, Eye, FileBarChart, Layers, Newspaper, PenLine, PieChart, Search, Settings,
+  ArrowUpDown, BarChart3, Building2, Eye, FileBarChart, Layers, ListChecks, Newspaper, PenLine, PieChart, Search, Settings,
   TrendingUp, Zap,
 } from 'lucide-react';
 import { INTERVAL_LABEL } from '@/lib/bars';
@@ -75,6 +75,10 @@ const chatTools: ChatToolsPart = {
       inProgress: (args, tr) => (args?.direction === 'losers'
         ? (tr?.('fetchingLosers') ?? 'fetching top losers...')
         : (tr?.('fetchingGainers') ?? 'fetching top gainers...')),
+    },
+    propose_trading_plan: {
+      displayName: 'Trading Plan', i18nKey: 'proposeTradingPlan', icon: ListChecks,
+      inProgress: (_args, tr) => tr?.('proposingTradingPlan') ?? 'proposing a trading plan...',
     },
     // Market watch (live price injection): one tool, action="watch"/"unwatch"
     watch_market: {

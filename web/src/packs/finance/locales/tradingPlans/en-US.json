@@ -1,0 +1,143 @@
+{
+  "title": "Trading plan",
+  "limit": {
+    "what": "What",
+    "side": "Side",
+    "price": "Price",
+    "amount": "Amount",
+    "where": "Where",
+    "until": "Until",
+    "scope": "Used in"
+  },
+  "kind": {
+    "equity": "Stocks and ETFs",
+    "option": "Options",
+    "future": "Futures",
+    "crypto": "Crypto",
+    "warrant": "Warrants"
+  },
+  "any": {
+    "kind": "any kind",
+    "of": "Any: {{kinds}}",
+    "instrument": "Anything",
+    "inMarkets": "{{any}} ({{markets}})",
+    "price": "Any price",
+    "amount": "Any amount",
+    "brokerage": "Any connected brokerage",
+    "time": "You stop it",
+    "workspace": "Every workspace"
+  },
+  "price": {
+    "buy": "Buy at {{price}} or less",
+    "sell": "Sell at {{price}} or more",
+    "buyAny": "Buy at any price",
+    "sellAny": "Sell at any price"
+  },
+  "amount": {
+    "shares_one": "{{quantity}} share in total",
+    "shares_other": "{{quantity}} shares in total",
+    "units_one": "{{quantity}} unit in total",
+    "units_other": "{{quantity}} units in total",
+    "value": "{{value}} in total"
+  },
+  "until": {
+    "date": "until {{date}}",
+    "stopped": "until you stop it"
+  },
+  "used": "{{used}} of {{limit}} used",
+  "wide": {
+    "live": "Nothing limits how much it trades. The agent can use all the money in the account without asking again.",
+    "paper": "Nothing limits how much it trades in the paper account."
+  },
+  "short": {
+    "allow": "Also allow short selling",
+    "live": "The agent could sell what you don't own, and you'd have to buy it back. If the price rises, your loss has no limit. Your brokerage can charge you to borrow, and can close the position at any time.",
+    "paper": "The agent could sell what the account doesn't hold and buy it back later. The account is simulated, so no real money is at risk.",
+    "example_one": "Shorting {{quantity}} share at {{price}} loses {{loss}} if the price doubles.",
+    "example_other": "Shorting {{quantity}} shares at {{price}} loses {{loss}} if the price doubles.",
+    "doubles": "If the price doubles, you lose as much as you sold for.",
+    "unlimited": "This plan has no share limit, so nothing caps how much it can short."
+  },
+  "sellsAsk": "Sells by share count still ask you: one can bring in more than its limit price, so the money limit can't hold it.",
+  "status": {
+    "proposed": "Awaiting your approval",
+    "active": "Active",
+    "paused": "Paused",
+    "stopped": "Stopped",
+    "rejected": "Rejected",
+    "refused": "Not approved",
+    "expired": "Expired"
+  },
+  "card": {
+    "edit": "Edit limits",
+    "approve": "Approve plan",
+    "approved": "Approved plan",
+    "rejected": "Rejected plan",
+    "asked": "What the agent asked for",
+    "loadFailed": "Couldn't load the current limits, so this plan can't be approved yet.",
+    "asksFirst": "Orders inside these limits go out without asking you again. Anything else still asks.",
+    "reasonPlaceholder": "Reason for rejecting, optional",
+    "edited": "Limits edited by you."
+  },
+  "form": {
+    "symbols": "Symbols",
+    "symbolsHint": "Separate with commas. Leave empty for any.",
+    "kinds": "Kinds",
+    "sides": "Side",
+    "buyPrice": "Highest buy price",
+    "sellPrice": "Lowest sell price",
+    "quantity": "Most units in total",
+    "shares": "Most shares in total",
+    "value": "Most money in total",
+    "currency": "Currency",
+    "brokerage": "Brokerage",
+    "anyBrokerage": "Any",
+    "account": "Only account {{account}}",
+    "until": "Last day",
+    "endsAt": "Ends at {{time}} that day.",
+    "thisWorkspace": "Only this workspace",
+    "noLimit": "No limit",
+    "save": "Save limits",
+    "saveFailed": "Couldn't save these limits.",
+    "answered": "This plan was already answered, so its limits are settled.",
+    "needSide": "Pick at least one side.",
+    "needKind": "Pick at least one kind.",
+    "needCurrency": "Say which currency the limits are in.",
+    "notNumber": "Enter a number above zero, such as 1250.50.",
+    "past": "Pick a day that has not passed.",
+    "tooLong": "Use fewer digits.",
+    "currencyMixed": "These symbols trade in {{currencies}}. Price and money limits need one currency.",
+    "currencyCode": "Use a currency code, such as USD.",
+    "badSymbol": "{{symbol}} isn't something an order can trade.",
+    "tooManySymbols": "Name up to {{max}} symbols, or leave this empty for any.",
+    "priceOneKind": "A price limit works with one kind at a time.",
+    "isCrypto": "{{symbol}} is crypto. Add Crypto to the kinds, or take it out.",
+    "notCrypto": "{{symbol}} isn't crypto. Write a coin as a pair, such as BTC-USD."
+  },
+  "settings": {
+    "title": "Trading plans",
+    "desc": "Orders inside a plan you approved go out without asking. The agent proposes a plan in chat.",
+    "empty": "No plans yet. Ask the agent to propose one in any chat.",
+    "pausedByLevel": "Paused because your trading permission changed",
+    "stop": "Stop",
+    "pause": "Pause",
+    "resume": "Resume",
+    "openChat": "Open chat",
+    "loadFailed": "Couldn't load your plans.",
+    "changeFailed": "Couldn't change this plan.",
+    "stopTitle": "Stop this plan?",
+    "stopBody": "No more orders will go out under this plan. Your other plans and trading permission still apply. A stopped plan can't be resumed. Orders already sent stay at the brokerage."
+  },
+  "manage": "Manage plans",
+  "moneyFirst": {
+    "shares_one": "At {{price}}, the money limit stops this at {{quantity}} share.",
+    "shares_other": "At {{price}}, the money limit stops this at {{quantity}} shares.",
+    "units_one": "At {{price}}, the money limit stops this at {{quantity}} unit.",
+    "units_other": "At {{price}}, the money limit stops this at {{quantity}} units."
+  },
+  "usedShare": "{{percent}} used",
+  "aside": {
+    "all_one": "{{count}} plan",
+    "all_other": "All {{count}} plans"
+  }
+}

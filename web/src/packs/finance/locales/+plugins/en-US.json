@@ -53,16 +53,17 @@
   },
   "detail": {
     "orderApprovalLive": "Ask before every live order",
-    "orderApprovalLiveDesc": "Your trading permission lets live orders go out without your approval. Turn this on to keep asking for this brokerage.",
+    "orderApprovalLiveDesc": "Your trading permission can let live orders go out without your approval. Turn this on to approve every one at this brokerage.",
     "orderApprovalPaper": "Ask before every paper order",
-    "orderApprovalPaperDesc": "Paper orders spend nothing, so they run without stopping. Turn this on to confirm each one anyway.",
+    "orderApprovalPaperDesc": "Your trading permission can let paper orders go out without your approval. Turn this on to approve every one at this brokerage.",
     "orderApprovalStaged": "Ask before staging an order at the broker",
-    "orderApprovalStagedDesc": "Your trading permission lets staged instructions go out without your approval. Turn this on to keep asking for this brokerage.",
+    "orderApprovalStagedDesc": "Your trading permission can let staged instructions go out without your approval. Turn this on to approve every one at this brokerage.",
     "orderApprovalLiveLockedDesc": "Always on under your trading permission. To let live orders go out without your approval, <setting>change your trading permission</setting>.",
     "orderApprovalStagedLockedDesc": "Always on under your trading permission. To let staged instructions go out without your approval, <setting>change your trading permission</setting>.",
-    "orderModeLive": "live",
-    "orderModePaper": "paper",
-    "orderModeStaged": "staged",
-    "orderModeTitle": "The kind of order this tool acts on"
+    "orderModeLive": "Live",
+    "orderModePaper": "Paper",
+    "orderModeStaged": "Staged",
+    "orderModeTitle": "The kind of order this tool acts on",
+    "orderApprovalPaperLockedDesc": "Always on under your trading permission. To let paper orders go out without your approval, <setting>change your trading permission</setting>."
   }
 }
