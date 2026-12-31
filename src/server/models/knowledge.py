@@ -100,6 +100,9 @@ class DriveSourceIn(BaseModel):
     space: str = Field(min_length=1, max_length=300)
     #: The file, folder or memo's path in it.
     path: str = Field(min_length=1, max_length=4096)
+    #: The entry the caller picked: published from where it is now, and
+    #: refused (``not_found``) once it is gone, whatever took its path.
+    entry_id: UUID | None = None
 
 
 class ThreadSourceIn(BaseModel):

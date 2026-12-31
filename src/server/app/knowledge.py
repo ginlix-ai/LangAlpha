@@ -106,6 +106,10 @@ async def _source(principal: Principal, body: PublishIn, last: dict[str, Any] | 
         return await _thread(principal, thread_id, publishing=True)
     if body.source is not None:
         space = await drive.reach(principal.user_id, body.source.space)
+        if body.source.entry_id is not None:
+            return await knowledge.picked_drive_source(
+                space, body.source.path, str(body.source.entry_id)
+            )
         return knowledge.DriveSource(space, body.source.path)
     assert last is not None  # ``PublishIn`` sends a source or an entry.
     return await knowledge.stored_drive_source(principal.user_id, last)
