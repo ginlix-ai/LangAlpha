@@ -1,3 +1,4 @@
+import { createFormatter } from '@/lib/format';
 import type { OrderSummary } from '@/types/orders';
 
 /**
@@ -15,27 +16,17 @@ export const HIDDEN = '••••';
 const PLAIN_DECIMAL = /^-?\d+(?:\.(\d{1,100}))?$/;
 const CURRENCY_CODE = /^[A-Za-z]{3}$/;
 
-const moneyFormats = new Map<string, Intl.NumberFormat>();
+const moneyFormats = new Map<string, ReturnType<typeof createFormatter>>();
 
-function moneyFormat(
-  locale: string | undefined,
-  currency: string | null,
-  digits: number,
-): Intl.NumberFormat {
-  const key = `${locale ?? ''}|${currency ?? ''}|${digits}`;
+function moneyFormat(currency: string | null, digits: number): ReturnType<typeof createFormatter> {
+  const key = `${currency ?? ''}|${digits}`;
   let format = moneyFormats.get(key);
   if (!format) {
-    const opts: Intl.NumberFormatOptions = {
+    format = createFormatter({
       ...(currency ? { style: 'currency', currency } : {}),
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
-    };
-    // The locale can be briefly invalid, and a row must not throw on it.
-    try {
-      format = new Intl.NumberFormat(locale || undefined, opts);
-    } catch {
-      format = new Intl.NumberFormat(undefined, opts);
-    }
+    });
     moneyFormats.set(key, format);
   }
   return format;
@@ -58,9 +49,9 @@ export function money(
   const digits = Math.max(2, match[1]?.length ?? 0);
   const code = typeof currency === 'string' ? currency.trim() : '';
   if (CURRENCY_CODE.test(code)) {
-    return moneyFormat(locale, code.toUpperCase(), digits).format(value);
+    return moneyFormat(code.toUpperCase(), digits)(value, locale ?? '');
   }
-  const figure = moneyFormat(locale, null, digits).format(value);
+  const figure = moneyFormat(null, digits)(value, locale ?? '');
   return code ? `${figure} ${code}` : figure;
 }
 

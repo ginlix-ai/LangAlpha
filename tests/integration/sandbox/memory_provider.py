@@ -19,10 +19,14 @@ from __future__ import annotations
 import asyncio
 import codecs
 import contextlib
+import fcntl
 import os
 import signal
+import socket
 import tempfile
+import time
 import uuid
+import warnings
 from typing import Any
 
 from harness.core.sandbox.runtime import (
@@ -35,6 +39,42 @@ from harness.core.sandbox.runtime import (
     SessionState,
     StreamProcess,
 )
+from harness.core.sandbox.supervisor_runtime import protocol as supervisor
+
+
+def _end_supervisor(root: str, timeout: float = 10.0) -> None:
+    """Shut down the MCP supervisor a session start left running for ``root``.
+
+    It outlives the command that started it, as it should on a machine. Here
+    the machine is this process, so nothing else would ever end it. It holds
+    its lock for as long as it lives, so the lock says when it has gone.
+    """
+    path = supervisor.socket_path(root)
+    if not os.path.exists(path + ".lock"):
+        return
+    deadline = time.monotonic() + timeout
+    with open(path + ".lock") as lock:
+        while True:
+            with contextlib.suppress(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            if time.monotonic() > deadline:
+                warnings.warn(
+                    f"The MCP supervisor of {root} is still running", stacklevel=2
+                )
+                return
+            # Refused while it is still starting or already closing.
+            with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(1.0)
+                sock.connect(path)
+                sock.sendall(
+                    supervisor.encode(
+                        supervisor.simple_request(0, supervisor.OP_SHUTDOWN)
+                    )
+                )
+                sock.recv(1)
+            time.sleep(0.1)
+    os.unlink(path + ".lock")
 
 
 async def _decoded(source: asyncio.StreamReader, sink: asyncio.StreamReader) -> None:
@@ -161,6 +201,7 @@ class MemoryRuntime(SandboxRuntime):
     async def delete(self) -> None:
         self._state = RuntimeState.STOPPED
         self._deleted = True
+        await asyncio.to_thread(_end_supervisor, self._work_dir)
 
     async def get_state(self) -> RuntimeState:
         if self._deleted:
@@ -196,7 +237,9 @@ class MemoryRuntime(SandboxRuntime):
         except Exception as e:
             return ExecResult(stdout="", stderr=str(e), exit_code=-1)
 
-    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
+    async def open_stream(
+        self, command: str, *, keep_awake: bool = True
+    ) -> StreamProcess:
         self._check_running()
         proc = await asyncio.create_subprocess_exec(
             "bash",
@@ -355,4 +398,3 @@ class MemoryProvider(SandboxProvider):
     def is_transient_error(self, exc: Exception) -> bool:
         msg = str(exc).lower()
         return "transient" in msg or "connection" in msg
-

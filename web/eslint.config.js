@@ -175,6 +175,21 @@ const overlaySelectors = [
   },
 ];
 
+// lib/format.ts takes the locale as an argument and survives a bad one. A
+// formatter built elsewhere reads the browser's language, or throws on a locale
+// that is briefly invalid. A literal locale is a fixed format on purpose, and
+// `Intl.DateTimeFormat()` with no arguments reads the device's zone.
+const intlSelectors = [
+  {
+    selector: [
+      ':matches(NewExpression, CallExpression)[callee.object.name="Intl"]',
+      `[callee.property.name=${nameIn('NumberFormat|DateTimeFormat')}]`,
+      '[arguments.0][arguments.0.type!="Literal"]',
+    ].join(''),
+    message: "Use the helpers in lib/format.ts, so numbers and dates follow the app's language.",
+  },
+];
+
 export default [
   // Skip what git ignores. Flat config never reads .gitignore itself, so build
   // output or local tooling in a checkout would fail lint where a fresh clone
@@ -304,6 +319,13 @@ export default [
       '**/*.test.{ts,tsx}',
     ],
     rules: {
+      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors, ...intlSelectors],
+    },
+  },
+  // Where formatters are made.
+  {
+    files: ['src/lib/format.ts'],
+    rules: {
       'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors],
     },
   },
@@ -312,7 +334,7 @@ export default [
     files: ['src/components/ui/**/*.{ts,tsx}'],
     ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
     rules: {
-      'no-restricted-syntax': ['error', ...motionSelectors],
+      'no-restricted-syntax': ['error', ...motionSelectors, ...intlSelectors],
     },
   },
 
