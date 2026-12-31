@@ -827,6 +827,28 @@ def test_live_rejection_names_the_vendor_errcode_and_errmsg():
     assert unfunded.failure.message.startswith("Insufficient buying power")
 
 
+@pytest.mark.parametrize(
+    ("tool", "answer", "code"),
+    [
+        ("trading_order_place", LIVE_DEVIATION_ERROR, "28"),
+        ("sim_trade_input_order", '{"ret_code":-5,"ret_msg":"no"}', "-5"),
+        ("crypto_account_create_order", '{"code":1001,"msg":"no"}', "1001"),
+    ],
+)
+def test_a_refusal_marked_as_a_failed_call_is_still_the_vendors(tool, answer, code):
+    outcome = MOOMOO.parse_result(tool, answer, tool_status="error")
+
+    assert outcome.status is AttemptStatus.REJECTED_BY_VENDOR
+    assert (outcome.failure.kind, outcome.failure.code) == ("vendor", code)
+
+
+@pytest.mark.parametrize("answer", ['{"s":"error"}', '{"error":"bad gateway"}', '{"ret_code":0}'])
+def test_a_failed_call_naming_no_vendor_code_stays_the_transports(answer):
+    outcome = MOOMOO.parse_result("trading_order_place", answer, tool_status="error")
+
+    assert outcome.failure.kind == "transport"
+
+
 def test_live_rejection_of_an_amend_names_the_order_it_was_about():
     request = MOOMOO.parse_request(
         "trading_order_cancel",

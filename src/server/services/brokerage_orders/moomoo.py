@@ -4,10 +4,11 @@ One server carries all three: the live tools take ``exchange.code`` strings
 and answer ``{"s": "ok", "d": ...}``, the simulated ones take integer markets
 and sides and answer ``{"ret_code": 0, "data": ...}``, and the crypto ones take
 a pair such as ``BTCUSD`` and answer ``{"code": 0, "msg": ..., "data": ...}``.
-A business failure arrives inside a ToolMessage whose status is "success" in
-every family -- live as ``{"s": "error", "errcode": 28, "errmsg": ...}``, paper
-as ``ret_code: -5``, crypto as a non-zero ``code`` -- which is why the envelope
-decides the outcome and the tool status never does.
+A business failure is named in the envelope of every family -- live as
+``{"s": "error", "errcode": 28, "errmsg": ...}``, paper as ``ret_code: -5``,
+crypto as a non-zero ``code`` -- and arrives under a tool status of "success"
+or "error", which is why the envelope decides the outcome and the status never
+does.
 
 A third answer is not an envelope at all: a live replace, cancel or confirm
 whose upstream call returned no payload comes back as the bare word ``no
@@ -613,6 +614,10 @@ def _route(
     return {"exchange": str(exchange)} if exchange else {}
 
 
+def _refusal(code: Any, message: Any) -> Failure:
+    return Failure(kind="vendor", code=as_text(code), message=as_text(message))
+
+
 def _vendor_rejection(
     *,
     code: Any,
@@ -623,7 +628,7 @@ def _vendor_rejection(
 ) -> OrderOutcome:
     return OrderOutcome(
         status=AttemptStatus.REJECTED_BY_VENDOR,
-        failure=Failure(kind="vendor", code=as_text(code), message=as_text(message)),
+        failure=_refusal(code, message),
         vendor_order_id=vendor_order_id,
         route=route,
         raw=dict(envelope),
@@ -1246,14 +1251,21 @@ class MoomooOrderAdapter(OrderAdapter):
     def vendor_error(
         self, envelope: Mapping[str, Any] | None, text: str
     ) -> Failure | None:
-        """None: moomoo turns an order down in the body, under a success status.
+        """moomoo's no, in the envelope of whichever family answered.
 
-        Both families do -- live as ``{"s": "error", ...}``, paper as a
-        non-zero ``ret_code`` -- so a tool error here really is the transport's,
-        and reading one as a rejection would say an order that may be in the
-        book never reached it.
+        It comes on this channel as well as under a success status. Only an
+        envelope naming the vendor's own code is a no: any other error is the
+        transport's, and reading one as a rejection would say an order that
+        may be in the book never reached it.
         """
-        return None
+        said = envelope or {}
+        if str(said.get("s") or "").strip().casefold() == "error":
+            code, message = said.get("errcode"), said.get("errmsg")
+        elif "ret_code" in said:
+            code, message = said.get("ret_code"), said.get("ret_msg")
+        else:
+            code, message = said.get("code"), said.get("msg")
+        return _refusal(code, message) if as_int(code) else None
 
     def status_query(
         self,
