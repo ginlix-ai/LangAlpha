@@ -18,14 +18,16 @@ import logging
 import math
 import os
 import time
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Optional, get_args
 
 from fastapi import Depends, HTTPException
+from pydantic import ValidationError
 
 from src.config.settings import HOST_MODE, PLATFORM_SERVICE_URL
 from src.server.models.computer import ResourceTierId
+from src.server.models.workspace import ComputerRunningCost
 from src.server.services import membership, platform_client
 from src.server.utils.api import get_current_user_id
 
@@ -664,10 +666,31 @@ async def get_capacity_status(user_id: str, check_quota: str) -> Optional[dict]:
         return None
 
     result = await platform_client.call_validate(user_id, check_quota=check_quota)
-    if not result:
-        return None
+    return _capacity_counts((result or {}).get("quota"))
 
-    quota = result.get("quota")
+
+async def get_computers_status(user_id: str) -> tuple[Optional[dict], Optional[dict]]:
+    """The computers the user holds, as :func:`get_capacity_status` reports a
+    count, and what running one takes (``ComputerRunningCost``); None for either
+    the platform does not report."""
+    if not platform_client.platform_gating_active():
+        return None, None
+    result = await platform_client.call_validate(user_id, check_quota=COMPUTER_COUNT_QUOTA)
+    quota = (result or {}).get("quota") or {}
+    cost = quota.get("compute")
+    if cost is not None:
+        try:
+            cost = ComputerRunningCost.model_validate(
+                {**cost, "rates": cost.get("prices")}
+            ).model_dump()
+        except (TypeError, ValidationError):
+            # Only shown, so it never takes the rest of the quotas with it.
+            logger.warning("Unreadable computer cost from the platform", exc_info=True)
+            cost = None
+    return _capacity_counts(quota), cost
+
+
+def _capacity_counts(quota: Optional[dict]) -> Optional[dict]:
     if not quota:
         return None
 
@@ -719,7 +742,7 @@ ALWAYS_ON_QUOTA = "always_on"
 # unknown) are ungated. A plan has one slot for a computer bigger than
 # standard, at any size its scopes reach, so the platform counts all three
 # quotas over the same computers: every one held at any of these tiers.
-_SPEC_ENTITLEMENTS: dict[str, tuple[str, str]] = {
+SPEC_ENTITLEMENTS: dict[str, tuple[str, str]] = {
     "performance": ("workspace:spec:performance", "spec_performance"),
     "max": ("workspace:spec:max", "spec_max"),
     "xlarge": ("workspace:spec:xlarge", "spec_xlarge"),
@@ -732,6 +755,16 @@ SPEC_TIERS_BY_SIZE: tuple[str, ...] = get_args(ResourceTierId)
 def tier_rank(tier: Optional[str]) -> Optional[int]:
     """A spec tier's place by size; None for a tier that has none."""
     return SPEC_TIERS_BY_SIZE.index(tier) if tier in SPEC_TIERS_BY_SIZE else None
+
+
+def largest_open_tier(statuses: Mapping[str, Optional[dict]]) -> str:
+    """The largest size with a slot free, of :func:`get_entitlement_statuses`."""
+    def is_open(status: Optional[dict]) -> bool:
+        return bool(status) and (status["limit"] < 0 or status["used"] < status["limit"])
+
+    return next(
+        (tier for tier in reversed(SPEC_TIERS_BY_SIZE) if is_open(statuses.get(tier))), "standard"
+    )
 
 
 async def computer_slot_granted(user_id: str, *, running: bool = False) -> bool:
@@ -779,7 +812,7 @@ async def plan_spec_tier(
         if not isinstance(scopes, list):
             return None
         for tier in reversed(SPEC_TIERS_BY_SIZE):
-            entitlement = _SPEC_ENTITLEMENTS.get(tier)
+            entitlement = SPEC_ENTITLEMENTS.get(tier)
             if entitlement is None or tier not in offered or entitlement[0] not in scopes:
                 continue
             if tier == current_tier:
@@ -793,7 +826,7 @@ async def plan_spec_tier(
             if not quota:
                 return None
             allowed = (
-                _returned_slot_verdict(quota) if current_tier in _SPEC_ENTITLEMENTS else None
+                _returned_slot_verdict(quota) if current_tier in SPEC_ENTITLEMENTS else None
             )
             if allowed is None:
                 allowed = quota.get("allowed")
@@ -816,7 +849,7 @@ async def plan_spec_tier(
 
 # key -> (scope, count-quota name) for every entitlement the quota route shows.
 DISPLAYED_ENTITLEMENTS: dict[str, tuple[str, str]] = {
-    **_SPEC_ENTITLEMENTS,
+    **SPEC_ENTITLEMENTS,
     "always_on": (ALWAYS_ON_SCOPE, ALWAYS_ON_QUOTA),
 }
 
@@ -851,7 +884,7 @@ async def assert_spec_allowed(
     plan page, so a list lacking the scope is read again past
     ``_SCOPE_PLAN_CHANGED_AGE``. No-op in OSS mode.
     """
-    entitlement = _SPEC_ENTITLEMENTS.get(tier)
+    entitlement = SPEC_ENTITLEMENTS.get(tier)
     if entitlement is None:
         return  # standard / unknown tiers are ungated
     scope, check_quota = entitlement
@@ -860,7 +893,7 @@ async def assert_spec_allowed(
         scope,
         check_quota,
         count=tier != current_tier,
-        returning_slot=current_tier in _SPEC_ENTITLEMENTS,
+        returning_slot=current_tier in SPEC_ENTITLEMENTS,
         plan_changed=plan_changed,
     )
 
@@ -986,7 +1019,7 @@ async def spec_entitlement_lost(user_id: str, tier: str) -> bool:
     :func:`_scope_entitlement_lost`, deliberately uncached so a stale scope
     snapshot can't trigger a wrong rebuild.
     """
-    entitlement = _SPEC_ENTITLEMENTS.get(tier)
+    entitlement = SPEC_ENTITLEMENTS.get(tier)
     if entitlement is None:
         return False
     return await _scope_entitlement_lost(user_id, entitlement[0])

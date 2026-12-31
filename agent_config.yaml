@@ -36,6 +36,9 @@ sandbox:
   # the default changes, the old provider's computers go on working while its key stays set.
   # "ssh" is offered only this way: it lets users add their own Linux or macOS machine.
   # offered_providers: ["e2b", "ssh"]
+  # Cloud providers that only people granted the computer_sizes feature may pick,
+  # whatever their plan; no one else sees them. Moving one to offered_providers opens it to all.
+  # granted_providers: ["daytona_v2"]
   # progress_exec_budget: 20 # held reads a second each server worker may spend on running jobs' live progress where it is not streamed; past it every reader's tick stretches to fit
   # progress_followers_max: 64 # computers one server worker follows live progress on at once
   # Each provider section below takes progress_stream (default true: stream live progress where the provider can) and progress_tick_s (default 1, at least 1: seconds between held reads where it is not streamed)
@@ -82,6 +85,18 @@ sandbox:
     #   performance: {cpu: 2, memory: 4, disk: 10}
     #   max: {cpu: 2, memory: 8, disk: 10}
     #   xlarge: {cpu: 4, memory: 8, disk: 50}
+    # Let people pick their own CPU, memory and disk too, from these values. Only
+    # those with the computer_sizes feature may: gate it `none` under `features`
+    # in config.yaml to give it to everyone. Every named size's own numbers join
+    # them. A plan reads such a size as the smallest named one with its CPU and
+    # memory. The first computer of each size waits for its template, under a
+    # minute. Under docker and daytona_v2 the key works the same, with nothing to
+    # build (set there below); under daytona each new size takes minutes, since
+    # it builds a snapshot.
+    # custom_sizes:
+    #   cpu: [1, 2, 4, 6, 8]
+    #   memory: [2, 4, 6, 8]
+    #   disk: [5, 10, 20, 30, 50]
     # false makes ports answer only the preview proxy (needs PREVIEW_PROXY_BASE_URL).
     # A computer keeps the value it was created with, so turning this back on
     # still needs the proxy until the computers created while it was off are gone.
@@ -89,6 +104,8 @@ sandbox:
 
   # Daytona's second platform. Needs DAYTONA_V2_API_KEY, which may be the same key as
   # DAYTONA_API_KEY where it was given access to both. Archive is not supported.
+  # With the read:spending permission on it, the server keeps each computer's bill by the
+  # hour (computer_cost_hours); without it, computers work and a warning says so.
   daytona_v2:
     region: "us" # where computers run; a wide region lets Daytona place each one where it has room
     image_region: "us-east-ash-1" # where the image is built; one place, not a wide region
@@ -100,6 +117,13 @@ sandbox:
     create_timeout_seconds: 180 # how long a new sandbox may take to come up; one given up on is found by name and deleted
     image_name: "langalpha" # prefix of the image: <image_name>-<hash>
     image_auto_create: true # build the image on first use if missing (takes minutes); false requires `make daytona-v2-image`
+    # The values a person may size a computer with, as under e2b, for those granted
+    # the computer_sizes feature. One image serves every size, and Daytona builds
+    # up to 128 vCPU, 32 GiB and 500 GiB. Every named size's numbers join them.
+    custom_sizes:
+      cpu: [1, 2, 4, 6, 8, 12, 16]
+      memory: [2, 4, 6, 8, 12, 16, 24, 32]
+      disk: [5, 10, 20, 30, 50, 100, 200]
 
   # A machine the user brings, reached over SSH (offer it with
   # offered_providers). Each user gets one client key, which they authorize on

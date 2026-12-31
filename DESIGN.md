@@ -320,23 +320,35 @@ mirror the inset and keep the thumb visible without the app's listener.
 
 The Computers dialog draws each machine a computer runs on
 (`web/src/pages/ChatAgent/components/machineArt/`), and the New computer form
-draws the one it will add. A machine the user brings is drawn front on from
-its maker's own shots, so a MacBook Pro or a Mac Studio is recognisably that
+draws the one it will add, all of them front on. A Mac is drawn from Apple's
+own shots, so a MacBook Pro, an iMac or a Mac Studio is recognisably that
 machine; a laptop is drawn the way Apple draws its own (the `macbook` SF
 Symbol), its base wider than the lid, since the true elevation, where the two
-are one width, reads as a box on a box. It is kept smaller than a hosted box's
-stage, so the two read at one scale. Until it has been reached and its model
-read, it is the two it could be, a laptop and a Linux desk, in dashed
-outline with no fill or shading, and the corner says it is drawn once
-reached. A hosted computer is a small box of our
-own on a desk, never a maker's product, sized by its spec on one shared scale,
-so a bigger spec is a bigger box. A drawing carries its own shading, from
+are one width, reads as a box on a box. A PC is no maker's product, because
+nothing says which one it is: Windows is a squarer laptop with its camera in a
+lip above the lid, Linux a monitor beside a tower with a slatted front. A
+machine the user brings is kept smaller than a hosted box's stage, so the two
+read at one scale. Until it has been reached and its model read, it is the two
+it could be, a laptop and a Linux desk, in dashed outline with no fill or
+shading, and the corner says it is drawn once reached.
+
+A hosted computer is a plain box of our own with a mesh front, never a maker's
+product, and its spec is its proportions rather than parts to count: the upper
+mesh grows with the processors, the lower one with the memory, and the box
+grows wider with the disk. So any mix is a believable machine, a large one is
+as quiet as a small one, and changing the size is the same box growing. Every
+size up to 16 vCPU, 32 GB and 200 GB stands on one shared scale, and a larger
+one is drawn as that.
+
+A drawing carries its own shading, from
 the `--color-art-*` tokens: lit from the upper left, a top and four side
-shades, hairlines in three weights that stay 0.6px at any scale, and a soft
+shades, hairlines in two weights that stay 0.6px at any scale, and a soft
 contact shadow. No gradients and no glow. The one colour in a drawing is the
 machine's light, which says what its status line says (success while it runs,
 the accent while it gets ready or goes down), and its screen shows the app in
-the reader's theme while it runs. While it gets ready (made, set up or
+the reader's theme while it runs, under its own system's chrome: a Mac's menu
+bar, Windows' taskbar. A Linux desk shows tiled terminal panes instead, dark in
+either theme. While it gets ready (made, set up or
 starting) its light flickers like a disk at work and its screen types a few
 lines of setup at one corner, a line a beat, then waits on a cursor: small and
 faint, to be glanced at rather than read. Both stop as it comes up, the app

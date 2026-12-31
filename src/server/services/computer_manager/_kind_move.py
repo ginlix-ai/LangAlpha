@@ -224,8 +224,9 @@ class ComputerKindMoveMixin:
         if change is not None and change.state == "in_progress":
             raise ComputerBusyError("its size is being changed")
         tier = computer.get("resource_tier") or "standard"
-        size = settings.resource_tiers.get(tier)
-        if size is None:
+        size = settings.size_of(tier)
+        # By its numbers: one provider's custom size can be another's preset.
+        if size is None or settings.tier_for(size) is None:
             raise KindMoveRefused(f"{kind} does not offer the {tier!r} size")
         return size.disk
 

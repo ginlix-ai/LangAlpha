@@ -192,7 +192,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["whoami"],"operands":[],"flags":{}},
   {"words":["connect"],"operands":[],"flags":{"yes":{"type":"bool","short":"y"}}},
   {"words":["computers","list"],"operands":[],"flags":{}},
-  {"words":["computers","add"],"operands":[],"flags":{"name":{"type":"string"},"kind":{"type":"string"},"tier":{"type":"string"},"ssh":{"type":"string"},"root":{"type":"string"},"host-key-fingerprint":{"type":"string"},"yes":{"type":"bool","short":"y"}}},
+  {"words":["computers","add"],"operands":[],"flags":{"name":{"type":"string"},"kind":{"type":"string"},"tier":{"type":"string"},"size":{"type":"string"},"ssh":{"type":"string"},"root":{"type":"string"},"host-key-fingerprint":{"type":"string"},"yes":{"type":"bool","short":"y"}}},
   {"words":["computers","start"],"operands":["id"],"flags":{}},
   {"words":["computers","stop"],"operands":["id"],"flags":{}},
   {"words":["computers","remove"],"operands":["id"],"flags":{"yes":{"type":"bool","short":"y"}}},

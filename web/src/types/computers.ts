@@ -196,7 +196,9 @@ export interface Computer {
    *  `computerStatusUi()` fails safe on one. {@link ComputerStatus} types the
    *  status table instead, so adding a state there forces its copy. */
   status: string;
-  resource_tier: ResourceTier;
+  resource_tier: ComputerSizeId;
+  /** The size in numbers, once the server says; absent from an older one. */
+  spec?: ComputerSize | null;
   is_always_on: boolean;
   /** The machine a workspace is bound to when it names no other. */
   is_primary: boolean;
@@ -353,8 +355,8 @@ export interface ComputerSpecChangeError {
 }
 
 export interface ComputerSpecChange {
-  target_tier: ResourceTier;
-  from_tier: ResourceTier;
+  target_tier: ComputerSizeId;
+  from_tier: ComputerSizeId;
   state: SpecChangeState;
   error?: ComputerSpecChangeError | null;
   started_at: string;
@@ -457,9 +459,66 @@ export interface ComputerProviderOption {
   /** What a computer created here unnamed is called, before numbering; absent
    *  from an older server. */
   default_name?: string;
+  /** The values a size of the user's own can take; absent where only the
+   *  named sizes run. */
+  sizes?: ComputerSizeRange | null;
   /** Whether a size change keeps the whole disk, installed programs included,
    *  and not only the workspace files. Absent from an older server: it doesn't. */
   keeps_disk_on_resize?: boolean;
+}
+
+/** What a computer is made of. */
+export type ComputerSize = Omit<ComputerTierSpec, 'tier'>;
+
+/** The id the server keeps a size of the user's own under, which spells it out. */
+export type CustomSizeId = `c${number}-m${number}-d${number}`;
+
+/** The size a computer is kept at: a named one, or the user's own. */
+export type ComputerSizeId = ResourceTier | CustomSizeId;
+
+/** What a provider's computers use an hour while running, in credits. */
+export interface ComputerCreditRate {
+  per_vcpu: number;
+  per_memory_gib: number;
+  /** For each GiB past `free_disk_gib`; 0 where the provider charges nothing for disk. */
+  per_disk_gib: number;
+  free_disk_gib: number;
+  /** Set where a computer uses credits for what it does, not for its size: an
+   *  hour left idle, the amounts above being for one fully used. */
+  idle_per_hour?: number | null;
+  /** There too: what an hour has used for this user on average lately. */
+  usual_per_hour?: number | null;
+}
+
+/** What running a computer uses, and how long the user likely runs one. */
+export interface ComputerRunningCost {
+  /** By the provider's kind. */
+  rates: Record<string, ComputerCreditRate>;
+  /** False while it is only shown and uses no credits. */
+  charged: boolean;
+  /** Hours a month, a rough guess: the user's own last month, or the middle person's. */
+  monthly_hours?: number | null;
+  hours_basis?: 'own' | 'others' | null;
+}
+
+/** The most the user's cloud computers may add up to; -1 is unlimited. */
+export interface ComputerAllowance {
+  /** Over the computers running at once, as is `memory_gib`. */
+  vcpu: number;
+  memory_gib: number;
+  /** Over every computer kept, stopped ones included. */
+  disk_gib: number;
+  /** Whether a plan the user can move to allows more. */
+  can_grow: boolean;
+  /** The size a computer left to the plan is built at. */
+  automatic_tier: ResourceTier;
+}
+
+/** Every CPU count, memory and disk a provider runs, smallest first. */
+export interface ComputerSizeRange {
+  cpu: number[];
+  memory_gib: number[];
+  disk_gib: number[];
 }
 
 /** One size a provider offers, as its server config defines it. */
@@ -550,6 +609,8 @@ export interface MakePrimaryResponse {
 export interface ComputerCreate {
   name?: string;
   resource_tier?: ResourceTier;
+  /** A size of the user's own, in place of `resource_tier`. */
+  spec?: ComputerSize;
   /** Omitted means the deployment's default provider. */
   kind?: string;
   /** The target of an `ssh` computer, with the host key it answered with when the server connected. */

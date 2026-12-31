@@ -114,6 +114,50 @@ class WorkspaceCapacity(BaseModel):
     limit: int = Field(description="Plan ceiling for this capability; -1 = unlimited")
 
 
+class ComputerCreditRate(BaseModel):
+    """What a provider's computers take an hour while running, in credits."""
+
+    per_vcpu: float
+    per_memory_gib: float
+    per_disk_gib: float = Field(0, description="For each GiB past free_disk_gib")
+    free_disk_gib: float = 0
+    idle_per_hour: Optional[float] = Field(
+        None,
+        description=(
+            "Set where a computer takes what it uses rather than its size: what an "
+            "hour left idle takes, the amounts above being for one fully used"
+        ),
+    )
+    usual_per_hour: Optional[float] = Field(
+        None, description="There too: what an hour has taken this user on average lately"
+    )
+
+
+class ComputerRunningCost(BaseModel):
+    """What running a computer takes, and how long this user likely runs one."""
+
+    rates: Dict[str, ComputerCreditRate] = Field(description="By the provider's kind")
+    charged: bool = Field(description="False while it is shown and takes no credits yet")
+    monthly_hours: Optional[float] = Field(
+        None, description="Hours a month the user will likely run one, a rough guess"
+    )
+    hours_basis: Optional[Literal["own", "others"]] = Field(
+        None, description="Whose last month ``monthly_hours`` comes from"
+    )
+
+
+class ComputerAllowance(BaseModel):
+    """The most a user's cloud computers may add up to; -1 is unlimited."""
+
+    vcpu: int = Field(description="Over the computers running at once")
+    memory_gib: int = Field(description="Over the computers running at once")
+    disk_gib: int = Field(description="Over every computer kept, stopped ones included")
+    can_grow: bool = Field(False, description="Whether a plan the user can move to allows more")
+    automatic_tier: Literal["standard", "performance", "max", "xlarge"] = Field(
+        "standard", description="The size a computer left to the plan is built at"
+    )
+
+
 class WorkspaceQuotaResponse(BaseModel):
     """Per-capability count quotas for the change-spec / always-on UI.
 
@@ -130,6 +174,16 @@ class WorkspaceQuotaResponse(BaseModel):
         description=(
             "Computers the user holds against the plan's cap, stopped ones "
             "included; a machine its owner brings is never counted"
+        ),
+    )
+    running_cost: Optional[ComputerRunningCost] = Field(
+        None, description="Null where the server says nothing of what a computer takes"
+    )
+    allowance: Optional[ComputerAllowance] = Field(
+        None,
+        description=(
+            "Set for a user whose computers are held to totals, whose sizes "
+            "and count of computers above are then null"
         ),
     )
 

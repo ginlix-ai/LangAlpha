@@ -11,8 +11,9 @@ Each feature carries two orthogonal controls:
     * ``plan``    — requires a platform plan whose access tier meets the
       feature's ``min_tier`` (OSS/self-hosted deployments bypass plan gates,
       matching the search-provider tier-gating convention)
-    * ``grant``   — off unless granted to the user: an override the server
-      or a migration writes, which the user can neither see nor set
+    * ``grant``   — off unless granted to the user: an override another service
+      writes (``PUT /api/v1/features/<key>/grants/<user_id>``), or a
+      migration, which the user can neither see nor set
 
 Three definition layers, resolved in order (with an organization tier between
 the last two, when the auth service places the user in one; see
@@ -501,6 +502,22 @@ _OWN: dict[str, FeatureSpec] = {
         enabled=True,
         gate=FeatureGate.NONE,
         home="model_access",
+    ),
+    # Off for everyone but those it is granted to. A provider also needs
+    # ``custom_sizes`` in its config: that is what it can build, this is who may
+    # ask. Once this is off, a computer at a size of its owner's own that their
+    # plan opens by name keeps it. One it does not, or larger than any named
+    # size, goes back to Small, its files kept, when it next starts.
+    "computer_sizes": FeatureSpec(
+        key="computer_sizes",
+        label="Your own computer sizes",
+        description=(
+            "Lets you set a cloud computer's CPU, memory and disk yourself, "
+            "beside the named sizes."
+        ),
+        enabled=True,
+        gate=FeatureGate.GRANT,
+        preview=True,
     ),
     # Off in every deployment until one turns it on. Even then it resolves on
     # only for an account the auth service places in an organization that

@@ -1,15 +1,17 @@
 import type { useTranslation } from 'react-i18next';
 
-import type { Computer, ResourceTier } from '@/types/api';
+import type { ClientOs } from '@/lib/clientOs';
+import type { Computer, ComputerSize, ComputerSizeId, ResourceTier } from '@/types/api';
 
 import { isComputerStatusTransitional } from '../../utils/computerStatus';
 import { providerLabel } from '../providerUi';
-import { tierFacts, tierLabel, type TierOffer } from '../tierUi';
+import { effectiveSize, effectiveTier } from '../specChangeUi';
+import { knownTier, sizeOf, tierFacts, tierLabel, type TierOffer } from '../tierUi';
 import type { SshReady } from '../sshTarget';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
-export type MachineArtKind = 'macbook' | 'macStudio' | 'macMini' | 'imac' | 'cloud' | 'linux';
+export type MachineArtKind = 'macbook' | 'macStudio' | 'macMini' | 'imac' | 'windows' | 'linux' | 'cloud';
 /** `prep` is getting ready (made, prepared or starting), `stopping` on its way down. */
 export type MachineState = 'on' | 'off' | 'prep' | 'stopping';
 
@@ -21,7 +23,7 @@ export function machineArtOf(computer: Pick<Computer, 'kind' | 'ssh' | 'config'>
   if (computer.kind === 'local') return ownMachineArt(localMachine(computer));
   if (computer.kind !== 'ssh') return 'cloud';
   const ssh = computer.ssh;
-  return ownMachineArt({ model: ssh?.model, os: ssh?.os });
+  return ownMachineArt(ssh ?? {});
 }
 
 /** What the machine the server runs on said of itself as it last started. */
@@ -50,19 +52,25 @@ export function localMachine(computer: Pick<Computer, 'config'>): LocalMachineFa
   };
 }
 
+/** Whether a drawing is of a Mac, for the words that call a machine one. */
+export function isMacArt(art: MachineArtKind): boolean {
+  return art === 'macbook' || art === 'macStudio' || art === 'macMini' || art === 'imac';
+}
+
 /**
  * A machine the user brings: a Mac by the model name System Information
- * gives, a Linux machine as a desk. A Mac whose model was never read (added
+ * gives, a Windows PC as a laptop, a Linux machine as a desk. A Mac whose model was never read (added
  * before the probe asked) is
  * drawn as a MacBook, the Mac most people bring.
  */
-export function ownMachineArt({ model, os }: { model?: string | null; os?: string | null }): MachineArtKind {
+export function ownMachineArt({ model, os, ...system }: MachineSystem & { model?: string | null; os?: string | null }): MachineArtKind {
   const name = model ?? '';
   if (name.startsWith('MacBook')) return 'macbook';
   if (name.startsWith('Mac Studio') || name.startsWith('Mac Pro')) return 'macStudio';
   if (name.startsWith('Mac mini')) return 'macMini';
   if (name.startsWith('iMac')) return 'imac';
   if (os === 'Darwin' || name) return 'macbook';
+  if (isWindows(system)) return 'windows';
   return 'linux';
 }
 
@@ -106,31 +114,40 @@ export function machineStateOf(computer: Pick<Computer, 'status'>, preparing: bo
   return isComputerStatusTransitional(computer.status) ? 'prep' : 'off';
 }
 
+/** The size a hosted machine is drawn at: its numbers, else the name that stands in for them. */
+export function hostedSize(computer: Pick<Computer, 'spec' | 'resource_tier' | 'spec_change'>): { spec: ComputerSize | null; tier?: ResourceTier } {
+  return { spec: effectiveSize(computer), tier: knownTier(effectiveTier(computer)) ?? undefined };
+}
+
 /** What a form's preview draws: the machine, null for the dashed ghost, and its corners. */
 export interface PreviewMachine {
   art: MachineArtKind | null;
   name: string;
   detail: string;
   brand: string;
-  tier?: ResourceTier;
+  tier?: ComputerSizeId;
+  spec?: ComputerSize | null;
 }
 
 /**
  * A hosted machine, its box sized by the spec, with the spec in the corner:
  * its numbers where the provider gave them, else its name.
  */
-export function hostedPreview(t: Translate, kind: string | null, offer: TierOffer, tier: ResourceTier): PreviewMachine {
+export function hostedPreview(t: Translate, kind: string | null, offer: TierOffer, tier: ComputerSizeId): PreviewMachine {
   const brand = kind ? providerLabel(kind, t) : '';
-  const spec = tierFacts(t, offer.specs.find((s) => s.tier === tier))?.join(' · ') ?? tierLabel(t, tier);
-  return { art: 'cloud', name: brand, detail: spec, brand, tier };
+  const size = sizeOf(offer.specs, tier);
+  return {
+    art: 'cloud', name: brand, detail: tierFacts(t, size)?.join(' · ') ?? tierLabel(t, tier), brand, tier,
+    spec: size,
+  };
 }
 
 /**
  * The machine the server runs on, which the browser is on too, so what it is
  * is known before anything has run there.
  */
-export function localPreview(t: Translate, kind: string, mac: boolean): PreviewMachine {
-  return { art: mac ? 'macbook' : 'linux', name: providerLabel(kind, t), detail: '', brand: '' };
+export function localPreview(t: Translate, kind: string, os: ClientOs): PreviewMachine {
+  return { art: os === 'mac' ? 'macbook' : os === 'windows' ? 'windows' : 'linux', name: providerLabel(kind, t), detail: '', brand: '' };
 }
 
 /**

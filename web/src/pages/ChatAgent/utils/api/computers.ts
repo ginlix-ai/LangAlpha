@@ -26,6 +26,7 @@ import type {
   SshPairingStatus,
   SshProbeResult,
   SshTarget,
+  ComputerSize,
   ResourceTier,
   UnsavedFile,
 } from '@/types/api';
@@ -72,6 +73,7 @@ export async function createComputer(body: ComputerCreate = {}): Promise<Compute
     {
       ...(body.name ? { name: body.name } : {}),
       ...(body.resource_tier ? { resource_tier: body.resource_tier } : {}),
+      ...(body.spec ? { spec: body.spec } : {}),
       ...(body.kind ? { kind: body.kind } : {}),
       ...(body.ssh ? { ssh: body.ssh } : {}),
       ...(body.files_backup !== undefined ? { files_backup: body.files_backup } : {}),
@@ -324,7 +326,7 @@ export function specConflictDetail(err: unknown): SpecConflictDetail | null {
 }
 
 /**
- * Ask for a tier change. The server answers 202 once the change is accepted
+ * Ask for a size change, to a named size or to the numbers of the user's own. The server answers 202 once the change is accepted
  * and runs it afterwards (a backup and a recreate take minutes), so the
  * returned row carries `spec_change` in progress and its outcome is read back
  * from the computer. A 200 means the machine is already at that tier. Up-front
@@ -333,11 +335,11 @@ export function specConflictDetail(err: unknown): SpecConflictDetail | null {
  * in progress, a backup that could not finish). `planChanged`: the user is back
  * from the plan page, so the server reads the plan again before it refuses.
  */
-export async function setComputerSpec(computerId: string, tier: ResourceTier, planChanged = false): Promise<Computer> {
+export async function setComputerSpec(computerId: string, size: ResourceTier | ComputerSize, planChanged = false): Promise<Computer> {
   if (!computerId) throw new Error('Computer ID is required');
   const { data } = await api.post<Computer>(
     `/api/v1/computers/${computerId}/spec`,
-    { tier },
+    typeof size === 'string' ? { tier: size } : { spec: size },
     { params: planChanged ? { plan_changed: true } : undefined, timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
   return data;

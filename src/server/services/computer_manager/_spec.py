@@ -42,6 +42,7 @@ from src.server.database.workspace import (
 )
 from src.server.database.workspace_file import get_live_project_sizes_for_computer
 from src.server.models.computer import ComputerStatus
+from src.server.services import computer_allowance
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.computer_errors import (
     ComputerBusyError,
@@ -87,7 +88,7 @@ _GIB = 1024**3
 def _spec_refusal(
     computer: Mapping[str, Any],
     tier: str,
-    tiers: Mapping[str, Any],
+    settings: Any,
     *,
     claim_id: str | None = None,
 ) -> bool:
@@ -106,7 +107,7 @@ def _spec_refusal(
             "This computer runs on a machine you manage, so its size is set "
             "on that machine rather than here."
         )
-    if tier not in tiers:
+    if not settings.offers(tier):
         # Each provider offers its own sizes, so one may lack a tier another has.
         raise UnknownResourceTier(
             f"This computer's provider does not offer the {tier!r} spec"
@@ -218,11 +219,6 @@ class ComputerSpecMixin:
                 "this one changed nothing"
             )
 
-    def _resource_tiers(self, computer: Mapping[str, Any]) -> Mapping[str, Any]:
-        return self._provider_settings(
-            computer["kind"], computer.get("provider_config")
-        ).resource_tiers
-
     async def _refuse_if_turn_active(
         self, computer_id: str, workspace_id: str | None = None
     ) -> None:
@@ -253,7 +249,7 @@ class ComputerSpecMixin:
             # Ahead of the same-tier shortcut: a running change persists its
             # target tier early, so a repeat would otherwise read as done.
             raise ComputerBusyError(SPEC_CHANGE_IN_PROGRESS)
-        if _spec_refusal(computer, tier, self._resource_tiers(computer)):
+        if _spec_refusal(computer, tier, self.settings_of(computer)):
             return True
         if computer.get("status") == ComputerStatus.RUNNING:
             await self._refuse_if_turn_active(str(computer["computer_id"]))
@@ -435,17 +431,16 @@ class ComputerSpecMixin:
             raise ValueError(f"Computer {computer_id} not found")
         owner_id = str(computer["user_id"])
         from src.server.services.platform_client import platform_gating_active
-        from src.server.dependencies.usage_limits import assert_spec_allowed
 
         if platform_gating_active():
+            held_to_totals = bool(await computer_allowance.applies(owner_id))
             await stack.enter_async_context(computer_capacity_lock(owner_id))
             computer = await get_computer(computer_id)
             if not computer:
                 raise ValueError(f"Computer {computer_id} not found")
-            await assert_spec_allowed(
-                owner_id,
-                tier,
-                current_tier=computer.get("resource_tier") or "standard",
+            await computer_allowance.assert_size_allowed(
+                owner_id, self.settings_of, tier, computer=computer,
+                held_to_totals=held_to_totals,
             )
         acquired = await stack.enter_async_context(
             self._machine_decision_lock(computer_id)
@@ -467,17 +462,17 @@ class ComputerSpecMixin:
         computer = await get_computer(computer_id)
         if not computer:
             raise ValueError(f"Computer {computer_id} not found")
-        tiers = self._resource_tiers(computer)
-        if _spec_refusal(computer, tier, tiers, claim_id=claim_id):
+        settings = self.settings_of(computer)
+        if _spec_refusal(computer, tier, settings, claim_id=claim_id):
             return computer
 
         # A disk shrink risks silently dropping files that don't fit the smaller
         # sandbox (restore is best-effort), so the guard travels as the disk the
         # backup has to fit, and None where the move cannot shrink it. Treat an
         # unknown current tier as a possible downgrade (data-safe).
-        current_tier = tiers.get(computer.get("resource_tier") or "standard")
-        target_disk = tiers[tier].disk
-        may_shrink = current_tier is None or target_disk < current_tier.disk
+        current = settings.size_of(computer.get("resource_tier") or "standard")
+        target_disk = settings.size_of(tier).disk
+        may_shrink = current is None or target_disk < current.disk
         await self._apply_spec_change(
             computer,
             tier=tier,
@@ -724,16 +719,9 @@ class ComputerSpecMixin:
                 )
                 gone = True
             else:
-                await self._sync_machine_assets(
-                    computer_id, user_id, session.sandbox, reusing_sandbox=True,
-                    origin_workspace_id=origin_workspace_id,
-                )
-                await self._save_kept_edits(
-                    session.sandbox, binding.user_id or user_id
-                )
-                await self._backup_machine_files_to_db(
-                    computer_id, strict=True, expected_sandbox_id=sandbox_id,
-                    session=session,
+                await self._back_up_started_sandbox(
+                    binding, session, sandbox_id,
+                    origin_workspace_id=origin_workspace_id, user_id=user_id,
                 )
             if disk_guard is not None:
                 await self._assert_machine_disk_fits(computer_id, disk_guard)
@@ -757,6 +745,23 @@ class ComputerSpecMixin:
                     exc_info=True,
                 )
         return gone
+
+    async def _back_up_started_sandbox(
+        self, binding: ComputerBinding, session: Session, sandbox_id: str, *,
+        origin_workspace_id: Any, user_id: str | None,
+    ) -> None:
+        """Back every file up from a sandbox started only to be replaced, once
+        its folders are in the layout the backup reads. Raises when any file
+        could not be saved."""
+        await self._sync_machine_assets(
+            binding.computer_id, user_id, session.sandbox, reusing_sandbox=True,
+            origin_workspace_id=origin_workspace_id,
+        )
+        await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
+        await self._backup_machine_files_to_db(
+            binding.computer_id, strict=True, expected_sandbox_id=sandbox_id,
+            session=session,
+        )
 
     async def _save_kept_edits(self, sandbox: Any, owner_id: str | None) -> None:
         """Adopt the skill edits set aside in the computer's shared tier
@@ -1086,7 +1091,7 @@ class ComputerSpecMixin:
             await provider.close()
 
     async def _assert_machine_disk_fits(
-        self, computer_id: str, target_disk_gib: int
+        self, computer_id: str, target_disk_gib: int, *, conn: Any = None
     ) -> None:
         """Refuse a downgrade whose backed-up files would not fit the target disk.
 
@@ -1096,7 +1101,7 @@ class ComputerSpecMixin:
         project that asked is how a two-project machine passes a downgrade its
         combined files cannot fit. Call before teardown.
         """
-        sizes = await get_live_project_sizes_for_computer(computer_id)
+        sizes = await get_live_project_sizes_for_computer(computer_id, conn=conn)
         # Each project's restore stages at most its own size, never a whole
         # window, and the base reserve already holds one window.
         staged = sorted(min(PULL_MAX_INFLIGHT_BYTES, s) for s in sizes)

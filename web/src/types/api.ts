@@ -1,6 +1,7 @@
 /** Core API types — User, Workspace, Thread, and response wrappers */
 
 import type { CommandFailureReason, CommandTool } from './commands';
+import type { ComputerAllowance, ComputerRunningCost } from './computers';
 import type { ArtifactCommentSendFields, ShareAudience } from './artifacts';
 import type { SharedThreadInfo } from './sharedWorkspaces';
 import type { ThreadPostFile } from './bots';
@@ -267,6 +268,12 @@ export interface WorkspaceQuota {
    * does. Absent from an older server, which is read as unknown.
    */
   computers?: WorkspaceCapacity | null;
+  /** What running a computer uses of the user's credits; absent where the
+   *  server says nothing of it. */
+  running_cost?: ComputerRunningCost | null;
+  /** Set for a user whose computers are held to totals; their sizes and count
+   *  of computers above are then null. */
+  allowance?: ComputerAllowance | null;
 }
 
 // --- Computer ---

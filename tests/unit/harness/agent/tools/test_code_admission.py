@@ -129,6 +129,8 @@ class TestSizing:
         assert code_slots_for_tier("performance", E2B_TIERS) == 2
         assert code_slots_for_tier("max", E2B_TIERS) == 2
         assert code_slots_for_tier("XLARGE", E2B_TIERS) == 4
+        # A size of the owner's own is its own cpu count.
+        assert code_slots_for_tier("c6-m8-d30", E2B_TIERS) == 6
 
     def test_an_unknown_tier_gets_the_most_restrictive_entry(self):
         """A tier this provider does not size is a row from another colour or a

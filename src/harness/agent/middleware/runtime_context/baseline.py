@@ -58,6 +58,7 @@ from harness.agent.middleware.runtime_context.durable import (
 from harness.agent.middleware.thinking_binding import holds_bound_thinking
 from harness.agent.middleware.runtime_context.epoch import (
     MEMORY_TIERS,
+    GROWING_MEMORY,
     OTHER_COMPUTERS,
     BaselineEpoch,
     Identity,
@@ -901,6 +902,8 @@ def _workspace_block(workspace: Workspace, role: AgentRole = "analyst") -> str:
         lines.append(f"Computer: {escape(computer, quote=False)}")
         if role != "chief_of_staff":
             lines.append(OTHER_COMPUTERS)
+    if workspace.memory:
+        lines.append(f"Memory: {workspace.memory}. {GROWING_MEMORY}")
     lines.extend(machine_lines(workspace, role))
     body = "\n".join(lines)
     return f"<workspace>\n{body}\n</workspace>"

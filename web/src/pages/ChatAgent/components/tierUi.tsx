@@ -11,7 +11,10 @@ import type { useTranslation } from 'react-i18next';
 import { isPlatformMode } from '@/config/hostMode';
 import type {
   ComputerProviderOption,
+  ComputerSize,
+  ComputerSizeId,
   ComputerTierSpec,
+  CustomSizeId,
   ResourceTier,
   WorkspaceCapacity,
   WorkspaceQuota,
@@ -34,14 +37,52 @@ export function knownTier(tier: unknown): ResourceTier | null {
   return TIER_ORDER.find((id) => id === tier) ?? null;
 }
 
-/** Coerce an unknown/legacy tier value to a known tier (defaults to standard). */
-export function normalizeTier(tier: unknown): ResourceTier {
-  return knownTier(tier) ?? 'standard';
+/** The numbers a custom size's id spells out, or null for anything else. */
+export function customSize(tier: unknown): ComputerSize | null {
+  const found = typeof tier === 'string' ? /^c(\d+)-m(\d+)-d(\d+)$/.exec(tier) : null;
+  return found && { cpu: Number(found[1]), memory_gib: Number(found[2]), disk_gib: Number(found[3]) };
 }
 
-/** Localized display name for a tier. */
-export function tierLabel(t: Translate, tier: ResourceTier): string {
-  return t(`workspace.tier.${tier}`);
+/** Coerce an unknown/legacy value to a size this build can show (defaults to standard). */
+export function normalizeTier(tier: unknown): ComputerSizeId {
+  return knownTier(tier) ?? (customSize(tier) ? (tier as CustomSizeId) : 'standard');
+}
+
+/** Localized display name for a size: its name, or the numbers of the user's own. */
+export function tierLabel(t: Translate, tier: ComputerSizeId): string {
+  const own = customSize(tier);
+  return own ? sizeFacts(t, own).join(' · ') : t(`workspace.tier.${tier as ResourceTier}`);
+}
+
+/** A size in three short numbers, for a line that says what it is of. */
+export function sizeFacts(t: Translate, size: ComputerSize): string[] {
+  return [
+    t('workspace.tierFact.cpu', '{{count}} vCPU', { count: size.cpu }),
+    t('workspace.tierFact.gb', '{{count}} GB', { count: size.memory_gib }),
+    t('workspace.tierFact.gb', '{{count}} GB', { count: size.disk_gib }),
+  ];
+}
+
+/** The numbers of `tier` on a provider, alone; null while its named sizes are unknown. */
+export function sizeOf(specs: readonly ComputerTierSpec[], tier: ComputerSizeId): ComputerSize | null {
+  const named = specs.find((s) => s.tier === tier);
+  return customSize(tier) ?? (named ? { cpu: named.cpu, memory_gib: named.memory_gib, disk_gib: named.disk_gib } : null);
+}
+
+/** Whether `other` fits in `size`. */
+export function sizeHolds(size: ComputerSize, other: ComputerSize): boolean {
+  return size.cpu >= other.cpu && size.memory_gib >= other.memory_gib && size.disk_gib >= other.disk_gib;
+}
+
+/**
+ * Whether the named size `tier` is a step up from `from`. Two names compare by
+ * their order; from a size of the user's own, only one it fits in is.
+ */
+export function isLargerTier(specs: readonly ComputerTierSpec[], tier: ResourceTier, from: ComputerSizeId): boolean {
+  const own = customSize(from);
+  if (!own) return TIER_ORDER.indexOf(tier) > TIER_ORDER.indexOf(from as ResourceTier);
+  const size = sizeOf(specs, tier);
+  return !!size && sizeHolds(size, own);
 }
 
 /** The sizes a picker shows, and what each one is when the server said. */
@@ -57,7 +98,7 @@ export interface TierOffer {
  */
 export function offeredTiers(
   provider: ComputerProviderOption | null | undefined,
-  current: ResourceTier | null = null,
+  current: ComputerSizeId | null = null,
 ): TierOffer {
   const specs = provider?.tiers;
   return {
@@ -79,7 +120,7 @@ export function tierCapacity(
 }
 
 /**
- * The quota as a spec change on a computer at `current` reads it. A plan has
+ * The quota as a spec change on a computer counted as `current` reads it. A plan has
  * one slot for a computer bigger than Small, open at any size up to its
  * largest, and every larger size counts the computers held in it. A computer
  * already there gives its slot up as it moves, so each limited size reads one
@@ -109,6 +150,29 @@ export function tierBlockReason(capacity: WorkspaceCapacity | null | undefined):
   if (!isPlatformMode || !capacity) return null;
   if (capacity.limit === 0) return 'not_on_plan';
   return capacity.limit > 0 && capacity.used >= capacity.limit ? 'used_up' : null;
+}
+
+/**
+ * The named size a plan counts `tier` as, as the server's gate has it. A plan
+ * opens sizes by name, so one of the user's own counts as the smallest with
+ * its CPU and memory, or the largest where none has them. Disk opens nothing:
+ * it is paid for where the provider charges for it.
+ */
+export function countedTier(offer: TierOffer, tier: ComputerSizeId): ResourceTier {
+  const own = customSize(tier);
+  return own ? countedSize(offer, own) : (tier as ResourceTier);
+}
+
+function countedSize(offer: TierOffer, size: ComputerSize): ResourceTier {
+  return offer.tiers.find((id) => {
+    const named = sizeOf(offer.specs, id);
+    return named && named.cpu >= size.cpu && named.memory_gib >= size.memory_gib;
+  }) ?? offer.tiers.at(-1) ?? 'standard';
+}
+
+/** Why the plan keeps a size closed, or null when it is open. */
+export function sizeBlockReason(offer: TierOffer, quota: WorkspaceQuota | null | undefined, size: ComputerSize) {
+  return tierBlockReason(tierCapacity(quota, countedSize(offer, size)));
 }
 
 export function isTierBlocked(capacity: WorkspaceCapacity | null | undefined): boolean {
@@ -149,7 +213,7 @@ export function largerSlot(quota: WorkspaceQuota | null | undefined): WorkspaceC
  * so the row says what the machine will be. None while that is unknown:
  * a name with no numbers beats numbers that may be wrong.
  */
-export function tierFacts(t: Translate, spec: ComputerTierSpec | undefined): string[] | undefined {
+export function tierFacts(t: Translate, spec: ComputerSize | null | undefined): string[] | undefined {
   if (!spec) return undefined;
   return [
     t('workspace.tierFact.cpu', '{{count}} vCPU', { count: spec.cpu }),

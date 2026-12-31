@@ -27,6 +27,7 @@ from src.server.database import abandoned_sandboxes
 from src.server.database.computer import (
     clear_computer_disk,
     get_computer,
+    set_computer_resource_tier,
     touch_computer_starting,
     try_bind_computer_provider_ref,
 )
@@ -137,7 +138,7 @@ class ComputerResizeCopyMixin:
         old: str,
         *,
         tier: str,
-        claim_id: str,
+        claim_id: str | None,
         start_claim: StartClaim,
         rests: bool,
     ) -> dict[str, Any]:
@@ -151,6 +152,10 @@ class ComputerResizeCopyMixin:
         this, a killed process included, nothing is left behind. So a copy
         that is not taken is not deleted here, where the row could only be
         read, and not a bind still landing.
+
+        ``claim_id`` is the size change's own claim, which has written the tier
+        already. A start that takes a lapsed size back passes None, and the
+        tier lands with the copy.
         """
         computer_id, kind = binding.computer_id, binding.kind
         sandbox = Sandbox(
@@ -175,7 +180,8 @@ class ComputerResizeCopyMixin:
                 )
                 if rests:
                     await copy.stop(force=True)
-            await self._assert_spec_claim_owned(computer_id, claim_id)
+            if claim_id is not None:
+                await self._assert_spec_claim_owned(computer_id, claim_id)
             async with get_db_connection() as conn, conn.transaction():
                 row = await try_bind_computer_provider_ref(
                     computer_id,
@@ -193,6 +199,8 @@ class ComputerResizeCopyMixin:
                     raise ComputerBusyError(
                         "This computer changed while its size was changing; retry"
                     )
+                if claim_id is None:
+                    await set_computer_resource_tier(computer_id, tier, conn=conn)
                 await abandoned_sandboxes.record(
                     kind, old, "replaced by its copy at another size", conn=conn
                 )

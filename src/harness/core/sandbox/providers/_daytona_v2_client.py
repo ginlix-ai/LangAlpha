@@ -8,11 +8,13 @@ only offers to read into memory or onto the server's disk.
 from __future__ import annotations
 
 import contextvars
+import os
+from datetime import datetime
 from typing import Any
 
 import httpx
 import structlog
-from daytona import AsyncDaytona, DaytonaConfig
+from daytona import DEFAULT_V2_API_URL, AsyncDaytona, DaytonaConfig
 from daytona.v2.errors import (
     ClientTimeoutError,
     ConnectionError as DaytonaConnectionError,
@@ -26,6 +28,7 @@ from harness.core.sandbox.providers._client_lifetime import close_when_dropped
 from harness.core.sandbox.runtime import (
     SandboxFailureKind,
     SandboxGoneError,
+    SandboxRateLimitedError,
     SandboxTransientError,
 )
 
@@ -55,6 +58,8 @@ class DaytonaV2Connection:
             AsyncDaytona, DaytonaConfig(api_key=api_key, request_timeout=CALL_TIMEOUT_S)
         )
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(_STREAM_IDLE_S))
+        self._api_key = api_key
+        self._bills: str | None = None
         self._finalizer = close_when_dropped(self, _Closer(self._root, self._http))
 
     @property
@@ -64,6 +69,32 @@ class DaytonaV2Connection:
     @property
     def http(self) -> httpx.AsyncClient:
         return self._http
+
+    async def bill(self, sandbox_id: str, since: datetime, until: datetime) -> dict[str, Any]:
+        """One sandbox's bill from *since* to *until*, as Daytona gives it.
+
+        The SDK has no call for it. Its address is the API's own to say, so the
+        key goes to no host the API does not name.
+        """
+        if self._bills is None:
+            api = os.environ.get("DAYTONA_V2_API_URL", "").rstrip("/") or DEFAULT_V2_API_URL
+            self._bills = (await self._get(f"{api}/config")).get("analytics_url")
+            if not self._bills:
+                raise RuntimeError("this Daytona deployment publishes no bills")
+        return await self._get(
+            f"{self._bills.rstrip('/')}/usage/spending/sandboxes/{sandbox_id}",
+            params={"from": since.isoformat(), "to": until.isoformat()},
+            headers={"Authorization": f"Bearer {self._api_key}"},
+        )
+
+    async def _get(self, url: str, **options: Any) -> dict[str, Any]:
+        response = await self._http.get(url, **options)
+        if response.status_code == 429:
+            raise SandboxRateLimitedError("Daytona refused the read for its rate limit")
+        if response.status_code in (401, 403):
+            raise PermissionError("the Daytona API key lacks the read:spending permission")
+        response.raise_for_status()
+        return response.json()
 
     async def close(self) -> None:
         self._finalizer.detach()

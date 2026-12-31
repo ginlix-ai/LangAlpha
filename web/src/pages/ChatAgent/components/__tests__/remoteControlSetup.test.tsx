@@ -289,7 +289,7 @@ describe('turning it on', () => {
       files_backup: true,
       resource_tier: 'standard',
       kind: 'ssh',
-    });
+    }, null);
   });
 
   it("goes back to the disclosure quietly when the user cancels the app's own confirmation", async () => {

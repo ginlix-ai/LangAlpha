@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/utils';
@@ -123,7 +123,7 @@ describe('CreateComputerDialog, a first computer', () => {
     expect(radio('Automatic')).not.toBeChecked();
     expect(radio('Small')).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' });
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' }, null);
   });
 
   it('keeps Small when it was clicked before the list answered', async () => {
@@ -189,7 +189,7 @@ describe('CreateComputerDialog, sizes', () => {
     expect(screen.queryByRole('radio', { name: /^Extra Large/ })).not.toBeInTheDocument();
     expect(radio('Small')).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' });
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' }, null);
   });
 
   it('shows the three base sizes by name alone when the server does not list them', async () => {
@@ -352,7 +352,7 @@ describe('CreateComputerDialog, the providers', () => {
     open();
 
     const group = await screen.findByRole('radiogroup', { name: 'Provider' });
-    expect(group).toHaveClass('@sm:grid-cols-2');
+    expect(group).toHaveClass('grid-cols-2');
     expect(group).not.toHaveClass('@md:grid-cols-3');
   });
 });
@@ -448,7 +448,7 @@ describe('CreateComputerDialog, a size on another provider', () => {
     expect(radio('Extra Large')).toBeChecked();
     expect(screen.queryByTestId('create-computer-tier-elsewhere')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' });
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' }, null);
   });
 
   it('takes the size the hint switches to as a pick on a first computer', async () => {
@@ -462,7 +462,7 @@ describe('CreateComputerDialog, a size on another provider', () => {
     expect(radio('Automatic')).not.toBeChecked();
     expect(radio('Extra Large')).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' });
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' }, null);
   });
 
   it('keeps the upgrade line when no other provider runs a bigger size the plan allows', async () => {
@@ -514,5 +514,90 @@ describe('CreateComputerDialog, at the computer cap', () => {
     expect(radio('Daytona')).toBeEnabled();
     expect(radio('Daytona')).toBeChecked();
     expect(screen.getByRole('button', { name: 'Create computer' })).toBeEnabled();
+  });
+});
+
+describe("CreateComputerDialog, a size of the user's own", () => {
+  const SIZED: ComputerProviderOption = {
+    ...E2B, is_default: true, sizes: { cpu: [1, 2, 4], memory_gib: [2, 4, 6, 8], disk_gib: [5, 10, 20] },
+  };
+  beforeEach(() => mockProviders.mockResolvedValue({ providers: [SIZED] }));
+
+  async function slide(name: RegExp, notch: number) {
+    fireEvent.change(await screen.findByRole('slider', { name }), { target: { value: String(notch) } });
+  }
+  const create = () => screen.getByRole('button', { name: 'Create computer' });
+
+  it('sends the numbers where no name is them, and the name where one is', async () => {
+    const user = userEvent.setup();
+    const onSubmit = open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await slide(/Memory/, 2);
+    await user.click(create());
+    expect(onSubmit).toHaveBeenLastCalledWith({ spec: { cpu: 2, memory_gib: 6, disk_gib: 10 } }, null);
+
+    await slide(/Memory/, 3);
+    await user.click(create());
+    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'max' }, null);
+  });
+
+  it('takes a named pick to another provider by its name, whose numbers are that provider\'s own', async () => {
+    mockProviders.mockResolvedValue({ providers: [SIZED, {
+      ...DAYTONA, is_default: false, sizes: SIZED.sizes,
+      tiers: [BASE_SPECS[0], { tier: 'performance', cpu: 2, memory_gib: 6, disk_gib: 10 }],
+    }] });
+    const user = userEvent.setup();
+    const onSubmit = open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await user.click(radio('Daytona'));
+    await user.click(create());
+    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'performance', kind: 'daytona' }, null);
+  });
+
+  it('holds a named size the plan keeps closed, however it was reached', async () => {
+    mockQuota.mockResolvedValue({ ...OPEN_QUOTA, max: { used: 0, limit: 0 }, xlarge: { used: 0, limit: 0 } });
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await slide(/Memory/, 3);
+    await waitFor(() => expect(create()).toBeDisabled());
+  });
+
+  it('counts it as the smallest named size with its CPU and memory, and stops where the plan lacks that', async () => {
+    mockQuota.mockResolvedValue({ ...OPEN_QUOTA, xlarge: { used: 0, limit: 0 } });
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await slide(/Memory/, 2);
+    // Only Extra Large has 20 GB of disk by name, and disk needs no bigger plan.
+    await slide(/Disk/, 2);
+    expect(create()).toBeEnabled();
+    // Only Extra Large has four vCPU.
+    await slide(/CPU/, 2);
+    await waitFor(() => expect(create()).toBeDisabled());
+    expect(screen.getByText('Larger than your plan includes')).toBeInTheDocument();
+  });
+});
+
+describe('CreateComputerDialog, a refusal of the size form', () => {
+  const footer = () => document.querySelector('[data-slot="dialog-footer"]')!;
+  const refused = (props: { error?: string; nameError?: string }) => {
+    mockProviders.mockResolvedValue({ providers: [{ ...E2B, is_default: true, sizes: { cpu: [1, 2], memory_gib: [2, 4], disk_gib: [5, 10] } }] });
+    renderWithProviders(<CreateComputerDialog onClose={() => {}} onSubmit={() => {}} busy={false} error={null} {...props} />);
+  };
+
+  // A line in the body pushes the form out of its panel.
+  it('is said beside the buttons', async () => {
+    refused({ error: 'Out of credits.' });
+    await screen.findByRole('slider', { name: 'CPU' });
+    expect(footer()).toContainElement(screen.getByRole('alert'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Out of credits.');
+  });
+
+  it('of the name still describes the field', async () => {
+    refused({ nameError: 'Name taken.' });
+    await screen.findByRole('slider', { name: 'CPU' });
+    expect(footer()).toContainElement(screen.getByRole('alert'));
+    expect(screen.getByRole('textbox')).toHaveAccessibleDescription('Name taken.');
   });
 });

@@ -13,7 +13,12 @@ import pytest
 from harness.core.sandbox.runtime import DiskCopyTooLarge
 from src.server.contracts.computer_errors import ComputerBusyError, DiskTooSmallError
 from src.server.database import abandoned_sandboxes
-from src.server.database.computer import create_computer, get_computer, update_computer_status
+from src.server.database.computer import (
+    create_computer,
+    get_computer,
+    try_claim_computer_for_start,
+    update_computer_status,
+)
 from src.server.services.computer_manager import _resize_copy
 from tests.integration.test_computer_spec_concurrency import _manager
 
@@ -173,3 +178,40 @@ async def test_a_copy_cut_short_is_left_to_the_sweep(resize):
     assert isinstance(done.error, asyncio.CancelledError)
     assert done.at == ("stopped", OLD, "standard")
     assert (done.deleted, done.swept) == ([], [NEW])
+
+
+async def test_a_start_that_takes_a_size_back_writes_it_with_the_copy(
+    seed_user, test_db_pool, monkeypatch
+):
+    computer_id = str(
+        (await create_computer(seed_user["user_id"], kind=KIND, name="Lapsed"))["computer_id"]
+    )
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='stopped', provider_ref=%s, resource_tier='performance'"
+            " WHERE computer_id=%s",
+            (OLD, computer_id),
+        )
+    claimed = await try_claim_computer_for_start(computer_id, from_status="stopped")
+
+    async def create_copy_of(ref, *, tier, on_created):
+        await on_created(NEW)
+        return SimpleNamespace(id=NEW)
+
+    sandbox = SimpleNamespace(config=None, close=AsyncMock(), create_copy_of=create_copy_of)
+    monkeypatch.setattr(_resize_copy, "Sandbox", MagicMock(return_value=sandbox))
+    monkeypatch.setattr(_resize_copy, "certify_platform_secrets", AsyncMock(return_value=7))
+    manager = _manager()
+    monkeypatch.setattr(manager, "_core_config_for", MagicMock())
+    monkeypatch.setattr(manager, "_destroy_sandbox", AsyncMock())
+
+    await manager._swap_for_copy(
+        manager._binding_from_computer("", claimed), OLD, tier="standard", claim_id=None,
+        start_claim=claimed["start_claim_id"], rests=False,
+    )
+
+    row = await get_computer(computer_id)
+    assert (row["status"], row["provider_ref"], row["resource_tier"]) == (
+        "starting", NEW, "standard"
+    )
+    assert not await abandoned_sandboxes.is_recorded(KIND, OLD)

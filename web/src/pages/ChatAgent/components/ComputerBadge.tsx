@@ -13,7 +13,7 @@ import { useHereT } from '@/lib/hereT';
 import type { Computer } from '@/types/api';
 
 import { underRemoteControl } from '../utils/underRemoteControl';
-import { machineArtOf } from './machineArt/machine';
+import { isMacArt, machineArtOf } from './machineArt/machine';
 import { providerLabel, providerManagesSpec } from './providerUi';
 import { knownEffectiveTier } from './specChangeUi';
 import { tierLabel } from './tierUi';
@@ -48,9 +48,9 @@ export function computerIdentity(t: Translate, computer: BadgeComputer, isThisMa
     if (computer.kind === 'local') {
       // A Mac by what the machine said of itself, as its drawing is.
       const label = providerLabel(computer.kind, t);
-      return machineArtOf(computer) === 'linux'
-        ? { kind: 'ssh', label, icon: Terminal, size: null }
-        : { kind: 'thisMac', label, icon: Laptop, size: null };
+      return isMacArt(machineArtOf(computer))
+        ? { kind: 'thisMac', label, icon: Laptop, size: null }
+        : { kind: 'ssh', label, icon: Terminal, size: null };
     }
     if (isThisMac) {
       return { kind: 'thisMac', label: t('computer.remoteControl.thisMacBadge', 'This Mac'), icon: Laptop, size: null };

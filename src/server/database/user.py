@@ -635,6 +635,18 @@ async def read_feature_overrides(user_id: str) -> dict[str, Any]:
         return row[0] if row and isinstance(row[0], dict) else {}
 
 
+async def users_with_feature_override(key: str) -> list[str]:
+    """Everyone whose override turns ``key`` on."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT user_id FROM user_preferences"
+            " WHERE other_preference -> 'feature_overrides' -> %s = 'true'::jsonb"
+            " ORDER BY user_id",
+            (key,),
+        )
+        return [row[0] for row in await cur.fetchall()]
+
+
 async def invalidate_user_prefs_cache(user_id: str) -> None:
     """Delete the cached ``get_user_preferences`` result so the next call hits the DB."""
     from src.utils.cache.redis_cache import get_cache_client

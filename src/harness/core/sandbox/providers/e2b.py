@@ -30,6 +30,7 @@ from e2b.connection_config import ConnectionConfig
 
 from harness.config.core import E2BConfig, PlatformSecretDefinition, ResourceTier
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
+from harness.core.sandbox._defaults import sandbox_thread_env
 from harness.core.sandbox.providers._image_recipe import (
     BASE_IMAGE,
     Copy,
@@ -95,6 +96,14 @@ _WARM_IMPORTS = (
     "pydantic",
 )
 _WARM_DONE = "/tmp/.warm-done"
+
+
+def _warmed(builder: Any) -> Any:
+    """``builder`` with the warm-up as its start command."""
+    # ";" rather than "&&": a module that fails to import costs only its
+    # warm-up, while a ready check that never passes would fail the build.
+    warm = f"python3 -c 'import {', '.join(_WARM_IMPORTS)}'; touch {_WARM_DONE}"
+    return builder.set_start_cmd(warm, f"test -f {_WARM_DONE}")
 
 
 class E2BProvider(SandboxProvider):
@@ -168,7 +177,8 @@ class E2BProvider(SandboxProvider):
         """Create a sandbox from the tier's template, never from a bare image.
 
         E2B fixes cpu and memory when a template is built, so each tier has its
-        own template. An unknown (removed-from-config) tier runs at the default
+        own template, a custom size included, built at the first create that
+        asks for it. An unknown (removed-from-config) tier runs at the default
         tier's size so the workspace stays recoverable. Without its template a
         create fails rather than fall back: E2B's base image lacks what the
         dependency install assumes (``uv``, the apt packages), and a computer
@@ -179,15 +189,6 @@ class E2BProvider(SandboxProvider):
         Secret, which later rotations and renames reach without the env.
         Whether its ports take public traffic is also fixed here, for good.
         """
-        envs = {**TLS_TRUST_ENV, **(env_vars or {})}
-        network: dict[str, Any] = {}
-        if platform_secret_bindings:
-            envs.update({k: secret_marker(k) for k in platform_secret_bindings})
-            network["rules"] = egress_rules(
-                platform_secret_bindings, self._secret_routes
-            )
-        if not self._config.public_traffic:
-            network["allow_public_traffic"] = False
         choice = resolve_tier(
             tier,
             default_tier=self._config.default_tier,
@@ -199,6 +200,16 @@ class E2BProvider(SandboxProvider):
             tier_name = self._config.default_tier
             preset = self._config.resource_tiers[tier_name]
 
+        # The template's own variables reach its build and no sandbox.
+        envs = {**TLS_TRUST_ENV, **sandbox_thread_env(preset.cpu), **(env_vars or {})}
+        network: dict[str, Any] = {}
+        if platform_secret_bindings:
+            envs.update({k: secret_marker(k) for k in platform_secret_bindings})
+            network["rules"] = egress_rules(
+                platform_secret_bindings, self._secret_routes
+            )
+        if not self._config.public_traffic:
+            network["allow_public_traffic"] = False
         packages = mcp_packages or []
         window = _window(
             auto_stop_minutes,
@@ -409,10 +420,24 @@ class E2BProvider(SandboxProvider):
                     builder = builder.copy(source, f"{step.dest}/{name}", user="root")
             else:
                 builder = builder.set_workdir(step.path)
-        # ";" rather than "&&": a module that fails to import costs only its
-        # warm-up, while a ready check that never passes would fail the build.
-        warm = f"python3 -c 'import {', '.join(_WARM_IMPORTS)}'; touch {_WARM_DONE}"
-        return builder.set_start_cmd(warm, f"test -f {_WARM_DONE}")
+        return _warmed(builder)
+
+    async def _build_custom_template(self, name: str, base: str, preset: ResourceTier) -> str:
+        """Build a custom size's template from ``base``, the default tier's, and return its name.
+
+        Every size's image holds the same files, so this is the default tier's
+        ready template at another size, which builds in under a minute where
+        the recipe takes several.
+        Built whatever ``template_auto_create`` says, which is about recipes:
+        no script can build ahead for a size its owner has yet to pick.
+        """
+        definition = _warmed(
+            self._client.AsyncTemplate()
+            .from_template(base)
+            .set_user("root")
+            .set_workdir(self._working_dir)
+        )
+        return await self._build(definition, name, preset=preset)
 
     async def template_status(self, name: str) -> str | None:
         """``ready``, ``building``, ``waiting`` or ``error``; None when never built.
@@ -498,7 +523,23 @@ class E2BProvider(SandboxProvider):
         skip_cache: bool = False,
     ) -> str:
         """Build the tier's template and return its name; takes minutes."""
-        name = self.template_name(mcp_packages, tier=tier, preset=preset)
+        return await self._build(
+            self.template_definition(mcp_packages, preset=preset),
+            self.template_name(mcp_packages, tier=tier, preset=preset),
+            preset=preset,
+            on_log=on_log,
+            skip_cache=skip_cache,
+        )
+
+    async def _build(
+        self,
+        definition: Any,
+        name: str,
+        *,
+        preset: ResourceTier,
+        on_log: Callable[[Any], None] | None = None,
+        skip_cache: bool = False,
+    ) -> str:
         logger.info(
             "Building E2B template",
             template=name,
@@ -507,7 +548,7 @@ class E2BProvider(SandboxProvider):
             disk_gib=preset.disk,
         )
         await self._client.AsyncTemplate.build(
-            self.template_definition(mcp_packages, preset=preset),
+            definition,
             name,
             cpu_count=preset.cpu,
             memory_mb=preset.memory * 1024,
@@ -552,14 +593,25 @@ class E2BProvider(SandboxProvider):
             return name
         if status in _IN_PROGRESS:
             raise SandboxTransientError(f"E2B template {name} is still building")
-        if not self._config.template_auto_create:
+        custom = tier not in self._config.resource_tiers
+        if not custom and not self._config.template_auto_create:
             raise RuntimeError(
                 f"E2B template {name} is not built; run `make e2b-templates` "
                 "or set sandbox.e2b.template_auto_create"
             )
         if status == "error":
             logger.warning("Last E2B template build failed; rebuilding", template=name)
+        base = None
+        if custom:
+            default = self._config.default_tier
+            base = await self._ensure_template(
+                mcp_packages, tier=default, preset=self._config.resource_tiers[default]
+            )
+            # Named after what it is built from, which may be an older toolset's.
+            name = str(wanted.tagged_as(base))
         try:
+            if base is not None:
+                return await self._build_custom_template(name, base, preset)
             return await self.build_template(mcp_packages, tier=tier, preset=preset)
         except Exception:
             # Another process can start the same build between the check and

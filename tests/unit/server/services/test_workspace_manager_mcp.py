@@ -21,6 +21,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from harness.config.core import DaytonaConfig
+
 from harness.core.sandbox.asset_gate import AssetGate
 from src.server.models.computer import ComputerStatus
 
@@ -2007,11 +2009,14 @@ class TestSetComputerSpecDiskGuard:
     @staticmethod
     def _config_with_tiers():
         config = _make_config()
-        config.sandbox.daytona.resource_tiers = {
-            "standard": MagicMock(cpu=1, memory=1, disk=3),
-            "performance": MagicMock(cpu=2, memory=4, disk=5),
-            "max": MagicMock(cpu=4, memory=8, disk=10),
-        }
+        config.sandbox.daytona = DaytonaConfig(
+            api_key="test",
+            resource_tiers={
+                "standard": {"cpu": 1, "memory": 1, "disk": 3},
+                "performance": {"cpu": 2, "memory": 4, "disk": 5},
+                "max": {"cpu": 4, "memory": 8, "disk": 10},
+            },
+        )
         config.to_core_config.return_value.sandbox.daytona = config.sandbox.daytona
         return config
 
@@ -2078,7 +2083,7 @@ class TestSetComputerSpecDiskGuard:
 
         # Backed up (for fresh sizes) but the live sandbox is never torn down.
         wm._backup_machine_files_to_db.assert_awaited_once()
-        mock_sizes.assert_awaited_once_with(computer_id)
+        mock_sizes.assert_awaited_once_with(computer_id, conn=None)
         wm._recover_sandbox.assert_not_awaited()
         wm._clear_session.assert_not_awaited()
         wm._destroy_sandbox.assert_not_awaited()

@@ -492,7 +492,14 @@ def mock_computer_manager():
     The router imports the manager inside each handler, so a test patches
     ``src.server.app.computers._computer_manager`` to return this.
     """
+    from harness.config.core import DaytonaConfig
+
     manager = AsyncMock()
+    # Plain methods on the manager, which an AsyncMock would make coroutines.
+    manager.settings_of = MagicMock(return_value=DaytonaConfig())
+    manager.named_tier = MagicMock(
+        side_effect=lambda c: (c or {}).get("resource_tier")
+    )
     manager.get_session_for_computer = AsyncMock()
     manager.start_computer = AsyncMock()
     manager.stop_computer = AsyncMock()

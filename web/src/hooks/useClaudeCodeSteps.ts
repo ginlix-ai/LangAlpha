@@ -26,10 +26,11 @@ import { useAccount, useRule } from '@/hooks/useAccount';
 import { RULE } from '@/lib/accountRules';
 import { PLAN_URL } from '@/config/supportLinks';
 import { CLAUDE_CODE_CHOICE_URL, CLAUDE_CODE_FEATURE, CLAUDE_CODE_MIN_TIER, CLEARED_BY_STEPS } from '@/lib/claudeCode';
+import { fitTier, planTooSmall } from '@/pages/ChatAgent/components/computerAllowance';
 import { providerManagesSpec } from '@/pages/ChatAgent/components/providerUi';
 import { activeSpecChange, effectiveTier, smallerThan } from '@/pages/ChatAgent/components/specChangeUi';
 import {
-  TIER_ORDER, isTierBlocked, needsBiggerPlan, normalizeTier, offeredTiers, quotaForSpecChange, tierCapacity, tierLabel,
+  TIER_ORDER, countedTier, isTierBlocked, normalizeTier, offeredTiers, quotaForSpecChange, tierCapacity, tierLabel,
 } from '@/pages/ChatAgent/components/tierUi';
 import { primaryComputer, useComputerProviders, useComputers } from '@/pages/ChatAgent/hooks/useComputers';
 import { useTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
@@ -82,25 +83,27 @@ export function useClaudeCodeSteps({ enabled = true }: { enabled?: boolean } = {
   const { data: providers, isLoading: providersLoading } = useComputerProviders({ enabled: enabled && cloudHome });
   const { user, isLoading: userLoading } = useUser({ enabled });
   const hasPlanStep = !!PLAN_URL;
-  const slotQuota = home ? quotaForSpecChange(quota, normalizeTier(home.resource_tier)) : null;
-  const needsPlan = hasPlanStep && cloudHome && needsBiggerPlan(slotQuota, CLAUDE_CODE_MIN_TIER);
-
-  const change = home ? activeSpecChange(home) : null;
-  const medium: ClaudeCodeSteps['medium']['state'] = home && change && !smallerThan(home, CLAUDE_CODE_MIN_TIER) ? 'running'
-    : home && !smallerThan(home, CLAUDE_CODE_MIN_TIER) ? 'done'
-      : needsPlan || change ? 'locked' : 'active';
   const provider = home ? providers?.providers.find((p) => p.kind === home.kind) : undefined;
+  const slotQuota = home ? quotaForSpecChange(quota, countedTier(offeredTiers(provider), normalizeTier(home.resource_tier))) : null;
+  // For a user held to totals, no named size has a count: what each comes to decides.
+  const fitOf = (tier: ResourceTier) => (home ? fitTier(quota, list?.computers ?? [], home, offeredTiers(provider).specs, tier) : null);
+  const minFit = fitOf(CLAUDE_CODE_MIN_TIER);
+  const needsPlan = hasPlanStep && cloudHome && planTooSmall(slotQuota, CLAUDE_CODE_MIN_TIER, minFit);
+  const change = home ? activeSpecChange(home) : null;
+  const medium: ClaudeCodeSteps['medium']['state'] = home && change && !smallerThan(home, CLAUDE_CODE_MIN_TIER, provider) ? 'running'
+    : home && !smallerThan(home, CLAUDE_CODE_MIN_TIER, provider) ? 'done'
+      : needsPlan || change ? 'locked' : 'active';
   const builds = offeredTiers(provider).tiers;
   const size = [...builds].reverse().find((tier) => {
     if (TIER_ORDER.indexOf(tier) < TIER_ORDER.indexOf(CLAUDE_CODE_MIN_TIER)) return false;
     // Above the minimum only on a size the plan is known to open: a server
     // that reports no quota, or none for that size, says nothing about it.
     const capacity = tierCapacity(slotQuota, tier);
-    return tier === CLAUDE_CODE_MIN_TIER || (!!capacity && !isTierBlocked(capacity));
+    return tier === CLAUDE_CODE_MIN_TIER || fitOf(tier)?.block === null || (!!capacity && !isTierBlocked(capacity));
   }) ?? CLAUDE_CODE_MIN_TIER;
   const mediumReachable = medium === 'done' || medium === 'running' || (
     !!home && offeredTiers(provider, effectiveTier(home)).tiers.includes(CLAUDE_CODE_MIN_TIER)
-    && (needsPlan || !isTierBlocked(tierCapacity(slotQuota, CLAUDE_CODE_MIN_TIER)))
+    && (needsPlan || (!isTierBlocked(tierCapacity(slotQuota, CLAUDE_CODE_MIN_TIER)) && minFit?.block?.why !== 'size'))
   );
   const tokenDone = custody?.mode === 'stored' && status.saved;
   const token: ClaudeCodeSteps['token']['state'] = tokenDone ? 'done'

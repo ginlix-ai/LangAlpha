@@ -6,11 +6,13 @@
 import { useTranslation } from 'react-i18next';
 
 import { isPlatformMode } from '@/config/hostMode';
-import type { ResourceTier, WorkspaceCapacity, WorkspaceQuota } from '@/types/api';
+import type { ComputerSizeId, ResourceTier, WorkspaceCapacity, WorkspaceQuota } from '@/types/api';
 
 import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
 import {
+  countedTier,
   isTierBlocked,
+  knownTier,
   largerSlot,
   tierBlockReason,
   tierCapacity,
@@ -23,7 +25,8 @@ import {
 interface TierRadioGroupProps {
   /** The sizes on offer, from {@link offeredTiers}. */
   offer: TierOffer;
-  value: ResourceTier;
+  /** None is checked for a size of the user's own. */
+  value: ComputerSizeId;
   onChange: (tier: ResourceTier) => void;
   /** Shown above the rows, and the group's accessible name. */
   label: string;
@@ -34,7 +37,7 @@ interface TierRadioGroupProps {
    * note, and is never disabled: re-selecting it consumes no new slot,
    * mirroring the backend's skip.
    */
-  currentTier?: ResourceTier | null;
+  currentTier?: ComputerSizeId | null;
   /**
    * An option ahead of the sizes for leaving the size to the plan, for a
    * computer the server sizes by it. `checked` while it is the selection,
@@ -44,7 +47,7 @@ interface TierRadioGroupProps {
 }
 
 /** The automatic option's value, which no tier can be. */
-const AUTOMATIC = 'automatic';
+export const AUTOMATIC = 'automatic';
 
 /**
  * The tier picker, one row per size. In platform mode a size the plan
@@ -74,9 +77,6 @@ export function TierRadioGroup({
       disabled: id !== currentTier && isTierBlocked(capacity),
     };
   });
-  // A computer already bigger than Small holds the slot itself, and the rows
-  // say what it can move to.
-  const slot = isPlatformMode && (currentTier ?? 'standard') === 'standard' ? largerSlot(quota) : null;
   const options: RadioCardOption<ResourceTier | typeof AUTOMATIC>[] = automatic
     ? [{ value: AUTOMATIC, title: t('computers:computer.tierAutomatic', 'Automatic (follows your plan)'), disabled: false }, ...sizes]
     : sizes;
@@ -84,17 +84,27 @@ export function TierRadioGroup({
     <div className="flex flex-col gap-1.5">
       <RadioCardGroup
         options={options}
-        value={automatic?.checked ? AUTOMATIC : value}
+        value={automatic?.checked ? AUTOMATIC : knownTier(value)}
         onChange={(choice) => (choice === AUTOMATIC ? automatic?.onSelect() : onChange(choice))}
         label={label}
         layout="rows"
       />
-      {slot && (
-        <p className="text-xs" data-testid="tier-slot" style={{ color: 'var(--color-text-tertiary)' }}>
-          {slotLine(t, slot)}
-        </p>
-      )}
+      <SlotNote quota={quota} currentTier={currentTier && countedTier(offer, currentTier)} />
     </div>
+  );
+}
+
+/** What is left of the plan's slot for larger computers, or nothing where there is nothing to say. */
+export function SlotNote({ quota, currentTier = null }: { quota?: WorkspaceQuota | null; currentTier?: ComputerSizeId | null }) {
+  const { t } = useTranslation();
+  // A computer already bigger than Small holds the slot itself, and the sizes
+  // say what it can move to.
+  const slot = isPlatformMode && (currentTier ?? 'standard') === 'standard' ? largerSlot(quota) : null;
+  if (!slot) return null;
+  return (
+    <p className="text-xs" data-testid="tier-slot" style={{ color: 'var(--color-text-tertiary)' }}>
+      {slotLine(t, slot)}
+    </p>
   );
 }
 

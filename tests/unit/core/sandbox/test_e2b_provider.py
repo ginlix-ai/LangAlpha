@@ -9,6 +9,7 @@ than an error.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from e2b import (
+    E2B,
     AuthenticationException,
     BuildException,
     FileNotFoundException,
@@ -31,6 +33,7 @@ from e2b import (
 from e2b.api.client.models import TemplateBuildStatus
 
 from harness.config.core import E2BConfig, PlatformSecretDefinition, ResourceTier
+from harness.core.sandbox._defaults import sandbox_thread_env
 from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     ResolvedPlatformSecret,
@@ -374,8 +377,6 @@ class TestLifetimeAndTiers:
     def test_the_toolset_lands_as_the_recipe_says_and_as_root(self):
         """Copied file by file to where the recipe puts it, then converged as
         root, so the template ends with the toolset every image has."""
-        import json
-
         preset = ResourceTier(cpu=1, memory=1, disk=3)
         provider = E2BProvider(E2BConfig(api_key="test"), working_dir="/home/workspace")
         definition = provider.template_definition([], preset=preset)
@@ -589,6 +590,73 @@ class TestTemplateReadiness:
         built = client.AsyncTemplate.build.await_args.args[1]
         assert built == str(wanted)
         assert client.AsyncSandbox.create.await_args.kwargs["template"] == built
+
+    @pytest.mark.asyncio
+    async def test_a_custom_size_is_built_from_the_default_tiers_template(self):
+        """Every size's image holds the same files, so only cpu, memory and
+        disk are built anew. It takes the tag of the template it was built
+        from, which says what tools it carries, and is built even where recipe
+        builds are left to the script."""
+        client = e2b_client()
+        # The real builder: what it is told to start from is the point here.
+        client.AsyncTemplate = MagicMock(wraps=E2B(api_key="test").AsyncTemplate)
+        client.AsyncTemplate.build = AsyncMock()
+        provider = _provider(client, template_auto_create=False)
+        base = provider._image_name(
+            [], tier="standard", preset=provider._config.resource_tiers["standard"]
+        )
+        newest = str(ImageName(base.family, "1-aaaaaaa2"))
+        provider.template_status = AsyncMock(
+            side_effect=lambda name: "ready" if name == newest else None
+        )
+        provider._ready_templates = AsyncMock(
+            return_value=[(newest, datetime(2026, 11, 20, tzinfo=UTC))]
+        )
+        client.AsyncSandbox.create.side_effect = [
+            SandboxException("404: template not found", status_code=404),
+            SimpleNamespace(sandbox_id="sbx-new"),
+        ]
+
+        await provider.create(tier="c4-m6-d30")
+
+        client.AsyncTemplate.build.assert_awaited_once()
+        definition, name = client.AsyncTemplate.build.await_args.args
+        size = client.AsyncTemplate.build.await_args.kwargs
+        assert (size["cpu_count"], size["memory_mb"], size["min_free_disk_mb"]) == (
+            4, 6 * 1024, 30 * 1024
+        )
+        assert re.fullmatch(r"langalpha-c4-m6-d30-[0-9a-f]{8}-t1-aaaaaaa2", name)
+        assert json.loads(E2B(api_key="test").AsyncTemplate.to_json(definition))[
+            "fromTemplate"
+        ] == newest
+        created = client.AsyncSandbox.create.await_args.kwargs
+        assert created["template"] == name
+        assert created["metadata"]["tier"] == "c4-m6-d30"
+        # Agent code sizes its worker pools from it, and no template carries it.
+        assert sandbox_thread_env(4).items() <= created["envs"].items()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status, error", [
+        ("building", SandboxTransientError), (None, RuntimeError)])
+    async def test_a_custom_size_another_process_builds_is_waited_for(self, status, error):
+        """Asked by the name being built, which carries its base's tag."""
+        client = e2b_client()
+        client.AsyncTemplate = MagicMock(wraps=E2B(api_key="test").AsyncTemplate)
+        provider = _provider(client)
+        base = str(ImageName(provider._image_name(
+            [], tier="standard", preset=provider._config.resource_tiers["standard"]
+        ).family, "1-aaaaaaa2"))
+        size = provider._config.size_of("c4-m6-d30")
+        wanted = provider._image_name([], tier="c4-m6-d30", preset=size)
+        building = str(wanted.tagged_as(base))
+        assert building != str(wanted)
+        provider._newest_ready_sibling = AsyncMock(
+            side_effect=lambda name: base if name.family != wanted.family else None)
+        provider.template_status = AsyncMock(
+            side_effect=lambda name: status if name == building else None)
+        provider._build = AsyncMock(side_effect=RuntimeError("build is not in waiting state"))
+        with pytest.raises(error):
+            await provider._ensure_template([], tier="c4-m6-d30", preset=size)
 
     @pytest.mark.asyncio
     async def test_a_create_error_other_than_404_is_not_a_template_check(self):

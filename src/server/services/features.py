@@ -37,11 +37,13 @@ from src.server.services.account_contract import Account, Org
 from src.server.services.policy import Policy
 from src.server.database.pool import get_db_connection
 from src.server.database.user import (
+    get_user,
     get_user_preferences,
     invalidate_user_prefs_cache,
     lock_user_preferences,
     read_feature_overrides,
     upsert_user_preferences,
+    users_with_feature_override,
 )
 from src.server.database import shared_workspaces as shared_rows
 from src.server.database.shared_workspaces import SharedRow, is_holder
@@ -76,12 +78,24 @@ class FeatureState(BaseModel):
     requires: list[str] = []
 
 
+#: The feature that lets a user size a computer themselves.
+OWN_SIZES = "computer_sizes"
+
+
 class UnknownFeatureError(KeyError):
     """The feature key is not in the code catalog."""
 
 
 class FeatureNotOverridableError(PermissionError):
     """The feature's gate does not accept per-user overrides."""
+
+
+class FeatureNotGrantedError(PermissionError):
+    """The feature's gate is not one a user is given it through."""
+
+
+class UnknownUserError(KeyError):
+    """No user has the id."""
 
 
 class FeatureSetByOrganizationError(FeatureNotOverridableError):
@@ -480,6 +494,17 @@ async def set_feature_override(
     if account is not None and org_value(account.features, key) is False:
         raise FeatureSetByOrganizationError(key)
 
+    overrides = await _save_override(user_id, key, enabled)
+    # Use the snapshot this write committed. A second read could fail or
+    # see a later re-enable and skip cancellation of the old wakeups.
+    states = _feature_states(overrides, account, access_tier)
+    if not any(s.enabled for s in states if s.key == key):
+        await _run_feature_off_hooks(user_id, key)
+    return states
+
+
+async def _save_override(user_id: str, key: str, enabled: bool | None) -> dict[str, Any]:
+    """Write one override and return them all as committed."""
     await _before_feature_save(user_id, key, enabled)
     # Read and merge under the same lock even when the user has no row yet.
     async with get_db_connection() as conn, conn.transaction():
@@ -490,12 +515,31 @@ async def set_feature_override(
             user_id, other_preference={"feature_overrides": overrides or None}, conn=conn
         )
     await invalidate_user_prefs_cache(user_id)
-    # Use the snapshot this write committed. A second read could fail or
-    # see a later re-enable and skip cancellation of the old wakeups.
-    states = _feature_states(overrides, account, access_tier)
-    if not any(s.enabled for s in states if s.key == key):
+    return overrides
+
+
+def _require_grant_gate(key: str) -> None:
+    if key not in feature_catalog():
+        raise UnknownFeatureError(key)
+    if system_flag(key).gate is not FeatureGate.GRANT:
+        raise FeatureNotGrantedError(key)
+
+
+async def set_feature_grant(user_id: str, key: str, granted: bool) -> None:
+    """Give one user a ``grant`` feature, or take it back. An organization's
+    own answer for the feature still wins over it."""
+    _require_grant_gate(key)
+    if await get_user(user_id) is None:
+        raise UnknownUserError(user_id)
+    await _save_override(user_id, key, True if granted else None)
+    if not granted and not await user_feature_enabled(user_id, key):
         await _run_feature_off_hooks(user_id, key)
-    return states
+
+
+async def list_feature_grants(key: str) -> list[str]:
+    """The ids of everyone a ``grant`` feature was given to by name."""
+    _require_grant_gate(key)
+    return await users_with_feature_override(key)
 
 
 # Per feature, what ends the work a user's setting no longer allows once it

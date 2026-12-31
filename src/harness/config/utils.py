@@ -188,6 +188,7 @@ def create_sandbox_config(
         idle_stop = IdleStopConfig(**(sandbox_data.get("idle_stop") or {}))
         platform_secrets = sandbox_data.get("platform_secrets") or []
         offered_providers = sandbox_data.get("offered_providers") or []
+        granted_providers = sandbox_data.get("granted_providers") or []
         paced = {
             key: sandbox_data[key]
             for key in ("progress_exec_budget", "progress_followers_max")
@@ -203,6 +204,7 @@ def create_sandbox_config(
         local_cfg = LocalConfig()
         platform_secrets = []
         offered_providers = []
+        granted_providers = []
         paced = {}
     else:
         raise ValueError(
@@ -218,6 +220,7 @@ def create_sandbox_config(
     sandbox_config = SandboxConfig(
         provider=resolve_sandbox_provider(config_data, autodetect=autodetect),
         offered_providers=offered_providers,
+        granted_providers=granted_providers,
         daytona=daytona_cfg,
         daytona_v2=daytona_v2_cfg,
         idle_stop=idle_stop,

@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from harness.config.core import DaytonaConfig
 from fastapi import HTTPException
 
 from src.server.models.computer import ComputerStatus
@@ -187,15 +189,8 @@ def manager():
     WorkspaceManager.reset_instance()
     config = MagicMock()
     config.sandbox.provider = "daytona"
-    tiers = {
-        "standard": MagicMock(disk=3),
-        "max": MagicMock(disk=10),
-    }
-    config.to_core_config.return_value.sandbox.daytona = MagicMock(
-        resource_tiers=tiers
-    )
     wm = WorkspaceManager.get_instance(config=config)
-    wm._provider_settings = MagicMock(return_value=MagicMock(resource_tiers=tiers))
+    wm._provider_settings = MagicMock(return_value=DaytonaConfig())
     wm._machine_has_active_tasks = AsyncMock(return_value=False)
     yield wm
     WorkspaceManager.reset_instance()
@@ -382,7 +377,6 @@ class TestSameTierShortcut:
     def _refusal(self, **row):
         from src.server.services.computer_manager._spec import _spec_refusal
 
-        tiers = {"standard": object(), "max": object()}
         return _spec_refusal(
             {
                 "kind": "daytona",
@@ -392,7 +386,7 @@ class TestSameTierShortcut:
                 **row,
             },
             "max",
-            tiers,
+            DaytonaConfig(),
         )
 
     def test_the_same_tier_is_nothing_to_change(self):

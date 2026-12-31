@@ -1,4 +1,4 @@
-"""The usage sweep: reconcile the run ledger, and fold in provider metrics.
+"""The usage sweep: reconcile the run ledger, and fold in provider metrics and bills.
 
 Every worker runs it on the cleanup interval. Reconcile is a pair of guarded
 statements any worker can repeat. The metrics are read by one worker per
@@ -29,6 +29,7 @@ from harness.core.sandbox.runtime import (
 
 from src.server.database import computer_runs as runs_db
 from src.server.database.session_lock import try_own_session_lock
+from src.server.services.computer_usage.costs import collect_costs
 from src.server.services.computer_usage.metrics import RunMetrics, fold_samples
 from src.server.services.computer_usage.transitions import (
     allocation_kinds,
@@ -472,7 +473,7 @@ async def run_usage_sweep(provider_for: ProviderFor) -> None:
     Reconcile, and settling the holds a later run or an archive ended, run on
     every worker; the provider reads only on the one that holds the collector
     lock, which it keeps for the cycle's spaced-out metric reads, with the
-    allocation lookups beside them, on a session of its own so the hold takes
+    allocation lookups and the bills beside them, on a session of its own so the hold takes
     no pool slot.
     """
     await _reconcile_quietly()
@@ -484,7 +485,9 @@ async def run_usage_sweep(provider_for: ProviderFor) -> None:
         async with try_own_session_lock(_COLLECTOR_LOCK) as held:
             if held:
                 await asyncio.gather(
-                    collect_metrics(provider_for), _check_and_reopen(provider_for)
+                    collect_metrics(provider_for),
+                    _check_and_reopen(provider_for),
+                    collect_costs(provider_for, budget_s=CYCLE_BUDGET_SECONDS),
                 )
     except Exception as e:
         logger.warning(f"Usage metrics not collected: {type(e).__name__}: {e}")

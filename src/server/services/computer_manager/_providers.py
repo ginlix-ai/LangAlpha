@@ -126,6 +126,12 @@ class ProviderMixin:
             )
         return type(base).model_validate({**base.model_dump(), **overrides})
 
+    def settings_of(self, computer: Mapping[str, Any]) -> Any:
+        """The settings of ``computer``'s provider, its own overrides applied."""
+        return self._provider_settings(
+            computer["kind"], computer.get("provider_config")
+        )
+
     def tier_size(
         self, computer: Mapping[str, Any], tier: str | None
     ) -> tuple[float, float] | None:

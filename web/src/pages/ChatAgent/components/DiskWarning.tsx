@@ -27,10 +27,10 @@ import { providerManagesSpec } from './providerUi';
 import { openComputerSpec, openComputersPanel } from '../hooks/computerPanelStore';
 import { useComputerProviders } from '../hooks/useComputers';
 import { useTierQuota } from '../hooks/useTierQuota';
-import { diskLevelRank, diskUpgradeTier, isDiskAlertLevel, largerDiskTiers } from './computerDiskUi';
+import { diskLevelRank, diskUpgradeTier, isDiskAlertLevel, largerDiskTiers, roomierSize } from './computerDiskUi';
 import { PlanUpgradeHint } from './planUpgradeHint';
 import { activeSpecChange, effectiveTier, SpecChangeProgress } from './specChangeUi';
-import { needsBiggerPlan, normalizeTier, offeredTiers, quotaForSpecChange } from './tierUi';
+import { needsBiggerPlan, normalizeTier, offeredTiers, quotaForSpecChange, countedTier, sizeOf } from './tierUi';
 
 // --- Dismissal, per computer for the browser session --------------------------
 
@@ -141,9 +141,10 @@ export function DiskWarning({ computer, className }: DiskWarningProps) {
   const provider = providerData?.providers.find((p) => p.kind === computer.kind);
   const offer = offeredTiers(provider, tier);
   // The slot is the size the row holds, which the server counts.
-  const quota = quotaForSpecChange(planQuota, normalizeTier(computer.resource_tier));
+  const quota = quotaForSpecChange(planQuota, countedTier(offer, normalizeTier(computer.resource_tier)));
   const managesSpec = providerManagesSpec(computer.kind);
-  const canGrow = managesSpec && diskUpgradeTier(tier, offer, quota) !== null;
+  const canGrow = managesSpec && (diskUpgradeTier(tier, offer, quota) !== null
+    || roomierSize(sizeOf(offer.specs, tier), provider?.sizes, offer, quota) !== null);
   const planLimited =
     managesSpec && !canGrow && largerDiskTiers(tier, offer).some((id) => needsBiggerPlan(quota, id));
 

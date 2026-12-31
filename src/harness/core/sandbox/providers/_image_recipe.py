@@ -140,6 +140,11 @@ class ImageName:
     def __str__(self) -> str:
         return f"{self.family}-t{self.tag}"
 
+    def tagged_as(self, base: str) -> ImageName:
+        """This family under the tag of ``base``, the image one is built from,
+        whose tools it then carries."""
+        return ImageName(self.family, base.rpartition("-t")[2])
+
     def siblings(self, listed: Iterable[tuple[str, datetime]]) -> list[str]:
         """Same family, another tag, newest first. None of a later revision of
         the table than this one's: its computers would take a table this server

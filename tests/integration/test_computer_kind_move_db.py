@@ -15,7 +15,7 @@ import pytest
 
 from harness.config.agent import AgentConfig, SkillsConfig
 from harness.config.core import (
-    DaytonaConfig, DaytonaV2Config, FilesystemConfig, LoggingConfig, MCPConfig,
+    CustomSizes, DaytonaConfig, DaytonaV2Config, FilesystemConfig, LoggingConfig, MCPConfig,
     PlatformSecretDefinition, SandboxConfig, SecurityConfig,
 )
 from harness.core.sandbox.runtime import RuntimeState, SandboxFailureKind
@@ -158,6 +158,37 @@ async def test_a_move_asks_that_the_files_fit_a_disk_of_the_same_size(seed_user,
     await ask_kind_move([computer_id], "daytona_v2")
     await manager.run_asked_kind_moves()
     assert manager._back_up_stopped_sandbox.await_args.kwargs["disk_guard"] == size
+
+
+@pytest.mark.parametrize(
+    ("tier", "disk"), [("c1-m6-d10", 10), ("c2-m4-d10", 10), ("c1-m7-d10", None)]
+)
+async def test_a_size_of_the_owners_own_moves_where_it_is_offered(
+    seed_user, test_db_pool, tier, disk
+):
+    """The second is a preset there, whatever it was called before."""
+    computer_id = await _resting(seed_user, test_db_pool)
+    await _sql(
+        test_db_pool, "UPDATE computers SET resource_tier=%s WHERE computer_id=%s",
+        tier, computer_id,
+    )
+    manager = _manager()
+    sandbox = manager.config.sandbox
+    sandbox.daytona_v2 = DaytonaV2Config(
+        api_key="test",
+        custom_sizes=CustomSizes(cpu=[1, 2, 4], memory=[2, 4, 6, 8], disk=[5, 10, 20]),
+    )
+    await ask_kind_move([computer_id], "daytona_v2")
+    assert await manager.run_asked_kind_moves() == (disk is not None)
+
+    row = await get_computer(computer_id)
+    assert row["resource_tier"] == tier
+    if disk is None:
+        assert row["kind"] == "daytona"
+        assert "does not offer" in row["config"]["kind_move"]["error"]
+    else:
+        assert row["kind"] == "daytona_v2"
+        assert manager._back_up_stopped_sandbox.await_args.kwargs["disk_guard"] == disk
 
 
 async def test_a_failed_backup_leaves_the_computer_where_it_was(seed_user, test_db_pool):

@@ -18,6 +18,7 @@ from typing import Any
 import structlog
 
 from harness.agent.tools.command_handoff import HANDOFF_WAIT_S
+from harness.config.core import tier_size
 
 logger = structlog.get_logger(__name__)
 
@@ -55,7 +56,7 @@ def code_slots_for_tier(tier: str | None, resource_tiers: Mapping[str, Any] | No
     Read off the preset rather than the name, since a name does not fix a size:
     Large went from 4 vCPU to 2 while keeping its id.
     """
-    preset = (resource_tiers or {}).get((tier or "").strip().lower())
+    preset = tier_size((tier or "").strip().lower(), resource_tiers or {})
     cpu = getattr(preset, "cpu", None)
     return cpu if isinstance(cpu, int) and cpu >= 1 else DEFAULT_CODE_SLOTS
 

@@ -44,7 +44,9 @@ _HOME_DESCRIPTION = (
 
 
 # The `<workspace>` block's facts of the computer, as get_workspace_naming reads them.
-_COMPUTER_FACTS = ("computer_name", "computers", "computer_kind", "provider_config", "root_dir")
+_COMPUTER_FACTS = (
+    "computer_name", "computers", "computer_kind", "provider_config", "root_dir", "resource_tier",
+)
 
 
 async def _read_harness_blocks(
@@ -166,6 +168,18 @@ def _home_where_the_turn_runs(
     ]
 
 
+def _untold_memory(row: Mapping[str, Any]) -> str:
+    """The computer's memory where the computer itself shows less than it has."""
+    from harness.core.sandbox.providers import GROWING_MEMORY_KINDS
+    from src.server.services.computer_usage.transitions import resolve_spec
+
+    kind = row.get("computer_kind")
+    if kind not in GROWING_MEMORY_KINDS:
+        return ""
+    _, memory_gb, _ = resolve_spec({**row, "kind": kind})
+    return f"{memory_gb:g} GB" if memory_gb else ""
+
+
 async def _read_workspace_naming(
     workspace_id: str, role: AgentRole = "analyst", *, runs_in: str | None = None
 ) -> Workspace | None:
@@ -199,6 +213,7 @@ async def _read_workspace_naming(
     # Whose machine it is matters with one computer too: it is where the work runs.
     machine = computer_machine(row.get("computer_kind"), row.get("provider_config"))
     root = (row.get("root_dir") or "") if machine else ""
+    memory = _untold_memory(row)
     if role == "chief_of_staff":
         from src.server.database.workspace_names import HOME_FOLDER
 
@@ -208,6 +223,7 @@ async def _read_workspace_naming(
             computer=computer,
             machine=machine,
             root=root,
+            memory=memory,
         )
     return Workspace(
         name=(row.get("name") or "").strip(),
@@ -215,6 +231,7 @@ async def _read_workspace_naming(
         computer=computer,
         machine=machine,
         root=root,
+        memory=memory,
     )
 
 

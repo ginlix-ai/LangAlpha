@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
+from fastapi import HTTPException
 
 from harness.core.paths import WorkspaceLayout
 from harness.core.sandbox.attach_only import SandboxNotRunning, attaching_only
@@ -26,10 +27,14 @@ from harness.core.sandbox.runtime import (
     SandboxFailureKind,
     SandboxGoneError,
 )
-from harness.config.core import E2BConfig, IdleStopConfig, SandboxConfig
+from harness.config.core import DaytonaConfig, E2BConfig, IdleStopConfig, SandboxConfig
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.models.computer import ComputerStatus
-from src.server.contracts.computer_errors import SpecChangeLostError, UnknownResourceTier
+from src.server.contracts.computer_errors import (
+    DiskTooSmallError,
+    SpecChangeLostError,
+    UnknownResourceTier,
+)
 from src.server.services.computer_manager._types import ComputerBinding, MachineTarget
 
 # Imported for its side effect: this module binds ``platform_secrets_active`` by
@@ -225,19 +230,18 @@ def _make_config():
 def _make_config_with_tiers():
     """Config whose daytona block exposes real resource tiers + auto-stop.
 
-    ``set_workspace_spec`` reads ``resource_tiers`` (a real dict of tiers with a
-    ``.disk`` attr) to validate the tier and compute downgrade-vs-upgrade, which
-    the bare ``_make_config()`` MagicMock can't provide.
+    ``set_workspace_spec`` asks the settings what sizes they offer and what each
+    one is, which the bare ``_make_config()`` MagicMock can't answer.
     """
     config = _make_config()
     config.sandbox = MagicMock(provider="daytona", idle_stop=IdleStopConfig())
-    config.sandbox.daytona = MagicMock(
+    config.sandbox.daytona = DaytonaConfig(
+        api_key="test",
         resource_tiers={
-            "standard": SimpleNamespace(cpu=1, memory=1, disk=3),
-            "performance": SimpleNamespace(cpu=2, memory=4, disk=5),
-            "max": SimpleNamespace(cpu=4, memory=8, disk=10),
+            "standard": {"cpu": 1, "memory": 1, "disk": 3},
+            "performance": {"cpu": 2, "memory": 4, "disk": 5},
+            "max": {"cpu": 4, "memory": 8, "disk": 10},
         },
-        default_tier="standard",
         auto_stop_interval=3600,
     )
     config.to_core_config.return_value.sandbox.daytona = config.sandbox.daytona
@@ -601,9 +605,7 @@ class TestCreateWorkspace:
 
         config = _make_config()
         # The tier is checked against the kind's presets before the row exists.
-        config.to_core_config.return_value.sandbox.daytona.resource_tiers = {
-            "performance": SimpleNamespace(cpu=2, memory=4, disk=5)
-        }
+        config.to_core_config.return_value.sandbox.daytona = DaytonaConfig()
         wm = WorkspaceManager(config)
         await wm.create_workspace(
             user_id="user-1", name="Test", resource_tier="performance"
@@ -7571,7 +7573,6 @@ class TestEntitledTier:
         """Lost entitlement + files fit standard → persist and return standard."""
         manager = self._make_manager()
         binding = _binding("ws-1", resource_tier="max")
-        manager._backup_machine_files_to_db = AsyncMock()
         manager._assert_machine_disk_fits = AsyncMock()
 
         with (
@@ -7583,40 +7584,46 @@ class TestEntitledTier:
         mock_set_tier.assert_awaited_once_with(_STUB_COMPUTER_ID, "standard")
 
     @pytest.mark.asyncio
-    async def test_mirror_only_never_runs_the_strict_backup(self):
+    @pytest.mark.parametrize("held_to_totals, outgrown, tier", [
+        (True, True, "standard"),
+        # Not taken back for a scope the plan lacks.
+        (True, False, "max"),
+        # Nor while either question goes unanswered.
+        (True, None, "max"), (None, None, "max"),
+    ])
+    async def test_a_size_the_totals_gave_goes_only_when_they_say_so(
+        self, held_to_totals, outgrown, tier
+    ):
         manager = self._make_manager()
-        binding = _binding("ws-1", resource_tier="max")
-        manager._backup_machine_files_to_db = AsyncMock()
         manager._assert_machine_disk_fits = AsyncMock()
-
         with (
-            patch(self._LOST, new_callable=AsyncMock, return_value=True),
+            patch.multiple(
+                "src.server.services.workspace_entitlements.computer_allowance",
+                applies=AsyncMock(return_value=held_to_totals),
+                outgrown=AsyncMock(return_value=outgrown),
+            ),
+            patch(self._LOST, new_callable=AsyncMock, return_value=True) as lost,
             patch(self._SET_TIER, AsyncMock()),
         ):
-            tier = await manager._entitled_tier(binding, "user-1", mirror_only=True)
-
-        assert tier == "standard"
-        manager._backup_machine_files_to_db.assert_not_awaited()
+            assert await manager._entitled_tier(_binding("ws-1", resource_tier="max"), "user-1") == tier
+        lost.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("attached", [True, False])
-    async def test_incomplete_backup_retains_tier_before_any_destruction(self, attached):
+    @pytest.mark.parametrize("gated, tier", [(True, "standard"), (False, "c8-m8-d10")])
+    async def test_a_size_no_plan_names_goes_with_the_feature(self, gated, tier):
+        """The largest plan's scope covers its largest named size, not this one.
+        With no platform there is no plan to have left."""
         manager = self._make_manager()
-        binding = _binding("ws-1", resource_tier="max")
-        session = _make_mock_session() if attached else None
-        manager._backup_machine_files_to_db = AsyncMock(side_effect=RuntimeError("unsaved sibling"))
         manager._assert_machine_disk_fits = AsyncMock()
+        allowance = "src.server.services.workspace_entitlements.computer_allowance"
         with (
-            patch(self._LOST, AsyncMock(return_value=True)),
-            patch(self._SET_TIER, AsyncMock()) as write,
+            patch(f"{allowance}.applies", AsyncMock(return_value=False)),
+            patch(f"{allowance}.platform_client.platform_gating_active", return_value=gated),
+            patch(self._LOST, new_callable=AsyncMock, return_value=False),
+            patch(self._SET_TIER, AsyncMock()),
         ):
-            assert await manager._entitled_tier(binding, "user-1", session=session) == "max"
-        manager._backup_machine_files_to_db.assert_awaited_once_with(
-            binding.computer_id, strict=True, expected_sandbox_id=binding.provider_ref, session=session,
-        )
-        write.assert_not_awaited()
-        # Only the mirror's measurement ahead of the backup ran.
-        manager._assert_machine_disk_fits.assert_awaited_once()
+            binding = _binding("ws-1", resource_tier="c8-m8-d10")
+            assert await manager._entitled_tier(binding, "user-1") == tier
 
     @pytest.mark.asyncio
     async def test_lost_but_files_overflow_keeps_size(self):
@@ -7624,7 +7631,6 @@ class TestEntitledTier:
         (data safety over enforcement), nothing persisted."""
         manager = self._make_manager()
         binding = _binding("ws-1", resource_tier="max")
-        manager._backup_machine_files_to_db = AsyncMock()
         manager._assert_machine_disk_fits = AsyncMock(
             side_effect=RuntimeError("Cannot downgrade")
         )
@@ -7789,6 +7795,9 @@ class TestFirstBuildTier:
                 "src.server.services.platform_client.platform_gating_active",
                 return_value=True,
             ) as self.gating,
+            patch(
+                f"{_ENTITLEMENTS}.computer_allowance.applies", AsyncMock(return_value=False)
+            ),
             patch(f"{_ENTITLEMENTS}.computer_capacity_lock", lock),
             patch(
                 f"{_ENTITLEMENTS}.get_computer",
@@ -7833,6 +7842,17 @@ class TestFirstBuildTier:
             expected_provider_ref=None,
             conn=self.conn,
         )
+
+    @pytest.mark.asyncio
+    async def test_a_plans_size_over_the_totals_leaves_the_size(self):
+        """The start was held to the size it had, so growing it now could
+        take what other running computers left no room for."""
+        with patch(
+            f"{_ENTITLEMENTS}.computer_allowance.admit",
+            AsyncMock(side_effect=HTTPException(429, "over")),
+        ):
+            assert await self._tier() == "standard"
+        self.write.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_a_fit_whose_fenced_write_misses_leaves_the_size(self):
@@ -8170,11 +8190,19 @@ class TestSetComputerAlwaysOn:
 
 class TestMaybeReclaimLazyTier:
     @pytest.fixture(autouse=True)
-    def _claimed_tier_write(self):
-        # The reclaim writes its tier on the claim once the sandbox is gone.
-        with patch(
-            f"{_ENTITLEMENTS}.set_claimed_computer_resource_tier",
-            AsyncMock(return_value=True),
+    def _saved(self):
+        # The files are saved, and the tier is written on the claim.
+        with (
+            patch(
+                f"{_ENTITLEMENTS}.set_claimed_computer_resource_tier",
+                AsyncMock(return_value=True),
+            ),
+            patch.multiple(
+                WorkspaceManager,
+                _back_up_started_sandbox=AsyncMock(),
+                _assert_machine_disk_fits=AsyncMock(),
+                _retire_session_and_tasks=AsyncMock(),
+            ),
         ):
             yield
 
@@ -8208,8 +8236,8 @@ class TestMaybeReclaimLazyTier:
     async def test_lapsed_tier_destroys_and_recovers(
         self, mock_get_computer, mock_claimed_write
     ):
-        """Lapsed entitlement → destroy the reconnected sandbox, clear the
-        session (identity-guarded), and recover at the reclaimed tier."""
+        """Lapsed entitlement → destroy the reconnected sandbox, retire its
+        session, and recover at the reclaimed tier."""
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         computer = self._elevated()
@@ -8219,7 +8247,6 @@ class TestMaybeReclaimLazyTier:
 
         manager._entitled_tier = AsyncMock(return_value="standard")
         manager._destroy_sandbox = AsyncMock()
-        manager._clear_session = AsyncMock()
         recovered = _make_mock_session()
         manager._recover_sandbox = AsyncMock(return_value=recovered)
 
@@ -8239,8 +8266,8 @@ class TestMaybeReclaimLazyTier:
         )
         # Sandbox, session and tier all hang off the machine, so every arm of
         # the reclaim is keyed by the computer rather than the project.
-        manager._clear_session.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, evict_session=session
+        manager._retire_session_and_tasks.assert_awaited_once_with(
+            _STUB_COMPUTER_ID, session, reason=ANY
         )
         manager._recover_sandbox.assert_awaited_once_with(
             replace(destroyed, resource_tier="standard"), "user-1", ANY
@@ -8267,7 +8294,6 @@ class TestMaybeReclaimLazyTier:
         manager._end_replaced_usage_run = AsyncMock(
             side_effect=lambda _c, sandbox_id: order.append(f"end {sandbox_id}")
         )
-        manager._clear_session = AsyncMock()
         manager._recover_sandbox = AsyncMock(return_value=_make_mock_session())
 
         await manager._maybe_reclaim_lazy_tier(
@@ -8358,7 +8384,6 @@ class TestMaybeReclaimLazyTier:
         manager._fold_usage_before_delete = AsyncMock()
         manager._end_replaced_usage_run = AsyncMock()
         manager._destroy_sandbox = AsyncMock()
-        manager._clear_session = AsyncMock()
         recovered = _make_mock_session()
         manager._recover_sandbox = AsyncMock(return_value=recovered)
         binding = replace(
@@ -8375,7 +8400,7 @@ class TestMaybeReclaimLazyTier:
             with pytest.raises(SandboxTransientError):
                 await manager._maybe_reclaim_lazy_tier(binding, "user-1", session)
             manager._destroy_sandbox.assert_not_awaited()
-            manager._clear_session.assert_not_awaited()
+            manager._retire_session_and_tasks.assert_not_awaited()
             manager._recover_sandbox.assert_not_awaited()
         mock_touch.assert_awaited_once_with(_STUB_COMPUTER_ID, start_claim="claim-1")
 
@@ -8392,7 +8417,6 @@ class TestMaybeReclaimLazyTier:
 
         WorkspaceManager.reset_instance()
         manager = WorkspaceManager.get_instance(config=_make_config_with_tiers())
-        manager._assert_machine_disk_fits = AsyncMock()
         mock_claimed_write.return_value = held
         binding = self._claimed(str(uuid.uuid4()), self._elevated())
 
@@ -8409,12 +8433,12 @@ class TestMaybeReclaimLazyTier:
         ):
             if held:
                 assert (
-                    await manager._entitled_tier(binding, "user-1", mirror_only=True)
+                    await manager._entitled_tier(binding, "user-1")
                     == "standard"
                 )
             else:
                 with pytest.raises(SandboxTransientError):
-                    await manager._entitled_tier(binding, "user-1", mirror_only=True)
+                    await manager._entitled_tier(binding, "user-1")
 
         unfenced_write.assert_not_awaited()
         mock_claimed_write.assert_awaited_once_with(
@@ -8446,11 +8470,8 @@ class TestMaybeReclaimLazyTier:
         mock_claimed_write.return_value = outcome != "tier-claim-lost"
         session = _make_mock_session()
         manager._machine(_STUB_COMPUTER_ID).session = session
-        manager._backup_machine_files_to_db = AsyncMock()
-        manager._assert_machine_disk_fits = AsyncMock()
         manager._fold_usage_before_delete = AsyncMock()
         manager._end_replaced_usage_run = AsyncMock()
-        manager._clear_session = AsyncMock()
         manager._destroy_sandbox = AsyncMock(
             side_effect=RuntimeError("destroy failed")
             if outcome == "destroy-fails"
@@ -8484,9 +8505,7 @@ class TestMaybeReclaimLazyTier:
                 rebuilt_from = manager._recover_sandbox.await_args.args[0]
                 lost.reset_mock()
                 assert (
-                    await manager._entitled_tier(
-                        rebuilt_from, "user-1", mirror_only=True
-                    )
+                    await manager._entitled_tier(rebuilt_from, "user-1")
                     == "standard"
                 )
                 lost.assert_not_awaited()
@@ -8542,7 +8561,6 @@ class TestMaybeReclaimLazyTier:
         session = _make_mock_session()
         manager._entitled_tier = AsyncMock(return_value="standard")
         manager._destroy_sandbox = AsyncMock(side_effect=RuntimeError("destroy boom"))
-        manager._clear_session = AsyncMock()
         manager._recover_sandbox = AsyncMock()
 
         with pytest.raises(RuntimeError, match="destroy boom"):
@@ -8550,7 +8568,7 @@ class TestMaybeReclaimLazyTier:
                 self._claimed(ws_id, self._elevated()), "user-1", session
             )
 
-        manager._clear_session.assert_not_awaited()
+        manager._retire_session_and_tasks.assert_not_awaited()
         manager._recover_sandbox.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -8567,7 +8585,6 @@ class TestMaybeReclaimLazyTier:
         session = _make_mock_session()
         manager._entitled_tier = AsyncMock(return_value="standard")
         manager._destroy_sandbox = AsyncMock()
-        manager._clear_session = AsyncMock()
         manager._recover_sandbox = AsyncMock(side_effect=RuntimeError("recover boom"))
 
         with pytest.raises(RuntimeError, match="recover boom"):
@@ -8583,7 +8600,7 @@ class TestMaybeReclaimLazyTier:
     async def test_a_start_that_replaced_the_session_keeps_its_claim(
         self, mock_get_computer
     ):
-        """A start that replaced the session during the clear holds its own
+        """A start that replaced the session meanwhile holds its own
         claim; the recovery neither overwrites it nor clears it after."""
         manager = self._make_manager()
         machine = manager._machine(_STUB_COMPUTER_ID)
@@ -8596,7 +8613,7 @@ class TestMaybeReclaimLazyTier:
         async def replaced(*_a, **_k):
             machine.lazy_start_claim = "claim-of-the-replacement"
 
-        manager._clear_session = AsyncMock(side_effect=replaced)
+        manager._retire_session_and_tasks = AsyncMock(side_effect=replaced)
         seen = []
         manager._recover_sandbox = AsyncMock(
             side_effect=lambda *_a, **_k: seen.append(machine.lazy_start_claim)
@@ -8612,17 +8629,84 @@ class TestMaybeReclaimLazyTier:
         assert seen == ["claim-of-the-replacement"]
         assert machine.lazy_start_claim == "claim-of-the-replacement"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("short_of", ["backup", "room"])
+    @patch(f"{_ENTITLEMENTS}.get_computer")
+    async def test_files_that_cannot_be_kept_keep_the_sandbox(self, mock_get_computer, short_of):
+        manager = self._make_manager()
+        mock_get_computer.return_value = self._elevated()
+        manager._entitled_tier = AsyncMock(return_value="standard")
+        manager._destroy_sandbox = AsyncMock()
+        failing = AsyncMock(side_effect=RuntimeError("not kept"))
+        if short_of == "backup":
+            manager._back_up_started_sandbox = failing
+        else:
+            manager._assert_machine_disk_fits = failing
+
+        assert await manager._maybe_reclaim_lazy_tier(
+            self._claimed(str(uuid.uuid4()), self._elevated()), "user-1", _make_mock_session()
+        ) is None
+
+        manager._destroy_sandbox.assert_not_awaited()
+        manager._retire_session_and_tasks.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("copied, at", [
+        (True, ("sandbox-copy", "standard")),
+        # What is installed on it does not fit the smaller disk.
+        (False, ("sandbox-1", "max")),
+    ])
+    @patch(f"{_ENTITLEMENTS}.db_get_workspace", new_callable=AsyncMock)
+    @patch(f"{_ENTITLEMENTS}.get_computer")
+    async def test_a_provider_that_copies_disks_keeps_what_is_installed(
+        self, mock_get_computer, mock_get_ws, copied, at
+    ):
+        """As a size change someone asks for does: never a rebuild from the
+        backup, which holds their files alone."""
+        manager = self._make_manager()
+        elevated = self._elevated(kind="daytona_v2")
+        mock_get_computer.return_value = elevated
+        manager._entitled_tier = AsyncMock(return_value="standard")
+        manager._destroy_sandbox = AsyncMock()
+        manager._recover_sandbox = AsyncMock()
+        manager._swap_for_copy = AsyncMock(
+            return_value={"provider_ref": "sandbox-copy"},
+            side_effect=None if copied else DiskTooSmallError("does not fit"),
+        )
+        manager._restart_workspace = AsyncMock()
+        binding = self._claimed(str(uuid.uuid4()), elevated)
+
+        assert (
+            await manager._maybe_reclaim_lazy_tier(binding, "user-1", _make_mock_session())
+            is manager._restart_workspace.return_value
+        )
+
+        started = manager._restart_workspace.await_args.args[0]
+        assert (started.provider_ref, started.resource_tier) == at
+        assert started.start_claim == "claim-1"
+        assert manager._swap_for_copy.await_args.kwargs["claim_id"] is None
+        manager._destroy_sandbox.assert_not_awaited()
+        manager._recover_sandbox.assert_not_awaited()
+
 
 class TestPhase2TierReclaim:
     """Wiring: the reclaim runs in Phase 2 of get_session_for_workspace —
     after the lazy restart, with the machine lock released."""
 
     @pytest.fixture(autouse=True)
-    def _claimed_tier_write(self):
-        # The reclaim writes its tier on the claim once the sandbox is gone.
-        with patch(
-            f"{_ENTITLEMENTS}.set_claimed_computer_resource_tier",
-            AsyncMock(return_value=True),
+    def _saved(self):
+        # The files are saved, and the tier is written on the claim.
+        with (
+            patch(
+                f"{_ENTITLEMENTS}.set_claimed_computer_resource_tier",
+                AsyncMock(return_value=True),
+            ),
+            patch.multiple(
+                WorkspaceManager,
+                _back_up_started_sandbox=AsyncMock(),
+                _assert_machine_disk_fits=AsyncMock(),
+                _retire_session_and_tasks=AsyncMock(),
+            ),
         ):
             yield
 
@@ -8777,6 +8861,52 @@ class TestPhase2TierReclaim:
             ("enter", _STUB_COMPUTER_ID, "claim-1"),
             ("exit", _STUB_COMPUTER_ID, "claim-1"),
         ]
+
+    @pytest.mark.asyncio
+    @patch(f"{_ENTITLEMENTS}.get_computer", new_callable=AsyncMock)
+    @patch(f"{_LIFECYCLE}.get_computer", new_callable=AsyncMock)
+    @cm_patch("db_get_workspace")
+    @cm_patch("SessionManager")
+    @cm_patch("update_workspace_activity")
+    @patch(f"{_LIFECYCLE}.update_workspace_status", new_callable=AsyncMock)
+    @patch("src.server.services.computer_manager._machines.try_claim_computer_for_start", new_callable=AsyncMock)
+    async def test_a_turn_on_the_copy_is_given_its_workspaces_mcp_servers(
+        self,
+        mock_claim,
+        mock_status,
+        mock_activity,
+        mock_session_mgr,
+        mock_get_ws,
+        mock_get_computer,
+        mock_ent_get_computer,
+    ):
+        """A copy is reconnected to, not provisioned, so nothing in the reclaim
+        reads the workspace's own setup and this Phase 2 still has to."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        elevated = {**self._ELEVATED_COMPUTER, "kind": "daytona_v2"}
+        copied = {
+            **elevated, "status": "running", "resource_tier": "standard",
+            "provider_ref": "sandbox-copy",
+        }
+        mock_get_ws.return_value = self._elevated_workspace(ws_id)
+        mock_claim.return_value = {**elevated, "start_claim_id": "claim-1"}
+        mock_get_computer.return_value = elevated
+        mock_ent_get_computer.return_value = elevated
+        mock_session_mgr.get_session.return_value = _make_mock_session()
+        manager._maybe_reclaim_lazy_tier = AsyncMock(
+            side_effect=lambda *_a: setattr(mock_get_computer, "return_value", copied) or on_copy
+        )
+        on_copy = _make_mock_session()
+
+        with _patch_resolve(elevated):
+            assert await manager.get_session_for_workspace(ws_id, user_id="user-1") is on_copy
+
+        binding, _, session = manager._apply_session_mcp.await_args.args
+        assert session is on_copy
+        assert (binding.provider_ref, binding.start_claim) == ("sandbox-copy", None)
+        # The restart onto the copy promoted it.
+        assert "running" not in [c.kwargs.get("status") for c in mock_status.await_args_list]
 
     @pytest.mark.asyncio
     @patch(f"{_ENTITLEMENTS}.get_computer", new_callable=AsyncMock)
@@ -9020,37 +9150,6 @@ class TestRecoverSandboxEntitledTier:
         assert result is session
         manager._entitled_tier.assert_awaited_once()
         assert session.initialize.await_args.kwargs["tier"] == "standard"
-
-    @pytest.mark.asyncio
-    @cm_patch("update_workspace_activity")
-    @cm_patch("SessionManager")
-    @cm_patch("db_get_workspace")
-    async def test_recovery_asks_for_a_mirror_only_entitlement_check(
-        self, mock_get_ws, mock_session_mgr, mock_activity
-    ):
-        """The sandbox being replaced is gone, so a strict backup from it would fail."""
-        manager = self._make_manager()
-        ws_id = str(uuid.uuid4())
-        workspace = _make_workspace(
-            workspace_id=ws_id, status="stopped", resource_tier="max"
-        )
-        mock_get_ws.return_value = workspace
-        mock_session_mgr.get_session.return_value = _make_mock_session()
-
-        manager._entitled_tier = AsyncMock(return_value="standard")
-        manager._keep_data_token = AsyncMock()
-        manager._apply_session_mcp = AsyncMock(return_value=None)
-        manager._sync_sandbox_assets = AsyncMock()
-        manager._restore_files = AsyncMock()
-
-        with _patch_machine_bind(workspace, computer_id=_STUB_COMPUTER_ID):
-            await manager._recover_sandbox(
-                _binding(ws_id, resource_tier="max"),
-                "user-1",
-                manager.config.to_core_config(),
-            )
-
-        assert manager._entitled_tier.await_args.kwargs["mirror_only"] is True
 
 
 class TestRecoverSandboxOwnerBackfill:
@@ -9811,7 +9910,7 @@ class TestSetWorkspaceSpec:
             with pytest.raises(RuntimeError, match="Cannot downgrade"):
                 await manager.set_workspace_spec("ws-1", "standard", user_id="user-1")
 
-        mock_sizes.assert_awaited_once_with(_STUB_COMPUTER_ID)
+        mock_sizes.assert_awaited_once_with(_STUB_COMPUTER_ID, conn=None)
         # Refused before teardown; the failed settle reverts the tier.
         manager._destroy_sandbox.assert_not_awaited()
         assert self._settled_error() == "disk_too_small"

@@ -1193,7 +1193,18 @@ class SessionLifecycleMixin:
                     )
                     if reclaimed is not None:
                         mark("tier_reclaim")
-                        return reclaimed
+                        if not binding.provider.copies_disk:
+                            return reclaimed
+                        # Reconnected and promoted, not provisioned: what is
+                        # left is what follows a start forced to a full init.
+                        session, synced_sandbox = reclaimed, reclaimed.sandbox
+                        needs_deferred_sync = False
+                        binding = replace(
+                            self._rebound(binding, await get_computer(computer_id)),
+                            start_claim=None,
+                        )
+                        if start_deadline is not None:
+                            start_deadline.reschedule(None)
 
                 # A deferred start's reconnect may outlast the usual readiness
                 # wait (an archived restore alone has 300 s), and reverting

@@ -21,6 +21,7 @@ import type {
   ComputerRemoval,
   ComputerRemoveResponse,
   ComputersResponse,
+  ComputerSize,
   ResourceTier,
 } from '@/types/api';
 
@@ -39,11 +40,11 @@ import {
   stopComputer,
   type RemovalMove,
 } from '../utils/api';
-import { apiErrorObject, apiErrorReason, isClientError } from '@/api/errors';
+import { apiErrorObject, apiErrorReason, apiErrorStatus, isClientError } from '@/api/errors';
 import { entitlementErrorMessage } from '../utils/entitlementErrors';
 import { releaseRemoteControl } from './useRemoteControl';
 import { nameTakenBy } from '../utils/computerName';
-import { tierLabel } from '../components/tierUi';
+import { normalizeTier, tierLabel } from '../components/tierUi';
 import { closeComputerSpec } from './computerPanelStore';
 import {
   addComputerRow,
@@ -380,6 +381,49 @@ function usePowerMutation() {
   });
 }
 
+/** Stop a computer to make room for what comes next, which waits for the
+ *  stop and is not sent if it is refused. */
+export function useStopFirst() {
+  const { t } = useTranslation();
+  const stop = usePowerMutation();
+  const run = (computer: Pick<Computer, 'computer_id' | 'name'> | null, next: () => void) => {
+    if (!computer) {
+      // A stop refused earlier is not what this attempt has to say.
+      stop.reset();
+      next();
+      return;
+    }
+    stop.mutate({ computerId: computer.computer_id, action: 'stop' }, {
+      onSuccess: (res) => {
+        // Said on its own: what comes next can still be refused, and this one stays stopped.
+        // One that took up work meanwhile was let run on, which the refusal of what comes next says.
+        if (res.status !== 'running') toast({ title: t('computers:computer.allowance.stopped', 'Stopped {{name}}', { name: computer.name }) });
+        next();
+      },
+    });
+  };
+  return {
+    stopping: stop.isPending,
+    error: stop.error,
+    forget: stop.reset,
+    run,
+    /** Send a size change, stopping `computer` only once its room is all that
+     *  is missing: a change refused for a running turn would leave it stopped
+     *  for nothing. The plan's refusal, a 429, comes after every other. */
+    change: (
+      computer: Pick<Computer, 'computer_id' | 'name'> | null,
+      send: (onError: (err: unknown) => void) => void,
+      onError: (err: unknown) => void,
+    ) => {
+      stop.reset();
+      send((err) => {
+        if (computer && apiErrorStatus(err) === 429) run(computer, () => send(onError));
+        else onError(err);
+      });
+    },
+  };
+}
+
 /** One machine's Start and Stop, busy only while its own call runs, with
  *  the last call's refusal for the surface to say. */
 export function useMachinePower(computerId: string): {
@@ -425,9 +469,9 @@ export function useComputerActions() {
   // afterwards; the list polls while it does, and ComputersDialogHost reports
   // how it went.
   const spec = useMutation({
-    mutationFn: ({ computerId, tier, planChanged }: { computerId: string; tier: ResourceTier; planChanged?: boolean }) =>
-      setComputerSpec(computerId, tier, planChanged),
-    onSuccess: async (row, { computerId, tier }) => {
+    mutationFn: ({ computerId, size, planChanged }: { computerId: string; size: ResourceTier | ComputerSize; planChanged?: boolean }) =>
+      setComputerSpec(computerId, size, planChanged),
+    onSuccess: async (row, { computerId }) => {
       // A list read that left before the request would land after this patch
       // and put the row back without its change, which also stops the poll.
       await queryClient.cancelQueries({ queryKey: queryKeys.computers.lists() });
@@ -440,8 +484,8 @@ export function useComputerActions() {
         void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeSetup() });
         return;
       }
-      // Already at that tier: nothing was scheduled.
-      toast({ title: t('workspace.specUpdated', 'Computer spec updated'), description: tierLabel(t, tier) });
+      // Already at that size: nothing was scheduled.
+      toast({ title: t('workspace.specUpdated', 'Computer spec updated'), description: tierLabel(t, normalizeTier(row.resource_tier)) });
       invalidateMachine(queryClient);
       closeComputerSpec();
     },

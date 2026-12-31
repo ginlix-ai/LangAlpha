@@ -137,6 +137,19 @@ describe('useMediumAction, what gets it to Medium', () => {
     });
   });
 
+  it("goes by the totals of a user held to them: a bigger plan where Medium alone is over, the dialog where it fits", () => {
+    const held = (vcpu: number, can_grow = true) => ({
+      performance: null, max: null, always_on: null, allowance: { vcpu, memory_gib: 8, disk_gib: 50, can_grow, automatic_tier: 'standard' },
+    });
+    const kind = () => renderHook(() => useMediumAction('c-1'), { wrapper }).result.current?.kind;
+    h.quota = held(1);
+    expect(kind()).toBe('plan');
+    h.quota = held(2);
+    expect(kind()).toBe('resize');
+    h.quota = held(1, false);
+    expect(kind()).toBe('resize');
+  });
+
   it('opens the spec dialog where the server reports no quota, as a self-hosted one does', () => {
     h.quota = undefined;
     const { result } = renderHook(() => useMediumAction('c-1'), { wrapper });

@@ -29,15 +29,14 @@ import {
   setupFailed,
 } from '../utils/computerStatus';
 import { ComputerStatusIndicator } from './computerStatusUi';
-import { tierLabel } from './tierUi';
-import { activeSpecChange, effectiveTier, specChangeLabel, SpecChangeProgress } from './specChangeUi';
+import { activeSpecChange, effectiveSizeLabel, specChangeLabel, SpecChangeProgress } from './specChangeUi';
 import { Pill } from './pill';
 import { providerIsOwnMachine, providerLabel, providerManagesSpec } from './providerUi';
 import { useRule } from '@/hooks/useAccount';
 import { RULE } from '@/lib/accountRules';
 import { ArtFrame } from './machineArt/ArtFrame';
 import { MachineArt } from './machineArt/MachineArt';
-import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
+import { hostedSize, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
 import { asTitle, ConnectionNotes, HelperCrashNote, NetworkNote } from './connectionNote';
 import type { MoveWorkspaceTarget } from './MoveWorkspaceDialog';
@@ -149,7 +148,7 @@ export function MachineFrame({ computer, index, thisMac, inert, onOpen, connecti
         art={machineArtOf(computer)}
         state={machineStateOf(computer, preparing)}
         brand={providerLabel(computer.kind, t)}
-        tier={effectiveTier(computer)}
+        {...hostedSize(computer)}
         label={machineName}
       />
     </ArtFrame>
@@ -339,6 +338,7 @@ export function ComputerSpecRows({ computer, onChangeSpec, spec = true, children
 export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 'computer' | 'onChangeSpec'>) {
   const { t } = useTranslation();
   const specChange = activeSpecChange(computer);
+  const size = effectiveSizeLabel(t, computer);
   return (
     <>
       {providerManagesSpec(computer.kind) && (
@@ -354,7 +354,7 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
               <SpecChangeProgress change={specChange} asLabel />
             ) : onChangeSpec ? (
               <>
-                <span>{tierLabel(t, effectiveTier(computer))}</span>
+                <span>{size}</span>
                 <button
                   type="button"
                   className="computer-card-link"
@@ -366,7 +366,7 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
                 </button>
               </>
             ) : (
-              tierLabel(t, effectiveTier(computer))
+              size
             )}
           </dd>
         </div>
@@ -520,18 +520,21 @@ interface RefusedField {
  * the danger edge in place of its own. The create form and the rename in
  * place share it, so a taken name reads the same in both.
  */
-export function NameRefusal({ refusal, edge, children }: {
+export function NameRefusal({ refusal, saidIn, edge, children }: {
   refusal: string | null;
+  /** The id of the element that says it instead, for a form with no line to spare. */
+  saidIn?: string;
   /** The field's border while nothing is refused. */
   edge: string;
   /** The field, given what ties it to the refusal and the border to draw. */
   children: (field: RefusedField, borderColor: string) => ReactNode;
 }) {
-  const id = useId();
+  const own = useId();
+  const id = saidIn ?? own;
   return (
     <>
       {children(refusal ? { 'aria-invalid': true, 'aria-describedby': id } : {}, refusal ? 'var(--color-icon-danger)' : edge)}
-      {refusal && (
+      {refusal && !saidIn && (
         <p id={id} role="alert" className="text-xs" style={{ color: 'var(--color-icon-danger)' }}>
           {refusal}
         </p>
