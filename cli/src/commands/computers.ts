@@ -11,6 +11,21 @@ export function sshTarget(spec: string): { username: string; host: string; port:
   return { username: m[1]!, host: m[2]!.replace(/^\[|\]$/g, ""), port: m[3] ? Number(m[3]) : 22 };
 }
 
+/** ``4/6/30``: 4 vCPU, 6 GB of memory and 30 GB of disk. */
+export function sizeSpec(spec: string): { cpu: number; memory_gib: number; disk_gib: number } {
+  const m = /^(\d+)\/(\d+)\/(\d+)$/.exec(spec);
+  if (!m) throw usage("--size takes CPU/MEMORY/DISK, such as 4/6/30");
+  return { cpu: Number(m[1]), memory_gib: Number(m[2]), disk_gib: Number(m[3]) };
+}
+
+type Size = ReturnType<typeof sizeSpec>;
+
+/** Whether a computer the server returned has the size asked for. */
+export function sameSize(got: unknown, asked: Size): boolean {
+  const spec = got as Partial<Size> | null | undefined;
+  return (Object.keys(asked) as (keyof Size)[]).every((part) => spec?.[part] === asked[part]);
+}
+
 const add = command({
   words: ["computers", "add"],
   summary: `add a computer; with --ssh, a machine ${displayName} logs in to`,
@@ -18,6 +33,7 @@ const add = command({
     name: { type: "string", value: "N" },
     kind: { type: "string", value: "K", help: "the sandbox provider (default: the server's)" },
     tier: { type: "string", value: "T", help: "the resource tier" },
+    size: { type: "string", value: "CPU/MEMORY/DISK", help: "your own size instead of a tier, in vCPU and GB (4/6/30)" },
     ssh: { type: "string", value: "USER@HOST[:PORT]", help: "a machine that accepts the server's SSH key" },
     root: { type: "string", value: "DIR", help: "with --ssh: where the computer's files go on the machine" },
     "host-key-fingerprint": { type: "string", value: "FP", help: "with --ssh: the host key to expect" },
@@ -27,8 +43,18 @@ const add = command({
     const { api, args, json } = ctx;
     const ssh = args.str("ssh");
     if (ssh) return addSsh(ctx, ssh);
-    const body = { name: args.str("name"), kind: args.str("kind"), resource_tier: args.str("tier") };
+    const size = args.str("size");
+    const body = {
+      name: args.str("name"),
+      kind: args.str("kind"),
+      resource_tier: args.str("tier"),
+      spec: size && sizeSpec(size),
+    };
     const computer = await api.json<Row>("POST", "/api/v1/computers", { body });
+    if (body.spec && !sameSize(computer.spec, body.spec)) {
+      // A server from before --size leaves the field unread.
+      process.stderr.write(printable(`Note: this server does not take --size, so ${computer.name} has its default size.\n`));
+    }
     print(json, computer, () => `Added computer ${computer.name} (${computer.computer_id}).`);
   },
 });

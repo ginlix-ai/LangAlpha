@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Flags, parse } from "../src/args.js";
 import { bind, parseFor, select } from "../src/commands/command.js";
-import { sshTarget } from "../src/commands/computers.js";
+import { sameSize, sizeSpec, sshTarget } from "../src/commands/computers.js";
 import { COMMANDS } from "../src/commands/index.js";
 
 const FLAGS: Flags = {
@@ -74,6 +74,19 @@ describe("a command's spec", () => {
     expect(() => run("threads", "new", "hi")).toThrow(/Missing -w WS/);
     expect(() => run("threads", "send", "t1")).toThrow(/Missing <message>/);
     expect(() => run("threads", "show", "t1", "t2")).toThrow(/Unexpected argument "t2"/);
+  });
+});
+
+describe("sizeSpec", () => {
+  it("reads CPU, memory and disk in that order, and nothing else", () => {
+    expect(sizeSpec("4/6/30")).toEqual({ cpu: 4, memory_gib: 6, disk_gib: 30 });
+    for (const bad of ["4/6", "4c6g", "4/6/30gb"]) expect(() => sizeSpec(bad)).toThrow(/--size/);
+  });
+
+  it("tells a server that did not take it", () => {
+    const asked = sizeSpec("4/6/30");
+    expect(sameSize({ ...asked }, asked)).toBe(true);
+    for (const got of [{ ...asked, cpu: 1 }, null, undefined]) expect(sameSize(got, asked)).toBe(false);
   });
 });
 

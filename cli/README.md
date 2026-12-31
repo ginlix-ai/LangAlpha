@@ -149,7 +149,7 @@ langalpha logout
 langalpha whoami
 LANGALPHA_CODE=<code> langalpha connect [-y]
 langalpha computers list
-langalpha computers add [--name N] [--kind K] [--tier T] [--ssh USER@HOST[:PORT]] [--root DIR] [--host-key-fingerprint FP] [-y]
+langalpha computers add [--name N] [--kind K] [--tier T | --size CPU/MEMORY/DISK] [--ssh USER@HOST[:PORT]] [--root DIR] [--host-key-fingerprint FP] [-y]
 langalpha computers start <id>
 langalpha computers stop <id>
 langalpha computers remove <id> [-y]
