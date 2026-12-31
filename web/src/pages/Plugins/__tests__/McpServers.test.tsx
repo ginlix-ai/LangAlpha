@@ -1468,6 +1468,17 @@ describe('McpServers in an organization', () => {
     expect(screen.queryByRole('checkbox', { name: 'Factbook' })).not.toBeInTheDocument();
   });
 
+  it('is no first visit once it holds any, and does not guess before it knows', () => {
+    catalogData = makeCatalog([]);
+    orgRead = { isLoading: true, isFetched: false };
+    const { rerender } = renderList();
+    orgConnectors = Array.from({ length: 6 }, (_, i) => orgConnector({ id: `c-${i}`, name: `Desk ${i}` }));
+    orgRead = { isLoading: false, isFetched: true };
+    rerender(<McpServers />);
+    expect(screen.getByText('Desk 0')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^On/ })).toBeInTheDocument();
+  });
+
   it('keeps the list while a failed read of them is tried again', () => {
     catalogData = makeCatalog(own(2));
     orgRead = { isLoading: true, isFetched: false };

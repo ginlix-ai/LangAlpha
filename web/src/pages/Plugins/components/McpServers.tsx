@@ -116,7 +116,7 @@ export function McpServers() {
   const heldBack = (server: CatalogServer) => availability(server) === 'held-back';
   // Above the user's own, so the first load waits for both. Only the first: a
   // read that failed is loading again on its retry, over a list already shown.
-  const { data: orgConnectors = [], isLoading: orgReading, isFetched: orgRead } = useOrgConnectors();
+  const { data: orgConnectors = [], isLoading: orgReading, isFetched: orgRead, error: orgError } = useOrgConnectors();
   const orgLoading = orgReading && !orgRead;
 
   const {
@@ -219,7 +219,9 @@ export function McpServers() {
       row.tier === 'org' ? orgConnectorNeedsUser(row.server) : row.tier === 'catalog' && serverNeedsUser(row.server),
     selectable: (row) => row.tier !== 'org',
     justAdded: 'server',
-    startWhen: !!catalog && servers.length === 0,
+    // The organization's count: a list that holds them is no first visit. Held
+    // once true, so only on the answer that there are none, never before it.
+    startWhen: !!catalog && servers.length === 0 && !orgLoading && !orgError && orgConnectors.length === 0,
     invalidate: invalidateMcpFanout,
   });
   const shownServers = list.visible.flatMap((row) => (row.tier === 'catalog' ? [row.server] : []));
