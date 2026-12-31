@@ -359,6 +359,8 @@ async def run_transfer_op(
     *,
     timeout_s: int,
     reports: tuple[str, ...] = (),
+    drop_first: str | None = None,
+    **call: Any,
 ) -> dict[str, Any]:
     """Run one runtime subcommand and return its output document.
 
@@ -368,6 +370,8 @@ async def run_transfer_op(
     ``reports`` names keys only a runtime that honours the whole spec
     returns: one that predates them ignores the keys it does not know and
     answers anyway, so a result without them is treated the same way.
+    ``drop_first`` starts the paths to remove in the same round trip, ahead
+    of the op; ``call`` goes to the exec that runs it (``retries``).
 
     A result past the runtime's inline limit comes back in the file the spec
     names, announced on stdout and read here in one more call: an SSH or local exec keeps only
@@ -400,13 +404,24 @@ async def run_transfer_op(
     def _named(e: TransferRuntimeError) -> TransferRuntimeError:
         return type(e)(f"wsfiles_transfer {op}: {e}")
 
+    drop = f"rm -rf {shlex.quote(drop_first)}*" if drop_first else ""
+
     async def _answer() -> tuple[Any, Any]:
         if len(encoded) <= INLINE_SPEC_LIMIT:
             cmd = f"python3 {shlex.quote(script)} {op} --spec-b64 {encoded}"
         else:
-            await sandbox._upload_call(payload, in_path, retry_policy=RetryPolicy.SAFE)
+            try:
+                await sandbox._upload_call(payload, in_path, retry_policy=RetryPolicy.SAFE)
+            except Exception:
+                if not drop:
+                    raise
+                # What is to be removed may be all that fills the disk.
+                await sandbox._exec_call(drop, 30, retry_policy=RetryPolicy.SAFE, retries=1)
+                await sandbox._upload_call(payload, in_path, retry_policy=RetryPolicy.SAFE)
             cmd = f"python3 {shlex.quote(script)} {op} {shlex.quote(in_path)}"
-        res = await sandbox._exec_call(cmd, timeout_s, retry_policy=RetryPolicy.SAFE)
+        if drop:
+            cmd = f"{drop}; {cmd}"
+        res = await sandbox._exec_call(cmd, timeout_s, retry_policy=RetryPolicy.SAFE, **call)
         try:
             return res, _parse_result(res.stdout, cut=res.stdout_truncated)
         except TransferRuntimeError as e:

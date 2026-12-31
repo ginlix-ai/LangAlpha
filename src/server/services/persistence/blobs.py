@@ -6,9 +6,12 @@ that path is unavailable. Small files travel as members of shared chunks.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import logging
+import math
 import mimetypes
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -39,11 +42,14 @@ from src.server.services.persistence.transfer import (
     transfer_mode,
     INPROCESS_MAX_INFLIGHT_BYTES,
     MULTIPART_THRESHOLD_BYTES,
+    PACK_CUTOFF,
     PACK_MAX_BYTES,
     PACK_STAGE_MAX_BYTES,
     SINGLE_PUT_MAX_BYTES,
     ByteBudget,
     Layout,
+    drop_pack_dir,
+    inline_pack_dir,
     pack_direct,
     unlink_direct,
     ScanEntry,
@@ -68,6 +74,19 @@ RELAY_CONCURRENCY = 8
 # How long a failed pack waits to remove the chunks it staged; the next pack
 # op sweeps them by age.
 _CHUNK_UNLINK_WAIT_S = 30.0
+# With no bucket, small files are read one by one until the pass knows what a
+# read costs here. They come as pack chunks instead when those left would take
+# longer than this for each stage of chunks they fill, which is over twice what
+# a stage costs with no network between: larger files, whose time goes into
+# their bytes, seldom gain.
+_INLINE_PACK_WORTH_S = 2.0
+_INLINE_PACK_AFTER_BATCHES = 2
+# A chunk that only carries bytes is held by this process whole, beside the
+# rows made of it, so it is far smaller than one that is stored.
+_INLINE_CHUNK_BYTES = 4 * 1024 * 1024
+_INLINE_STAGE_BYTES = 4 * _INLINE_CHUNK_BYTES
+# How many rows are hashed and decoded before the event loop gets a turn.
+_INLINE_ROWS_MAX_COUNT = 200
 
 
 def _entry_abs_path(entry: ScanEntry, layout: Layout) -> str:
@@ -684,7 +703,7 @@ async def _persist_packed(
     changed: set[str] = set()
     chunk_count = 0
     staged: list[str] = []
-    for run in _pack_runs(members):
+    for run in _pack_runs(members, PACK_MAX_BYTES, PACK_STAGE_MAX_BYTES):
         try:
             # Each run is staged in the room the previous one held, so its pack
             # removes those chunks first and fails rather than pack beside one.
@@ -773,7 +792,9 @@ async def _persist_packed(
     return rows, unsaved, 0
 
 
-def _pack_runs(members: list[ScanEntry]) -> list[list[ScanEntry]]:
+def _pack_runs(
+    members: list[ScanEntry], chunk_bytes: int, stage_bytes: int
+) -> list[list[ScanEntry]]:
     """Split the pack set into runs of whole chunks, staged one run at a time.
 
     The cuts fall where the pack op closes a chunk anyway: path order, with a
@@ -781,12 +802,12 @@ def _pack_runs(members: list[ScanEntry]) -> list[list[ScanEntry]]:
     into the chunks one pass over the whole set would have written, so an
     unchanged chunk still finds its digest in the registry and is not uploaded.
     """
-    per_run = max(PACK_STAGE_MAX_BYTES // PACK_MAX_BYTES, 1)
+    per_run = max(stage_bytes // chunk_bytes, 1)
     runs: list[list[ScanEntry]] = [[]]
     closed = 0
     open_bytes: int | None = None
     for e in sorted(members, key=lambda e: e.path):
-        if open_bytes is not None and open_bytes + e.size > PACK_MAX_BYTES:
+        if open_bytes is not None and open_bytes + e.size > chunk_bytes:
             closed += 1
             open_bytes = None
             if closed == per_run:
@@ -820,6 +841,25 @@ def _batched_by_weight(
     return batches
 
 
+def _inline_row(entry: ScanEntry, content: bytes, content_hash: str) -> dict[str, Any]:
+    """The row that carries ``content`` itself. Its hash and size describe
+    those bytes, even if the scan saw an earlier version of the file."""
+    is_binary = _detect_is_binary(entry.path, content)
+    mime, _ = mimetypes.guess_type(entry.path)
+    row = _row_base(entry)
+    row.update(
+        {
+            "file_size": len(content),
+            "content_hash": content_hash,
+            "content_text": None if is_binary else content.decode("utf-8"),
+            "content_binary": content if is_binary else None,
+            "mime_type": mime,
+            "is_binary": is_binary,
+        }
+    )
+    return row
+
+
 async def _persist_inline(
     workspace_id: str,
     sandbox: Any,
@@ -837,6 +877,11 @@ async def _persist_inline(
     bounding in-flight bytes is supposed to prevent. Each batch's rows are
     released as soon as they are stored, so the bound is the batch.
 
+    Small files go first, a call each, until those left would take too long
+    that way (``_INLINE_PACK_WORTH_S``) and come as pack chunks. Whatever no
+    chunk delivered is read on its own after all, so a file's outcome is never
+    the pack's to decide.
+
     ``exact`` refuses bytes that differ from what the scan hashed, as
     ``changed``: a file of a repository has to be the one its scan saw.
     """
@@ -852,36 +897,10 @@ async def _persist_inline(
             )
             if content is None:
                 return UnsavedFile(entry.path, "changed", entry.size)
-            # The row describes the bytes it carries, so hash and size
-            # come from the download even if the scan saw an earlier
-            # version of the file.
             content_hash = hashlib.sha256(content).hexdigest()
             if exact and content_hash != entry.sha256:
                 return UnsavedFile(entry.path, "changed", entry.size)
-            is_binary = _detect_is_binary(entry.path, content)
-            content_text = None
-            content_binary = None
-            if is_binary:
-                content_binary = content
-            else:
-                try:
-                    content_text = content.decode("utf-8")
-                except UnicodeDecodeError:
-                    is_binary = True
-                    content_binary = content
-            row = _row_base(entry)
-            mime, _ = mimetypes.guess_type(entry.path)
-            row.update(
-                {
-                    "file_size": len(content),
-                    "content_hash": content_hash,
-                    "content_text": content_text,
-                    "content_binary": content_binary,
-                    "mime_type": mime,
-                    "is_binary": is_binary,
-                }
-            )
-            return row
+            return _inline_row(entry, content, content_hash)
         except Exception as e:
             logger.warning(
                 f"Error downloading file {entry.path} "
@@ -889,9 +908,11 @@ async def _persist_inline(
             )
             return UnsavedFile(entry.path, "failed", entry.size)
 
-    for batch in _batched_by_weight(
-        entries, INPROCESS_MAX_INFLIGHT_BYTES, RELAY_CONCURRENCY
-    ):
+    def _batches(of: list[ScanEntry]) -> list[list[ScanEntry]]:
+        return _batched_by_weight(of, INPROCESS_MAX_INFLIGHT_BYTES, RELAY_CONCURRENCY)
+
+    async def _read(batch: list[ScanEntry]) -> None:
+        nonlocal synced
         rows: list[dict[str, Any]] = []
         for payload in await asyncio.gather(*(_one(e) for e in batch)):
             if isinstance(payload, UnsavedFile):
@@ -900,4 +921,137 @@ async def _persist_inline(
                 rows.append(payload)
         if rows:
             synced += await bulk_upsert_files(workspace_id, rows, conn=conn)
+
+    small, large = [], []
+    for e in entries:
+        (small if e.sha256 and e.size <= PACK_CUTOFF else large).append(e)
+    batches = _batches(small)
+    bytes_left = sum(e.size for e in small)
+    began = time.monotonic()
+    for done, batch in enumerate(batches, 1):
+        await _read(batch)
+        bytes_left -= sum(e.size for e in batch)
+        reading_s = (time.monotonic() - began) / done * (len(batches) - done)
+        stages = max(math.ceil(bytes_left / _INLINE_STAGE_BYTES), 1)
+        if done < _INLINE_PACK_AFTER_BATCHES or reading_s <= _INLINE_PACK_WORTH_S * stages:
+            continue
+        left = [e for b in batches[done:] for e in b]
+        stored, changed = await _persist_inline_packed(
+            workspace_id, sandbox, left, layout=layout, conn=conn
+        )
+        synced += len(stored)
+        rest = [e for e in left if e.path not in stored]
+        for batch in _batches([e for e in rest if e.path not in changed]):
+            await _read(batch)
+        # These may have grown to the most a file may weigh, whatever the scan
+        # said, and here they come together.
+        for batch in _batched_by_weight(
+            [e for e in rest if e.path in changed],
+            INPROCESS_MAX_INFLIGHT_BYTES,
+            INPROCESS_MAX_INFLIGHT_BYTES // INLINE_MAX_BYTES,
+        ):
+            await _read(batch)
+        break
+    for batch in _batches(large):
+        await _read(batch)
     return synced, unsaved
+
+
+async def _persist_inline_packed(
+    workspace_id: str,
+    sandbox: Any,
+    members: list[ScanEntry],
+    *,
+    layout: Layout,
+    conn: Any,
+) -> tuple[set[str], set[str]]:
+    """Store ``members`` out of pack chunks; returns the paths stored, and
+    those whose bytes are no longer the scan's.
+
+    A pack or a download that fails (a full disk, a dropped connection) ends
+    the packing and leaves the rest to the caller. A failed write is the
+    database's own and is raised.
+    """
+    op_dir = inline_pack_dir(workspace_id)
+    by_path = {e.path: e for e in members}
+    stored: set[str] = set()
+    changed: set[str] = set()
+    staged: list[str] = []
+    try:
+        for run in _pack_runs(members, _INLINE_CHUNK_BYTES, _INLINE_STAGE_BYTES):
+            try:
+                out = await pack_direct(
+                    sandbox,
+                    [{"path": e.path, "sha256": e.sha256, "size": e.size} for e in run],
+                    layout=layout,
+                    release=staged,
+                    max_bytes=_INLINE_CHUNK_BYTES,
+                    op_dir=op_dir,
+                    # Reading one by one is the other way, so one retry, on a
+                    # fresh connection, and not the usual four.
+                    retries=2,
+                )
+            except Exception as e:
+                logger.warning(
+                    f"Could not pack small files of workspace {workspace_id}; "
+                    f"reading them one by one: {e}"
+                )
+                return stored, changed
+            staged = [c["path"] for c in out["chunks"]]
+            changed.update(out["changed"])
+            for chunk in out["chunks"]:
+                try:
+                    data = await sandbox.adownload_file_bytes_capped(
+                        chunk["path"], lambda _: _INLINE_CHUNK_BYTES
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"Could not read a pack chunk of workspace {workspace_id}; "
+                        f"reading its files one by one: {e}"
+                    )
+                    return stored, changed
+                if data is not None:
+                    stored |= await _store_chunk_inline(
+                        workspace_id, data, chunk["members"], by_path, conn=conn
+                    )
+                # Let go before the next one arrives.
+                del data
+        return stored, changed
+    finally:
+        # Cancelled included, and waited on only briefly: a sandbox that does
+        # not answer would hold a cut backup, and the stop behind it.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(_CHUNK_UNLINK_WAIT_S):
+                await asyncio.shield(drop_pack_dir(sandbox, op_dir, layout=layout))
+
+
+async def _store_chunk_inline(
+    workspace_id: str,
+    data: bytes,
+    members: list[dict[str, Any]],
+    by_path: dict[str, ScanEntry],
+    *,
+    conn: Any,
+) -> set[str]:
+    """Write a row of its own for each member of a chunk, and only for one
+    whose slice is what the scan hashed; returns the paths written."""
+    stored: set[str] = set()
+    known = [m for m in members if m["path"] in by_path]
+    for start in range(0, len(known), _INLINE_ROWS_MAX_COUNT):
+        rows = []
+        for m in known[start : start + _INLINE_ROWS_MAX_COUNT]:
+            e = by_path[m["path"]]
+            offset = int(m["offset"])
+            content = data[offset : offset + e.size]
+            if hashlib.sha256(content).hexdigest() != e.sha256:
+                continue
+            try:
+                rows.append(_inline_row(e, content, e.sha256))
+            except Exception:
+                # An mtime past the year 9999, say. Its own read names it as
+                # ``failed`` and the rest are saved.
+                continue
+        if rows:
+            await bulk_upsert_files(workspace_id, rows, conn=conn)
+            stored.update(r["file_path"] for r in rows)
+    return stored

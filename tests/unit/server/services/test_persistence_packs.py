@@ -11,8 +11,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import random
+import shutil
+import subprocess
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -20,7 +24,7 @@ import pytest
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox import wsfiles_transfer_runtime as rt
-from src.server.services.persistence import backup, blobs, resolve, restore
+from src.server.services.persistence import backup, blobs, resolve, restore, runtime_call, transfer
 from src.server.services.persistence.resolve import resolve_file_bytes
 from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, SYNC_MARKER_NAME, ScanEntry, ScanResult
 from src.server.database.workspace_file import micros_to_datetime
@@ -421,8 +425,7 @@ def test_runs_pack_into_the_chunks_one_pass_over_the_whole_set_writes(tmp_path):
         spec = {"root": str(tmp_path), "out_dir": "_internal/packs", "max_bytes": 100, "members": members}
         return [c["sha256"] for c in rt.pack(spec)["chunks"]]
 
-    with patch.object(blobs, "PACK_MAX_BYTES", 100), patch.object(blobs, "PACK_STAGE_MAX_BYTES", 300):
-        runs = [pack(run) for run in blobs._pack_runs(entries)]
+    runs = [pack(run) for run in blobs._pack_runs(entries, 100, 300)]
     assert len(runs) > 1 and all(len(chunks) <= 3 for chunks in runs)
     assert [sha for chunks in runs for sha in chunks] == pack(entries)
 
@@ -698,7 +701,7 @@ async def test_members_that_changed_during_packing_count_as_errors(db):
 
 
 @pytest.mark.asyncio
-async def test_storage_off_never_packs(db):
+async def test_storage_off_never_packs_a_few_files(db):
     db["scan"].return_value = _scan(_entry("a.txt", A))
     sb = _sandbox()
     sb.adownload_file_bytes = AsyncMock(return_value=A)
@@ -707,6 +710,233 @@ async def test_storage_off_never_packs(db):
     db["pack"].assert_not_awaited()
     rows = _rows(db)
     assert rows["a.txt"]["content_text"] == "aaa" and rows["a.txt"]["pack_sha256"] is None
+
+
+# --- no object storage: chunks only carry the bytes ---------------------------
+
+
+class _Folder:
+    """A project folder on disk, packed by the real op, its reads counted."""
+
+    def __init__(self, tmp_path, files):
+        self.root = tmp_path / DIR_NAME
+        self.machine = tmp_path
+        self.layout = SandboxLayout.for_root(str(tmp_path)).for_workspace(DIR_NAME)
+        self.entries = []
+        self.reads = []
+        self.packed = []
+        self.rows = {}
+        for i, (path, data) in enumerate(files.items()):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_bytes(data)
+            self.entries.append(_entry(path, data, mode=0o600 + i % 8))
+
+    async def pack(self, _sandbox, members, *, layout, release=None, max_bytes, op_dir, retries):
+        self.packed.append(len(members))
+        return rt.pack(
+            {"root": layout.workspace, "pack_root": layout.root, "max_bytes": max_bytes, "op_dir": op_dir, "members": members, "release": release}
+        )
+
+    async def drop(self, _sandbox, op_dir, *, layout):
+        shutil.rmtree(self.machine / "_internal/packs" / op_dir, ignore_errors=True)
+
+    async def adownload_file_bytes_capped(self, path, cap):
+        self.reads.append(path)
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    async def upsert(self, _ws, rows, conn=None):
+        self.rows.update({r["file_path"]: r for r in rows})
+        return len(rows)
+
+    @property
+    def chunks_left(self):
+        return [p for p in self.machine.glob("_internal/packs/**/*") if p.is_file()]
+
+    async def persist(self, *, exact=False, **seams):
+        """A pass that packs all it may, as over a slow link; ``_INLINE_PACK_WORTH_S`` says otherwise."""
+        seams = {"pack_direct": self.pack, "drop_pack_dir": self.drop, "bulk_upsert_files": self.upsert, "_INLINE_PACK_WORTH_S": 0, **seams}
+        with patch.multiple(blobs, **seams):
+            return await blobs._persist_inline(WS, self, self.entries, layout=self.layout, conn=NoDbConn(), exact=exact)
+
+    def stored(self):
+        return {
+            p: r["content_binary"] if r["is_binary"] else r["content_text"].encode() for p, r in self.rows.items()
+        }
+
+
+def _many(**extra):
+    return {**{f"d{i % 3}/f{i:03d}.txt": f"file {i}\n".encode() for i in range(128)}, **extra}
+
+
+@pytest.mark.asyncio
+async def test_storage_off_reads_many_small_files_as_chunks(tmp_path):
+    """One call per file is a minute of round trips to a computer across a
+    network. The rows are the ones a read of each file would have written."""
+    files = _many(**{"empty": b"", "-rf": b"x", " new\nline ": "\u65e5".encode(), "nul.txt": b"a\0b", "late.txt": b"a\xff", "p.png": b"text"})
+    files["big.txt"] = BIG
+    folder = _Folder(tmp_path, files)
+
+    synced, unsaved = await folder.persist()
+
+    assert (synced, unsaved) == (len(files), [])
+    assert folder.stored() == files
+    for e in folder.entries:
+        row = folder.rows[e.path]
+        assert (row["content_hash"], row["file_size"], row["permissions"]) == (e.sha256, e.size, f"{e.mode:04o}")
+        assert row["pack_sha256"] is None and row["blob_sha256"] is None
+    assert {p for p, r in folder.rows.items() if r["is_binary"]} == {"nul.txt", "late.txt", "p.png"}
+    # Two batches of eight on their own, then one chunk, then the large file.
+    assert len(folder.reads) == 18 and "/packs/" in folder.reads[16] and folder.reads[17].endswith("/big.txt")
+    assert folder.chunks_left == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exact", [False, True])
+async def test_storage_off_reads_a_member_no_chunk_carried_on_its_own(tmp_path, exact):
+    """A file that moved on since the scan is saved as it is now, outside a
+    repository; one that is gone is ``changed``. Both as without a pack."""
+    folder = _Folder(tmp_path, _many(edited=b"old", gone=b"g"))
+    (folder.root / "edited").write_bytes(b"newer")
+    (folder.root / "gone").unlink()
+
+    synced, unsaved = await folder.persist(exact=exact)
+
+    missed = {"gone", "edited"} if exact else {"gone"}
+    assert {(f.path, f.reason) for f in unsaved} == {(p, "changed") for p in missed}
+    assert synced == len(folder.entries) - len(missed) and set(folder.rows).isdisjoint(missed)
+    if not exact:
+        assert folder.stored()["edited"] == b"newer"
+        assert folder.rows["edited"]["content_hash"] == _sha(b"newer")
+
+
+@pytest.mark.asyncio
+async def test_storage_off_a_file_no_row_can_describe_costs_no_other(tmp_path):
+    """tmpfs, btrfs and zfs hold an mtime past the year 9999, and no row does."""
+    folder = _Folder(tmp_path, _many())
+    folder.entries[-1] = replace(folder.entries[-1], mtime_ns=300_000_000_000 * 10**9)
+
+    synced, unsaved = await folder.persist()
+
+    assert folder.packed and synced == len(folder.rows) == len(folder.entries) - 1
+    assert [(f.path, f.reason) for f in unsaved] == [(folder.entries[-1].path, "failed")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", ["pack", "download", "bytes"])
+async def test_storage_off_a_pack_that_fails_costs_no_file(tmp_path, broken):
+    """A full disk stops the pack where reading each file still works, and a
+    chunk's bytes are checked before any becomes a row."""
+    files = _many()
+    folder = _Folder(tmp_path, files)
+    read = folder.adownload_file_bytes_capped
+
+    async def bad_chunk(path, cap):
+        if "/packs/" not in path:
+            return await read(path, cap)
+        if broken == "download":
+            raise FileOverCap(1)
+        return bytes(len(await read(path, cap)))
+
+    folder.adownload_file_bytes_capped = bad_chunk
+    seams = {"pack_direct": AsyncMock(side_effect=RuntimeError("No space left on device"))} if broken == "pack" else {}
+
+    assert await folder.persist(**seams) == (len(files), [])
+    assert folder.stored() == files and folder.chunks_left == []
+    if broken == "pack":
+        # Once, with one retry: reading one by one is there to fall back on.
+        (call,) = seams["pack_direct"].await_args_list
+        assert call.kwargs["retries"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", [RuntimeError("the connection is closed"), asyncio.CancelledError()])
+async def test_storage_off_a_write_that_is_cut_ends_the_pass_and_removes_its_chunks(tmp_path, cut):
+    folder = _Folder(tmp_path, _many())
+    staged = []
+
+    async def upsert(ws, rows, conn=None):
+        if folder.packed:
+            staged.extend(folder.chunks_left)
+            raise cut
+        return await folder.upsert(ws, rows)
+
+    with pytest.raises(type(cut)):
+        await folder.persist(bulk_upsert_files=upsert)
+    assert staged and folder.chunks_left == []
+
+
+@pytest.mark.asyncio
+async def test_storage_off_never_packs_where_a_read_costs_nothing(tmp_path):
+    folder = _Folder(tmp_path, _many())
+    await folder.persist(_INLINE_PACK_WORTH_S=blobs._INLINE_PACK_WORTH_S)
+    assert folder.packed == [] and len(folder.reads) == len(folder.entries)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stages,packs", [(1, True), (20, False)])
+async def test_storage_off_packs_only_when_reading_costs_more_than_its_stages(tmp_path, stages, packs):
+    """128 files a slow read each. Large ones spend their time on bytes, which a chunk does not spare."""
+    folder = _Folder(tmp_path, _many())
+    read = folder.adownload_file_bytes_capped
+
+    async def slow(path, cap):
+        await asyncio.sleep(0.02)
+        return await read(path, cap)
+
+    folder.adownload_file_bytes_capped = slow
+    size = sum(e.size for e in folder.entries)
+    await folder.persist(_INLINE_PACK_WORTH_S=0.1, _INLINE_STAGE_BYTES=size // stages)
+    assert bool(folder.packed) is packs and len(folder.rows) == 128
+
+
+@pytest.mark.asyncio
+async def test_storage_off_holds_a_small_chunk_and_stages_few(tmp_path):
+    folder = _Folder(tmp_path, {f"f{i:03d}": bytes([i]) * 1000 for i in range(116)})
+    most = []
+
+    async def upsert(ws, rows, conn=None):
+        most.append((sum(r["file_size"] for r in rows), len(folder.chunks_left)))
+        return await folder.upsert(ws, rows)
+
+    await folder.persist(_INLINE_CHUNK_BYTES=10_000, _INLINE_STAGE_BYTES=20_000, bulk_upsert_files=upsert)
+    assert folder.packed == [20] * 5
+    assert max(size for size, _ in most) == 10_000 and max(chunks for _, chunks in most) == 2
+    assert len(folder.rows) == 116
+
+
+@pytest.mark.asyncio
+async def test_storage_off_the_next_scan_removes_what_a_lost_connection_left(tmp_path):
+    """In the scan's own round trip, and by the server: a word of it in the
+    runtime would change that file and with it retire every scan mark."""
+    folder = _Folder(tmp_path, _many())
+    await folder.persist(drop_pack_dir=AsyncMock())
+    assert folder.chunks_left
+    other = tmp_path / "_internal/packs/op-another"
+    other.mkdir()
+    ran = []
+
+    async def execute(cmd, _timeout, **_):
+        ran.append(cmd)
+        done = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True)
+        return MagicMock(stdout=done.stdout, exit_code=done.returncode, stdout_truncated=False)
+
+    sandbox = MagicMock(working_dir=str(tmp_path), _exec_call=execute)
+    script = tmp_path / "_internal/src/wsfiles_transfer.py"
+    script.parent.mkdir()
+    shutil.copy(rt.__file__, script)
+
+    async def scan(**kw):
+        return await transfer.scan_workspace(sandbox, {}, max_file_bytes=None, layout=folder.layout, **kw)
+
+    before = await scan()
+    assert folder.chunks_left
+    after = await scan(spent_packs=transfer.inline_pack_prefix(WS))
+    assert folder.chunks_left == [] and other.is_dir()
+    assert after.entries == before.entries and len(ran) == 2
 
 
 # --- restore ------------------------------------------------------------------
@@ -952,3 +1182,62 @@ async def test_relayed_chunks_are_removed_from_the_sandbox(db):
         sb, [f"_internal/packs/chunk-{CHUNK}"], layout=MACHINE_LAYOUT
     )
     assert _rows(db)["a.txt"]["pack_sha256"] == CHUNK
+
+
+@pytest.mark.asyncio
+async def test_storage_off_a_scan_makes_room_before_it_gives_up_on_a_full_disk(tmp_path):
+    """The spec of a large project is a file, which chunks left behind can leave no room for."""
+    folder = _Folder(tmp_path, _many())
+    await folder.persist(drop_pack_dir=AsyncMock())
+    ran, script = [], tmp_path / "_internal/src/wsfiles_transfer.py"
+    script.parent.mkdir()
+    shutil.copy(rt.__file__, script)
+
+    async def upload(data, path, **_):
+        if folder.chunks_left:
+            raise OSError("No space left on device")
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(data)
+
+    async def execute(cmd, _timeout, **_):
+        ran.append(cmd)
+        done = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True)
+        return MagicMock(stdout=done.stdout, exit_code=done.returncode, stdout_truncated=False)
+
+    sandbox = MagicMock(working_dir=str(tmp_path), _exec_call=execute, _upload_call=upload)
+    with patch.object(runtime_call, "INLINE_SPEC_LIMIT", 0):
+        scan = await transfer.scan_workspace(
+            sandbox, {}, max_file_bytes=None, layout=folder.layout, spent_packs=transfer.inline_pack_prefix(WS)
+        )
+    assert len(scan.entries) >= len(folder.entries) and len(ran) == 2
+
+
+def test_storage_off_each_pass_stages_in_a_folder_of_its_own():
+    """The removal of one pass's chunks can land after the next pass began."""
+    one, two = transfer.inline_pack_dir(WS), transfer.inline_pack_dir(WS)
+    assert one != two and rt._OP_DIR_NAME.fullmatch(one)
+    assert one.startswith(transfer.inline_pack_prefix(WS)) and two.startswith(transfer.inline_pack_prefix(WS))
+    assert not transfer.inline_pack_dir("another").startswith(transfer.inline_pack_prefix(WS))
+
+
+@pytest.mark.asyncio
+async def test_storage_off_files_that_changed_are_read_a_few_at_a_time(tmp_path):
+    """Each may have grown to the most a file may weigh since its scan."""
+    folder = _Folder(tmp_path, _many())
+    for e in folder.entries[16:]:
+        (folder.root / e.path).write_bytes(b"grown")
+    read, now, most = folder.adownload_file_bytes_capped, 0, []
+
+    async def counted(path, cap):
+        nonlocal now
+        now += 1
+        most.append(now)
+        await asyncio.sleep(0)
+        now -= 1
+        return await read(path, cap)
+
+    folder.adownload_file_bytes_capped = counted
+    synced, unsaved = await folder.persist()
+    assert (synced, unsaved) == (128, [])
+    assert max(most[:16]) == blobs.RELAY_CONCURRENCY
+    assert max(most[16:]) == blobs.INPROCESS_MAX_INFLIGHT_BYTES // blobs.INLINE_MAX_BYTES
