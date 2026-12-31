@@ -14,6 +14,7 @@
 import { useCallback, useMemo } from 'react';
 import { focusManager, queryOptions, useQueries, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
+import { useStableArray } from '@/hooks/useStableArray';
 import { getQuoteBatcher, quoteKey, type QuoteRow } from './quoteBatcher';
 
 export interface UseQuotesOptions {
@@ -25,6 +26,13 @@ export interface UseQuotesOptions {
   staleTime?: number;
   /** Background poll cadence. Defaults to 60s; pass `false` to disable. */
   refetchInterval?: number | false;
+  /**
+   * Whether a streamed trade renders the reader. Off for a long list that
+   * renders a few times a second for its trades already (`coalesce` in
+   * useMarketDataWS): it reads the newest rows whenever it renders, and still
+   * renders for an answered poll.
+   */
+  followTicks?: boolean;
 }
 
 export interface UseQuotesResult {
@@ -36,6 +44,9 @@ export interface UseQuotesResult {
   isFetching: boolean;
   refetch: () => void;
 }
+
+/** Whether two lists hold the very same items. */
+const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 const DEFAULT_STALE_MS = 30_000;
 const DEFAULT_REFETCH_MS = 60_000;
@@ -77,10 +88,12 @@ export function useQuotes(symbols: string[], options: UseQuotesOptions = {}): Us
     enabled = true,
     staleTime = DEFAULT_STALE_MS,
     refetchInterval = DEFAULT_REFETCH_MS,
+    followTicks = true,
   } = options;
   const queryClient = useQueryClient();
 
-  const keys = useMemo(() => {
+  // By content: a caller that builds its list as it renders still gets the same `quotes` back.
+  const keys = useStableArray(useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
     for (const s of symbols || []) {
@@ -91,9 +104,12 @@ export function useQuotes(symbols: string[], options: UseQuotesOptions = {}): Us
       }
     }
     return out;
-  }, [symbols, isIndex]);
+  }, [symbols, isIndex]), same);
 
-  const { quotes, pending, isLoading, isFetching } = useQueries({
+  // No `combine`: React Query runs it, and compares its whole answer with the
+  // last, for every row written, so a tick across a list of N costs N squared.
+  // Gathered here instead, once a render, and kept while no row changed.
+  const results = useQueries({
     queries: keys.map((key) => ({
       ...quoteQueryOptions(queryClient, key, { isIndex, staleTime }),
       enabled,
@@ -101,22 +117,20 @@ export function useQuotes(symbols: string[], options: UseQuotesOptions = {}): Us
         ? (query: Pick<Query, 'state'>) => untilPoll(query, refetchInterval, getQuoteBatcher(queryClient).sinceAnswer(key, isIndex))
         : (false as const),
       refetchIntervalInBackground: false,
+      // While a row holds a trade, only what a trade leaves as it was: a row no
+      // socket prices can also be written by a poll under another spelling.
+      ...(!followTicks && {
+        notifyOnChangeProps: () => (queryClient.getQueryData<QuoteRow | null>(queryKeys.quote.detail(key))?.liveTrade
+          ? ['status' as const, 'fetchStatus' as const] : 'all' as const),
+      }),
     })),
-    combine: (results) => {
-      const quotes: Record<string, QuoteRow | undefined> = {};
-      const pending: Record<string, boolean> = {};
-      results.forEach((result, i) => {
-        quotes[keys[i]] = result.data ?? undefined;
-        pending[keys[i]] = result.status === 'pending';
-      });
-      return {
-        quotes,
-        pending,
-        isLoading: results.some((result) => result.isLoading),
-        isFetching: results.some((result) => result.isFetching),
-      };
-    },
   });
+  const rows = useStableArray(results.map((r) => r.data), same);
+  const pendings = useStableArray(results.map((r) => r.status === 'pending'), same);
+  const quotes = useMemo(() => Object.fromEntries(keys.map((k, i) => [k, rows[i] ?? undefined])), [keys, rows]);
+  const pending = useMemo(() => Object.fromEntries(keys.map((k, i) => [k, pendings[i]])), [keys, pendings]);
+  const isLoading = results.some((r) => r.isLoading);
+  const isFetching = results.some((r) => r.isFetching);
 
   const refetch = useCallback(() => {
     keys.forEach((key) => {

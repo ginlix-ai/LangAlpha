@@ -5,8 +5,8 @@
  * Returns:
  *   prices          Map<symbol, PriceUpdate>
  *   connectionStatus  'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'disabled'
- *   subscribe(symbols)    subscribe to symbol aggregates
- *   unsubscribe(symbols)  unsubscribe from symbol aggregates
+ *   subscribe(symbols, options?)    subscribe to symbol aggregates
+ *   unsubscribe(symbols, options?)  unsubscribe, with the options it subscribed with
  */
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -28,6 +28,10 @@ const HIDDEN_CLOSE_DELAY_MS = 60000; // close 60s after page hidden
 // keepalives after the close, so its being connected says nothing about data.
 const TICK_MAX_AGE_MS = 5 * 60000;
 const TICK_SWEEP_MS = 30000;
+// A list's prices are published together at most this often, and no sooner than
+// it takes a burst of them to arrive: a feed sends each second's prints at once.
+const LIST_PUBLISH_MS = 250;
+const LIST_GATHER_MS = 50;
 
 // The feed spells a US class share as Massive does (BRK.B) whichever spelling
 // subscribed to it (BRK-B), so a print belongs to each subscribed spelling.
@@ -67,13 +71,40 @@ export interface PriceUpdate {
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'disabled';
 export type DataLevel = 'second' | 'minute' | null;
 
+export interface SubscribeOptions {
+  /**
+   * For a list of many symbols: `prices` takes their prints together, a few
+   * times a second. It renders every reader, the page around the list included,
+   * so 200 symbols printing once a second would ask for 200 renders of all of
+   * it. A symbol that anything else subscribes to, such as the one on the
+   * chart, is still published as it prints. The quote cache has every print at
+   * once: a list reads its rows with `followTicks` off (`useQuotes`).
+   */
+  coalesce?: boolean;
+}
+
 export interface UseMarketDataWSReturn {
   prices: Map<string, PriceUpdate>;
   connectionStatus: ConnectionStatus;
   dataLevel: DataLevel;
   langalphaDataEnabled: boolean;
-  subscribe: (symbols: string[]) => void;
-  unsubscribe: (symbols: string[]) => void;
+  subscribe: (symbols: string[], options?: SubscribeOptions) => void;
+  unsubscribe: (symbols: string[], options?: SubscribeOptions) => void;
+}
+
+/** One aggregate as the feed sent it, with the subscribed spellings it belongs to. */
+interface Print {
+  symbol: string;
+  spellings: string[];
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  /** Where its bucket opens, and where it ends if the feed says. */
+  timestamp: number;
+  end?: number;
+  receivedAt: number;
 }
 
 interface SessionData {
@@ -93,6 +124,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
 
   const wsRef = useRef<WebSocket | null>(null);
   const subscribedRef = useRef<Map<string, number>>(new Map()); // symbol → refCount
+  const promptRef = useRef<Map<string, number>>(new Map()); // the same, less the subscriptions that coalesce
   const backoffRef = useRef(INITIAL_BACKOFF_MS);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const staleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -107,6 +139,17 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
   // ages prints out on it, so a skewed client clock cannot.
   const receivedAtRef = useRef<Map<string, number>>(new Map());
 
+  // `prices` as of the last print, which a list's prints are ahead of the state by.
+  const latestRef = useRef<Map<string, PriceUpdate>>(new Map());
+  const publishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const publishedAtRef = useRef(-Infinity);
+  const publish = useCallback((): void => {
+    if (publishTimerRef.current) clearTimeout(publishTimerRef.current);
+    publishTimerRef.current = null;
+    publishedAtRef.current = performance.now();
+    setPrices(new Map(latestRef.current));
+  }, []);
+
   const resetStaleTimer = useCallback((): void => {
     if (staleTimerRef.current) clearTimeout(staleTimerRef.current);
     staleTimerRef.current = setTimeout(() => {
@@ -118,57 +161,15 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     }, STALE_TIMEOUT_MS);
   }, []);
 
-  const processMessage = useCallback((event: MessageEvent) => {
-    resetStaleTimer();
-
-    let msg;
-    try {
-      msg = JSON.parse(event.data);
-    } catch {
-      return; // keepalive or unparseable
-    }
-
-    // The market data service sends aggregate bars with shape:
-    // { ev: "AM", sym: "AAPL", o, h, l, c, v, s, e, ... }
-    // or wrapped: { type: "aggregate", symbol, data: { ... } }
-    let symbol: string | undefined, open: number, high: number, low: number, close: number, volume: number, timestamp: number;
-
-    if (msg.ev === 'AM' || msg.ev === 'A') {
-      // Raw aggregate
-      symbol = msg.sym;
-      open = msg.o;
-      high = msg.h;
-      low = msg.l;
-      close = msg.c;
-      volume = msg.v;
-      timestamp = msg.s || msg.e || Date.now();
-    } else if (msg.type === 'aggregate' && msg.data) {
-      symbol = msg.symbol || msg.data.sym || msg.data.symbol;
-      const d = msg.data;
-      open = d.open ?? d.o;
-      high = d.high ?? d.h;
-      low = d.low ?? d.l;
-      close = d.close ?? d.c;
-      volume = d.volume ?? d.v;
-      timestamp = d.time ?? d.timestamp ?? d.s ?? d.e ?? Date.now();
-    } else {
-      // Unrecognised message (status, keepalive, etc.) — ignore
-      // Unrecognised — silently drop
-      return;
-    }
-
-    if (!symbol || close == null) {
-      console.warn('[WS] aggregate missing symbol/close:', { symbol, close });
-      return;
-    }
-    const spellings = subscribedSpellings(subscribedRef.current, symbol);
+  const takePrint = useCallback((print: Print): void => {
+    const { symbol, spellings, open, high, low, close, volume, timestamp, receivedAt } = print;
 
     // Session OHLCV tracking
     // Timestamp is Unix ms from the market data service; convert to chart seconds in the
     // symbol's venue wall clock — MUST match how REST bars are encoded or the
     // chart's merge-by-time breaks. (WS feeds are US-only today, so this is
     // ET in practice.)
-    const tsMs = typeof timestamp === 'number' ? timestamp : Date.now();
+    const tsMs = typeof timestamp === 'number' ? timestamp : receivedAt;
     const venueTz = timezoneForSymbol(symbol);
     const barTime = utcMsToChartSec(tsMs, venueTz);
     // The day a print counts toward: a US listing's trade date, which opens
@@ -230,11 +231,10 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
 
     // The open identifies a chart bucket. The close orders its price
     // against a poll within that bucket, including the last one before 16:00.
-    const end = msg.data?.e ?? msg.e;
-    const tradeTime = Number.isFinite(end) && end > tsMs ? end - 1 : tsMs;
-    const receivedAt = Date.now();
+    const end = print.end;
+    const tradeTime = end !== undefined && Number.isFinite(end) && end > tsMs ? end - 1 : tsMs;
     const priceUpdate: PriceUpdate = {
-      symbol: symbol!,
+      symbol,
       price: close,
       open: session.open,
       high: session.high,
@@ -248,17 +248,14 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     };
 
     spellings.forEach((s) => receivedAtRef.current.set(s, receivedAt));
-    setPrices((prev) => {
-      const next = new Map(prev);
-      for (const s of spellings) {
-        const current = prev.get(s);
-        // A late print can extend the day's range but cannot replace the latest trade.
-        next.set(s, current && current.timestamp > tradeTime
-          ? { ...current, high: priceUpdate.high, low: priceUpdate.low, volume: priceUpdate.volume }
-          : { ...priceUpdate, symbol: s });
-      }
-      return next;
-    });
+    const latest = latestRef.current;
+    for (const s of spellings) {
+      const current = latest.get(s);
+      // A late print can extend the day's range but cannot replace the latest trade.
+      latest.set(s, current && current.timestamp > tradeTime
+        ? { ...current, high: priceUpdate.high, low: priceUpdate.low, volume: priceUpdate.volume }
+        : { ...priceUpdate, symbol: s });
+    }
 
     // Write-through into the shared quote cache so REST and WS agree. Only the
     // live fields (price/change) are merged; name/previous_close/day-OHLC from
@@ -268,7 +265,60 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       // Only this frame's range has this receipt time. Session extrema can predate a daily correction.
       liveTrade: { timestamp: tradeTime, receivedAt, price: close, high, low },
     }));
-  }, [resetStaleTimer, queryClient]);
+  }, [queryClient]);
+
+  const processMessage = useCallback((event: MessageEvent) => {
+    resetStaleTimer();
+
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return; // keepalive or unparseable
+    }
+
+    // The market data service sends aggregate bars with shape:
+    // { ev: "AM", sym: "AAPL", o, h, l, c, v, s, e, ... }
+    // or wrapped: { type: "aggregate", symbol, data: { ... } }
+    let symbol: string | undefined, open: number, high: number, low: number, close: number, volume: number, timestamp: number;
+
+    if (msg.ev === 'AM' || msg.ev === 'A') {
+      // Raw aggregate
+      symbol = msg.sym;
+      open = msg.o;
+      high = msg.h;
+      low = msg.l;
+      close = msg.c;
+      volume = msg.v;
+      timestamp = msg.s || msg.e || Date.now();
+    } else if (msg.type === 'aggregate' && msg.data) {
+      symbol = msg.symbol || msg.data.sym || msg.data.symbol;
+      const d = msg.data;
+      open = d.open ?? d.o;
+      high = d.high ?? d.h;
+      low = d.low ?? d.l;
+      close = d.close ?? d.c;
+      volume = d.volume ?? d.v;
+      timestamp = d.time ?? d.timestamp ?? d.s ?? d.e ?? Date.now();
+    } else {
+      // A status, a keepalive or another message with no price in it.
+      return;
+    }
+
+    if (!symbol || close == null) {
+      console.warn('[WS] aggregate missing symbol/close:', { symbol, close });
+      return;
+    }
+    const spellings = subscribedSpellings(subscribedRef.current, symbol);
+    const print: Print = {
+      symbol, spellings, open: open!, high: high!, low: low!, close, volume: volume!,
+      timestamp: timestamp!, end: msg.data?.e ?? msg.e, receivedAt: Date.now(),
+    };
+    takePrint(print);
+    // A symbol no one subscribes to by now has no list to wait for.
+    if (spellings.some((s) => promptRef.current.has(s)) || !subscribedRef.current.has(spellings[0])) publish();
+    else publishTimerRef.current ??= setTimeout(publish, Math.max(LIST_GATHER_MS, publishedAtRef.current + LIST_PUBLISH_MS - performance.now()));
+  }, [resetStaleTimer, takePrint, publish]);
 
   /**
    * Preflight check: hit the dedicated HTTP status endpoint to see if the
@@ -360,7 +410,10 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       wsRef.current = null;
       // A tick from a closed socket is history: the next connection is live
       // only once it delivers one of its own.
-      setPrices((prev) => (prev.size ? new Map() : prev));
+      if (latestRef.current.size) {
+        latestRef.current.clear();
+        publish();
+      }
 
       if (!mountedRef.current) return;
 
@@ -400,7 +453,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       // onerror is always followed by onclose — onclose handles reconnect/disable
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [processMessage, resetStaleTimer, checkEndpointAvailable]);
+  }, [processMessage, resetStaleTimer, publish, checkEndpointAvailable]);
 
   const scheduleReconnect = useCallback((): void => {
     if (disabledRef.current || !mountedRef.current) return;
@@ -431,7 +484,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     }
   }, []);
 
-  const subscribe = useCallback((symbols: string[]): void => {
+  const subscribe = useCallback((symbols: string[], { coalesce = false }: SubscribeOptions = {}): void => {
     if (!Array.isArray(symbols) || symbols.length === 0) return;
     const upper = symbols.map((s) => s.toUpperCase());
     const newSymbols: string[] = [];
@@ -439,7 +492,10 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       const prev = subscribedRef.current.get(s) || 0;
       subscribedRef.current.set(s, prev + 1);
       if (prev === 0) newSymbols.push(s);
+      if (!coalesce) promptRef.current.set(s, (promptRef.current.get(s) || 0) + 1);
     });
+    // A symbol just put on the chart starts from its latest print, not a list's wait.
+    if (!coalesce && publishTimerRef.current) publish();
 
     if (newSymbols.length > 0 && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       const msg = JSON.stringify({ action: 'subscribe', symbols: newSymbols });
@@ -448,9 +504,9 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     } else if (newSymbols.length > 0) {
       console.warn('[WS] subscribe deferred (ws not open), symbols:', newSymbols, 'readyState:', wsRef.current?.readyState);
     }
-  }, []);
+  }, [publish]);
 
-  const unsubscribe = useCallback((symbols: string[]): void => {
+  const unsubscribe = useCallback((symbols: string[], { coalesce = false }: SubscribeOptions = {}): void => {
     if (!Array.isArray(symbols) || symbols.length === 0) return;
     const upper = symbols.map((s) => s.toUpperCase());
     const removedSymbols: string[] = [];
@@ -462,6 +518,10 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       } else {
         subscribedRef.current.set(s, count - 1);
       }
+      if (coalesce) return;
+      const prompt = promptRef.current.get(s) || 0;
+      if (prompt <= 1) promptRef.current.delete(s);
+      else promptRef.current.set(s, prompt - 1);
     });
 
     if (removedSymbols.length > 0 && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -475,6 +535,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     connect();
     return () => {
       mountedRef.current = false;
+      if (publishTimerRef.current) clearTimeout(publishTimerRef.current);
       disconnect();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -486,13 +547,12 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
   useEffect(() => {
     const sweep = setInterval(() => {
       const cutoff = Date.now() - TICK_MAX_AGE_MS;
-      setPrices((prev) => {
-        const fresh = [...prev].filter(([sym]) => (receivedAtRef.current.get(sym) ?? 0) >= cutoff);
-        return fresh.length === prev.size ? prev : new Map(fresh);
-      });
+      const old = [...latestRef.current.keys()].filter((sym) => (receivedAtRef.current.get(sym) ?? 0) < cutoff);
+      old.forEach((sym) => latestRef.current.delete(sym));
+      if (old.length) publish();
     }, TICK_SWEEP_MS);
     return () => clearInterval(sweep);
-  }, []);
+  }, [publish]);
 
   // Page visibility: close after 60s hidden, reconnect on visible
   useEffect(() => {

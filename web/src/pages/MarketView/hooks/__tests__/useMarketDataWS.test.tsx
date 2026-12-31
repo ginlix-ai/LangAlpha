@@ -40,6 +40,7 @@ const ROW = {
   change: 0, change_percent: 0, as_of: et(11, 30),
 } as unknown as QuoteRow;
 
+const onRender = vi.fn();
 let qc: QueryClient;
 const cachedRow = () => qc.getQueryData<QuoteRow>(queryKeys.quote.detail('AAPL')) as unknown as Record<string, number>;
 
@@ -47,7 +48,7 @@ async function mountHook() {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
-  const hook = renderHook(() => useMarketDataWS(), { wrapper });
+  const hook = renderHook(() => { onRender(); return useMarketDataWS(); }, { wrapper });
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   expect(FakeWebSocket.last?.readyState).toBe(1);
   return hook;
@@ -241,5 +242,103 @@ describe('useMarketDataWS class shares', () => {
     act(() => { result.current.subscribe(['BRK-B', 'BRK.B']); });
     push({ ev: 'AM', sym: 'BRK.B', o: 500, h: 501, l: 499, c: 500, v: 10, s: et(12, 0) });
     expect(result.current.prices.get('BRK-B')).toMatchObject({ open: 495, high: 510, low: 490 });
+  });
+});
+
+describe('useMarketDataWS list subscriptions', () => {
+  const LIST = ['AAPL', 'MSFT', 'NVDA'];
+  const print = (sym: string, c: number, e = et(12, 0)) => ({ ev: 'A', sym, o: c, h: c, l: c, c, v: 1, s: e - 1000, e });
+  const priceOf = (sym: string) => qc.getQueryData<QuoteRow>(queryKeys.quote.detail(sym))?.price;
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(et(12, 0));
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ enabled: true }) })));
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    for (const symbol of LIST) qc.setQueryData(queryKeys.quote.detail(symbol), { ...ROW, symbol });
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("publishes a list's prints together, in one render, with the quote rows ahead of it", async () => {
+    const { result } = await mountHook();
+    act(() => { result.current.subscribe(LIST, { coalesce: true }); });
+    const before = result.current.prices;
+    onRender.mockClear();
+    LIST.forEach((sym, i) => push(print(sym, 101 + i)));
+    expect(result.current.prices).toBe(before);
+    expect(LIST.map(priceOf)).toEqual([101, 102, 103]);
+
+    await wait(250);
+    expect(onRender).toHaveBeenCalledTimes(1);
+    expect(LIST.map((sym) => result.current.prices.get(sym)?.price)).toEqual([101, 102, 103]);
+  });
+
+  it('publishes a burst as soon as it is in, and the next one a quarter second later', async () => {
+    const { result } = await mountHook();
+    act(() => { result.current.subscribe(LIST, { coalesce: true }); });
+    const price = () => result.current.prices.get('AAPL')?.price;
+    push(print('AAPL', 101));
+    await wait(50);
+    expect(price()).toBe(101);
+    push(print('AAPL', 102));
+    await wait(240);
+    expect(price()).toBe(101);
+    await wait(20);
+    expect(price()).toBe(102);
+  });
+
+  it('publishes a symbol at once while anything else subscribes to it, and with the list after', async () => {
+    const { result } = await mountHook();
+    act(() => {
+      result.current.subscribe(LIST, { coalesce: true });
+      result.current.subscribe(['AAPL']);
+    });
+    push(print('AAPL', 101));
+    expect(result.current.prices.get('AAPL')?.price).toBe(101);
+
+    act(() => { result.current.unsubscribe(['AAPL']); });
+    push(print('AAPL', 102, et(12, 0) + 1000));
+    expect(result.current.prices.get('AAPL')?.price).toBe(101);
+    await wait(250);
+    expect(result.current.prices.get('AAPL')?.price).toBe(102);
+  });
+
+  it('publishes what a symbol has waiting as it goes on the chart', async () => {
+    const { result } = await mountHook();
+    act(() => { result.current.subscribe(LIST, { coalesce: true }); });
+    push(print('AAPL', 101));
+    expect(result.current.prices.has('AAPL')).toBe(false);
+    act(() => { result.current.subscribe(['AAPL']); });
+    expect(result.current.prices.get('AAPL')?.price).toBe(101);
+  });
+
+  it('publishes nothing from a socket that has closed', async () => {
+    const { result } = await mountHook();
+    act(() => { result.current.subscribe(LIST, { coalesce: true }); });
+    push(print('AAPL', 101));
+    act(() => { FakeWebSocket.last!.close(); });
+    expect(result.current.prices.size).toBe(0);
+    await wait(300);
+    expect(result.current.prices.size).toBe(0);
+    expect(priceOf('AAPL')).toBe(101);
+  });
+
+  it('drops the print of a listed symbol that stopped trading', async () => {
+    const { result } = await mountHook();
+    act(() => { result.current.subscribe(LIST, { coalesce: true }); });
+    push(print('AAPL', 101));
+    // Often enough that the socket is not taken for dead.
+    for (let i = 0; i < 9; i++) {
+      push(print('MSFT', 102 + i));
+      await wait(40_000);
+    }
+    expect([...result.current.prices.keys()]).toEqual(['MSFT']);
   });
 });

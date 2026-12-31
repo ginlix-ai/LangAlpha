@@ -8,7 +8,7 @@ import {
   updatePortfolioHolding,
 } from '../utils/api';
 import { portfolioHoldingsQuery } from '@/packs/finance/hooks/membershipQueries';
-import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
+import { useQuotes, snapshotToStockPrice, type UseQuotesOptions } from '@/lib/quotes';
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import type { PortfolioHoldingPayload, PortfolioHoldingUpdatePayload } from '../utils/portfolio';
 import { costBasis } from '../utils/portfolioSummary';
@@ -68,7 +68,7 @@ interface ApiError {
  * Used by both Dashboard and MarketView sidebar.
  * Refactored to use TanStack Query for optimal polling and caching.
  */
-export function usePortfolioData() {
+export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'followTicks'> = {}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -94,6 +94,7 @@ export function usePortfolioData() {
   const { quotes, isLoading: quotesLoading } = useQuotes(symbols, {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
+    followTicks,
   });
 
   const rows = useMemo<PortfolioRow[]>(() => {
