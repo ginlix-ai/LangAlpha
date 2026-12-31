@@ -1,7 +1,6 @@
 import type { BuiltinMcpServer, CatalogServer } from '@/pages/ChatAgent/utils/api';
 import { groupBy, matchesFilter } from '../../utils/groupOrigins';
 import { connectorState } from '../../utils/connectorState';
-import { connectorNeedsUser } from './attention';
 
 /** The header search over a connector: its name, its description, and the
  *  plugin it came with, so searching a plugin's name finds its connectors. */
@@ -14,7 +13,8 @@ export function connectorMatches(query: string, server: CatalogServer | BuiltinM
  * added by hand, then one group per installed plugin, then what ships with the
  * app. A connector in Needs attention is not repeated in its plugin's group:
  * the problem is the place it lives until it is fixed. The lists come in
- * already narrowed by the search and the state pills.
+ * already narrowed by the search and the state pills, and `needsUser` is the
+ * pill's own rule, so the group and its count never disagree.
  */
 export interface ConnectorGroups {
   attention: CatalogServer[];
@@ -30,11 +30,12 @@ export interface ConnectorGroups {
 export function groupConnectors(
   servers: CatalogServer[],
   builtins: BuiltinMcpServer[],
+  needsUser: (server: CatalogServer) => boolean,
 ): ConnectorGroups {
   const attention: CatalogServer[] = [];
   const rest: CatalogServer[] = [];
   for (const server of servers) {
-    (connectorNeedsUser(server) ? attention : rest).push(server);
+    (needsUser(server) ? attention : rest).push(server);
   }
   // What failed before what is waiting for a sign-in: a refusal is something
   // that used to work.

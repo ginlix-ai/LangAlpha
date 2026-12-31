@@ -47,8 +47,8 @@ export function PluginListFrame<T>({
   className?: string;
   /** Wraps the groups and `below` together, where the tab spaces them. */
   groupsClassName?: string;
-  /** Drawn under the groups whatever the ladder says, for rows another
-   *  query answers (the connectors the app ships). */
+  /** Drawn under the groups whatever the list's answer was, a failure
+   *  included, for rows another query answers (the connectors the app ships). */
   below?: ReactNode;
   /** A question a row is asking, which the bar sits under. */
   confirm?: ReactNode;
@@ -82,7 +82,9 @@ export function PluginListFrame<T>({
   const body = (
     <>
       {groups}
-      {below}
+      {/* After the first load: drawn before it, every row the user's own list
+          brings would push it down. */}
+      {!query.isLoading && below}
     </>
   );
 

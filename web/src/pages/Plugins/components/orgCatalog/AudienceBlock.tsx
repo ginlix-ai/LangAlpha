@@ -13,8 +13,10 @@ import { audienceLabel } from './catalogText';
  * Who an item reaches, on its page. A deployer edits it: an organization
  * admin may choose the whole organization and any team they can name, and
  * take off any team the audience holds; a team admin only the teams they run,
- * leaving the rest as they are. Below it, what
- * maintainers asked for; a maintainer who cannot deploy asks for more here.
+ * leaving the rest as they are. What maintainers asked for comes above the
+ * choice it fills in, and the save stands there from the start, so neither
+ * ticking a team nor taking an ask moves what was pressed. A maintainer who
+ * cannot deploy asks for more here.
  */
 export function AudienceBlock({ item }: { item: CatalogItemDetail }) {
   const { t } = useTranslation();
@@ -63,6 +65,17 @@ export function AudienceBlock({ item }: { item: CatalogItemDetail }) {
 
   return (
     <>
+      <AudienceRequests
+        item={item}
+        applyDisabled={save.isPending}
+        // An ask ticks what it names, of what this deployer may set, for them to save.
+        onApply={(ask) =>
+          edit({
+            org: shown.org || (ask.org && rights.deploy_org),
+            teamIds: [...new Set([...shown.teamIds, ...ask.teams.map((team) => team.id).filter((id) => may.has(id))])],
+          })
+        }
+      />
       <AudiencePicker
         value={shown}
         onChange={edit}
@@ -75,30 +88,19 @@ export function AudienceBlock({ item }: { item: CatalogItemDetail }) {
       {rights.deploy_org && choices.length === 0 && (
         <p className="pp-note">{t('plugins:orgCatalog.audience.noTeamsNote')}</p>
       )}
-      {draft ? (
-        <div className="pp-verbs-row org-audience-verbs">
+      {!audience.org && audience.teams.length === 0 && (
+        <p className="pp-note">{t('plugins:orgCatalog.audience.emptyNote')}</p>
+      )}
+      <div className="org-audience-verbs">
+        <PageButton variant={draft ? 'primary' : 'outline'} onClick={apply} disabled={!draft || save.isPending}>
+          {save.isPending ? t('plugins:orgCatalog.audience.saving') : t('plugins:orgCatalog.audience.save')}
+        </PageButton>
+        {draft && (
           <PageButton onClick={() => setDraft(null)} disabled={save.isPending}>
             {t('common.cancel')}
           </PageButton>
-          <PageButton variant="primary" onClick={apply} disabled={save.isPending}>
-            {save.isPending ? t('plugins:orgCatalog.audience.saving') : t('plugins:orgCatalog.audience.save')}
-          </PageButton>
-        </div>
-      ) : (
-        !audience.org &&
-        audience.teams.length === 0 && <p className="pp-note">{t('plugins:orgCatalog.audience.emptyNote')}</p>
-      )}
-      <AudienceRequests
-        item={item}
-        applyDisabled={save.isPending}
-        // An ask ticks what it names, of what this deployer may set, for them to save.
-        onApply={(ask) =>
-          edit({
-            org: shown.org || (ask.org && rights.deploy_org),
-            teamIds: [...new Set([...shown.teamIds, ...ask.teams.map((team) => team.id).filter((id) => may.has(id))])],
-          })
-        }
-      />
+        )}
+      </div>
     </>
   );
 }

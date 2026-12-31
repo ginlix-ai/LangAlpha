@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 import type { CatalogServer, MarketplaceEntry, PluginInfo } from '@/pages/ChatAgent/utils/api';
 import { readRequires } from '../../utils/marketplace';
+import { useConnectorRule } from '../connectors/connectorRule';
 import { pluginStatus } from '../pluginsPage/pluginStatus';
 import { SectionLink } from '../surface/Surface';
 import type { CatalogInstall } from './useCatalogInstall';
@@ -36,6 +37,7 @@ export function FeaturedRow({
   onManage: () => void;
 }) {
   const { t } = useTranslation();
+  const { usable } = useConnectorRule();
   const requires = readRequires(featured.requires);
   const named = mine.slice(0, MINE_NAMED).map((e) => e.name);
   const rest = mine.length - named.length;
@@ -44,7 +46,7 @@ export function FeaturedRow({
   const needing = servers
     ? mine.filter((e) => {
         const plugin = pluginOf(e);
-        return !!plugin && pluginStatus(plugin, servers).needsUser;
+        return !!plugin && pluginStatus(plugin, servers, usable).needsUser;
       })
     : [];
 

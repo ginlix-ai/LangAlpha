@@ -1,4 +1,5 @@
 import { Trans, useTranslation } from 'react-i18next';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 
 const CODE = <code className="accounts-aside-code" />;
 const SNIPPET = 'from vault import get\nkey = get("SECRET_NAME")';
@@ -17,7 +18,13 @@ export function VaultUsageNote() {
       </section>
       <section className="detail-aside-block">
         <h3>{t('vault:security.title')}</h3>
-        <ul className="accounts-aside-list">
+        <p className="accounts-aside-text">{t('vault:security.lead')}</p>
+        <details className="accounts-aside-more">
+          <summary>
+            {t('vault:security.more')}
+            <FoldArrow open="details" />
+          </summary>
+          <ul className="accounts-aside-list">
           <li>{t('vault:security.encrypted')}</li>
           <li>
             <Trans i18nKey="vault:security.agent" values={{ call: 'vault.get()' }} components={{ code: CODE }} />
@@ -26,7 +33,8 @@ export function VaultUsageNote() {
           <li>
             <Trans i18nKey="vault:security.store" values={{ module: 'vault' }} components={{ code: CODE }} />
           </li>
-        </ul>
+          </ul>
+        </details>
       </section>
     </>
   );

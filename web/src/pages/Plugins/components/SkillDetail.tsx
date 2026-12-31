@@ -324,9 +324,11 @@ export function SkillDetail({
           </DetailCallout>
         ) : undefined
       }
-      aside={
+      first={reach}
+      // The files decide how far down the rest of the side sits, so it waits
+      // for them rather than jumping when they arrive.
+      aside={!listingQuery.isLoading && (
         <>
-          {reach}
           {files.length > 1 && (
             <DetailAsideBlock title={t('plugins:skillsPage.files')}>
               <SkillFiles files={files} selected={file} onSelect={setFile} />
@@ -354,8 +356,8 @@ export function SkillDetail({
             />
           </DetailAsideBlock>
         </>
-      }
-      footer={slots.footer}
+      )}
+      footer={!listingQuery.isLoading && slots.footer}
     >
       <SkillDocument
         key={file}

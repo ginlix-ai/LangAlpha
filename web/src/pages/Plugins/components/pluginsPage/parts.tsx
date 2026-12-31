@@ -72,7 +72,7 @@ export function MetaLine({ parts }: { parts: ReadonlyArray<ReactNode> }) {
             <span className="pp-sep" aria-hidden>
               ·
             </span>
-            {part}
+            {typeof part === 'string' ? <span className="pp-metaline-text">{part}</span> : part}
           </span>
         ))}
       </span>

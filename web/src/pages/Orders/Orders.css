@@ -8,12 +8,11 @@
 /* The list keeps its width and the column sits by it, not at the page's far edge.
    Below 840px of page the two would leave a row no room for its name, so the
    column gives way to one line above the list. */
-.orders-page { container-type: inline-size; }
-.accounts.orders-layout { grid-template-columns: minmax(0, 880px) 280px; }
+.orders-page > .accounts { grid-template-columns: minmax(0, 880px) 280px; }
 .trading-line { display: none; }
 @container (max-width: 839px) {
-  .accounts.orders-layout { grid-template-columns: minmax(0, 1fr); }
-  .orders-layout > .accounts-aside { display: none; }
+  .orders-page > .accounts { grid-template-columns: minmax(0, 1fr); }
+  .orders-page .accounts-aside { display: none; }
   .trading-line {
     display: block;
     height: 20px;

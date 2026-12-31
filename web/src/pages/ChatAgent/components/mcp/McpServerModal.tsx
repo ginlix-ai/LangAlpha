@@ -1,12 +1,13 @@
 import { useDeferredValue, useId, useMemo, useReducer, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Globe, Terminal, Zap } from 'lucide-react';
+import { AlertCircle, Globe, Terminal } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { Field, FieldError } from '@/components/mcp/McpPrimitives';
 import { cn } from '@/lib/utils';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { RefusalBox } from '@/pages/Plugins/components/RefusalView';
+import { refusalMessage } from '@/pages/Plugins/components/RefusalView';
 import { McpAdvancedFields } from './McpAdvancedFields';
 import { McpDiscoverResult } from './McpDiscoverResult';
 import { McpProbePanel } from './McpProbePanel';
@@ -349,65 +350,42 @@ export function McpServerModal({
     border: '1px solid var(--color-border-muted)',
   } as const;
 
+  // Sandbox discovery runs against the PERSISTED server, so it's only
+  // offered when editing an existing row, and labelled to make clear
+  // it tests the saved config, not unsaved edits in this form. A
+  // remote row has the live check above instead.
+  const testSaved = allowDiscover && onDiscover && isEdit && !remote && (
+    <Button type="button" variant="outline" onClick={handleTest} disabled={testing || saving || !canSubmit} aria-busy={testing} title={t('mcp:modal.testSavedHint')} className="gap-1.5">
+      {testing && <Loader size={14} className="text-current" />}
+      {t('mcp:modal.testSaved')}
+    </Button>
+  );
   const footer = (
-    <div className="flex items-center justify-between gap-2">
-      {/* Sandbox discovery runs against the PERSISTED server, so it's only
-          offered when editing an existing row, and labelled to make clear
-          it tests the saved config, not unsaved edits in this form. A
-          remote row has the live check above instead. */}
-      {allowDiscover && onDiscover && isEdit && !remote ? (
-        <button
-          type="button"
-          onClick={handleTest}
-          disabled={testing || saving || !canSubmit}
-          title={t('mcp:modal.testSavedHint')}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md transition-colors disabled:opacity-50"
-          style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border-muted)' }}
-        >
-          {testing ? <Loader size={14} className="text-current" /> : <Zap className="h-3.5 w-3.5" />}
-          {t('mcp:modal.testSaved')}
-        </button>
-      ) : (
-        <span />
-      )}
-
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={close}
-          disabled={saving}
-          className="px-3 py-1.5 text-xs rounded-md transition-colors hover:bg-foreground/10 disabled:opacity-50 disabled:pointer-events-none"
-          style={{ color: 'var(--color-text-tertiary)' }}
-        >
-          {t('mcp:modal.cancel')}
-        </button>
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={saving || !canSubmit}
-          data-testid="mcp-submit"
-          data-emphasis={probe.refuses ? 'secondary' : 'primary'}
-          className={cn(
-            'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md transition-colors disabled:opacity-50',
-            probe.refuses && 'hover:bg-(--color-bg-hover)',
-          )}
-          style={
-            probe.refuses
-              ? // Inset, so the button keeps its size when the verdict flips it.
-                { color: 'var(--color-text-primary)', boxShadow: 'inset 0 0 0 1px var(--color-border-default)' }
-              : { color: 'var(--color-btn-primary-text)', backgroundColor: 'var(--color-btn-primary-bg)' }
-          }
-        >
-          {saving && <Loader size={14} className="text-current" />}
-          {signingIn
-            ? t('mcp:modal.signingIn')
-            : isEdit
-              ? (editLabels?.save ?? t('mcp:modal.save'))
-              : t('mcp:modal.add')}
-        </button>
-      </div>
+    <div className="flex items-center justify-end gap-2">
+      <Button type="button" variant="ghost" onClick={close} disabled={saving}>
+        {t('mcp:modal.cancel')}
+      </Button>
+      <Button
+        type="button"
+        variant={probe.refuses ? 'outline' : 'default'}
+        onClick={handleSubmit}
+        disabled={saving || !canSubmit}
+        aria-busy={saving}
+        className="gap-1.5"
+        data-testid="mcp-submit"
+        data-emphasis={probe.refuses ? 'secondary' : 'primary'}
+      >
+        {saving && <Loader size={14} className="text-current" />}
+        {signingIn
+          ? t('mcp:modal.signingIn')
+          : isEdit
+            ? (editLabels?.save ?? t('mcp:modal.save'))
+            : t('mcp:modal.add')}
+      </Button>
     </div>
   );
+  // No field of its own to stand by, so it stands by the button that sent it.
+  const saveRefusal = standing && (!refusedFailures || refusalSpot === 'box') ? standing : null;
 
   return (
     <ModalShell
@@ -417,7 +395,11 @@ export function McpServerModal({
       closeDisabled={saving}
       stacked={stacked}
       zIndex={stacked ? STACKED_FORM_LAYER : undefined}
+      anchor="side"
+      width="wide"
       footer={footer}
+      footerStart={testSaved}
+      message={saveRefusal && refusalMessage(saveRefusal)}
     >
       {(said?.note || note) && (
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="mcp-modal-note">
@@ -611,10 +593,6 @@ export function McpServerModal({
           {t('mcp:modal.placeholdersBlock')}
         </p>
       )}
-
-      {/* Under the fields the refusal is about, above what only tunes the
-          prompt, so the reason sits beside what fixes it. */}
-      {standing && (!refusedFailures || refusalSpot === 'box') && <RefusalBox refusal={standing} />}
 
       <McpAdvancedFields
         transport={transport}

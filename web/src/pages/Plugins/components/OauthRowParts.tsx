@@ -171,7 +171,7 @@ export function ConnectButton({
           : `inline-flex shrink-0 items-center whitespace-nowrap disabled:opacity-50 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed ${
               size === 'sm'
                 ? 'gap-1 px-2 py-1 text-[0.6875rem] rounded-md'
-                : 'h-[30px] gap-1.5 px-3 text-[0.78125rem] rounded-lg'
+                : 'h-8 gap-1.5 px-3 text-[0.78125rem] rounded-lg'
             } ${size === 'card' ? 'border border-(--color-border-muted)' : ''} ${hover}`
       }
       style={

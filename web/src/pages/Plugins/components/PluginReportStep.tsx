@@ -2,8 +2,9 @@ import { useState } from 'react';
 import type { TFunction } from 'i18next';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { ChevronRight, KeyRound } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useLocale } from '@/hooks/useLocale';
 import { formatList } from '@/lib/format';
 import type {
@@ -428,7 +429,7 @@ export function PluginReportStep({
             className="inline-flex items-center gap-1 text-xs cursor-pointer select-none list-none rounded transition-colors hover:text-(--color-text-secondary) [&::-webkit-details-marker]:hidden"
             style={{ color: 'var(--color-text-tertiary)' }}
           >
-            <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+            <FoldArrow open="details" />
             {t('plugins:install.authorDetails')}
           </summary>
           <div className="flex flex-col pt-1 pl-[1.125rem]">

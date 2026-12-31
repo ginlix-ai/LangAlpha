@@ -17,7 +17,6 @@ export function serverDetailVerbs(
     reconnect,
     plugin,
     owned,
-    onOpenPlugin,
     edit,
     onRemove,
   }: {
@@ -32,7 +31,6 @@ export function serverDetailVerbs(
     plugin: string | null;
     /** The row is its plugin's, which leaves with it and never on its own. */
     owned: boolean;
-    onOpenPlugin: (plugin: string) => void;
     edit: ReactNode;
     onRemove?: () => void;
   },
@@ -59,16 +57,12 @@ export function serverDetailVerbs(
   } else if (orders) {
     verbs.push(orders);
   }
-  if (owned && plugin) {
-    verbs.push(
-      <button key="plugin" type="button" {...buttonSlot('outline')} className="connector-btn is-full" onClick={() => onOpenPlugin(plugin)}>
-        {t('plugins:connectorsPage.openPluginButton', { plugin })}
-      </button>,
-      <p key="owned" className="connector-aside-note" style={{ marginTop: 0 }}>
-        {t('plugins:connectorsPage.pluginOwnedNote', { plugin })}
-      </p>,
-    );
-  }
+  // Edit, then what it does to a plugin's row, said before it is pressed.
+  const ownedNote = owned && plugin && (
+    <p key="owned" className="connector-aside-note" style={{ marginTop: 0 }}>
+      {t(edit ? 'plugins:connectorsPage.pluginOwnedEditNote' : 'plugins:connectorsPage.pluginOwnedNote')}
+    </p>
+  );
   const remove = onRemove && !owned;
   if (edit || remove) {
     verbs.push(
@@ -83,15 +77,7 @@ export function serverDetailVerbs(
       </div>,
     );
   }
-  // Editing a plugin's row is the same save as any other, and the save detaches
-  // it from the plugin: said under the button, before it is pressed.
-  if (owned && edit && plugin) {
-    verbs.push(
-      <p key="detach" className="connector-aside-note" style={{ marginTop: 0 }}>
-        {t('plugins:connectorsPage.editDetaches', { plugin })}
-      </p>,
-    );
-  }
+  if (ownedNote) verbs.push(ownedNote);
   if (builtin) {
     verbs.push(
       <p key="builtin" className="connector-aside-note" style={{ marginTop: 0 }}>

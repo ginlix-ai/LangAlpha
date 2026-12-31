@@ -1,11 +1,15 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useAddCatalogMaintainer, useRemoveCatalogMaintainer } from '@/hooks/useOrgCatalog';
 import type { CatalogItemDetail } from '@/types/orgCatalog';
 import { PageButton } from '../pluginsPage/parts';
+import { actionRefusal } from './catalogText';
 import '../secrets/vault.css';
+
+/** The refusal lands under a form that may be the last line on screen. */
+const bringIntoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: 'nearest' });
 
 /**
  * Who keeps an item: they publish its versions, choose which one is live and
@@ -17,6 +21,7 @@ export function MaintainersBlock({ item }: { item: CatalogItemDetail }) {
   const add = useAddCatalogMaintainer();
   const remove = useRemoveCatalogMaintainer();
   const [email, setEmail] = useState('');
+  const errorId = useId();
   const can = item.rights.manage_maintainers;
   const last = item.maintainers.length <= 1;
 
@@ -59,9 +64,14 @@ export function MaintainersBlock({ item }: { item: CatalogItemDetail }) {
           <Input
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (add.isError) add.reset();
+            }}
             placeholder={t('plugins:orgCatalog.maintainers.emailPlaceholder')}
             aria-label={t('plugins:orgCatalog.maintainers.emailLabel')}
+            aria-invalid={add.isError || undefined}
+            aria-describedby={add.isError ? errorId : undefined}
             disabled={add.isPending}
           />
           <PageButton type="submit" disabled={!email.trim() || add.isPending}>
@@ -69,7 +79,12 @@ export function MaintainersBlock({ item }: { item: CatalogItemDetail }) {
           </PageButton>
         </form>
       )}
-      {can && last && <p className="pp-note">{t('plugins:orgCatalog.maintainers.lastNote')}</p>}
+      {add.isError && (
+        <p id={errorId} ref={bringIntoView} role="alert" className="org-field-error">
+          {actionRefusal(t, add.error)}
+        </p>
+      )}
+      {can && last && !add.isError && <p className="pp-note">{t('plugins:orgCatalog.maintainers.lastNote')}</p>}
     </>
   );
 }

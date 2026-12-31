@@ -10,8 +10,9 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { buttonSlot } from '@/components/ui/button-class';
 import {
   DropdownMenu,
@@ -145,7 +146,7 @@ export function SurfaceGrid({
       </div>
       {folded && (
         <button type="button" className="surface-more" onClick={() => setExpanded(true)}>
-          <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          <FoldArrow open={false} />
           {names.length >= 3
             ? t('plugins:surface.seeMoreNamed', { first: names[0], second: names[1], count: hidden - 2 })
             : names.length === 2

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Field, FieldError } from '@/components/mcp/McpPrimitives';
 import { DESCRIPTION_MAX, EXPOSURE_MODES, INSTRUCTION_MAX } from './mcpSchemas';
@@ -82,10 +82,7 @@ export function McpAdvancedFields({
         style={{ color: 'var(--color-text-secondary)' }}
         data-testid="mcp-advanced-toggle"
       >
-        <ChevronRight
-          className="h-3.5 w-3.5 transition-transform"
-          style={{ transform: shown ? 'rotate(90deg)' : undefined }}
-        />
+        <FoldArrow open={shown} />
         {t('mcp:modal.advanced')}
       </button>
 

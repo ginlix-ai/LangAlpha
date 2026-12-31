@@ -48,10 +48,22 @@ export interface PluginStatus {
   keys: string[];
 }
 
-export function pluginStatus(plugin: PluginInfo, servers: CatalogServer[]): PluginStatus {
-  const own = pluginConnectors(plugin, servers).map((server) => ({ server, state: connectorState(server) }));
-  const keys = unique(own.flatMap(({ server }) => serverKeyRefs(server)));
-  const problem = plugin.enabled ? pluginProblem(plugin, servers) : null;
+/** Every vault name the plugin's connectors read, whoever may use them. */
+export function pluginKeys(plugin: PluginInfo, servers: CatalogServer[]): string[] {
+  return unique(pluginConnectors(plugin, servers).flatMap(serverKeyRefs));
+}
+
+export function pluginStatus(
+  plugin: PluginInfo,
+  servers: CatalogServer[],
+  usable: (server: CatalogServer) => boolean,
+): PluginStatus {
+  const all = pluginConnectors(plugin, servers);
+  const keys = pluginKeys(plugin, servers);
+  // One a rule holds back has nothing to fix until the rule changes.
+  const mine = all.filter(usable);
+  const own = mine.map((server) => ({ server, state: connectorState(server) }));
+  const problem = plugin.enabled ? pluginProblem(plugin, mine) : null;
   if (!problem) return { problem, needsUser: false, server: null, fix: null, missingKeys: [], keys };
 
   const inProblem = own.filter(({ state }) => state.kind === problem.kind);

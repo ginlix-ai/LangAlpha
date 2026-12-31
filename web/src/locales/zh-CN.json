@@ -1494,7 +1494,8 @@
       "keysOff": "{{who}}不允许使用你自己的 API 密钥。",
       "subscriptionsOff": "{{who}}不允许使用你自己的订阅。",
       "provided": "对话只会使用{{who}}提供的模型。",
-      "savedStays": "已保存的内容会留在这里，暂不使用，以备规则调整。"
+      "savedStays": "已保存的内容会留在这里，暂不使用，以备规则调整。",
+      "providedByIt": "对话只会使用它提供的模型。"
     },
     "picker": {
       "row": {

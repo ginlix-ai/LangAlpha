@@ -236,15 +236,16 @@ function StepLayout({
         </DialogDescription>
       </DialogHeader>
       {children}
-      {refusal && (
-        <div role="alert" className="grid gap-1">
-          <p className="text-sm" style={{ color: 'var(--color-loss)' }}>
-            {refusal.message}
-          </p>
-          <SkippedLine skipped={refusal.skipped} />
-        </div>
-      )}
-      <DialogFooter className="gap-2 sm:gap-0">{actions}</DialogFooter>
+      <DialogFooter
+        message={refusal && (refusal.skipped.length ? (
+          <>
+            <p>{refusal.message}</p>
+            <SkippedLine skipped={refusal.skipped} />
+          </>
+        ) : refusal.message)}
+      >
+        {actions}
+      </DialogFooter>
     </>
   );
 }

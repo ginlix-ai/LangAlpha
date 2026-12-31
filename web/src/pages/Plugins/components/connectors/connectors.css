@@ -189,9 +189,9 @@
   height: 14px;
   margin-top: 2px;
   color: var(--color-text-quaternary);
-  transition: transform var(--motion-quick) var(--ease-out);
 }
-.tool-row.is-open .tool-row-chevron { transform: rotate(90deg); }
+/* With no row to open, no arrow's room: the names start at the page's edge. */
+.tool-rows:not(:has(button.tool-row-toggle)) .tool-row-chevron { display: none; }
 .tool-row-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .tool-row-name {
   font-family: var(--font-mono);
@@ -299,3 +299,22 @@
   .tool-doc, .tool-row.has-check .tool-doc { padding-left: 10px; }
 }
 .connector-rule-note { margin-bottom: 12px; }
+
+/* Over a connector's tools: what the control on each row means, folded, and
+   the way into picking several. */
+.tool-list-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.tool-list-top > .list-controls-btn { flex-shrink: 0; }
+.tool-legend { min-width: 0; }
+.tool-legend > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  list-style: none;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+.tool-legend > summary::-webkit-details-marker { display: none; }
+.tool-legend > summary:hover { color: var(--color-text-primary); }
+.tool-legend > dl { margin-top: 4px; }

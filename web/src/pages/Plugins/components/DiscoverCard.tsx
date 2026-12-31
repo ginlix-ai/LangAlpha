@@ -4,6 +4,7 @@ import type { CatalogServer, MarketplaceEntry, PluginInfo } from '@/pages/ChatAg
 import { CellState, StatusDot } from './surface/Surface';
 import { EntryInstallSlot, EntryMark, EntryMeta, OfficialMark } from './discover/entryParts';
 import type { CatalogInstall } from './discover/useCatalogInstall';
+import { useConnectorRule } from './connectors/connectorRule';
 import { pluginStatus, statusLine } from './pluginsPage/pluginStatus';
 import { entryCategory } from '../utils/marketplace';
 
@@ -37,7 +38,8 @@ export function DiscoverCard({
   onOpen: () => void;
 }) {
   const { t } = useTranslation();
-  const status = entry.installed && plugin && servers ? pluginStatus(plugin, servers) : null;
+  const { usable } = useConnectorRule();
+  const status = entry.installed && plugin && servers ? pluginStatus(plugin, servers, usable) : null;
   const update = entry.installed && entry.update_available;
   const line = plugin && status && (status.problem || update) ? statusLine(t, plugin, status, update) : null;
   let trailing: React.ReactNode;

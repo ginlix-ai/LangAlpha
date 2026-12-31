@@ -5,6 +5,7 @@ import { ExternalLink, X } from 'lucide-react';
 import { HeaderButton, ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { useMcpCatalog } from '@/hooks/useMcpServers';
 import { useMarketplace, usePlugins } from '@/hooks/usePlugins';
+import { useOrgCatalog, useOrgCatalogEnabled } from '@/hooks/useOrgCatalog';
 import { useLocale } from '@/hooks/useLocale';
 import {
   formatApiErrorDetail,
@@ -37,6 +38,7 @@ import { SectionLink, SurfaceGrid, SurfaceSection } from './surface/Surface';
 import { CatalogDetail } from './discover/CatalogDetail';
 import { CATEGORY_KEYS } from './discover/entryKeys';
 import { FeaturedRow } from './discover/FeaturedRow';
+import { orgItemsMatching } from './orgCatalog/catalogText';
 import { OrganizationSection } from './orgCatalog/OrganizationSection';
 import { CatalogInstallDialogs, useCatalogInstall } from './discover/useCatalogInstall';
 import './discover/discover.css';
@@ -63,6 +65,7 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
   const { data, isLoading, error, refetch } = useMarketplace();
   const { data: pluginList } = usePlugins();
   const { data: mcpCatalog } = useMcpCatalog();
+  const orgItems = useOrgCatalog(useOrgCatalogEnabled() && scope === 'skills').data?.items ?? [];
   const [chip, setChip] = useState<string | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<SectionId>>(() => new Set());
 
@@ -182,8 +185,13 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
     });
   }
 
+  // The organization's skills answer the same search, so nothing here says it
+  // found nothing, or that the catalog is empty, under one of them.
+  const orgShown = scope === 'skills' && !chip && orgItemsMatching(orgItems, query).length > 0;
   let content: React.ReactNode;
-  if (scoped.length === 0) {
+  if (visible.length === 0 && orgShown) {
+    content = null;
+  } else if (scoped.length === 0) {
     content = (
       <EmptyState
         message={
@@ -321,11 +329,11 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
           />
         )}
 
-        {scope === 'skills' && !narrowed && <OrganizationSection />}
+        {scope === 'skills' && !chip && <OrganizationSection query={query} />}
 
         {content}
 
-        <footer className="discover-foot">
+        {(data.description || catalogUrl) && <footer className="discover-foot">
           <span>{data.description}</span>
           {catalogUrl && (
             <a href={catalogUrl} target="_blank" rel="noopener noreferrer">
@@ -333,7 +341,7 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
               <ExternalLink className="h-3 w-3" aria-hidden />
             </a>
           )}
-        </footer>
+        </footer>}
       </div>
 
       {target && (

@@ -29,7 +29,11 @@ import { OrderCapabilityBadges } from './OrderCapabilityBadges';
 import { PluginSuppressedBadge } from './PluginBadges';
 import { WorkspaceReach } from './WorkspaceReach';
 import { scopeOff } from '../utils/scopeOff';
+import { RULE } from '@/lib/accountRules';
+import { useRule } from '@/hooks/useAccount';
+import { RuleNote } from '@/components/organization/RuleRow';
 import { ConnectorCallout, pickCallout } from './connectors/ConnectorCallout';
+import { useConnectorRule } from './connectors/connectorRule';
 import { ServerFacts } from './connectors/ServerFacts';
 import { serverDetailVerbs } from './connectors/ServerDetailVerbs';
 import { ServerToolsSection } from './connectors/ServerToolsSection';
@@ -124,7 +128,11 @@ export function ServerDetail({
   const redirected = !!offer && !!catalog && vendor?.name !== offer.name;
   // Off the pill's own exhaustive table: a status added later is a compile
   // error there rather than a label that silently goes missing here.
-  const oauthLabel = oauthLabelKey(catalog?.oauth_status);
+  const { availability } = useConnectorRule();
+  const ownConnectors = useRule(RULE.userConnectors);
+  const allowed = catalog ? availability(catalog) : 'usable';
+  const usable = allowed === 'usable';
+  const oauthLabel = usable ? oauthLabelKey(catalog?.oauth_status) : null;
   const granted = settledGrant(catalog?.granted_capabilities, catalog?.oauth_status);
   const groups = vendor?.capabilities ?? [];
 
@@ -177,7 +185,7 @@ export function ServerDetail({
 
   const stored = new Set((vault?.secrets ?? []).map((s) => s.name));
   const keyNames = catalog ? serverKeyRefs(catalog) : [];
-  const connectButton = onConnect
+  const connectButton = onConnect && usable
     ? (emphasis: 'quiet' | 'loud', rowKey = `detail-${name}`) => (
         <ConnectButton
           status={catalog?.oauth_status ?? null}
@@ -202,7 +210,7 @@ export function ServerDetail({
         {t('plugins:connectorsPage.edit')}
       </button>
     );
-  const callout = pickCallout(state, keyFix, origin === 'brokerage' && !catalog);
+  const callout = usable ? pickCallout(state, keyFix, origin === 'brokerage' && !catalog) : null;
   const verbs = serverDetailVerbs(t, {
     brokerage: origin === 'brokerage',
     builtin: !!builtin,
@@ -210,7 +218,6 @@ export function ServerDetail({
     reconnect: !callout && connectButton?.('quiet', `brokerage-detail-${name}`),
     plugin,
     owned,
-    onOpenPlugin: openPlugin,
     edit: editButton(false),
     onRemove,
   });
@@ -262,23 +269,30 @@ export function ServerDetail({
           </>
         )
       }
+      verbsFirst
+      first={
+        // Nothing to choose where the row is not the user's to switch on: a
+        // held-back one says why in the same place.
+        allowed === 'held-back' ? (
+          <RuleNote>{t('org:organization.connectors.ownOff', { who: ownConnectors.who.start })}</RuleNote>
+        ) : reachRow && usable && (
+          <WorkspaceReach
+            kind={builtin ? 'builtin' : 'server'}
+            name={reachRow.name}
+            label={name}
+            workspaces={workspaces}
+            home={catalog ? home : undefined}
+            // A choice saved before Home is known would leave it on unasked.
+            loading={workspacesLoading || (!!catalog && !home)}
+            disabledWorkspaceIds={reachRow.disabled_workspace_ids}
+            newWorkspacesOn={reachRow.enabled_in_new_workspaces}
+            off={scopeOff(reachRow)}
+            note={block ? t('plugins:connectorsPage.takesEffect') : undefined}
+          />
+        )
+      }
       aside={
         <>
-          {reachRow && (
-            <WorkspaceReach
-              kind={builtin ? 'builtin' : 'server'}
-              name={reachRow.name}
-              label={name}
-              workspaces={workspaces}
-              home={catalog ? home : undefined}
-              // A choice saved before Home is known would leave it on unasked.
-              loading={workspacesLoading || (!!catalog && !home)}
-              disabledWorkspaceIds={reachRow.disabled_workspace_ids}
-              newWorkspacesOn={reachRow.enabled_in_new_workspaces}
-              off={scopeOff(reachRow)}
-              note={block ? t('plugins:connectorsPage.takesEffect') : undefined}
-            />
-          )}
           {vendor && origin === 'brokerage' && (
             <DetailAsideBlock title={t('plugins:brokerages.detail.broker')}>
               <BrokerFacts vendor={vendor} rowUrl={catalog?.url} />
@@ -288,8 +302,8 @@ export function ServerDetail({
             <ServerFacts
               catalog={catalog}
               transport={transport}
-              plugin={plugin}
-              onOpenPlugin={origin !== 'brokerage' ? openPlugin : undefined}
+              // The line under the name says it on every page but a broker's.
+              plugin={origin === 'brokerage' ? plugin : null}
               keyNames={keyNames}
               stored={stored}
             />
@@ -324,7 +338,9 @@ export function ServerDetail({
             </>
           }
           controls={
-            onToggle && (
+            allowed === 'held-back' ? (
+              <span className="surface-state-off">{t('org:organization.connectors.heldBack')}</span>
+            ) : usable && onToggle && (
               // Stays live while the owning plugin is off: the row keeps its
               // own `enabled`, and that flag decides whether it comes back when
               // the plugin does. What holds it on its way on is the
@@ -380,10 +396,10 @@ export function ServerDetail({
         brokerage={origin === 'brokerage'}
         groups={groups}
         granted={granted}
-        signInFirst={block === 'connect'}
+        signInFirst={usable && block === 'connect'}
         writes={writes}
         // Offered where the row menu offers it.
-        onRefresh={catalog && canRefreshTools(catalog) ? onRefreshTools : undefined}
+        onRefresh={usable && catalog && canRefreshTools(catalog) ? onRefreshTools : undefined}
         refreshing={refreshingTools}
       />
 

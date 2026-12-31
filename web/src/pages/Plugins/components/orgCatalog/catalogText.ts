@@ -8,6 +8,7 @@ import type {
   CatalogItemSummary,
   CatalogTeam,
 } from '@/types/orgCatalog';
+import { matchesFilter } from '../../utils/groupOrigins';
 
 /** The words for an item in the catalog, shared by its card, its page and the publish row. */
 
@@ -143,4 +144,9 @@ export function pairFor(item: CatalogItemDetail, version: number): ComparePair {
   const newest = item.draft_version ?? item.live_version ?? item.last_version;
   const other = version === newest ? (item.versions.find((v) => v.version < version)?.version ?? version) : newest;
   return { from: Math.min(version, other), to: Math.max(version, other) };
+}
+
+/** The items the page's search leaves, by name or what they do. */
+export function orgItemsMatching(items: readonly CatalogItemSummary[], query: string): CatalogItemSummary[] {
+  return items.filter((item) => matchesFilter(query, item.name, item.description));
 }

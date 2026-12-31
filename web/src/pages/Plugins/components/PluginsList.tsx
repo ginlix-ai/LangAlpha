@@ -22,6 +22,7 @@ import { PluginDetail } from './PluginDetail';
 import { PluginInstallWizard } from './PluginInstallWizard';
 import { PluginListFrame } from './PluginListFrame';
 import { CellModeProvider, SurfaceGrid, SurfaceSection } from './surface/Surface';
+import { useConnectorRule } from './connectors/connectorRule';
 import { pluginOrigin, pluginStatus } from './pluginsPage/pluginStatus';
 import { connectBlock } from '../brokerages';
 import { connectRequestFor } from '../hooks/useMcpOauthActions';
@@ -81,7 +82,8 @@ export function PluginsList() {
   // asked for, on a plugin that is on. A connector nobody has checked yet is
   // not a problem, and a switched-off plugin has nothing to fix until it is
   // back on.
-  const needsUser = (p: PluginInfo) => pluginStatus(p, servers).needsUser;
+  const { usable } = useConnectorRule();
+  const needsUser = (p: PluginInfo) => pluginStatus(p, servers, usable).needsUser;
   const list = usePluginListSurface({
     rows: [...plugins].sort((a, b) => a.name.localeCompare(b.name)),
     matches: (p, query) => matchesFilter(query, p.name, p.description, p.author, p.source_ref),
@@ -106,7 +108,7 @@ export function PluginsList() {
   const builtIn = byOrigin.get('builtIn') ?? [];
 
   function renderCell(plugin: PluginInfo) {
-    const status = pluginStatus(plugin, servers);
+    const status = pluginStatus(plugin, servers, usable);
     return (
       <CellModeProvider key={plugin.name} value={list.cellMode(plugin)}>
         <PluginCard

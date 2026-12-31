@@ -12,15 +12,12 @@ export function ServerFacts({
   catalog,
   transport,
   plugin,
-  onOpenPlugin,
   keyNames,
   stored,
 }: {
   catalog: CatalogServer | null;
   transport: string;
   plugin: string | null;
-  /** Opens the plugin's page; absent where the plugin is named only. */
-  onOpenPlugin?: (plugin: string) => void;
   keyNames: string[];
   stored: ReadonlySet<string>;
 }) {
@@ -28,14 +25,6 @@ export function ServerFacts({
   const locale = useLocale();
   // Values built first: a bare element inside the tuple list reads to the
   // linter as a keyless list child.
-  const pluginFact =
-    plugin && onOpenPlugin ? (
-      <button type="button" className="connector-head-link" onClick={() => onOpenPlugin(plugin)}>
-        {plugin}
-      </button>
-    ) : (
-      plugin
-    );
   // The scheme says nothing a reader needs in a narrow column; the whole
   // address stays on hover.
   const urlFact = catalog?.url ? (
@@ -64,7 +53,7 @@ export function ServerFacts({
       </span>
     ) : null;
   const facts: Array<readonly [string, ReactNode]> = [
-    [t('plugins:connectorsPage.plugin'), pluginFact],
+    [t('plugins:connectorsPage.plugin'), plugin],
     [t('plugins:detail.transport'), transport],
     [t('plugins:detail.url'), urlFact],
     [t('plugins:detail.command'), commandFact],

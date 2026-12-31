@@ -12,6 +12,7 @@ import {
   useDeleteMcpCatalogServer,
   useToggleMcpCatalogServer,
   useImportMcpCatalogServers,
+  useOrgConnectors,
 } from '@/hooks/useMcpServers';
 import { McpServerModal } from '@/pages/ChatAgent/components/mcp/McpServerModal';
 import { McpImportModal } from '@/pages/ChatAgent/components/mcp/McpImportModal';
@@ -36,6 +37,7 @@ import { useSignInRetry } from '../hooks/useSignInRetry';
 import { useVendorOf } from '../hooks/useVendorOf';
 import { useWorkspaceOptions } from '../hooks/useWorkspaceOptions';
 import { isEffectivelyEnabled, isPluginOwned } from '../utils/provenance';
+import { matchesFilter } from '../utils/groupOrigins';
 import { connectorRowKey, type ConnectorRow } from '../utils/rowKeys';
 import { CatalogStart } from './CatalogStart';
 import { REGISTRY_NOTE_ID } from './OauthRowParts';
@@ -49,14 +51,14 @@ import {
   ConnectorCell,
   ConnectorMenu,
 } from './connectors/ConnectorCells';
-import { connectorNeedsUser } from './connectors/attention';
 import { connectorMatches, groupConnectors } from './connectors/groupConnectors';
-import { OrgConnectorsSection } from './connectors/OrgConnectors';
+import { OrgConnectorCell, OrgConnectorsSection } from './connectors/OrgConnectors';
 import { RuleNote } from '@/components/organization/RuleRow';
 import { useAccount, useRule } from '@/hooks/useAccount';
 import { RULE, setterOf } from '@/lib/accountRules';
 import { ruleRefusalCopy } from '@/lib/ruleRefusal';
-import { connectorHeldBack } from './connectors/heldBack';
+import { useConnectorRule } from './connectors/connectorRule';
+import { orgConnectorNeedsUser } from './connectors/orgCellState';
 import './connectors/connectors.css';
 
 /**
@@ -110,7 +112,12 @@ export function McpServers() {
   // A rule may keep the user's own connectors off.
   const ownConnectors = useRule(RULE.userConnectors);
   const { policy, organizationName } = useAccount();
-  const heldBack = (server: CatalogServer) => connectorHeldBack(ownConnectors.allowed, vendorOf(server.url));
+  const { availability, needsUser: serverNeedsUser, pending: rulePending } = useConnectorRule();
+  const heldBack = (server: CatalogServer) => availability(server) === 'held-back';
+  // Above the user's own, so the first load waits for both. Only the first: a
+  // read that failed is loading again on its retry, over a list already shown.
+  const { data: orgConnectors = [], isLoading: orgReading, isFetched: orgRead } = useOrgConnectors();
+  const orgLoading = orgReading && !orgRead;
 
   const {
     oauth,
@@ -188,34 +195,46 @@ export function McpServers() {
   const builtinServers = builtinData?.servers ?? [];
   const maxServers = catalog?.max_servers ?? 0;
 
-  // One list over both tiers, so the pills count and Select reaches the
-  // user's rows and the ones the app ships alike.
+  // One list over every tier, so the search and the pills answer for what the
+  // organization sets up and what the app ships as for the user's own rows.
   const list = usePluginListSurface<ConnectorRow>({
     rows: [
       ...servers.map((server) => ({ tier: 'catalog' as const, server })),
       ...builtinServers.map((server) => ({ tier: 'builtin' as const, server })),
+      ...orgConnectors.map((server) => ({ tier: 'org' as const, server })),
     ],
-    matches: (row, query) => connectorMatches(query, row.server),
+    matches: (row, query) =>
+      row.tier === 'org'
+        ? matchesFilter(query, row.server.name, row.server.description, organizationName)
+        : connectorMatches(query, row.server),
     key: connectorRowKey,
     name: (row) => row.server.name,
-    isOn: (row) => isEffectivelyEnabled(row.server),
+    // The organization's are on until a workspace switches one off; one a
+    // rule holds back runs nowhere, whatever its own switch says.
+    isOn: (row) =>
+      row.tier === 'org' || (isEffectivelyEnabled(row.server) && !(row.tier === 'catalog' && heldBack(row.server))),
     // A built-in never needs the user: it has no sign-in and no key of its
     // own to go wrong.
-    // A held-back row needs nothing the user can give it.
-    needsUser: (row) => row.tier === 'catalog' && !heldBack(row.server) && connectorNeedsUser(row.server),
+    needsUser: (row) =>
+      row.tier === 'org' ? orgConnectorNeedsUser(row.server) : row.tier === 'catalog' && serverNeedsUser(row.server),
+    selectable: (row) => row.tier !== 'org',
     justAdded: 'server',
     startWhen: !!catalog && servers.length === 0,
     invalidate: invalidateMcpFanout,
   });
   const shownServers = list.visible.flatMap((row) => (row.tier === 'catalog' ? [row.server] : []));
   const shownBuiltins = list.visible.flatMap((row) => (row.tier === 'builtin' ? [row.server] : []));
-  const groups = groupConnectors(shownServers, shownBuiltins);
+  const shownOrg = list.visible.flatMap((row) => (row.tier === 'org' ? [row.server] : []));
+  const orgAttention = shownOrg.filter(orgConnectorNeedsUser);
+  const orgRest = shownOrg.filter((c) => !orgConnectorNeedsUser(c));
+  const groups = groupConnectors(shownServers, shownBuiltins, serverNeedsUser);
   const ownTotal = servers.filter((s) => !s.plugin_name).length;
 
   const bulk = useMcpBulkActions({
     builtins: shownBuiltins,
     catalog: shownServers,
     surface: list,
+    availability,
     workspaces: wsLoading ? null : wsOptions,
     signIn: (needed) => {
       const row = servers.find((s) => s.name === needed[0]?.server);
@@ -278,10 +297,11 @@ export function McpServers() {
         refreshing={oauth.refreshingName === server.name}
         onOpen={() => detail.open(server.name)}
         onConnect={() => connect(server)}
-        heldBack={heldBack(server)}
+        availability={availability(server)}
         menu={
           <ConnectorMenu
             server={server}
+            availability={availability(server)}
             toggling={togglingName === server.name}
             onOpen={() => detail.open(server.name)}
             onToggle={(enabled) => toggle(server, enabled)}
@@ -370,8 +390,8 @@ export function McpServers() {
     );
   }
 
-  // What ships with the app is another query: it stays whatever the user's
-  // own list says, loading or failed.
+  // What ships with the app is another query: it stays when the user's own
+  // list fails.
   const builtinSection = groups.builtins.length > 0 && (
     <SurfaceSection title={t('plugins:connectorsPage.builtIn')} count={groups.builtins.length}>
       <SurfaceGrid {...list.fold(GROUP_ROWS, groups.builtins.map((s) => s.name))}>
@@ -427,7 +447,12 @@ export function McpServers() {
 
       <PluginListFrame
         list={list}
-        query={catalogQuery}
+        query={{
+          data: catalogQuery.data,
+          isLoading: catalogQuery.isLoading || orgLoading || rulePending,
+          error: catalogQuery.error,
+          refetch: catalogQuery.refetch,
+        }}
         loadFailed={t('plugins:loadFailed.mcp')}
         noun={t('plugins:filter.nounConnectors')}
         catalogScope="connectors"
@@ -444,17 +469,20 @@ export function McpServers() {
           />
         )}
 
-        {groups.attention.length > 0 && (
+        {groups.attention.length + orgAttention.length > 0 && (
           <SurfaceSection
             title={t('plugins:connectorsPage.needsAttention')}
-            count={groups.attention.length}
+            count={groups.attention.length + orgAttention.length}
             attention
           >
-            <SurfaceGrid>{groups.attention.map(renderCell)}</SurfaceGrid>
+            <SurfaceGrid>
+              {groups.attention.map(renderCell)}
+              {orgAttention.map((c) => <OrgConnectorCell key={c.id} connector={c} />)}
+            </SurfaceGrid>
           </SurfaceSection>
         )}
 
-        <OrgConnectorsSection />
+        <OrgConnectorsSection connectors={orgRest} />
 
         {/* No row of the user's own to sit above: the note leads the rest. */}
         {groups.own.length === 0 && heldBackNote}

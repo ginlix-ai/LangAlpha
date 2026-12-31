@@ -41,7 +41,7 @@ describe('useMcpBulkActions: All workspaces', () => {
       run,
     } as unknown as PluginListSurface;
     const { result } = renderHookWithProviders(() =>
-      useMcpBulkActions({
+      useMcpBulkActions({ availability: () => 'usable' as const,
         builtins: [builtin('kept_out', false), builtin('on')], catalog: [], surface, workspaces: [],
       }),
     );
@@ -85,7 +85,7 @@ describe('useMcpBulkActions: All workspaces', () => {
     } as unknown as PluginListSurface;
 
     const { result } = renderHookWithProviders(() =>
-      useMcpBulkActions({ builtins: [builtin], catalog, surface, workspaces }),
+      useMcpBulkActions({ availability: () => 'usable' as const, builtins: [builtin], catalog, surface, workspaces }),
     );
     // User rows count once Home, one of their workspaces, is known.
     expect(result.current.scope.everywhereCount).toBe(1);
@@ -157,7 +157,7 @@ describe('useMcpBulkActions: Only in', () => {
     } as unknown as PluginListSurface;
 
     const { result } = renderHookWithProviders(() =>
-      useMcpBulkActions({ builtins: [builtin], catalog, surface, workspaces }),
+      useMcpBulkActions({ availability: () => 'usable' as const, builtins: [builtin], catalog, surface, workspaces }),
     );
     await waitFor(() => expect(result.current.scope.onlyInCount).toBe(4));
     result.current.scope.onOnlyIn(['ws-a']);
@@ -202,7 +202,7 @@ describe('useMcpBulkActions: All workspaces and Home', () => {
     } as unknown as PluginListSurface;
 
     const { result } = renderHookWithProviders(() =>
-      useMcpBulkActions({ builtins: [builtin], catalog, surface, workspaces }),
+      useMcpBulkActions({ availability: () => 'usable' as const, builtins: [builtin], catalog, surface, workspaces }),
     );
     await waitFor(() => expect(result.current.scope.everywhereCount).toBe(1));
 
@@ -242,7 +242,7 @@ describe('useMcpBulkActions: Only in and Home', () => {
     } as unknown as PluginListSurface;
 
     const { result, queryClient } = renderHookWithProviders(() =>
-      useMcpBulkActions({ builtins: [builtin], catalog, surface, workspaces }),
+      useMcpBulkActions({ availability: () => 'usable' as const, builtins: [builtin], catalog, surface, workspaces }),
     );
     // Home resolves through React Query; the row can only name it after that.
     await waitFor(() =>
@@ -279,7 +279,7 @@ describe('useMcpBulkActions: a row a check refused', () => {
     } as unknown as PluginListSurface;
 
     const { result } = renderHookWithProviders(() =>
-      useMcpBulkActions({ builtins: [], catalog, surface, workspaces: [] }),
+      useMcpBulkActions({ availability: () => 'usable' as const, builtins: [], catalog, surface, workspaces: [] }),
     );
     const [enable, disable] = result.current.actions;
     enable.run();
@@ -297,6 +297,26 @@ describe('useMcpBulkActions: a row a check refused', () => {
  * on would land in workspaces the user never picked from that row.
  */
 describe('useMcpBulkActions: a plugin that is off', () => {
+  it('leaves out a row the organization holds back too', async () => {
+    const catalog = [catalogServer({ name: 'mine', enabled: true }), catalogServer({ name: 'held', enabled: true, url: 'https://held.example' })];
+    const run = vi.fn<(targets: BulkTarget[]) => void>();
+    const surface = {
+      selection: { selected: new Set(catalog.map((s) => `catalog:${s.name}`)) },
+      run,
+    } as unknown as PluginListSurface;
+    const { result } = renderHookWithProviders(() =>
+      useMcpBulkActions({
+        availability: (s) => (s.url === 'https://held.example' ? 'held-back' : 'usable'),
+        builtins: [], catalog, surface, workspaces: [{ id: 'ws-a', name: 'Alpha' }],
+      }),
+    );
+    const [enable, disable] = result.current.actions;
+    expect(enable.disabled).toBe(true);
+    disable.run();
+    expect(run.mock.calls.map(([targets]) => targets.map((target) => target.name))).toEqual([['mine']]);
+    await waitFor(() => expect(result.current.scope.onlyInCount).toBe(1));
+  });
+
   it('leaves its rows out of both scope actions, as their checklists do', async () => {
     const workspaces = [
       { id: 'ws-a', name: 'Alpha' },
@@ -313,7 +333,7 @@ describe('useMcpBulkActions: a plugin that is off', () => {
     } as unknown as PluginListSurface;
 
     const { result } = renderHookWithProviders(() =>
-      useMcpBulkActions({ builtins: [], catalog, surface, workspaces }),
+      useMcpBulkActions({ availability: () => 'usable' as const, builtins: [], catalog, surface, workspaces }),
     );
     await waitFor(() => expect(result.current.scope.everywhereCount).toBe(1));
 
@@ -340,7 +360,7 @@ describe('useMcpBulkActions: a plugin that is off', () => {
     } as unknown as PluginListSurface;
 
     const { result } = renderHookWithProviders(() =>
-      useMcpBulkActions({ builtins: [], catalog, surface, workspaces: [] }),
+      useMcpBulkActions({ availability: () => 'usable' as const, builtins: [], catalog, surface, workspaces: [] }),
     );
     const [enable, disable] = result.current.actions;
     expect(enable.label).toBe('Switch on 1');

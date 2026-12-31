@@ -1,6 +1,7 @@
 import type {
   BuiltinMcpServer,
   CatalogServer,
+  OrgConnector,
   PluginInfo,
   SkillInfo,
 } from '@/pages/ChatAgent/utils/api';
@@ -23,11 +24,15 @@ export const skillRowKey = (skill: Pick<SkillInfo, 'name' | 'origin' | 'workspac
   `${skillScope(skill) ?? ''}:${skill.name}`;
 
 /**
- * A connector row of either tier. One selection spans the user's rows and the
- * ones the app ships, which go to different endpoints, so the rows travel
- * tagged rather than as parallel arrays and the key carries the tier.
+ * A connector row of any tier. One list spans the user's rows, the ones the
+ * app ships and the organization's, which go to different endpoints, so the
+ * rows travel tagged rather than as parallel arrays and the key carries the
+ * tier. An organization's row is searched and counted with the others but
+ * never selected: a member has nothing to switch, move or remove on it.
  */
-export type ConnectorRow =
+export type ConnectorRow = SelectableConnectorRow | { tier: 'org'; server: OrgConnector };
+
+export type SelectableConnectorRow =
   | { tier: 'builtin'; server: BuiltinMcpServer }
   | { tier: 'catalog'; server: CatalogServer };
 

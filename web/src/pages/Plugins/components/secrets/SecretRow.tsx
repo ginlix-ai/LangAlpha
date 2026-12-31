@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Trans, useTranslation } from 'react-i18next';
-import { ChevronDown, Eye, EyeOff, Pencil, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Pencil, Trash2 } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { readersSentence } from '@/hooks/useSecretUsage';
 import { cn } from '@/lib/utils';
 import type { UserVaultSecret } from '@/pages/ChatAgent/utils/api';
 import { detailHref } from '../../utils/detailParam';
+import { SnakeName } from '../surface/SnakeName';
 
 /**
  * A secret's resting row: identity + masked (or revealed) value, which
@@ -55,12 +57,14 @@ export function SecretRow({
   return (
     <div ref={rowRef} className={cn('vault-row', justAdded && 'is-just-added')}>
       <div className="vault-row-text">
-        <span className="vault-row-name">{secret.name}</span>
+        <span className="vault-row-name"><SnakeName name={secret.name} /></span>
         <span className={revealed ? 'vault-row-value is-revealed' : 'vault-row-value'}>
           {revealed ? revealedValue : secret.masked_value}
         </span>
         <span className="vault-row-desc">{secret.description}</span>
-        {readers && <SecretReaders readers={readers} />}
+        {/* Its line is held while the connectors load: every row would grow by
+            one when they do. */}
+        {readers ? <SecretReaders readers={readers} /> : <span className="vault-row-readers">&nbsp;</span>}
       </div>
       <div className="vault-row-actions">
         <button
@@ -121,7 +125,7 @@ function SecretReaders({ readers }: { readers: readonly string[] }) {
   const href = (name: string) => detailHref({ kind: 'server', name });
   if (readers.length < 2) {
     return (
-      <span className={cn('vault-row-readers', readers.length === 0 && 'is-none')}>
+      <span className={cn('vault-row-readers is-sentence', readers.length === 0 && 'is-none')}>
         {/* Not `<link>`: Trans parses the string as HTML, where that tag is void. */}
         <Trans
           i18nKey={key}
@@ -141,7 +145,7 @@ function SecretReaders({ readers }: { readers: readonly string[] }) {
         onClick={() => setOpen((v) => !v)}
       >
         {t(key, values)}
-        <ChevronDown className={cn('h-3 w-3 transition-transform', open && 'rotate-180')} aria-hidden />
+        <FoldArrow open={open} className="size-3" />
       </button>
       {open && (
         <span id={listId} className="vault-readers-list">

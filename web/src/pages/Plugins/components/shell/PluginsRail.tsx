@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight } from 'lucide-react';
+
 import { cn } from '@/lib/utils';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import type { PluginInfo } from '@/pages/ChatAgent/utils/api';
 import type { DetailRef } from '../../utils/detailParam';
@@ -168,7 +169,7 @@ export function PluginsRail({
             onClick={() => setBuiltInOpen((open) => !open)}
           >
             <span className="plugins-rail-chevron" aria-hidden>
-              <ChevronRight className={cn('h-3.5 w-3.5', builtInOpen && 'rotate-90')} />
+              <FoldArrow open={builtInOpen} />
             </span>
             <span className="page-rail-name">{t('plugins:shell.group.builtIn')}</span>
             {!builtInOpen && builtInAttention && <StatusDot tone="attn" />}

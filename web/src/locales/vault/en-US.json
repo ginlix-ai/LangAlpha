@@ -26,7 +26,9 @@
     "encrypted": "Keys are encrypted at rest with AES (pgcrypto) and never stored in plaintext.",
     "agent": "The Agent can't read a key's value directly; it can only call <code>{{call}}</code> inside sandboxed code.",
     "leakScan": "Everything the Agent's tools return is scanned for leaks, and a key's value found there is redacted before it reaches the model.",
-    "store": "Code validation blocks direct file access to stored keys; only the <code>{{module}}</code> API is allowed."
+    "store": "Code validation blocks direct file access to stored keys; only the <code>{{module}}</code> API is allowed.",
+    "lead": "Keys are encrypted. The Agent uses them in code and doesn't see their values.",
+    "more": "How keys are protected"
   },
   "fields": {
     "name": "Name",

@@ -18,7 +18,7 @@ const NOTE_MAX = 500;
 /**
  * What maintainers asked the deployers for, and the way to ask. A deployer
  * reads each open ask with Apply, which ticks what it names in the editor
- * above for them to save, and Dismiss. A maintainer who cannot set the
+ * below for them to save, and Dismiss. A maintainer who cannot set the
  * audience asks for the whole organization or for teams they are in.
  */
 export function AudienceRequests({

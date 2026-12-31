@@ -1501,7 +1501,8 @@
       "keysOff": "{{who}} doesn't allow your own API keys.",
       "subscriptionsOff": "{{who}} doesn't allow your own subscriptions.",
       "provided": "Turns run on the models {{who}} provides.",
-      "savedStays": "What you saved stays here, unused, in case that changes."
+      "savedStays": "What you saved stays here, unused, in case that changes.",
+      "providedByIt": "Turns run on the models it provides."
     },
     "picker": {
       "row": {

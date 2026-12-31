@@ -1,4 +1,4 @@
-import { useBrokerages, useBuiltinMcpServers, useMcpCatalog } from '@/hooks/useMcpServers';
+import { useBrokerages, useBuiltinMcpServers, useMcpCatalog, useOrgConnectors } from '@/hooks/useMcpServers';
 import { usePlugins } from '@/hooks/usePlugins';
 import { useSkills } from '@/hooks/useSkills';
 import { useSubagents } from '@/hooks/useSubagents';
@@ -8,7 +8,8 @@ import type { CatalogServer, PluginInfo, SubagentsResponse } from '@/pages/ChatA
 import { connectorState, failureBucket, type PluginProblem } from '../../utils/connectorState';
 import { hasLifecycle } from '../../utils/pluginSurface';
 import { isEffectivelyEnabled } from '../../utils/provenance';
-import { connectorNeedsUser } from '../connectors/attention';
+import { useConnectorRule } from '../connectors/connectorRule';
+import { orgCellState, orgConnectorNeedsUser } from '../connectors/orgCellState';
 import { pluginStatus } from '../pluginsPage/pluginStatus';
 
 /**
@@ -21,7 +22,8 @@ import { pluginStatus } from '../pluginsPage/pluginStatus';
  * null, and the surfaces say nothing for it rather than a zero.
  */
 export interface ConnectorTally {
-  /** Every connector the section lists, built in included. */
+  /** Every connector the section lists, the organization's and the built-in
+   *  ones included. */
   total: number;
   /** Of those, the ones the app ships; null while their list is unanswered. */
   builtIn: number | null;
@@ -70,6 +72,8 @@ export function useShellData(): ShellData {
   const { data: builtinData } = useBuiltinMcpServers();
   // SkillsList's exact arguments: one cache entry for the list and the count.
   const { data: skills } = useSkills({ includeDisabled: true, allScopes: true });
+  const { data: orgConnectors } = useOrgConnectors();
+  const rule = useConnectorRule();
   const { data: shipped } = useBrokerages();
   const { data: vault } = useUserVaultSecrets();
   const { data: subagentData } = useSubagents();
@@ -84,7 +88,7 @@ export function useShellData(): ShellData {
       if (!servers) break;
       // The cell's rule: a plugin that is off, or whose connectors only wait
       // on a first check, has nothing for the user to fix.
-      const { problem, needsUser, missingKeys } = pluginStatus(plugin, servers);
+      const { problem, needsUser, missingKeys } = pluginStatus(plugin, servers, rule.usable);
       if (!problem || !needsUser) continue;
       problems.set(plugin.name, problem);
       if (problem.kind === 'connect' && missingKeys.length > 0) keyMissing.add(plugin.name);
@@ -99,13 +103,14 @@ export function useShellData(): ShellData {
   }
 
   // Every connector the section lists: what the user added, what their
-  // plugins installed, and what ships with the app, which the section shows
-  // under Built in and so counts as Plugins and Skills count theirs.
+  // plugins installed, what their organization sets up, and what ships with
+  // the app, which the section shows under Built in and so counts as Plugins
+  // and Skills count theirs.
   let connectors: ConnectorTally | null = null;
   if (servers) {
     const builtins = builtinData?.servers;
     const tally: ConnectorTally = {
-      total: servers.length + (builtins?.length ?? 0),
+      total: servers.length + (orgConnectors?.length ?? 0) + (builtins?.length ?? 0),
       builtIn: builtins ? builtins.length : null,
       signIn: 0,
       key: 0,
@@ -115,15 +120,19 @@ export function useShellData(): ShellData {
     };
     for (const server of servers) {
       const state = connectorState(server);
-      if (connectorNeedsUser(server, state)) {
+      if (rule.needsUser(server, state)) {
         if (state.kind === 'connect') tally[wantsKey(server) ? 'key' : 'signIn'] += 1;
         else if (state.kind === 'failing') tally[failureBucket(state.noteKey)] += 1;
-      } else if (!isEffectivelyEnabled(server)) {
+      } else if (rule.availability(server) === 'held-back' || !isEffectivelyEnabled(server)) {
         tally.off += 1;
       }
     }
     for (const server of builtins ?? []) {
       if (!isEffectivelyEnabled(server)) tally.off += 1;
+    }
+    for (const connector of orgConnectors ?? []) {
+      if (!orgConnectorNeedsUser(connector)) continue;
+      tally[orgCellState(connector) === 'not_answering' ? 'unreachable' : 'signIn'] += 1;
     }
     connectors = tally;
   }
