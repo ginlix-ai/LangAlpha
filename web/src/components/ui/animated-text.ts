@@ -101,15 +101,22 @@ export function useAnimatedText(text: string, { enabled = false }: UseAnimatedTe
   const arrivalRef = useRef({ at: 0, cps: 0 }); // filtered arrival rate, chars/s
   const finishingRef = useRef(false);
   const chainRef = useRef(0);        // generation of the chain allowed to write state
+  const stoppingRef = useRef(false); // inside a chain's own stop(), see stopChain
 
   // A superseded chain must never touch state again. framer's stop() runs one
-  // last tick at the wall clock before it tears down, so a chain older than
-  // its duration (routine in a hidden tab, where timers fire once a second)
-  // finishes synchronously inside stop() and its onComplete would start a
-  // sibling the effect no longer tracks: two cursors typing the same text.
+  // last tick at the wall clock before it tears down. framer 15 only updates
+  // the value there, but a version that also completed a chain older than its
+  // duration would have onComplete start a sibling the effect no longer
+  // tracks, two cursors typing the same text, so completion is ignored too.
+  // The tick says how far the reveal had come, and only `posRef` takes it.
+  // Every update stops the chain, so dropping the tick lost the time since the
+  // last frame each time: on a computer slow to render that is most of every
+  // frame, and the reveal fell behind the stream however it was paced.
   const stopChain = useCallback(() => {
-    chainRef.current++;
+    stoppingRef.current = true;
     controlsRef.current?.stop();
+    stoppingRef.current = false;
+    chainRef.current++;
     controlsRef.current = null;
     animatingRef.current = false;
   }, []);
@@ -150,6 +157,12 @@ export function useAnimatedText(text: string, { enabled = false }: UseAnimatedTe
     const to = finishingRef.current ? target.length : wordStart(target, target.length);
 
     if (from >= to) {
+      // The stop that ended the last chain can have carried the reveal all the
+      // way there, with no frame left to draw it.
+      if (shown < to) {
+        cursorRef.current = to;
+        setDisplayText(target.slice(0, to));
+      }
       animatingRef.current = false;
       return;
     }
@@ -180,21 +193,25 @@ export function useAnimatedText(text: string, { enabled = false }: UseAnimatedTe
       duration,
       // eslint-disable-next-line no-restricted-syntax -- the cursor runs at a constant pace across a chunk, which no curve names
       ease: 'linear',
+      // Given, it is kept. framer moves a start time of its own to the first
+      // frame when that comes over 40 ms late, which drops the wait.
+      startTime: performance.now(),
       onUpdate(latest) {
         if (done || chain !== chainRef.current) return;
         posRef.current = latest;
+        if (stoppingRef.current) return;
         // Never behind what is shown: a cursor that already sits inside a
         // word (shown in full before `enabled` turned on) holds there rather
         // than retracting the stub.
         const idx = Math.max(shown, wordStart(target, Math.round(latest)));
-        cursorRef.current = idx;
         const now = Date.now();
         if (now - lastUpdateTimeRef.current < TICK_MS) return;
         lastUpdateTimeRef.current = now;
+        cursorRef.current = idx;
         setDisplayText(target.slice(0, idx));
       },
       onComplete() {
-        if (chain !== chainRef.current) return;
+        if (stoppingRef.current || chain !== chainRef.current) return;
         done = true;
         cursorRef.current = to;
         posRef.current = to;
@@ -270,7 +287,11 @@ export function useAnimatedText(text: string, { enabled = false }: UseAnimatedTe
     if (!mountedRef.current) {
       mountedRef.current = true;
       snapTo(text, enabled);
-      return releaseWhenQuiet();
+      const disarm = releaseWhenQuiet();
+      return () => {
+        disarm();
+        stopChain();
+      };
     }
 
     if (!text) {
@@ -281,11 +302,18 @@ export function useAnimatedText(text: string, { enabled = false }: UseAnimatedTe
       return;
     }
 
-    // If text was replaced (new message / component remount), reset
+    // If text was replaced (new message / component remount), start over from
+    // the part both share: a subagent's line break turns into a space once the
+    // next line arrives, which must not retype the message.
     if (!text.startsWith(targetRef.current.slice(0, cursorRef.current))) {
       stopChain();
-      cursorRef.current = 0;
-      posRef.current = 0;
+      const old = targetRef.current.slice(0, cursorRef.current);
+      let same = 0;
+      while (same < old.length && old[same] === text[same]) same++;
+      const keep = wordStart(text, same);
+      setDisplayText(text.slice(0, keep));
+      cursorRef.current = keep;
+      posRef.current = keep;
       arrivalRef.current = { at: 0, cps: 0 };
     }
 
