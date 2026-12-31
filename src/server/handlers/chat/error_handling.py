@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import psycopg
 from fastapi import HTTPException
+from harness.core.sandbox.providers.ssh_errors import connect_failure
 from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxHostUnavailableError,
@@ -30,7 +31,7 @@ from src.server.contracts.computer_errors import ComputerUnavailableError
 from src.server.database import conversation as qr_db
 from src.server.services.runs.stream_errors import (
     classify_stream_exception,
-    unreachable_failure,
+    computer_failure,
     unreachable_kind,
 )
 from src.server.services.runs.pending_input import (
@@ -107,8 +108,10 @@ def classify_error(e: Exception) -> dict:
     # retry offered here, so the turn ends on the provider's own words asking
     # the person to retry in a few moments. A user's own machine that did not
     # answer (asleep, offline, its tunnel down) is no likelier to answer an
-    # immediate resend, whatever its connect error's words say.
-    if isinstance(e, SandboxHostUnavailableError) or unreachable_kind(e):
+    # immediate resend, and one that answered and refused, or could not set
+    # Python up, is its owner's to fix, whatever its connect error's words say.
+    refused = (failure := connect_failure(e)) is not None and failure.answered
+    if isinstance(e, SandboxHostUnavailableError) or unreachable_kind(e) or refused:
         return {
             "is_recoverable": False,
             "is_non_recoverable": False,
@@ -764,10 +767,10 @@ async def handle_workflow_error(
         logger.exception(f"[AGENT_ERROR] thread_id={thread_id}: {e}")
 
         error_type_label = _classify_non_recoverable_error_type(_classified(e))
-        # The user's own machine not answering is worded by the client in the
-        # user's terms, so it carries its own kind, the connect code and which
-        # machine, as a turn whose machine went mid-run does.
-        machine_kind = await unreachable_failure(e, workspace_id=workspace_id)
+        # The user's own machine not answering, or not able to run the turn, is
+        # shown by the client in the user's terms, so it carries its own kind,
+        # the connect code and which machine, as a failure mid-run does.
+        machine_kind = await computer_failure(e, workspace_id=workspace_id)
         # error_type/error_class ride the row so replay can reconstruct the
         # terminal error event (the yield below happens after this finalize).
         if await _finalize_error(

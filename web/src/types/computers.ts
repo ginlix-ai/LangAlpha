@@ -292,8 +292,8 @@ export interface ComputerRemoval {
 export type StartFailureRemedy = 'reinstall' | 'reconnect' | 'retry';
 
 export interface ComputerStartFailure {
-  /** `folder_marked`, an SSH connect code (`root_dir`, `not_connected`, ...),
-   *  or `start_failed`. Kept plain: the remedy is what the client acts on. */
+  /** `folder_marked`, an SSH connect code (`root_dir`, `not_connected`,
+   *  `install_failed`, ...), or `start_failed`. Kept plain: the remedy is what the client acts on. */
   code: string;
   /** A user-facing sentence from the server. */
   message: string;

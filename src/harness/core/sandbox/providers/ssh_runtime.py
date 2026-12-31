@@ -32,7 +32,7 @@ from harness.core.sandbox.providers._machine_folder import (
 from src.config.ssh_release import Artifact, RuntimeChoice, runtime_release
 from . import _ssh_bootstrap as bootstrap
 from ._ssh_health import diagnostic_script
-from ._ssh_packages import runtime_probe
+from ._ssh_packages import INTACT_SH, PYTHON_ONLY_PROBE, runtime_probe
 from ._ssh_installer import RuntimeInstaller
 from ._ssh_preflight import SYSTEM_PYTHON, inventory, inventory_script
 from ._ssh_report import inspect_script
@@ -160,6 +160,10 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
         self._helper_prepare_browsing = helper_prepare_browsing
         self._choice = choice
         self._release_arch = None
+
+    @property
+    def told_owner(self) -> str:
+        return self._target.key_owner
 
     @property
     def _host(self) -> str:
@@ -305,18 +309,20 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
         return bool(release and release.minimal)
 
     def _probe(self, link: Link, *, thorough: bool = False) -> str:
-        return runtime_probe(minimal=self._choice.profile == "minimal", options=self._choice.options, thorough=thorough) + f"""
+        profiles = self._profiles(link)
+        # What a start asks of each (``start_probe``).
+        probe = PYTHON_ONLY_PROBE if not profiles and not thorough else runtime_probe(
+            minimal=self._choice.profile == "minimal", options=self._choice.options, thorough=thorough
+        )
+        return probe + f"""
 D={shlex.quote(self._dir(link))}
-r=; read -r r < "$D/{bootstrap.RUNTIME_RECORD}" 2>/dev/null || :
-case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTIMES}/$r" ;; esac
+{bootstrap.RUNS_ON_SH}R=${{r:-/dev/null}}
 """
 
     async def get_state(self) -> RuntimeState:
         state = await super().get_state()
         if self.verify_on_reconnect and state == RuntimeState.RUNNING:
             async def verified(link: Link) -> bool:
-                if not self._profiles(link):
-                    return True
                 script = self._probe(link) + HELD_SH + 'if ! repair_due && healthy "$R"; then echo ok; fi'
                 return (await self._run_transfer(link, script, timeout=30)).strip() == "ok"
 
@@ -396,23 +402,22 @@ case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTI
         await self._on_live_link(prepare)
 
     async def check_installation(self, config_dir=None) -> RuntimeHealth:
-        """Use the recorded interpreter even when the machine's PATH works."""
+        """Use the recorded interpreter even when the machine's PATH works.
+
+        Beyond what a start asks, it looks for damage no start meets."""
         link = await self._link()
-        if not self._profiles(link):
-            raise SSHConnectError("runtime_unavailable", "This machine needs a Linux release with runtime profiles.")
-        script = self._probe(link, thorough=True) + f"""
-if python_ok "$R"; then
-  echo python
-  if packages_ok "$R"; then echo packages; fi
-fi
+        script = self._probe(link, thorough=True) + INTACT_SH + f"""
+{{ python_ok "$R" && python_intact "$R" && echo python; }} &
+{{ packages_ok "$R" && packages_intact "$R" && echo packages; }} &
 if tools_ok "$R"; then echo tools; fi
 if cd {shlex.quote(self._working_dir)}; then
   "$R/venv/bin/python" -IB - <<'PYTHON' 2>/dev/null || :
 {await asyncio.to_thread(diagnostic_script, config_dir)}
 PYTHON
 fi
+wait
 """
-        passed = (await self._run_transfer(link, script, timeout=45)).splitlines()
+        passed = (await self._run_transfer(link, script, timeout=90)).splitlines()
         return RuntimeHealth(
             python="python" in passed, packages="packages" in passed,
             tools="tools" in passed, files="files" in passed, browser="browser" in passed,
@@ -421,8 +426,6 @@ fi
     async def request_repair(self) -> None:
         """A start can run on another worker. Keep the request with the record."""
         link = await self._link()
-        if not self._profiles(link):
-            raise SSHConnectError("runtime_unavailable", "This machine needs a Linux release with runtime profiles.")
         directory = shlex.quote(self._dir(link))
         marker = f"{directory}/{bootstrap.REPAIR_REQUEST}"
         await self._run(link, f"umask 077; echo {secrets.token_hex(16)} > {marker}.new && mv -f {marker}.new {marker}")

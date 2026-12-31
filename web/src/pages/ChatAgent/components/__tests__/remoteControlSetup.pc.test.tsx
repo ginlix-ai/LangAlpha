@@ -38,6 +38,7 @@ import { forgetSetup, setupUnderWay } from '@/pages/ThisMac/setupUnderWay';
 
 import { createSshPairing, getComputerProviders, getComputers, getSshPairing } from '../../utils/api';
 import CreateComputerDialog from '../CreateComputerDialog';
+import { ComputerNotes } from '../computerParts';
 import { MacTroubleNotice } from '../MacTroubleNotice';
 import ReconnectDialog from '../ReconnectDialog';
 import { remoteControlPhase } from '../remoteControlSetupState';
@@ -289,6 +290,11 @@ describe('a PC that is away', () => {
     reconnect();
     await user.click(await screen.findByRole('button', { name: 'alex-pc is another PC' }));
     expect(await screen.findByTestId('windows-fix')).toBeInTheDocument();
+  });
+
+  it.each(['keepsStopping', 'reconnecting'] as const)("offers its own fix beside the app's notice, which hides the line that held it, when %s", (trouble) => {
+    renderWithProviders(<ComputerNotes computer={pc()} thisMac={{ trouble }} variant="overview" fix={<button type="button">Reconnect…</button>} />);
+    expect(screen.getAllByRole('button', { name: 'Reconnect…' })).toHaveLength(1);
   });
 
   it.each(['paused', 'stopped', 'reconnecting', 'keepsStopping', 'noRoute'] as const)('reads as a PC when %s', async (trouble) => {

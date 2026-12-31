@@ -1,52 +1,40 @@
 /**
- * A turn a machine did not answer, worded for the computer the failure
- * names, else the workspace's: a Chief of Staff works on computers other than
- * the one its page shows. A shared view has no workspace, so its card names
- * no machine.
+ * A turn a machine did not answer, worded for that machine
+ * (`useFailedMachine`).
  *
  * Only the thread's latest reply can be sent again, so only its card
  * (`onRetry`) follows the machine from there: what is wrong with it now, and
  * the way on. An earlier one keeps what was true of it, in general words.
  */
 import type { ReactNode } from 'react';
-import { AlertTriangle, CircleCheck, Clock, Unplug } from 'lucide-react';
+import { CircleAlert, CircleCheck, Unplug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { NoticePanel } from '@/components/ui/notice-panel';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { useWorkspace } from '@/hooks/useWorkspace';
 import { chatTime } from '@/lib/format';
 import type { Computer } from '@/types/api';
 import type { StructuredError } from '@/utils/rateLimitError';
 
-import { useWorkspaceId } from '../contexts/WorkspaceContext';
 import { useAwayComputer } from '../hooks/useAwayComputer';
-import { useComputer } from '../hooks/useComputers';
 import { useOpenComputers } from '../hooks/useOpenComputers';
 import { useThisMac } from '../hooks/useRemoteControl';
 import { useSendOnceConnected } from '../hooks/useRestoreMac';
 import {
-  awayMachineOf, NOT_CONNECTED_CODE, SERVICE_CODE, unreachableNow, unreachableTurnCopy, type AwayMachine,
+  NOT_CONNECTED_CODE, SERVICE_CODE, unreachableNow, unreachableTurnCopy, type AwayMachine,
 } from '../utils/computerAway';
 import { awayDetail, networkWords } from '../utils/connectionLine';
 import { ownConnection } from '../utils/computerStatus';
 import { macTroublePanel } from './MacTroubleNotice';
 import { startFailureView } from './startFailure';
+import { useFailedMachine } from './useFailedMachine';
 
 export function ComputerUnreachableCard({ err, onRetry }: { err: StructuredError; onRetry?: () => void }) {
-  const workspaceId = useWorkspaceId();
-  const { data: workspace } = useWorkspace(workspaceId);
-  const named = err.unreachable;
-  const computerId = workspaceId ? named?.computerId ?? workspace?.computer_id ?? null : null;
-  const { data: computer } = useComputer(computerId);
-  // One the list read does not hold (null, not still loading) is named as
-  // the failure named it.
-  const machine = computer === null && named?.computerName
-    ? { ...awayMachineOf(null), name: named.computerName }
-    : awayMachineOf(computer);
-  if (onRetry && computerId && named?.code !== SERVICE_CODE) {
+  const { computerId, computer, machine } = useFailedMachine(err);
+  const code = err.computer?.code;
+  if (onRetry && computerId && code !== SERVICE_CODE) {
     return (
       <LiveCard
         // Paired anew it is another machine under the same id, so a message
@@ -54,13 +42,13 @@ export function ComputerUnreachableCard({ err, onRetry }: { err: StructuredError
         key={`${computerId} ${computer?.ssh?.fingerprint ?? ''}`}
         computerId={computerId}
         listed={computer}
-        code={named?.code}
+        code={code}
         machine={machine}
         onRetry={onRetry}
       />
     );
   }
-  return <PastCard code={named?.code} machine={machine} onRetry={onRetry} />;
+  return <PastCard code={code} machine={machine} onRetry={onRetry} />;
 }
 
 /** What the failure itself says, wherever nothing more is known of the machine. */
@@ -78,7 +66,7 @@ function PastCard({ code, machine, onRetry, reconnect }: {
   const service = code === SERVICE_CODE;
   return (
     <NoticePanel
-      icon={service ? AlertTriangle : Unplug}
+      icon={service ? CircleAlert : Unplug}
       tone={service ? 'danger' : 'warning'}
       title={title}
       actions={onRetry && <><Button size="sm" className="tap-target" onClick={onRetry}>{t('computers:thisMac.tryAgain')}</Button>{reconnect}</>}
@@ -156,7 +144,7 @@ function LiveCard({ computerId, listed, code, machine, onRetry }: {
     );
   }
   return (
-    <NoticePanel role="status" icon={Clock}
+    <NoticePanel role="status" icon={Unplug} tone="warning"
       title={say('since', { time: chatTime(state.since, locale, now) })}
       actions={<>{button(t('computers:thisMac.tryAgain'), onRetry)}{reconnect}</>}>
       {state.away ? awayDetail(t, state.away, state.way) : unreachableTurnCopy(t, code, machine).detail}

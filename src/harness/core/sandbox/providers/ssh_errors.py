@@ -29,6 +29,8 @@ ConnectErrorCode = Literal[
     "private_address",
     "root_dir",
     "runtime_unavailable",
+    # The machine was reached, and Python could not be set up on it.
+    "install_failed",
 ]
 # The codes of a machine that did not answer, as against one that answered and
 # refused. ``not_connected`` is a tunneled machine with no tunnel up, and
@@ -38,7 +40,12 @@ ConnectErrorCode = Literal[
 UNANSWERED_CODES: frozenset[ConnectErrorCode] = frozenset(
     {"unreachable", "timeout", "not_connected", "gateway_unreachable"}
 )
-# Of those, the ones whose sentence already says what to do: a tunnel that is
+# The codes of a machine that answered and could not be set up to run work:
+# a setup file it could not be given, or an install that failed.
+SETUP_CODES: frozenset[ConnectErrorCode] = frozenset(
+    {"runtime_unavailable", "install_failed"}
+)
+# Of the unanswered, the ones whose sentence already says what to do: a tunnel that is
 # down on the machine's side, or on the service's, which is not the owner's
 # machine failing to answer.
 _SELF_EXPLAINED_CODES: frozenset[ConnectErrorCode] = frozenset(

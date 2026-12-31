@@ -14,6 +14,7 @@ from typing import Any, Dict, Literal, Optional
 
 from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.server.contracts.status import (
+    COMPUTER_UNREACHABLE,
     GATEWAY_OUTAGE_META,
     is_restart_interrupted,
     is_suspension_stop,
@@ -39,10 +40,6 @@ STOPPED_ERROR = "Stopped by the user"
 UNREACHABLE_ERROR = "The computer could not be reached"
 
 _ERROR_MAX_CHARS = 500
-
-# The run ledger's ``error_kind`` for a turn whose computer did not answer,
-# as the turn's failure frame names it.
-COMPUTER_UNREACHABLE = "computer_unreachable"
 
 # A provider's refusal of the credential that made the model call. Only a
 # 401 says the credential itself is bad; a 403 is a working key refused one

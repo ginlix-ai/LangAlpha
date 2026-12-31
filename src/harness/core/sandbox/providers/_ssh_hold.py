@@ -1,6 +1,6 @@
 """Keep a computer working when its Python runtime cannot be updated.
 
-A split Linux install builds beside the runtime the computer uses and names
+An install builds beside the runtime the computer uses and names
 the new one last, so a failed one leaves the old in place. While that still
 passes what every start checks, the start goes on with it, as a computer
 that stays running through a deploy does. The owner is told why, and the same
@@ -15,20 +15,19 @@ where it is until a reinstall meets it, so no failure can lose one.
 from __future__ import annotations
 
 import shlex
-from typing import TYPE_CHECKING, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 import structlog
 
-from src.config.ssh_release import RuntimeBundle
 from . import _ssh_bootstrap as bootstrap
-from ._ssh_packages import runtime_probe
-from ._ssh_shortfall import InstallShort, Shortfall, redacted
-from ._ssh_transport import FramedResult, Link
-from .ssh_errors import SSHConnectError
+from ._ssh_phases import failure_tail, last_phase
+from ._ssh_shortfall import Shortfall, redacted
+from ._ssh_shell import FramedResult
+from .ssh_errors import SETUP_CODES, SSHConnectError
 from ..runtime import SandboxTransientError
 
 if TYPE_CHECKING:
-    from .ssh_runtime import SSHRuntime
+    from ._machine_folder import MachineFolderRuntime
 
 logger = structlog.get_logger(__name__)
 
@@ -46,13 +45,13 @@ def set_runtime_noticer(noticer: RuntimeNoticer | None, switching: SwitchReader 
     _noticer, _switch_reader = noticer, switching
 
 
-async def switching(runtime: SSHRuntime) -> bool:
+async def switching(runtime: MachineFolderRuntime) -> bool:
     """Whether this start makes a switch the owner asked for. Where that can't
     be read it counts as one, which fails with the install's own reason."""
-    if _switch_reader is None:
+    if _switch_reader is None or (owner := runtime.told_owner) is None:
         return False
     try:
-        return await _switch_reader(runtime._target.key_owner, runtime.id)
+        return await _switch_reader(owner, runtime.id)
     except Exception as e:  # noqa: BLE001 - the install's failure is the one to report
         logger.warning(
             "Could not read whether the runtime is being switched",
@@ -62,11 +61,11 @@ async def switching(runtime: SSHRuntime) -> bool:
         return True
 
 
-async def tell_owner(runtime: SSHRuntime, shortfall: Shortfall | None) -> None:
-    if _noticer is None:
+async def tell_owner(runtime: MachineFolderRuntime, shortfall: Shortfall | None) -> None:
+    if _noticer is None or (owner := runtime.told_owner) is None:
         return
     try:
-        await _noticer(runtime._target.key_owner, runtime.id, shortfall)
+        await _noticer(owner, runtime.id, shortfall)
     except Exception as e:  # noqa: BLE001 - what the owner is shown, never worth a start
         logger.warning(
             "Could not record what the owner is told of the runtime",
@@ -89,25 +88,27 @@ _FINISHED = f"""{{ [ -s "$r/{bootstrap.STAMP_FILE}" ] ||
   grep -q '^pending_browser=.' "$r/{bootstrap.STAMP_FILE}.layers" 2>/dev/null; }}"""
 
 
-def held_check(computer: str, plan: RuntimeBundle) -> str:
-    """For ``stamp_check_script``, which has set *h*, *s* and ``healthy``:
+def held_check(computer: str, want: str) -> str:
+    """For ``stamp_check_script``, which has set *s* and ``healthy``:
     prints ``repair`` and the request once one is due, and ``held`` while
-    *plan* waits."""
-    return f"""D="$HOME/{bootstrap.COMPUTERS}/"{shlex.quote(computer)}; r="$HOME/{bootstrap.RUNTIMES}/$h"
-{HELD_SH}# On its recipe, only a repair can wait. Any other hold is of a release rolled
+    the recipe *want* waits."""
+    return f"""D="$HOME/{bootstrap.COMPUTERS}/"{shlex.quote(computer)}
+{bootstrap.RUNS_ON_SH}{HELD_SH}# On its recipe, only a repair can wait. Any other hold is of a release rolled
 # back, or was written by a worker that had lost the start to one that installed.
-if {{ [ ! -f "$D/{bootstrap.REPAIR_REQUEST}" ] || [ "$w" != {plan.fingerprint} ]; }} &&
-   grep -qsxF -e {plan.fingerprint} -e pending_browser={plan.fingerprint} "$r/{bootstrap.STAMP_FILE}" "$r/{bootstrap.STAMP_FILE}.layers"; then
+# Without a record there was no such install.
+if [ -e "$D/{bootstrap.RUNTIME_RECORD}" ] && {{ [ ! -f "$D/{bootstrap.REPAIR_REQUEST}" ] || [ "$w" != {want} ]; }} &&
+   grep -qsxF -e {want} -e pending_browser={want} "$r/{bootstrap.STAMP_FILE}" "$r/{bootstrap.STAMP_FILE}.layers"; then
   rm -f "$D/{bootstrap.HELD_RECORD}"; w=
 fi
 if repair_due; then echo "repair $q"; exit 0; fi
-if [ -n "$h" ] && [ "$w" = {plan.fingerprint} ] && {_FINISHED} && healthy "$r"; then echo held; exit 0; fi
+if [ -n "$r" ] && [ "$w" = {want} ] && {_FINISHED} && healthy "$r"; then echo held; exit 0; fi
 """
 
 
-def keep_script(computer: str, plan: RuntimeBundle, repair: str = "") -> str:
-    """Prints ``yes`` once the computer waits on the runtime it has. *repair*
-    is the request this install tried, not one that came meanwhile."""
+def keep_script(computer: str, want: str, probe: str, repair: str = "") -> str:
+    """Prints ``yes`` once the computer waits on the runtime it has. *probe*
+    defines ``healthy`` as a start asks it. *repair* is the request this
+    install tried, not one that came meanwhile."""
     # A repair that left the runtime alone still has the platform's own files
     # to put back, which is the second half of one (``REPAIR_ASSETS``).
     # A disk too full for the record only brings the next try forward.
@@ -116,16 +117,12 @@ def keep_script(computer: str, plan: RuntimeBundle, repair: str = "") -> str:
     # an install has overtaken.
     # An ordinary start's checks: one module broken in a runtime that started
     # yesterday is no reason to stop the computer today.
-    options = (plan.groups or frozenset()) - bootstrap.MINIMAL_GROUPS
     return f"""umask 077
-L="$HOME/{bootstrap.STATE_DIR}"; D="$HOME/{bootstrap.COMPUTERS}/"{shlex.quote(computer)}; t={shlex.quote(repair)}
-{runtime_probe(minimal=bool(plan.groups), options=options, thorough=False)}
-r=; {{ read -r r < "$D/{bootstrap.RUNTIME_RECORD}"; }} 2>/dev/null || :
-case "$r" in {bootstrap.NO_RUNTIME}) exit 0 ;; esac
-r="$L/runtime/$r"
-{_FINISHED} && healthy "$r" || exit 0
+D="$HOME/{bootstrap.COMPUTERS}/"{shlex.quote(computer)}; t={shlex.quote(repair)}
+{probe}
+{bootstrap.RUNS_ON_SH}[ -n "$r" ] && {_FINISHED} && healthy "$r" || exit 0
 put() {{ {{ echo "$2" > "$1.$$"; }} 2>/dev/null && mv -f "$1.$$" "$1" || rm -f "$1.$$"; }}
-{HELD_SH}put "$D/{bootstrap.HELD_RECORD}" "{plan.fingerprint}
+{HELD_SH}put "$D/{bootstrap.HELD_RECORD}" "{want}
 ${{t:-$u}}"
 if [ -n "$t" ]; then put "$D/{bootstrap.REPAIR_ASSETS}" "$t"; fi
 echo yes
@@ -133,7 +130,7 @@ echo yes
 
 
 async def _keep(
-    runtime: SSHRuntime, link: Link, plan: RuntimeBundle, repair: str, shortfall: Shortfall, output: str
+    runtime: MachineFolderRuntime, link: Any, want: str, probe: str, repair: str, shortfall: Shortfall, output: str
 ) -> bool:
     """Leave the computer on the runtime it has, if that still works.
 
@@ -141,17 +138,17 @@ async def _keep(
     back to the choice before it, where one kept would count as made."""
     if await switching(runtime):
         return False
-    out = await runtime._run_transfer(link, keep_script(runtime.id, plan, repair), timeout=120)
+    out = await runtime._run_transfer(link, keep_script(runtime.id, want, probe, repair), timeout=120)
     kept = out.strip() == "yes"
     logger.warning(
-        "Kept the SSH computer on its former runtime" if kept
-        else "The SSH computer has no working runtime to stay on",
+        "Kept the computer on its former runtime" if kept
+        else "The computer has no working runtime to stay on",
         sandbox_id=runtime.id,
         kind=shortfall.kind,
         packages=shortfall.packages,
         reason=shortfall.reason,
-        failed_in=bootstrap.last_phase(output),
-        detail=bootstrap.failure_tail(redacted(output))[-500:] if shortfall.kind == "other" else "",
+        failed_in=last_phase(output),
+        detail=failure_tail(redacted(output))[-500:] if shortfall.kind == "other" else "",
     )
     if kept:
         await tell_owner(runtime, shortfall)
@@ -159,30 +156,27 @@ async def _keep(
 
 
 async def install_or_keep(
-    runtime: SSHRuntime,
-    link: Link,
-    plan: RuntimeBundle,
+    runtime: MachineFolderRuntime,
+    link: Any,
     install: Awaitable[FramedResult | None],
     *,
+    want: str,
+    probe: str,
     repair: str = "",
 ) -> FramedResult | None:
-    """A start's *install* of *plan*, for the request *repair* if one was due.
-    When it fails and the runtime the computer has still works, None, so the
-    start goes on with that one.
-
-    Raises:
-        SSHConnectError: ``runtime_unavailable``, no runtime works, with what
-            the owner can do about it.
-    """
+    """A start's *install* of the recipe *want*, for the request *repair* if
+    one was due. When it fails and the runtime the computer has still works by
+    *probe*, None, so the start goes on with that one. With none that works,
+    the failed result, for the start to say why."""
     try:
         result = await install
     except RuntimeError as e:
         # Nothing was tried on a machine that went away.
         if isinstance(e, SandboxTransientError) or (
-            isinstance(e, SSHConnectError) and e.code != "runtime_unavailable"
+            isinstance(e, SSHConnectError) and e.code not in SETUP_CODES
         ):
             raise
-        if await _keep(runtime, link, plan, repair, Shortfall.of(e), str(e)):
+        if await _keep(runtime, link, want, probe, repair, Shortfall.of(e), str(e)):
             return None
         raise
     if result is None or (result.exit_code == 0 and not result.timed_out):
@@ -193,8 +187,6 @@ async def install_or_keep(
         return result
     output = result.stdout.decode(errors="replace")
     shortfall = Shortfall.read(output)
-    if await _keep(runtime, link, plan, repair, shortfall, output):
+    if await _keep(runtime, link, want, probe, repair, shortfall, output):
         return None
-    if shortfall.kind != "other":
-        raise InstallShort(shortfall)
     return result

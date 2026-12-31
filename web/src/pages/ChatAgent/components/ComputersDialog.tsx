@@ -17,6 +17,7 @@ import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
 import { CLAUDE_CODE_CONNECTION } from '@/lib/claudeCode';
 import { lazyWithMotion } from '@/lib/lazyWithMotion';
 import { DURATION } from '@/lib/motion';
+import { MountOnceOpen } from '@/components/MountOnceOpen';
 import type { Computer, ComputerCreate, ComputerReinstall, ComputerRemoval, WorkspaceMove } from '@/types/api';
 import type { HomePlacement } from '../utils/api';
 
@@ -70,6 +71,8 @@ import { computerNameTakenMessage } from '../utils/computerName';
 import { liveComputers, ownConnection, ownMachineOffline, takesWorkspaces } from '../utils/computerStatus';
 import { withCopy } from '@/i18n';
 
+import type { MoveWorkspaceTarget } from './MoveWorkspaceDialog';
+
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 // Off the chat page's first load, since it carries the SSH setup. Preloadable,
@@ -78,6 +81,7 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 const CreateComputerDialog = lazyWithMotion(withCopy(() => import('./CreateComputerDialog'), ['plugins']));
 // Off it for the same reason: it pairs a machine as New computer does.
 const ReconnectDialog = lazyWithMotion(() => import('./ReconnectDialog'));
+const MoveWorkspaceDialog = lazyWithMotion(() => import('./MoveWorkspaceDialog'));
 
 interface ComputersDialogProps {
   /** What it is open onto, null while closed. */
@@ -151,6 +155,7 @@ function ComputersPanel({
     action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect';
     id: string;
   } | null>(opened.view === 'details' && opened.reconnect ? { action: 'reconnect', id: opened.computerId } : null);
+  const [movingWorkspace, setMovingWorkspace] = useState<MoveWorkspaceTarget | null>(null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
   const [claudeCodeDialog, setClaudeCodeDialog] = useState<ClaudeCodeDialog | null>(null);
@@ -327,6 +332,7 @@ function ComputersPanel({
         reconnect.reset();
         setTarget({ action: 'reconnect', id: computerId });
       },
+      moveWorkspace: setMovingWorkspace,
       movingHome: homeMoving?.target_computer_id === computerId,
       // One move at a time per user, and Home's is the one this button starts.
       makePrimaryHeld: !!homeMoving || makePrimary.isPending,
@@ -544,6 +550,7 @@ function ComputersPanel({
             !!keepAwakeTarget ||
             !!reinstallTarget ||
             !!reconnectTarget ||
+            !!movingWorkspace ||
             !!claudeCodeComputer
           }
         >
@@ -641,6 +648,9 @@ function ComputersPanel({
           </Suspense>
         )}
       </AnimatePresence>
+      <MountOnceOpen open={!!movingWorkspace}>
+        <MoveWorkspaceDialog target={movingWorkspace} stacked={!inline} onClose={() => setMovingWorkspace(null)} />
+      </MountOnceOpen>
       <AnimatePresence propagate>
         {keepAwakeTarget && (
           <KeepAwakeDialog

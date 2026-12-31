@@ -106,7 +106,8 @@ def test_refresh_only_managed_scripts_and_retry_failed_writes(tmp_path, joining)
         record.write_text(runtime.name)
     python = runtime / "venv/bin/python"
     python.parent.mkdir(parents=True)
-    python.symlink_to("/bin/sh")
+    python.write_text("#!/bin/sh\necho yes\n")
+    python.chmod(0o755)
     (runtime / ".bootstrap").write_text(bootstrap.recipe_hash())
     layers = runtime / ".bootstrap.layers"
     layers.write_text(f"packages=keep\nbrowsers={bootstrap.layer_hashes()['browsers']}\n")

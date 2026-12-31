@@ -1,7 +1,7 @@
 /** Shared by the Settings page and the in-chat computer dialog. */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AppWindow, ChevronLeft, ChevronRight, Cpu, Ellipsis, HardDrive, Network, Pencil, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
+import { AppWindow, ChevronLeft, ChevronRight, Cpu, Ellipsis, Folder, HardDrive, Network, Pencil, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
@@ -9,6 +9,7 @@ import '@/pages/Settings/Settings.css';
 import { toast } from '@/components/ui/use-toast';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Loader } from '@/components/ui/loader';
+import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
 import { useIsPresent } from '@/lib/framer';
@@ -132,10 +133,11 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const upgrading = useUpgradingRuntime(computer.computer_id);
   const workspace = workspaceId && computer.status === 'running' && !upgrading
     ? { id: computer.computer_id, workspaceId } : null;
-  // Its checks run on the machine, so one that is away offers none.
+  // Its checks run on the machine, so one that is away offers none, nor one
+  // whose first setup never finished, with nothing there to check.
   const away = ownMachineOffline(computer) || !!thisMac?.trouble;
   const remedy = remedyShown(computer, thisMac?.trouble ?? null);
-  const canCheck = !upgrading && !away && profile && ['running', 'error', 'stopped'].includes(computer.status);
+  const canCheck = !upgrading && !away && !!computer.ssh && !!computer.provider_ref && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
   const summary = [
@@ -153,6 +155,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
     storage: managesSpec ? t('computers:computer.card.storage') : t('computers:computer.page.storage'),
     claude: CLAUDE_CODE_CONNECTION.display_name,
     check: t('computers:computer.page.installation'),
+    move: t('computers:computer.page.move'),
   };
 
   useEffect(() => {
@@ -215,18 +218,23 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
             </div>
             <PowerButton computer={computer} actions={actions} />
           </header>
-          {/* A fix sits beside what it fixes, in the panel the installation check takes once connected. */}
-          <div className={remedy ? 'computer-remedy' : 'contents'}>
-            <div className="min-w-0">
-              <ComputerNotes computer={computer} thisMac={thisMac} variant={remedy ? 'panel' : 'overview'} prepareHintId={prepareHintId}
-                onKeepAwake={() => {
-                  initialFocus.current = 'keepAwake';
-                  setPage('connection');
-                }}
-                onSeeWhy={() => setPage('connection')} />
-            </div>
-            <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
-          </div>
+          <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId}
+            fix={remedy && (
+              <>
+                <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
+                {/* The way on for a machine no try will ever set up. */}
+                {remedy === 'retry' && !!computer.workspace_count && total > 1 && (
+                  <Button size="sm" variant="outline" data-open="move" onClick={() => setPage('move')}>
+                    {t('computers:computer.page.move')}
+                  </Button>
+                )}
+              </>
+            )}
+            onKeepAwake={() => {
+              initialFocus.current = 'keepAwake';
+              setPage('connection');
+            }}
+            onSeeWhy={() => setPage('connection')} />
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}
 
@@ -254,7 +262,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
           computer={computer} />
       )}
       {page === 'runtime' && workspace && <PackageManager {...workspace} />}
-      {(page === 'check' || page === 'runtime') && !canCheck && profile && !upgrading && (
+      {(page === 'check' || page === 'runtime') && !canCheck && computer.ssh && !upgrading && (
         <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId} />
       )}
 
@@ -281,6 +289,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         </div>
       )}
 
+      {page === 'move' && <MoveWorkspaces computer={computer} onMove={actions.moveWorkspace} />}
       {page === 'manage' && (
         <section className="computer-details-actions">
           <div className="flex flex-wrap items-center gap-2">
@@ -395,7 +404,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   );
 }
 
-type DetailPage = 'overview' | 'manage' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check';
+type DetailPage = 'overview' | 'move' | 'manage' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check';
 
 function DetailRow({ icon: Icon, label, value, target, onOpen }: {
   icon: LucideIcon; label: string; value: ReactNode; target: DetailPage; onOpen: (page: DetailPage) => void;
@@ -409,6 +418,35 @@ function DetailRow({ icon: Icon, label, value, target, onOpen }: {
       <span className="computer-detail-value">{value}</span>
       <ChevronRight className="settings-row-chevron" aria-hidden="true" />
     </button>
+  );
+}
+
+/** The workspaces on it, each with the way to another computer. */
+function MoveWorkspaces({ computer, onMove }: { computer: Computer; onMove: MachineActions['moveWorkspace'] }) {
+  const { t } = useTranslation();
+  const { data, isPending, isError } = useAllWorkspaces({ enabled: true });
+  const workspaces = (data?.workspaces ?? []).filter((w) => w.computer_id === computer.computer_id);
+  if (isPending) return <Loader size={14} />;
+  if (isError) return <p role="alert" className="computer-detail-copy">{t('computers:computer.removeWorkspacesFailed')}</p>;
+  if (!workspaces.length) return <p className="computer-detail-copy">{t('computers:computer.page.moveNone')}</p>;
+  return (
+    <>
+      <p className="computer-detail-copy">{t('computers:computer.page.moveHint')}</p>
+      <div className="computer-links settings-content">
+        <SettingsGroup>
+          {workspaces.map((w) => (
+            <button key={w.workspace_id} type="button" className="settings-machine" onClick={() => onMove(w)}>
+              <span className="settings-machine-icon" aria-hidden="true"><Folder /></span>
+              <span className="settings-machine-text">
+                <span className="settings-machine-label">{w.name}</span>
+              </span>
+              <span className="computer-detail-value">{t('computers:computer.page.moveOne')}</span>
+              <ChevronRight className="settings-row-chevron" aria-hidden="true" />
+            </button>
+          ))}
+        </SettingsGroup>
+      </div>
+    </>
   );
 }
 

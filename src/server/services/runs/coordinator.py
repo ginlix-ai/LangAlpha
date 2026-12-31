@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable, Coroutine, Dict, Optional
 from uuid import uuid4
 
 from src.server.contracts.msg_types import AGENT_MSG_TYPE
-from src.server.contracts.status import run_end_stopper, unreachable_facts
+from src.server.contracts.status import COMPUTER_KINDS, computer_facts, run_end_stopper
 from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin, run_origin
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.lifecycle import (  # re-exported for callers
@@ -169,10 +169,10 @@ def _with_detached_failure_kind(outcome: RunOutcome) -> RunOutcome:
     kind = sent.get("error_kind") if sent else "internal"
     if kind:
         outcome.metadata = {**(outcome.metadata or {}), "error_kind": kind}
-        # An unreachable machine's code and name, which the row's own replay
+        # The code and name of the user's machine, which the row's own replay
         # words it by.
-        if kind == "computer_unreachable" and sent:
-            outcome.metadata.update(unreachable_facts(sent))
+        if kind in COMPUTER_KINDS and sent:
+            outcome.metadata.update(computer_facts(sent))
     return outcome
 
 

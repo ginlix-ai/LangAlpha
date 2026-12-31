@@ -4,7 +4,7 @@ import { sampleWorkspace } from './helpers/mockResponses.js';
 
 const computer = {
   computer_id: 'c-1', user_id: 'local-dev-user', kind: 'ssh', name: 'WSL Lab', status: 'running',
-  is_primary: true, workspace_count: 1, root_dir: '/home/dev/langalpha', files_backup: true,
+  is_primary: true, workspace_count: 1, provider_ref: 'm-1', root_dir: '/home/dev/langalpha', files_backup: true,
   disk: { used_bytes: 4e9, total_bytes: 32e9, free_bytes: 28e9, level: 'healthy', measured_at: new Date().toISOString() },
   ssh: {
     host: 'workstation', username: 'dev', port: 22, helper: true, tunnel: true, tunnel_connected: true,
@@ -77,7 +77,7 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     const back = details.getByRole('button', { name: 'Computers', exact: true });
     await expect(back).toBeInViewport({ ratio: 1 });
     await expect(details.getByRole('heading', { name: 'WSL Lab' })).toBeVisible();
-    await expect(details.getByRole('button', { name: 'Check installation' })).toHaveCount(machine.ssh.runtime_profile ? 1 : 0);
+    await expect(details.getByRole('button', { name: 'Check installation' })).toHaveCount(1);
     const dependencies = details.getByRole('button', { name: 'System dependencies' });
     // An older helper refuses the subsystem. A recheck after updating it
     // should show the live inventory without leaving this screen.

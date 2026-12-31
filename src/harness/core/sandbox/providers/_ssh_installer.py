@@ -15,6 +15,7 @@ from . import _ssh_bootstrap as bootstrap
 from . import _ssh_hold as hold
 from . import _ssh_prepare
 from ._ssh_connect import answered_by_helper
+from ._ssh_packages import start_probe
 from ._ssh_preflight import SYSTEM_PYTHON, inventory_script
 from ._ssh_report import receipt_script, transfer_report
 from ._ssh_room import check_room
@@ -81,6 +82,7 @@ class RuntimeInstaller:
         else:
             assert release.runtime
             digest, plan = release.runtime, None
+        want = plan.fingerprint if plan else bootstrap.recipe_hash(bundle=digest)
         source = None
         if (
             # Both helper protocols implement only the revision 2 layout.
@@ -99,7 +101,7 @@ class RuntimeInstaller:
             check_shared=plan is not None,
             show_source=bool(source),
             # Only a start waits a failed update out. A switch is asked for now.
-            held=hold.held_check(self.runtime.id, plan) if plan and prepare_for is None else "",
+            held=hold.held_check(self.runtime.id, want) if prepare_for is None else "",
         )
         # Loading the profile's imports can take seconds on a cold machine.
         # Keep the shared control channel available for file operations.
@@ -157,9 +159,10 @@ class RuntimeInstaller:
             await self.transfer(release.artifact(digest))
             return await bootstrap_once()
 
-        if plan and prepare_for is None:
+        if prepare_for is None:
             return await hold.install_or_keep(
-                self.runtime, self.link, plan, build(), repair=rest if state == "repair" else ""
+                self.runtime, self.link, build(), want=want, probe=start_probe(plan),
+                repair=rest if state == "repair" else "",
             )
         return await build()
 

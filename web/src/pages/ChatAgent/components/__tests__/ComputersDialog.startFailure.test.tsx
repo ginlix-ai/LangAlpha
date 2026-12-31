@@ -27,8 +27,10 @@ import {
   getComputers,
   getComputerStorage,
   getSshPairing,
+  getWorkspaces,
   reconnectComputer,
   reinstallComputer,
+  startComputer,
 } from '../../utils/api';
 import { openDetails, openDialog as open, type User } from './computersDialogHarness';
 
@@ -37,6 +39,7 @@ const mockProviders = getComputerProviders as Mock;
 const mockStorage = getComputerStorage as Mock;
 const mockReinstall = reinstallComputer as Mock;
 const mockReconnect = reconnectComputer as Mock;
+const mockStart = startComputer as Mock;
 const mockMint = createSshPairing as Mock;
 const mockPairing = getSshPairing as Mock;
 
@@ -104,6 +107,65 @@ beforeEach(() => {
 });
 
 describe('a failed start on the card', () => {
+  it('says it could not start when Python would not install, not that it could not connect', async () => {
+    const message = "Couldn't download Python from github.com.";
+    listWith(box({ start_failure: { code: 'install_failed', message, owner: null, remedy: 'retry', at: MARKED.at } }));
+    open();
+    expect(within(await boxCard()).getByTestId('computer-start-failure')).toHaveTextContent(`Couldn't start. ${message}`);
+  });
+
+  it('starts it again where the machine is reached, and from nowhere while it is away', async () => {
+    const start_failure: ComputerStartFailure = { code: 'install_failed', message: 'No.', owner: null, remedy: 'retry', at: MARKED.at };
+    mockStart.mockResolvedValue({ computer_id: ID, status: 'starting' });
+    listWith(box({ start_failure }));
+    const { unmount } = open();
+    await userEvent.click(within(await boxCard()).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(mockStart).toHaveBeenCalledWith(ID, { lazy: true }));
+    unmount();
+
+    listWith(box({ start_failure, ssh: { ...box().ssh!, tunnel: true, tunnel_connected: false } }));
+    open();
+    expect(within(await boxCard()).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('offers a check only once there is an installation to check', async () => {
+    const user = userEvent.setup();
+    const start_failure: ComputerStartFailure = { code: 'install_failed', message: 'No.', owner: null, remedy: 'retry', at: MARKED.at };
+    listWith(box({ start_failure, provider_ref: null }));
+    const { unmount } = open();
+    await openDetails(user, 'build box');
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check installation' })).not.toBeInTheDocument();
+    unmount();
+
+    listWith(box({ start_failure }));
+    open();
+    await openDetails(user, 'build box');
+    expect(await screen.findByRole('button', { name: 'Check installation' })).toBeInTheDocument();
+  });
+
+  it('gives its workspaces a way to another computer', async () => {
+    const user = userEvent.setup();
+    listWith(box({ start_failure: { code: 'install_failed', message: 'No.', owner: null, remedy: 'retry', at: MARKED.at } }));
+    const row = { user_id: 'u1', status: 'stopped', computer_status: 'stopped' };
+    (getWorkspaces as Mock).mockResolvedValue({
+      workspaces: [
+        { ...row, workspace_id: 'w1', name: 'Filings', computer_id: ID },
+        { ...row, workspace_id: 'w2', name: 'Elsewhere', computer_id: PRIMARY.computer_id },
+      ],
+      total: 2,
+    });
+    open();
+    await openDetails(user, 'build box');
+    await user.click(await screen.findByRole('button', { name: 'Move workspaces' }));
+    expect(await screen.findByRole('button', { name: /Filings/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Elsewhere/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Filings/ }));
+    expect(await screen.findByText(/Move Filings to another of your computers/)).toBeInTheDocument();
+    // Over this panel wherever it is itself opened over another.
+    expect(screen.getByRole('dialog', { name: 'Move workspace' }).closest('[style*="z-index"]')).toHaveStyle({ zIndex: 1020 });
+  });
+
   // A machine the user brings is never started from here: its status is its
   // connection, so it offers the fix alone.
   it('reads Disconnected with why, and offers Reinstall but no Start', async () => {
@@ -175,8 +237,9 @@ describe('a failed start on the card', () => {
     const user = userEvent.setup();
     open();
     await openDetails(user, 'build box');
-    expect(await screen.findByTestId('computer-start-failure')).toHaveTextContent(MARKED.message);
-    expect(screen.getByRole('button', { name: 'Reinstall…' })).toBeInTheDocument();
+    const panel = await screen.findByTestId('computer-start-failure');
+    expect(panel).toHaveTextContent(MARKED.message);
+    expect(within(panel).getByRole('button', { name: 'Reinstall…' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
@@ -185,12 +248,21 @@ describe('a failed start on the card', () => {
     const user = userEvent.setup();
     open();
     await openDetails(user, 'build box');
-    const lead = async () => (await screen.findByTestId('computer-connection')).querySelector('.computer-card-failure-lead')!.textContent;
-    const title = await lead();
-    expect(title).not.toMatch(/\.$/);
+    const words = async () => (await screen.findByTestId('computer-connection')).textContent!;
+    expect(await words()).toMatch(/^Disconnected(?!\.)/);
+    expect(within(screen.getByTestId('computer-connection')).getByRole('button', { name: 'Reconnect…' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Python environment/ }));
-    expect(await lead()).toBe(`${title}.`);
+    expect(await words()).toMatch(/^Disconnected\. /);
   });
+});
+
+it('keeps Reconnect, with why, for a machine paired elsewhere after a failure that held it', async () => {
+  const user = userEvent.setup();
+  listWith(box({ start_failure: { ...MARKED, code: 'use_refused', remedy: 'retry' }, ssh: { ...box().ssh!, paired_elsewhere: true } }));
+  open();
+  await openDetails(user, 'build box');
+  expect(await screen.findByText(/connected to another account now/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reconnect…' })).toBeInTheDocument();
 });
 
 async function openReinstall(user: User) {

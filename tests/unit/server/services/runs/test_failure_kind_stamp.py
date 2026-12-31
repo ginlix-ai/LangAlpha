@@ -313,6 +313,32 @@ def test_a_row_alone_replays_an_unreachable_machine_with_its_code():
     assert data["error"] == "Work Mac is not connected."
 
 
+def test_a_row_alone_replays_a_machine_that_could_not_be_set_up_with_its_reason():
+    said = {
+        "error_kind": "computer_not_ready",
+        "error_code": "install_failed",
+        "computer_id": "c-mac",
+        "computer_name": "Work Mac",
+    }
+    data = _replayed_error(["Python is damaged."], said)
+    assert said.items() <= data.items()
+    assert data["error"] == "Python is damaged."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["install_failed", "runtime_unavailable"])
+async def test_a_machine_that_could_not_be_set_up_mid_turn_is_not_our_fault(code):
+    """Nor does it read as the machine being away, which an automation waits out."""
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from src.server.services.automation_outcomes import Outcome, ledger_outcome
+
+    exc = SSHConnectError(code, "Python is damaged.")
+    metadata = await _failed_metadata(exc)
+    assert metadata["error_kind"] == "computer_not_ready"
+    assert ledger_outcome({"status": "error", "metadata": metadata}) is Outcome.FAILED
+    assert (await _kept_frame(exc))["error"] == "Python is damaged."
+
+
 def test_a_kept_frame_of_our_own_fault_drops_its_diagnostic():
     frame = {"error": _QUOTA, "error_kind": "internal"}
     row = _failed_row([_QUOTA], {"error_kind": "internal"}, frame)

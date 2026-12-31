@@ -202,8 +202,9 @@ export interface AttemptedModel {
 }
 
 /** Whose fault a failed turn was: the model provider's, this service's, or
- *  neither, the turn's own machine not answering. */
-export type ErrorKind = 'upstream' | 'internal' | 'computer_unreachable';
+ *  neither: the turn's own machine did not answer, or answered and could not
+ *  be set up to run it. */
+export type ErrorKind = 'upstream' | 'internal' | 'computer_unreachable' | 'computer_not_ready';
 
 export interface ErrorEvent extends BaseSSEEvent {
   event: 'error';
@@ -213,12 +214,12 @@ export interface ErrorEvent extends BaseSSEEvent {
   /** Enriched fields from ``stream_errors.error_event_data``. */
   error?: string;
   message?: string;
-  /** ``computer_unreachable``: the turn's own machine did not answer, with
-   *  the connect code in ``error_code``. */
+  /** With ``computer_unreachable`` and ``computer_not_ready``, the connect
+   *  code is in ``error_code``. */
   error_kind?: ErrorKind;
-  /** ``timeout``, ``unreachable`` or ``not_connected``. */
+  /** ``timeout``, ``unreachable``, ``not_connected``, ``install_failed`` or ``runtime_unavailable``. */
   error_code?: string;
-  /** With ``computer_unreachable``: the computer that did not answer, when known. */
+  /** With either: the computer it was, when known. */
   computer_id?: string;
   computer_name?: string;
   status_code?: number | null;

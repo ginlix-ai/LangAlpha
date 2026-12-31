@@ -209,6 +209,14 @@ export function heldStopped(computer: Pick<Computer, 'kind' | 'status'> & { star
   return statusIsConnection(computer) && computer.status === 'stopped' && !!code && !connectionExplains(code);
 }
 
+/** The failed starts of a machine that was reached, and on which Python could not be set up. */
+const SETUP_FAILURES: ReadonlySet<string> = new Set(['install_failed', 'runtime_unavailable']);
+
+/** Whether a failed start is one that reached the machine and could not set Python up there. */
+export function setupFailed(code: string): boolean {
+  return SETUP_FAILURES.has(code);
+}
+
 /**
  * Whether a machine shows its connection line (`ConnectionNotes`), which then
  * announces the connection for its surface: settled or moving, unless held
@@ -462,6 +470,14 @@ export function statusTableFor(computer: Pick<Computer, 'kind'>): Record<Compute
   return statusIsConnection(computer) ? OWN_MACHINE_STATUS_UI : COMPUTER_STATUS_UI;
 }
 
+/** Connected, and held stopped because Python could not be set up on it: Disconnected would send its owner to the wrong place. */
+const NOT_READY_UI: ComputerStatusUi = {
+  labelKey: 'computer.statusNotReady',
+  fallback: 'Not ready',
+  shape: 'hollow',
+  color: 'var(--color-text-tertiary)',
+};
+
 const UNKNOWN: ComputerStatusUi = {
   labelKey: 'computer.statusUpdating',
   fallback: 'Updating',
@@ -476,8 +492,9 @@ function isKnownStatus(status: string): status is ComputerStatus {
 /**
  * How a computer's state is drawn and worded: its first build as one state,
  * else its status in its kind's words, and a disconnected machine whose
- * helper said why as that reason ("Asleep" in place of "Disconnected"), and
- * a connected one on a poor network as that.
+ * helper said why as that reason ("Asleep" in place of "Disconnected"), one
+ * that is reached but could not be set up as not ready, and a connected one on
+ * a poor network as that.
  * No computer reads as moving.
  */
 export function computerStatusUi(computer: StatusSubject | null | undefined): ComputerStatusUi {
@@ -486,6 +503,7 @@ export function computerStatusUi(computer: StatusSubject | null | undefined): Co
   const own = ownConnection(computer);
   const away = own?.away;
   if (away) return AWAY_STATUS_UI[away.reason];
+  if (heldStopped(computer) && setupFailed(computer.start_failure?.code ?? '') && !ownMachineOffline(computer)) return NOT_READY_UI;
   if (own?.helper?.network) return NETWORK_STATUS_UI[own.helper.network.kind];
   return isKnownStatus(computer.status) ? statusTableFor(computer)[computer.status] : UNKNOWN;
 }

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -659,6 +660,13 @@ def test_only_finish_a_still_pinned_browser_build(plans, tmp_path):
     assert stamp.read_text().strip() == plan.fingerprint
     assert f"launcher={b._hash(b.launcher.LAUNCHER)}" in layers.read_text()
     assert finish() == 0
+    # A Chromium the old runtime downloaded takes the launcher's place at the
+    # switch, while no other computer runs on this stage.
+    downloaded = active / "ms-playwright/chromium-42"
+    downloaded.mkdir(parents=True)
+    (downloaded / "INSTALLATION_COMPLETE").touch()
+    assert finish() == 0
+    shutil.rmtree(active / "ms-playwright")
     # A sibling started using the finished stage after the helper selected
     # it. Neither the active nor a prior source may displace its launcher.
     sibling = record.parent.parent / "sibling" / b.RUNTIME_RECORD
@@ -739,13 +747,10 @@ def test_browser_join_protects_local_chromium(plans, tmp_path, other):
         sibling.write_text((ACTIVE if other == "shared_source" else candidate.name) + "\n")
     original_inode = (old / "chrome").stat().st_ino
 
-    # The split Linux installer relies on GNU cp and mv.
     tools = tmp_path / "tools"
     tools.mkdir()
     for command in ("cp", "mv"):
-        path = shutil.which(command if sys.platform == "linux" else "g" + command)
-        if not path:
-            pytest.skip("requires GNU coreutils")
+        path = shutil.which(command)
         if other == "copy_error" and command == "cp":
             path = "/usr/bin/false"
         if other == "source_finishes" and command == "cp":
@@ -771,6 +776,9 @@ def test_browser_join_protects_local_chromium(plans, tmp_path, other):
             wrapper = tools / command
             wrapper.write_text(f'#!/bin/sh\ncase "$2" in */browser) exit 1;; esac\nexec "{path}" "$@"\n')
             wrapper.chmod(0o755)
+            # A Mac publishes with perl, which takes its lock too.
+            (tools / "perl").write_text('#!/bin/sh\ncase "$3" in */browser) exit 1;; esac\nexec /usr/bin/perl "$@"\n')
+            (tools / "perl").chmod(0o755)
         else:
             (tools / command).symlink_to(path)
     env = dict(os.environ, HOME=str(tmp_path), PATH=f"{tools}:{os.environ['PATH']}")

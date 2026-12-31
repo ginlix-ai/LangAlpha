@@ -17,9 +17,6 @@ import { activeSpecChange } from './specChangeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
-/** A fix a failed start offers, which waiting or retrying cannot make. */
-export type StartFailureRepair = Exclude<StartFailureRemedy, 'retry'>;
-
 /**
  * What every computer surface shows of a failed start: the failure, if any
  * is news, whether it is `stale` (kept, dimmed, while a new attempt runs),
@@ -28,7 +25,7 @@ export type StartFailureRepair = Exclude<StartFailureRemedy, 'retry'>;
 export interface StartFailureView {
   failure: ComputerStartFailure | null;
   stale: boolean;
-  remedy: StartFailureRepair | null;
+  remedy: StartFailureRemedy | null;
 }
 
 /**
@@ -45,8 +42,9 @@ export interface StartFailureView {
  * to reach it says nothing its connection line does not, unless it needs a
  * repair or is in error. Any other failure (a use refused, a start that
  * reached it and failed there) holds it stopped however it connects, and is
- * the one line that says why. Reinstall and Reconnect are its own; a computer in
- * error is past them, as the routes take only a stopped one. A machine that
+ * the one line that says why. Reinstall, Reconnect and trying again are its
+ * own; a computer in error is past them, as the routes take only a stopped
+ * one, and no start is worth trying on one that is away. A machine that
  * paired again elsewhere, or that is away, needs no failed start to offer
  * Reconnect (`offlineReconnects`): Start alone cannot bring it back.
  */
@@ -62,8 +60,10 @@ export function startFailureView(computer: Computer): StartFailureView | null {
     ? kept
     : null;
   const connects = statusIsConnection(computer);
-  const repair = connects && (failure?.remedy === 'reinstall' || failure?.remedy === 'reconnect') ? failure.remedy : null;
-  if (failure && connects && !repair && !elsewhere && status !== 'error' && connectionExplains(failure.code)) failure = null;
+  if (failure && connects && failure.remedy === 'retry' && !elsewhere && status !== 'error' && connectionExplains(failure.code)) failure = null;
+  const retriable = failure?.remedy !== 'retry'
+    || (failure.code !== 'use_refused' && !(computer.ssh?.tunnel && computer.ssh.tunnel_connected !== true));
+  const repair = connects && failure && retriable ? failure.remedy : null;
   const remedy = elsewhere && (status === 'stopped' || status === 'running') ? 'reconnect'
     : repair && (status === 'stopped' || attempting) ? repair
       : offlineReconnects(computer) ? 'reconnect' : null;
@@ -109,7 +109,7 @@ export function fixableOnPc(computer: Computer): boolean {
  * carries the fix, as it does on a Mac, until a restart did not hold: then
  * setting it up again is what is left.
  */
-export function remedyShown(computer: Computer, here: MacTrouble | null): StartFailureRepair | null {
+export function remedyShown(computer: Computer, here: MacTrouble | null): StartFailureRemedy | null {
   if (here && here !== 'keepsStopping' && fixableOnPc(computer)) return null;
   return startFailureView(computer)?.remedy ?? null;
 }

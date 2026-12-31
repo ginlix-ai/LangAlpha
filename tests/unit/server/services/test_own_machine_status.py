@@ -45,6 +45,8 @@ def test_which_failed_dial_takes_a_running_machine_down(code, kind, tunneled, st
         ("unreachable", True),
         ("timeout", True),
         ("start_failed", True),
+        ("install_failed", True),
+        ("runtime_unavailable", False),
         ("auth_failed", False),
         ("host_key_mismatch", False),
         ("paired_elsewhere", False),

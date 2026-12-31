@@ -4,8 +4,9 @@
  * it restores the connection; under a failed reply it also sends the message
  * again once the machine is back.
  */
+import type { ReactNode } from 'react';
 import type { useTranslation } from 'react-i18next';
-import { Ban, CirclePause, ShieldAlert, Unplug, WifiOff, type LucideIcon } from 'lucide-react';
+import { CircleAlert, CirclePause, ShieldAlert, Unplug, WifiOff, type LucideIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { NoticePanel, type NoticePanelProps, type NoticeTone } from '@/components/ui/notice-panel';
@@ -42,7 +43,7 @@ const NOTICE: Record<MacTrouble, Notice> = {
     send: { labelKey: 'computers:thisMac.restartAndSend' },
   },
   reconnecting: { icon: 'busy', tone: 'quiet' },
-  keepsStopping: { icon: Ban, tone: 'danger', fix: TRY_AGAIN },
+  keepsStopping: { icon: CircleAlert, tone: 'danger', fix: TRY_AGAIN },
   paused: {
     icon: CirclePause,
     tone: 'quiet',
@@ -115,15 +116,15 @@ export function macTroublePanel(translate: Translate, { trouble, computer, possi
     actions: (label || waiting) && (
       <>
         {label && (possible || sending) && (
-          <Button size="sm" className="tap-target" disabled={restoring} onClick={possible ? restore : sending?.now}>
+          <Button size="sm" variant={waiting ? 'outline' : 'default'} className="tap-target" disabled={restoring} onClick={possible ? restore : sending?.now}>
             {t(possible ? label.labelKey : TRY_AGAIN.labelKey)}
           </Button>
         )}
         {shown === 'noRoute' && onSeeWhy && (
-          <Button size="sm" variant="ghost" className="tap-target" onClick={onSeeWhy}>{t('computers:thisMac.seeWhy')}</Button>
+          <Button size="sm" variant="outline" className="tap-target" onClick={onSeeWhy}>{t('computers:thisMac.seeWhy')}</Button>
         )}
         {waiting && (
-          <Button size="sm" variant="ghost" className="tap-target" onClick={sending.resend.cancel}>{t('common.cancel')}</Button>
+          <Button size="sm" variant="outline" className="tap-target" onClick={sending.resend.cancel}>{t('common.cancel')}</Button>
         )}
       </>
     ),
@@ -131,17 +132,21 @@ export function macTroublePanel(translate: Translate, { trouble, computer, possi
 }
 
 /** For a surface about the Mac itself. */
-export function MacTroubleNotice({ trouble, computer, onSeeWhy, className }: {
+export function MacTroubleNotice({ trouble, computer, onSeeWhy, fix, className }: {
   trouble: MacTrouble;
   computer: Computer;
   onSeeWhy?: () => void;
+  /** The machine's own fix, after the notice's, for a surface with no other line to hold it. */
+  fix?: ReactNode;
   className?: string;
 }) {
   const t = useHereT();
   const { possible, restore, restoring } = useRestoreMac();
+  const panel = macTroublePanel(t, { trouble, computer, possible, restore: () => void restore(), restoring, onSeeWhy });
   return (
     <NoticePanel
-      {...macTroublePanel(t, { trouble, computer, possible, restore: () => void restore(), restoring, onSeeWhy })}
+      {...panel}
+      actions={fix ? <>{panel.actions}{fix}</> : panel.actions}
       className={className}
     />
   );

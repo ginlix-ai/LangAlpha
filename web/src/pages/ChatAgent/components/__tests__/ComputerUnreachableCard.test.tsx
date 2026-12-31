@@ -72,7 +72,7 @@ async function open({ latest = true, code = 'not_connected' } = {}) {
   const view = renderWithProviders(
     <WorkspaceProvider workspaceId="ws-1" downloadFile={null}>
       <TurnErrorCard
-        err={{ message: 'work-mac is not connected.', kind: 'computer_unreachable', unreachable: { code } }}
+        err={{ message: 'work-mac is not connected.', kind: 'computer_unreachable', computer: { code } }}
         actions={latest ? { retry } : undefined}
       />
     </WorkspaceProvider>,

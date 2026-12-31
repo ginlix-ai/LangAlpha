@@ -47,14 +47,14 @@ def room_script(computer: str, need: int) -> str:
     return f"""L="$HOME/{bootstrap.STATE_DIR}"; D="$HOME/{bootstrap.COMPUTERS}/"{shlex.quote(computer)}
 mkdir -p "$L"
 exec 9>"$L/{bootstrap.LOCK_FILE}"
-{bootstrap.LOCK_SH}{bootstrap.TRASH_SH}{bootstrap.GC_SH}
+{bootstrap.LOCK_SH}{bootstrap.TRASH_SH}{bootstrap.GC_SH}{bootstrap.CACHE_LINKED_SH}
 # Another install is using room it will give back, and may be this very one.
 lock {_LOCK_WAIT_S} || exit 0
 rm -rf "$L"/runtime/*/.install.*
 # One prepared for this computer that a failed carry spoiled is no use to it.
 # Only the folder goes: whoever prepares next knows the record by its date.
 c=; {{ read -r c < "$D/{bootstrap.RUNTIME_RECORD}.full"; }} 2>/dev/null || :
-if [ -n "$c" ] && la_ours "$L/runtime/$c" && [ -e "$L/runtime/$c/{bootstrap.CARRY_PENDING}" ] &&
+if [ -n "$c" ] && la_known "$L" && la_ours "$L/runtime/$c" && [ -e "$L/runtime/$c/{bootstrap.CARRY_PENDING}" ] &&
    [ "$(grep -hsxF "$c" "$L"/computers/*/{bootstrap.RUNTIME_RECORD} "$L"/computers/*/{bootstrap.RUNTIME_RECORD}.full | grep -c .)" = 1 ] &&
    ! grep -qsxF "from=$L/runtime/$c" "$L"/runtime/*/{bootstrap.STAMP_FILE}.layers; then
   drop "$L/runtime/$c" || :
@@ -62,8 +62,7 @@ fi
 la_gc "$L" || :
 r=; {{ read -r r < "$D/{bootstrap.RUNTIME_RECORD}"; }} 2>/dev/null || :
 uv="$L/runtime/$r/bin/uv"
-if [ -n "$r" ] && [ -x "$uv" ] &&
-   [ -z "$(find "$L"/venv/lib/python3*/site-packages "$L"/runtime/*/venv/lib/python3*/site-packages -type l -print 2>/dev/null | head -n 1)" ]; then
+if [ -n "$r" ] && [ -x "$uv" ] && ! cache_linked "$L"; then
   old=
   for x in "$L"/cache/uv/wheels-v*/index/*/; do
     {marks} && [ -z "$(find "$x" -name '*.http' 2>/dev/null | head -n 1)" ] || continue

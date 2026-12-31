@@ -149,13 +149,25 @@ page's own borders in either.
   bar) may keep a celebratory check.
 - Exceptional terminal states keep informative glyphs (error = alert,
   cancelled = stop, spawned-idle = hollow circle).
-- A notice in a chat or in settings (a failure, a limit, a rule, a machine that
-  is away) is one neutral panel, `NoticePanel`: its glyph alone carries the
-  tone, red for a failure, amber for something the reader can put right, and
-  the button that does it sits beside the words. The panel is
-  never filled with the tone. A turn waiting for its computer is the exception: one
-  hairline row in the reply's place (`ComputerWaitNotice`), since it goes on by
-  itself and keeps its height from the first try on.
+- **A notice is as loud as what it needs from the reader.** At a glance it says
+  what happened, whether it sorts itself out, and what to do now. Every one in a
+  chat or in settings (a failure, a limit, a rule, a machine that is away) is
+  `NoticePanel` (`web/src/components/ui/notice-panel.tsx`):
+  - One look: a hairline on the page's surface, never a fill, with one size of
+    text and button that the panel sets.
+  - The filled button means it is the reader's turn. Where the work has
+    stopped, the one button most likely to put it right is filled. Where it
+    goes on by itself (a turn waiting for its computer), or nothing is held up,
+    every button is outlined. Never two filled.
+  - The glyph alone carries the tone: red for a failure (`CircleAlert`), amber
+    for something the reader can put right, grey for information. One problem
+    has one glyph wherever it shows: a machine that is away is `Unplug`, in
+    amber.
+  - The title says what happened and the words after it what to do, on one line
+    where they fit.
+  - Buttons sit beside the words. In a narrow panel two or more go under them,
+    in line with the words, so the sentence keeps its width. On a phone they all
+    do, across the whole panel.
 - A running turn shows its tool calls on the status line: one line naming the
   current step under the counts of the finished ones, in the same glyphs and
   shimmer. Settings can switch it to a row per call

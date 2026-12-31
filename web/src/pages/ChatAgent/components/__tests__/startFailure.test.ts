@@ -44,9 +44,25 @@ describe('startFailureView', () => {
     expect(offered({ status: 'running' })).toBeNull();
     expect(offered({ start_failure: failed('gateway_unreachable') })).toBeNull();
     expect(offered({ start_failure: failed('use_refused') })).toBeNull();
-    expect(offered({ start_failure: failed('start_failed'), ssh: { ...ssh, tunnel_connected: true } })).toBeNull();
+    expect(offered({ start_failure: failed('start_failed'), ssh: { ...ssh, tunnel_connected: true } })).toBe('retry');
     // The desktop app on that Mac puts it right.
     expect(offered({ ssh: { ...ssh, helper: true, os: 'Darwin' } })).toBeNull();
+  });
+
+  it('offers another try on a machine that was reached and failed there', () => {
+    const failure: ComputerStartFailure = { ...TIMEOUT, code: 'install_failed' };
+    const ssh = { ...machine().ssh!, tunnel_connected: true };
+    const offered = (over: Partial<Computer>) => startFailureView(machine({ start_failure: failure, ssh, ...over }))?.remedy ?? null;
+    expect(offered({})).toBe('retry');
+    expect(offered({ ssh: { ...ssh, tunnel: false } })).toBe('retry');
+    // Held while the try runs, and gone where the server would refuse one.
+    expect(offered({ status: 'starting' })).toBe('retry');
+    expect(offered({ status: 'error' })).toBeNull();
+    expect(offered({ start_failure: { ...failure, code: 'use_refused' } })).toBeNull();
+    // Not a Mac that is away, whose app puts its connection right first.
+    expect(offered({ ssh: { ...ssh, helper: true, os: 'Darwin', tunnel_connected: false } })).toBeNull();
+    // A hosted computer has Start for it.
+    expect(offered({ kind: 'daytona', ssh: undefined })).toBeNull();
   });
 
   // Reconnecting puts back a connection, not a folder another computer holds.

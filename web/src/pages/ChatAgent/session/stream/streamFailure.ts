@@ -7,7 +7,7 @@ import type { SSEEvent } from '../types';
 /**
  * The failure an `error` frame reports, as the server classified it: its
  * `error_kind` says whose fault it was (the model provider's, or this
- * service's, or neither: the turn's own machine did not answer), with the
+ * service's, or neither: the turn's own machine could not run it), with the
  * status, hints and models an upstream failure carries.
  * Undefined for a frame the server did not classify. A Claude Code refusal
  * the app words reads in its words, in the user's language, and a Claude
@@ -32,17 +32,17 @@ export function readStreamFailure(
   // it: nothing broke, and neither a retry nor a resend changes the answer.
   if (refusal?.kind === 'rule' || refusal?.kind === 'suspended') return { message, ruleStop: refusal, runId };
   const kind = event.error_kind;
-  // Worded where it is drawn, from the code and the computer that did not
-  // answer: the one the frame names, else the workspace's.
-  if (kind === 'computer_unreachable') {
+  // Worded where it is drawn, from the code and the computer it was: the one
+  // the frame names, else the workspace's.
+  if (kind === 'computer_unreachable' || kind === 'computer_not_ready') {
     const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
     return {
       message,
       kind,
-      unreachable: {
+      computer: {
         code: text(event.error_code),
-        computerId: text(event.computer_id),
-        computerName: text(event.computer_name),
+        id: text(event.computer_id),
+        name: text(event.computer_name),
       },
       runId,
     };

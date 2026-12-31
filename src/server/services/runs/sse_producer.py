@@ -36,7 +36,7 @@ from harness.agent.wire import COMPUTER_WAIT_EVENT_TYPE
 from src.server.utils.pg_sanitize import finite_json_dumps
 from src.llms.claude_code import QUEUE_FIELDS, QUEUE_EVENT_TYPE, queue_record
 from src.server.contracts.conversation_messages import marks_post
-from src.server.contracts.status import classify_interrupts
+from src.server.contracts.status import COMPUTER_KINDS, classify_interrupts
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
 from src.server.database.runs.lifecycle import ProducerRecord
 from src.server.services.answer_model import AnswerModel
@@ -45,9 +45,8 @@ from src.server.services.runs.credit_usage import build_credit_usage_data
 from src.server.services.runs.reasoning_facts import ReasoningDurations
 from src.server.services.runs.tool_call_stream import StreamedToolCalls
 from src.server.services.runs.stream_errors import (
-    COMPUTER_UNREACHABLE,
+    computer_failure,
     error_event_data,
-    unreachable_failure,
 )
 from src.server.utils.text_phase import TextPhaseTracker
 from src.utils.concurrency import aclose_within
@@ -1686,8 +1685,8 @@ class RunSSEProducer:
         self, error_message: str, *, exc: Optional[BaseException] = None
     ) -> StreamFrame:
         """Build an error frame; ``exc`` enables the classification
-        ``error_event_data`` describes, and names a machine that did not
-        answer (``unreachable_failure``)."""
+        ``error_event_data`` describes, and names the user's machine when that
+        is what failed (``computer_failure``)."""
         data = error_event_data(
             self.thread_id,
             error_message,
@@ -1695,8 +1694,8 @@ class RunSSEProducer:
             model=getattr(getattr(self.agent_config, "llm", None), "name", None),
             config=self.agent_config,
         )
-        if exc is not None and data.get("error_kind") == COMPUTER_UNREACHABLE:
-            data.update(await unreachable_failure(exc))
+        if exc is not None and data.get("error_kind") in COMPUTER_KINDS:
+            data.update(await computer_failure(exc))
         frame = self._build_sse_event("error", data)
         self._error_frame = kept_error_frame(frame.data)
         return frame

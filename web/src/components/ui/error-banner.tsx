@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Gauge, Info } from 'lucide-react';
+import { CircleAlert, Gauge, Info } from 'lucide-react';
 import { errorLinkKey, type ErrorLinkSpec, type PageLinkSpec, type StructuredError } from '@/utils/rateLimitError';
 import { parseErrorMessage } from '@/pages/ChatAgent/utils/parseErrorMessage';
 import { usePlanClock } from '@/hooks/useClaudeCodePlan';
@@ -223,7 +223,7 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
     const message = upstream ? (upstream.detail ?? '') : err.message;
     const hasHints = err.kind === 'upstream' && err.hints && err.hints.length > 0;
     return (
-      <NoticePanel role="alert" icon={AlertTriangle} tone={failureTone(err)} title={headline} className={className} style={style}>
+      <NoticePanel role="alert" icon={CircleAlert} tone={failureTone(err)} title={headline} className={className} style={style}>
         {upstream?.source && <div>{upstream.source}</div>}
         {/* A failure the server reports by its outcome alone has no text,
             and its headline is the whole message. */}
@@ -248,7 +248,7 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
 
   const parsed = parseErrorMessage(error as string, t);
   return (
-    <NoticePanel role="alert" icon={AlertTriangle} tone="danger" title={parsed.detail ? parsed.title : undefined} className={className} style={style}>
+    <NoticePanel role="alert" icon={CircleAlert} tone="danger" title={parsed.detail ? parsed.title : undefined} className={className} style={style}>
       {parsed.detail || parsed.title}
     </NoticePanel>
   );

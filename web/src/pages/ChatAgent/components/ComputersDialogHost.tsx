@@ -35,6 +35,7 @@ import { useForgetRecoveredDismissals } from './DiskWarning';
 import { specErrorFiles, specErrorFrom, specErrorFromOutcome, type SpecError } from './specErrors';
 import { normalizeTier, tierLabel } from './tierUi';
 import { WorkspaceMoveOutcomes } from './WorkspaceMoveOutcomes';
+import { statusIsConnection } from '../utils/computerStatus';
 
 /**
  * `currentWorkspaceId` is the workspace the page shows, which a computer's
@@ -159,7 +160,10 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
         continue;
       }
       const reason = failures.get(computer.computer_id);
-      const retry = t('computers:computer.prepare.retryHint', 'Start it to try again.');
+      // A machine the user brings has no Start: its page offers Try again.
+      const retry = statusIsConnection(computer)
+        ? t('computers:computer.prepare.retryHintOwn')
+        : t('computers:computer.prepare.retryHint', 'Start it to try again.');
       toast({
         variant: 'destructive',
         title: t('computers:computer.prepare.failedTitle', "Couldn't prepare {{name}}", { name: computer.name }),

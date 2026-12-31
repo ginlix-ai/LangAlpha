@@ -18,7 +18,7 @@ import { isReportable, planStopOf } from '@/lib/upstreamFailure';
 import { ThreadTurnTail } from './ThreadTurnTail';
 import { useTouchReveal } from './useTouchReveal';
 import { SentMessageBody } from './SentMessageBody';
-import type { StructuredError } from '@/utils/rateLimitError';
+import { isComputerFailure, type StructuredError } from '@/utils/rateLimitError';
 import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AttachmentCard, InlineWidgetDeck } from './attachments';
@@ -342,9 +342,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // send it again, in place of the row for a reply there is none of.
   const neverSent = ownActions && stop === 'not_sent' && !hasBody && isLatestReply && shared.canRewrite;
   // What a card offers itself, beside the footer's Retry: a plan's stop,
-  // retry now or on a model picked first; a computer that did not answer,
-  // retry once it is back.
-  const cardActions = canRetry && (planStop || failure?.kind === 'computer_unreachable') && onRetry
+  // retry now or on a model picked first; a computer that could not run it,
+  // retry once it can.
+  const cardActions = canRetry && (planStop || (!!failure && isComputerFailure(failure))) && onRetry
     ? { retry: onRetry, otherModel: onRetryOnPickedModel }
     : undefined;
   // The footer buttons this bubble draws. The row shows, takes the focus and

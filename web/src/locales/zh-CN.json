@@ -293,12 +293,12 @@
       "failedTitle": "无法迁移 {{name}}",
       "failed": "无法迁移此工作区，请重试。",
       "fromBackup": {
-        "offer": "{{computer}} 没有响应，无法从它复制文件。如果它已无法恢复，你可以用{{time}}的备份在 {{target}} 上恢复此工作区。",
-        "offerUndated": "{{computer}} 没有响应，无法从它复制文件。如果它已无法恢复，你可以用备份在 {{target}} 上恢复此工作区。",
+        "offer": "无法从 {{computer}} 复制文件。如果它无法恢复正常，你可以用{{time}}的备份在 {{target}} 上恢复此工作区。",
+        "offerUndated": "无法从 {{computer}} 复制文件。如果它无法恢复正常，你可以用备份在 {{target}} 上恢复此工作区。",
         "button": "从备份恢复",
         "confirm": "要用{{time}}的备份在 {{target}} 上恢复此工作区吗？",
         "confirmUndated": "要用备份在 {{target}} 上恢复此工作区吗？",
-        "caveats": "该备份之后更改的文件不会包含在内。{{computer}} 上的文件夹会保留，在它恢复响应后移到 _internal/leftovers 中。",
+        "caveats": "该备份之后更改的文件不会包含在内。{{computer}} 上的文件夹会保留，在它重新连接后移到 _internal/leftovers 中。",
         "restoring": "正在从备份恢复文件…"
       }
     },
@@ -393,6 +393,7 @@
     "statusConnected": "已连接",
     "statusDisconnecting": "断开中",
     "statusDisconnected": "已断开",
+    "statusNotReady": "未就绪",
     "renameFailed": "无法重命名计算机",
     "filesDeleted": "已从这台机器上删除它的文件。",
     "filesRootKept": "{{folder}} 中有你自己的文件，因此保留。",

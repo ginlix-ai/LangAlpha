@@ -6,9 +6,11 @@
  * `connectionLine.ts`'s. A helper that is out of date or keeps restarting is
  * said beside it.
  */
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, RotateCcw, Unplug } from 'lucide-react';
 
+import { NoticePanel } from '@/components/ui/notice-panel';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { chatTime } from '@/lib/format';
@@ -31,10 +33,10 @@ export function asTitle(lead: string): string {
 }
 
 /** The line's words; inside an unseen sizing copy its button is inert, as nothing hidden takes focus or a click. */
-function Line({ words, titled, onAction }: { words: LineWords; titled?: boolean; onAction?: () => void }) {
+function Line({ words, onAction }: { words: LineWords; onAction?: () => void }) {
   return (
     <>
-      {words.lead && <><span className="computer-card-failure-lead">{titled ? asTitle(words.lead) : words.lead}</span>{' '}</>}
+      {words.lead && <><span className="computer-card-failure-lead">{words.lead}</span>{' '}</>}
       {words.detail}
       {words.action && (
         <>
@@ -59,12 +61,12 @@ function Line({ words, titled, onAction }: { words: LineWords; titled?: boolean;
  * word from its helper, the line leads with why (asleep, shut down, blocked)
  * and says what brings it back, in place of the plain disconnected.
  */
-function ConnectionLine({ connection, state, className, titled, brief, onKeepAwake }: {
+function ConnectionLine({ connection, state, className, fix, brief, onKeepAwake }: {
   connection: OwnConnection;
   state: string;
   className?: string;
-  /** Its lead is a panel's title, and the panel goes once it connects, so no height is held for its other wordings. */
-  titled?: boolean;
+  /** Shows it as a panel with this button in it, which goes once it connects, so no height is held for its other wordings. */
+  fix?: ReactNode;
   brief?: boolean;
   onKeepAwake?: () => void;
 }) {
@@ -75,7 +77,16 @@ function ConnectionLine({ connection, state, className, titled, brief, onKeepAwa
   const when = Number.isNaN(ms) ? '' : chatTime(ms, locale, now);
   const shown = lineWords(t, connection, when, !!onKeepAwake);
   if (!shown) return null;
-  const others = titled || brief ? [] : lineSizers(t, connection, when, chatTime(now, locale, now), !!onKeepAwake);
+  if (fix) {
+    return (
+      <div className={className} data-testid="computer-connection" data-state={state} data-reason={connection.away?.reason}>
+        <NoticePanel role="status" icon={Unplug} tone="warning" title={asTitle(shown.lead)} actions={fix} className="computer-notice">
+          <Line words={{ ...shown, lead: '' }} onAction={onKeepAwake} />
+        </NoticePanel>
+      </div>
+    );
+  }
+  const others = brief ? [] : lineSizers(t, connection, when, chatTime(now, locale, now), !!onKeepAwake);
   // The status above it already says connected.
   const lead = brief && connection.phase === 'up' ? '' : shown.lead;
   // A live region: the machine connects and disconnects with nobody acting
@@ -98,7 +109,7 @@ function ConnectionLine({ connection, state, className, titled, brief, onKeepAwa
         />
       )}
       <span className="computer-card-failure-text grid min-w-0">
-        <span className="[grid-area:1/1]"><Line words={{ ...shown, lead }} titled={titled} onAction={onKeepAwake} /></span>
+        <span className="[grid-area:1/1]"><Line words={{ ...shown, lead }} onAction={onKeepAwake} /></span>
         {/* The other wordings, laid under the shown one unseen, so the line is
             as tall as its longest at this width and nothing below it moves as
             the machine comes and goes. */}
@@ -163,12 +174,12 @@ function HelperOutdatedNote({ way, className }: { way: OwnMachineWay; className?
 }
 
 /** Where a machine's connection is said in full: the line, and beside it a helper that is out of date or keeps restarting. */
-export function ConnectionNotes({ computer, className, titled, brief, onKeepAwake, alertsOnly }: {
+export function ConnectionNotes({ computer, className, fix, brief, onKeepAwake, alertsOnly }: {
   alertsOnly?: boolean;
   computer: Computer;
   className?: string;
-  /** Shown in a panel whose title is the line's lead. */
-  titled?: boolean;
+  /** The button that brings it back, which makes the line a panel. */
+  fix?: ReactNode;
   /** Right under the machine's status, in a panel sized to its words: they repeat nothing of it and hold no room. */
   brief?: boolean;
   /** Where an asleep Mac's line takes the person to keep it awake; left out, it offers nothing. */
@@ -186,8 +197,8 @@ export function ConnectionNotes({ computer, className, titled, brief, onKeepAwak
             key={notice}
             connection={connection}
             state={computer.status}
-            className={className}
-            titled={titled}
+            className={fix ? undefined : className}
+            fix={fix}
             brief={brief}
             onKeepAwake={onKeepAwake}
           />

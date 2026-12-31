@@ -86,6 +86,8 @@ def clock(monkeypatch):
         (_away(reason=TunnelAwayReason.BLOCKED), False),
         (_away("paired_elsewhere"), False),
         (_away("auth_failed"), False),
+        # Back, and its Python will not install: waiting brings nothing.
+        (_away("install_failed"), False),
         (RuntimeError("no such workspace"), False),
     ],
 )

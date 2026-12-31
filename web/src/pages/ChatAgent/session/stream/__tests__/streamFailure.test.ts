@@ -101,11 +101,24 @@ describe("readStreamFailure: what the provider said and a subscription's limit",
   });
 });
 
+describe('readStreamFailure: a machine that could not be set up', () => {
+  it('keeps the server\'s reason and which machine, live or replayed', () => {
+    const frame = {
+      event: 'error', error: 'Python is damaged.', error_kind: 'computer_not_ready', error_code: 'install_failed',
+      computer_id: 'comp-mac', computer_name: 'mini', response_id: 'run-3',
+    };
+    expect(readStreamFailure(frame, 'Python is damaged.', null, 'ws-1', t)).toEqual({
+      message: 'Python is damaged.', kind: 'computer_not_ready',
+      computer: { code: 'install_failed', id: 'comp-mac', name: 'mini' }, runId: 'run-3',
+    });
+  });
+});
+
 describe('readStreamFailure: a machine that did not answer', () => {
   it('carries the connect code for the card to word, live or replayed', () => {
     const frame = { event: 'error', error: 'mini is not connected.', error_kind: 'computer_unreachable', error_code: 'not_connected', response_id: 'run-1' };
     expect(readStreamFailure(frame, 'mini is not connected.', null, 'ws-1', t)).toEqual({
-      message: 'mini is not connected.', kind: 'computer_unreachable', unreachable: { code: 'not_connected' }, runId: 'run-1',
+      message: 'mini is not connected.', kind: 'computer_unreachable', computer: { code: 'not_connected' }, runId: 'run-1',
     });
   });
 
@@ -115,7 +128,7 @@ describe('readStreamFailure: a machine that did not answer', () => {
       computer_id: 'comp-mac', computer_name: 'mini', run_id: 'run-2',
     };
     expect(readStreamFailure(frame, '', null, 'ws-1', t)).toMatchObject({
-      kind: 'computer_unreachable', unreachable: { code: 'timeout', computerId: 'comp-mac', computerName: 'mini' }, runId: 'run-2',
+      kind: 'computer_unreachable', computer: { code: 'timeout', id: 'comp-mac', name: 'mini' }, runId: 'run-2',
     });
   });
 });

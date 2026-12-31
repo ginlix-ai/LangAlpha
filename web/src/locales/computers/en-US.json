@@ -123,6 +123,10 @@
     "manageComputer": "Manage {{name}}",
     "alwaysOn": "Always-on",
     "page": {
+      "move": "Move workspaces",
+      "moveOne": "Move…",
+      "moveHint": "Pick what to move to another computer. If its files can't be copied from here, its last backup can be restored instead.",
+      "moveNone": "Every workspace has moved.",
       "mcp": "MCP servers",
       "skills": "Skills",
       "fullHeading": "Full environment",
@@ -231,7 +235,8 @@
       "readyTitle": "{{name}} is ready",
       "readyDesc": "You can create workspaces on it now.",
       "failedTitle": "Couldn't prepare {{name}}",
-      "retryHint": "Start it to try again."
+      "retryHint": "Start it to try again.",
+      "retryHintOwn": "Try again from its page."
     },
     "spec": {
       "title": "Change spec for {{name}}",

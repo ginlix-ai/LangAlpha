@@ -481,10 +481,21 @@ def classify_interrupts(interrupts: Any) -> tuple[Optional[str], Optional[str]]:
     return min(reasons, key=INTERRUPT_REASONS.index, default=None), message
 
 
-#: What a ``computer_unreachable`` error frame says of the machine beside its
+#: The kind of a run that failed because the user's own machine did not
+#: answer. A client words it from the connect code (``error_code``) in the
+#: user's terms.
+COMPUTER_UNREACHABLE = "computer_unreachable"
+#: And of one whose machine answered but could not be set up to run it: the
+#: frame's own sentence says why, for the machine's owner.
+COMPUTER_NOT_READY = "computer_not_ready"
+#: The kinds that name the user's machine, neither the model provider's fault
+#: nor this service's.
+COMPUTER_KINDS = frozenset({COMPUTER_UNREACHABLE, COMPUTER_NOT_READY})
+
+#: What an error frame of ``COMPUTER_KINDS`` says of the machine beside its
 #: kind, and its run row keeps for a reload: the connect code, and which
-#: computer did not answer.
-UNREACHABLE_FRAME_KEYS = ("error_code", "computer_id", "computer_name")
+#: computer it was.
+COMPUTER_FRAME_KEYS = ("error_code", "computer_id", "computer_name")
 
 # Stamped on a run that failed because the tunnel gateway did not answer:
 # the service's outage, which settling an automation's firing never counts
@@ -492,6 +503,6 @@ UNREACHABLE_FRAME_KEYS = ("error_code", "computer_id", "computer_name")
 GATEWAY_OUTAGE_META = "gateway_outage"
 
 
-def unreachable_facts(source: Mapping[str, Any]) -> dict[str, Any]:
-    """The ``UNREACHABLE_FRAME_KEYS`` *source* has a value for."""
-    return {key: source[key] for key in UNREACHABLE_FRAME_KEYS if source.get(key)}
+def computer_facts(source: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``COMPUTER_FRAME_KEYS`` *source* has a value for."""
+    return {key: source[key] for key in COMPUTER_FRAME_KEYS if source.get(key)}
