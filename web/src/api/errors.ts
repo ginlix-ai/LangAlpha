@@ -147,6 +147,15 @@ export function retryUnlessClientError(failureCount: number, err: unknown): bool
   return failureCount < 2 && !isClientError(err);
 }
 
+type FailState = { state: { status: string; errorUpdatedAt: number } };
+
+/** The status is asked too, since a later success keeps the time of the failure. */
+const mayAskAgain = ({ state }: FailState) => state.status !== 'error' || Date.now() - state.errorUpdatedAt > 30_000;
+
+/** React Query options for a read that every row of a list shares: a failure
+ *  stands for a while, or each row that comes into view asks again. */
+export const FAILURE_STANDS = { retryOnMount: mayAskAgain, refetchOnMount: mayAskAgain };
+
 /** How something in front of the server refused the request (`lib/edgeBlock`),
  *  as the API client and the stream transport mark it; null for anything else. */
 export function edgeBlockOf(err: unknown): 'content' | 'challenge' | null {

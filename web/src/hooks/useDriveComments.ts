@@ -7,7 +7,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createPageGrant, getCommentCounts, pageAnswers } from '@/api/drive';
-import { retryUnlessClientError } from '@/api/errors';
+import { FAILURE_STANDS, retryUnlessClientError } from '@/api/errors';
 import { grantRenewal } from '@/hooks/grantRenewal';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { queryKeys } from '@/lib/queryKeys';
@@ -45,6 +45,7 @@ export function useDriveCommentCount(space: string | null, entryId: string): Dri
     staleTime: 30_000,
     // A server without comments on the Drive answers 404: no markers, and no retries.
     retry: retryUnlessClientError,
+    ...FAILURE_STANDS,
     select: (counts: DriveCommentCounts) => {
       const count = counts[entryId];
       return count && (count.open > 0 || count.unread > 0) ? count : null;

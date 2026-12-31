@@ -5,7 +5,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { getDriveLinks } from '@/api/drive';
-import { retryUnlessClientError } from '@/api/errors';
+import { FAILURE_STANDS, retryUnlessClientError } from '@/api/errors';
 import { queryKeys } from '@/lib/queryKeys';
 import { isWithin } from '@/pages/Drive/drivePaths';
 import type { DriveLinkMark, DriveLinks } from '@/types/drive';
@@ -23,6 +23,7 @@ function useDriveLinks<T>(space: string | null, select: (links: DriveLinks) => T
     staleTime: fresh ? 0 : 30_000,
     // A server without links on the Drive answers 404: no marks, and no retries.
     retry: retryUnlessClientError,
+    ...(!fresh && FAILURE_STANDS),
     select,
   });
   return fresh && (isFetching || isError) ? undefined : data;

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, fireEvent, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
 import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/utils';
 import type { DriveEntry } from '@/types/drive';
@@ -131,5 +132,69 @@ describe('DriveList', () => {
     // At the entry itself there is no way further up to show.
     rerender(list('pack'));
     expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  describe('a long folder', () => {
+    const real = window.IntersectionObserver;
+    let near: (el: Element) => void;
+    beforeEach(() => {
+      window.IntersectionObserver = class {
+        constructor(callback: IntersectionObserverCallback) {
+          near = (target) => act(() => callback([{ isIntersecting: true, target } as unknown as IntersectionObserverEntry], {} as IntersectionObserver));
+        }
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      } as unknown as typeof IntersectionObserver;
+    });
+    afterEach(() => { window.IntersectionObserver = real; });
+
+    const show = (openPath: string | null = null) => {
+      const ctx = {
+        here: personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
+        trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
+      } as DriveContextValue;
+      // By size, the last by name comes first.
+      const entries = Array.from({ length: 300 }, (_, i) => ({ ...file(`note-${String(i).padStart(3, '0')}.md`), size: i }));
+      renderWithProviders(
+        <DriveContext value={ctx}>
+          <DriveList dir="" entries={entries} loading={false} error={null} openPath={openPath} compact={false} upload={vi.fn()} onRetry={vi.fn()} />
+        </DriveContext>,
+      );
+    };
+    const row = (n: string) => screen.getByTestId(`drive-row-note-${n}.md`);
+    const isFull = (n: string) => row(n).querySelector('.drive-col-when') !== null;
+
+    it('draws a row in full once it is near the view, and so from then on', async () => {
+      show();
+      expect(screen.getAllByRole('listitem')).toHaveLength(300);
+      expect(row('250')).toHaveTextContent('note-250.md');
+      expect(isFull('250')).toBe(false);
+      expect(within(row('250')).getByRole('button', { name: 'note-250.md' })).toBeInTheDocument();
+      near(row('250'));
+      expect(isFull('250')).toBe(true);
+      expect(isFull('249')).toBe(false);
+
+      const first = row('000');
+      await userEvent.click(screen.getByRole('button', { name: 'Size' }));
+      expect(row('000')).toBe(first);
+      expect(isFull('000')).toBe(true);
+    });
+
+    it('draws the open file in full wherever it is', () => {
+      show('note-250.md');
+      expect(within(row('250')).getByRole('button', { current: true })).toBeInTheDocument();
+      expect(isFull('250')).toBe(true);
+    });
+
+    it('steps the arrow keys onto a row that is not near yet', async () => {
+      show();
+      act(() => row('049').querySelector<HTMLElement>('[data-drive-row]')!.focus());
+      await userEvent.keyboard('{ArrowDown}');
+      expect(row('050')).toContainElement(document.activeElement as HTMLElement);
+      expect(isFull('050')).toBe(true);
+      await userEvent.keyboard('{ArrowDown}');
+      expect(row('051')).toContainElement(document.activeElement as HTMLElement);
+    });
   });
 });
