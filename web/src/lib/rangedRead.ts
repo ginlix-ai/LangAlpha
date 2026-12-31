@@ -1,5 +1,5 @@
 import { api, ApiError, type RequestConfig } from '@/api/client';
-import { FileChangedError, markStale, parseContentRange, type RangedFile } from './rangedFile';
+import { FileChangedError, markStale, parseContentRange, type RangedFile, type Span } from './rangedFile';
 
 // Apart from rangedFile.ts, which holds the file's shape and stays free of the
 // API client, so the PDF viewer's range code and its tests do not load it.
@@ -31,6 +31,34 @@ function isFileChangedRefusal(err: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+type Slice = NonNullable<ReturnType<typeof parseContentRange>> & { bytes: Uint8Array };
+
+/** Longer than any part's headers. */
+const PART_HEAD_BYTES = 1024;
+
+/**
+ * The slices of a `multipart/byteranges` body, each found by the length the
+ * one before it gives and held to the boundary there; none where the body does
+ * not read as one to its end.
+ */
+function slicesOf(body: Uint8Array, contentType = ''): Slice[] {
+  const boundary = /boundary="?([^";]+)/i.exec(contentType)?.[1];
+  const delimiter = `\r\n--${boundary}`;
+  const slices: Slice[] = [];
+  for (let at = 0; boundary;) {
+    // One character a byte, so an index into the text is one into the body.
+    const text = String.fromCharCode(...body.subarray(at, at + PART_HEAD_BYTES));
+    if (text === `${delimiter}--\r\n`) return slices;
+    const end = text.indexOf('\r\n\r\n');
+    const range = parseContentRange(/^content-range:(.*)$/im.exec(text.slice(0, end))?.[1]);
+    if (!text.startsWith(`${delimiter}\r\n`) || end < 0 || !range) break;
+    const from = at + end + 4;
+    at = from + range.last - range.first + 1;
+    slices.push({ ...range, bytes: body.slice(from, at) });
+  }
+  return [];
 }
 
 async function withRetry<T>(request: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -73,7 +101,7 @@ export async function openRangedRead(
   const slice = (first: number, last: number, config: RequestConfig = {}) =>
     api.get(url, {
       ...config,
-      params,
+      params: { ...params, ...config.params },
       headers: { Range: `bytes=${first}-${last}` },
       responseType: 'arraybuffer',
       // A browser holding the whole file from a plain download would make
@@ -108,20 +136,18 @@ export async function openRangedRead(
   if (!etag) return WHOLE;
 
   const length = opened.total;
-  const readSpan = async (begin: number, end: number, signal?: AbortSignal) => {
+  // A slice answered whole cannot be held to the version that opened, so its
+  // body, the entire file, is never read: it comes back empty and the checks
+  // below have the file opened again.
+  const later: RequestConfig = { idleTimeout: SLICE_IDLE_MS, expectStatus: 206 };
+  const readSpan = async ([begin, end]: Span, signal?: AbortSignal) => {
     const out = new Uint8Array(end - begin);
-    // A slice answered whole cannot be held to the version that opened, so its
-    // body, the entire file, is never read: it comes back empty and the check
-    // below has the file opened again.
-    const config: RequestConfig = { signal, idleTimeout: SLICE_IDLE_MS, expectStatus: 206 };
     // The server caps one answer, so a short one is asked again from where it stopped.
     for (let at = begin; at < end;) {
-      const part = await withRetry(() => slice(at, end - 1, config), signal).catch((err: unknown) => {
+      const part = await withRetry(() => slice(at, end - 1, { ...later, signal }), signal).catch((err: unknown) => {
         // The offset lay inside the version that opened, so the file has since
-        // shrunk or gone, and reading it again says which. The route's own
-        // refusal says the version moved while it read.
-        const changed = (err instanceof ApiError && (err.status === 416 || err.status === 404)) || isFileChangedRefusal(err);
-        throw changed ? new FileChangedError() : err;
+        // shrunk or gone, and reading it again says which.
+        throw err instanceof ApiError && (err.status === 416 || err.status === 404) ? new FileChangedError() : err;
       });
       const got = part.status === 206 ? parseContentRange(part.headers['content-range']) : null;
       if (!got || got.first !== at || got.total !== length || part.headers.etag !== etag) {
@@ -135,14 +161,44 @@ export async function openRangedRead(
     }
     return out;
   };
+  // A parameter beside the first span's range, since firewalls refuse a `Range`
+  // of more than a few, and a server that does not know it answers that range.
+  // Asked once, and only what names another version is the file changing: any
+  // other answer may be to the grouping, so each span is then asked for alone.
+  const readSpans = async (spans: Span[], signal?: AbortSignal) => {
+    const slices = spans.map(([begin, end]) => `${begin}-${end - 1}`).join(',');
+    const [first] = spans;
+    const answer = await slice(first[0], first[1] - 1, { ...later, signal, params: { slices } });
+    if (answer.status !== 206) throw new Error('Several slices were not answered as slices');
+    const version = answer.headers.etag;
+    // One dropped or weakened on the way names no version, so the bytes cannot
+    // be kept, and a span asked for alone may still carry its own.
+    if (!version || version.startsWith('W/')) throw new Error('Several slices came without their version');
+    if (version !== etag) throw new FileChangedError();
+    const body = new Uint8Array(answer.data as ArrayBuffer);
+    const alone = parseContentRange(answer.headers['content-range']);
+    const got = alone ? [{ ...alone, bytes: body }] : slicesOf(body, answer.headers['content-type']);
+    if (got.some(({ total }) => total !== length)) throw new FileChangedError();
+    const whole = got.length === (alone ? 1 : spans.length) && got.every(({ first: at, last, bytes: read }, i) => (
+      at === spans[i][0] && last === spans[i][1] - 1 && read.byteLength === last - at + 1
+    ));
+    if (!whole) throw new Error('A file slice arrived incomplete');
+    return got.map((part) => part.bytes);
+  };
   const file: RangedFile = {
     length,
     etag,
     initial: new Uint8Array(bytes),
-    read: (begin, end, signal) => readSpan(begin, end, signal).catch((err: unknown) => {
-      if (err instanceof FileChangedError) markStale(file);
-      throw err;
-    }),
+    read: async (spans, signal) => {
+      try {
+        return spans.length === 1 ? [await readSpan(spans[0], signal)] : await readSpans(spans, signal);
+      } catch (err) {
+        // The route's own refusal says the version moved while it read.
+        const failure = isFileChangedRefusal(err) ? new FileChangedError() : err;
+        if (failure instanceof FileChangedError) markStale(file);
+        throw failure;
+      }
+    },
   };
   return { kind: 'ranged', file, headers };
 }

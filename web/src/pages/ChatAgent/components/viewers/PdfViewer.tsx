@@ -4,7 +4,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { PanelLeft } from 'lucide-react';
 import { useElement } from '@/hooks/useElement';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import { isRangedFile, markStale, type RangedFile } from '@/lib/rangedFile';
+import { isRangedFile, markStale, type RangedFile, type Span } from '@/lib/rangedFile';
 import { Document, Page, pdfjs } from 'react-pdf';
 import PdfRail, { type RailTab } from './pdf/PdfRail';
 import { type PageSize, sizeOf, withMeasured } from './pdf/pageSize';
@@ -35,11 +35,12 @@ const DOCUMENT_OPTIONS = {
   iccUrl: `${PDFJS_DATA_URL}iccs/`,
 };
 // A file opened from its first slice. pdf.js fetches only the ranges the pages
-// it draws need, so pages are measured as they render. Its default chunk stays:
-// opening reads every page dict of a flat page tree, and a larger chunk turns
-// each small dict into that much of the file, while one object larger than a
-// chunk still arrives in one request.
-const RANGED_OPTIONS = { ...DOCUMENT_OPTIONS, disableAutoFetch: true, disableStream: true };
+// it draws need, so pages are measured as they render. A quarter of its default
+// chunk: opening reads every page dict of a flat page tree, and the chunk turns
+// each small dict into that much of the file. The requests that costs are sent
+// together (`rangeTransport`), and one object larger than a chunk still arrives
+// in one slice.
+const RANGED_OPTIONS = { ...DOCUMENT_OPTIONS, disableAutoFetch: true, disableStream: true, rangeChunkSize: 2 ** 14 };
 
 // Scales relative to the PDF's own size (1 = one point per CSS pixel). Chrome's
 // presets, stopped at 3: every page in the render window holds a canvas, and a
@@ -198,12 +199,12 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
   // short to reach the top leaves another page under the middle.
   const pinned = useRef<{ page: number; y: number } | null>(null);
   const loadingDoc = useRef<PDFDocumentProxy | null>(null);
-  // The slice whose failure asked for a re-read, and the file it failed on,
-  // whose other slices failing must not ask again. It stands until a newer
-  // file reads those bytes. Any other read cannot clear it: after a reload
-  // pdf.js reads the trailer first, which succeeds while a slice that fails
-  // every time would reload over and over. A failure before then is the error.
-  const reread = useRef<{ file: RangedFile; begin: number; end: number } | null>(null);
+  // The bytes whose loss asked for a re-read, and the file they were lost from.
+  // It stands until a newer file has read all of them. Any other read cannot
+  // clear it: after a reload pdf.js reads the trailer first, which succeeds
+  // while a slice that fails every time would reload over and over. A failure
+  // before then is the error.
+  const reread = useRef<{ file: RangedFile; lost: Span[] } | null>(null);
   // pdf.js aborts a closed document's reads only once its worker confirms the
   // close, so a slice can still fail after the viewer is gone, and must not
   // reload whichever file the panel shows by then.
@@ -422,22 +423,27 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
   // Retry. A failure on the reloaded file before it has read the bytes that
   // were lost shows the error here instead. A slice of a file since replaced,
   // being read again, or left by a closed viewer fails with nobody waiting on it.
-  const onRangeFail = useStableHandler((source: RangedFile, failure: unknown, begin: number, end: number) => {
+  const onRangeFail = useStableHandler((source: RangedFile, failure: unknown, lost: Span[]) => {
     if (!live.current || source !== data || source === reread.current?.file) return;
     if (onFileChanged && reread.current === null) {
       // So the re-read replaces it even when it finds the same version.
       markStale(source);
-      reread.current = { file: source, begin, end };
+      reread.current = { file: source, lost };
       onFileChanged();
       return;
     }
     setError(failure instanceof Error ? failure : new Error(String(failure)));
   });
-  const onRangeRead = useStableHandler((source: RangedFile, begin: number, end: number) => {
-    const lost = reread.current;
-    if (source === data && lost && source !== lost.file && begin < lost.end && end > lost.begin) {
-      reread.current = null;
-    }
+  const onRangeRead = useStableHandler((source: RangedFile, [begin, end]: Span) => {
+    const waiting = reread.current;
+    if (source !== data || !waiting || source === waiting.file) return;
+    // The reloaded file may be read in other pieces: what is still lost is
+    // what lies either side of this one, up to the end of the reloaded file,
+    // which may be shorter.
+    waiting.lost = waiting.lost
+      .flatMap(([from, to]): Span[] => [[from, Math.min(to, begin)], [Math.max(from, end), Math.min(to, source.length)]])
+      .filter(([from, to]) => from < to);
+    if (waiting.lost.length === 0) reread.current = null;
   });
 
   // A new `file` object is a new document to react-pdf, so a render that rebuilt
@@ -447,8 +453,8 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
     if (isRangedFile(data)) {
       return {
         range: rangeTransport(data, {
-          onRead: (begin, end) => onRangeRead(data, begin, end),
-          onFail: (failure, begin, end) => onRangeFail(data, failure, begin, end),
+          onRead: (span) => onRangeRead(data, span),
+          onFail: (failure, spans) => onRangeFail(data, failure, spans),
         }),
       };
     }
