@@ -4,10 +4,19 @@ System messages go out as developer messages, the shape codex-rs sends, and ever
 request carries the first-party client's headers. Cross-turn reasoning continuity
 relies on ``include: ["reasoning.encrypted_content"]``; langchain-openai (>=1.3.4)
 drops unpersisted ids under store=false and keeps encrypted reasoning items itself,
-so no request-side id stripping is done here.
+so no request-side id stripping is done here. A large request goes out compressed,
+as codex-rs sends it.
 """
 
+import logging
+from typing import Self
+
+import httpx2
+import zstandard
 from langchain_openai import ChatOpenAI
+from pydantic import model_validator
+
+logger = logging.getLogger(__name__)
 
 CODEX_ORIGINATOR = "codex_cli_rs"
 CODEX_PROVIDER = "codex-oauth"
@@ -68,12 +77,107 @@ def codex_request_headers(pinned: dict[str, str], session_id: str | None) -> dic
     return {**{name: value for name, value in defaults.items() if name.lower() not in taken}, **pinned}
 
 
+# Bodies from this size on are compressed, for the upload they save. A smaller
+# one has little to save and would still risk the refusal below.
+COMPRESS_FROM_BYTES = 512 * 1024
+
+
+class _ZstdTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
+    """Sends a large JSON body as zstd (codex-rs, ``Compression::Zstd``), and
+    again as it was where the backend refuses the compressed form.
+
+    It answers a bare 400 to a valid zstd body with a very compressible stretch
+    in it (openai/codex#61489, #60594), and takes the same JSON uncompressed.
+    The resend belongs here, under the SDK: above it a 400 is the request's own
+    fault, and is answered by stripping the thread's reasoning.
+    """
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+        if (packed := _compressed(request)) is None:
+            return self.inner.handle_request(request)
+        response = self.inner.handle_request(packed)
+        if response.status_code == 400:
+            response.read()
+            if _refused_compressed(response, request, packed):
+                response.close()
+                return self.inner.handle_request(request)
+        return response
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if (packed := _compressed(request)) is None:
+            return await self.inner.handle_async_request(request)
+        response = await self.inner.handle_async_request(packed)
+        if response.status_code == 400:
+            await response.aread()
+            if _refused_compressed(response, request, packed):
+                await response.aclose()
+                return await self.inner.handle_async_request(request)
+        return response
+
+    def close(self) -> None:
+        self.inner.close()
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+def _compressed(request: httpx2.Request) -> httpx2.Request | None:
+    """``request`` with its body as zstd, or None for one to send as it is: a
+    retry of the SDK's among them, or each would upload a refused body twice."""
+    if request.method != "POST" or "content-encoding" in request.headers:
+        return None
+    if request.headers.get("x-stainless-retry-count", "0") != "0":
+        return None
+    body = request.content
+    if len(body) < COMPRESS_FROM_BYTES:
+        return None
+    packed = zstandard.ZstdCompressor().compress(body)
+    headers = request.headers.copy()
+    headers["content-encoding"] = "zstd"
+    headers["content-length"] = str(len(packed))
+    return httpx2.Request(request.method, request.url, headers=headers, content=packed, extensions=request.extensions)
+
+
+def _refused_compressed(response: httpx2.Response, request: httpx2.Request, packed: httpx2.Request) -> bool:
+    """Whether the 400 is the backend's bare one, which names nothing wrong
+    with the request; one that does would meet the same answer again."""
+    try:
+        bare = response.json() == {"detail": "Bad Request"}
+    except ValueError:
+        return False
+    if bare:
+        logger.warning(
+            "[codex] compressed request refused, sent again uncompressed: %d bytes, %d as zstd",
+            len(request.content), len(packed.content),
+        )
+    return bare
+
+
 class ChatCodexOpenAI(ChatOpenAI):
     """ChatOpenAI for Codex store=false backends.
 
     Encrypted reasoning items are replayed as-is for cross-turn continuity
     (langchain-openai handles store=false id dropping).
     """
+
+    @model_validator(mode="after")
+    def _compress_large_requests(self) -> Self:
+        """Put around the transports langchain-openai built, not on a client of
+        our own, which would lose its keepalive and timeout tuning. Models share
+        its sync client, so each transport is wrapped once."""
+        def wrap(transport):
+            return transport if transport is None or isinstance(transport, _ZstdTransport) else _ZstdTransport(transport)
+
+        for sdk in (self.root_client, self.root_async_client):
+            if sdk:
+                client = sdk._client
+                client._transport = wrap(client._transport)
+                # A proxy from the environment has a transport of its own.
+                client._mounts = {pattern: wrap(mounted) for pattern, mounted in client._mounts.items()}
+        return self
 
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
         """Send each system message as a developer message where it stands.

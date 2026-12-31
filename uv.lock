@@ -2512,6 +2512,7 @@ dependencies = [
     { name = "websockets" },
     { name = "yfinance" },
     { name = "youtube-transcript-api" },
+    { name = "zstandard" },
 ]
 
 [package.optional-dependencies]
@@ -2647,6 +2648,7 @@ requires-dist = [
     { name = "websockets", specifier = ">=15.0" },
     { name = "yfinance", specifier = ">=1.9.0" },
     { name = "youtube-transcript-api", specifier = ">=1.0.0" },
+    { name = "zstandard", specifier = ">=0.25.0" },
 ]
 provides-extras = ["dev", "test", "observability", "pdf", "claude-code"]
 
