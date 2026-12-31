@@ -32,6 +32,7 @@ from harness.core.sandbox.providers._daytona_v2_client import (
     is_transient,
 )
 from harness.core.sandbox.providers._daytona_v2_copy import copy_disk
+from harness.core.sandbox.providers._daytona_v2_costs import cost_hours
 from harness.core.sandbox.providers._image_recipe import (
     BASE_IMAGE,
     Copy,
@@ -58,6 +59,7 @@ from harness.core.sandbox.providers.daytona_v2_secrets import (
 )
 from harness.core.sandbox.runtime import (
     SandboxAllocation,
+    SandboxCostHour,
     SandboxFailureKind,
     SandboxGoneError,
     SandboxProvider,
@@ -90,6 +92,26 @@ _IMAGE_BUILD_S = 30 * 60
 _RECLAIM_BUDGET_S = 30
 
 
+def _size_env(preset: ResourceTier) -> dict[str, str]:
+    """What a program has to be told of the sandbox's size.
+
+    A sandbox shows about 2 GB of memory until something uses more, so a program
+    that sets its own limit from the total as it starts sets it far too low:
+    DuckDB spills to disk past 1.5 GB and Node dies at 1.1, on any size. Daytona
+    says to size such programs explicitly. What the agent installs itself
+    (Java, Dask) it sizes by langalpha-doc's page on the computer.
+    """
+    return {
+        **sandbox_thread_env(preset.cpu),
+        # DuckDB has no variable of its own but reads Slurm's before it asks the
+        # machine, and takes 80%. ``G`` is 10^9 bytes, so three quarters of the
+        # real size. langalpha-doc names it as where the size is read.
+        "SLURM_MEM_PER_NODE": f"{preset.memory}G",
+        # In MB, for each process: a cap, which holds nothing until it is used.
+        "NODE_OPTIONS": f"--max-old-space-size={preset.memory * 1024 // 2}",
+    }
+
+
 class DaytonaV2Provider(SandboxProvider):
     """Construction does no I/O: the server builds a provider per computer just
     to classify an error, and the client only dials when a call is made."""
@@ -101,6 +123,7 @@ class DaytonaV2Provider(SandboxProvider):
     scrubs_platform_secrets = True
     holds_always_on = False
     reports_allocation = True
+    reports_costs = True
     copies_disk = True
 
     def __init__(
@@ -141,7 +164,7 @@ class DaytonaV2Provider(SandboxProvider):
         """Create a sandbox of the tier's size from our image, never a bare one.
 
         One image serves every size, since a create states its own, so what
-        depends on the size (the thread caps) is set per sandbox. An unknown
+        depends on the size (``_size_env``) is set per sandbox. An unknown
         (removed-from-config) tier runs at the default tier's size, so the
         computer stays recoverable.
         """
@@ -157,7 +180,7 @@ class DaytonaV2Provider(SandboxProvider):
         name = f"langalpha-{uuid.uuid4().hex}"
         options = {
             "name": name,
-            "env": {**sandbox_thread_env(preset.cpu), **(env_vars or {})},
+            "env": {**_size_env(preset), **(env_vars or {})},
             "labels": {"created_by": "langalpha", "tier": tier_name},
             "secrets": attachments(platform_secret_bindings or {}) or None,
             "resources": self._resources(preset),
@@ -315,6 +338,11 @@ class DaytonaV2Provider(SandboxProvider):
             memory_gb=sandbox.memory_max_mib / 1024 if sandbox.memory_max_mib else None,
             disk_gb=sandbox.disk_max_mib / 1024 if sandbox.disk_max_mib else None,
         )
+
+    async def cost_hours(
+        self, sandbox_id: str, since: datetime, until: datetime
+    ) -> list[SandboxCostHour]:
+        return cost_hours(await self._connection.bill(sandbox_id, since, until))
 
     async def close(self) -> None:
         await self._connection.close()

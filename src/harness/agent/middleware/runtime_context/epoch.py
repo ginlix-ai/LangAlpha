@@ -65,7 +65,8 @@ class Workspace:
 
     The computer is empty for a user with one, and the machine (a
     ``computer_machine`` token) and its folder there for a computer the
-    deployment hosts. None is in the state or the hash while empty, so an
+    deployment hosts. The memory is set only where the computer itself shows
+    less than it has. None is in the state or the hash while empty, so an
     epoch frozen before it was told reads the same.
     """
 
@@ -74,6 +75,7 @@ class Workspace:
     computer: str = ""
     machine: str = ""
     root: str = ""
+    memory: str = ""
 
     @classmethod
     def from_state(cls, value: Any) -> Workspace:
@@ -84,6 +86,7 @@ class Workspace:
             computer=str(data.get("computer") or ""),
             machine=str(data.get("machine") or ""),
             root=str(data.get("root") or ""),
+            memory=str(data.get("memory") or ""),
         )
 
     def to_state(self) -> dict[str, Any]:
@@ -94,6 +97,8 @@ class Workspace:
             state["machine"] = self.machine
         if self.root:
             state["root"] = self.root
+        if self.memory:
+            state["memory"] = self.memory
         return state
 
     def sha(self) -> str:
@@ -102,6 +107,8 @@ class Workspace:
             text += f"\n{self.computer}"
         if self.machine:
             text += f"\n{self.machine}\n{self.root}"
+        if self.memory:
+            text += f"\nmemory {self.memory}"
         return sha256_text(text)
 
 
@@ -112,6 +119,15 @@ OTHER_COMPUTERS = (
     "A workspace the user names that has no sibling folder is on another "
     "computer, out of reach of your files. Say so, and that their Chief of "
     "Staff can reach it, or they can work on it from that workspace."
+)
+
+# Beside the size, where the computer shows less: ``free`` answers without a
+# hint of being wrong, so nothing else sends the model to look further.
+GROWING_MEMORY = (
+    "`free` and `/proc/meminfo` show less: only what is attached so far, which "
+    "grows to the full size as your code allocates. A program that takes its "
+    "memory limit from them at startup (Java, Dask) needs one set: see "
+    "`.agents/skills/langalpha-doc/references/computer.md`."
 )
 
 # A computer that is the user's own machine, by its ``computer_machine`` token.
@@ -211,6 +227,7 @@ def workspace_diff_lines(frozen: Workspace, current: Workspace) -> list[str]:
         ("Name", frozen.name, current.name),
         ("Description", frozen.description, current.description),
         ("Computer", frozen.computer, current.computer),
+        ("Memory", frozen.memory, current.memory),
     ):
         if was == now:
             continue
@@ -971,6 +988,8 @@ def _workspace_row(
             # A block frozen with one computer never said what a workspace on
             # another one means.
             lines.append(OTHER_COMPUTERS)
+        if obs.workspace.memory and not frozen.memory:
+            lines.append(GROWING_MEMORY)
         lines.extend(moved_lines(frozen, obs.workspace, obs.role))
         text = "\n".join(lines)
     return DurableUpdate(

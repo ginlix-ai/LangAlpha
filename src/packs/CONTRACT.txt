@@ -822,6 +822,7 @@ harness.config.core: module
 harness.config.core.ConfigRefused
 harness.config.core.CoreConfig
 harness.config.core.CredentialedSandboxConfig
+harness.config.core.CustomSizes
 harness.config.core.DaytonaConfig
 harness.config.core.DaytonaV2Config
 harness.config.core.DockerConfig
@@ -853,6 +854,7 @@ harness.config.core.host_arguments_refusal
 harness.config.core.identity_headers_refusal
 harness.config.core.kind_availability
 harness.config.core.kind_refusals
+harness.config.core.tier_size
 harness.config.core.validate_sandbox_api_keys
 harness.config.ensure_config_dir
 harness.config.expand_headers
@@ -1074,6 +1076,7 @@ harness.core.sandbox.runtime.PreviewInfo
 harness.core.sandbox.runtime.PreviewPortInUse
 harness.core.sandbox.runtime.RuntimeState
 harness.core.sandbox.runtime.SandboxAllocation
+harness.core.sandbox.runtime.SandboxCostHour
 harness.core.sandbox.runtime.SandboxFailureKind
 harness.core.sandbox.runtime.SandboxGoneError
 harness.core.sandbox.runtime.SandboxHostLostError

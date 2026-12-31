@@ -12,25 +12,31 @@ Covers:
 """
 
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from harness.config.core import (
     IdleStopConfig,
     CoreConfig,
     DaytonaConfig,
+    DaytonaV2Config,
     DockerConfig,
     E2BConfig,
     FilesystemConfig,
     LoggingConfig,
     MCPConfig,
     PlatformSecretDefinition,
+    ResourceTier,
     SandboxConfig,
     SecurityConfig,
     validate_sandbox_api_keys,
 )
 from harness.config.utils import create_sandbox_config
+
+_REPO = Path(__file__).parents[3]
 
 
 # ---------------------------------------------------------------------------
@@ -451,6 +457,98 @@ class TestResourceTierSpecs:
             resource_tiers={"standard": {"cpu": 16, "memory": 64, "disk": 200}}
         )
         assert cfg.resource_tiers["standard"].cpu == 16
+
+
+_CUSTOM = {"cpu": [1, 2, 4, 8], "memory": [2, 4, 6, 8], "disk": [5, 10, 20, 50]}
+
+
+class TestCustomSizes:
+    """Sizes a user sets themselves, kept under an id that spells them out."""
+
+    def _e2b(self, **values):
+        return E2BConfig(custom_sizes={**_CUSTOM, **values})
+
+    def test_a_size_is_kept_under_its_preset_or_its_own_id(self):
+        cfg = self._e2b()
+        assert cfg.tier_for(ResourceTier(cpu=2, memory=8, disk=10)) == "max"
+        tier = cfg.tier_for(ResourceTier(cpu=4, memory=6, disk=20))
+        assert tier == "c4-m6-d20"
+        assert cfg.offers(tier) and cfg.offers("max")
+        assert cfg.size_of(tier) == ResourceTier(cpu=4, memory=6, disk=20)
+
+    def test_only_the_listed_values_are_offered(self):
+        cfg = self._e2b()
+        assert cfg.tier_for(ResourceTier(cpu=6, memory=6, disk=20)) is None
+        assert not cfg.offers("c6-m6-d20")
+        assert not cfg.offers("titanic")
+        # A preset under a second name would be a second size to change to.
+        assert not cfg.offers("c2-m8-d10")
+
+    def test_a_computer_keeps_its_size_once_custom_ones_are_off(self):
+        """Read at every start, so turning the option off must not shrink it."""
+        cfg = E2BConfig()
+        assert not cfg.offers("c4-m6-d20")
+        assert cfg.size_of("c4-m6-d20") == ResourceTier(cpu=4, memory=6, disk=20)
+
+    def test_the_values_follow_the_named_sizes(self):
+        """A deployment that names other sizes keeps the shipped values, which must
+        not stop its server starting."""
+        cfg = E2BConfig(
+            default_tier="small",
+            resource_tiers={"small": {"cpu": 2, "memory": 3, "disk": 7}},
+            custom_sizes=_CUSTOM,
+        )
+        assert cfg.custom_sizes.model_dump() == {
+            "cpu": [2, 4, 8], "memory": [3, 4, 6, 8], "disk": [7, 10, 20, 50]}
+
+    def test_a_provider_is_opened_to_some_or_to_all(self):
+        def load(**sandbox):
+            return create_sandbox_config({"sandbox": {"provider": "daytona", **sandbox}})
+
+        some = load(granted_providers=["daytona_v2"])
+        assert some.creatable_providers() == ("daytona", "daytona_v2")
+        assert some.needs_grant("daytona_v2") and not some.needs_grant("daytona")
+        everyone = load(offered_providers=["daytona_v2"], granted_providers=["daytona_v2"])
+        assert not everyone.needs_grant("daytona_v2")
+
+    def test_daytona_v2_ships_values_a_size_can_be_made_of(self):
+        """Read from the committed file: values that break a rule stop the server starting."""
+        shipped = yaml.safe_load((_REPO / "agent_config.yaml").read_text())["sandbox"]
+        cfg = DaytonaV2Config(**shipped["daytona_v2"])
+        assert cfg.tier_for(ResourceTier(cpu=16, memory=32, disk=200)) == "c16-m32-d200"
+        assert cfg.plan_tier("c16-m32-d200") == "xlarge"
+
+    @pytest.mark.parametrize("tier", ["c0-m2-d5", "c04-m2-d5", "c4-m6", "c4-m6-d20\n", "", None])
+    def test_only_the_one_spelling_is_a_size(self, tier):
+        assert self._e2b().size_of(tier) is None
+
+    @pytest.mark.parametrize(
+        ("tier", "preset"),
+        [
+            ("standard", "standard"),
+            (None, "standard"),
+            ("c1-m2-d50", "standard"),
+            ("c1-m6-d5", "max"),
+            ("c4-m2-d5", "xlarge"),
+            ("c2-m4-d50", "performance"),
+            ("c8-m8-d50", "xlarge"),
+        ],
+    )
+    def test_a_plan_counts_a_size_as_the_smallest_preset_with_its_cpu_and_memory(self, tier, preset):
+        assert self._e2b().plan_tier(tier) == preset
+
+    @pytest.mark.parametrize(
+        ("values", "match"),
+        [
+            ({"memory": [2, 4, 8, 16]}, r"memory exceeds .*max 8"),
+            ({"cpu": [1, 2, 3, 4]}, r"1 vCPU or an even number, not \[3\]"),
+            ({"disk": [5, 20, 10, 50]}, "smallest first"),
+            ({"disk": []}, "at least 1 item"),
+        ],
+    )
+    def test_values_a_computer_could_not_be_built_or_picked_at_are_refused(self, values, match):
+        with pytest.raises(ValueError, match=match):
+            self._e2b(**values)
 
 
 class TestPlatformSecretCatalogValidation:

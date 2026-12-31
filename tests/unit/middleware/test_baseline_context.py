@@ -23,7 +23,7 @@ files, and they were appended to the system message per call until they moved
 in here, so they are pinned to freeze and to file rows the way a file does.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -66,6 +66,7 @@ from harness.agent.middleware.runtime_context.epoch import (
     MemoRef,
     MACHINE_PHRASES,
     MOVED,
+    GROWING_MEMORY,
     OTHER_COMPUTERS,
     Workspace,
 )
@@ -1571,6 +1572,25 @@ class TestRendering:
         )
         assert Workspace.from_state(mac.to_state()) == mac
         assert mac.sha() != before.sha()
+        assert "memory" not in before.to_state()
+        large = replace(before, memory="16 GB")
+        assert Workspace.from_state(large.to_state()) == large
+        assert large.sha() != before.sha()
+
+    @pytest.mark.asyncio
+    async def test_a_resize_says_the_new_memory_and_only_a_first_one_explains_it(self):
+        async def row(was, now):
+            state = await _middleware(
+                _session("# Notes"), workspace=Workspace(name="Semis", memory=was)
+            ).abefore_agent({}, None)
+            later = _middleware(_session("# Notes"), workspace=Workspace(name="Semis", memory=now))
+            [message] = _rows(await later.abefore_agent(state, None))
+            return runtime_update_from_message(message).text.split("\n\n", 2)[2].splitlines()
+
+        assert await row("", "16 GB") == ["Memory: 16 GB (not in the frozen block)", GROWING_MEMORY]
+        assert await row("4 GB", "16 GB") == ["Memory: 16 GB (the frozen block says 4 GB)"]
+        block = _workspace_block(Workspace(name="Semis", memory="16 GB"))
+        assert f"Memory: 16 GB. {GROWING_MEMORY}" in block
 
     @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
     @pytest.mark.parametrize("machine", ["personal_mac", "personal", "own_mac", "own"])

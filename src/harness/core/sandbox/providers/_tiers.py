@@ -15,7 +15,7 @@ from typing import Any, NamedTuple
 
 import structlog
 
-from harness.config.core import ResourceTier
+from harness.config.core import ResourceTier, tier_size
 
 logger = structlog.get_logger(__name__)
 
@@ -49,7 +49,7 @@ def resolve_tier(
     size takes effect instead of falling through to a platform default.
     """
     name = tier or default_tier
-    preset = resource_tiers.get(name)
+    preset = tier_size(name, resource_tiers)
     is_default = name == default_tier
     if preset is None and not is_default:
         logger.warning(

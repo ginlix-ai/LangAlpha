@@ -300,6 +300,32 @@ class SandboxAllocation:
     archive_after_s: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SandboxCostHour:
+    """What the provider bills for a sandbox in one clock hour.
+
+    In US dollars at its list price, before any credit or discount of the
+    account's. A stopped sandbox that keeps its memory is billed for it with
+    its disk, in one amount (``paused``); one that keeps its disk alone,
+    ``stopped``. ``usd_other`` is whatever else the bill holds, so the parts
+    add up to it. ``priced`` is False while part of the hour has no price yet.
+    """
+
+    hour: datetime
+    running_seconds: float = 0.0
+    vcpu_seconds: float = 0.0
+    memory_gib_seconds: float = 0.0
+    paused_gib_seconds: float = 0.0
+    stopped_gib_seconds: float = 0.0
+    usd_cpu: float = 0.0
+    usd_memory: float = 0.0
+    usd_disk: float = 0.0
+    usd_paused: float = 0.0
+    usd_stopped: float = 0.0
+    usd_other: float = 0.0
+    priced: bool = True
+
+
 # A failed exec is not evidence of a missing file. Only the reader can
 # report that, and an empty file must also have a positive response.
 _READ_RANGE = """
@@ -838,6 +864,9 @@ class SandboxProvider(ABC):
     copies_disk: ClassVar[bool] = False
     # Whether ``allocation`` can answer, read the same way.
     reports_allocation: ClassVar[bool] = False
+    # Whether ``cost_hours`` can answer, read the same way. Only for a provider
+    # whose bill the sandbox's size and hours do not give.
+    reports_costs: ClassVar[bool] = False
     # True where the machine outlives every create, so a change to the env
     # this deployment gives a new computer reaches it only by being written
     # again at each open (``SandboxRuntime.replace_env``).
@@ -970,6 +999,18 @@ class SandboxProvider(ABC):
         with ``reports_allocation`` answers.
         """
         raise NotImplementedError(f"{type(self).__name__} reports no allocation")
+
+    async def cost_hours(
+        self, sandbox_id: str, since: datetime, until: datetime
+    ) -> list[SandboxCostHour]:
+        """What the provider bills for the sandbox from *since* to *until*, both
+        on the hour: one entry for each hour that cost anything, oldest first.
+
+        Read from the provider's bill, so it answers for a deleted sandbox too,
+        and the last hours of it are not all there yet. Only a provider with
+        ``reports_costs`` answers.
+        """
+        raise NotImplementedError(f"{type(self).__name__} reports no costs")
 
     @property
     def default_archive_after_s(self) -> int | None:

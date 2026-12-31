@@ -41,6 +41,10 @@ PROVIDER_KINDS = tuple(_PROVIDERS)
 METERED_KINDS: tuple[str, ...] = ("daytona", "daytona_v2", "docker", "e2b")
 METRIC_KINDS: tuple[str, ...] = ("daytona", "e2b")
 ALLOCATION_KINDS: tuple[str, ...] = ("daytona", "daytona_v2", "e2b")
+COST_KINDS: tuple[str, ...] = ("daytona_v2",)
+# Kinds whose sandbox shows only the memory attached so far, less than it may
+# use, so the agent has to be told how much that is.
+GROWING_MEMORY_KINDS: tuple[str, ...] = ("daytona_v2",)
 # Kinds whose provider stops an idle sandbox on its own at ``auto_stop_interval``
 # (Daytona's auto-stop, the idle pause of its second platform, E2B's pause
 # deadline). The server's idle sweep runs

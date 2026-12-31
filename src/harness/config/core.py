@@ -32,12 +32,60 @@ DEFAULT_ALLOWED_IMPORTS = [
 DEFAULT_BLOCKED_PATTERNS: list[str] = []
 
 
+_RESOURCES = ("cpu", "memory", "disk")
+_CUSTOM_TIER = re.compile(r"c([1-9]\d{0,3})-m([1-9]\d{0,4})-d([1-9]\d{0,5})")
+
+
 class ResourceTier(BaseModel):
-    """A named sandbox resource preset (vCPU cores, memory GiB, disk GiB)."""
+    """A sandbox size (vCPU cores, memory GiB, disk GiB): a named preset, or a
+    custom one its owner set, whose tier id spells the size out."""
 
     cpu: int = Field(ge=1)
     memory: int = Field(ge=1)
     disk: int = Field(ge=1)
+
+    @property
+    def custom_id(self) -> str:
+        """The tier id of this size where no preset names it: ``c4-m6-d30``."""
+        return f"c{self.cpu}-m{self.memory}-d{self.disk}"
+
+
+def tier_size(
+    tier: str | None, resource_tiers: Mapping[str, ResourceTier]
+) -> ResourceTier | None:
+    """The size a tier id stands for: its preset, or what a custom id spells.
+
+    A custom id is read whatever the config offers now, so a computer keeps its
+    size after the values it was made of are taken off the list.
+    """
+    if not tier:
+        return None
+    preset = resource_tiers.get(tier)
+    if preset is not None:
+        return preset
+    found = _CUSTOM_TIER.fullmatch(tier)
+    if found is None:
+        return None
+    cpu, memory, disk = map(int, found.groups())
+    return ResourceTier(cpu=cpu, memory=memory, disk=disk)
+
+
+class CustomSizes(BaseModel):
+    """The values a user may size a computer with, beside the named tiers."""
+
+    cpu: list[int] = Field(min_length=1)
+    memory: list[int] = Field(min_length=1)
+    disk: list[int] = Field(min_length=1)
+
+    @field_validator("cpu", "memory", "disk")
+    @classmethod
+    def _smallest_first(cls, v: list[int]) -> list[int]:
+        if v != sorted(set(v)):
+            raise ValueError("values must be listed once each, smallest first")
+        return v
+
+    def allows(self, size: ResourceTier) -> bool:
+        return all(getattr(size, r) in getattr(self, r) for r in _RESOURCES)
 
 
 # Daytona's largest sandbox; a tier above it is refused at create.
@@ -84,6 +132,9 @@ class ResourceTieredConfig(BaseModel):
     resource_tiers: dict[str, ResourceTier] = Field(
         default_factory=_default_resource_tiers, validate_default=True
     )
+    # Values users may size a computer with themselves; None offers the named
+    # tiers alone. A provider builds one image for each size in use.
+    custom_sizes: CustomSizes | None = None
     # Whether running jobs' live progress is streamed from this kind of
     # computer (one long-lived ``tail -F`` a computer) where its runtime can
     # stream a process; else, or when off, it is read by held reads.
@@ -109,7 +160,7 @@ class ResourceTieredConfig(BaseModel):
         for name, tier in v.items():
             over = [
                 f"{resource}={getattr(tier, resource)} (max {getattr(ceiling, resource)})"
-                for resource in ("cpu", "memory", "disk")
+                for resource in _RESOURCES
                 if getattr(tier, resource) > getattr(ceiling, resource)
             ]
             if over:
@@ -129,6 +180,80 @@ class ResourceTieredConfig(BaseModel):
                 f"resource_tiers (available: {sorted(self.resource_tiers)})"
             )
         return self
+
+    @model_validator(mode="after")
+    def _custom_sizes_fit(self) -> "ResourceTieredConfig":
+        """Fit the custom values to the tiers, and hold them to what the
+        provider builds.
+
+        Every tier is a point on the lists, since a user starts from one and
+        moves a value, so a tier's own values join them. None is below the
+        default tier, so a custom size is always one a plan counts as larger
+        than it.
+        """
+        custom = self.custom_sizes
+        if custom is None:
+            return self
+        base, ceiling = self.resource_tiers[self.default_tier], self.TIER_CEILING
+        fitted = {}
+        for r in _RESOURCES:
+            values = {*getattr(custom, r), *(getattr(t, r) for t in self.resource_tiers.values())}
+            fitted[r] = sorted(v for v in values if v >= getattr(base, r))
+            if ceiling is not None and fitted[r][-1] > getattr(ceiling, r):
+                raise ValueError(
+                    f"custom_sizes.{r} exceeds what {type(self).__name__} "
+                    f"can build (max {getattr(ceiling, r)})"
+                )
+        self.custom_sizes = CustomSizes(**fitted)
+        return self
+
+    def size_of(self, tier: str | None) -> ResourceTier | None:
+        """The size ``tier`` stands for (``tier_size``)."""
+        return tier_size(tier, self.resource_tiers)
+
+    def tier_for(self, size: ResourceTier) -> str | None:
+        """The tier id a computer of ``size`` is kept under: a preset's name
+        where one is that size, else its custom id; None where it is not offered."""
+        for name, preset in self.resource_tiers.items():
+            if preset == size:
+                return name
+        if self.custom_sizes is not None and self.custom_sizes.allows(size):
+            return size.custom_id
+        return None
+
+    def offers(self, tier: str) -> bool:
+        """Whether a computer may be put on ``tier`` now."""
+        if tier in self.resource_tiers:
+            return True
+        size = self.size_of(tier)
+        return size is not None and self.tier_for(size) == tier
+
+    def outsized(self, size: ResourceTier) -> bool:
+        """Whether no named tier is as large as ``size``, so that no plan
+        entitlement told by name covers it."""
+        return not any(
+            p.cpu >= size.cpu and p.memory >= size.memory and p.disk >= size.disk
+            for p in self.resource_tiers.values()
+        )
+
+    def plan_tier(self, tier: str | None) -> str:
+        """The named tier whose plan entitlement covers ``tier``.
+
+        What a plan opens is told by name, so a custom size takes the smallest
+        named one with its CPU and memory, or the largest where none has them.
+        Disk opens nothing: it is paid for where its provider charges for it.
+        """
+        name = tier or self.default_tier
+        size = self.size_of(name)
+        if name in self.resource_tiers or size is None:
+            return name
+        by_size = sorted(
+            self.resource_tiers.items(), key=lambda i: (i[1].cpu, i[1].memory, i[1].disk)
+        )
+        return next(
+            (n for n, p in by_size if p.cpu >= size.cpu and p.memory >= size.memory),
+            by_size[-1][0],
+        )
 
 
 class CredentialedSandboxConfig(ResourceTieredConfig):
@@ -262,6 +387,15 @@ class E2BConfig(CredentialedSandboxConfig):
     # the deployment must set PREVIEW_PROXY_BASE_URL. Fixed when a sandbox is
     # created: changing it reaches new computers only.
     public_traffic: bool = True
+
+    @field_validator("custom_sizes")
+    @classmethod
+    def _cpu_is_one_or_even(cls, v: CustomSizes | None) -> CustomSizes | None:
+        # E2B refuses the build otherwise.
+        odd = [cpu for cpu in v.cpu if cpu > 1 and cpu % 2] if v else []
+        if odd:
+            raise ValueError(f"E2B builds 1 vCPU or an even number, not {odd}")
+        return v
 
 
 class DaytonaV2Config(CredentialedSandboxConfig):
@@ -1417,6 +1551,9 @@ class SandboxConfig(BaseModel):
     offered_providers: tuple[
         Literal["daytona", "daytona_v2", "docker", "e2b", "local", "ssh"], ...
     ] = ()
+    # Kinds only some people may pick, whom the server knows by a grant rather
+    # than by their plan. One listed in ``offered_providers`` too is open to all.
+    granted_providers: tuple[Literal["daytona", "daytona_v2", "docker", "e2b"], ...] = ()
     daytona: DaytonaConfig = Field(default_factory=DaytonaConfig)
     daytona_v2: DaytonaV2Config = Field(default_factory=DaytonaV2Config)
     e2b: E2BConfig = Field(default_factory=E2BConfig)
@@ -1445,8 +1582,16 @@ class SandboxConfig(BaseModel):
         refused = kind_refusals()
         return tuple(
             kind
-            for kind in dict.fromkeys((self.provider, *self.offered_providers))
+            for kind in dict.fromkeys(
+                (self.provider, *self.offered_providers, *self.granted_providers)
+            )
             if refused.get(kind) != KIND_NOT_OFFERED
+        )
+
+    def needs_grant(self, kind: str) -> bool:
+        """Whether ``kind`` is offered through ``granted_providers`` alone."""
+        return kind in self.granted_providers and kind not in (
+            self.provider, *self.offered_providers
         )
 
     def settings_for(
