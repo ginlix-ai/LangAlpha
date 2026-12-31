@@ -29,6 +29,7 @@ import structlog
 
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
 from harness.core.sandbox.providers._framed_stream import FramedStream
+from harness.core.sandbox.providers._local_spawn import start_child
 from harness.core.sandbox.providers._local_stream import start_local_stream
 from harness.core.sandbox.providers._machine_folder import (
     LIST_MAX_ENTRIES,
@@ -223,14 +224,11 @@ class _Run(ScriptRun):
     @classmethod
     async def start(cls, script: str) -> _Run:
         env = machine_env()
-        transport, pipes = await asyncio.get_running_loop().subprocess_exec(
+        transport, pipes = await start_child(
             _Pipes,
             "bash",
             "-c",
             BOOT,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
             env=env,
             # A login starts in the home; the folder the server started in is
             # nothing of the computer's.
