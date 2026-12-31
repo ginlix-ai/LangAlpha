@@ -73,6 +73,9 @@ def _last_execution_join(outer: str) -> str:
     made (its thread stayed busy, or it stopped) hide the failed run before
     it, which is what asks the user for attention. COALESCE runs each probe
     only when the ones before it find nothing, and each is one index descent.
+
+    The run is one row by its key; the outer LIMIT only says so to the
+    planner, which otherwise may join by hashing every user's runs.
     """
     return f"""
         LEFT JOIN LATERAL (
@@ -99,6 +102,7 @@ def _last_execution_join(outer: str) -> str:
                      ORDER BY n.created_at DESC, n.automation_execution_id DESC
                      LIMIT 1)
                 )
+                LIMIT 1
             ) le_row
         ) le ON TRUE
     """
@@ -309,15 +313,21 @@ async def list_automations(
             )
             total = (await cur.fetchone())["cnt"]
 
-            # Get page. The lateral exposes only ``last_execution``, so the
-            # automation columns stay unambiguous without a prefix.
+            # Take the page, then the runs of its rows alone. The id breaks
+            # ties, so that pages of automations made at one moment neither
+            # repeat nor skip any. The lateral exposes only
+            # ``last_execution``, so the automation columns stay unambiguous
+            # without a prefix.
             await cur.execute(f"""
                 SELECT {AUTOMATION_COLUMNS}, le.last_execution
-                FROM automations
+                FROM (
+                    SELECT * FROM automations
+                    WHERE {where_clause}
+                    ORDER BY created_at DESC, automation_id
+                    LIMIT %s OFFSET %s
+                ) automations
                 {_last_execution_join("automations")}
-                WHERE {where_clause}
-                ORDER BY created_at DESC
-                LIMIT %s OFFSET %s
+                ORDER BY created_at DESC, automation_id
             """, (*params, limit, offset))
 
             results = await cur.fetchall()
