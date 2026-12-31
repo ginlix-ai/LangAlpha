@@ -85,6 +85,26 @@ describe('useAnimatedText catch-up', () => {
     expect(text.startsWith(result.current)).toBe(true);
   });
 
+  // framer's own clock, unlike the mock in animated-text.stop.test.ts.
+  it('keeps up with the stream when every frame comes late', async () => {
+    const { result, rerender } = renderHook(({ text }) => useAnimatedText(text, { enabled: true }), {
+      initialProps: { text: 'seed ' },
+    });
+    const block = (ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end);
+    };
+    let text = 'seed ';
+    for (let i = 0; i < 15; i++) {
+      text += words(5);
+      act(() => rerender({ text }));
+      // Later than the 40 ms after which framer would restart its own clock.
+      block(60);
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    }
+    expect(result.current.length).toBeGreaterThan(text.length / 2);
+  });
+
   describe('hidden tab', () => {
     afterEach(() => {
       Object.defineProperty(document, 'hidden', { configurable: true, value: false });
