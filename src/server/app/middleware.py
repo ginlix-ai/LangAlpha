@@ -7,8 +7,9 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.gzip import GZipMiddleware, GZipResponder
 
 from harness.core.sandbox.livefs_runtime.protocol import PREFIX as LIVEFS_PREFIX
 from src.packs import HttpPart
@@ -128,26 +129,59 @@ def _gzip_exempt(path: str) -> bool:
     for one) asks for gzip whatever its client asked, and decompressing for
     the daemon, which asks for no encoding, weakens or drops that tag.
 
-    The Drive's file content answers ranges, whose Content-Range counts the
-    stored bytes: compressed, the bytes sent no longer match it.
+    The Drive's file content and the files on a chat's posts answer ranges,
+    whose Content-Range counts the stored bytes: compressed, the bytes sent no
+    longer match it.
 
     A pack adds the prefixes of its own such responses.
     """
     return (
         path.endswith("/files/download")
-        or (path.startswith("/api/v1/drive/") and path.endswith("/content"))
+        or (path.startswith(("/api/v1/drive/", "/api/v1/threads/")) and path.endswith("/content"))
         or path.startswith("/api/v1/drive-pages/")
         or path.startswith(f"{LIVEFS_PREFIX}/")
         or path.startswith(_pack_gzip_exempt)
     )
 
 
+# Compressing this much takes about a millisecond, more than handing it to a
+# thread costs.
+_GZIP_OFF_LOOP_BYTES = 64 * 1024
+
+
+class _OffLoopGZip(GZipResponder):
+    """Compresses a large body in a thread, where it holds up no other request."""
+
+    _packed: bytes | None = None
+
+    async def send_with_compression(self, message):
+        body = message.get("body", b"")
+        if len(body) >= _GZIP_OFF_LOOP_BYTES and not (
+            self.content_encoding_set or self.content_type_is_excluded
+        ):
+            # Waited for even when the request is cancelled, which closes the file.
+            self._packed = await run_in_threadpool(
+                super().apply_compression, body, more_body=message.get("more_body", False)
+            )
+        await super().send_with_compression(message)
+
+    def apply_compression(self, body, *, more_body):
+        if self._packed is None:
+            return super().apply_compression(body, more_body=more_body)
+        packed, self._packed = self._packed, None
+        return packed
+
+
 class _SelectiveGZip(GZipMiddleware):
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and _gzip_exempt(scope["path"]):
             await self.app(scope, receive, send)
-            return
-        await super().__call__(scope, receive, send)
+        elif scope["type"] == "http" and "gzip" in Headers(scope=scope).get("Accept-Encoding", ""):
+            await _OffLoopGZip(self.app, self.minimum_size, self.compresslevel)(
+                scope, receive, send
+            )
+        else:
+            await super().__call__(scope, receive, send)
 
 
 # Routes whose URL is the whole credential (a grant or share code in the path).
@@ -256,7 +290,9 @@ def install_middleware(app: FastAPI) -> None:
     """Add the app's middleware, CORS last so it runs first, then put the
     preview proxy around the built stack."""
     # Register GZip compression middleware (compresses JSON responses >= 1KB)
-    app.add_middleware(_SelectiveGZip, minimum_size=1000)
+    # at zlib's own default level: Starlette's level 9 spends up to six times as
+    # long on a chart's bars to save 6%.
+    app.add_middleware(_SelectiveGZip, minimum_size=1000, compresslevel=6)
 
     # TEMP (malformed-id-diag): log malformed workspace/thread ids + Referer so the next
     # real prod occurrence names the SPA route that built the bad request.
