@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ListError } from '@/components/mcp/McpPrimitives';
 import { RowsSkeleton } from './RowsSkeleton';
 import { spaceRef, useDriveList } from '@/hooks/useDrive';
 import { useLocale } from '@/hooks/useLocale';
@@ -39,6 +40,7 @@ export function EntryPicker({ here, picked, onPick }: {
   const [trail, setTrail] = useState<DriveEntry[]>([]);
   const folder = trail.at(-1);
   const list = useDriveList(ref, folder?.path ?? '');
+  const failed = !!list.error && !list.data;
   const rows = sortEntries(list.data ?? [], 'name', locale);
 
   const walk = (next: DriveEntry[]) => {
@@ -69,9 +71,12 @@ export function EntryPicker({ here, picked, onPick }: {
             <span className="sr-only">{t('common.back')}: {nameOf(parentOf(folder.path)) || here.title}</span>
           </button>
         )}
+        {failed && (
+          <div role="alert"><ListError onRetry={() => void list.refetch()}>{t('drive:errors.loadFailed')}</ListError></div>
+        )}
         <div role="listbox" aria-label={t('drive:listLabel')}>
         {list.isPending ? <RowsSkeleton compact />
-          : list.error ? <p className="folder-picker-note" role="alert">{t('drive:errors.loadFailed')}</p>
+          : failed ? null
             : rows.length === 0 ? <p className="folder-picker-note">{t(folder ? 'drive:emptyFolder' : 'drive:empty')}</p>
               : rows.map((entry) => {
                 const on = picked?.entry.id === entry.id;

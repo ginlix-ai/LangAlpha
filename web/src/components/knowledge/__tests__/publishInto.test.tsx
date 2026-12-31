@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { getSpaces, listEntries } from '@/api/drive';
 import { getPublishedAs, listKnowledgeEntries, publishToKnowledge } from '@/api/knowledge';
@@ -60,6 +60,17 @@ it('walks into a folder, publishes what is picked into the base it was opened fr
 
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   expect(await screen.findByRole('button', { name: 'Continue' })).toBeInTheDocument();
+});
+
+it('reads a listing that failed again, without closing', async () => {
+  const answers = vi.mocked(listEntries).getMockImplementation()!;
+  vi.mocked(listEntries).mockRejectedValue(new Error('offline'));
+  renderWithProviders(<PublishToKnowledgeDialog into="kb-org" onClose={vi.fn()} />);
+  const retry = within(await screen.findByRole('alert', {}, { timeout: 4000 })).getByRole('button', { name: 'Retry' });
+  vi.mocked(listEntries).mockImplementation(answers);
+  fireEvent.click(retry);
+  expect(await screen.findByRole('option', { name: /Pricing/ })).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 it('names the item picked, and never moves the publish to a base nobody chose', async () => {
