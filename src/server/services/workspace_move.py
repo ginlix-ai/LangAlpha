@@ -26,6 +26,10 @@ MOVE_MESSAGES: Dict[str, str] = {
     "not_movable": "This workspace can't be moved.",
     "same_computer": "This workspace is already on that computer.",
     "target_unavailable": "That computer can't take workspaces right now.",
+    "target_full": (
+        "That computer doesn't have enough free disk for this workspace. "
+        "Free some space there, or pick another computer."
+    ),
     "target_unreachable": "That computer isn't connected right now. Try again once it is.",
     "not_backed_up": (
         "Turn on file backup for that computer first. Home lives on the "
@@ -111,19 +115,28 @@ async def claim_workspace_move(
     removal: Optional[RemovalClaim] = None,
     expected_source: Optional[str] = None,
     intent_taken_at: Optional[str] = None,
+    step_of: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Record a move (``database.workspace_move.claim_workspace_move``), only
-    one the server cannot rebuild left behind by a move from the backup."""
+    """Record a move (``database.workspace_move.claim_workspace_move``), none
+    onto a computer known to be too full for it. Only one the server cannot
+    rebuild is left behind by a move from the backup, unless its owner moves
+    the whole computer because it does not start."""
+    from src.server.services.computer_room import room_on
+
+    room = await room_on(target_computer_id, [workspace_id])
+    if room is not None and room.short:
+        raise MoveRefused("target_full")
     return await db.claim_workspace_move(
         user_id=user_id,
         workspace_id=workspace_id,
         target_computer_id=target_computer_id,
         make_primary=make_primary,
         from_backup=from_backup,
-        may_be_left=lambda kind: not provider_class(kind).recreatable,
+        may_be_left=lambda kind: step_of is not None or not provider_class(kind).recreatable,
         removal=removal,
         expected_source=expected_source,
         intent_taken_at=intent_taken_at,
+        step_of=step_of,
     )
 
 

@@ -158,6 +158,7 @@ export function TranscriptStatus({
 
 function turnHeldKey(reason: string): string {
   if (reason === 'handoff') return 'chatView:chat.turnHeld.handoff';
+  if (reason === 'move') return 'chatView:chat.turnHeld.move';
   return 'chatView:chat.turnHeld.other';
 }
 

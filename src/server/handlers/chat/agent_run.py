@@ -45,6 +45,8 @@ from src.server.services.report_back import mention as mention_rb
 from src.server.services.thread_posts import bot_copies
 from src.server.database.workspace import update_workspace_activity
 from src.server.services.commands.mirror import mirror_computer
+from src.server.database.computer_move import moving_with_computer
+from src.server.services.computer_move import wait_out_computer_move
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
 from src.server.services import agent_messages
 from src.server.services.drive import former_memos
@@ -456,6 +458,12 @@ async def astream_agent_workflow(
                 if dispatched or request.steer_only
                 else await ThreadMutationRunner.get_instance().holding_verb(thread_id)
             )
+            # One sent while its whole computer moves waits for the files to be
+            # read, which is most often seconds.
+            if not (dispatched or request.steer_only) and await moving_with_computer(runs_in):
+                yield _turn_held({"status": "held", "reason": "move"})
+                await wait_out_computer_move(runs_in)
+                yield _turn_held({"status": "released"})
             picks = thread_picks or ThreadPicks()
             # Who wrote this send, fixed now: the turn it opens and the steer
             # it may become both name them by it.

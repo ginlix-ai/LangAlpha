@@ -44,6 +44,8 @@ interface TierRadioGroupProps {
    * in place of `value`; picking it calls `onSelect`, never `onChange`.
    */
   automatic?: { checked: boolean; onSelect: () => void };
+  /** The size's disk does not hold what has to go on it. */
+  tooSmall?: (tier: ResourceTier) => boolean;
 }
 
 /** The automatic option's value, which no tier can be. */
@@ -63,6 +65,7 @@ export function TierRadioGroup({
   quota,
   currentTier = null,
   automatic,
+  tooSmall,
 }: TierRadioGroupProps) {
   const { t } = useTranslation();
   const sizes: RadioCardOption<ResourceTier>[] = offer.tiers.map((id) => {
@@ -73,8 +76,9 @@ export function TierRadioGroup({
       facts: tierFacts(t, offer.specs.find((s) => s.tier === id)),
       // The current tier takes no new slot, so what is left of the quota
       // says nothing about it.
-      note: id === currentTier ? t('computers:computer.spec.current', 'Current') : blockNote(t, capacity),
-      disabled: id !== currentTier && isTierBlocked(capacity),
+      note: tooSmall?.(id) ? t('computers:computer.move.tooSmall')
+        : id === currentTier ? t('computers:computer.spec.current', 'Current') : blockNote(t, capacity),
+      disabled: !!tooSmall?.(id) || (id !== currentTier && isTierBlocked(capacity)),
     };
   });
   const options: RadioCardOption<ResourceTier | typeof AUTOMATIC>[] = automatic

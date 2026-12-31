@@ -67,6 +67,7 @@ from src.server.services.persistence.transfer import (
     ScanRules,
     inline_pack_prefix,
     is_deferred,
+    never_laid,
     scan_workspace,
 )
 from src.server.contracts.backup_failure import BackupFailure
@@ -132,6 +133,7 @@ async def sync_to_db(
     layout: WorkspaceLayout,
     routine: bool = False,
     last_copy: bool = False,
+    whole_history: bool = False,
 ) -> SyncResult:
     """
     Snapshot workspace files from the sandbox into the manifest.
@@ -159,7 +161,8 @@ async def sync_to_db(
     ``last_copy`` is a backup that is all that is kept of the folder: it reads
     every file again rather than trust an unchanged size and time, takes a Git
     history whatever its size, and reports each one it could not take as it
-    is now.
+    is now. ``whole_history`` is that for the histories alone, for a move: a
+    file whose size and time stand is not read again.
 
     Returns:
         What the pass saved, and every file it could not
@@ -181,7 +184,8 @@ async def sync_to_db(
                 ):
                     return SyncResult(held=True)
                 result = await _sync_locked(
-                    workspace_id, sandbox, conn, layout, last_copy=last_copy
+                    workspace_id, sandbox, conn, layout, last_copy=last_copy,
+                    whole_history=whole_history or last_copy,
                 )
                 # Last, under the same lock: a mark says everything changed before
                 # it is saved, so it moves only once the writes above landed, the
@@ -309,7 +313,7 @@ def _triage_scan(
     restore_incomplete: bool,
     withheld: frozenset[str],
     max_history_bytes: int | None,
-    last_copy: bool,
+    whole_history: bool,
 ) -> _Triage:
     """Files what ``scan`` could not take in ``result.unsaved`` (and
     ``result.root_missing``), and drops from ``scan.entries`` what no row may
@@ -343,10 +347,15 @@ def _triage_scan(
             f"{scan_cap} byte limit. Its existing manifest row is kept; the "
             f"file itself is not backed up."
         )
-    result.unsaved.extend(
-        UnsavedFile(str(item["path"]), "history_too_large", item.get("size"))
-        for item in scan.whole_too_large
-    )
+    for item in scan.whole_too_large:
+        result.unsaved.append(
+            UnsavedFile(str(item["path"]), "history_too_large", item.get("size"))
+        )
+        logger.info(
+            f"Backup of workspace {workspace_id} leaves out the Git history of "
+            f"{item['path']}: {item.get('size')} bytes is over the "
+            f"{max_history_bytes} byte limit"
+        )
     result.unsaved.extend(_unsaved(e, "bad_name") for e in scan.unnamed)
     oversized_paths |= scan.unnamed_links
     if scan.unnamed:
@@ -427,7 +436,7 @@ def _triage_scan(
         pending={repo for p in withheld if (repo := repo_of(p))},
         max_bytes=max_history_bytes,
     )
-    if last_copy:
+    if whole_history:
         # One held for this pass's sake (an unfinished restore) has no line,
         # since its last backup stands and a later pass takes it. Here none
         # follows, so what changed since would go without a word.
@@ -526,6 +535,7 @@ async def _sync_locked(
     layout: WorkspaceLayout,
     *,
     last_copy: bool = False,
+    whole_history: bool = False,
 ) -> SyncResult:
     """One sync pass, holding this workspace's lock on ``conn``.
 
@@ -540,7 +550,7 @@ async def _sync_locked(
     blobs_on = is_storage_enabled()
     rules = ScanRules.of(
         scan_cap_bytes(sandbox, blobs_on=blobs_on),
-        history_cap_bytes(blobs_on=blobs_on, last_copy=last_copy),
+        history_cap_bytes(blobs_on=blobs_on, whole=whole_history),
     )
     scan_cap = rules.max_file_bytes
     result = SyncResult(max_file_bytes=scan_cap)
@@ -585,12 +595,18 @@ async def _sync_locked(
         restore_incomplete=not may_prune,
         withheld=withheld,
         max_history_bytes=rules.max_history_bytes,
-        last_copy=last_copy,
+        whole_history=whole_history,
     )
+    # What its restore had to leave out is absent for that reason alone, unless
+    # a file stands where its folder was.
+    never_here = never_laid(sandbox, {p: m.get("file_size") for p, m in existing.items()})
+    if never_here:
+        files = {e.path for e in scan.entries if e.kind != "dir"}
+        never_here = {p for p in never_here if not _has_ancestor_in(p, files)}
     oversized_paths, unkeyable_dirs, kept_rows = (
         triage.oversized_paths,
         triage.unkeyable_dirs,
-        triage.kept_rows,
+        triage.kept_rows | never_here,
     )
 
     if result.root_missing:

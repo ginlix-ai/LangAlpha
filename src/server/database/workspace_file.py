@@ -14,6 +14,7 @@ from psycopg.errors import LockNotAvailable
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.database.home_workspace import excluding_stand_in
 from src.server.database.pool import get_db_connection
 from src.server.database.session_lock import release_session_lock
 from src.server.database.sql_fences import FENCE_LIVE_WORKSPACE
@@ -901,6 +902,57 @@ async def list_files_over(workspace_id: str, max_bytes: int) -> List[tuple[str, 
             (workspace_id, max_bytes),
         )
         return [(r["file_path"], r["file_size"]) for r in await cur.fetchall()]
+
+
+async def get_backed_up_sizes(workspace_ids: List[str]) -> List[int]:
+    """Backed-up bytes of each of these workspaces, nothing for one with none."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT SUM(file_size)::bigint AS total_size FROM workspace_files
+                WHERE workspace_id = ANY(%s::uuid[]) GROUP BY workspace_id
+                """,
+                ([str(i) for i in workspace_ids],),
+            )
+            return [r["total_size"] or 0 for r in await cur.fetchall()]
+
+
+async def last_backup_at(computer_id: str) -> Optional[datetime]:
+    """The time every workspace on the computer has a backup from or since."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT MIN(files_backed_up_at) AS at FROM workspaces
+                WHERE computer_id = %s AND {FENCE_LIVE_WORKSPACE}
+                """,
+                (computer_id,),
+            )
+            return (await cur.fetchone())["at"]
+
+
+async def workspace_never_backed_up(
+    computer_id: str, *, exclude_stand_in: bool = False
+) -> Optional[str]:
+    """The name of a workspace on the computer no backup was ever made of."""
+    stand_in = f"AND {excluding_stand_in('w')}" if exclude_stand_in else ""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT name FROM workspaces w
+                WHERE w.computer_id = %s AND w.{FENCE_LIVE_WORKSPACE} {stand_in}
+                  AND w.files_backed_up_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM workspace_files f WHERE f.workspace_id = w.workspace_id
+                  )
+                ORDER BY w.created_at LIMIT 1
+                """,
+                (computer_id,),
+            )
+            row = await cur.fetchone()
+            return row["name"] if row else None
 
 
 async def get_live_project_sizes_for_computer(computer_id: str, *, conn=None) -> List[int]:

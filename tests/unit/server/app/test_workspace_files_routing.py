@@ -204,7 +204,7 @@ async def test_backup_scans_the_folder_read_under_the_folder_hold():
     events = []
 
     @asynccontextmanager
-    async def hold(_workspace_id):
+    async def hold(_workspace_id, **_):
         events.append("hold")
         yield
         events.append("release")
@@ -251,7 +251,7 @@ async def test_a_backup_that_found_the_folder_gone_answers_as_a_standing_offer()
         ),
         patch(
             "src.server.services.workspace_files.workspace_folder_in_use",
-            lambda _workspace_id: nullcontext(),
+            lambda _workspace_id, **_: nullcontext(),
         ),
         patch(
             "src.server.services.workspace_files.acquire_sandbox",
@@ -341,7 +341,7 @@ async def test_backup_status_falls_back_when_the_folder_is_moving(moving):
     held_row = row if moving == "hold_times_out" else {**row, "dir_name": moving_path("ws-moving")}
 
     @asynccontextmanager
-    async def hold(workspace_id):
+    async def hold(workspace_id, **_):
         if moving == "hold_times_out":
             raise WorkspaceFolderMoving(workspace_id)
         yield

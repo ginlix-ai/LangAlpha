@@ -5,19 +5,22 @@
  */
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Cloud, House, Laptop, Lock, Unplug } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Cloud, House, Laptop, Lock, Unplug } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { NoticePanel } from '@/components/ui/notice-panel';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { useHereT } from '@/lib/hereT';
 import { cn } from '@/lib/utils';
-import type { Computer, ComputerStartFailure } from '@/types/api';
+import type { Computer, ComputerMove, ComputerStartFailure } from '@/types/api';
 
 import type { ThisMac } from '../hooks/useRemoteControl';
 import type { PowerAction } from '../hooks/useComputerActions';
 import { RuntimeProgressNote } from './RuntimeProgressNote';
 import { usePrepareStage } from '../hooks/computerPreparation';
+import { isComputerMoveOpen, isComputerMoveRunning } from '../hooks/useComputerMove';
+import { useComputers } from '../hooks/useComputers';
+import { computerMoveTargetName } from './computerMoveText';
 import {
   connectionLineShows,
   isComputerInMotion,
@@ -65,6 +68,8 @@ export interface MachineActions {
   reinstall: () => void;
   /** Pair its machine again, after a start that could not reach or log in to it. */
   reconnect: () => void;
+  /** Move all of it to another computer, or `back` to the one its last move left; one under way is shown instead. */
+  move: (back?: boolean) => void;
   /** Move one of its workspaces to another computer. */
   moveWorkspace: (workspace: MoveWorkspaceTarget) => void;
   /** Home is moving here because this computer is being made primary. */
@@ -170,6 +175,8 @@ interface ComputerNotesProps {
   prepareHintId?: string;
   /** Where an asleep Mac's connection line takes the person to keep it awake; left out, it offers nothing. */
   onKeepAwake?: () => void;
+  /** Shows the move this computer is in the middle of; left out, its note says so alone. */
+  onMove?: () => void;
   /** Where this Mac's notice takes the person to see its checks, on a surface that does not show them. */
   onSeeWhy?: () => void;
 }
@@ -223,13 +230,29 @@ function useOwnMachineHeld(computer: Pick<Computer, 'kind'>): { held: boolean; w
   return { held: providerIsOwnMachine(computer.kind) && !ownMachines.allowed, who: ownMachines.who.start };
 }
 
+/** A move of the whole computer: under way, or waiting for its owner to read the report. */
+function MoveNote({ move, variant, onMove }: { move: ComputerMove; variant: ComputerNotesProps['variant']; onMove?: () => void }) {
+  const { t } = useTranslation();
+  const { data } = useComputers();
+  const ready = move.phase === 'ready';
+  const words = t(`computers:computer.move.note.${move.phase}`, { target: computerMoveTargetName(move, data?.computers, t) });
+  if (variant === 'card' || !onMove) return <p className="computer-card-note">{words}</p>;
+  return (
+    <NoticePanel icon={ready ? CheckCircle2 : 'busy'} role="status" className="computer-notice"
+      actions={<Button size="sm" variant={ready ? 'default' : 'outline'} onClick={onMove}>{t(ready ? 'computers:computer.move.review' : 'computers:computer.move.view')}</Button>}>
+      {words}
+    </NoticePanel>
+  );
+}
+
 /** The lines under a machine's name that say why it is not doing more, most pressing first. */
-export function ComputerNotes({ computer, thisMac, variant, fix, prepareHintId, onKeepAwake, onSeeWhy }: ComputerNotesProps) {
+export function ComputerNotes({ computer, thisMac, variant, fix, prepareHintId, onKeepAwake, onSeeWhy, onMove }: ComputerNotesProps) {
   const { t } = useTranslation();
   const shown = startFailureView(computer);
   const own = useOwnMachineHeld(computer);
   const details = variant === 'details';
   const notes: ReactNode[] = [];
+  if (isComputerMoveOpen(computer.move)) notes.push(<MoveNote key="move" move={computer.move} variant={variant} onMove={onMove} />);
   if (own.held) {
     notes.push(
       <p key="held" className="computer-card-failure computer-card-note" data-testid="computer-rule-held">
@@ -360,7 +383,7 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
                   className="computer-card-link"
                   aria-label={t('workspace.changeSpec', 'Change spec')}
                   onClick={onChangeSpec}
-                  disabled={isComputerStatusTransitional(computer.status) || computer.status === 'deleted'}
+                  disabled={isComputerStatusTransitional(computer.status) || computer.status === 'deleted' || isComputerMoveRunning(computer.move)}
                 >
                   {t('computer.card.changeSpec', 'Change')}
                 </button>
@@ -422,6 +445,8 @@ export function StartFailureAction({ computer, thisMac, actions }: {
 export function PowerButton({ computer, actions }: { computer: Computer; actions: Pick<MachineActions, 'powerBusy' | 'power'> }) {
   const { t } = useTranslation();
   const specChange = activeSpecChange(computer);
+  // A move starts and stops it as it needs to.
+  const held = actions.powerBusy || !!specChange || isComputerMoveRunning(computer.move);
   const own = useOwnMachineHeld(computer);
   if (statusIsConnection(computer)) return null;
   if (computer.status === 'starting' || computer.status === 'stopping') {
@@ -439,7 +464,7 @@ export function PowerButton({ computer, actions }: { computer: Computer; actions
     return (
       <Button
         size="sm"
-        disabled={actions.powerBusy || !!specChange}
+        disabled={held}
         onClick={() => actions.power('stop')}
         data-computer-power
       >
@@ -450,9 +475,7 @@ export function PowerButton({ computer, actions }: { computer: Computer; actions
   return (
     <Button
       size="sm"
-      disabled={
-        actions.powerBusy || !!specChange || computer.status === 'deleted'
-      }
+      disabled={held || computer.status === 'deleted'}
       onClick={() => actions.power('start')}
       data-computer-power
     >

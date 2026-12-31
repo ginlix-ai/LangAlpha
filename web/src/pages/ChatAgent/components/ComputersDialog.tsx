@@ -83,6 +83,8 @@ const CreateComputerDialog = lazyWithMotion(withCopy(() => import('./CreateCompu
 // Off it for the same reason: it pairs a machine as New computer does.
 const ReconnectDialog = lazyWithMotion(() => import('./ReconnectDialog'));
 const MoveWorkspaceDialog = lazyWithMotion(() => import('./MoveWorkspaceDialog'));
+// It holds the New computer form, whose copy it needs.
+const MoveComputerDialog = lazyWithMotion(withCopy(() => import('./MoveComputerDialog'), ['plugins']));
 
 interface ComputersDialogProps {
   /** What it is open onto, null while closed. */
@@ -153,9 +155,10 @@ function ComputersPanel({
   // until the rail is left.
   const [arrivingId, setArrivingId] = useState<string | null>(null);
   const [target, setTarget] = useState<{
-    action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect';
+    action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect' | 'move' | 'moveBack';
     id: string;
-  } | null>(opened.view === 'details' && opened.reconnect ? { action: 'reconnect', id: opened.computerId } : null);
+  } | null>(opened.view === 'details' && (opened.reconnect || opened.move)
+    ? { action: opened.move ? 'move' : 'reconnect', id: opened.computerId } : null);
   const [movingWorkspace, setMovingWorkspace] = useState<MoveWorkspaceTarget | null>(null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
@@ -202,6 +205,7 @@ function ComputersPanel({
   const keepAwakeTarget = find(target?.action === 'keepAwake' ? target.id : null);
   const reinstallTarget = find(target?.action === 'reinstall' ? target.id : null);
   const reconnectTarget = find(target?.action === 'reconnect' ? target.id : null);
+  const moveTarget = find(target?.action === 'move' || target?.action === 'moveBack' ? target.id : null);
   const claudeCodeComputer = find(claudeCodeDialog?.computerId ?? null);
   const claudeCodeTarget = claudeCodeComputer && computerTokenTarget(claudeCodeComputer);
   const { data: providerData, isLoading: providersLoading } = useComputerProviders({ enabled: true });
@@ -334,6 +338,7 @@ function ComputersPanel({
         reconnect.reset();
         setTarget({ action: 'reconnect', id: computerId });
       },
+      move: (back = false) => setTarget({ action: back ? 'moveBack' : 'move', id: computerId }),
       moveWorkspace: setMovingWorkspace,
       movingHome: homeMoving?.target_computer_id === computerId,
       // One move at a time per user, and Home's is the one this button starts.
@@ -553,6 +558,7 @@ function ComputersPanel({
             !!keepAwakeTarget ||
             !!reinstallTarget ||
             !!reconnectTarget ||
+            !!moveTarget ||
             !!movingWorkspace ||
             !!claudeCodeComputer
           }
@@ -647,6 +653,18 @@ function ComputersPanel({
                 setCreatePick(pick);
                 setCreateForm('fromRail');
               }}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
+      <AnimatePresence propagate>
+        {moveTarget && (
+          <Suspense fallback={null}>
+            <MoveComputerDialog
+              computer={moveTarget}
+              back={target?.action === 'moveBack'}
+              stacked={!inline}
+              onClose={() => setTarget(null)}
             />
           </Suspense>
         )}

@@ -553,6 +553,12 @@ class SandboxRuntime(ABC):
         """
         return True
 
+    async def end_processes(self) -> None:
+        """End every process the sandbox runs, or would run on with once it
+        starts again, and leave it running or stopped as it was. A kind whose
+        stop ends them itself, once it has let go of its memory
+        (``release_memory``), has nothing to do."""
+
     async def note_activity(self) -> None:
         """Count use the provider cannot see, such as an open preview, as activity.
 

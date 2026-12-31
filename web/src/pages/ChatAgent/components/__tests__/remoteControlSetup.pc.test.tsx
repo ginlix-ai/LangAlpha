@@ -133,9 +133,9 @@ describe('New computer in the Windows app', () => {
     newComputer();
     await user.click(await screen.findByRole('radio', { name: 'This PC' }));
     const setup = await screen.findByTestId('remote-control-setup');
-    expect(setup).toHaveTextContent(/work in a Linux environment on this PC/);
+    expect(setup).toHaveTextContent(/works in Linux on this PC, with access to .*'s Windows files/);
     expect(setup).toHaveTextContent(/notification area/);
-    expect(setup).toHaveTextContent(/Windows Settings, under Apps, Installed apps/);
+    expect(setup).toHaveTextContent(/run commands, in Windows too/);
     expect(setup).not.toHaveTextContent(/Mac|macOS|System Settings|Login Items/);
     expect(screen.queryByText('powershell-command')).toBeNull();
     expect(createSshPairing).not.toHaveBeenCalled();
@@ -191,10 +191,7 @@ describe('New computer in the Windows app', () => {
     const user = userEvent.setup();
     newComputer();
     await agree(user);
-    const toggle = screen.getByRole('button', { name: 'Use a Linux environment you already have' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await user.click(toggle);
-    await user.click(await screen.findByRole('radio', { name: 'Ubuntu' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Where the agent works' }), 'Ubuntu');
     await turnOn(user);
     expect(enable).toHaveBeenCalledWith(SCRIPT, { linux: 'Ubuntu', pc: true });
     await say({ step: 'windows' });

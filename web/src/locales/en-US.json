@@ -344,11 +344,10 @@
     "primaryOption": "{{name}} (Primary)",
     "provider": {
       "label": "Provider",
-      "daytonaDesc": "Container-based sandbox",
-      "daytonaV2Desc": "MicroVM, keeps state",
-      "e2bDesc": "MicroVM",
+      "daytonaDesc": "Container",
+      "microVmDesc": "MicroVM",
       "dockerDesc": "Runs on this machine",
-      "sshDesc": "Any Linux server or Mac",
+      "sshDesc": "Linux or Mac",
       "sshLabel": "Your machine (SSH)",
       "localLabel": "This computer",
       "localDesc": "The agent runs on this machine as you, with no isolation",
@@ -527,8 +526,7 @@
     "ssh": {
       "filesBackup": "Back up workspace files",
       "filesBackupHint": "A copy on the server, so a lost folder can be restored.",
-      "previewLabel": "Preview",
-      "previewNotice": "The agent will be able to do anything your account there can.",
+      "accessNotice": "The agent will be able to do anything your account there can.",
       "pairIntro": "Run this on your Linux computer or Mac",
       "existingHelper": "Existing helper",
       "existingSSH": "SSH server",
@@ -639,7 +637,6 @@
     },
     "remoteControl": {
       "cardTitle": "This Mac",
-      "cardDesc": "Works even with {{brand}} closed",
       "alreadyAdded": "Already added",
       "turnOn": "Turn on remote control",
       "tryAgain": "Try again",
@@ -650,7 +647,7 @@
       "asAccount": "as {{account}}",
       "cardTitlePc": "This PC",
       "needsApp": "Needs the desktop app",
-      "needsAppHint": "To add this Mac, <download>get the desktop app</download> and open this form there."
+      "getApp": "Get the desktop app"
     },
     "thisMac": {
       "stopped": "Connection stopped",

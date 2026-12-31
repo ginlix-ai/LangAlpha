@@ -492,7 +492,7 @@ describe('Reconnect over SSH', () => {
     // What only a new machine chooses is not offered again.
     expect(within(dialog).queryByRole('button', { name: 'Use a different machine' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox', { name: 'Back up workspace files' })).not.toBeInTheDocument();
-    expect(within(dialog).queryByTestId('ssh-preview-notice')).not.toBeInTheDocument();
+    expect(within(dialog).queryByTestId('ssh-access-notice')).not.toBeInTheDocument();
     // The script's tunnel runs as its own service already.
     expect(dialog).not.toHaveTextContent('systemctl');
   });

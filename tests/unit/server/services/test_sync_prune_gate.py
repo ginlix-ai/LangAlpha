@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 import pytest
 
 from harness.core.paths import SandboxLayout
+from src.server.database.blob_keys import RELAY_MAX_BYTES
 from src.server.services.persistence import backup
 from src.server.services.persistence.transfer import ScanEntry, ScanResult
 from tests.unit.server.services._no_db import NoDbConn
@@ -135,10 +136,10 @@ async def test_unreadable_flag_suppresses_pruning():
 # --- the populated branch --------------------------------------------------
 
 
-async def _sync_with_one_unchanged_file(incomplete: bool):
+async def _sync_with_one_unchanged_file(incomplete: bool, *, also=(), gone=None):
     """One file present and unchanged, one manifest row whose file is gone."""
     listing = _scan(
-        ScanEntry("keep.txt", "file", 10, MTIME_NS, 0o644, "x", None, None)
+        ScanEntry("keep.txt", "file", 10, MTIME_NS, 0o644, "x", None, None), *also
     )
     existing = {
         "keep.txt": {
@@ -148,7 +149,10 @@ async def _sync_with_one_unchanged_file(incomplete: bool):
             "content_hash": "x",
             "permissions": "0644",
         },
-        PATH: {"kind": "file", "file_size": 5, "mtime_ns": MTIME_NS, "content_hash": "y"},
+        **{
+            path: {"kind": "file", "file_size": size, "mtime_ns": MTIME_NS, "content_hash": "y"}
+            for path, size in (gone or {PATH: 5}).items()
+        },
     }
     with (
         patch("src.server.services.persistence.backup.PACK_CUTOFF", -1),
@@ -192,6 +196,24 @@ async def test_unflagged_workspace_prunes_the_row_for_a_missing_file():
     deleter.assert_awaited_once()
     assert deleter.await_args.args[1] == {"keep.txt"}
     assert result.deleted == 1
+
+
+@pytest.mark.asyncio
+async def test_what_this_computer_was_never_given_stays_in_its_backup():
+    """Its restore leaves out a file too large for it. One whose folder is a
+    file now goes, since the backup cannot hold both."""
+    big = RELAY_MAX_BYTES + 1
+    gone = {PATH: 5, "big.bin": big, "p/.git/objects/pack/x.pack": big, "d/x.bin": big}
+    also = [ScanEntry("d", "symlink", 0, MTIME_NS, 0o777, None, "p", None)]
+    with (
+        patch("src.server.services.persistence.transfer.get_blob_transfer_mode", return_value="relay"),
+        patch("src.server.services.persistence.backup.bulk_upsert_files", new=AsyncMock(return_value=1)),
+        patch("src.server.services.persistence.backup.delete_file_rows", new=AsyncMock(return_value=1)) as gone_rows,
+    ):
+        result, deleter = await _sync_with_one_unchanged_file(False, also=also, gone=gone)
+    assert deleter.await_args.args[1] == {"keep.txt", "d", "big.bin", "p/.git/objects/pack/x.pack"}
+    assert gone_rows.await_args.args[1] == ["d/x.bin"]
+    assert result.pruned
 
 
 async def _sync_with_one_restamped_file(incomplete: bool, stamp_failure=None):

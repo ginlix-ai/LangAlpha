@@ -48,6 +48,7 @@ from src.server.database.sql_fences import (
     MOVE_EARLY_PHASES,
     MOVE_SET_ASIDE_PHASES,
     move_stale,
+    own_move_fences,
     takes_a_workspace_sql,
 )
 from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
@@ -56,7 +57,6 @@ from src.server.database.workspace import (
     WorkspaceDirNameTaken,
     bind_workspace_to_computer,
     get_workspace_dir_names_for_computer,
-    workspace_is_moving,
 )
 from src.server.database.workspace_folders import (
     PREVIOUS_DIR_NAMES_MAX,
@@ -136,6 +136,7 @@ async def claim_workspace_move(
     removal: Optional[RemovalClaim] = None,
     expected_source: Optional[str] = None,
     intent_taken_at: Optional[str] = None,
+    step_of: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Record a move, or raise ``MoveRefused`` with why it cannot start.
 
@@ -158,7 +159,9 @@ async def claim_workspace_move(
     ``expected_source`` is the computer the caller judged ``from_backup`` by:
     a workspace that moved off it since is refused as ``move_in_progress``,
     to be read again. ``intent_taken_at`` is a make-primary intent's stamp
-    (``_intent_superseded``).
+    (``_intent_superseded``). ``step_of`` is the move of a whole computer this
+    one is a step of; while one runs, no other move may start, and one that is
+    over or another runner's by now starts no more of them (``superseded``).
     """
     workspace_id = normalize_uuid(workspace_id)
     if workspace_id is None:
@@ -254,6 +257,7 @@ async def claim_workspace_move(
             if make_primary and not computer["files_backup"]:
                 # Home would live only on that machine's disk.
                 raise MoveRefused("not_backed_up")
+            await _check_no_computer_move(cur, user_id, step_of)
             if from_backup:
                 await _check_left_for_backup(cur, workspace, may_be_left)
             if await workspace_has_live_runs(cur, workspace_id):
@@ -299,6 +303,38 @@ async def claim_workspace_move(
             return move
     except UniqueViolation:
         raise MoveRefused("move_in_progress") from None
+
+
+async def _check_no_computer_move(
+    cur, user_id: str, step_of: Optional[Mapping[str, Any]] = None
+) -> None:
+    """Refuse beside a move of a whole computer, but for a step of one that is
+    still its runner's; its row is held, so a cancel lands before the step or
+    waits for its claim. One whose report its owner is reading does not count:
+    nothing of it has started."""
+    if step_of is not None:
+        await cur.execute(
+            f"""
+            SELECT 1 FROM computer_moves
+            WHERE move_id = %s AND runner_id = %s AND phase = 'moving' AND NOT {move_stale()}
+            FOR SHARE
+            """,
+            (step_of["move_id"], step_of["runner_id"]),
+        )
+        if await cur.fetchone() is None:
+            raise MoveRefused("superseded")
+        return
+    await cur.execute(
+        f"""
+        SELECT 1 FROM computer_moves
+        WHERE user_id = %(user)s AND phase IN ('backing_up', 'moving', 'starting')
+          AND NOT {move_stale()}
+        LIMIT 1
+        """,
+        {"user": user_id},
+    )
+    if await cur.fetchone() is not None:
+        raise MoveRefused("move_in_progress")
 
 
 async def _check_source_removal(
@@ -348,6 +384,7 @@ async def check_moves_off(
         raise MoveRefused("same_computer")
     leaving = [*workspace_ids, *([home_id] if home_to else [])]
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await _check_no_computer_move(cur, user_id)
         await _check_source_removal(cur, source, RemovalClaim(source, {}))
         await cur.execute(
             f"""
@@ -374,7 +411,7 @@ async def check_moves_off(
                 """
                 SELECT name FROM workspaces w
                 WHERE w.workspace_id::text = ANY(%s) AND w.computer_id::text = %s
-                  AND NOT EXISTS (
+                  AND w.files_backed_up_at IS NULL AND NOT EXISTS (
                       SELECT 1 FROM workspace_files f WHERE f.workspace_id = w.workspace_id
                   )
                 ORDER BY array_position(%s, w.workspace_id::text)
@@ -398,8 +435,9 @@ async def _check_left_for_backup(
 ) -> None:
     """Refuse a move from the backup off a machine that may not be left, or with none.
 
-    Any file row will do. A workspace never backed up has none, and laid
-    from nothing it would read as moved while its files stayed behind.
+    Any file row will do, or a backup that found no files. A workspace never
+    backed up, laid from nothing, would read as moved while its files stayed
+    behind.
     """
     await cur.execute(
         "SELECT kind FROM computers WHERE computer_id = %s",
@@ -409,7 +447,9 @@ async def _check_left_for_backup(
     if source is None or not may_be_left(source["kind"]):
         raise MoveRefused("not_movable")
     await cur.execute(
-        "SELECT EXISTS (SELECT 1 FROM workspace_files WHERE workspace_id = %s) AS held",
+        "SELECT files_backed_up_at IS NOT NULL OR EXISTS ("
+        " SELECT 1 FROM workspace_files f WHERE f.workspace_id = w.workspace_id"
+        ") AS held FROM workspaces w WHERE workspace_id = %s",
         (workspace["workspace_id"],),
     )
     if not (await cur.fetchone())["held"]:
@@ -999,9 +1039,13 @@ async def set_primary_computer(
         home = await cur.fetchone()
         # Its own statement, as at a turn's admission: one that waited on a
         # move's claim for Home would read the move table from before it.
-        if home is not None and await workspace_is_moving(
-            get_home_workspace_id(user_id), conn=conn
-        ):
+        # Home's own move alone: a move of the whole computer makes another
+        # primary itself, while it holds every workspace here.
+        await cur.execute(
+            f"SELECT {own_move_fences('%(home)s::uuid')} AS moving",
+            {"home": get_home_workspace_id(user_id)},
+        )
+        if home is not None and (await cur.fetchone())["moving"]:
             raise MoveRefused("move_in_progress")
         if home is not None and home["computer_id"] is not None and str(
             home["computer_id"]

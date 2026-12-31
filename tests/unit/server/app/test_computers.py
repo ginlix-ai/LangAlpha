@@ -69,6 +69,15 @@ def stand_in_host():
 
 
 @pytest.fixture(autouse=True)
+def moves():
+    """No computer has been moved unless a test says one has."""
+    with patch(
+        "src.server.app.computers.latest_computer_moves", AsyncMock(return_value={})
+    ) as latest:
+        yield latest
+
+
+@pytest.fixture(autouse=True)
 def capacity_lock():
     """Every create and rename holds the user's capacity lock; a test that
     asks about it patches its own over this one."""
@@ -155,7 +164,7 @@ def _ws(**overrides):
 def entitled():
     """The tier gate dials the platform; these tests are about the route."""
     with patch(
-        "src.server.app.computers.assert_spec_allowed", AsyncMock(return_value=None)
+        "src.server.services.computer_create.assert_spec_allowed", AsyncMock(return_value=None)
     ) as gate:
         yield gate
 
@@ -461,9 +470,9 @@ async def test_create_serializes_the_tier_check_with_the_insert(
     )
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers.assert_spec_allowed", gate),
-        patch("src.server.app.computers.enforce_computer_count", held),
-        patch("src.server.app.computers.enforce_computer_limit", limit),
+        patch("src.server.services.computer_create.assert_spec_allowed", gate),
+        patch("src.server.services.computer_create.enforce_computer_count", held),
+        patch("src.server.services.computer_create.enforce_computer_limit", limit),
         patch("src.server.app.computers._schedule_claimed_start", schedule),
         patch("src.server.app.computers.platform_gating_active", return_value=True),
         patch("src.server.app.computers.computer_capacity_lock", quota_lock),
@@ -505,7 +514,7 @@ async def test_a_capped_user_is_refused_before_the_row_is_written(
     )
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers.enforce_computer_limit", capped),
+        patch("src.server.services.computer_create.enforce_computer_limit", capped),
     ):
         resp = await client.post("/api/v1/computers", json={})
 
@@ -532,8 +541,8 @@ async def test_a_user_holding_their_cap_is_refused_before_the_row_is_written(
     )
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers.enforce_computer_count", held),
-        patch("src.server.app.computers.enforce_computer_limit", AsyncMock()),
+        patch("src.server.services.computer_create.enforce_computer_count", held),
+        patch("src.server.services.computer_create.enforce_computer_limit", AsyncMock()),
     ):
         resp = await client.post("/api/v1/computers", json={})
 
@@ -554,9 +563,9 @@ async def test_totals_that_admit_a_create_stand_in_for_the_older_limits(
     with (
         patch(f"{module}._computer_manager", return_value=manager),
         patch(f"{module}.computer_allowance.admit", AsyncMock(return_value=True)) as admit,
-        patch(f"{module}.enforce_computer_count", refuses),
-        patch(f"{module}.assert_spec_allowed", refuses),
-        patch(f"{module}.enforce_computer_limit", refuses),
+        patch("src.server.services.computer_create.enforce_computer_count", refuses),
+        patch("src.server.services.computer_create.assert_spec_allowed", refuses),
+        patch("src.server.services.computer_create.enforce_computer_limit", refuses),
     ):
         resp = await client.post("/api/v1/computers", json={"resource_tier": "performance"})
     assert resp.status_code == 201
@@ -575,7 +584,7 @@ async def test_an_unentitled_tier_is_refused_before_the_row_is_written(client):
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
         patch(
-            "src.server.app.computers.assert_spec_allowed",
+            "src.server.services.computer_create.assert_spec_allowed",
             AsyncMock(side_effect=HTTPException(403, detail="Requires scope")),
         ),
     ):
@@ -668,7 +677,7 @@ async def test_an_unentitled_kind_is_refused_before_the_row_is_written(
     )
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers.assert_provider_allowed", gate),
+        patch("src.server.services.computer_create.assert_provider_allowed", gate),
     ):
         resp = await client.post("/api/v1/computers", json={"kind": "e2b"})
 
@@ -785,7 +794,7 @@ async def test_extra_large_on_daytona_is_refused_before_the_plan_gate(client):
     spec_gate = AsyncMock()
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers.assert_spec_allowed", spec_gate),
+        patch("src.server.services.computer_create.assert_spec_allowed", spec_gate),
     ):
         resp = await client.post(
             "/api/v1/computers", json={"kind": "daytona", "resource_tier": "xlarge"}
@@ -810,9 +819,9 @@ async def test_extra_large_on_e2b_is_gated_then_created(
     )
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers.assert_provider_allowed", AsyncMock()),
-        patch("src.server.app.computers.enforce_computer_count", AsyncMock()),
-        patch("src.server.app.computers.enforce_computer_limit", AsyncMock()),
+        patch("src.server.services.computer_create.assert_provider_allowed", AsyncMock()),
+        patch("src.server.services.computer_create.enforce_computer_count", AsyncMock()),
+        patch("src.server.services.computer_create.enforce_computer_limit", AsyncMock()),
     ):
         resp = await client.post(
             "/api/v1/computers", json={"kind": "e2b", "resource_tier": "xlarge"}
@@ -905,9 +914,9 @@ async def _create_with(client, sample_computer_dict, body, by_plan=None):
     )
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers.assert_provider_allowed", by_plan or AsyncMock()),
-        patch("src.server.app.computers.enforce_computer_count", AsyncMock()),
-        patch("src.server.app.computers.enforce_computer_limit", AsyncMock()),
+        patch("src.server.services.computer_create.assert_provider_allowed", by_plan or AsyncMock()),
+        patch("src.server.services.computer_create.enforce_computer_count", AsyncMock()),
+        patch("src.server.services.computer_create.enforce_computer_limit", AsyncMock()),
     ):
         return await client.post("/api/v1/computers", json=body), manager
 
@@ -1206,7 +1215,7 @@ async def test_an_ssh_create_without_a_folder_works_in_langalpha_in_the_home(
         patch(f"{_SSH}.probe", probe),
         patch(f"{_SSH}.get_computers_for_user", AsyncMock(return_value=[])),
         patch("src.server.app.computers.computer_capacity_lock", _lock),
-        patch("src.server.app.computers.enforce_computer_limit", AsyncMock()),
+        patch("src.server.services.computer_create.enforce_computer_limit", AsyncMock()),
     ):
         resp = await client.post("/api/v1/computers", json=body)
 
@@ -1239,7 +1248,7 @@ async def test_an_ssh_computer_keeps_the_helper_and_system_its_probe_found(
         patch(f"{_SSH}.probe", AsyncMock(return_value=_found(helper=helper, os=os))),
         patch(f"{_SSH}.get_computers_for_user", AsyncMock(return_value=[])),
         patch("src.server.app.computers.computer_capacity_lock", _lock),
-        patch("src.server.app.computers.enforce_computer_limit", AsyncMock()),
+        patch("src.server.services.computer_create.enforce_computer_limit", AsyncMock()),
     ):
         resp = await client.post("/api/v1/computers", json=body)
 
@@ -1275,8 +1284,8 @@ async def test_an_ssh_computer_is_created_outside_the_plan_caps_and_may_skip_bac
         patch(f"{_SSH}.probe", AsyncMock(return_value=_found())),
         patch(f"{_SSH}.get_computers_for_user", AsyncMock(return_value=[])),
         patch("src.server.app.computers.computer_capacity_lock", _lock),
-        patch("src.server.app.computers.enforce_computer_limit", capped),
-        patch("src.server.app.computers.assert_spec_allowed", tier),
+        patch("src.server.services.computer_create.enforce_computer_limit", capped),
+        patch("src.server.services.computer_create.assert_spec_allowed", tier),
     ):
         resp = await client.post(
             "/api/v1/computers", json={**_SSH_CREATE, "files_backup": False}
@@ -4309,6 +4318,9 @@ def make_primary_patches(computer, mock_computer_manager):
     mock_computer_manager.make_primary = functools.partial(
         WorkspaceManager.make_primary, mock_computer_manager
     )
+    mock_computer_manager._claim_home_move = functools.partial(
+        WorkspaceManager._claim_home_move, mock_computer_manager
+    )
     move = "src.server.services.computer_manager._move"
     with (
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=computer)),
@@ -4380,6 +4392,7 @@ async def test_make_primary_moves_home_first_and_answers_202_with_the_move(
         removal=None,
         expected_source=None,
         intent_taken_at=None,
+        step_of=None,
     )
     make_primary_patches.schedule.assert_called_once()
     key, start = make_primary_patches.schedule.call_args.args

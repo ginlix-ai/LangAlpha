@@ -292,6 +292,20 @@ async def test_a_send_held_by_a_mutation_is_told_why_then_told_it_is_released():
 
 
 @pytest.mark.asyncio
+async def test_a_send_waits_out_its_computers_move_and_is_told_so(moving_computer):
+    moving_computer.return_value = True
+    with patch(f"{AGENT_RUN}.wait_out_computer_move", AsyncMock()) as waited:
+        frames, _, order, _ = await _run_to_admission(AsyncMock(return_value=None))
+
+    assert [_frame(f) for f in frames] == [
+        ("turn_held", {"status": "held", "reason": "move"}),
+        ("turn_held", {"status": "released"}),
+    ]
+    assert order == ["turn_held", "turn_held", "wait_or_steer"]
+    waited.assert_awaited_once_with("ws-1")
+
+
+@pytest.mark.asyncio
 async def test_a_send_on_a_free_thread_gets_no_turn_held_frame():
     holding_verb = AsyncMock(return_value=None)
 

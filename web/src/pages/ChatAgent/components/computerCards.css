@@ -416,3 +416,15 @@
   justify-content: space-between;
   gap: 12px;
 }
+
+/* Where a computer can move to. A long list scrolls in the dialog's own margin,
+   so its cards end where the buttons do. */
+.computer-move-list { max-height: min(340px, 50vh); overflow-y: auto; margin: -4px; padding: 4px; }
+@media (pointer: fine) {
+  .computer-move-list { scrollbar-gutter: stable; margin-right: -14px; }
+}
+.computer-move-list [role='radiogroup'] { grid-template-columns: minmax(0, 1fr); }
+.computer-move-list [role='radiogroup'] span[id$='-title'] { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 641px) {
+  .computer-move-foot > .spec-refusal { flex-basis: 150px; }
+}

@@ -24,6 +24,8 @@ export function applyComputerStatusEvent(queryClient: QueryClient, raw: Record<s
   const since = typeof stoppedAt === 'string' || stoppedAt === null ? stoppedAt : undefined;
   patchComputerStatusInCaches(queryClient, computerId, status, since);
   invalidateComputerLists(queryClient);
+  // A move gone on with on another device stops the computer; its report here is not read again on its own.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.computers.move(computerId) });
   if (status === 'running') invalidateRunningReads(queryClient, computerId);
 }
 
@@ -56,5 +58,6 @@ function invalidateComputerLists(queryClient: QueryClient): void {
  */
 export function resyncComputers(queryClient: QueryClient): void {
   invalidateComputerLists(queryClient);
+  void queryClient.invalidateQueries({ queryKey: queryKeys.computers.moves() });
   invalidateRunningReads(queryClient, null);
 }

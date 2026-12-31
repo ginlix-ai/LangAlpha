@@ -254,6 +254,10 @@ export const queryKeys = {
     storage: (computerId: string) => [...queryKeys.computers.storageAll(), computerId],
     // How a removal waiting on moves off the computer is going.
     removal: (computerId: string) => [...queryKeys.computers.all, 'removal', computerId],
+    // How a move of the whole computer is going, and what one would need.
+    moves: () => [...queryKeys.computers.all, 'move'],
+    move: (computerId: string) => [...queryKeys.computers.moves(), computerId],
+    moveNeeds: (computerId: string) => [...queryKeys.computers.all, 'move-needs', computerId],
     // What a new machine can run on, per user: the plan decides `allowed`.
     providers: () => [...queryKeys.computers.all, 'providers'],
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],

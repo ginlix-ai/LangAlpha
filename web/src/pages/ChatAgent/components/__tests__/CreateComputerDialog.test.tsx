@@ -250,9 +250,9 @@ describe('CreateComputerDialog, the providers', () => {
       'e2b',
       'ssh',
     ]);
-    expect(radio('Daytona')).toHaveAccessibleDescription('Container-based sandbox');
+    expect(radio('Daytona')).toHaveAccessibleDescription('Container');
     expect(radio('E2B')).toHaveAccessibleDescription('MicroVM');
-    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/^Preview\s*Any Linux server or Mac$/);
+    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription('Linux or Mac');
   });
 
   it('offers the Windows PC it is open on, by its own command alone', async () => {
@@ -264,10 +264,21 @@ describe('CreateComputerDialog, the providers', () => {
     open();
     await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
     await screen.findByText('on-windows');
+    expect(screen.getByRole('link', { name: 'Get the desktop app' })).toHaveAttribute('href', 'https://langalpha.ai/download');
     for (const name of ['Windows', 'Linux', 'Use SSH instead', 'Set it up by hand']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
-    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/Any Windows, Linux or Mac machine/);
+    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription('Windows, Linux or Mac');
+  });
+
+  it('names the desktop app once a machine over SSH is picked, for the systems the server can add', async () => {
+    const user = userEvent.setup();
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    (createSshPairing as Mock).mockResolvedValue({ token: 't', command: 'ssh', script_url: 'https://x/t/script', expires_at: '', local_only: false });
+    open();
+    await user.click(await screen.findByRole('radio', { name: /SSH/ }));
+    expect(screen.getByTestId('desktop-app-hint')).toHaveTextContent('To add a Mac or Windows PC with no command, get the desktop app on it');
+    expect(screen.getByRole('link', { name: 'get the desktop app' })).toHaveAttribute('href', 'https://langalpha.ai/download');
   });
 
   it('asks again rather than for an address where the command could not be had', async () => {

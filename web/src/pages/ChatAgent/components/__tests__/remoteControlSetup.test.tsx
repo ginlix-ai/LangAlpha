@@ -21,6 +21,7 @@ const bridge = vi.hoisted(() => {
   return b;
 });
 
+vi.mock('@/lib/clientSystem', () => ({ useClientSystem: () => 'macOS 15.4' }));
 vi.mock('@/config/hostMode', () => ({
   HOST_MODE: 'oss',
   isPlatformMode: false,
@@ -156,7 +157,7 @@ async function settle() {
 }
 
 describe('the This Mac option', () => {
-  it('sits after the hosted providers and before SSH in the desktop app, marked as a preview', async () => {
+  it('sits after the hosted providers and before SSH in the desktop app', async () => {
     open();
     const card = await screen.findByRole('radio', { name: 'This Mac' });
     expect(screen.getAllByRole('radio').slice(0, 3)).toEqual([
@@ -164,7 +165,7 @@ describe('the This Mac option', () => {
       card,
       screen.getByRole('radio', { name: 'Your machine (SSH)' }),
     ]);
-    expect(card).toHaveAccessibleDescription(/Preview.*Works even with LangAlpha closed/);
+    expect(card).toHaveAccessibleDescription('macOS 15.4');
     expect(card).not.toBeChecked();
   });
 
@@ -213,7 +214,7 @@ describe('the This Mac option', () => {
     const card = await screen.findByRole('radio', { name: 'This Mac' });
     expect(card).toBeDisabled();
     expect(card).toHaveAccessibleDescription(/Already added/);
-    expect(screen.getByTestId('this-mac-another')).toHaveTextContent(
+    expect(screen.getByTestId('desktop-app-hint')).toHaveTextContent(
       'To add another Mac, get the desktop app on it and open this form there.',
     );
   });
@@ -224,7 +225,7 @@ describe('the This Mac option', () => {
     const card = await screen.findByRole('radio', { name: 'This Mac' });
     await waitFor(() => expect(card).toBeEnabled());
     expect(card).not.toHaveAccessibleDescription(/Already added/);
-    expect(screen.queryByTestId('this-mac-another')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('desktop-app-hint')).not.toBeInTheDocument();
   });
 });
 
@@ -235,11 +236,12 @@ describe('turning it on', () => {
     await pickThisMac(user);
 
     const disclosure = screen.getByTestId('remote-control-disclosure');
-    expect(disclosure).toHaveTextContent("LangAlpha Agent will work on this Mac as alex, with everything that account can do.");
+    expect(disclosure).toHaveTextContent("LangAlpha Agent gets the same access to this Mac as alex. Turn it on only where that is all right.");
     expect(disclosure).toHaveTextContent('Anyone who signs in to your LangAlpha account can direct it.');
-    expect(screen.getByTestId('remote-control-preview-notice')).toHaveTextContent('Remote control is in preview');
-    // A Mac has no tier to pick, and the name field at the top says it is named after the machine.
-    expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveAttribute('placeholder', "Defaults to the machine's name");
+    expect(disclosure).toHaveTextContent('It can run any command and read or change any file alex can, in any folder, not only its own.');
+    expect(disclosure).toHaveTextContent('Pause it any time');
+    // A Mac has no tier to pick, and its name waits until it has answered.
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /^Standard/ })).not.toBeInTheDocument();
 
     const turnOn = screen.getByRole('button', { name: 'Turn on remote control' });

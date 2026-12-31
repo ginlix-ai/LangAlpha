@@ -54,6 +54,7 @@ from harness.core.sandbox.providers.e2b_secrets import (
 from harness.core.sandbox.runtime import (
     RuntimeState,
     SandboxFailureKind,
+    SandboxGoneError,
     SandboxRateLimitedError,
     SandboxTransientError,
 )
@@ -103,6 +104,22 @@ class TestClassifyError:
     )
     def test_kind_follows_the_exception_type(self, exc, kind):
         assert _provider().classify_error(exc) is kind
+
+
+class TestAnotherProvidersSandbox:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "ref",
+        ["3f4557a5-0412-4b1d-a220-72b7f0c25b4a", "sbx_R4BFnxgfuDfGASyTi6v5mF-us-west-pdx-1"],
+    )
+    async def test_it_is_gone_here_though_e2b_answers_its_id_400(self, ref):
+        """A computer that moved here still names it until its first start,
+        which rebuilds only where the sandbox is gone."""
+        client = e2b_client(e2b_info("paused"))
+        with pytest.raises(SandboxGoneError) as gone:
+            await _provider(client).get(ref)
+        assert _provider().classify_error(gone.value) is SandboxFailureKind.SANDBOX_GONE
+        client.AsyncSandbox.get_info.assert_not_awaited()
 
 
 class TestNoImplicitResume:
@@ -241,6 +258,23 @@ class TestStopEndsJobs:
             await runtime.stop()
         end.assert_not_awaited()
         client.AsyncSandbox.connect.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["running", "paused"])
+    async def test_ending_every_process_leaves_the_sandbox_as_it_was(self, state):
+        """A pause keeps them, so a paused one is started to end them, and
+        paused again though that failed."""
+        client = e2b_client(e2b_info(state))
+        runtime = await _provider(client).get("sbx-1")
+        runtime.exec = AsyncMock(side_effect=TimeoutError())
+        with (
+            patch("harness.core.sandbox.jobs.runner.end_jobs", new=AsyncMock(return_value=0)),
+            pytest.raises(TimeoutError),
+        ):
+            await runtime.end_processes()
+        runtime.exec.assert_awaited_once()
+        assert client.AsyncSandbox.connect.await_count == (state == "paused")
+        assert client.AsyncSandbox.pause.await_count == (state == "paused")
 
 
 class TestDownload:

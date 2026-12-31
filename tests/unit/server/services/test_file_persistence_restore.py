@@ -29,6 +29,7 @@ from harness.core.paths import SandboxLayout, WorkspaceLayout
 from harness.core.sandbox.assets import _read_unified_manifest
 from src.server.database.conversation import ThreadPrefixes
 from src.server.database.workspace_file import WorkspaceSyncBusy
+from src.server.database.blob_keys import RELAY_MAX_BYTES
 from src.server.services.persistence import restore
 from src.server.services.persistence.resolve import FileBytesUnavailable
 from src.server.services.persistence.transfer import (
@@ -362,6 +363,32 @@ async def test_a_staged_file_the_runtime_rejects_is_an_error_and_keeps_the_flag(
 
     assert result == {"restored": 1, "errors": 1}
     assert [c.args for c in restore_flag.await_args_list] == [("ws-1", True)]
+
+
+@pytest.mark.asyncio
+@patch("src.server.services.persistence.restore.get_files_for_workspace", new_callable=AsyncMock)
+@pytest.mark.parametrize("mode", ["relay", "direct"])
+async def test_a_file_its_computer_can_never_be_given_is_left_out_and_ends_the_restore(
+    mock_get, restore_flag, mode
+):
+    """Counted as failed, it would be tried again at every start, and no start
+    that needs all its files would ever finish. One a computer could be given
+    another time still counts."""
+    rows = [_file("a.txt"), _file("big.bin"), _file("p/.git/HEAD"), _file("p/.git/objects/pack/x.pack")]
+    for row in (rows[1], rows[3]):
+        row["file_size"] = RELAY_MAX_BYTES + 1
+    mock_get.return_value = rows
+    with (
+        patch("src.server.services.persistence.transfer.get_blob_transfer_mode", return_value=mode),
+    ):
+        result = await restore.restore_to_sandbox("ws-1", _mock_sandbox(), layout=LAYOUT)
+
+    flags = [c.args for c in restore_flag.await_args_list]
+    if mode == "relay":
+        assert result == {"restored": 2, "errors": 0}
+        assert flags == [("ws-1", True), ("ws-1", False)]
+    else:
+        assert result == {"restored": 2, "errors": 2} and flags == [("ws-1", True)]
 
 
 @pytest.mark.asyncio

@@ -25,6 +25,7 @@ from src.server.database.home_workspace import (
     get_home_workspace_id,
     is_home_stand_in_row,
 )
+from src.server.database.workspace_file import workspace_never_backed_up
 from src.server.database.workspace_move import MoveRefused
 from src.server.services.workspace_move import claim_workspace_move
 
@@ -231,6 +232,21 @@ async def test_listings_and_counts_leave_the_stand_in_out(seed_user):
     assert len(
         await workspaces.get_live_workspace_ids_for_computer(cloud, exclude_stand_in=True)
     ) == 1
+
+
+async def test_a_stand_in_no_backup_holds_does_not_keep_the_rest_from_moving(seed_user, db_conn):
+    user_id = seed_user["user_id"]
+    cloud = await _computer(user_id, "Cloud", primary=True)
+    row = await workspaces.create_workspace_on_computer(user_id, "Research", cloud)
+    await home_stand_in.place_home_stand_in(user_id)
+    assert await workspace_never_backed_up(cloud, exclude_stand_in=True) == "Research"
+    await db_conn.execute(
+        "UPDATE workspaces SET files_backed_up_at = NOW() WHERE workspace_id = %s",
+        (row["workspace_id"],),
+    )
+    await db_conn.commit()
+    assert await workspace_never_backed_up(cloud, exclude_stand_in=True) is None
+    assert await workspace_never_backed_up(cloud) is not None
 
 
 async def test_the_stand_in_never_moves(seed_user):

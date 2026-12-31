@@ -156,7 +156,7 @@ async def acquire_sandbox_to_change(
     whose files would answer as this workspace's.
     """
     sandbox, _ = await acquire_sandbox(workspace_id, user_id, cause, reading=reading)
-    async with held_workspace_row(workspace_id) as workspace:
+    async with held_workspace_row(workspace_id, changing=not reading) as workspace:
         yield sandbox, workspace
 
 
@@ -310,12 +310,17 @@ async def _backup_kept(
 
 
 @asynccontextmanager
-async def held_workspace_row(workspace_id: str) -> AsyncIterator[dict[str, Any]]:
+async def held_workspace_row(
+    workspace_id: str, *, changing: bool = False
+) -> AsyncIterator[dict[str, Any]]:
     """The workspace row, read with its folder held until the block ends, for
-    any sandbox work on a path under the folder; a folder mid-move is a 503."""
+    any sandbox work on a path under the folder; a folder mid-move is a 503, and
+    from the move's start for work ``changing`` files there."""
     async with AsyncExitStack() as held:
         try:
-            await held.enter_async_context(workspace_folder_in_use(workspace_id))
+            await held.enter_async_context(
+                workspace_folder_in_use(workspace_id, changing=changing)
+            )
         except WorkspaceFolderMoving as e:
             raise HTTPException(
                 status_code=503, detail=sandbox_unreachable_detail(e)

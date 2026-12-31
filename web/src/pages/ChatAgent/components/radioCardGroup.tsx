@@ -17,6 +17,8 @@ export interface RadioCardOption<V extends string> {
   title: string;
   /** A short line under the title. */
   description?: string;
+  /** In place of the description on a tile: a way out that opens even where the option is held. */
+  link?: { label: string; href: string };
   /** Short facts in place of a sentence, such as a spec's vCPU, RAM and disk, read as one dotted line. */
   facts?: string[];
   /** Beside the title on a card, at the far end of a row. */
@@ -79,10 +81,12 @@ export function RadioCardGroup<V extends string>({
           role="radiogroup"
           aria-labelledby={labelId}
         >
-          {options.map(({ value: id, title, description, facts, note, disabled }, index) => {
+          {options.map(({ value: id, title, description, link, facts, note, disabled }, index) => {
             const selected = value === id;
             const hasFacts = !!facts?.length;
-            const hasDetail = hasFacts || !!description;
+            const hasDetail = hasFacts || !!description || !!link;
+            // Only what is held fades, so its link still reads as one.
+            const heldLink = disabled && !!link;
             const titleId = `${name}-${index}-title`;
             const noteId = `${name}-${index}-note`;
             const detailId = `${name}-${index}-detail`;
@@ -92,7 +96,7 @@ export function RadioCardGroup<V extends string>({
             const titleEl = (
               <span
                 id={titleId}
-                className={cn('font-medium', tiles ? 'truncate pe-[1.125rem] text-[0.8125rem] max-[380px]:text-xs' : 'text-sm', rows && 'w-24 shrink-0')}
+                className={cn('font-medium', tiles ? 'truncate pe-[1.125rem] text-[0.8125rem] max-[420px]:text-xs' : 'text-sm', rows && 'w-24 shrink-0', heldLink && 'opacity-50')}
                 style={{ color: 'var(--color-text-primary)' }}
               >
                 {title}
@@ -146,12 +150,13 @@ export function RadioCardGroup<V extends string>({
                 aria-labelledby={titleId}
                 aria-describedby={describedBy}
                 // A tile's mark sits in its corner, so its line runs the tile's whole width.
-                markClassName={tiles ? 'absolute end-2.5 top-2.5' : rows ? undefined : 'mt-0.5'}
+                markClassName={cn(tiles ? 'absolute end-2.5 top-2.5' : rows ? undefined : 'mt-0.5', heldLink && 'opacity-50')}
                 className={cn(
                   'rounded-lg border transition-colors',
                   tiles ? 'min-w-0' : 'gap-3',
                   rows ? 'items-center px-3 py-2.5 max-sm:[@media(max-height:740px)]:py-0.5' : tiles ? 'items-start px-2.5 py-2' : 'items-start p-3',
                   narrow && '@md:p-2.5',
+                  heldLink && 'opacity-100',
                   !selected && !disabled && 'hover:bg-(--color-bg-subtle)',
                 )}
                 // Selection is carried by neutrals that hold on any fill, the
@@ -163,13 +168,23 @@ export function RadioCardGroup<V extends string>({
                 }}
               >
                 {tiles ? (
-                  <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 flex-1 flex-col max-[380px]:tracking-tight">
                     {titleEl}
                     {note && <span id={noteId} className="truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{note}</span>}
                     {hasDetail && (
                       <span id={detailId} // On a small phone the names stand alone; a note, which says why one is closed, stays.
                         className={note ? 'sr-only' : 'truncate text-xs max-sm:[@media(max-height:740px)]:sr-only'} style={{ color: 'var(--color-text-tertiary)' }}>
-                        {description ?? facts?.join(' · ')}
+                        {link ? (
+                          <a
+                            href={link.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline underline-offset-2 transition-opacity hover:opacity-80"
+                            style={{ color: 'var(--color-text-secondary)' }}
+                          >
+                            {link.label}
+                          </a>
+                        ) : description ?? facts?.join(' · ')}
                       </span>
                     )}
                   </span>

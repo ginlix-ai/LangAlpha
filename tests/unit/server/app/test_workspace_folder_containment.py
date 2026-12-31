@@ -782,7 +782,7 @@ async def test_live_reads_hold_the_folder_until_the_read_ends(computer, route) -
     held = False
 
     @asynccontextmanager
-    async def hold(_workspace_id):
+    async def hold(_workspace_id, **_):
         nonlocal held
         events.append("held")
         held = True

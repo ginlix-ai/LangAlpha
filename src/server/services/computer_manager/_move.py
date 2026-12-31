@@ -22,9 +22,10 @@ import asyncio
 import functools
 import logging
 import shlex
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Literal, Mapping, Optional
+from typing import (
+    Any, Awaitable, Callable, Collection, Dict, Literal, Mapping, Optional,
+)
 
 from psycopg.errors import DeadlockDetected, SerializationFailure
 
@@ -40,9 +41,8 @@ from src.server.database.computer import (
     list_pending_make_primary,
     removal_waits_on,
     take_make_primary_intent,
-    update_computer_activity,
 )
-from src.server.database.sql_fences import MOVE_EARLY_PHASES, MOVE_HEARTBEAT_SECONDS
+from src.server.database.sql_fences import MOVE_EARLY_PHASES
 from src.server.database.workspace import get_workspace_dir_name
 from src.server.database.workspace_file import list_files_over
 from src.server.database.workspace_folders import (
@@ -73,9 +73,11 @@ from src.server.database.workspace_move import (
 )
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.models.computer import ComputerStatus
+from src.server.services.computer_room import room_on
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.services.computer_manager._folders import _run_folder_script
+from src.server.services.computer_manager._move_run import MoveRunMixin, folder_held, running_ref
 from src.server.services.persistence.sync_result import BackupIncomplete, UnsavedFile
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME, restore_cap_bytes
 from src.server.services.background_starts import schedule_start
@@ -101,10 +103,6 @@ _LEFTOVERS_RM_TIMEOUT_S = 300
 # workspace is restored from the mirror, which lacks .git and dependencies.
 # Counted from staging, since the backup before it can outlast the window.
 _PUT_BACK_GIVE_UP_S = 30 * 60
-# How long setting the folder aside waits for a short holder to let it go,
-# such as the backup that runs after every turn, before the move fails busy.
-_FOLDER_HOLD_WAIT_S = 30
-_FOLDER_HOLD_RETRY_S = 0.5
 # Script passes a copy or a delete in place may take to set the folder aside,
 # each resuming where the last stopped: a few minutes, for a large folder.
 _SET_ASIDE_PASSES = 8
@@ -117,31 +115,6 @@ _LEFT_FOLDER_TRY_S = LEFT_FOLDER_RETRY_S * 2 // 3
 _MAKE_PRIMARY_RETRIED = frozenset(
     {"turn_active", "command_running", "busy", "move_in_progress", "target_unreachable"}
 )
-
-
-@asynccontextmanager
-async def _folder_held(computer_id: str, workspace_id: str) -> AsyncIterator[Any]:
-    """The computer's folder lock with this workspace's folder held.
-
-    Both are taken only when free, as a settle takes them, but a move does not
-    come back later as a settle does: it would fail a user who moved right
-    after a turn, while that turn's backup still reads the folder. So it waits
-    a while, letting the folder lock go between tries so a settle can run.
-    """
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _FOLDER_HOLD_WAIT_S
-    while True:
-        async with workspace_folders_lock(computer_id) as conn:
-            if conn is None:
-                busy = "the folder lock is busy"
-            elif await hold_workspace_folder(conn, workspace_id):
-                yield conn
-                return
-            else:
-                busy = "a file change holds the folder"
-        if loop.time() >= deadline:
-            raise ComputerBusyError(busy)
-        await asyncio.sleep(_FOLDER_HOLD_RETRY_S)
 
 
 def _leftovers_folder(move_id: str) -> str:
@@ -173,13 +146,6 @@ async def _clear_move_folder(
     raise RuntimeError(f"setting the folder aside outlasted {_SET_ASIDE_PASSES} passes")
 
 
-def _running_ref(computer: Optional[Mapping[str, Any]]) -> Optional[str]:
-    """The sandbox to reach, only while the computer is running one."""
-    if computer is None or computer.get("status") != ComputerStatus.RUNNING:
-        return None
-    return str(computer["provider_ref"]) if computer.get("provider_ref") else None
-
-
 def _run_claimed_move(
     manager: "WorkspaceMoveMixin",
     move: Mapping[str, Any],
@@ -195,17 +161,21 @@ def _run_claimed_move(
     schedule_start(f"workspace-move:{move['move_id']}", run)
 
 
-async def _check_target_takes(workspace_id: str, target_computer_id: str) -> None:
-    """Refuse a backup holding a file the target could never be given, where
-    no other copy stays. Asked of the backup, not the folder: it may hold a
-    file this computer never laid.
+async def _check_target_takes(
+    workspace_id: str, target_computer_id: str, leaving: Collection[str] = ()
+) -> None:
+    """Refuse a backup holding a file the target could never be given, besides
+    those its owner is ``leaving``. Asked of the backup, not the folder: it may
+    hold a file this computer never laid.
 
     Raises:
         BackupIncomplete: naming those files.
     """
     target = await get_computer(target_computer_id)
     cap = restore_cap_bytes(target["kind"] if target else None)
-    over = [] if cap is None else await list_files_over(workspace_id, cap)
+    over = [] if cap is None else [
+        f for f in await list_files_over(workspace_id, cap) if f[0] not in leaving
+    ]
     if over:
         raise BackupIncomplete(
             f"{len(over)} file(s) of workspace {workspace_id} are over the {cap} "
@@ -214,67 +184,8 @@ async def _check_target_takes(workspace_id: str, target_computer_id: str) -> Non
         )
 
 
-class WorkspaceMoveMixin:
+class WorkspaceMoveMixin(MoveRunMixin):
     """Workspace moves for ComputerManager."""
-
-    move_heartbeat_s: float = MOVE_HEARTBEAT_SECONDS
-
-    @asynccontextmanager
-    async def _move_heartbeat(
-        self, move_id: str, runner_id: str, source_id: str
-    ) -> AsyncIterator[asyncio.Event]:
-        """Keep the move's row fresh and its source computer awake while it runs.
-
-        The idle sweep reads the computer's activity stamp, and a stop between
-        the backup and the commit would leave nothing to put the folder back
-        on. Stops once the row no longer answers to this runner, and sets the
-        event it yields.
-        """
-        lost = asyncio.Event()
-
-        async def renew() -> None:
-            while True:
-                try:
-                    await update_computer_activity(source_id)
-                except Exception as e:
-                    logger.warning("Could not keep computer %s awake: %s", source_id, e)
-                await asyncio.sleep(self.move_heartbeat_s)
-                try:
-                    if not await heartbeat_workspace_move(move_id, runner_id):
-                        logger.warning("Move %s is no longer this runner's", move_id)
-                        lost.set()
-                        return
-                except Exception as e:
-                    logger.warning("Could not renew move %s: %s", move_id, e)
-
-        task = asyncio.create_task(renew())
-        try:
-            yield lost
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-
-    @staticmethod
-    async def _unless_lost(work: Awaitable[Any], lost: asyncio.Event) -> bool:
-        """Await ``work``; False, with it cancelled, once the move stops being ours.
-
-        A cancelled move learns of it at its next write to the row, and a
-        backup can run for minutes holding the source's decision lock, which a
-        new move or a spec change there would wait on.
-        """
-        task = asyncio.ensure_future(work)
-        waiter = asyncio.ensure_future(lost.wait())
-        try:
-            await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            for pending in (task, waiter):
-                if not pending.done():
-                    pending.cancel()
-            await asyncio.gather(task, waiter, return_exceptions=True)
-        if task.cancelled():
-            return False
-        task.result()
-        return True
 
     async def make_primary(
         self,
@@ -305,6 +216,25 @@ class WorkspaceMoveMixin:
                 which could hold neither Home nor new workspaces, or
                 ``superseded`` for an intent another choice ended.
         """
+        move = await self._claim_home_move(
+            user_id, computer_id, from_backup=from_backup, removal=removal,
+            intent_taken_at=intent_taken_at,
+        )
+        if move is not None:
+            _run_claimed_move(self, move, then)
+        return move
+
+    async def _claim_home_move(
+        self,
+        user_id: str,
+        computer_id: str,
+        *,
+        from_backup: Optional[bool] = None,
+        removal: Optional[RemovalClaim] = None,
+        intent_taken_at: Optional[str] = None,
+        step_of: Optional[Mapping[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """``make_primary`` short of running Home's move, which the caller does."""
         from src.server.services.ssh_tunnel_reach import computer_unreachable
 
         if await computer_unreachable(await get_computer(computer_id)):
@@ -328,9 +258,8 @@ class WorkspaceMoveMixin:
             removal=removal,
             expected_source=expected_source,
             intent_taken_at=intent_taken_at,
+            step_of=step_of,
         )
-
-        _run_claimed_move(self, move, then)
         logger.info(
             "Accepted Home's move %s to computer %s for user %s",
             move["move_id"],
@@ -443,8 +372,12 @@ class WorkspaceMoveMixin:
                 "Move %s of workspace %s failed", move["move_id"], move["workspace_id"]
             )
 
-    async def _run_move(self, move: Mapping[str, Any]) -> None:
-        """Back up, set aside and commit under the source's decision lock.
+    async def _run_move(
+        self, move: Mapping[str, Any], *, leaving: Optional[Collection[str]] = None
+    ) -> bool:
+        """Back up, set aside and commit under the source's decision lock;
+        whether it committed, which a cancelled one did not. ``leaving`` are the
+        paths its owner agreed may stay behind, for one whose report they read.
 
         The lock keeps a spec change or a retirement from rebuilding the source
         mid-move, which would lay the folder again from the mirror. Whatever
@@ -454,7 +387,9 @@ class WorkspaceMoveMixin:
         runner = str(move["runner_id"])
         source = str(move["source_computer_id"])
         from_backup = bool(move.get("from_backup"))
-        async with self._move_heartbeat(move_id, runner, source) as lost:
+        async with self._move_heartbeat(
+            move_id, runner, source, heartbeat_workspace_move
+        ) as lost:
             try:
                 session = (
                     None
@@ -467,7 +402,7 @@ class WorkspaceMoveMixin:
                     staged = (
                         await self._stage_from_backup(move)
                         if from_backup
-                        else await self._back_up_and_set_aside(move, session, lost)
+                        else await self._back_up_and_set_aside(move, session, lost, leaving)
                     )
                     committed = await self._commit_move(staged) if staged else None
             except BaseException as exc:
@@ -475,6 +410,7 @@ class WorkspaceMoveMixin:
                 raise
             if committed is not None:
                 await self._finish_committed_move(committed)
+        return committed is not None
 
     async def _wake_move_source(self, source: str, user_id: str) -> Any:
         try:
@@ -487,7 +423,11 @@ class WorkspaceMoveMixin:
         return session
 
     async def _back_up_and_set_aside(
-        self, move: Mapping[str, Any], session: Any, lost: asyncio.Event
+        self,
+        move: Mapping[str, Any],
+        session: Any,
+        lost: asyncio.Event,
+        leaving: Optional[Collection[str]] = None,
     ) -> Optional[Dict[str, Any]]:
         """The staged row once the folder is backed up and out of its name; None if not ours."""
         move_id = str(move["move_id"])
@@ -497,14 +437,19 @@ class WorkspaceMoveMixin:
         if await advance_workspace_move(move_id, runner, "backing_up") is None:
             return None
         computer = await get_computer(source)
-        provider_ref = _running_ref(computer)
+        provider_ref = running_ref(computer)
         if provider_ref is None:
             raise MoveSourceUnavailable(f"computer {source} is not running")
+        # A file change let in before the claim ends before the files are read;
+        # one after it is refused (``held_workspace_row``).
+        async with folder_held(source, workspace_id):
+            pass
         back_up = functools.partial(
             self.backup_project_files,
             workspace_id,
             computer_id=source,
             strict=True,
+            whole_history=True,
             expected_sandbox_id=provider_ref,
             session=session,
         )
@@ -518,16 +463,24 @@ class WorkspaceMoveMixin:
         # A sandbox about to be removed takes the leftovers with it; an
         # owner's machine keeps the folder.
         source_goes = removal_waits_on(computer, move_id) and not owner_machine
-        first = back_up_last_copy() if source_goes else back_up()
+        first = back_up_last_copy() if source_goes else back_up(leaving=leaving)
         if not await self._unless_lost(first, lost):
             return None
+        if leaving is not None and not source_goes:
+            # A step of a whole computer's move, whose owner read a report
+            # made before this backup.
+            target = str(move["target_computer_id"])
+            await _check_target_takes(workspace_id, target, leaving)
+            room = await room_on(target, [workspace_id])
+            if room is not None and room.short:
+                raise MoveRefused("target_full")
         return await self._set_folder_aside(
             move,
             session.sandbox.runtime,
             computer.get("root_dir") or DEFAULT_ROOT_DIR,
             back_up_last_copy,
             lost,
-            owner_machine=owner_machine,
+            keep_whole=owner_machine or bool(leaving),
             source_goes=source_goes,
         )
 
@@ -544,7 +497,7 @@ class WorkspaceMoveMixin:
         workspace_id = str(move["workspace_id"])
         if await advance_workspace_move(move_id, runner, "backing_up") is None:
             return None
-        async with _folder_held(str(move["source_computer_id"]), workspace_id) as conn:
+        async with folder_held(str(move["source_computer_id"]), workspace_id) as conn:
             folder = await get_workspace_dir_name(workspace_id, conn=conn)
             if not folder or not is_top_level(folder):
                 raise ComputerBusyError(f"the folder is mid-move ({folder!r})")
@@ -560,7 +513,7 @@ class WorkspaceMoveMixin:
         back_up: Callable[..., Awaitable[bool]],
         lost: asyncio.Event,
         *,
-        owner_machine: bool,
+        keep_whole: bool,
         source_goes: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Move the folder under ``_internal/leftovers`` on the source.
@@ -571,14 +524,15 @@ class WorkspaceMoveMixin:
         row the sweep rolls back, and a cancel can no longer reach a move whose
         folder may be gone. ``source_goes`` is a source removed once this
         commits, its leftovers with it. ``back_up`` is called only where the
-        backup is then all that is kept (``last_copy``).
+        backup is then all that is kept (``last_copy``), which is never
+        done where ``keep_whole``: the backup lacks what the folder has.
         """
         move_id = str(move["move_id"])
         runner = str(move["runner_id"])
         workspace_id = str(move["workspace_id"])
         away = _leftovers_folder(move_id)
         tombstone = f"move-{move_id}"
-        async with _folder_held(str(move["source_computer_id"]), workspace_id) as conn:
+        async with folder_held(str(move["source_computer_id"]), workspace_id) as conn:
             folder = await get_workspace_dir_name(workspace_id, conn=conn)
             if not folder or not is_top_level(folder):
                 raise ComputerBusyError(f"the folder is mid-move ({folder!r})")
@@ -596,9 +550,10 @@ class WorkspaceMoveMixin:
             moved = await _clear_move_folder(
                 runtime, root, tombstone, folder, "copy", workspace_id=workspace_id
             )
-            if moved is _NO_ROOM and owner_machine:
-                # The backup lacks what may exist nowhere else (.git,
-                # dependencies), so on its owner's machine the folder stays
+            if moved is _NO_ROOM and keep_whole:
+                # On its owner's machine what the backup lacks may exist
+                # nowhere else (dependencies), and files the owner agreed to
+                # leave were to stay on the old computer. The folder stays
                 # whole under its name, and the rollback finds it there.
                 raise MoveNoRoom(
                     f"no room on computer {move['source_computer_id']} "
@@ -718,7 +673,7 @@ class WorkspaceMoveMixin:
         computer = await get_computer(source)
         if computer is None or computer.get("status") == ComputerStatus.DELETED:
             return "never"
-        if _running_ref(computer) is None:
+        if running_ref(computer) is None:
             try:
                 with computer_cause("move"):
                     await self.wake_computer(source, user_id=str(row["user_id"]))
@@ -726,7 +681,7 @@ class WorkspaceMoveMixin:
                 logger.warning("Could not start computer %s to put a folder back: %s", source, e)
                 return "later"
             computer = await get_computer(source)
-        provider_ref = _running_ref(computer)
+        provider_ref = running_ref(computer)
         if provider_ref is None:
             return "later"
         root = computer.get("root_dir") or DEFAULT_ROOT_DIR
@@ -791,7 +746,7 @@ class WorkspaceMoveMixin:
         Best effort: the database already denies a retired grant, and a stopped
         computer reads its map afresh when it starts.
         """
-        provider_ref = _running_ref(computer)
+        provider_ref = running_ref(computer)
         if provider_ref is None:
             return
         from src.server.services.egress.session_binding import refresh_computer_grant_map
@@ -879,7 +834,7 @@ class WorkspaceMoveMixin:
             return
         source = str(row["source_computer_id"])
         computer = await get_computer(source)
-        provider_ref = _running_ref(computer)
+        provider_ref = running_ref(computer)
         if provider_ref is None:
             return
         root = computer.get("root_dir") or DEFAULT_ROOT_DIR
@@ -949,7 +904,7 @@ class WorkspaceMoveMixin:
             return
         source = str(row["source_computer_id"])
         computer = await get_computer(source)
-        provider_ref = _running_ref(computer)
+        provider_ref = running_ref(computer)
         if provider_ref is None:
             return
         root = computer.get("root_dir") or DEFAULT_ROOT_DIR

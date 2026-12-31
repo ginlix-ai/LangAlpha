@@ -30,6 +30,7 @@ import { invalidateMachine, invalidateMachineStorage, useComputerProviders, useC
 import { useTierQuota } from '../hooks/useTierQuota';
 import { useResizeParam } from '../hooks/useMediumAction';
 import ChangeSpecDialog from './ChangeSpecDialog';
+import { ComputerMoveOutcomes } from './ComputerMoveOutcomes';
 import ComputersDialog from './ComputersDialog';
 import { useForgetRecoveredDismissals } from './DiskWarning';
 import { specErrorFiles, specErrorFrom, specErrorFromOutcome, type SpecError } from './specErrors';
@@ -218,6 +219,7 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
           a page with none of them mounted, such as a chat on a phone, which
           is where make-primary's move of Home can end. */}
       <WorkspaceMoveOutcomes />
+      <ComputerMoveOutcomes computers={computers} />
     </>
   );
 }

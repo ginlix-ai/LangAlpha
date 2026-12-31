@@ -15,6 +15,7 @@ from src.server.services.workspace_entitlements import WorkspaceEntitlementsMixi
 from src.server.services.computer_manager._types import MachineState
 from src.server.services.computer_manager._bringup import BringUpMixin
 from src.server.services.computer_manager._catch_up import CatchUpMixin
+from src.server.services.computer_manager._computer_move import ComputerMoveMixin
 from src.server.services.computer_manager._machine_backup import MachineBackupMixin
 from src.server.services.computer_manager._folders import FolderSettleMixin
 from src.server.services.computer_manager._lifecycle import SessionLifecycleMixin
@@ -53,6 +54,7 @@ class ComputerManager(
     ComputerSpecMixin,
     ComputerResizeCopyMixin,
     ComputerKindMoveMixin,
+    ComputerMoveMixin,
     ComputerRepairMixin,
     WorkspaceMoveMixin,
     WorkspaceEntitlementsMixin,

@@ -1,0 +1,260 @@
+/**
+ * Moving a whole computer, from the dialog's side: what each press asks of the
+ * server, the way past each refusal, and that how a move ended is told once,
+ * by the dialog where it shows and by a toast where it does not.
+ */
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+
+import { ApiError } from '@/api/client';
+import i18n from '@/i18n';
+import { runAuthResets } from '@/lib/authResets';
+import { queryKeys } from '@/lib/queryKeys';
+import { renderWithProviders } from '@/test/utils';
+import type { Computer, ComputerMove, ComputerMoveReport } from '@/types/api';
+
+vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
+vi.mock('../../utils/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/api')>()),
+  getComputers: vi.fn(),
+  getComputerProviders: vi.fn(),
+  getComputerMove: vi.fn(),
+  getComputerMoveNeeds: vi.fn(),
+  moveComputer: vi.fn(),
+  goOnWithComputerMove: vi.fn(),
+  cancelComputerMove: vi.fn(),
+}));
+
+import { toast } from '@/components/ui/use-toast';
+import * as api from '../../utils/api';
+import { ComputerMoveOutcomes } from '../ComputerMoveOutcomes';
+import MoveComputerDialog from '../MoveComputerDialog';
+
+const G = 2 ** 30;
+const mock = api as unknown as Record<string, Mock>;
+const t = (key: string, o?: Record<string, unknown>) => i18n.t(`computers:computer.move.${key}`, o);
+
+function computer(computer_id: string, name: string, o: Partial<Computer> = {}): Computer {
+  return {
+    computer_id, user_id: 'u1', kind: 'daytona', name, status: 'running', resource_tier: 'standard', is_always_on: false,
+    is_primary: false, workspace_count: 2, root_dir: '/home/workspace', provider_ref: 'sbx', spec_change: null, ssh: null, ...o,
+  };
+}
+const ALPHA = computer('a', 'Alpha');
+const BETA = computer('b', 'Beta');
+
+function move(phase: ComputerMove['phase'], o: Partial<ComputerMove> = {}): ComputerMove {
+  return {
+    move_id: 'm1', source_computer_id: 'a', target_computer_id: 'b', target_kind: null, target_name: null, target_tier: null,
+    back: false, from_backup: false, phase, done_count: 0, total_count: 2, report: null, error: null, backup_at: null,
+    created_at: '2026-12-31T00:00:00Z', finished_at: null, ...o,
+  };
+}
+function report(o: Partial<ComputerMoveReport> = {}): ComputerMoveReport {
+  return { unsaved: [], unsaved_count: 0, packages: [], outside: [], left_out: [], needs_bytes: G, has_bytes: 10 * G, backup_at: null, ...o };
+}
+const refusal = (detail: Record<string, unknown>) =>
+  new ApiError('Request failed with status code 409', 'ERR_BAD_REQUEST', { status: 409, data: { detail }, headers: {} } as never);
+
+let server: ComputerMove | null;
+let computers: Computer[];
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const show = (c = ALPHA, props = {}) => renderWithProviders(<MoveComputerDialog computer={c} onClose={vi.fn()} {...props} />);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  runAuthResets();
+  server = null;
+  computers = [ALPHA, BETA];
+  mock.getComputers.mockImplementation(async () => ({ computers, total: computers.length }));
+  mock.getComputerProviders.mockResolvedValue({ providers: [], default: 'daytona' });
+  mock.getComputerMove.mockImplementation(async () => server);
+  mock.getComputerMoveNeeds.mockResolvedValue({ new_bytes: G, beside_bytes: G });
+  mock.moveComputer.mockImplementation(async () => (server = move('backing_up')));
+  mock.goOnWithComputerMove.mockImplementation(async () => (server = move('moving')));
+});
+
+describe('MoveComputerDialog', () => {
+  it('names what is running and stops it only on a second word', async () => {
+    mock.moveComputer.mockRejectedValueOnce(refusal({ code: 'turn_active', message: 'x', running: [{ thread_id: 't', title: 'Morning brief' }] }));
+    show();
+    await screen.findByText('Beta');
+    press(t('continue'));
+    expect(await screen.findByText('Morning brief')).toBeInTheDocument();
+    press(t('stopChats', { count: 1 }));
+    await screen.findByText(t('backingUp'));
+    expect(mock.moveComputer.mock.calls.map((c) => [c[1], c[2].stopRunning])).toEqual([
+      [{ computer_id: 'b' }, false], [{ computer_id: 'b' }, true],
+    ]);
+  });
+
+  it('holds a computer with too little free disk, saying how much', async () => {
+    computers = [ALPHA, { ...BETA, disk: { used_bytes: 9 * G, total_bytes: 10 * G, free_bytes: G, level: 'ok' } as never }];
+    mock.getComputerMoveNeeds.mockResolvedValue({ new_bytes: 3 * G, beside_bytes: 3 * G });
+    show();
+    expect(await screen.findByText(t('noRoom', { needs: '3 GB', free: '1 GB' }))).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Beta' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('continue') })).toBeDisabled();
+  });
+
+  it('goes on without the files the report names, and only as many as it named', async () => {
+    server = move('ready', { report: report({ unsaved_count: 2, unsaved: [{ workspace_id: 'w', workspace: 'research', path: 'live/feed.db', reason: 'changed' }] }) });
+    show({ ...ALPHA, move: move('ready') });
+    fireEvent.click(await screen.findByRole('button', { name: t('without', { count: 2 }) }));
+    await waitFor(() => expect(mock.goOnWithComputerMove).toHaveBeenCalledWith('a', 'm1', 2, false));
+  });
+
+  it('never offers to go on where the files do not fit', async () => {
+    server = move('ready', { report: report({ needs_bytes: 11.2 * G, has_bytes: 10 * G }) });
+    show({ ...ALPHA, move: move('ready') });
+    expect(await screen.findByText(t('noRoom', { needs: '12 GB', free: '10 GB' }))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: i18n.t('workspace.move.submit') })).toBeNull();
+    press(t('chooseAnother'));
+    expect(await screen.findByRole('radio', { name: 'Beta' })).toBeInTheDocument();
+  });
+
+  it('says a shortage of a hair as one', async () => {
+    server = move('ready', { report: report({ needs_bytes: 5 * G + 1, has_bytes: 5 * G }) });
+    show({ ...ALPHA, move: move('ready') });
+    expect(await screen.findByText(t('noRoom', { needs: '5.1 GB', free: '5 GB' }))).toBeInTheDocument();
+  });
+
+  it('shows a report the row had not heard of, until it is left for another choice', async () => {
+    server = move('ready', { report: report({ needs_bytes: 12 * G }) });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: t('chooseAnother') }));
+    expect(await screen.findByRole('radio', { name: 'Beta' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: t('chooseAnother') })).toBeNull();
+  });
+
+  it('drops what was refused of one move once another takes its place', async () => {
+    server = move('ready', { report: report() });
+    mock.goOnWithComputerMove.mockRejectedValueOnce(refusal({ code: 'turn_active', message: 'x', running: [{ thread_id: 't', title: 'Morning brief' }] }));
+    const { queryClient } = show({ ...ALPHA, move: move('ready') });
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('workspace.move.submit') }));
+    await screen.findByText('Morning brief');
+    server = move('ready', { move_id: 'm2', report: report() });
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.computers.moves() }));
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('workspace.move.submit') }));
+    await waitFor(() => expect(mock.goOnWithComputerMove).toHaveBeenLastCalledWith('a', 'm2', 0, false));
+  });
+
+  it('offers the last backup of a computer it cannot reach', async () => {
+    mock.moveComputer.mockRejectedValueOnce(refusal({ code: 'source_unavailable', message: 'x', backup_at: '2026-12-30T00:00:00Z' }));
+    show();
+    await screen.findByText('Beta');
+    press(t('continue'));
+    fireEvent.click(await screen.findByRole('button', { name: t('useBackup') }));
+    await waitFor(() => expect(mock.moveComputer).toHaveBeenLastCalledWith('a', { computer_id: 'b' }, { fromBackup: true, stopRunning: false }));
+  });
+
+  it('moves back to the computer the last move left', async () => {
+    show({ ...ALPHA, kept: { kind: 'e2b', until: '2027-01-07T00:00:00Z' } }, { back: true });
+    press(t('continue'));
+    await waitFor(() => expect(mock.moveComputer).toHaveBeenCalledWith('a', { back: true }, expect.anything()));
+  });
+
+  const E2B = { kind: 'e2b', default_name: 'Cloud', allowed: true, tiers: [
+    { tier: 'standard', cpu: 1, memory_gib: 1, disk_gib: 5 }, { tier: 'performance', cpu: 2, memory_gib: 4, disk_gib: 20 },
+  ] };
+
+  it('holds a new computer where the plan has no other provider', async () => {
+    mock.getComputerProviders.mockResolvedValue({ providers: [{ ...E2B, allowed: false }], default: 'daytona' });
+    show();
+    expect(await screen.findByText(i18n.t('workspace.quotaNotOnPlan'))).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: i18n.t('computer.newComputer') })).toBeDisabled();
+  });
+
+  it('starts a new computer at the size of the one it takes over from', async () => {
+    mock.getComputerProviders.mockResolvedValue({ providers: [E2B], default: 'daytona' });
+    const medium = { ...ALPHA, resource_tier: 'performance' as const };
+    computers = [medium];
+    show(medium);
+    await screen.findByText(i18n.t('computer.newComputer'));
+    press(t('continue'));
+    const form = await screen.findByRole('textbox');
+    expect(form).toHaveValue('Alpha');
+    fireEvent.click(screen.getAllByRole('button', { name: t('continue') }).at(-1)!);
+    await waitFor(() => expect(mock.moveComputer).toHaveBeenCalledWith(
+      'a', { new: { kind: 'e2b', name: 'Alpha', resource_tier: 'performance' } }, expect.anything(),
+    ));
+  });
+
+  it('asks again for the computer already made for it, once some of it is there', async () => {
+    computers = [ALPHA, BETA];
+    server = move('moving', { target_kind: 'e2b', target_name: 'Beta' });
+    show({ ...ALPHA, kind: 'ssh', move: server });
+    await screen.findByText(t('moving'));
+    server = { ...server, phase: 'failed', error: { code: 'unknown', message: 'It stopped.', workspace_name: null } };
+    await screen.findByText('It stopped.', undefined, { timeout: 3000 });
+    press(t('tryAgain'));
+    await waitFor(() => expect(mock.moveComputer).toHaveBeenCalledWith('a', { computer_id: 'b' }, expect.anything()));
+  });
+
+  it('stays, and says so, when a cancel fails', async () => {
+    const onClose = vi.fn();
+    server = move('ready', { report: report() });
+    mock.cancelComputerMove.mockRejectedValueOnce(refusal({ code: 'x', message: 'Not now.' }));
+    show({ ...ALPHA, move: server }, { onClose });
+    await screen.findByText(t('saved'));
+    press(i18n.t('common.cancel'));
+    expect(await screen.findByText('Not now.')).toBeInTheDocument();
+    expect(mock.cancelComputerMove).toHaveBeenCalledWith('a', 'm1');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('starts from the choices again after a move that ended before it opened', async () => {
+    server = move('failed', { error: { code: 'unknown', message: 'Old news', workspace_name: null } });
+    show({ ...ALPHA, move: server });
+    expect(await screen.findByRole('radio', { name: 'Beta' })).toBeInTheDocument();
+    expect(screen.queryByText('Old news')).toBeNull();
+  });
+});
+
+describe('ComputerMoveOutcomes', () => {
+  const poll = async (next: ComputerMove) => {
+    server = next;
+    await act(async () => { await new Promise((r) => setTimeout(r, 1700)); });
+  };
+
+  it('tells an ending once, however many are mounted', async () => {
+    server = move('moving');
+    const rows = [{ ...ALPHA, move: move('moving') }, BETA];
+    renderWithProviders(<><ComputerMoveOutcomes computers={rows} /><ComputerMoveOutcomes computers={rows} /></>);
+    await waitFor(() => expect(mock.getComputerMove).toHaveBeenCalled());
+    await poll(move('done'));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({ title: i18n.t('workspace.move.done', { computer: 'Beta' }), description: 'Alpha' });
+  });
+
+  it('tells of a report that came back a second time', async () => {
+    server = move('ready', { report: report() });
+    const rows = [{ ...ALPHA, move: move('ready') }, BETA];
+    const { queryClient } = renderWithProviders(<ComputerMoveOutcomes computers={rows} />);
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    server = move('moving');
+    await act(() => queryClient.refetchQueries());
+    await poll(move('ready', { report: report({ unsaved_count: 1 }) }));
+    expect(toast).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells an ending that came while no page here could', async () => {
+    server = move('moving');
+    const first = renderWithProviders(<ComputerMoveOutcomes computers={[{ ...ALPHA, move: move('moving') }, BETA]} />);
+    await waitFor(() => expect(mock.getComputerMove).toHaveBeenCalled());
+    first.unmount();
+    server = move('done');
+    renderWithProviders(<ComputerMoveOutcomes computers={[{ ...ALPHA, move: move('done') }, BETA]} />);
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+  });
+
+  it('leaves it to the dialog that shows it', async () => {
+    server = move('moving');
+    const row = { ...ALPHA, move: move('moving') };
+    renderWithProviders(<><ComputerMoveOutcomes computers={[row, BETA]} /><MoveComputerDialog computer={row} onClose={vi.fn()} /></>);
+    await screen.findByText(t('moving'));
+    await poll(move('failed', { error: { code: 'start_failed', message: 'It did not start.', workspace_name: null } }));
+    expect(screen.getByText('It did not start.')).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
+});

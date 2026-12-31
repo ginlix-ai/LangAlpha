@@ -55,6 +55,12 @@ _STREAM_TIMEOUT_S = 60 * 60
 # Pausing snapshots memory at about 4 s per GiB, so the largest tier needs more
 # than a plain request gets.
 _PAUSE_TIMEOUT_S = 180
+_END_PROCESSES = (
+    'cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup | tail -n1); '
+    'for p in $(cat "$cg/cgroup.procs"); do '
+    'case "$p:$(cat /proc/$p/comm 2>/dev/null)" in '
+    '1:*|$$:*|$PPID:*|*:envd|*:systemd*) ;; *) kill -9 "$p" 2>/dev/null ;; esac; done; true'
+)
 # The stop's one exec that ends the computer's jobs before the pause: a TERM
 # grace of 3 s, and the round trip.
 _END_JOBS_TIMEOUT_S = 30
@@ -172,6 +178,19 @@ class E2BRuntime(ExecSessionRuntime):
         self._sandbox = None
         self._state = RuntimeState.STOPPED
         self._alive_until = 0.0
+
+    async def end_processes(self) -> None:
+        """Kill everything a command left running, since a pause keeps it: a
+        paused sandbox is started for it and paused again. Commands run in
+        envd's own cgroup, and envd is the one to leave."""
+        paused = await self.refresh_state() is RuntimeState.STOPPED
+        if paused:
+            await self.start()
+        try:
+            await self.exec(_END_PROCESSES, timeout=30)
+        finally:
+            if paused:
+                await self.stop()
 
     async def _end_jobs(self) -> None:
         """End the computer's detached jobs before a pause, which keeps every

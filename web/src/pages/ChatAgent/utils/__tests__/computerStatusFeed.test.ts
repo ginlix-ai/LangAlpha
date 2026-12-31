@@ -35,6 +35,14 @@ describe('computer status from the user feed', () => {
     expect(invalidated(client, queryKeys.computers.storage(OTHER))).toBe(false);
   });
 
+  it('reads a move again when its computer stops, as one gone on with elsewhere does', () => {
+    const client = seeded();
+    for (const id of [ID, OTHER]) client.setQueryData(queryKeys.computers.move(id), null);
+    applyComputerStatusEvent(client, { computer_id: ID, status: 'stopped' });
+    expect(invalidated(client, queryKeys.computers.move(ID))).toBe(true);
+    expect(invalidated(client, queryKeys.computers.move(OTHER))).toBe(false);
+  });
+
   it('reads the lists again for a report, and nothing a machine coming up changes', () => {
     const client = seeded();
     client.setQueryData(queryKeys.computers.lists(), []);
@@ -45,8 +53,10 @@ describe('computer status from the user feed', () => {
 
   it('reads all of it again on a resync, for every machine', () => {
     const client = seeded();
+    client.setQueryData(queryKeys.computers.move(ID), null);
     resyncComputers(client);
     for (const key of RUNNING_READS) expect(invalidated(client, key)).toBe(true);
     expect(invalidated(client, queryKeys.computers.storage(OTHER))).toBe(true);
+    expect(invalidated(client, queryKeys.computers.move(ID))).toBe(true);
   });
 });
