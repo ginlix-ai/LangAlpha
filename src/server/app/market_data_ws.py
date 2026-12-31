@@ -6,8 +6,9 @@ the client as a consumer of the MarketDataFeed.  Messages
 from the shared upstream connection are forwarded to each client based
 on their symbol subscriptions.
 
-WS ticks are also written into the Redis OHLCV cache so that REST
-reads always reflect near-real-time data (WS-fed cache).
+Minute ticks are also written into the Redis OHLCV cache so that REST
+reads always reflect near-real-time data (WS-fed cache). Second ticks are
+only forwarded.
 
 The entire router is only registered when ``LANGALPHA_DATA_ENABLED`` is
 true (i.e. ``LANGALPHA_DATA_URL`` is set): see ``src/packs/finance/pack.py``.
@@ -76,9 +77,11 @@ router = APIRouter()
 
 _ALLOWED_MARKETS = {"stock", "index"}
 
-# Map WS interval param → cache interval key
-_WS_INTERVAL_TO_CACHE: dict[str, str] = {
-    "second": "1s",
+# The WS intervals a client may ask for → the cache interval their ticks are
+# written under. None: not cached. Nothing serves second bars from the cache,
+# and a flush rewrites its whole series, which grows for as long as it is watched.
+_WS_INTERVAL_TO_CACHE: dict[str, Optional[str]] = {
+    "second": None,
     "minute": "1min",
 }
 
@@ -180,11 +183,6 @@ def _watch_failed(user_id: str, error: Optional[BaseException]) -> None:
 _backfill_done: dict[str, str] = {}  # cache_key → data_date
 _backfill_in_progress: set[str] = set()
 
-# Intervals whose cache gets a REST backfill on the first WS tick. The 1s
-# cache is deliberately NOT backfilled: with the 1s chart interval removed,
-# no REST provider serves second bars — the 1s key is a live tick buffer only.
-_BACKFILL_INTERVALS = {"1min"}
-
 # Periodic cleanup of stale entries in module-level dicts
 _CLEANUP_INTERVAL = 60.0  # seconds between cleanup sweeps
 _FLUSH_RETENTION = 24 * 3600.0  # drop idle _last_flush entries after a day
@@ -205,9 +203,9 @@ def _cleanup_stale_entries() -> None:
         _backfill_done.pop(k, None)
         _last_flush.pop(k, None)
 
-    # 1s-interval keys never enter _backfill_done (backfill is 1min-only), so
-    # prune _last_flush by its own idle age too or it grows one entry per
-    # distinct 1s-streamed instrument for the process lifetime.
+    # A key whose backfill never landed is not in _backfill_done, so prune
+    # _last_flush by its own idle age too or it grows one entry per such
+    # instrument for the process lifetime.
     idle = [k for k, t in _last_flush.items() if now - t > _FLUSH_RETENTION]
     for k in idle:
         _last_flush.pop(k, None)
@@ -658,13 +656,13 @@ def _buffer_tick(
     )
 
     # Mark in-progress synchronously to prevent double-backfill from rapid ticks
-    if is_first_write and cache_interval in _BACKFILL_INTERVALS:
+    if is_first_write:
         _backfill_in_progress.add(cache_key)
 
     async def _do_flush():
         await _flush_to_redis(cache_key, bars_to_flush, flush_tiers)
-        # On first write (cache was empty), trigger REST backfill for supported intervals
-        if is_first_write and cache_interval in _BACKFILL_INTERVALS:
+        # On first write (cache was empty), trigger REST backfill
+        if is_first_write:
             await _backfill_from_rest(cache_key, bar["symbol"], market, cache_interval, user_id)
 
     spawn_bg_task(_do_flush())
@@ -689,7 +687,8 @@ async def ws_market_data_proxy(
 
     ``?format=cmdp`` switches THIS client's outbound frames to CMDP protocol
     frames; the default is the legacy raw upstream passthrough. The Redis cache
-    write is unaffected by this choice — it is always the canonical record.
+    write of a minute feed is unaffected by this choice: it is always the
+    canonical record.
     """
 
     if market not in _ALLOWED_MARKETS:
@@ -767,9 +766,13 @@ async def ws_market_data_proxy(
                         consumer_id, _msg_count,
                         raw_msg[:300] if isinstance(raw_msg, str) else str(raw_msg)[:300],
                     )
-                # Map the bar once; both the outbound frame (cmdp clients) and the
-                # Redis cache write derive from this single protocol entry.
-                entry = to_protocol_record(bar, market, interval) if bar is not None else None
+                # Map the bar once, and only for a reader: both the outbound frame
+                # (cmdp clients) and the Redis cache write derive from this single
+                # protocol entry.
+                entry = (
+                    to_protocol_record(bar, market, interval)
+                    if bar is not None and (cmdp or cache_interval) else None
+                )
                 await websocket.send_text(_outbound_frame(raw_msg, entry, cmdp))
                 safe_add(ws_messages_sent, 1, _ws_labels)
 

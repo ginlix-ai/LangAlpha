@@ -62,13 +62,13 @@ class TestCacheSerializer:
         regardless of client format. Hold the throttle so the tick stays in the
         pending buffer and no flush task is scheduled (keeps the test
         event-loop-free)."""
-        key = mod._cache_key_for("AAPL", "stock", "1s")
+        key = mod._cache_key_for("AAPL", "stock", "1min")
         entry = mod.to_protocol_record(_PARSED, "stock", "second")
         mod._pending_bars.pop(key, None)
         # last flush "in the future" → now - last < interval → throttled hold
         mod._last_flush[key] = _time.monotonic() + 100.0
         try:
-            mod._buffer_tick(_PARSED, "stock", "1s", entry)
+            mod._buffer_tick(_PARSED, "stock", "1min", entry)
             buffered = mod._pending_bars[key]
             assert len(buffered) == 1
             record = buffered[0]
@@ -88,11 +88,11 @@ class TestCacheSerializer:
     def test_buffer_tick_index_symbol(self):
         parsed = {**_PARSED, "symbol": "I:SPX", "volume": 0}
         entry = mod.to_protocol_record(parsed, "index", "second")
-        key = mod._cache_key_for("I:SPX", "index", "1s")
+        key = mod._cache_key_for("I:SPX", "index", "1min")
         mod._pending_bars.pop(key, None)
         mod._last_flush[key] = _time.monotonic() + 100.0
         try:
-            mod._buffer_tick(parsed, "index", "1s", entry)
+            mod._buffer_tick(parsed, "index", "1min", entry)
             record = mod._pending_bars[key][0]
             assert record["ts_event"] == 1782000000000
             assert record["is_final"] is False
@@ -102,11 +102,11 @@ class TestCacheSerializer:
 
     def test_buffer_tick_drops_when_entry_none(self):
         """A None entry (un-canonicalizable symbol) is dropped, never buffered."""
-        key = mod._cache_key_for("AAPL", "stock", "1s")
+        key = mod._cache_key_for("AAPL", "stock", "1min")
         mod._pending_bars.pop(key, None)
         mod._last_flush[key] = _time.monotonic() + 100.0
         try:
-            mod._buffer_tick(_PARSED, "stock", "1s", None)
+            mod._buffer_tick(_PARSED, "stock", "1min", None)
             assert key not in mod._pending_bars
         finally:
             mod._pending_bars.pop(key, None)
@@ -246,6 +246,44 @@ class TestWsIntervalAllowlist:
         feed.start.assert_awaited()
 
 
+class _TickingFeed(_FakeFeed):
+    """A feed that sends one bar to each consumer that subscribes."""
+
+    def register_consumer(self, consumer_id, callback):
+        async def send_bar(symbols):
+            await callback(_AM_FRAME, _PARSED)
+
+        self.handle.subscribe = AsyncMock(side_effect=send_bar)
+        return self.handle
+
+
+class TestWsTickCaching:
+    """Minute ticks go to the cache; second ticks only to the client. A second
+    series has no reader, and each flush rewrites it whole."""
+
+    @pytest.mark.parametrize("fmt", ["raw", "cmdp"])
+    @pytest.mark.parametrize("interval, cached", [("second", []), ("minute", ["1min"])])
+    def test_only_a_minute_feed_writes_the_cache(self, monkeypatch, interval, cached, fmt):
+        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value=_USER))
+        monkeypatch.setattr(mod.MarketDataFeed, "get_instance", Mock(return_value=_TickingFeed()))
+        buffered = Mock()
+        monkeypatch.setattr(mod, "_buffer_tick", buffered)
+
+        with _ws_app().websocket_connect(
+            f"/ws/v1/market-data/aggregates/stock?interval={interval}&format={fmt}"
+        ) as ws:
+            ws.send_json({"action": "subscribe", "symbols": ["AAPL"]})
+            frame = ws.receive_json()
+            ws.send_json({"action": "ping"})
+            assert ws.receive_json() == {"type": "pong"}
+
+        if fmt == "raw":
+            assert frame == json.loads(_AM_FRAME)
+        else:
+            assert (frame["instrument_key"], frame["record"]["close"]) == ("AAPL.XNAS", 100.5)
+        assert [call.args[2] for call in buffered.call_args_list] == cached
+
+
 class TestWsControlFrames:
     """Client message loop shrugs off malformed control frames and keeps
     serving — a following valid subscribe still routes through the handle."""
@@ -338,14 +376,14 @@ class _FlushStubCache(FencedStore):
 
 class TestRequeuePending:
     def test_requeue_into_empty_buffer(self):
-        key = "ohlcv:AAPL.XNAS:ohlcv-1s"
+        key = "ohlcv:AAPL.XNAS:ohlcv-1m"
         mod._pending_bars.pop(key, None)
         batch = [_flush_bar(1000), _flush_bar(2000)]
         mod._requeue_pending(key, batch)
         assert mod._pending_bars.pop(key) == batch
 
     def test_requeue_prepends_and_buffered_version_wins_shared_time(self):
-        key = "ohlcv:AAPL.XNAS:ohlcv-1s"
+        key = "ohlcv:AAPL.XNAS:ohlcv-1m"
         mod._pending_bars[key] = [_flush_bar(2000, close=201.0), _flush_bar(3000)]
         mod._requeue_pending(key, [_flush_bar(1000), _flush_bar(2000, close=200.0)])
         merged = mod._pending_bars.pop(key)
@@ -408,7 +446,7 @@ class TestFlushResilience:
         batch — the old early-return silently dropped every racing tick."""
         from src.server.services.cache.intraday_cache_service import IntradayCacheService
 
-        key = "ohlcv:AAPL.XNAS:ohlcv-1s"
+        key = "ohlcv:AAPL.XNAS:ohlcv-1m"
         mod._pending_bars.pop(key, None)
         mod._scheduled_flushes.pop(key, None)
 
@@ -439,7 +477,7 @@ class TestFlushResilience:
         at the first one it interrupts, and that batch stays buffered."""
         from src.server.services.cache.intraday_cache_service import IntradayCacheService
 
-        first, second = "ohlcv:AAPL.XNAS:ohlcv-1s", "ohlcv:MSFT.XNAS:ohlcv-1s"
+        first, second = "ohlcv:AAPL.XNAS:ohlcv-1m", "ohlcv:MSFT.XNAS:ohlcv-1m"
         read: list[str] = []
 
         class _SlowCache(_FlushStubCache):
@@ -498,7 +536,7 @@ class TestFlushResilience:
     async def test_flush_without_prior_envelope_is_ws_published(self, monkeypatch):
         from src.server.services.cache.intraday_cache_service import IntradayCacheService
 
-        key = "ohlcv:AAPL.XNAS:ohlcv-1s"
+        key = "ohlcv:AAPL.XNAS:ohlcv-1m"
         cache = _FlushStubCache()
         monkeypatch.setattr(mod, "get_cache_client", lambda: cache)
         svc = Mock()
@@ -515,7 +553,7 @@ class TestFlushResilience:
     async def test_throttled_tick_gets_delayed_flush(self, monkeypatch):
         """A tick inside the throttle window must still reach Redis via the
         one-shot delayed flush — a quiet symbol gets no next tick to carry it."""
-        key = mod._cache_key_for("AAPL", "stock", "1s")
+        key = mod._cache_key_for("AAPL", "stock", "1min")
         mod._pending_bars.pop(key, None)
         mod._scheduled_flushes.pop(key, None)
         monkeypatch.setattr(mod, "_FLUSH_INTERVAL", 0.01)
@@ -532,7 +570,7 @@ class TestFlushResilience:
 
         entry = mod.to_protocol_record(_PARSED, "stock", "second")
         try:
-            mod._buffer_tick(_PARSED, "stock", "1s", entry)
+            mod._buffer_tick(_PARSED, "stock", "1min", entry)
             assert key in mod._scheduled_flushes
             await asyncio.wait_for(flushed.wait(), timeout=1.0)
             assert calls[0][0] == key and len(calls[0][1]) == 1
