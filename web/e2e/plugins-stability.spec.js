@@ -87,8 +87,13 @@ test('a cell gives its line the room its menu only takes under the pointer', asy
   const state = cell.locator('.surface-state-off');
   const gap = async () => (await state.boundingBox()).x - (await line.evaluate((el) => el.getBoundingClientRect().right));
   const before = { gap: await gap(), line: await line.boundingBox() };
-  // The cell's own padding between the two, and nothing kept for the menu.
-  expect(before.gap).toBeLessThanOrEqual(15);
+  // Nothing kept for the menu: the end is as wide as what it says, or its own
+  // least, which a narrow font's "Off" does not fill.
+  const spare = await cell.locator('.surface-cell-end').evaluate((end) => {
+    const said = end.querySelector('.surface-state-off').getBoundingClientRect().width;
+    return end.getBoundingClientRect().width - Math.max(said, parseFloat(getComputedStyle(end).minWidth));
+  });
+  expect(spare).toBeLessThanOrEqual(0.5);
   await expectStill(page, { cell }, () => cell.hover());
   await expect(cell.locator('.surface-cell-menu')).toHaveCSS('opacity', '1');
   expect({ gap: await gap(), line: await line.boundingBox() }).toEqual(before);
