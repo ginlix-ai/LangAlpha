@@ -331,6 +331,10 @@ In the agent's sandbox, `la layouts snapshot file.json --symbol NVDA` renders a 
 
 `la layouts list` shows saved layouts and private previews. Use `la layouts get ID` for the editable JSON. `la layouts publish file.json --symbol NVDA` returns a private MarketView preview path. To propose a revision, add `--update ID --revision N` using the revision you read. To refine a pending preview, use `--replace-preview ID --seen TIME` with the exact `updated_at` from `la layouts get ID --json`. The user saves or discards the preview in MarketView. These commands use a computer token or the local OSS server.
 
+## Trading plans
+
+`la trading-plans list` prints the trading plans the user approved, active and paused, with their limits and what is left of each. Run by the agent, it lists the ones that hold in its workspace. `--all` adds the ones that ended or were never approved. A plan is approved, paused and stopped only in the app. The command uses a computer token or the local OSS server.
+
 ## Inside a computer
 
 The [inside a computer](https://docs.langalpha.ai/cli/inside-a-computer/) page is the user-facing version of this section.

@@ -268,6 +268,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["layouts","list"],"operands":[],"flags":{}},
   {"words":["layouts","get"],"operands":["id"],"flags":{}},
   {"words":["layouts","publish"],"operands":["file"],"flags":{"replace-preview":{"type":"string"},"seen":{"type":"string"},"update":{"type":"string"},"revision":{"type":"string"},"symbol":{"type":"string"}}},
+  {"words":["trading-plans","list"],"operands":[],"flags":{"all":{"type":"bool"}}},
   {"words":["models","list"],"operands":[],"flags":{}},
   {"words":["admin","catalog","publish"],"operands":["folder"],"flags":{"note":{"type":"string","required":true},"draft":{"type":"bool"}}},
   {"words":["admin","catalog","live"],"operands":["name","version"],"flags":{}},
