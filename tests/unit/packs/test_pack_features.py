@@ -52,6 +52,7 @@ WITH_FINANCE = (
     "a_share_pack",
     "tradingview_chart",
     "claude_code_runtime",
+    "computer_sizes",
     "teams",
     "org_connectors",
     "org_library",

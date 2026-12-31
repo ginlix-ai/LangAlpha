@@ -20,12 +20,14 @@ from unittest.mock import call as mock_call
 
 import pytest
 
-from harness.config.core import DaytonaConfig, FilesystemConfig
+from harness.config.core import DaytonaConfig, E2BConfig, FilesystemConfig
 from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxHostLostError
 from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.contracts.computer_errors import (
     ComputerBusyError,
+    DiskTooSmallError,
     NeedsComputer,
     ProviderNotOffered,
     UnknownResourceTier,
@@ -102,10 +104,7 @@ def _make_config(provider="daytona", working_directory="/home/workspace"):
     config.to_core_config.return_value = SimpleNamespace(
         sandbox=_fake_sandbox(
             provider,
-            daytona=SimpleNamespace(
-                api_key="test-key",
-                resource_tiers=DaytonaConfig().resource_tiers,
-            ),
+            daytona=DaytonaConfig(api_key="test-key"),
         ),
         filesystem=FilesystemConfig(working_directory=working_directory),
     )
@@ -526,8 +525,8 @@ class TestMintingAComputer(_Base):
         """Each provider declares its own presets, so a name real on the
         default can be missing on the kind asked for."""
         manager = _make_manager()
-        manager.config.to_core_config.return_value.sandbox.e2b = SimpleNamespace(
-            resource_tiers={"standard": SimpleNamespace(cpu=1, memory=1, disk=3)}
+        manager.config.to_core_config.return_value.sandbox.e2b = E2BConfig(
+            resource_tiers={"standard": {"cpu": 1, "memory": 1, "disk": 3}}
         )
         mock_create.return_value = _make_computer(status="stopped")
 
@@ -4836,6 +4835,20 @@ class TestEveryProjectsToolOverlay(_Base):
 # ---------------------------------------------------------------------------
 
 
+_HOST_LOST = SandboxHostLostError("sandbox-old", "no host", outage_since=datetime.now(timezone.utc))
+
+
+@contextlib.contextmanager
+def _claim_held():
+    """The start's claim stands; yields the write of a reclaimed size."""
+    where = "src.server.services.workspace_entitlements"
+    with (
+        patch(f"{where}.touch_computer_starting", AsyncMock(return_value=True)),
+        patch(f"{where}.set_claimed_computer_resource_tier", AsyncMock(return_value=True)) as wrote,
+    ):
+        yield wrote
+
+
 class TestStartAnswersToEntitlement(_Base):
     def _manager(self, *, tier="standard", always_on=False):
         manager = _make_manager()
@@ -4850,6 +4863,9 @@ class TestStartAnswersToEntitlement(_Base):
         manager._put_session = MagicMock()
         manager._clear_session = AsyncMock()
         manager._retire_session = AsyncMock()
+        manager._retire_session_and_tasks = AsyncMock()
+        manager._back_up_started_sandbox = AsyncMock()
+        manager._assert_machine_disk_fits = AsyncMock()
         manager._session_sandbox_id = MagicMock(return_value="sandbox-new")
         return manager
 
@@ -4857,6 +4873,7 @@ class TestStartAnswersToEntitlement(_Base):
         session = _make_session()
         session.initialize = AsyncMock()
         session.sandbox.runtime = MagicMock()
+        session.sandbox.ensure_sandbox_ready = AsyncMock()
         return session
 
     @pytest.mark.asyncio
@@ -4876,14 +4893,23 @@ class TestStartAnswersToEntitlement(_Base):
             status="starting", provider_ref="sandbox-old", resource_tier="large"
         )
 
-        with patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=computer)):
+        with (
+            patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=computer)),
+            _claim_held() as wrote,
+        ):
             await manager._build_machine_session(
-                computer, user_id="user-1", on_state_observed=None
+                computer, user_id="user-1", on_state_observed=None, start_claim="claim-1"
             )
 
+        # Brought up first, which is what its files are saved from.
+        reconnect, build = session.initialize.await_args_list
+        assert reconnect.kwargs["sandbox_id"] == "sandbox-old"
+        assert manager._back_up_started_sandbox.await_args.args[1:] == (session, "sandbox-old")
         manager._destroy_sandbox.assert_awaited_once()
         assert manager._destroy_sandbox.await_args.args[0] == "sandbox-old"
-        kwargs = session.initialize.await_args.kwargs
+        wrote.assert_awaited_once_with("comp-1", "standard", start_claim="claim-1")
+        assert mock_sm.get_session.call_args.kwargs["resource_tier"] == "standard"
+        kwargs = build.kwargs
         assert "sandbox_id" not in kwargs
         assert kwargs["tier"] == "standard"
         assert kwargs["auto_stop_minutes"] is None
@@ -5027,6 +5053,48 @@ class TestStartAnswersToEntitlement(_Base):
 
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("fails, at, runs", [
+        (None, ("sandbox-copy", "standard"), True),
+        (DiskTooSmallError("does not fit"), ("sandbox-old", "large"), True),
+        # The copy is the row's: the sandbox before it is not to be used.
+        (RuntimeError("lost the answer"), ("sandbox-copy", "large"), False),
+    ])
+    @patch(f"{_MACHINES}.update_computer_activity")
+    @patch(f"{_MACHINES}.update_computer_status")
+    @patch(f"{_SESSIONS}.SessionManager")
+    async def test_a_lapsed_tier_starts_on_a_copy_where_the_provider_makes_one(
+        self, mock_sm, mock_status, mock_activity, fails, at, runs
+    ):
+        manager = self._manager(tier="standard")
+        session = self._session()
+        mock_sm.get_session.return_value = session
+        mock_status.return_value = {"computer_id": "comp-1", "status": "running"}
+        manager._swap_for_copy = AsyncMock(
+            return_value={"provider_ref": "sandbox-copy"}, side_effect=fails
+        )
+        manager._provider_settings = manager._core_config_for = MagicMock()
+        computer = _make_computer(
+            status="starting", kind="daytona_v2", provider_ref="sandbox-old", resource_tier="large"
+        )
+        where = "src.server.services.workspace_entitlements"
+        with (
+            patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=computer)),
+            patch(f"{where}.get_computer", AsyncMock(return_value={"provider_ref": at[0]})),
+            _claim_held(),
+            contextlib.nullcontext() if runs else pytest.raises(RuntimeError, match="lost the"),
+        ):
+            await manager._build_machine_session(
+                computer, user_id="user-1", on_state_observed=None, start_claim="claim-1"
+            )
+
+        manager._destroy_sandbox.assert_not_awaited()
+        if runs:
+            assert session.initialize.await_args.kwargs["sandbox_id"] == at[0]
+            assert mock_sm.get_session.call_args.kwargs["resource_tier"] == at[1]
+        else:
+            session.initialize.assert_awaited_once()
+
+    @pytest.mark.asyncio
     @patch(f"{_SESSIONS}.SessionManager")
     async def test_a_lapsed_tier_does_not_replace_an_undeleted_sandbox(
         self, mock_sm
@@ -5039,13 +5107,71 @@ class TestStartAnswersToEntitlement(_Base):
             status="starting", provider_ref="sandbox-old", resource_tier="large"
         )
 
-        with pytest.raises(RuntimeError, match="provider unavailable"):
+        with pytest.raises(RuntimeError, match="provider unavailable"), _claim_held() as wrote:
+            await manager._build_machine_session(
+                computer, user_id="user-1", on_state_observed=None, start_claim="claim-1"
+            )
+
+        manager._destroy_sandbox.assert_awaited_once()
+        # Only the reconnect; the row keeps the size of the sandbox it names.
+        session.initialize.assert_awaited_once()
+        wrote.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.update_computer_activity")
+    @patch(f"{_MACHINES}.update_computer_status")
+    @patch(f"{_SESSIONS}.SessionManager")
+    async def test_a_running_row_keeps_its_size_until_its_next_start(
+        self, mock_sm, mock_status, mock_activity
+    ):
+        """It holds no claim, so other workers may be on the sandbox."""
+        manager = self._manager(tier="standard")
+        mock_sm.get_session.return_value = self._session()
+        mock_status.return_value = {"computer_id": "comp-1", "status": "running"}
+        computer = _make_computer(
+            status="running", provider_ref="sandbox-new", resource_tier="large"
+        )
+
+        with patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=computer)):
             await manager._build_machine_session(
                 computer, user_id="user-1", on_state_observed=None
             )
 
-        manager._destroy_sandbox.assert_awaited_once()
-        session.initialize.assert_not_awaited()
+        manager._destroy_sandbox.assert_not_awaited()
+
+    @pytest.mark.parametrize("gone, claim, tier", [
+        (SandboxGoneError("not found"), "claim-1", "standard"),
+        # An outage hides it, so it may still come back, at the row's size.
+        (_HOST_LOST, "claim-1", "large"),
+        # A running row's size waits for its next start.
+        (SandboxGoneError("not found"), None, "large"),
+    ])
+    @pytest.mark.asyncio
+    @patch("src.server.services.platform_secret_rollout.certify_platform_secrets")
+    @patch(f"{_MACHINES}.update_computer_activity")
+    @patch(f"{_MACHINES}.try_bind_computer_provider_ref")
+    @patch(f"{_SESSIONS}.SessionManager")
+    async def test_a_sandbox_found_gone_is_rebuilt_at_the_size_the_plan_gives_now(
+        self, mock_sm, mock_bind, mock_activity, mock_certify, gone, claim, tier
+    ):
+        manager = self._manager(tier="standard")
+        session = self._session()
+        session.initialize.side_effect = [gone, None]
+        mock_sm.get_session.return_value = session
+        mock_bind.return_value = {"computer_id": "comp-1"}
+        mock_certify.return_value = 3
+        computer = _make_computer(
+            status="starting", provider_ref="sandbox-old", resource_tier="large"
+        )
+
+        with patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=computer)):
+            await manager._build_machine_session(
+                computer, user_id="user-1", on_state_observed=None, start_claim=claim
+            )
+
+        manager._destroy_sandbox.assert_not_awaited()
+        assert session.initialize.await_args.kwargs["tier"] == tier
+        assert mock_bind.await_args.kwargs["built_tier"] == tier
 
     @pytest.mark.asyncio
     @patch(f"{_MACHINES}.update_computer_activity")
@@ -5371,12 +5497,13 @@ class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
                 AsyncMock(return_value=1),
             ),
             bind,
+            _claim_held(),
         ):
             mock_sm.get_cached_session.return_value = None
             mock_sm.get_session.return_value = session
-            # The tier lapsed, so the start builds rather than reconnects.
+            # The tier lapsed, so the start builds rather than stay reconnected.
             result = await manager._build_machine_session(
-                computer, user_id="user-1", on_state_observed=None
+                computer, user_id="user-1", on_state_observed=None, start_claim="claim-1"
             )
         return result, session
 
@@ -5549,8 +5676,7 @@ class TestReviewProviderAndCapacityRegressions(_Base):
             patch.object(manager, '_assert_machine_disk_fits', AsyncMock()) as disk,
         ):
             assert await manager._entitled_tier(binding, 'user-1') == 'standard'
-            # Measured on the mirror before the backup, and again after it.
-            assert [c.args for c in disk.await_args_list] == [('comp-1', 8)] * 2
+            assert [c.args for c in disk.await_args_list] == [('comp-1', 8)]
 
 
 @pytest.mark.asyncio
@@ -5764,6 +5890,89 @@ async def test_capacity_admission_holds_user_lock_through_committed_claim(denied
         else:
             assert await manager._claim_start_with_capacity("comp-1", from_status="stopped") == {"status": "starting"}
     assert not held
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fits", [True, False])
+async def test_a_start_held_to_totals_never_asks_the_count_of_computers(fits):
+    """Asked under the capacity lock and on its connection, so two starts that
+    fit alone cannot both claim."""
+    from fastapi import HTTPException
+
+    manager = _make_manager()
+    connection = object()
+
+    @asynccontextmanager
+    async def capacity_lock(_user_id):
+        yield connection
+
+    stopped = _make_computer(status="stopped")
+    counted = AsyncMock(side_effect=AssertionError("the count was asked"))
+    with (
+        patch("src.server.services.platform_client.platform_gating_active", return_value=True),
+        patch("src.server.dependencies.usage_limits.enforce_computer_limit", counted),
+        patch(f"{_MACHINES}.computer_allowance.applies", AsyncMock(return_value=True)),
+        patch(f"{_MACHINES}.computer_allowance.outgrown", AsyncMock(return_value=False)),
+        patch(
+            f"{_MACHINES}.computer_allowance.admit",
+            AsyncMock(return_value=True, side_effect=None if fits else HTTPException(429, "over")),
+        ) as admit,
+        patch(f"{_MACHINES}.computer_capacity_lock", capacity_lock),
+        patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=stopped)),
+        patch(f"{_MACHINES}.try_claim_computer_for_start", AsyncMock(return_value=stopped)) as claimed,
+    ):
+        if fits:
+            await manager._claim_start_with_capacity("comp-1", from_status="stopped")
+        else:
+            with pytest.raises(HTTPException):
+                await manager._claim_start_with_capacity("comp-1", from_status="stopped")
+    assert admit.await_args.kwargs == {
+        "computer": stopped, "start": True, "held_to_totals": True, "conn": connection}
+    assert claimed.await_count == int(fits)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("files_fit, room", [(True, True), (True, False), (False, True)])
+async def test_one_larger_than_a_smaller_plan_starts_at_small(files_fit, room):
+    """The start rebuilds it there, so it is that size the plan needs room for.
+    With files too large for it nothing would be rebuilt, and it stays refused."""
+    from fastapi import HTTPException
+
+    from src.server.contracts.computer_errors import DiskTooSmallError
+
+    manager = _make_manager()
+    manager._assert_machine_disk_fits = AsyncMock(
+        side_effect=None if files_fit else DiskTooSmallError("too large"))
+    manager.settings_of = lambda _row: DaytonaConfig()
+    stopped = _make_computer(status="stopped", resource_tier="max")
+    asked = []
+
+    async def admit(_user, _settings_of, size=None, **_kwargs):
+        asked.append(size and (size.cpu, size.memory))
+        if size is None or not room:
+            raise HTTPException(429, "over")
+        return True
+
+    @asynccontextmanager
+    async def capacity_lock(_user_id):
+        yield object()
+
+    with (
+        patch("src.server.services.platform_client.platform_gating_active", return_value=True),
+        patch.multiple(
+            f"{_MACHINES}.computer_allowance", applies=AsyncMock(return_value=True),
+            outgrown=AsyncMock(return_value=True), admit=admit),
+        patch(f"{_MACHINES}.computer_capacity_lock", capacity_lock),
+        patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=stopped)),
+        patch(f"{_MACHINES}.try_claim_computer_for_start", AsyncMock(return_value=stopped)) as claimed,
+    ):
+        if files_fit and room:
+            await manager._claim_start_with_capacity("comp-1", from_status="stopped")
+        else:
+            with pytest.raises(HTTPException):
+                await manager._claim_start_with_capacity("comp-1", from_status="stopped")
+    assert asked == [None, (1, 2)][: 1 + files_fit]
+    assert claimed.await_count == int(files_fit and room)
 
 
 @pytest.mark.asyncio
@@ -6039,7 +6248,6 @@ async def test_stopped_replacement_drops_the_reading_of_the_sandbox_it_replaced(
     """The row keeps naming the old sandbox until the next start, so its
     reading (the old tier's total, its fullness) would still read as the
     machine's. Dropped once the sandbox is destroyed, or found already gone."""
-    from harness.core.sandbox.runtime import SandboxGoneError
 
     manager = _make_manager()
     binding = _make_binding(provider_ref="original")

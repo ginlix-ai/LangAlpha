@@ -771,9 +771,7 @@ class ProvisioningMixin:
         # Warm-path recovery may lack user_id. Use the NOT NULL row owner or
         # provisioning resolves the owner's MCP/OAuth tier as empty.
         user_id = user_id or (workspace or {}).get("user_id")
-        # The sandbox being replaced is gone or about to be, so the mirror is
-        # what the new one restores from and what its tier has to fit.
-        tier = await self._entitled_tier(binding, user_id, mirror_only=True)
+        tier = await self._entitled_tier(binding, user_id)
         always_on = await self._entitled_always_on(binding, user_id)
         auto_stop_minutes = 0 if always_on else None
 

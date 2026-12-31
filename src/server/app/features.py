@@ -2,8 +2,12 @@
 
 The catalog and resolution semantics live in ``src/config/features.py``;
 this router only exposes the resolved per-user state and validates writes.
+Who holds a ``grant`` feature is another service's to read and change, since
+the user can do neither.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException
@@ -12,15 +16,19 @@ from pydantic import BaseModel
 from src.config.product import get_product
 from src.packs import load_packs
 from src.server.services.features import (
+    FeatureNotGrantedError,
     FeatureNotOverridableError,
     FeatureOffFailed,
     FeatureSetByOrganizationError,
     FeatureState,
     UnknownFeatureError,
+    UnknownUserError,
+    list_feature_grants,
     list_user_features,
+    set_feature_grant,
     set_feature_override,
 )
-from src.server.utils.api import CurrentUserId
+from src.server.utils.api import CurrentUserId, ServiceCaller
 
 router = APIRouter(prefix="/api/v1", tags=["features"])
 
@@ -48,6 +56,10 @@ class FeaturesResponse(FeatureListResponse):
     # only the ones named here, so none of its pages calls a route that is absent.
     packs: list[str]
     product: ProductInfo
+
+
+class FeatureGrantsResponse(BaseModel):
+    user_ids: list[str]
 
 
 class FeatureOverrideRequest(BaseModel):
@@ -94,3 +106,44 @@ async def put_feature_override(
             detail=f"Could not turn off feature: {key}",
         )
     return FeatureListResponse(features=features)
+
+
+@contextmanager
+def _grant_refusals(key: str) -> Iterator[None]:
+    try:
+        yield
+    except UnknownFeatureError:
+        raise HTTPException(status_code=404, detail=f"Unknown feature: {key}") from None
+    except UnknownUserError:
+        raise HTTPException(status_code=404, detail="User not found") from None
+    except FeatureNotGrantedError:
+        raise HTTPException(
+            status_code=409, detail=f"Feature is not given user by user here: {key}"
+        ) from None
+    except FeatureOffFailed:
+        raise HTTPException(
+            status_code=500, detail=f"Could not turn off feature: {key}"
+        ) from None
+
+
+@router.get("/features/{key}/grants", dependencies=[ServiceCaller])
+async def get_feature_grants(key: str) -> FeatureGrantsResponse:
+    """Everyone given a ``grant`` feature by name, not those an organization gives it."""
+    with _grant_refusals(key):
+        return FeatureGrantsResponse(user_ids=await list_feature_grants(key))
+
+
+@router.put("/features/{key}/grants/{user_id}", status_code=204, dependencies=[ServiceCaller])
+async def put_feature_grant(key: str, user_id: str) -> None:
+    """Give one user a ``grant`` feature, from their next request on."""
+    with _grant_refusals(key):
+        await set_feature_grant(user_id, key, True)
+
+
+@router.delete("/features/{key}/grants/{user_id}", status_code=204, dependencies=[ServiceCaller])
+async def delete_feature_grant(key: str, user_id: str) -> None:
+    """Take a ``grant`` feature back from one user. Without ``computer_sizes``,
+    a computer their plan does not open by name goes back to Small, its files
+    kept, when it next starts."""
+    with _grant_refusals(key):
+        await set_feature_grant(user_id, key, False)

@@ -286,6 +286,59 @@ class TestPutFeatureOverride:
         upsert.assert_not_awaited()
 
 
+class TestGrants:
+    """Who holds a ``grant`` feature, which only another service reads or changes."""
+
+    URL = "/api/v1/features/computer_sizes/grants"
+
+    @pytest.fixture
+    def service(self, monkeypatch):
+        monkeypatch.setattr("src.server.utils.api._SERVICE_TOKEN", "svc")
+        monkeypatch.setattr(
+            "src.server.services.features.get_user", AsyncMock(return_value={"user_id": "u-1"})
+        )
+        return {"X-Service-Token": "svc"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("headers", [{}, {"X-Service-Token": "svc", "X-User-Id": USER_ID}])
+    async def test_no_user_reaches_them(self, features_client, service, headers):
+        for method, url in (("GET", self.URL), ("PUT", f"{self.URL}/{USER_ID}"), ("DELETE", f"{self.URL}/{USER_ID}")):
+            assert (await features_client.request(method, url, headers=headers)).status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_a_grant_keeps_the_users_own_settings_and_leaves_no_trace_once_taken_back(
+        self, features_client, service, profile
+    ):
+        _, locked = profile
+        upsert = AsyncMock()
+        with (
+            patch("src.server.services.features.upsert_user_preferences", new=upsert),
+            patch("src.server.services.features.invalidate_user_prefs_cache", new=AsyncMock()) as cleared,
+            patch("src.server.services.features.read_feature_overrides", new=AsyncMock(return_value={})),
+        ):
+            for method, before, after in (
+                ("PUT", {"browser": False}, {"browser": False, "computer_sizes": True}),
+                ("DELETE", {"browser": False, "computer_sizes": True}, {"browser": False}),
+            ):
+                locked.return_value = {"other_preference": {"feature_overrides": before}}
+                resp = await features_client.request(method, f"{self.URL}/u-1", headers=service)
+                assert resp.status_code == 204
+                assert upsert.await_args.args == ("u-1",)
+                assert upsert.await_args.kwargs["other_preference"] == {"feature_overrides": after}
+        assert cleared.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_only_a_grant_feature_and_a_real_user(self, features_client, service, monkeypatch):
+        async def put(key):
+            url = f"/api/v1/features/{key}/grants/u-1"
+            return (await features_client.put(url, headers=service)).status_code
+
+        assert await put("no_such_feature") == 404
+        assert await put("browser") == 409
+        monkeypatch.setattr("src.server.services.features.get_user", AsyncMock(return_value=None))
+        assert await put("computer_sizes") == 404
+
+
 class TestPlanGate:
     @pytest.mark.asyncio
     async def test_no_access_tier_fails_plan_gate_closed(

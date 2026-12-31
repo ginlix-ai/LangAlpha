@@ -121,6 +121,26 @@ async def test_whose_machine_it_is_is_told_with_one_computer_too(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
+@pytest.mark.parametrize(
+    ("kind", "size", "memory"),
+    [
+        ("daytona_v2", (8.0, 16.0, 50.0), "16 GB"),
+        # A tier no longer configured: nothing to say rather than a guess.
+        ("daytona_v2", (None, None, None), ""),
+        ("e2b", (8.0, 16.0, 50.0), ""),
+        (None, (None, None, None), ""),
+    ],
+)
+async def test_memory_is_told_only_where_the_computer_shows_less(role, kind, size, memory):
+    ctx, _ = _patched_row({"name": "Semis", "computer_kind": kind, "resource_tier": "c8-m16-d50"})
+    with ctx, patch(
+        "src.server.services.computer_usage.transitions.resolve_spec", return_value=size
+    ):
+        assert (await _read_workspace_naming(WS, role)).memory == memory
+
+
+@pytest.mark.asyncio
 async def test_a_home_turn_in_its_stand_in_names_the_computer_it_runs_on():
     """Home's machine can't be reached, so the turn runs in Home's stand-in on
     a cloud computer: the block names that computer, not the away Mac and its

@@ -968,6 +968,43 @@ class TestGetCapacityStatus:
             assert await get_capacity_status("user-1", "spec_performance") == {"used": 1, "limit": 3}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("priced", [True, False])
+    async def test_computers_held_come_with_what_running_one_takes(self, priced):
+        """One platform read answers both, and a platform that names no price is quiet."""
+        from src.server.dependencies.usage_limits import get_computers_status
+
+        rates = {"e2b": {"per_vcpu": 50.4, "per_memory_gib": 16.2, "per_disk_gib": 0.0,
+                         "free_disk_gib": 0.0, "idle_per_hour": None, "usual_per_hour": None}}
+        usual = {"charged": False, "monthly_hours": 1.8, "hours_basis": "others"}
+        validate = AsyncMock(return_value={
+            "quota": {"active_workspaces": 1, "workspace_limit": 3}
+            | ({"compute": {"prices": rates, **usual}} if priced else {})
+        })
+        with (
+            patch("src.server.services.platform_client.platform_gating_active", return_value=True),
+            patch("src.server.services.platform_client.call_validate", new=validate),
+        ):
+            assert await get_computers_status("user-1") == (
+                {"used": 1, "limit": 3}, {"rates": rates, **usual} if priced else None
+            )
+        validate.assert_awaited_once_with("user-1", check_quota="computer_count")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("compute", [
+        {}, {"charged": False}, {"prices": {}}, {"prices": {"e2b": {}}, "charged": False}, "free",
+    ])
+    async def test_a_cost_that_cannot_be_read_leaves_the_count(self, compute):
+        from src.server.dependencies.usage_limits import get_computers_status
+
+        validate = AsyncMock(return_value={
+            "quota": {"active_workspaces": 1, "workspace_limit": 3, "compute": compute}})
+        with (
+            patch("src.server.services.platform_client.platform_gating_active", return_value=True),
+            patch("src.server.services.platform_client.call_validate", new=validate),
+        ):
+            assert await get_computers_status("user-1") == ({"used": 1, "limit": 3}, None)
+
+    @pytest.mark.asyncio
     async def test_unlimited_sentinel_preserved(self):
         """limit == -1 (unlimited) is passed through, not clamped."""
         quota_response = {"quota": {"capacity_used": 5, "capacity_limit": -1}}

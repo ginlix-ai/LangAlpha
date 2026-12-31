@@ -39,12 +39,15 @@ from src.server.services.shared_workspaces import service as shared_service
 from src.server.services.shared_workspaces.access import workspace_access
 from src.server.utils.api import CurrentUserId, require_workspace_owner
 from src.server.dependencies.usage_limits import (
-    COMPUTER_COUNT_QUOTA,
     DISPLAYED_ENTITLEMENTS,
-    get_capacity_status,
+    SPEC_ENTITLEMENTS,
+    get_computers_status,
     get_entitlement_statuses,
+    largest_open_tier,
 )
+from src.server.services import computer_allowance
 from src.server.services.background_starts import schedule_start
+from src.server.services.features import OWN_SIZES, user_feature_enabled_or
 from src.server.services.computer_usage.causes import computer_cause, warm_reason
 from src.server.models.computer_cause import StartCause
 from src.server.app.status_stream import (
@@ -361,16 +364,29 @@ async def get_workspace_quota(
     remaining-count hint. Fails open: a capability the platform can't report comes
     back null rather than erroring the whole call.
     """
-    statuses, computers = await asyncio.gather(
+    statuses, (computers, running_cost), allowance = await asyncio.gather(
         get_entitlement_statuses(x_user_id, DISPLAYED_ENTITLEMENTS, plan_changed=plan_changed),
-        get_capacity_status(x_user_id, COMPUTER_COUNT_QUOTA),
+        get_computers_status(x_user_id),
+        computer_allowance.limits(x_user_id),
     )
+    if allowance is not None:
+        # The size a Home left to the plan takes still goes by the named
+        # sizes; nothing else of theirs or the count of computers decides.
+        allowance = {**allowance, "automatic_tier": largest_open_tier(statuses)}
+        statuses.update(dict.fromkeys(SPEC_ENTITLEMENTS))
+        computers = None
+    if running_cost is not None and not running_cost["charged"]:
+        # Shown ahead of being charged only to those trying their own sizes.
+        if not await user_feature_enabled_or(x_user_id, OWN_SIZES, on_error=False):
+            running_cost = None
     return WorkspaceQuotaResponse(
         performance=statuses["performance"],
         max=statuses["max"],
         xlarge=statuses["xlarge"],
         always_on=statuses["always_on"],
         computers=computers,
+        running_cost=running_cost,
+        allowance=allowance,
     )
 
 

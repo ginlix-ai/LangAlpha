@@ -341,6 +341,13 @@ class ComputerCreate(BaseModel):
         "standard",
         description="Spec preset the computer is created at",
     )
+    spec: Optional["ComputerSize"] = Field(
+        None,
+        description=(
+            "A size of the caller's own instead of a preset, from the values "
+            "``sizes`` lists for the provider; not with ``resource_tier``"
+        ),
+    )
     kind: Optional[ComputerKind] = Field(
         None,
         description=(
@@ -386,16 +393,32 @@ class ComputerCreate(BaseModel):
         if self.ssh is not None:
             # The machine's size is its own, so the one tier is the only one.
             self.resource_tier = "standard"
+            self.spec = None
+        if self.spec is not None and "resource_tier" in self.model_fields_set:
+            raise ValueError("Give either resource_tier or spec, not both")
         return self
 
 
-class ComputerTierSpec(BaseModel):
+class ComputerSize(BaseModel):
+    """What a computer is made of."""
+
+    cpu: int = Field(ge=1, description="vCPU cores")
+    memory_gib: int = Field(ge=1, description="Memory in GiB")
+    disk_gib: int = Field(ge=1, description="Disk in GiB")
+
+
+class ComputerTierSpec(ComputerSize):
     """One spec preset a provider offers, as its config sizes it."""
 
     tier: str = Field(description="Tier id, as a create or spec change names it")
-    cpu: int = Field(description="vCPU cores")
-    memory_gib: int = Field(description="Memory in GiB")
-    disk_gib: int = Field(description="Disk in GiB")
+
+
+class ComputerSizeRange(BaseModel):
+    """Every value a computer may be sized with on a provider, smallest first."""
+
+    cpu: List[int]
+    memory_gib: List[int]
+    disk_gib: List[int]
 
 
 class ComputerProviderOption(BaseModel):
@@ -416,6 +439,13 @@ class ComputerProviderOption(BaseModel):
         description=(
             "The spec presets offered here, smallest first; empty where the "
             "machine is its owner's and they size it"
+        ),
+    )
+    sizes: Optional[ComputerSizeRange] = Field(
+        None,
+        description=(
+            "The values a ``spec`` of the caller's own is picked from; null "
+            "where only the presets are offered"
         ),
     )
     default_name: str = Field(
@@ -475,11 +505,20 @@ class ComputerProvidersResponse(BaseModel):
 
 
 class ComputerSpecRequest(BaseModel):
-    """Request model for changing a computer's spec tier."""
+    """Request model for changing a computer's size: to a preset, or to a
+    ``spec`` of the caller's own."""
 
-    tier: ResourceTierId = Field(
-        description="Target spec preset",
+    tier: Optional[ResourceTierId] = Field(None, description="Target spec preset")
+    spec: Optional[ComputerSize] = Field(
+        None,
+        description="Target size, from the values ``sizes`` lists for the provider",
     )
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "ComputerSpecRequest":
+        if (self.tier is None) == (self.spec is None):
+            raise ValueError("Give either tier or spec")
+        return self
 
 
 class HomePlanSizeResponse(BaseModel):
@@ -488,13 +527,17 @@ class HomePlanSizeResponse(BaseModel):
     computer_id: Optional[str] = Field(
         None, description="Home's computer; null before the user has one"
     )
-    resource_tier: Optional[ResourceTierId] = Field(
-        None, description="Its size now; null before the user has one"
+    resource_tier: Optional[str] = Field(
+        None,
+        description=(
+            "Its size now, a custom one by its id (``c4-m6-d30``); null before "
+            "the user has one"
+        ),
     )
     plan_tier: ResourceTierId = Field(
         description=(
             "The largest size the plan gives it on its provider, or its own when "
-            "the plan cannot be read"
+            "the plan cannot be read (for a custom one, the preset a plan counts it as)"
         )
     )
     largest_tier: Optional[ResourceTierId] = Field(
@@ -729,7 +772,14 @@ class ComputerResponse(BaseModel):
         "standard",
         description=(
             "Spec preset: standard (Small), performance (Medium), max (Large), "
-            "xlarge (Extra Large)"
+            "xlarge (Extra Large), or the id of a custom size (``c4-m6-d30``)"
+        ),
+    )
+    spec: Optional[ComputerSize] = Field(
+        None,
+        description=(
+            "What its tier gives it, as configured now; null for a machine its "
+            "owner sizes, or a tier no longer configured"
         ),
     )
     is_always_on: bool = Field(

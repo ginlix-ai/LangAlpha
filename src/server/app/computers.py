@@ -36,6 +36,7 @@ from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import account, browser_settings
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.computer_usage.transitions import resolve_spec
 from src.server.app.status_stream import (
     SSE_HEADERS,
     sse_status_event,
@@ -96,6 +97,8 @@ from src.server.models.computer import (
     ComputerRuntimeChoice,
     ComputerResponse,
     ComputerSessionResponse,
+    ComputerSize,
+    ComputerSizeRange,
     ComputerSpecRequest,
     ComputerStorageResponse,
     HomePlanSizeResponse,
@@ -110,8 +113,10 @@ from src.server.services.computer_disk import (
     disk_from_row,
     storage_breakdown,
 )
-from src.server.services import computer_start
+from src.server.services import computer_allowance, computer_start
 from src.server.services.computer_start_failure import start_failure_from_row
+from src.server.services.computer_choices import custom_tier, kinds_open_to, open_kinds
+from src.server.services.features import OWN_SIZES, user_feature_enabled_or
 from src.server.contracts.computer_errors import (
     ComputerBusyError,
     ComputerRemovalRefused,
@@ -410,6 +415,7 @@ def computer_to_response(
         name=computer.get("name") or "",
         status=computer["status"],
         resource_tier=computer.get("resource_tier") or "standard",
+        spec=_spec_of(computer),
         is_always_on=bool(computer.get("is_always_on")),
         files_backup=computer.get("files_backup", True) is not False,
         is_primary=bool(computer.get("is_primary")),
@@ -432,6 +438,16 @@ def computer_to_response(
         start_failure=start_failure_from_row(computer),
         browser=browser_settings.shown(computer),
     )
+
+
+def _spec_of(computer: Dict[str, Any]) -> Optional[ComputerSize]:
+    """The size of a computer the deployment builds, in numbers."""
+    if not provider_class(computer["kind"]).recreatable:
+        return None
+    cpu, memory, disk = resolve_spec(computer)
+    if cpu is None or memory is None or disk is None:
+        return None
+    return ComputerSize(cpu=int(cpu), memory_gib=int(memory), disk_gib=int(disk))
 
 
 def _intent(computer: Dict[str, Any], key: str, model: type[BaseModel]) -> Any:
@@ -519,17 +535,22 @@ async def create_computer(
     async with _computer_action_errors("create", "new"):
         sandbox = _sandbox_config()
         kind = request.kind or sandbox.provider
-        if kind not in sandbox.creatable_providers():
+        if kind not in await kinds_open_to(x_user_id, sandbox):
             # The manager refuses it too, but an ssh create dials the machine
             # it names first, which only a kind on offer may cause.
             raise ProviderNotOffered("Provider not offered")
-        if request.resource_tier not in sandbox.settings_for(kind).resource_tiers:
+        settings = sandbox.settings_for(kind)
+        tier = (
+            await custom_tier(x_user_id, settings, request.spec)
+            if request.spec
+            else request.resource_tier
+        )
+        if not settings.offers(tier):
             # Ahead of the plan gate, which would offer an upgrade for a size
             # this provider never builds (xlarge on Daytona).
-            raise UnknownResourceTier(
-                f"This provider does not offer the {request.resource_tier!r} spec"
-            )
-        await assert_provider_allowed(x_user_id, kind, default_kind=sandbox.provider)
+            raise UnknownResourceTier(f"This provider does not offer the {tier!r} spec")
+        if not sandbox.needs_grant(kind):
+            await assert_provider_allowed(x_user_id, kind, default_kind=sandbox.provider)
         plan: Optional[SSHCreatePlan] = None
         if request.ssh is not None:
             if request.name and (taken := await name_taken(x_user_id, request.name)):
@@ -550,8 +571,11 @@ async def create_computer(
         # plan's size at its first build if it becomes Home.
         sized_here = (
             {"config": {SIZED_BY_OWNER: True}}
-            if "resource_tier" in request.model_fields_set
+            if request.spec is not None or "resource_tier" in request.model_fields_set
             else {}
+        )
+        held_to_totals = provider_class(kind).metered and bool(
+            await computer_allowance.applies(x_user_id)
         )
         # Every create and rename holds this lock, so a name still free under
         # it is free at the insert, after a take-over that cannot be undone.
@@ -562,11 +586,17 @@ async def create_computer(
                 with _ssh_create_refusals():
                     await plan.recheck(x_user_id)
             if provider_class(kind).metered:
-                # The cap first: a user at it who asked for a size their plan
-                # refuses would step down only to be refused again.
-                await enforce_computer_count(x_user_id)
-                await assert_spec_allowed(x_user_id, request.resource_tier)
-                await enforce_computer_limit(x_user_id)
+                size = settings.size_of(tier)
+                if not await computer_allowance.admit(
+                    x_user_id, _computer_manager().settings_of, size,
+                    held_to_totals=held_to_totals,
+                ):
+                    computer_allowance.refuse_outsized(settings, size)
+                    # The cap first: a user at it who asked for a size their plan
+                    # refuses would step down only to be refused again.
+                    await enforce_computer_count(x_user_id)
+                    await assert_spec_allowed(x_user_id, settings.plan_tier(tier))
+                    await enforce_computer_limit(x_user_id)
             create_kwargs = plan.create_kwargs() if plan is not None else sized_here
             if request.make_primary:
                 # Kept on the row until its first start completes, which
@@ -579,7 +609,7 @@ async def create_computer(
                 x_user_id,
                 kind=kind,
                 name=request.name,
-                resource_tier=request.resource_tier,
+                resource_tier=tier,
                 # The insert squashes this to FALSE when a live primary already
                 # exists, so it reads as "primary if they have none". Without it a
                 # user's first, named machine is not primary and their first project
@@ -667,18 +697,20 @@ async def list_computer_providers(x_user_id: ReadUserId):
         raise HTTPException(
             status_code=503, detail="Computer runtime is not available"
         ) from None
-    kinds = sandbox.creatable_providers()
-    allowed = await get_provider_allowances(
-        x_user_id, kinds, default_kind=sandbox.provider
-    )
+    own_sizes = await user_feature_enabled_or(x_user_id, OWN_SIZES, on_error=False)
+    kinds = open_kinds(sandbox, granted=own_sizes)
+    by_plan = tuple(kind for kind in kinds if not sandbox.needs_grant(kind))
+    allowed = await get_provider_allowances(x_user_id, by_plan, default_kind=sandbox.provider)
     stays = stays_offered(sandbox)
     return ComputerProvidersResponse(
         providers=[
             ComputerProviderOption(
                 kind=kind,
                 is_default=kind == sandbox.provider,
-                allowed=allowed[kind],
+                # What a grant opens, no plan closes.
+                allowed=allowed.get(kind, True),
                 tiers=_tier_specs(sandbox, kind),
+                sizes=_size_range(sandbox, kind) if own_sizes else None,
                 default_name=provider_class(kind).default_computer_name,
                 keeps_disk_on_resize=provider_class(kind).copies_disk,
             )
@@ -734,10 +766,22 @@ async def get_home_plan_size(x_user_id: ReadUserId):
     return HomePlanSizeResponse(
         computer_id=str(computer["computer_id"]) if computer else None,
         resource_tier=held,
-        plan_tier=planned or held or "standard",
+        plan_tier=planned or manager.named_tier(computer) or "standard",
         largest_tier=largest_tier,
         follows_plan=follows_plan,
         can_resize=can_resize,
+    )
+
+
+def _size_range(sandbox: Any, kind: str) -> Optional[ComputerSizeRange]:
+    """The values ``kind`` lets a user size a computer with; None for presets only."""
+    if not provider_class(kind).recreatable:
+        return None
+    custom = sandbox.settings_for(kind).custom_sizes
+    if custom is None:
+        return None
+    return ComputerSizeRange(
+        cpu=custom.cpu, memory_gib=custom.memory, disk_gib=custom.disk
     )
 
 
@@ -1370,17 +1414,23 @@ async def set_computer_spec(
             # target tier early, so a repeat would otherwise read as done.
             raise _spec_in_progress()
         manager = _computer_manager()
-        if await manager.precheck_computer_spec(computer, request.tier):
+        settings = manager.settings_of(computer)
+        tier = (
+            await custom_tier(
+                x_user_id, settings, request.spec, held=computer.get("resource_tier")
+            )
+            if request.spec
+            else request.tier
+        )
+        if await manager.precheck_computer_spec(computer, tier):
             response.status_code = 200
             return await _counted_response(computer)
         if platform_gating_active():
-            await assert_spec_allowed(
-                x_user_id,
-                request.tier,
-                current_tier=computer.get("resource_tier") or "standard",
+            await computer_allowance.assert_size_allowed(
+                x_user_id, manager.settings_of, tier, computer=computer,
                 plan_changed=plan_changed,
             )
-        claimed = await manager.claim_computer_spec(computer_id, request.tier)
+        claimed = await manager.claim_computer_spec(computer_id, tier)
         if claimed is None:
             if await get_computer(computer_id) is None:
                 raise HTTPException(status_code=404, detail="Computer not found")
@@ -1393,13 +1443,13 @@ async def set_computer_spec(
             schedule_start(
                 f"computer-spec:{computer_id}:{claim_id}",
                 lambda: manager.run_accepted_spec_change(
-                    computer_id, request.tier, user_id=x_user_id, claim_id=claim_id
+                    computer_id, tier, user_id=x_user_id, claim_id=claim_id
                 ),
             )
         logger.info(
             "Accepted spec change of computer %s to %r for user %s",
             computer_id,
-            request.tier,
+            tier,
             x_user_id,
         )
         return await _counted_response(claimed)

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Mapping
 from typing import Optional
 
 from fastapi import HTTPException
@@ -116,6 +117,7 @@ async def call_validate(
     surface: str | None = None,
     account_contract: int | None = None,
     retry: bool = True,
+    computer_totals: Optional[Mapping[str, float | bool]] = None,
 ) -> Optional[dict]:
     """POST to the auth/quota service at /api/auth/validate.
 
@@ -142,6 +144,8 @@ async def call_validate(
         body["byok"] = True
     if surface:
         body["surface"] = surface
+    if computer_totals:
+        body["computer_totals"] = dict(computer_totals)
 
     url = f"{PLATFORM_SERVICE_URL}/api/auth/validate"
     reason = "unknown"

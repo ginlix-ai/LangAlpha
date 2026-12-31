@@ -479,9 +479,25 @@ def _quota_platform(scopes, capacity):
             new=AsyncMock(return_value=scopes),
         ),
         patch("src.server.dependencies.usage_limits.get_capacity_status", new=counts),
-        patch("src.server.app.workspaces.get_capacity_status", new=counts),
+        patch(
+            "src.server.app.workspaces.get_computers_status",
+            new=AsyncMock(return_value=(capacity["computer_count"], _RUNNING_COST)),
+        ),
     )
 
+
+_BY_SIZE = {"idle_per_hour": None, "usual_per_hour": None}
+_CREDIT_RATES = {
+    "e2b": {"per_vcpu": 50.4, "per_memory_gib": 16.2, "per_disk_gib": 0.0, "free_disk_gib": 0.0, **_BY_SIZE},
+    "daytona": {"per_vcpu": 50.4, "per_memory_gib": 16.2, "per_disk_gib": 0.108, "free_disk_gib": 5.0, **_BY_SIZE},
+    "daytona_v2": {
+        "per_vcpu": 57.96, "per_memory_gib": 18.63, "per_disk_gib": 0.124, "free_disk_gib": 0.0,
+        "idle_per_hour": 24.0, "usual_per_hour": 31.0,
+    },
+}
+_RUNNING_COST = {
+    "rates": _CREDIT_RATES, "charged": True, "monthly_hours": 24.2, "hours_basis": "own",
+}
 
 _CAPACITY = {
     "spec_performance": {"used": 1, "limit": 3},
@@ -506,7 +522,41 @@ async def test_get_workspace_quota_platform(client):
         "xlarge": {"used": 1, "limit": 1},
         "always_on": {"used": 2, "limit": -1},
         "computers": {"used": 2, "limit": 2},
+        "running_cost": _RUNNING_COST,
+        "allowance": None,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own_sizes", [True, False])
+async def test_a_cost_not_charged_yet_shows_only_to_those_trying_their_own_sizes(client, own_sizes):
+    gating, scopes, capacity, _ = _quota_platform(_ALL_SCOPES, _CAPACITY)
+    cost = {**_RUNNING_COST, "charged": False}
+    module = "src.server.app.workspaces"
+    with (
+        gating, scopes, capacity,
+        patch(f"{module}.get_computers_status", AsyncMock(return_value=(None, cost))),
+        patch(f"{module}.user_feature_enabled_or", AsyncMock(return_value=own_sizes)),
+    ):
+        resp = await client.get("/api/v1/workspaces/quota")
+    assert resp.json()["running_cost"] == (cost if own_sizes else None)
+
+
+@pytest.mark.asyncio
+async def test_a_user_held_to_totals_gets_those_and_none_of_the_older_limits(client):
+    """The size a Home left to the plan takes still goes by the named sizes."""
+    gating, scopes, capacity, computers = _quota_platform(_ALL_SCOPES, _CAPACITY)
+    limits = {"vcpu": 4, "memory_gib": 8, "disk_gib": 50, "can_grow": True}
+    with (
+        gating, scopes, capacity, computers,
+        patch("src.server.app.workspaces.computer_allowance.limits", AsyncMock(return_value=limits)),
+    ):
+        resp = await client.get("/api/v1/workspaces/quota")
+    quota = resp.json()
+    # Extra Large's one slot is taken; Large has one free.
+    assert quota["allowance"] == {**limits, "automatic_tier": "max"}
+    assert [quota[k] for k in ("performance", "max", "xlarge", "computers")] == [None] * 4
+    assert quota["always_on"] == {"used": 2, "limit": -1}
 
 
 @pytest.mark.asyncio
@@ -525,6 +575,8 @@ async def test_get_workspace_quota_missing_scope_reads_not_on_plan(client):
         "always_on": {"used": 0, "limit": 0},
         # Held computers need no scope, so a plan's scopes never zero them.
         "computers": {"used": 2, "limit": 2},
+        "running_cost": _RUNNING_COST,
+        "allowance": None,
     }
 
 
@@ -556,7 +608,6 @@ async def test_get_workspace_quota_back_from_the_plan_page_reads_the_plan_again(
                 new=AsyncMock(return_value={"scopes": ["workspace:spec:performance"]}),
             ),
             patch("src.server.dependencies.usage_limits.get_capacity_status", new=counts),
-            patch("src.server.app.workspaces.get_capacity_status", new=counts),
         ):
             resp = await client.get(f"/api/v1/workspaces/quota{query}")
         assert resp.json()["performance"]["limit"] == limit
@@ -579,6 +630,8 @@ async def test_get_workspace_quota_oss_all_null(client):
         "xlarge": None,
         "always_on": None,
         "computers": None,
+        "running_cost": None,
+        "allowance": None,
     }
 
 

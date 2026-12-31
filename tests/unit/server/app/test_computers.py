@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
+from harness.config.core import CustomSizes, E2BConfig
 from src.server.contracts.computer_errors import ProviderNotOffered, UnknownResourceTier
 from src.server.services.removal_moves import RemovalPlan
 from tests.conftest import create_test_app
@@ -543,6 +544,26 @@ async def test_a_user_holding_their_cap_is_refused_before_the_row_is_written(
 
 
 @pytest.mark.asyncio
+async def test_totals_that_admit_a_create_stand_in_for_the_older_limits(
+    client, computer, entitled, prepares
+):
+    manager = MagicMock()
+    manager.create_computer_for_user = AsyncMock(return_value=computer)
+    refuses = AsyncMock(side_effect=AssertionError("an older limit was asked"))
+    module = "src.server.app.computers"
+    with (
+        patch(f"{module}._computer_manager", return_value=manager),
+        patch(f"{module}.computer_allowance.admit", AsyncMock(return_value=True)) as admit,
+        patch(f"{module}.enforce_computer_count", refuses),
+        patch(f"{module}.assert_spec_allowed", refuses),
+        patch(f"{module}.enforce_computer_limit", refuses),
+    ):
+        resp = await client.post("/api/v1/computers", json={"resource_tier": "performance"})
+    assert resp.status_code == 201
+    assert admit.await_args.args[2] is not None and "computer" not in admit.await_args.kwargs
+
+
+@pytest.mark.asyncio
 async def test_an_unentitled_tier_is_refused_before_the_row_is_written(client):
     """The cap and the tier are separate entitlements, so clearing one does not
     buy the other; refusing after the insert would leave a machine to clean up.
@@ -675,6 +696,7 @@ async def test_providers_lists_only_the_default_when_nothing_is_offered(client):
             "is_default": True,
             "allowed": True,
             "tiers": ANY,
+            "sizes": None,
             "default_name": "Cloud computer",
             "keeps_disk_on_resize": False,
         }
@@ -702,7 +724,7 @@ async def test_providers_lists_the_default_first_with_what_the_caller_may_pick(
 
     assert resp.status_code == 200
     assert [
-        {k: v for k, v in p.items() if k not in ("tiers", "keeps_disk_on_resize")}
+        {k: v for k, v in p.items() if k not in ("tiers", "sizes", "keeps_disk_on_resize")}
         for p in resp.json()["providers"]
     ] == [
         {"kind": "e2b", "is_default": True, "allowed": True, "default_name": "Cloud computer"},
@@ -726,6 +748,7 @@ async def test_providers_reads_an_ungated_offer_as_unknown_in_oss_mode(
         "is_default": False,
         "allowed": None,
         "tiers": ANY,
+        "sizes": None,
         "default_name": "Cloud computer",
         "keeps_disk_on_resize": False,
     }
@@ -799,6 +822,150 @@ async def test_extra_large_on_e2b_is_gated_then_created(
     assert resp.json()["resource_tier"] == "xlarge"
     entitled.assert_awaited_once_with(USER, "xlarge")
     assert manager.create_computer_for_user.await_args.kwargs["resource_tier"] == "xlarge"
+
+
+_SIZES = CustomSizes(cpu=[1, 2, 4, 6, 8], memory=[2, 4, 6, 8], disk=[5, 10, 20, 30, 50])
+
+
+@pytest.fixture(autouse=True)
+def own_sizes():
+    """The feature that lets the user size a computer themselves, on."""
+    choices, feature = "src.server.services.computer_choices", AsyncMock(return_value=True)
+    with (
+        patch(f"{choices}.user_feature_enabled", feature),
+        patch(f"{choices}.user_feature_enabled_or", feature),
+        patch("src.server.app.computers.user_feature_enabled_or", feature),
+    ):
+        yield feature
+
+
+@pytest.fixture
+def custom_e2b(sandbox_config):
+    """E2B as the default, with sizes of the user's own on offer."""
+    sandbox_config.provider = "e2b"
+    sandbox_config.e2b = E2BConfig(custom_sizes=_SIZES)
+    return sandbox_config
+
+
+@pytest.mark.asyncio
+async def test_providers_list_the_values_a_custom_size_is_made_of(client, custom_e2b):
+    resp = await client.get("/api/v1/computers/providers")
+    assert resp.json()["providers"][0]["sizes"] == {
+        "cpu": [1, 2, 4, 6, 8],
+        "memory_gib": [2, 4, 6, 8],
+        "disk_gib": [5, 10, 20, 30, 50],
+    }
+
+
+@pytest.mark.asyncio
+async def test_without_the_feature_only_presets_are_listed_and_made(
+    client, custom_e2b, entitled, prepares, own_sizes, sample_computer_dict
+):
+    own_sizes.return_value = False
+    resp = await client.get("/api/v1/computers/providers")
+    assert resp.json()["providers"][0]["sizes"] is None
+
+    own = {"spec": {"cpu": 4, "memory_gib": 6, "disk_gib": 30}}
+    resp, manager = await _create_with(client, sample_computer_dict, own)
+    assert resp.status_code == 400
+    manager.create_computer_for_user.assert_not_awaited()
+
+    preset = {"spec": {"cpu": 2, "memory_gib": 4, "disk_gib": 10}}
+    resp, _ = await _create_with(client, sample_computer_dict, preset)
+    assert resp.json()["resource_tier"] == "performance"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_it", [True, False])
+async def test_a_granted_provider_exists_for_those_with_the_feature_alone(
+    client, sandbox_config, entitled, prepares, own_sizes, sample_computer_dict, has_it
+):
+    """Their plan, which opens no such provider here, is not asked."""
+    own_sizes.return_value = has_it
+    sandbox_config.granted_providers = ("daytona_v2",)
+    by_plan = AsyncMock(side_effect=AssertionError("asked the plan"))
+    listed = (await client.get("/api/v1/computers/providers")).json()["providers"]
+    resp, manager = await _create_with(
+        client, sample_computer_dict, {"kind": "daytona_v2"}, by_plan
+    )
+
+    assert [(p["kind"], p["allowed"]) for p in listed] == [
+        ("daytona", True), *([("daytona_v2", True)] if has_it else [])
+    ]
+    assert resp.status_code == (201 if has_it else 400)
+    assert manager.create_computer_for_user.await_count == has_it
+
+
+async def _create_with(client, sample_computer_dict, body, by_plan=None):
+    manager = MagicMock()
+    manager.create_computer_for_user = AsyncMock(
+        side_effect=lambda user, **kw: sample_computer_dict(
+            computer_id=COMPUTER_ID, kind=kw["kind"], resource_tier=kw["resource_tier"]
+        )
+    )
+    with (
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch("src.server.app.computers.assert_provider_allowed", by_plan or AsyncMock()),
+        patch("src.server.app.computers.enforce_computer_count", AsyncMock()),
+        patch("src.server.app.computers.enforce_computer_limit", AsyncMock()),
+    ):
+        return await client.post("/api/v1/computers", json=body), manager
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("spec", "tier", "gated_as"),
+    [
+        ((4, 6, 30), "c4-m6-d30", "xlarge"),
+        ((1, 6, 5), "c1-m6-d5", "max"),
+        ((8, 8, 50), "c8-m8-d50", "xlarge"),
+        # Spelled out, a preset is still that preset.
+        ((2, 4, 10), "performance", "performance"),
+    ],
+)
+async def test_a_custom_size_is_created_and_gated_by_the_preset_that_holds_it(
+    client, custom_e2b, entitled, prepares, sample_computer_dict, spec, tier, gated_as
+):
+    cpu, memory, disk = spec
+    resp, manager = await _create_with(
+        client,
+        sample_computer_dict,
+        {"spec": {"cpu": cpu, "memory_gib": memory, "disk_gib": disk}},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["resource_tier"] == tier
+    entitled.assert_awaited_once_with(USER, gated_as)
+    created = manager.create_computer_for_user.await_args.kwargs
+    assert created["resource_tier"] == tier
+    # The plan never resizes one its owner sized.
+    assert created["config"]["sized_by_owner"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offered", [True, False], ids=["off-the-list", "not-offered"])
+async def test_a_size_the_provider_does_not_run_is_refused_before_the_plan_gate(
+    client, custom_e2b, entitled, sample_computer_dict, offered
+):
+    if not offered:
+        custom_e2b.e2b = E2BConfig()
+    memory = 7 if offered else 6
+    resp, manager = await _create_with(
+        client, sample_computer_dict, {"spec": {"cpu": 4, "memory_gib": memory, "disk_gib": 30}}
+    )
+    assert resp.status_code == 400
+    assert f"does not run 4 vCPU with {memory} GB" in resp.json()["detail"]
+    entitled.assert_not_awaited()
+    manager.create_computer_for_user.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_create_names_a_preset_or_a_size_never_both(client):
+    size = {"cpu": 4, "memory_gib": 6, "disk_gib": 30}
+    both = await client.post("/api/v1/computers", json={"resource_tier": "max", "spec": size})
+    assert both.status_code == 422
+    path = f"/api/v1/computers/{COMPUTER_ID}/spec"
+    for body in ({}, {"tier": "max", "spec": size}):
+        assert (await client.post(path, json=body)).status_code == 422
 
 
 @pytest.mark.asyncio
@@ -3102,6 +3269,42 @@ def _assert_refusal(resp, code):
 
 
 @pytest.mark.asyncio
+async def test_set_spec_to_a_custom_size_is_gated_by_the_presets_on_both_sides(
+    client, sample_computer_dict, mock_computer_manager
+):
+    row = sample_computer_dict(
+        computer_id=COMPUTER_ID, kind="e2b", resource_tier="c2-m6-d10"
+    )
+    mock_computer_manager.settings_of.return_value = E2BConfig(custom_sizes=_SIZES)
+    mock_computer_manager.precheck_computer_spec = AsyncMock(return_value=False)
+    mock_computer_manager.claim_computer_spec = AsyncMock(return_value=_spec_claim(row))
+    mock_computer_manager.run_accepted_spec_change = AsyncMock()
+    gate = AsyncMock()
+    get_row, get_manager = _spec_client_patches(row, mock_computer_manager)
+    with (
+        get_row,
+        get_manager,
+        patch("src.server.app.computers.platform_gating_active", return_value=True),
+        patch("src.server.dependencies.usage_limits.assert_spec_allowed", gate),
+        patch(
+            "src.server.app.computers.count_live_workspaces_by_computer",
+            AsyncMock(return_value={}),
+        ),
+    ):
+        resp = await client.post(
+            f"/api/v1/computers/{COMPUTER_ID}/spec",
+            json={"spec": {"cpu": 4, "memory_gib": 6, "disk_gib": 30}},
+        )
+        await _drain_start_tasks()
+
+    assert resp.status_code == 202, resp.text
+    gate.assert_awaited_once_with(USER, "xlarge", current_tier="max", plan_changed=False)
+    mock_computer_manager.claim_computer_spec.assert_awaited_once_with(
+        COMPUTER_ID, "c4-m6-d30"
+    )
+
+
+@pytest.mark.asyncio
 async def test_set_spec_to_a_size_the_provider_lacks_is_a_400_before_the_gate(
     client, computer, mock_computer_manager
 ):
@@ -3119,7 +3322,7 @@ async def test_set_spec_to_a_size_the_provider_lacks_is_a_400_before_the_gate(
         get_row,
         get_manager,
         patch("src.server.app.computers.platform_gating_active", return_value=True),
-        patch("src.server.app.computers.assert_spec_allowed", gate),
+        patch("src.server.dependencies.usage_limits.assert_spec_allowed", gate),
     ):
         resp = await client.post(
             f"/api/v1/computers/{COMPUTER_ID}/spec", json={"tier": "xlarge"}
@@ -3146,7 +3349,7 @@ async def test_set_spec_back_from_the_plan_page_asks_the_gate_to_read_the_plan_a
             get_row,
             get_manager,
             patch("src.server.app.computers.platform_gating_active", return_value=True),
-            patch("src.server.app.computers.assert_spec_allowed", gate),
+            patch("src.server.dependencies.usage_limits.assert_spec_allowed", gate),
         ):
             resp = await client.post(
                 f"/api/v1/computers/{COMPUTER_ID}/spec{query}", json={"tier": "performance"}

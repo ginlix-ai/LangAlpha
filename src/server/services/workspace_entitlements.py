@@ -9,10 +9,14 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from typing import Any, Dict
 
+from fastapi import HTTPException
+
+from harness.config.core import ResourceTier
 from harness.core.sandbox.providers import provider_class
 from harness.core.sandbox.runtime import SandboxTransientError
 from harness.core.session import Session
 
+from src.server.contracts.computer_errors import DiskTooSmallError
 from src.server.database.computer import (
     computer_capacity_lock,
     get_computer,
@@ -32,6 +36,7 @@ from src.server.database.workspace import (
 )
 from src.server.database.workspace_names import WorkspaceNameTaken, copy_name
 from src.server.models.computer import ComputerStatus
+from src.server.services import computer_allowance
 from src.server.services.account import read_standing
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.computer_manager._types import ComputerBinding
@@ -70,8 +75,6 @@ class WorkspaceEntitlementsMixin:
         binding: ComputerBinding,
         user_id: str | None,
         *,
-        session: Session | None = None,
-        mirror_only: bool = False,
         persist: bool = True,
     ) -> str:
         """Resolve the tier to provision, lazily reclaiming a lapsed elevated tier.
@@ -80,8 +83,7 @@ class WorkspaceEntitlementsMixin:
         row: reading a project's shadow is how one lagging row provisions a
         sandbox at a size the machine has left. Keeps the elevated size when the
         check is inconclusive (fail-safe / OSS) or the backed-up files would not
-        fit the standard disk (data safety over enforcement). ``mirror_only``
-        is for a recovery, which has no sandbox left to back up from.
+        fit the standard disk (data safety over enforcement).
         ``persist=False`` decides without writing, for a caller whose sandbox
         still stands at the old size. A caller holding a start claim writes
         only while the claim is the row's. A
@@ -97,33 +99,34 @@ class WorkspaceEntitlementsMixin:
         tier = binding.resource_tier or "standard"
         if tier == "standard" or not user_id:
             return tier
-        if not await spec_entitlement_lost(user_id, tier):
+        settings = self._provider_settings(binding.kind, binding.provider_config)
+        size = settings.size_of(tier)
+        held_to_totals = await computer_allowance.applies(user_id)
+        if held_to_totals is None:
+            return tier
+        if held_to_totals and size is not None:
+            lost = await computer_allowance.outgrown(user_id, size)
+        else:
+            lost = computer_allowance.opened_by_no_name(
+                settings, size
+            ) or await spec_entitlement_lost(user_id, settings.plan_tier(tier))
+        if not lost:
             return tier
         computer_id = binding.computer_id
-        settings = self._provider_settings(binding.kind, binding.provider_config)
         standard = settings.resource_tiers.get("standard")
         if standard is None:
             logger.warning("No standard tier for computer %s; keeping %s", computer_id, tier)
             return tier
         try:
-            # The mirror is measured before the strict backup that refreshes
-            # it: one that already overflows standard keeps the size without a
-            # full backup on every start, and space freed since counts from the
-            # next mirror.
+            # The backup as it stands, so one that already overflows keeps the
+            # size without a full one on every start (``_reclaim_attached``
+            # takes it), and space freed since counts from the next.
             await self._assert_machine_disk_fits(computer_id, standard.disk)
-            if binding.provider_ref and not mirror_only:
-                await self._backup_machine_files_to_db(
-                    computer_id,
-                    strict=True,
-                    expected_sandbox_id=binding.provider_ref,
-                    session=session,
-                )
-                await self._assert_machine_disk_fits(computer_id, standard.disk)
         except RuntimeError as e:
             logger.warning(
                 f"Spec entitlement lost for computer {computer_id} "
-                f"(user {user_id}, tier {tier!r}) but a complete backup "
-                f"fitting the standard disk is unavailable; keeping size: {e}"
+                f"(user {user_id}, tier {tier!r}) but its backup does "
+                f"not fit the standard disk; keeping size: {e}"
             )
             return tier
         logger.info(
@@ -143,6 +146,28 @@ class WorkspaceEntitlementsMixin:
                     f"its tier {tier!r} was reclaimed"
                 )
         return "standard"
+
+    async def _size_to_reclaim_to(
+        self, computer: dict[str, Any], *, conn: Any
+    ) -> ResourceTier | None:
+        """Small, where ``computer``, held to its owner's totals, is larger than
+        their plan runs at all and its files fit there, so that
+        ``_entitled_tier`` takes it there as it starts; None otherwise."""
+        settings = self.settings_of(computer)
+        size, small = settings.size_of(computer.get("resource_tier")), settings.size_of("standard")
+        if (
+            size is None
+            or small is None
+            or not await computer_allowance.outgrown(computer["user_id"], size)
+        ):
+            return None
+        try:
+            await self._assert_machine_disk_fits(
+                str(computer["computer_id"]), small.disk, conn=conn
+            )
+        except DiskTooSmallError:
+            return None
+        return small
 
     async def _first_build_tier(
         self, binding: ComputerBinding, user_id: str
@@ -170,6 +195,7 @@ class WorkspaceEntitlementsMixin:
         try:
             if await _plan_follower(user_id) != computer_id:
                 return None
+            held_to_totals = bool(await computer_allowance.applies(user_id))
             async with computer_capacity_lock(user_id) as conn:
                 # Again under the lock: a primary that moved while the start
                 # waited for it follows the plan no more.
@@ -184,6 +210,15 @@ class WorkspaceEntitlementsMixin:
                 held = computer.get("resource_tier") or "standard"
                 planned = await self.plan_tier(user_id, computer)
                 if tier_rank(planned) is None or planned == held:
+                    return None
+                try:
+                    # Already claimed at the size it has, so growing past what
+                    # else runs would take totals the start was not held to.
+                    await computer_allowance.admit(
+                        user_id, self.settings_of, self.settings_of(computer).size_of(planned),
+                        computer=computer, held_to_totals=held_to_totals, conn=conn,
+                    )
+                except HTTPException:
                     return None
                 if await db_set_computer_resource_tier(
                     computer_id,
@@ -218,17 +253,23 @@ class WorkspaceEntitlementsMixin:
 
         try:
             kind = computer["kind"] if computer else self.config.sandbox.provider
-            offered = self._provider_settings(
+            settings = self._provider_settings(
                 kind, computer.get("provider_config") if computer else None
-            ).resource_tiers
+            )
             return await plan_spec_tier(
                 user_id,
-                offered,
-                current_tier=(computer.get("resource_tier") or "standard") if computer else None,
+                settings.resource_tiers,
+                current_tier=settings.plan_tier(computer.get("resource_tier")) if computer else None,
             )
         except Exception:
             logger.warning("Could not size a computer for user %s by plan", user_id, exc_info=True)
             return None
+
+    def named_tier(self, computer: dict[str, Any] | None) -> str | None:
+        """The preset a plan counts ``computer`` as; None with no computer."""
+        if computer is None:
+            return None
+        return self.settings_of(computer).plan_tier(computer.get("resource_tier"))
 
     def largest_tier(self, computer: dict[str, Any] | None = None) -> str | None:
         """The largest tier ``computer``'s provider builds, or the deployment's
@@ -267,13 +308,105 @@ class WorkspaceEntitlementsMixin:
         await db_set_computer_always_on(binding.computer_id, False)
         return False
 
+    async def _reclaim_attached(
+        self,
+        binding: ComputerBinding,
+        user_id: str,
+        session: Session,
+        *,
+        origin_workspace_id: Any,
+    ) -> ComputerBinding | None:
+        """Take back a size no longer the owner's to run, from the sandbox a
+        claimed start attached ``session`` to, its files saved first. None
+        where the sandbox stays as it is.
+
+        Otherwise ``session`` is retired and the binding returned says what to
+        start on. Where the provider ``copies_disk`` that is a sandbox to
+        reconnect to: a copy at the reclaimed size, or the old one where it
+        could not be copied (what is installed on it may not fit). Elsewhere
+        the old one is destroyed, and the caller builds at the binding's size.
+        The tier is written with the copy or after the destroy, so a row at the
+        reclaimed tier never stands over a sandbox at the old size.
+        """
+        computer_id, sandbox_id = binding.computer_id, binding.provider_ref
+        held = binding.resource_tier or "standard"
+        tier = await self._entitled_tier(binding, user_id, persist=False)
+        if tier == held or sandbox_id is None:
+            return None
+        # As long as the start's own deadline, which a restore may need.
+        await session.sandbox.ensure_sandbox_ready(timeout=None)
+        settings = self._provider_settings(binding.kind, binding.provider_config)
+        try:
+            await self._back_up_started_sandbox(
+                binding, session, sandbox_id,
+                origin_workspace_id=origin_workspace_id, user_id=user_id,
+            )
+            await self._assert_machine_disk_fits(computer_id, settings.size_of(tier).disk)
+        except RuntimeError as e:
+            logger.warning(
+                f"Computer {computer_id} keeps its lapsed size {held!r}: no "
+                f"complete backup that fits {tier!r}: {e}"
+            )
+            return None
+        # Daytona's metric history goes with the sandbox.
+        await self._fold_usage_before_delete(computer_id)
+        # The sandbox is this start's only while its claim is the row's: one
+        # the reaper took may by now run a newer start on it. The renewal also
+        # holds the reaper off for the destroy.
+        if not await touch_computer_starting(computer_id, start_claim=binding.start_claim):
+            raise SandboxTransientError(
+                f"Computer {computer_id}'s start claim was taken before "
+                f"its outsized sandbox {sandbox_id} was reclaimed"
+            )
+        if binding.provider.copies_disk:
+            await self._retire_session_and_tasks(
+                computer_id, session, reason="its sandbox is being copied"
+            )
+            try:
+                row = await self._swap_for_copy(
+                    binding, sandbox_id, tier=tier, claim_id=None,
+                    start_claim=binding.start_claim, rests=False,
+                )
+            except Exception as e:
+                now = await get_computer(computer_id)
+                if now is None or now.get("provider_ref") != sandbox_id:
+                    raise
+                logger.warning(f"Computer {computer_id} keeps its lapsed size {held!r}: {e}")
+                return binding
+            return replace(binding, provider_ref=row["provider_ref"], resource_tier=tier)
+        try:
+            await self._destroy_sandbox(sandbox_id, binding=binding)
+        except Exception as e:
+            logger.warning(
+                f"Failed to destroy outsized sandbox {sandbox_id} "
+                f"for computer {computer_id}; replacement aborted: {e}"
+            )
+            raise
+        await self._retire_session_and_tasks(
+            computer_id, session, reason="its sandbox was destroyed"
+        )
+        await self._end_replaced_usage_run(computer_id, sandbox_id)
+        # Written here rather than left to the rebuild's own check, which
+        # keeps the old size when the platform cannot answer then and would
+        # rebuild the sandbox just destroyed at the size it was destroyed for.
+        if not await set_claimed_computer_resource_tier(
+            computer_id, tier, start_claim=binding.start_claim
+        ):
+            # The row keeps the old tier over no sandbox; the next start
+            # rechecks it and recovers.
+            raise SandboxTransientError(
+                f"Computer {computer_id}'s start claim was taken before its "
+                f"reclaimed tier {tier!r} was written"
+            )
+        return replace(binding, resource_tier=tier)
+
     async def _maybe_reclaim_lazy_tier(
         self, binding: ComputerBinding, user_id: str, session: Session
     ) -> Session | None:
         """Phase-2 arm of lazy spec reclaim: when the owner's elevated-tier
-        entitlement lapsed, destroy the reconnected sandbox and recover at the
-        reclaimed tier, returning the recovered session; None when the restart
-        may proceed on the existing sandbox.
+        entitlement lapsed, move the computer to the reclaimed size
+        (``_reclaim_attached``) and return its session there; None when the
+        restart may proceed on the existing sandbox.
 
         Runs outside the per-workspace lock — cross-worker exclusion comes from
         the 'starting' claim row, same-worker coalescing from the Phase-2 event.
@@ -300,58 +433,23 @@ class WorkspaceEntitlementsMixin:
         tier = fresh.resource_tier or "standard"
         if tier == "standard":
             return None
-        # Decided here, written once the sandbox is gone, so a row at the
-        # reclaimed tier never stands over a sandbox at the old size.
-        entitled_tier = await self._entitled_tier(
-            fresh, user_id, session=session, persist=False
+        moved = await self._reclaim_attached(
+            fresh, user_id, session,
+            origin_workspace_id=computer.get("origin_workspace_id"),
         )
-        if entitled_tier == tier:
+        if moved is None:
             return None
-        sandbox_id = fresh.provider_ref
-        if sandbox_id:
-            # Daytona's metric history goes with the sandbox.
-            await self._fold_usage_before_delete(computer_id)
-            # The sandbox is this start's only while its claim is the row's:
-            # one the reaper took may by now run a newer start on it. The
-            # renewal also holds the reaper off for the destroy.
-            if not await touch_computer_starting(
-                computer_id, start_claim=fresh.start_claim
-            ):
-                raise SandboxTransientError(
-                    f"Computer {computer_id}'s start claim was taken before "
-                    f"its outsized sandbox {sandbox_id} was reclaimed"
-                )
-            try:
-                await self._destroy_sandbox(sandbox_id, binding=fresh)
-            except Exception as e:
-                logger.warning(
-                    f"Failed to destroy outsized sandbox {sandbox_id} "
-                    f"for computer {computer_id}; replacement aborted: {e}"
-                )
-                raise
-            await self._end_replaced_usage_run(computer_id, sandbox_id)
-        # Written here rather than left to the recovery's own check, which
-        # keeps the old size when the platform cannot answer then and would
-        # rebuild the sandbox just destroyed at the size it was destroyed for.
-        if not await set_claimed_computer_resource_tier(
-            computer_id, entitled_tier, start_claim=fresh.start_claim
-        ):
-            # The row keeps the old tier over no sandbox; the next start
-            # rechecks it and recovers.
-            raise SandboxTransientError(
-                f"Computer {computer_id}'s start claim was taken before its "
-                f"reclaimed tier {entitled_tier!r} was written"
-            )
-        fresh = replace(fresh, resource_tier=entitled_tier)
-        if self._cached_session(computer_id) is session:
-            await self._clear_session(computer_id, evict_session=session)
-        # The claim rides on ``fresh`` into the recovery's bind and on Phase 2's
+        # The claim rides on ``moved`` into the recovery's bind and on Phase 2's
         # binding into its release; none goes back on the machine, where a
         # start that replaced this session meanwhile may hold its own. A
         # recovery failure still reaches Phase 2's release and re-raise: the
         # session it holds is no longer the cached one.
+        if moved.provider.copies_disk:
+            return await self._restart_workspace(
+                moved, await db_get_workspace(moved.workspace_id), user_id
+            )
         return await self._recover_sandbox(
-            fresh, user_id, self._core_config_for(fresh)
+            moved, user_id, self._core_config_for(moved)
         )
 
     async def _apply_autostop_for_always_on(
