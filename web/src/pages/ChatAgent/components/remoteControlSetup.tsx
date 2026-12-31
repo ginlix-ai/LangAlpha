@@ -10,59 +10,43 @@
  * The words are a Mac's or a PC's by `useHereT`. The state is
  * `remoteControlSetupState.ts`.
  */
-import { useId, useState } from 'react';
-import { ChevronRight, KeyRound, Power, RotateCcw, Settings, Terminal, Users, type LucideIcon } from 'lucide-react';
+import { useId } from 'react';
+import { KeyRound, Pause, Power, RotateCcw, Settings, Terminal, Users, type LucideIcon } from 'lucide-react';
 import type { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { CheckboxChoice } from '@/components/ui/choice';
-import { Disclosure as Fold } from '@/components/ui/Disclosure';
 import { NoticePanel } from '@/components/ui/notice-panel';
+import { Select } from '@/components/ui/select';
 import type { RemoteControlStatus } from '@/lib/desktop';
 import { useHereT } from '@/lib/hereT';
 import { cn } from '@/lib/utils';
 import { ProgressList, ProgressStep, type ProgressState } from '@/pages/Setup/answers/ProgressSteps';
 
-import { RadioCardGroup } from './radioCardGroup';
 import { SETUP_STEPS, type RemoteControlSetupState } from './remoteControlSetupState';
-import { CautionNotice, ReadySummary, Working } from './sshSetup';
+import { ReadySummary, Working } from './sshSetup';
 
 const primaryStyle = { color: 'var(--color-text-primary)' } as const;
 const labelStyle = { color: 'var(--color-text-secondary)' } as const;
 const mutedStyle = { color: 'var(--color-text-tertiary)' } as const;
 const dangerStyle = { color: 'var(--color-icon-danger)' } as const;
 
-/** Each point the user agrees to, in the order the risk reaches them. */
-const POINTS: { key: string; fallback: string; icon: LucideIcon }[] = [
-  {
-    key: 'computers:computer.remoteControl.meansAccess',
-    fallback: 'It can run any command and read or change any file {{account}} can, in any folder. Its work stays in the folder you pick, but nothing on this Mac holds it there.',
-    icon: Terminal,
-  },
-  {
-    key: 'computers:computer.remoteControl.meansBackground',
-    fallback: 'It keeps working after you close {{brand}}. Remote control runs in the background and starts again when you log in, until you turn it off.',
-    icon: Power,
-  },
-  {
-    key: 'computers:computer.remoteControl.meansCredentials',
-    fallback: 'It can read what command line tools keep for {{account}}, such as Git and cloud sign-ins, and reach your home or office network.',
-    icon: KeyRound,
-  },
-  {
-    key: 'computers:computer.remoteControl.meansAccount',
-    fallback: 'Anyone who signs in to your {{brand}} account can direct it.',
-    icon: Users,
-  },
+/** What the user agrees to, in the order the risk reaches them, then how to stop it. */
+const POINTS: { key: string; icon: LucideIcon }[] = [
+  { key: 'computers:computer.remoteControl.meansAccess', icon: Terminal },
+  { key: 'computers:computer.remoteControl.meansCredentials', icon: KeyRound },
+  { key: 'computers:computer.remoteControl.meansAccount', icon: Users },
+  { key: 'computers:computer.remoteControl.meansBackground', icon: Power },
+  { key: 'computers:computer.remoteControl.stop', icon: Pause },
 ];
 
 /** The Linux environments of the person's own a PC's setup may use, from the shell's status. */
 type LinuxEnvironments = Extract<RemoteControlStatus, { supported: true }>['linux'];
 
-/** The radio's value for a new environment; no name the shell gives one is empty. */
+/** The option's value for a new environment; no name the shell gives one is empty. */
 const NEW_LINUX = '';
 
-/** Where on the PC the agent works, for a person with a Linux environment of their own: a new one unless they open this and say otherwise. */
+/** Where on the PC the agent works, for a person with a Linux environment of their own: a new one unless they say otherwise. */
 export function LinuxChoice({ state, linux, disabled = false, className }: {
   state: Pick<RemoteControlSetupState, 'linux' | 'setLinux'>;
   linux: LinuxEnvironments;
@@ -71,44 +55,27 @@ export function LinuxChoice({ state, linux, disabled = false, className }: {
   className?: string;
 }) {
   const t = useHereT();
-  const boxId = useId();
-  const [open, setOpen] = useState(state.linux !== null);
+  const id = useId();
   if (!linux?.length) return null;
   return (
-    <div className={cn('text-xs', className)} data-testid="remote-control-linux">
-      <button
-        type="button"
-        className="tap-target flex items-center gap-1.5"
-        style={labelStyle}
-        aria-expanded={open}
-        aria-controls={boxId}
-        onClick={() => setOpen(!open)}
-      >
-        <ChevronRight aria-hidden="true" className={cn('h-3.5 w-3.5 shrink-0 transition-transform duration-fold', open && 'rotate-90')} style={mutedStyle} />
-        {t('computers:computer.remoteControl.linux.toggle')}
-      </button>
-      <Fold open={open} id={boxId} className="pt-2">
-        <RadioCardGroup
-          label={t('computers:computer.remoteControl.linux.label')}
+    <div className={cn('flex flex-col gap-1.5 text-xs', className)} data-testid="remote-control-linux">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+        <label htmlFor={id} className="font-medium" style={labelStyle}>{t('computers:computer.remoteControl.linux.label')}</label>
+        <Select
+          id={id}
+          className="w-64 max-w-full"
           value={state.linux ?? NEW_LINUX}
-          onChange={(id) => state.setLinux(id === NEW_LINUX ? null : id)}
-          options={[
-            {
-              value: NEW_LINUX,
-              title: t('computers:computer.remoteControl.linux.new'),
-              description: t('computers:computer.remoteControl.linux.newHint'),
-              note: t('computers:computer.remoteControl.linux.recommended'),
-              disabled,
-            },
-            ...linux.map(({ id, name }) => ({
-              value: id,
-              title: name,
-              description: t('computers:computer.remoteControl.linux.ownHint'),
-              disabled,
-            })),
-          ]}
-        />
-      </Fold>
+          onChange={(e) => state.setLinux(e.target.value === NEW_LINUX ? null : e.target.value)}
+          disabled={disabled}
+          aria-describedby={`${id}-hint`}
+        >
+          <option value={NEW_LINUX}>{t('computers:computer.remoteControl.linux.new')}</option>
+          {linux.map(({ id: own, name }) => <option key={own} value={own}>{name}</option>)}
+        </Select>
+      </div>
+      <p id={`${id}-hint`} style={mutedStyle}>
+        {t(state.linux ? 'computers:computer.remoteControl.linux.ownHint' : 'computers:computer.remoteControl.linux.newHint')}
+      </p>
     </div>
   );
 }
@@ -120,71 +87,41 @@ function Disclosure({ state, account, linux, busy }: {
   busy: boolean;
 }) {
   const t = useHereT();
+  const asking = state.phase.kind === 'disclosure';
   return (
-    <div className="flex flex-col gap-3" data-testid="remote-control-disclosure">
-      <p className="text-sm" style={labelStyle}>
-        {t(
-          'computers:computer.remoteControl.intro',
-          "{{brand}} Agent will work on this Mac as {{account}}, with everything that account can do.",
-          { account },
-        )}
-      </p>
+    <div className="flex flex-col gap-3 text-pretty" data-testid="remote-control-disclosure">
+      <p style={labelStyle}>{t('computers:computer.remoteControl.intro', { account })}</p>
 
-      <div className="flex flex-col gap-1.5">
-        <h4 className="font-medium" style={primaryStyle}>{t('computers:computer.remoteControl.meansLabel', 'What it means')}</h4>
-        <ul className="flex flex-col gap-2" style={labelStyle}>
-          {POINTS.map(({ key, fallback, icon: Icon }) => (
-            <li key={key} className="flex items-start gap-2">
-              <Icon aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" style={mutedStyle} />
-              <span>{t(key, fallback, { account })}</span>
-            </li>
-          ))}
-        </ul>
+      <ul className="flex flex-col gap-2" style={labelStyle}>
+        {POINTS.map(({ key, icon: Icon }) => (
+          <li key={key} className="flex items-start gap-2">
+            <Icon aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" style={mutedStyle} />
+            <span>{t(key, { account })}</span>
+          </li>
+        ))}
+      </ul>
+
+      <p style={mutedStyle}>{t('computers:computer.remoteControl.folderPrompts')}</p>
+
+      <LinuxChoice state={state} linux={linux} disabled={!asking} />
+
+      {/* How it goes takes the place of the question, so the button pressed stays where it was. */}
+      <div className="min-h-5">
+        {asking && (
+          <CheckboxChoice
+            checked={state.acknowledged}
+            onCheckedChange={state.setAcknowledged}
+            disabled={busy}
+            size="md"
+            markClassName="mt-0.5"
+            className="items-start gap-2 rounded-md text-sm"
+            style={primaryStyle}
+          >
+            <span>{t('computers:computer.remoteControl.acknowledge', { account })}</span>
+          </CheckboxChoice>
+        )}
+        <Progress state={state} />
       </div>
-
-      <div className="flex flex-col gap-1">
-        <h4 className="font-medium" style={primaryStyle}>{t('computers:computer.remoteControl.stopLabel', 'Stopping it')}</h4>
-        <p style={labelStyle}>
-          {t(
-            'computers:computer.remoteControl.stop',
-            'Pause it any time from the {{brand}} menu, or in System Settings under General, Login Items. Removing this computer in {{brand}} turns it off and deletes its keys from this Mac.',
-          )}
-        </p>
-      </div>
-
-      <p style={mutedStyle}>
-        {t(
-          'computers:computer.remoteControl.folderPrompts',
-          "macOS may ask whether {{brand}} can open folders such as Documents or Desktop. You can say no: the agent's own folder does not need it.",
-        )}
-      </p>
-
-      <CautionNotice testId="remote-control-access-notice">
-        {t(
-          'computers:computer.remoteControl.accessNotice',
-          'The agent has the same access you do, so turn this on only on a Mac where that is all right.',
-        )}
-      </CautionNotice>
-
-      <LinuxChoice state={state} linux={linux} />
-
-      <CheckboxChoice
-        checked={state.acknowledged}
-        onCheckedChange={state.setAcknowledged}
-        disabled={busy}
-        size="md"
-        markClassName="mt-0.5"
-        className="items-start gap-2 rounded-md text-sm"
-        style={primaryStyle}
-      >
-        <span>
-          {t(
-            'computers:computer.remoteControl.acknowledge',
-            "I understand {{brand}} Agent can run commands and change files on this Mac as {{account}}.",
-            { account },
-          )}
-        </span>
-      </CheckboxChoice>
     </div>
   );
 }
@@ -276,7 +213,7 @@ export function RestartNotice({ carriesOn }: { carriesOn: boolean }) {
   );
 }
 
-/** What the setup is doing once the user has said yes, until the Mac or PC is ready. */
+/** What the setup is doing once the user has said yes, until the Mac or PC is ready: nothing before that. */
 function Progress({ state }: { state: RemoteControlSetupState }) {
   const t = useHereT();
   const { phase } = state;
@@ -352,11 +289,10 @@ export function RemoteControlSetup({
       {phase.kind === 'ready' ? (
         // No "Use a different machine": this Mac is the only one this way adds.
         <ReadySummary step={state.readyStep} ready={phase.ready} busy={busy} keeps={keeps} moving={moving} />
+      ) : phase.kind === 'restart' || (phase.kind === 'working' && state.inSteps) ? (
+        <Progress state={state} />
       ) : (
-        <>
-          {phase.kind === 'disclosure' && <Disclosure state={state} account={account} linux={linux} busy={busy} />}
-          <Progress state={state} />
-        </>
+        <Disclosure state={state} account={account} linux={linux} busy={busy} />
       )}
     </section>
   );

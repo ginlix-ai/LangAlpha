@@ -236,11 +236,12 @@ describe('turning it on', () => {
     await pickThisMac(user);
 
     const disclosure = screen.getByTestId('remote-control-disclosure');
-    expect(disclosure).toHaveTextContent("LangAlpha Agent will work on this Mac as alex, with everything that account can do.");
+    expect(disclosure).toHaveTextContent("LangAlpha Agent gets the same access to this Mac as alex. Turn it on only where that is all right.");
     expect(disclosure).toHaveTextContent('Anyone who signs in to your LangAlpha account can direct it.');
-    expect(screen.getByTestId('remote-control-access-notice')).toHaveTextContent('The agent has the same access you do');
-    // A Mac has no tier to pick, and the name field at the top says it is named after the machine.
-    expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveAttribute('placeholder', "Defaults to the machine's name");
+    expect(disclosure).toHaveTextContent('It can run any command and read or change any file alex can, in any folder, not only its own.');
+    expect(disclosure).toHaveTextContent('Pause it any time');
+    // A Mac has no tier to pick, and its name waits until it has answered.
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /^Standard/ })).not.toBeInTheDocument();
 
     const turnOn = screen.getByRole('button', { name: 'Turn on remote control' });

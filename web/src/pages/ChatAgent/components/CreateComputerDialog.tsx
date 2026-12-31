@@ -251,14 +251,14 @@ function CreateComputerDialog({
   const overSsh = useSshSetup(source === 'ssh');
   const pc = useSshSetup(source === 'pcByCommand', { thisPc: true });
   const ssh = source === 'pcByCommand' ? pc : overSsh;
-  // Not connected yet: its picture and name wait for the machine, and the
-  // steps to reach it are all there is to do.
-  const reaching = pairs && !ssh.ready;
   const addThisMac = useAddThisMac(source === 'thisMac', { adding: true });
   const mac = addThisMac.setup;
   // A machine the user brings is sized by them, so its tier is never a pick,
   // and left unnamed it goes by its hostname once it has answered.
   const own = source === 'thisMac' ? mac : pairs ? ssh : null;
+  // Not connected yet: its picture and name wait for the machine, and what it
+  // takes to reach it is all there is to read.
+  const reaching = own !== null && !own.ready;
   // The name a computer left unnamed gets: the source's default, numbered past
   // the user's names as the server numbers it. The field holds it until the
   // user types, and follows the source until then.
@@ -426,13 +426,13 @@ function CreateComputerDialog({
       // longer body (this Mac's disclosure) scrolls. Sized for the spec list.
       // A machine reached by a command has neither field nor picture yet, and
       // would leave that size half empty, so it takes its own.
-      fixedHeight={options.length > 1 && !pairs && !staged ? FORM_HEIGHT : undefined}
+      fixedHeight={options.length > 1 && !own && !staged ? FORM_HEIGHT : undefined}
       stacked
       anchor={moving ? 'top' : undefined}
       footer={footer}
     >
       <form id={formId} onSubmit={submit} className="spec-form" data-refused={sizeRefusal ? '' : undefined}>
-        {options.length > 1 && !(pairs && ssh.ready) && (
+        {options.length > 1 && !own?.ready && (
           <RadioCardGroup
             options={options}
             value={source === 'thisMac' ? THIS_MAC_OPTION : source === 'pcByCommand' ? THIS_PC_OPTION : source === 'ssh' ? 'ssh' : hosted}
@@ -442,7 +442,7 @@ function CreateComputerDialog({
           />
         )}
 
-        {appHint && !(pairs && ssh.ready) && (
+        {appHint && !own?.ready && (
           <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="desktop-app-hint">
             <Trans t={t} i18nKey={appHint} components={{ download: <DesktopDownloadLink /> }} />
           </p>

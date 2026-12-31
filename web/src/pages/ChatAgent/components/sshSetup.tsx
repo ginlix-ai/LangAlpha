@@ -9,7 +9,7 @@
  * that gets pinned is the one that answered. The state is `sshSetupState.ts`.
  */
 import { useId, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { AlertTriangle, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -654,20 +654,6 @@ export function ReadySummary({
         </span>
       )}
       <ProblemList problems={probe.problems} style={mutedStyle} />
-    </div>
-  );
-}
-
-/** Same callout as the experiments trade-off: tinted, never an error. */
-export function CautionNotice({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
-  return (
-    <div
-      className={cn('flex items-start gap-2 rounded-md px-3 py-2 text-xs leading-relaxed', className)}
-      style={{ backgroundColor: 'var(--color-warning-soft)' }}
-      data-testid={testId}
-    >
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-warning)' }} aria-hidden="true" />
-      <p style={labelStyle}>{children}</p>
     </div>
   );
 }

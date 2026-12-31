@@ -218,9 +218,6 @@ export function NewComputerForm({ mac }: { mac: boolean }) {
             <span style={{ color: 'var(--color-text-secondary)' }}>
               {t('computers:computer.remoteControl.intro', { account: MAC_ACCOUNT })}
             </span>
-            <span className="text-[6px] font-medium leading-none" style={{ color: 'var(--color-text-primary)' }}>
-              {t('computers:computer.remoteControl.meansLabel')}
-            </span>
             {points.map(({ key, icon: Glyph }) => (
               <span key={key} className="flex items-start gap-[4px]" style={{ color: 'var(--color-text-secondary)' }}>
                 <Glyph className="mt-[1px] h-[6px] w-[6px] shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
