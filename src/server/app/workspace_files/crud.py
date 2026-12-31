@@ -36,6 +36,7 @@ from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
 )
+from src.server.utils.file_slices import SLICES_DESCRIPTION, requested_slices
 from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 from fastapi.responses import Response, StreamingResponse
 
@@ -74,7 +75,7 @@ from src.server.services.workspace_file_containment import (
     is_within,
     ContainedFile,
     read_contained_sandbox_file_versioned,
-    read_contained_sandbox_range,
+    read_contained_sandbox_ranges,
 )
 from src.server.services.served_paths import (
     is_always_hidden_path,
@@ -116,7 +117,7 @@ from ._shared import (
     folder_unmoved,
     _build_download_response,
     _range_length,
-    _range_response,
+    _ranges_response,
     _starts_as_text,
     _unsatisfiable,
     requested_byte_range,
@@ -798,24 +799,22 @@ async def _live_range_response(
     sandbox: Any,
     candidate: str,
     paths: RoutePaths,
-    byte_range: tuple[int, int],
+    ranges: Sequence[tuple[int, int]],
     disposition: str,
 ) -> Response | None:
-    """A range of a live file, read in the exec that checks its containment.
+    """Ranges of a live file, read in the one exec that checks its containment.
 
     None for a file that goes whole: one that may be text (a binary name linked
     to a text file, or text under a binary type), and one the sandbox gave no
     version for, whose size alone cannot tell two versions apart. A 416
     carries no validator, so it is decided on the size alone.
     """
-    first, last = byte_range
     try:
-        sliced = await read_contained_sandbox_range(
+        sliced = await read_contained_sandbox_ranges(
             sandbox,
             candidate,
             work_dir=paths.work_dir,
-            offset=first,
-            length=_range_length(first, last),
+            byte_ranges=[(first, _range_length(first, last)) for first, last in ranges],
         )
     except FileChangedWhileRead:
         # The file panel tells this apart from an unreachable sandbox by code.
@@ -834,14 +833,13 @@ async def _live_range_response(
     mime = resolve_content_type(filename)
     if is_text_content_type(mime):
         return None
-    if sliced.content is None:
+    if sliced.parts is None:
         raise _unsatisfiable(sliced.size)
     if sliced.version is None or _starts_as_text(sliced.head, sliced.size):
         return None
-    record_fs_bytes("download", len(sliced.content))
-    return _range_response(
-        sliced.content,
-        first,
+    record_fs_bytes("download", sum(len(content) for _, content in sliced.parts))
+    return _ranges_response(
+        sliced.parts,
         sliced.size,
         sliced.version,
         filename,
@@ -854,7 +852,7 @@ async def _warm_range_response(
     paths: RoutePaths,
     workspace_id: str,
     candidate: str,
-    byte_range: tuple[int, int],
+    ranges: Sequence[tuple[int, int]],
     disposition: str,
 ) -> tuple[bool, Response | None]:
     """:func:`_live_range_response` through the session this worker already
@@ -872,7 +870,7 @@ async def _warm_range_response(
     if sandbox is None or not sandbox.validate_path(candidate):
         return False, None
     try:
-        answer = await _live_range_response(sandbox, candidate, paths, byte_range, disposition)
+        answer = await _live_range_response(sandbox, candidate, paths, ranges, disposition)
     except RuntimeError as e:
         logger.info(
             f"Warm ranged read failed for workspace {workspace_id}; "
@@ -902,11 +900,13 @@ async def download_workspace_file(
     attachment: bool = Query(
         False, description="Ask the browser to save the file rather than show it."
     ),
+    slices: Annotated[str | None, Query(description=SLICES_DESCRIPTION)] = None,
     backup_ok: BackupOk = False,
 ) -> Response:
     """Download raw bytes from the workspace's sandbox, or from DB if stopped or its machine is away."""
     disposition = "attachment" if attachment else "inline"
     byte_range = requested_byte_range(request.headers)
+    ranges = requested_slices(slices, byte_range) or (byte_range and [byte_range])
 
     workspace, _ = await reached_workspace_on_computer(workspace_id, x_user_id)
     paths = RoutePaths.of(workspace, x_user_id)
@@ -924,23 +924,23 @@ async def download_workspace_file(
 
     async def live() -> Response:
         # Local, so a backup taking over after this still serves the range.
-        live_range = byte_range
-        if live_range is not None:
+        live_ranges = ranges
+        if live_ranges is not None:
             candidate = contained_absolute_path(path, paths.work_dir, paths.previous_dirs)
             if candidate is not None and not is_text_content_type(
                 resolve_content_type(candidate.rsplit("/", 1)[-1])
             ):
                 settled, ranged = await _warm_range_response(
-                    paths, workspace_id, candidate, live_range, disposition
+                    paths, workspace_id, candidate, live_ranges, disposition
                 )
                 if ranged is not None:
                     return ranged
                 if settled:
                     # The file goes whole, which another ranged read would only
                     # find again.
-                    live_range = None
+                    live_ranges = None
         return await _download_live(
-            workspace_id, x_user_id, request, paths, path, live_range, disposition
+            workspace_id, x_user_id, request, paths, path, live_ranges, disposition
         )
 
     async def backup(source: FromBackup) -> Response:
@@ -949,7 +949,7 @@ async def download_workspace_file(
         with source.missing_is_away():
             answer = await download_from_backup(
                 workspace_id, workspace, path, paths.work_dir, paths.previous_dirs,
-                byte_range, request, disposition,
+                ranges, request, disposition,
             )
         # Bytes have no field for the marks a read carries, so a viewer is
         # told by header that these are the backup's, for a machine away.
@@ -977,7 +977,7 @@ async def _download_live(
     request: Request,
     paths: RoutePaths,
     path: str,
-    byte_range: tuple[int, int] | None,
+    ranges: Sequence[tuple[int, int]] | None,
     disposition: str,
 ) -> Response:
     async with AsyncExitStack() as folder:
@@ -993,11 +993,11 @@ async def _download_live(
         candidate = contained_absolute_path(path, work_dir, paths.previous_dirs)
         if candidate is None or not sandbox.validate_path(candidate):
             raise HTTPException(status_code=404, detail="File not found")
-        if byte_range is not None and not is_text_content_type(
+        if ranges is not None and not is_text_content_type(
             resolve_content_type(candidate.rsplit("/", 1)[-1])
         ):
             ranged = await _live_range_response(
-                sandbox, candidate, paths, byte_range, disposition
+                sandbox, candidate, paths, ranges, disposition
             )
             if ranged is not None:
                 return ranged

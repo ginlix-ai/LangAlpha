@@ -49,6 +49,7 @@ from src.server.services.workspace_files import (
     to_client_path,
 )
 from src.utils.error_text import single_line
+from src.server.utils.file_slices import RANGE_MAX_BYTES, slices_response
 from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 
 logger = logging.getLogger(__name__)
@@ -511,13 +512,6 @@ def _build_download_response(
     return Response(content=content, media_type=mime, headers=headers)
 
 
-# The most one ranged answer carries, so a range of any width holds a bounded
-# slice in memory and a client loops on a short answer. It also bounds a live
-# slice's exec output, so it must not pass EXEC_READ_MAX_BYTES, the most one
-# exec read may carry.
-RANGE_MAX_BYTES = 8 * 1024 * 1024
-
-
 def _range_length(first: int, last: int) -> int:
     """The most a range is answered with; the file's end can cut it shorter."""
     return min(last - first + 1, RANGE_MAX_BYTES)
@@ -529,39 +523,35 @@ def _starts_as_text(head: bytes, size: int) -> bool:
     return may_be_utf8(head, whole=len(head) >= size)
 
 
-def _range_response(
-    content: bytes,
-    first: int,
+def _ranges_response(
+    parts: Sequence[tuple[int, bytes]],
     size: int,
     etag: str,
     filename: str,
     mime: str,
     disposition: str,
 ) -> Response:
-    """A 206 carrying ``content`` from byte ``first`` of a binary file.
+    """A 206 carrying each ``(first, bytes)`` of a binary file.
 
     Unredacted, like a streamed download and the signed link: redaction needs
     the whole body, so only a file whose type and first bytes already rule out
     text takes a range, and its whole answer would not be redacted either.
     """
-    return Response(
-        content=content,
-        status_code=206,
-        media_type=mime,
-        headers={
-            "Content-Range": f"bytes {first}-{first + len(content) - 1}/{size}",
-            "Accept-Ranges": "bytes",
-            "ETag": f'"{etag}"',
-            # The reader holds what it fetched. A slice the browser stored would
-            # only be revalidated against a route that answers every range anew.
-            # Each slice is held to the first's exact ETag; re-encoding weakens it.
-            "Cache-Control": "private, no-store, no-transform",
-            "Content-Disposition": content_disposition(
-                filename, disposition=disposition
-            ),
-            **INERT_FILE_HEADERS,
-        },
-    )
+    headers = {
+        "Accept-Ranges": "bytes",
+        "ETag": f'"{etag}"',
+        # The reader holds what it fetched. A slice the browser stored would
+        # only be revalidated against a route that answers every range anew.
+        # Each slice is held to the first's exact ETag; re-encoding weakens it.
+        "Cache-Control": "private, no-store, no-transform",
+        "Content-Disposition": content_disposition(filename, disposition=disposition),
+        **INERT_FILE_HEADERS,
+    }
+    if len(parts) == 1:
+        first, content = parts[0]
+        headers["Content-Range"] = f"bytes {first}-{first + len(content) - 1}/{size}"
+        return Response(content=content, status_code=206, media_type=mime, headers=headers)
+    return slices_response(parts, size=size, mime=mime, headers=headers)
 
 
 def _unsatisfiable(size: int) -> HTTPException:

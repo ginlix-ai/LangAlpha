@@ -137,16 +137,16 @@ class ContainedSlice:
     its first bytes, all from the one exec, so the range, its validator and
     whether it is text describe one file.
 
-    ``content`` is None when the offset is at or past the end, and ``version``
-    (an ETag value) None when the file has none that tells it from its next
-    write.
+    ``parts`` is each slice asked for as ``(offset, bytes)``, or None when one
+    starts at or past the end, and ``version`` (an ETag value) None when the
+    file has none that tells it from its next write.
     """
 
     canonical: str
     size: int
     version: str | None
     head: bytes
-    content: bytes | None
+    parts: list[tuple[int, bytes]] | None
 
 
 _FILE_URL_SCHEME = "file://"
@@ -395,7 +395,7 @@ def contained_read_command(
     *,
     roots: Sequence[str],
     denied_roots: Sequence[str] = (),
-    byte_range: tuple[int, int] | None = None,
+    byte_ranges: Sequence[tuple[int, int]] = (),
     read_max: int | None = None,
     versioned: bool = False,
     unless: Sequence[str] = (),
@@ -404,13 +404,14 @@ def contained_read_command(
     sandbox clock ahead of its base64, on one line, and the version line again
     after it; with ``unless``, version lines as stat printed them, a file still
     at one of them exits ``READ_NOT_MODIFIED`` before a byte is read.
-    ``byte_range`` is ``(offset, length)``: the read prints the file's
-    version line and the sandbox clock, then its first ``UTF8_SNIFF_BYTES`` and
-    at most ``length`` bytes from ``offset``, each base64 on a line of its own,
-    then the version line again. It skips the size limit, since a range is how
-    a file of any size gets read, and ``head`` stopping at the end clamps the
-    tail. ``read_max`` lowers a whole read's limit for a runtime that keeps
-    less output than ``EXEC_READ_MAX_BYTES`` prints.
+    ``byte_ranges`` is each slice's ``(offset, length)``: the read prints the
+    file's version line and the sandbox clock, then its first
+    ``UTF8_SNIFF_BYTES`` and at most ``length`` bytes from each ``offset``, end
+    to end, both base64 on a line of their own, then the version line again.
+    It skips the size limit, since a range is how a file of any size gets read,
+    and ``head`` stopping at the end clamps the tail. ``read_max`` lowers a
+    whole read's limit for a runtime that keeps less output than
+    ``EXEC_READ_MAX_BYTES`` prints.
     """
     setup, patterns = _root_lines(roots)
     if not patterns:
@@ -432,7 +433,7 @@ def contained_read_command(
         if denied_patterns
         else ""
     )
-    if byte_range is None and versioned:
+    if not byte_ranges and versioned:
         limit = EXEC_READ_MAX_BYTES if read_max is None else read_max
         read = [
             _VERSION_LINE,
@@ -451,7 +452,7 @@ def contained_read_command(
             _VERSION_LINE,
             'printf "%s\\n" "$v"',
         ]
-    elif byte_range is None:
+    elif not byte_ranges:
         limit = EXEC_READ_MAX_BYTES if read_max is None else read_max
         read = [
             f'sz=$(wc -c < "$tt"); [ "$sz" -le {limit} ] ',
@@ -459,18 +460,23 @@ def contained_read_command(
             'base64 < "$tt"',
         ]
     else:
-        offset, length = int(byte_range[0]), int(byte_range[1])
+        slices = [(int(offset), int(length)) for offset, length in byte_ranges]
         read = [
             _VERSION_LINE,
             # The clock is read after the stat, so every write still to come
             # lands at or after it.
             'printf "%s\\n%s\\n" "$v" "$(date +%s 2>/dev/null)"; ',
-            f'[ {offset} -lt "${{v%% *}}" ] || exit {READ_UNSATISFIABLE}; ',
+            f'[ {max(offset for offset, _ in slices)} -lt "${{v%% *}}" ] '
+            f"|| exit {READ_UNSATISFIABLE}; ",
             f'head -c {UTF8_SNIFF_BYTES} -- "$tt" | base64 | tr -d "\\n"; printf "\\n"; ',
             # head stops early on most reads, and where SIGPIPE is ignored tail
             # says so on stderr, which some providers fold into stdout.
-            f'tail -c +{offset + 1} -- "$tt" 2>/dev/null | head -c {length} ',
-            '| base64 | tr -d "\\n"; printf "\\n"; ',
+            "{ ",
+            *(
+                f'tail -c +{offset + 1} -- "$tt" 2>/dev/null | head -c {length}; '
+                for offset, length in slices
+            ),
+            '} | base64 | tr -d "\\n"; printf "\\n"; ',
             # Again after the slice: a rewrite between the two moves one of them.
             _VERSION_LINE,
             'printf "%s\\n" "$v"',
@@ -500,7 +506,7 @@ async def _contained_read(
     absolute_path: str,
     *,
     work_dir: str,
-    byte_range: tuple[int, int] | None = None,
+    byte_ranges: Sequence[tuple[int, int]] = (),
     versioned: bool = False,
     unless: Sequence[str] = (),
 ) -> tuple[int, str, str] | None:
@@ -526,7 +532,7 @@ async def _contained_read(
                 absolute_path,
                 roots=roots,
                 denied_roots=denied_roots,
-                byte_range=byte_range,
+                byte_ranges=byte_ranges,
                 read_max=_exec_read_max(runtime),
                 versioned=versioned,
                 unless=unless,
@@ -564,7 +570,7 @@ async def _contained_read(
             key=work_dir,
         )
         raise SandboxTransientError("Contained file read passed the read cap")
-    stopped = READ_TOO_LARGE if byte_range is None else READ_UNSATISFIABLE
+    stopped = READ_UNSATISFIABLE if byte_ranges else READ_TOO_LARGE
     if exit_code not in (0, stopped) and not (
         versioned and exit_code == READ_NOT_MODIFIED
     ):
@@ -665,17 +671,22 @@ async def read_contained_sandbox_file_versioned(
     return ContainedFile(canonical, size, content, stamp, settled)
 
 
-async def read_contained_sandbox_range(
-    sandbox: Any, absolute_path: str, *, work_dir: str, offset: int, length: int
+async def read_contained_sandbox_ranges(
+    sandbox: Any,
+    absolute_path: str,
+    *,
+    work_dir: str,
+    byte_ranges: Sequence[tuple[int, int]],
 ) -> ContainedSlice | None:
-    """``read_contained_sandbox_file`` for at most ``length`` bytes from ``offset``.
+    """``read_contained_sandbox_file`` for at most ``length`` bytes from each
+    ``(offset, length)``, all in one exec.
 
     Raises :class:`FileChangedWhileRead` when the version line read after the
     slice differs from the one before it, or the slice from the size: answering
     would send a validator or a Content-Range the body contradicts.
     """
     read = await _contained_read(
-        sandbox, absolute_path, work_dir=work_dir, byte_range=(offset, length)
+        sandbox, absolute_path, work_dir=work_dir, byte_ranges=byte_ranges
     )
     if read is None:
         return None
@@ -696,11 +707,15 @@ async def read_contained_sandbox_range(
         content = base64.b64decode(lines[3], validate=True)
     except (binascii.Error, ValueError):
         return None
-    if _stat(lines[4]) != before or len(content) != min(
-        length, size - offset
-    ):
+    parts: list[tuple[int, bytes]] = []
+    at = 0
+    for offset, length in byte_ranges:
+        end = at + min(length, size - offset)
+        parts.append((offset, content[at:end]))
+        at = end
+    if _stat(lines[4]) != before or len(content) != at:
         raise FileChangedWhileRead(canonical)
-    return ContainedSlice(canonical, size, version, head, content)
+    return ContainedSlice(canonical, size, version, head, parts)
 
 
 def _stat(line: str) -> tuple[int, FileStamp | None] | None:

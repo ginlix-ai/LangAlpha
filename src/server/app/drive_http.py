@@ -6,18 +6,21 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 
+from src.server.database.drive.records import Content
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.dependencies.principal import Principal, computer_call
 from src.server.services.drive import service as drive
 from src.server.services.drive.errors import http_status
 from src.server.services.drive.service import Actor, DriveError, Limits
 from src.server.utils.api import database_unavailable
+from src.server.utils.bounded import gather_bounded
+from src.server.utils.file_slices import slices_response
 from src.server.utils.uploads import read_body
 
 logger = logging.getLogger(__name__)
@@ -86,6 +89,29 @@ def asked_part(
         return 200, start, end
     headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
     return 206, start, end
+
+
+async def sliced_part(
+    found: Content, spans: Sequence[tuple[int, int]], media: str, headers: Mapping[str, str]
+) -> Response:
+    """``found``'s bytes at each ``(first, last)`` of ``spans``, under the
+    ``headers`` :func:`asked_part` wrote for the first alone.
+
+    Raises:
+        HTTPException: 416, for one wholly past the end.
+    """
+    kept = {k: v for k, v in headers.items() if k not in ("Content-Range", "Content-Length")}
+    if any(first >= found.size for first, _ in spans):
+        past = DriveError("invalid_range", "Range not satisfiable")
+        raise http_error(past, {**kept, "Content-Range": f"bytes */{found.size}"})
+
+    async def read(span: tuple[int, int]) -> tuple[int, bytes]:
+        first, last = span
+        return first, await drive.read_range(found, first, last - first + 1)
+
+    with Errors("read a Drive file"):
+        parts = await gather_bounded(read, spans)
+    return slices_response(parts, size=found.size, mime=media, headers=kept)
 
 
 @asynccontextmanager

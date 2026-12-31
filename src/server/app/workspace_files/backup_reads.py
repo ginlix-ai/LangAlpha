@@ -26,6 +26,7 @@ from src.server.services.workspace_file_containment import (
     UTF8_SNIFF_BYTES,
     normalize_requested_path,
 )
+from src.server.utils.bounded import gather_bounded
 from src.server.utils.secret_redactor import (
     get_redactor,
     get_vault_secrets_for_redaction,
@@ -34,7 +35,7 @@ from src.server.utils.secret_redactor import (
 from ._shared import (
     _build_download_response,
     _range_length,
-    _range_response,
+    _ranges_response,
     _requested_hidden_ok,
     _starts_as_text,
     _unsatisfiable,
@@ -140,14 +141,14 @@ async def read_from_backup(
 
 async def _stored_range_response(
     file_record: dict[str, Any],
-    byte_range: tuple[int, int],
+    ranges: Sequence[tuple[int, int]],
     filename: str,
     mime: str,
     disposition: str,
     *,
     user_id: str,
 ) -> Response | None:
-    """A range of a mirrored file, reading only that slice and the file's
+    """Ranges of a mirrored file, reading only those slices and the file's
     first bytes from storage.
 
     None for a row that goes whole: one stored inline or without a digest to
@@ -156,25 +157,27 @@ async def _stored_range_response(
     etag = file_record.get("content_hash") or file_record.get("blob_sha256")
     if not etag:
         return None
-    first, last = byte_range
-    length = _range_length(first, last)
-    if first == 0 and length >= UTF8_SNIFF_BYTES:
-        read = head_read = await http_file_byte_range(
-            file_record, 0, length, user_id=user_id
-        )
-    else:
-        head_read, read = await asyncio.gather(
-            http_file_byte_range(file_record, 0, UTF8_SNIFF_BYTES, user_id=user_id),
-            http_file_byte_range(file_record, first, length, user_id=user_id),
-        )
-    if read is None or head_read is None:
+
+    async def read(wanted: tuple[int, int]) -> tuple[bytes, int] | None:
+        return await http_file_byte_range(file_record, *wanted, user_id=user_id)
+
+    wanted = [(first, _range_length(first, last)) for first, last in ranges]
+    has_head = wanted[0][0] == 0 and wanted[0][1] >= UTF8_SNIFF_BYTES
+    if not has_head:
+        wanted.insert(0, (0, UTF8_SNIFF_BYTES))
+    reads = await gather_bounded(read, wanted)
+    head_read = reads[0]
+    if not has_head:
+        del reads[0]
+    if head_read is None or any(got is None for got in reads):
         return None
-    content, size = read
-    if not content:
+    parts = [(first, got[0]) for (first, _), got in zip(ranges, reads) if got is not None]
+    size = head_read[1]
+    if not all(content for _, content in parts):
         raise _unsatisfiable(size)
     if _starts_as_text(head_read[0][:UTF8_SNIFF_BYTES], size):
         return None
-    return _range_response(content, first, size, etag, filename, mime, disposition)
+    return _ranges_response(parts, size, etag, filename, mime, disposition)
 
 
 async def download_from_backup(
@@ -183,7 +186,7 @@ async def download_from_backup(
     path: str,
     work_dir: str,
     previous_dirs: Sequence[str],
-    byte_range: tuple[int, int] | None,
+    ranges: Sequence[tuple[int, int]] | None,
     request: Request,
     disposition: str,
 ) -> Response:
@@ -193,7 +196,7 @@ async def download_from_backup(
     if is_always_hidden_path(normalized_path):
         raise HTTPException(status_code=404, detail="File not found")
 
-    if byte_range is None:
+    if ranges is None:
         # Parallel: fetch vault secrets + file content in one round-trip window
         vault_secrets, file_record = await asyncio.gather(
             get_vault_secrets_for_redaction(workspace["user_id"]),
@@ -211,11 +214,11 @@ async def download_from_backup(
     filename = file_record.get("file_name", "download")
     mime = file_record.get("mime_type") or "application/octet-stream"
 
-    if byte_range is not None:
+    if ranges is not None:
         if not is_text_content_type(mime):
             ranged = await _stored_range_response(
                 file_record,
-                byte_range,
+                ranges,
                 filename,
                 mime,
                 disposition,
