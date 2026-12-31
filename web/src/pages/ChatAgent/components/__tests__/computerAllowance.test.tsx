@@ -169,7 +169,9 @@ describe('a form over the plan', () => {
       <ChangeSpecDialog target={target} onClose={() => {}} onSubmit={onSubmit} busy={false} provider={E2B}
         quota={QUOTA} computers={[target, box('Backtest', size(2, 4))]} />,
     );
-    expect(screen.queryByTestId('computer-allowance')).toBeNull();
+    // There before a change, so the first drag adds nothing under the dials.
+    expect(screen.getByTestId('computer-allowance')).toHaveTextContent('CPU3/4');
+    expect(screen.getByRole('button', { name: 'Change size' })).toBeDisabled();
     slide(/CPU/, 2);
     await userEvent.click(screen.getByRole('button', { name: 'Stop Backtest and change size' }));
     expect(onSubmit).toHaveBeenCalledWith(size(4, 2), expect.objectContaining({ computer_id: 'Backtest' }));

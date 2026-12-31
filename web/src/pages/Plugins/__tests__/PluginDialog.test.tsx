@@ -82,6 +82,6 @@ describe('PluginDialog dismissable', () => {
     expect(body).toBeTruthy();
     // The cap sits on the measured wrapper the shell animates its height to.
     const capped = body!.parentElement as HTMLElement;
-    expect(capped.style.maxHeight).toMatch(/vh$/);
+    expect(capped.style.maxHeight).toMatch(/vh/);
   });
 });

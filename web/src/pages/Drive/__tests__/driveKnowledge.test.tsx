@@ -67,9 +67,8 @@ describe('Drive page: knowledge bases', () => {
     expect(screen.getByTestId('drive-space-knowledge-org')).toHaveTextContent('Organization');
     fireEvent.click(screen.getByTestId('drive-space-knowledge-org'));
     await vi.waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?space=kb-org$/));
-    expect(await screen.findByText('Nothing is published here yet.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Acme' })).toBeInTheDocument();
-    expect(screen.getByText('Knowledge base')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing published yet')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Knowledge base ?Acme$/ })).toBeInTheDocument();
     expect(listKnowledgeEntries).toHaveBeenCalledWith('kb-org', undefined);
   });
 
@@ -91,10 +90,10 @@ describe('Drive page: knowledge bases', () => {
     } as never);
     renderWithProviders(<><Drive /><Where /></>, { route: '/drive?space=kb-team&trash=1' });
     expect(await screen.findByText('a.md')).toBeInTheDocument();
-    expect(screen.queryByText('Nothing is published here yet.')).toBeNull();
+    expect(screen.queryByText('Nothing published yet')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the knowledge base' }));
     await vi.waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?space=kb-team$/));
-    expect(await screen.findByText('Nothing is published here yet.')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing published yet')).toBeInTheDocument();
   });
 });
 

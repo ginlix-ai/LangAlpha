@@ -9,6 +9,7 @@ vi.mock('@/hooks/useMcpServers', () => ({
   useMcpCatalog: () => ({ data: { servers } }),
   useBuiltinMcpServers: () => ({ data: { servers: [] } }),
   useBrokerages: () => ({ data: [{ name: 'ibkr' }, { name: 'robinhood' }] }),
+  useOrgConnectors: () => ({ data: undefined }),
 }));
 vi.mock('@/hooks/usePlugins', () => ({ usePlugins: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useSkills', () => ({ useSkills: () => ({ data: undefined }) }));

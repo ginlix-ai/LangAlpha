@@ -106,6 +106,18 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     await details.getByText('pdftotext', { exact: true }).click();
     await expect(details.getByText('/usr/bin/pdftotext')).toBeVisible();
     expect(await details.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    // Nor while a row's arrow is partway through its turn.
+    const partway = await details.getByText('curl', { exact: true }).evaluate((name) => {
+      const row = name.closest('summary');
+      row.click();
+      const turning = row.getAnimations({ subtree: true });
+      for (const turn of turning) { turn.pause(); turn.currentTime = 60; }
+      const box = row.closest('.computer-details');
+      const past = box.scrollWidth - box.clientWidth;
+      for (const turn of turning) turn.finish();
+      return { turning: turning.length > 0, past };
+    });
+    expect(partway).toEqual({ turning: true, past: 0 });
     await details.getByRole('button', { name: computer.name }).click();
     await expect(dependencies).toBeFocused();
     const storage = details.getByRole('button', { name: /^Storage & backup/ });

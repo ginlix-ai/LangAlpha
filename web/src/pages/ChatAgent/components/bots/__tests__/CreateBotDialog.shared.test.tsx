@@ -155,7 +155,7 @@ describe('CreateBotDialog for a workspace bot', () => {
     await describeFor('Desk');
 
     expect(await screen.findByTestId('shared-bot-disclosure')).toHaveTextContent(
-      "Everyone in Desk can chat with it on their own and call it in group chats, each on their own credits. It works with Desk's memory, and its answers stay in the chats it was called in. Desk's managers can change it.",
+      "Everyone in Desk can chat with it on their own and call it in group chats, each on their own credits. It works with the workspace's memory, its answers stay in the chats it was called in, and the workspace's managers can change it.",
     );
     // It runs in its workspace: there is no workspace to hand work to.
     expect(screen.queryByRole('button', { name: /^Where it works/ })).toBeNull();

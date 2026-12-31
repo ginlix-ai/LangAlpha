@@ -157,4 +157,23 @@ describe('OrgItemPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save audience' }));
     expect(state.calls).toEqual([['audience', { itemId: 'i-1', org: false, team_ids: ['t-9', 't-1'], expected: { org: false, team_ids: ['t-9'] } }]]);
   });
+
+  it('puts who it reaches before the versions, with a Save that waits for a change', () => {
+    state.item = detail({
+      audience: { org: false, teams: [] },
+      rights: { publish: false, deploy_org: true, deploy_teams: [{ id: 't-1', name: 'Research' }], manage_maintainers: false },
+    });
+    renderPage();
+    const team = screen.getByRole('checkbox', { name: 'Research' });
+    const versions = screen.getByTestId('org-version-4');
+    expect(team.compareDocumentPosition(versions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    expect(screen.getByRole('button', { name: 'Save audience' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    fireEvent.click(team);
+    expect(screen.getByRole('button', { name: 'Save audience' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(team).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Save audience' })).toBeDisabled();
+  });
 });

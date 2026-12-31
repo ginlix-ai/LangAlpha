@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import type { AccountPolicy, User } from '@/types/api';
 import {
-  allowedDefault, allows, methodAllowed, modelRefusedBy, modelRuleRowKey, modelsRule, organizationLabel, orgWords, RULE, standingOf, withoutRefusedModels,
+  allowedDefault, allows, methodAllowed, modelRefusedBy, modelRuleRowKey, modelsRule, organizationLabel, orgWords, RULE, ruleSetterName, standingOf, withoutRefusedModels,
 } from '../accountRules';
 
 function policy(over: Partial<AccountPolicy> = {}): AccountPolicy {
@@ -148,5 +148,12 @@ describe('naming the organization', () => {
   it('falls back to "your organization" where the wording takes a name either way', () => {
     expect(organizationLabel(t, 'Northfield')).toBe('Northfield');
     expect(organizationLabel(t, null)).toBe('organization.yourOrganization');
+  });
+
+  it('spaces a Latin name off the Chinese around it, and only there', () => {
+    const zh = (key: string) => (key === 'organization.yourOrganization' ? '你的组织' : key);
+    expect(ruleSetterName(zh, 'organization', 'Northfield')).toEqual({ start: 'Northfield ', mid: ' Northfield ' });
+    expect(ruleSetterName(zh, 'organization', '北田资本')).toEqual({ start: '北田资本', mid: '北田资本' });
+    expect(ruleSetterName(t, 'organization', 'Northfield')).toEqual({ start: 'Northfield', mid: 'Northfield' });
   });
 });

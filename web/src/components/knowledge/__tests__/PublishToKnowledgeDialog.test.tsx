@@ -88,7 +88,7 @@ describe('PublishToKnowledgeDialog', () => {
     expect(mutate.mock.calls[0][0]).toEqual({
       space: 'alpha',
       body: {
-        source: { kind: 'drive', space: 'personal', path: 'Q3 notes.md' },
+        source: { kind: 'drive', space: 'personal', path: 'Q3 notes.md', entry_id: 'f-1' },
         title: 'Q3 notes', summary: 'Quarter in review', entry: 'root-1', note: 'Added the outlook',
       },
     });

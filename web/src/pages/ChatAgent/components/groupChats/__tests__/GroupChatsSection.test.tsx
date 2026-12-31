@@ -67,10 +67,11 @@ describe('GroupChatsSection', () => {
     expect(screen.queryByTestId('new-group-chat')).toBeNull();
   });
 
-  it('reads a member\'s last message and the bot count on the second line', () => {
+  it('reads a member\'s last message and the bot count at the row\'s end', () => {
     chats = [chat('t1', { last_post: last(), bot_count: 2 })];
     section();
-    expect(screen.getByTestId('group-chat-row')).toHaveTextContent('Bo Bell: numbers are in · 2 bots');
+    expect(screen.getByTestId('group-chat-row')).toHaveTextContent('Bo Bell: numbers are in');
+    expect(screen.getByTestId('group-chat-bot-count')).toHaveTextContent('2 bots');
   });
 
   it('names the reader "You" on their own last message', () => {

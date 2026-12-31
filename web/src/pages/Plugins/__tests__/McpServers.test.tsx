@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { useSearchParams } from 'react-router';
 import { renderWithProviders } from '@/test/utils';
-import type { CatalogServer, CatalogServerList } from '@/pages/ChatAgent/utils/api';
+import type { CatalogServer, CatalogServerList, OrgConnector } from '@/pages/ChatAgent/utils/api';
 // Aliased rather than wrapped: the field list is shared, the name this file
 // already calls it by is not worth churning 21 call sites over.
 import {
@@ -48,6 +48,9 @@ const refetchBrokerages = vi.fn();
 const refetchBuiltins = vi.fn();
 const refetchCatalog = vi.fn();
 let builtinError: Error | null = null;
+let orgConnectors: OrgConnector[] | undefined;
+let orgRead = { isLoading: false, isFetched: true };
+let user: Record<string, unknown> | undefined;
 let catalogLoading = false;
 let deletePending = false;
 
@@ -75,7 +78,7 @@ vi.mock('@/hooks/useMcpServers', () => ({
   }),
   useToggleBuiltinMcpServer: () => ({ mutateAsync: vi.fn(), isPending: false }),
   // An account with no organization lists none.
-  useOrgConnectors: () => ({ data: undefined, isLoading: false, error: null }),
+  useOrgConnectors: () => ({ data: orgConnectors, error: null, ...orgRead }),
   // What a connector's own page reads beside its row, which no test here is about.
   useMcpCatalogServerTools: () => ({ data: undefined, isLoading: false, error: null }),
   useBuiltinMcpServerTools: () => ({ data: undefined, isLoading: false, error: null }),
@@ -102,13 +105,15 @@ vi.mock('@/hooks/useAllWorkspaces', () => ({
   useAllWorkspaces: () => ({ data: { workspaces: [] }, isLoading: false, error: null }),
 }));
 
+vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user }) }));
+
 vi.mock('@/hooks/useUserVault', () => ({
   useUserVaultSecrets: () => ({ data: { secrets: [], remaining_slots: 20 }, isLoading: false, error: null }),
   useCreateUserVaultSecret: () => ({ mutateAsync: mutateAsync.createSecret, isPending: false }),
   useUpdateUserVaultSecret: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
-vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
+vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn(), useToastInset: vi.fn() }));
 
 // The page reaches the API directly on two paths: the OAuth connect flow, and
 // every bulk action (each target calls a raw API function rather than a
@@ -210,11 +215,12 @@ import { ConnectConsent } from '../components/ConnectConsent';
  *  connect's question. */
 const renderList = () =>
   renderWithProviders(
-    <>
+    <DetailPageProvider value={{ section: 'Connectors' }}>
       <McpServers />
       <ConnectConsent />
-    </>,
+    </DetailPageProvider>,
   );
+import { DetailPageProvider } from '../components/DetailPage';
 import { setConnectLanding } from '../hooks/useConnectLanding';
 import { toast } from '@/components/ui/use-toast';
 
@@ -272,6 +278,9 @@ beforeEach(() => {
   brokerages = [];
   brokeragesError = null;
   builtinError = null;
+  orgConnectors = undefined;
+  orgRead = { isLoading: false, isFetched: true };
+  user = undefined;
   catalogConfigured = true;
 });
 
@@ -1375,5 +1384,150 @@ describe('McpServers: a sign-in retry ends with the form it reopened', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add by URL or command' }));
     expect(await screen.findByTestId('mcp-entry')).toHaveValue('');
     expect(screen.queryByText(failed)).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// What the organization sets up, and what its rules hold back
+// ---------------------------------------------------------------------------
+
+describe('McpServers in an organization', () => {
+  const orgConnector = (over: Partial<OrgConnector> = {}): OrgConnector => ({
+    id: 'c-1',
+    name: 'Factbook',
+    description: 'Company filings',
+    auth: 'shared',
+    connection_status: null,
+    disabled_workspace_ids: [],
+    managed: true,
+    discovery: 'ok',
+    tool_count: 3,
+    ...over,
+  });
+  const member = (rules?: Record<string, unknown>) => ({
+    user_id: 'u-1',
+    organization: { id: 'org-1', name: 'Northfield', teams: [] },
+    policy: rules,
+  });
+  const HELD = {
+    models: { allowed: null },
+    own_model_access: { api_keys: true, subscriptions: true },
+    public_links: true,
+    trading: true,
+    own_machines: true,
+    user_connectors: false,
+    set_by: { user_connectors: 'organization' },
+  };
+  const own = (n: number) => Array.from({ length: n }, (_, i) => makeCatalogServer({ name: `mine_${i}` }));
+  const openWith = (q: string) =>
+    renderWithProviders(<McpServers />, { route: `/plugins?tab=mcp&q=${encodeURIComponent(q)}` });
+
+  beforeEach(() => {
+    user = member();
+  });
+
+  it('finds one by its name, and leaves out the ones the search does not', () => {
+    catalogData = makeCatalog(own(2));
+    orgConnectors = [orgConnector(), orgConnector({ id: 'c-2', name: 'Ledger', description: 'Books' })];
+    openWith('factb');
+    expect(screen.getByText('Factbook')).toBeInTheDocument();
+    expect(screen.queryByText('Ledger')).not.toBeInTheDocument();
+    expect(screen.queryByText(/No connectors match/)).not.toBeInTheDocument();
+  });
+
+  it('counts a lapsed sign-in and a silent server, not a sign-in never made', () => {
+    catalogData = makeCatalog(own(4));
+    orgConnectors = [
+      orgConnector({ id: 'c-1', name: 'Lapsed', auth: 'member', connection_status: 'needs_reauth' }),
+      orgConnector({ id: 'c-2', name: 'Silent', discovery: 'error' }),
+      orgConnector({ id: 'c-3', name: 'Offered', auth: 'member' }),
+      orgConnector({ id: 'c-4', name: 'Fine' }),
+    ];
+    renderList();
+    const pill = screen.getByRole('button', { name: /Needs attention/ });
+    expect(pill).toHaveTextContent('2');
+    // The group holds the rows the pill counts, and they are nowhere else.
+    const section = screen.getByRole('heading', { name: 'Needs attention' }).closest('section')!;
+    expect(within(section).getByText('Lapsed')).toBeInTheDocument();
+    expect(within(section).getByText('Silent')).toBeInTheDocument();
+    expect(screen.getAllByText('Lapsed')).toHaveLength(1);
+    fireEvent.click(pill);
+    expect(screen.getByText('Lapsed')).toBeInTheDocument();
+    expect(screen.getByText('Silent')).toBeInTheDocument();
+    expect(screen.queryByText('Offered')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fine')).not.toBeInTheDocument();
+    expect(screen.queryByText('mine_0')).not.toBeInTheDocument();
+  });
+
+  it('selects only what the member can act on', () => {
+    catalogData = makeCatalog(own(6));
+    orgConnectors = [orgConnector()];
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    expect(screen.getByRole('button', { name: 'Select all 6' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Factbook' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the list while a failed read of them is tried again', () => {
+    catalogData = makeCatalog(own(2));
+    orgRead = { isLoading: true, isFetched: false };
+    renderList();
+    expect(screen.queryByText('mine_0')).not.toBeInTheDocument();
+    cleanup();
+
+    orgRead = { isLoading: true, isFetched: true };
+    renderList();
+    expect(screen.getByText('mine_0')).toBeInTheDocument();
+  });
+
+  it('says nothing of a row a rule may hold back until it can be told', () => {
+    user = member(HELD);
+    catalogData = makeCatalog([makeOauthServer({ name: 'mine_broken', oauth_status: 'needs_reauth' })]);
+    brokerages = undefined;
+    renderList();
+    expect(screen.queryByText('mine_broken')).not.toBeInTheDocument();
+    cleanup();
+
+    // The registry cannot say, so the row is there and asks for nothing.
+    brokeragesError = new Error('offline');
+    renderList();
+    expect(screen.getByText('mine_broken')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Reconnect needed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Reconnect/ })).not.toBeInTheDocument();
+  });
+
+  it('asks nothing of the user for a connector a rule holds back', () => {
+    const broken = makeOauthServer({ name: 'mine_broken', oauth_status: 'needs_reauth' });
+    catalogData = makeCatalog([broken]);
+    renderList();
+    expect(screen.getByRole('heading', { name: 'Needs attention' })).toBeInTheDocument();
+    cleanup();
+
+    user = member(HELD);
+    renderList();
+    expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Added by you' })).toBeInTheDocument();
+    expect(screen.getByText('Held back')).toBeInTheDocument();
+  });
+
+  it('offers no way to use a held-back connector on its own page or to a selection of it', () => {
+    user = member(HELD);
+    catalogData = makeCatalog([makeOauthServer({ name: 'mine_broken', oauth_status: 'needs_reauth', enabled: true }), ...own(5)]);
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'mine_broken' }));
+    expect(screen.getByRole('button', { name: /^(Enable|Switch on|Turn on)/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^(Disable|Switch off|Turn off)/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /^(Done|Cancel)$/ }));
+
+    fireEvent.click(screen.getByText('mine_broken'));
+    const page = screen.getByRole('heading', { name: 'mine_broken' }).closest<HTMLElement>('[aria-labelledby]')!;
+    expect(within(page).getByText('Held back')).toBeInTheDocument();
+    expect(within(page).getByText(/doesn't allow your own connectors/)).toBeInTheDocument();
+    expect(within(page).queryByRole('switch')).not.toBeInTheDocument();
+    expect(within(page).queryByRole('radio')).not.toBeInTheDocument();
+    expect(within(page).queryByRole('button', { name: /Reconnect/ })).not.toBeInTheDocument();
+    expect(within(page).getByRole('button', { name: /Remove/ })).toBeEnabled();
   });
 });

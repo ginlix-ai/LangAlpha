@@ -151,6 +151,14 @@ async function renderDetail() {
   );
 }
 
+/** The page with Select pressed, which is what puts the boxes on the rows. */
+async function renderSelecting() {
+  const view = await renderDetail();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+  return view;
+}
+
 const MARKET = 'Market data and research';
 
 const filterBox = () => screen.getByRole('searchbox');
@@ -208,7 +216,7 @@ describe('filtering a long tool list', () => {
 
 describe('picking tools', () => {
   it('takes a whole group from its header box', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(groupBox(MARKET));
 
     expect(within(bar()).getByText('3 of 4 selected')).toBeInTheDocument();
@@ -218,7 +226,7 @@ describe('picking tools', () => {
   // Tri-state, because "some of this group" is a real answer and a box that
   // could only say yes or no would report two thirds of a group as none of it.
   it('reads mixed while only part of the group is picked', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(rowBox('quote_get_price'));
 
     expect(groupBox(MARKET)).toHaveAttribute('aria-checked', 'mixed');
@@ -229,7 +237,7 @@ describe('picking tools', () => {
   });
 
   it('clears the group from a full header box', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(groupBox(MARKET));
     fireEvent.click(groupBox(MARKET));
 
@@ -240,7 +248,7 @@ describe('picking tools', () => {
   // filter: ticking rows the filter is hiding is how a user ends up applying a
   // change to tools they never saw.
   it('takes only the rows the filter is showing', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.change(filterBox(), { target: { value: 'quote_' } });
     // The label counts what it would take, so the number is the filter's.
     fireEvent.click(screen.getByRole('button', { name: 'Select all 2' }));
@@ -252,7 +260,7 @@ describe('picking tools', () => {
   // survives a filter change, or a group ticked and then searched through
   // would apply to fewer tools than the count the user just read.
   it('keeps a selection the filter no longer shows', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(groupBox(MARKET));
     fireEvent.change(filterBox(), { target: { value: 'depth' } });
 
@@ -263,7 +271,7 @@ describe('picking tools', () => {
   // label instead of a box, and nothing that selects in bulk may reach it. A
   // tool the server merely restricts is a different case and keeps its box.
   it('never draws a box on a tool the server pins', async () => {
-    await renderDetail();
+    await renderSelecting();
 
     expect(screen.queryByRole('checkbox', { name: 'Select trading_order_place' })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: 'Select trading_order_cancel' })).toBeNull();
@@ -275,7 +283,7 @@ describe('picking tools', () => {
   });
 
   it('drops the bar when the selection is cleared', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(groupBox(MARKET));
     fireEvent.click(within(bar()).getByRole('button', { name: 'Clear selection' }));
 
@@ -283,9 +291,22 @@ describe('picking tools', () => {
   });
 });
 
+describe('leaving the selection', () => {
+  it('drops what was picked, so it is not waiting there next time', async () => {
+    await renderSelecting();
+    fireEvent.click(groupBox(MARKET));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    expect(screen.queryByTestId('tool-bulk-bar')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    expect(groupBox(MARKET)).toHaveAttribute('aria-checked', 'false');
+  });
+});
+
 describe('applying one change to many tools', () => {
   it('sends a single patch naming every selected tool', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(groupBox(MARKET));
     fireEvent.click(barSegment('Direct'));
 
@@ -306,7 +327,7 @@ describe('applying one change to many tools', () => {
   // one tool that cannot move would cost the other three their change. It is
   // dropped from the write and counted in the bar instead.
   it('leaves out a tool the value is not allowed on, and says how many', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select every tool shown' }));
     fireEvent.click(barSegment('Both'));
 
@@ -325,7 +346,7 @@ describe('applying one change to many tools', () => {
   });
 
   it('resets the selection as one unset list', async () => {
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(groupBox(MARKET));
     fireEvent.click(within(bar()).getByRole('button', { name: 'Reset to default' }));
 
@@ -342,7 +363,7 @@ describe('applying one change to many tools', () => {
     patch.mockRejectedValueOnce({
       response: { data: { detail: 'that binding is not available on this connection' } },
     });
-    await renderDetail();
+    await renderSelecting();
     fireEvent.click(groupBox(MARKET));
     fireEvent.click(barSegment('Direct'));
 

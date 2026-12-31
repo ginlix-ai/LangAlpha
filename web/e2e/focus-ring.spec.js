@@ -265,7 +265,7 @@ const WORKSPACE_SEARCH = 'input[placeholder="Search workspaces..."]';
 const WORKSPACE_PILL = `.rings-within:has(> ${WORKSPACE_SEARCH})`;
 // The name field of the Create Workspace modal: a call site of the shared
 // ui/ Input, which drew a ring of its own rather than the baseline.
-const SHARED_INPUT = '.cwm-modal .cwm-field input';
+const SHARED_INPUT = '[role=dialog] input[data-slot="input"]';
 const BROWSER_BOX = '.browser-start-box';
 const BROWSER_START = `${BROWSER_BOX} > input`;
 

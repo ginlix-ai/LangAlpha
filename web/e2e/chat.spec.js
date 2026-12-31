@@ -165,16 +165,17 @@ test.describe('Workspace Gallery', () => {
     await page.locator('header').getByRole('button', { name: 'New workspace' }).click();
 
     // Modal should appear
-    await expect(page.locator('h2.cwm-title')).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'Create New Workspace' });
+    await expect(dialog).toBeVisible();
 
     // Fill in the name and submit
-    await page.locator('div.cwm-modal input').first().fill('New Project');
-    await page.locator('button.cwm-btn-create').click();
+    await dialog.getByRole('textbox').first().fill('New Project');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
 
     // With no files queued there is no progress phase: the modal closes and
     // the new workspace opens.
     await expect(page).toHaveURL(/\/chat\/a0000003-0000-4000-8000-000000000003/, { timeout: 10000 });
-    await expect(page.locator('h2.cwm-title')).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
   });
 
   test('delete workspace removes card', async ({ page }) => {
