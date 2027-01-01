@@ -150,7 +150,7 @@ class _SubagentTokenForwarder:
         # ``event_capture.py``). Forwarding the inner model's AI chunks would
         # leak the extraction prompt's CoT to the per-task channel.
         #
-        # The caller at ``_arun_subagent_streaming`` only invokes ``forward``
+        # The caller at ``arun_subagent_streaming`` only invokes ``forward``
         # for chunks streamed via ``stream_mode=["messages"]`` from inside the
         # subagent's own subgraph, whose ToolMessage returns land on the
         # separate event-capture path. So an unconditional drop on

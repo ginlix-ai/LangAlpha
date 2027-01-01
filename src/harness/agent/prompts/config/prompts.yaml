@@ -21,10 +21,6 @@ defaults:
   # Task workflow defaults
   max_concurrent_task_units: 3
 
-  # Component defaults
-  include_examples: true
-  include_anti_patterns: true
-
   # Prompt scaffolding level. Templates carry one body; expanded scaffolding is
   # wrapped in `{% if guidance | default("detailed") == "detailed" %}` so lean
   # is a strict subset of detailed and the two cannot drift. Resolved per render
