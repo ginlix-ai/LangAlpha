@@ -14,6 +14,7 @@
  */
 import type { Session } from '@supabase/supabase-js';
 import { isPlatformMode } from '../config/hostMode';
+import { giveUpPage, leavingForNextAccount } from './accountSwitch';
 import { tokenEndpointCooldownRemainingMs } from './authCooldown';
 import { supabase } from './supabase';
 import { setStorageUser } from './userStorage';
@@ -110,9 +111,22 @@ function currentUserId(): string | null {
   return cache.status === 'token' ? cache.userId : null;
 }
 
-/** Adopt a session. Synchronous, so it is safe inside the auth-state callback. */
+/**
+ * Adopt a session. Synchronous, so it is safe inside the auth-state callback.
+ *
+ * One that belongs to another account than the one this page is open for makes
+ * the page leave instead, unless the page is signing it in itself. It holds no
+ * account from then on, so whatever it still sends or saves goes out as nobody.
+ */
 export function publishSession(session: Session | null): void {
-  if ((session?.user?.id ?? null) !== currentUserId()) generation += 1;
+  if (leavingForNextAccount()) return;
+  const held = currentUserId();
+  const next = session?.user?.id ?? null;
+  if (held && next && next !== held && giveUpPage()) {
+    clearAuthToken();
+    return;
+  }
+  if (next !== held) generation += 1;
   if (!session?.access_token) {
     cache = { status: 'signed-out' };
     setStorageUser(null);
@@ -140,11 +154,16 @@ export function publishSession(session: Session | null): void {
  * time an awaited reply reaches it, the cache has already moved on. auth-js
  * broadcasts a sign-out across tabs, so a read started just before one lands
  * would otherwise re-arm the cache with the departed user's live token, and
- * every request after it would go out authenticated as them.
+ * every request after it would go out authenticated as them. The function answers
+ * whether the page is signed in as the reply says, for a caller that shows it:
+ * yes too when another read adopted the same account first.
  */
-export function sessionAdopter(): (session: Session | null) => void {
+export function sessionAdopter(): (session: Session | null) => boolean {
   const startedAt = generation;
-  return (session) => publishIfCurrent(session, startedAt);
+  return (session) => {
+    publishIfCurrent(session, startedAt);
+    return (session?.user?.id ?? null) === currentUserId();
+  };
 }
 
 /**

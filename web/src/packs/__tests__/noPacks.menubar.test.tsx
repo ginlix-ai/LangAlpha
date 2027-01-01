@@ -110,7 +110,7 @@ beforeEach(() => {
 
 describe('the menu bar page with no pack', () => {
   it('draws the agent section alone, sets no lines beside the icon, and opens the opening page', async () => {
-    const { container } = renderWithProviders(<MenubarPage />, { route: '/desktop/menubar' });
+    const { container, unmount } = renderWithProviders(<MenubarPage />, { route: '/desktop/menubar' });
     expect(await screen.findByText('Nothing running or waiting for you.')).toBeInTheDocument();
     expect([...container.querySelectorAll('.mb-panel > section')].map((s) => s.getAttribute('aria-label'))).toEqual(['Agent']);
     expect(container.querySelector('.mb-live')).toBeNull();
@@ -119,6 +119,9 @@ describe('the menu bar page with no pack', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open LangAlpha' }));
     fireEvent.click(screen.getByRole('button', { name: 'Desktop app settings' }));
     expect(h.opened).toEqual(['/chat', '/settings?tab=desktop']);
+
+    unmount();
+    expect(h.tray).toEqual([[]]);
   });
 
   it('stands on defaults with no tiles where there is no shell to ask', () => {

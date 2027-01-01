@@ -28,6 +28,15 @@ vi.mock('../userStorage', () => ({
   setStorageUser: (userId: string | null) => setStorageUser(userId),
 }));
 
+// What a page does once another account took over is accountSwitch's; by
+// default it stays, as for a sign-in of its own, and takes the account in place.
+let leaving = false;
+let givesUp = false;
+vi.mock('../accountSwitch', () => ({
+  leavingForNextAccount: () => leaving,
+  giveUpPage: () => (leaving = givesUp),
+}));
+
 const NOW = new Date('2026-09-01T12:00:00Z').getTime();
 
 /** `expires_at` is a Unix timestamp in SECONDS, which is the usual trip hazard. */
@@ -51,6 +60,8 @@ beforeEach(() => {
   refreshSession.mockReset();
   cooldownMs = 0;
   platformMode = true;
+  leaving = false;
+  givesUp = false;
 });
 
 afterEach(() => {
@@ -234,7 +245,7 @@ describe('adopting a session read asynchronously', () => {
     // send every request after it out as her.
     const adopt = sessionAdopter();
     publishSession(null);
-    adopt(session(3600, 'alice') as never);
+    expect(adopt(session(3600, 'alice') as never)).toBe(false);
 
     getSession.mockResolvedValue({ data: { session: null } });
     await expect(getAccessToken()).resolves.toBeNull();
@@ -248,6 +259,16 @@ describe('adopting a session read asynchronously', () => {
     adopt(session(3600, 'bootstrapped') as never);
 
     await expect(getAccessToken()).resolves.toBe('bootstrapped');
+  });
+
+  it('still stands when a request read the same account first, not another', async () => {
+    const { publishSession, sessionAdopter } = await loadModule();
+    const as = (id: string) => ({ ...session(3600, id), user: { id } }) as never;
+
+    const adopt = sessionAdopter();
+    publishSession(as('ana'));
+    expect(adopt(as('ana'))).toBe(true);
+    expect(adopt(as('ben'))).toBe(false);
   });
 });
 
@@ -568,6 +589,31 @@ describe('storm bounds', () => {
     // would rotate B's stored session because A's request was refused, spending
     // a token request out of the budget the whole module is conserving.
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  const asBen = () => ({ ...session(3600, 'token-B'), user: { id: 'u2' } });
+
+  it('belongs to nobody once the page is given up to another account', async () => {
+    givesUp = true;
+    const { publishSession, getAccessToken, refreshAccessToken } = await loadModule();
+    publishSession(session(3600, 'token-A') as never);
+    publishSession(asBen() as never);
+    // The event comes again, as auth-js repeats one on focus.
+    publishSession(asBen() as never);
+
+    expect(setStorageUser).toHaveBeenLastCalledWith(null);
+    expect(await getAccessToken()).toBeNull();
+    expect(await refreshAccessToken('token-A')).toBeNull();
+  });
+
+  it('gives the page up to an account only a renewal found', async () => {
+    givesUp = true;
+    const { publishSession, getAccessToken } = await loadModule();
+    publishSession(session(-10, 'stale-A') as never);
+    getSession.mockResolvedValue({ data: { session: asBen() } });
+
+    expect(await getAccessToken()).toBeNull();
+    expect(leaving).toBe(true);
   });
 
   it('never reads the session in OSS mode, however the env is configured', async () => {

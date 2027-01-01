@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { publishSession, sessionAdopter, clearAuthToken, authGeneration, getAccessToken } from '../lib/authToken';
+import { leavingForNextAccount, loadForNextAccount, signInHere, subscribeLeaving } from '../lib/accountSwitch';
 import { setSentryUser } from '../lib/sentry';
 import { trackRequest } from '../lib/reloadHolds';
 import { queryKeys } from '../lib/queryKeys';
@@ -183,17 +184,29 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
     return done;
   }, [queryClient]);
 
+  // Another account took over: nothing below renders any more, and once it has
+  // all unmounted the page loads again. In that order, so the editors' "leave
+  // this page?" has gone with them and nobody is asked about the last account's
+  // edit; the resets drop what an editor kept as it closed, which would ask too.
+  const takenOver = useSyncExternalStore(subscribeLeaving, leavingForNextAccount);
+  useEffect(() => {
+    if (!takenOver) return;
+    // These two keep something in the browser, which a load would not clear.
+    resetNavPanelExpansion();
+    runAuthResets();
+    loadForNextAccount();
+  }, [takenOver]);
+
   // Bootstrap: read existing session and listen for auth changes.
   useEffect(() => {
     // Fenced, because this read is async: a cross-tab sign-out landing between
     // the request and this handler must not put the departed user's token back.
     const adopt = sessionAdopter();
     sb.auth.getSession().then(({ data: { session: sess } }) => {
-      adopt(sess);
-      setSession(sess);
-      if (sess) {
+      if (adopt(sess)) {
+        setSession(sess);
         // Trigger background refetch of user data via React Query
-        queryClient.invalidateQueries({ queryKey: queryKeys.user.all });
+        if (sess) queryClient.invalidateQueries({ queryKey: queryKeys.user.all });
       }
       setIsInitialized(true);
     }).catch((err) => {
@@ -211,11 +224,12 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
       // auth-js's own background timer. This callback must stay non-async: it
       // runs under an exclusive lock and an async one can deadlock across tabs.
       publishSession(sess);
+      if (leavingForNextAccount()) return;
       // Before the next render, so an error in the next account's first render,
       // or the signed-out one's, is not filed under the account that left.
       setSentryUser(sess?.user?.id ?? null);
-      // Switching accounts without a sign-out in between must not render the
-      // new user against the old user's cached data.
+      // An email link's sign-in takes another account in place, and must not
+      // render the new user against the old user's cached data.
       if (sess?.user && lastUserIdRef.current && sess.user.id !== lastUserIdRef.current) {
         queryClient.clear();
         resetNavPanelExpansion();
@@ -292,7 +306,8 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const verifyEmailOtp = useCallback(
-    (tokenHash: string, type: EmailOtpType) => sb.auth.verifyOtp({ token_hash: tokenHash, type }),
+    (tokenHash: string, type: EmailOtpType) =>
+      signInHere(() => sb.auth.verifyOtp({ token_hash: tokenHash, type })),
     [sb.auth]
   );
 
@@ -405,7 +420,8 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
       // again in another tab, is one this did not check: only the refused
       // token is signed out. The generation moves only with the user.
       const current = await getAccessToken();
-      if (current !== null && current !== checked) return true;
+      // That read can also be what finds another account's, and answers null.
+      if (started !== authGeneration() || (current !== null && current !== checked)) return true;
       // Local only, as a lapsed session ends: the drafts stay for this user's return.
       await sb.auth.signOut({ scope: 'local' });
       return false;
@@ -432,7 +448,7 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
     recheckSession,
   };
 
-  return <AuthContext value={value}>{children}</AuthContext>;
+  return <AuthContext value={value}>{takenOver ? null : children}</AuthContext>;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

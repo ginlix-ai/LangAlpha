@@ -33,6 +33,7 @@ const FORKS_FILES = [
   'src/components/__tests__/HostedSignInGate.test.tsx',
   'src/pages/Onboarding/__tests__/GettingStarted.desktop.test.tsx',
   'src/pages/Login/__tests__/AuthConfirm.hostedSignIn.test.tsx',
+  'src/lib/__tests__/accountSwitch.test.ts',
   // Replaces `window` itself to install the desktop bridge.
   'src/lib/__tests__/desktop.test.ts',
   // Need ReadableStream: three load jsdom themselves (its undici reads it at

@@ -29,6 +29,8 @@ function SignedIn() {
   useFeatures();
   useDesktopPacks();
   const { trays } = menubarPartsFor(useServerPacks());
+  // Cleared here too: when another account takes over, this page loads again and no signed-out page shows.
+  useEffect(() => () => setTrayItems([], { refreshMs: 300_000 }), []);
   // The trays last, so they start after the panel as they always have.
   return (
     <>
@@ -71,8 +73,8 @@ export default function MenubarPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Keyed on the account: another account signing in without a sign-out
-  // between gets a fresh feed and notifier rather than the last one's.
+  // Keyed on the account: a sign-out and the next account's sign-in can reach
+  // React together, and the last one's feed and tray lines would stay.
   return (
     <div className="mb-root" data-look={desktop?.platform === 'darwin' ? 'mac' : undefined}>
       {isLoggedIn ? <SignedIn key={userId ?? ''} /> : <SignedOut />}
