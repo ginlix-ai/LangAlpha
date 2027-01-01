@@ -181,10 +181,6 @@ class Pending:
         p.digest = (p.rev, digest)
         return p
 
-    @property
-    def told(self) -> bool:
-        return bool(self.told_calls)
-
     def changed_now(self, size: int, call: str | None = None) -> None:
         """The bytes changed (now ``size`` long, by ``call``): due to be saved."""
         now = time.monotonic()
