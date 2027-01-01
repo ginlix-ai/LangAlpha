@@ -122,5 +122,3 @@ export function WorkingLabel({ startedAt }: { startedAt: number }): React.ReactE
 
   return <span ref={ref} className="tabular-nums" />;
 }
-
-export default TurnFold;

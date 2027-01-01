@@ -36,5 +36,3 @@ function diskTitle(t: Translate, level: string, name: string): string {
   if (level === 'warning') return t('computers:computer.disk.warningTitle', '{{name}} is running low on disk space', { name });
   return t('computers:computer.disk.lowTitle', 'Disk is getting full');
 }
-
-export default DiskPercent;

@@ -97,14 +97,10 @@ export function nextMarks(prev: Marks, action: MarkAction): Marks {
 
 type Row = Pick<ArtifactComment, 'updated_at' | 'delivery' | 'status'>;
 
-/** The mark is on its way or taken, for the version of the row on screen. */
-function inFlight(mark: CommentSendMark | undefined, row: Row): mark is Extract<CommentSendMark, { at: string | null }> {
+/** The mark is on its way or taken, for the version of the row on screen, so
+ *  the composer's next send must not carry the comment again. */
+export function leftQueue(mark: CommentSendMark | undefined, row: Row): mark is Extract<CommentSendMark, { at: string | null }> {
   return !!mark && mark.phase !== 'refused' && (mark.at === null || mark.at === row.updated_at) && row.delivery !== 'sent';
-}
-
-/** A send has the comment, so the composer's next send must not carry it again. */
-export function leftQueue(mark: CommentSendMark | undefined, row: Row): boolean {
-  return inFlight(mark, row);
 }
 
 /** Where a send stands for one comment, as its pin and card draw it (`describeComment`). */
@@ -123,7 +119,7 @@ export interface SendLook {
  * showed it a note for that moment would read as refused.
  */
 export function sendLook(mark: CommentSendMark | undefined, row: Row): SendLook {
-  const out = inFlight(mark, row);
+  const out = leftQueue(mark, row);
   return {
     sending: out && (mark.phase === 'taken' || row.delivery === 'note'),
     pending: out && mark.phase === 'sending' && row.delivery === 'queued',

@@ -214,5 +214,3 @@ export function WorkspaceCardSkeleton({ index = 0 }: { index?: number }) {
     </div>
   );
 }
-
-export default WorkspaceCard;

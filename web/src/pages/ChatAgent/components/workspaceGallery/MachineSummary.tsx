@@ -73,5 +73,3 @@ export function MachineSummary({ computer, isThisMac, onOpen, compact = false }:
     </div>
   );
 }
-
-export default MachineSummary;

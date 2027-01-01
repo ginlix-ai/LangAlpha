@@ -60,12 +60,8 @@ function useSentMessage(messageId: string | null, settled: boolean) {
   const readTurn = async (): Promise<number | undefined> => {
     if (data?.turn_index != null && Date.now() - dataUpdatedAt < SENT_STALE_MS) return data.turn_index;
     if (!messageId) return undefined;
-    try {
-      const read = await refetch();
-      return read.isError ? undefined : read.data?.turn_index ?? undefined;
-    } catch {
-      return undefined;
-    }
+    const read = await refetch();
+    return read.isError ? undefined : read.data?.turn_index ?? undefined;
   };
   return { asReport: data?.as_report === true, readTurn };
 }

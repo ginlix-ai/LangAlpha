@@ -199,13 +199,6 @@
   color: var(--color-text-tertiary);
   transition: color var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out);
 }
-/* A door with no caret beside it closes its own right edge: an annotated
-   chart's card offers nothing beyond the open the stripe already takes, so
-   there is no menu to split the button with. */
-.turn-file-open.is-solo {
-  border-right: 1px solid var(--color-border-muted);
-  border-radius: 8px;
-}
 .turn-file-more {
   display: inline-flex;
   align-items: center;

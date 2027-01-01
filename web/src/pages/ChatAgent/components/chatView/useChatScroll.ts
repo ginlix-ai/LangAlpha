@@ -145,11 +145,6 @@ export function useChatScroll({
   const messagesRef = useLatestRef(messages);
   const stayPutRef = useLatestRef(stayPut);
 
-  const getScrollContainer = useCallback(
-    (ref: React.RefObject<HTMLDivElement | null>): HTMLElement | null => resolveScrollViewport(ref?.current ?? null),
-    [],
-  );
-
   // Jump-to-latest pill.
   const pillBaselineLenRef = useRef(0);
   const [jumpPill, setJumpPill] = useState<{ visible: boolean; hasNew: boolean; newCount: number }>({
@@ -220,12 +215,12 @@ export function useChatScroll({
       setParked(letGo);
       // Let go, the view has not moved, so no scroll records that the reader
       // is no longer at the end.
-      const c = letGo ? getScrollContainer(scrollAreaRef) : null;
+      const c = letGo ? resolveScrollViewport(scrollAreaRef.current) : null;
       if (c) recordPlace(c, true);
     },
     pastEnd: (c) => turnPinRef.current?.pastHeld(c) ?? null,
     stayPut: () => stayPutRef.current && !turnPinRef.current?.waiting,
-  })), [messagesLenRef, setPillState, stayPutRef, getScrollContainer, recordPlace]);
+  })), [messagesLenRef, setPillState, stayPutRef, recordPlace]);
   // A reply can outgrow the view while the send's landing still owns it, and
   // nothing may grow again to say so: a reader who stays put is let go as the
   // landing ends.
@@ -260,11 +255,11 @@ export function useChatScroll({
   // its new end rather than reopened above it.
   const saveScrollPosition = useCallback(() => {
     const id = activeAgentIdRef.current;
-    const c = getScrollContainer(id === 'main' ? scrollAreaRef : subagentScrollAreaRef);
+    const c = resolveScrollViewport((id === 'main' ? scrollAreaRef : subagentScrollAreaRef).current);
     if (!c) return;
     const atEnd = isNearBottom({ scrollTop: c.scrollTop, scrollHeight: c.scrollHeight, clientHeight: c.clientHeight }, NEAR_BOTTOM_PX);
     scrollPositionsRef.current[id] = atEnd ? 'end' : c.scrollTop;
-  }, [getScrollContainer, activeAgentIdRef]);
+  }, [activeAgentIdRef]);
   /** The place tab `id` was left at, once. */
   const takeTabPlace = useCallback((id: string): TabPlace | null => {
     const top = scrollPositionsRef.current[id];
@@ -320,7 +315,7 @@ export function useChatScroll({
   // its place alone.
   const rejoin = useCallback((start: TurnStart) => {
     if (activeAgentIdRef.current !== 'main' || !isActiveRef.current) return;
-    const c = getScrollContainer(scrollAreaRef);
+    const c = resolveScrollViewport(scrollAreaRef.current);
     const follow = getFollow();
     const engine = follow.engine;
     if (!c || !engine) return;
@@ -336,7 +331,7 @@ export function useChatScroll({
     requestAnimationFrame(() => {
       if (follow.engine === engine) turnPin.settle(c, engine);
     });
-  }, [activeAgentIdRef, isActiveRef, getScrollContainer, getFollow, getTurnPin]);
+  }, [activeAgentIdRef, isActiveRef, getFollow, getTurnPin]);
 
   // A minimap jump: the bubble under the viewport top, held through the settle
   // window. Anything short of the newest turn hands the reader the jump pill
@@ -371,12 +366,12 @@ export function useChatScroll({
   // it, and the settle window releases it once growth stops.
   const revealFiles = useCallback(
     (id: string) => {
-      const c = getScrollContainer(scrollAreaRef);
+      const c = resolveScrollViewport(scrollAreaRef.current);
       const drawn = c?.querySelectorAll('[data-message-id]');
       const newest = !!c && !!drawn?.length && drawn[drawn.length - 1] === findMessageElement(c, id);
       getFollow().place({ mode: 'reveal', id }, { newest });
     },
-    [getScrollContainer, getFollow],
+    [getFollow],
   );
 
   const toTop = useCallback(() => getFollow().toTop(), [getFollow]);
@@ -387,7 +382,7 @@ export function useChatScroll({
   const holdPlace = useCallback(
     (prepended: number, commit: () => void) => {
       pillBaselineLenRef.current += prepended;
-      const c = isActiveRef.current ? getScrollContainer(scrollAreaRef) : null;
+      const c = isActiveRef.current ? resolveScrollViewport(scrollAreaRef.current) : null;
       if (!c) {
         // Hidden, or behind a subagent tab: the reader's last place is put
         // back when the transcript is next shown, in place of the tab's own
@@ -401,7 +396,7 @@ export function useChatScroll({
       }
       getFollow().prepend(commit);
     },
-    [isActiveRef, getScrollContainer, getFollow, memoryTidRef],
+    [isActiveRef, getFollow, memoryTidRef],
   );
 
   // The main transcript's follow, attached while its tab is shown: the scroll
@@ -409,7 +404,7 @@ export function useChatScroll({
   // effect, so it is attached before anything below scrolls the view.
   useLayoutEffect(() => {
     if (activeAgentId !== 'main') return;
-    const c = getScrollContainer(scrollAreaRef);
+    const c = resolveScrollViewport(scrollAreaRef.current);
     if (!c) return;
     const follow = getFollow();
     const turnPin = getTurnPin();
@@ -720,14 +715,14 @@ export function useChatScroll({
       }
       ro.disconnect();
     };
-  }, [activeAgentId, getScrollContainer, getFollow, getTurnPin, takeTabPlace, isFollowing, entryRestoreSettled, isLoadingHistoryRef, memoryTidRef, messagesLenRef, recordPlace]);
+  }, [activeAgentId, getFollow, getTurnPin, takeTabPlace, isFollowing, entryRestoreSettled, isLoadingHistoryRef, memoryTidRef, messagesLenRef, recordPlace]);
 
   // A page that landed while the transcript was not shown, now that it can be
   // measured again.
   useLayoutEffect(() => {
     const owed = owedPlaceRef.current;
     if (!owed || !isActive || activeAgentId !== 'main') return;
-    const c = getScrollContainer(scrollAreaRef);
+    const c = resolveScrollViewport(scrollAreaRef.current);
     if (!c) return;
     owedPlaceRef.current = null;
     if (owed.tid !== memoryTidRef.current) return;
@@ -738,7 +733,7 @@ export function useChatScroll({
       follow.hold({ mode: 'anchor', ...owed.place });
       follow.reapply(0);
     }
-  }, [isActive, activeAgentId, getScrollContainer, memoryTidRef, pinToBottom, getFollow]);
+  }, [isActive, activeAgentId, memoryTidRef, pinToBottom, getFollow]);
 
   // New messages for a reader who is not following: the ResizeObserver above
   // keeps a following reader at the bottom, so all that is left here is the
@@ -821,7 +816,7 @@ export function useChatScroll({
       // or opened on a subagent tab, which leaves no main viewport mounted.
       // Nothing is applied then, and the restore is owed to the next time the
       // transcript is shown.
-      const c = isActiveRef.current ? getScrollContainer(scrollAreaRef) : null;
+      const c = isActiveRef.current ? resolveScrollViewport(scrollAreaRef.current) : null;
       if (!c) {
         if (restoredForThreadRef.current === tid) restoredForThreadRef.current = null;
         return;
@@ -845,7 +840,7 @@ export function useChatScroll({
         follow.place({ mode: 'offset', top: saved });
       }
     };
-    if (getScrollContainer(scrollAreaRef)) {
+    if (resolveScrollViewport(scrollAreaRef.current)) {
       apply();
     } else {
       entryRestoreRafRef.current = requestAnimationFrame(() => {
@@ -861,7 +856,7 @@ export function useChatScroll({
         if (restoredForThreadRef.current === tid) restoredForThreadRef.current = null;
       }
     };
-  }, [isActive, activeAgentId, isLoadingHistory, historyLoadFailed, currentThreadId, threadId, pinToBottom, isActiveRef, getScrollContainer, getFollow, getTurnPin]);
+  }, [isActive, activeAgentId, isLoadingHistory, historyLoadFailed, currentThreadId, threadId, pinToBottom, isActiveRef, getFollow, getTurnPin]);
 
   // After everything above that places the view, which decides what is on screen.
   const shift = useCallback((by: number) => getFollow().engine?.shift(by), [getFollow]);
@@ -878,7 +873,6 @@ export function useChatScroll({
     subagentScrollRoot,
     subagentPane,
     takeTabPlace,
-    getScrollContainer,
     pinToBottom,
     follow: controls,
     pinToMessage,

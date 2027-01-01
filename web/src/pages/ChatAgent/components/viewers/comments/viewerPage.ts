@@ -247,13 +247,6 @@ export class ViewerPage {
     }
   }
 
-  /** Run the pending report now. */
-  flush(): void {
-    this.cancelFrame?.();
-    this.cancelFrame = null;
-    this.tick();
-  }
-
   private send(wire: PageToViewerWire): void {
     const message = parsePageMessage(wire);
     if (message) this.opts.emit(message);
@@ -504,17 +497,17 @@ export class ViewerPage {
     }, 0);
   }
 
+  /** Whether `range` is in this viewer's content, which the toolbar's Comment can open a box on. */
+  holds(range: Range): boolean {
+    return this.within(range.commonAncestorContainer);
+  }
+
   /**
    * Words the panel's selection toolbar asks a comment on, outside comment
    * mode: the pick a framed page's chip offers, which the layer opens a box
    * on as the chip's Comment does. Marked as words picked in the mode are,
    * since the box takes the focus, and the selection with it.
    */
-  /** Whether `range` is in this viewer's content, which the toolbar's Comment can open a box on. */
-  holds(range: Range): boolean {
-    return this.within(range.commonAncestorContainer);
-  }
-
   wordsPick(live: Range): PageSelection | null {
     if (!this.within(live.commonAncestorContainer)) return null;
     const found = selectedWords(live, this.strategy, this.scroller);

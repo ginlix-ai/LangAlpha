@@ -175,6 +175,7 @@ import { ChatRestoreOffer } from './chatView/ChatRestoreOffer';
 import { useToolCallAnnouncer } from './chatView/useToolCallAnnouncer';
 import { MobileNavDrawer } from './chatView/MobileNavDrawer';
 import { useChatScroll } from './chatView/useChatScroll';
+import { resolveScrollViewport } from '../utils/scrollDom';
 import { useThreadOpenShown } from './chatView/useThreadOpenShown';
 import { useStreamFollow } from './chatView/transcriptFollow';
 import { OlderHistoryRow } from './chatView/OlderHistoryRow';
@@ -618,7 +619,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     subagentScrollRoot,
     subagentPane,
     takeTabPlace,
-    getScrollContainer,
     pinToBottom,
     saveScrollPosition,
     jumpPill,
@@ -649,12 +649,12 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { handleSendMessage, handleEditMessage, handleRegenerate, handleRetry } = useTranscriptFollow(
     { ...chat, ...summarized },
     scroll.follow,
-    () => getScrollContainer(scrollAreaRef),
+    () => resolveScrollViewport(scrollAreaRef.current),
     replyScroll,
   );
   // Older turns of a paged thread, asked for as the reader nears the top and
   // landed under a hold on what they are reading.
-  const getMainScrollRoot = useCallback(() => getScrollContainer(scrollAreaRef), [getScrollContainer, scrollAreaRef]);
+  const getMainScrollRoot = useCallback(() => resolveScrollViewport(scrollAreaRef.current), [scrollAreaRef]);
   // The jump pill carries the running turn's mark while its end is out of sight.
   const composerElRef = useRef<HTMLDivElement | null>(null);
   const getComposer = useCallback(() => composerElRef.current, []);
@@ -1730,7 +1730,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       });
     }
     prevIsActiveRef.current = isActive;
-  }, [isActive, getScrollContainer, currentThreadId, threadId, pinToBottom, handleNavMinimize, isNearBottomRef, restoredForThreadRef]);
+  }, [isActive, currentThreadId, threadId, pinToBottom, handleNavMinimize, isNearBottomRef, restoredForThreadRef]);
 
   const feedThreadId = currentThreadId || threadId;
   const computerHold = useComputerHold({

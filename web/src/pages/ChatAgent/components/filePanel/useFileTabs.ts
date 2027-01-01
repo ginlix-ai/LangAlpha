@@ -514,7 +514,6 @@ export function useFileTabs(
     }, { loan: !pin }));
   }, []);
 
-  /** A second open of a singleton kind comes back to the tab it already has. */
   /**
    * `focus: false` is for what the agent starts, a watch or browsing, with the
    * reader on something else: the tab joins the end of the strip and the reader

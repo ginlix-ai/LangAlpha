@@ -9,8 +9,6 @@ import { formatBytes } from '@/lib/format';
 import ImageLightbox from '../ImageLightbox';
 import { isImageFile } from '../../utils/fileUpload';
 
-// --- AttachmentCard ---
-
 export interface AttachmentData {
   name?: string;
   type?: string;

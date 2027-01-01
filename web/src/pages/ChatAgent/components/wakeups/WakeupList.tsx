@@ -126,8 +126,6 @@ interface WakeupListRowsProps {
   wakeups: readonly Wakeup[];
   now: number;
   userTimezone: string | null;
-  /** Offer Cancel all above this many cancellable rows. */
-  cancelAllFrom?: number;
   /** Draw only this many rows, the list being folded; Cancel all still
    *  covers every wakeup, drawn or not. */
   limit?: number;
@@ -141,7 +139,7 @@ interface WakeupListRowsProps {
 
 /** The rows of a list of wakeups, each with its own Cancel, then Cancel all. */
 export function WakeupListRows({
-  threadId, wakeups, now, userTimezone, cancelAllFrom = 2, limit, more, onHiddenError,
+  threadId, wakeups, now, userTimezone, limit, more, onHiddenError,
 }: WakeupListRowsProps) {
   const { t } = useTranslation();
   // Read when a cancel settles, not when it starts: the reader may fold or
@@ -168,7 +166,7 @@ export function WakeupListRows({
         />
       ))}
       {more}
-      {cancellable.length >= cancelAllFrom && (
+      {cancellable.length >= 2 && (
         <li className="flex justify-end px-2 pt-1 pb-0.5">
           <Button
             variant="ghost"

@@ -60,7 +60,6 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
   let Icon: LucideIcon | null = null;
   let logo: React.ReactNode = null;
   let label: React.ReactNode;
-  let title: string | undefined;
   let open: (() => void) | null = null;
 
   switch (provenance.kind) {
@@ -110,7 +109,7 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
       return null;
   }
   // A long name truncates; the whole caption is a hover away.
-  title ??= typeof label === 'string' ? label : undefined;
+  const title = typeof label === 'string' ? label : undefined;
 
   const content = (
     <>

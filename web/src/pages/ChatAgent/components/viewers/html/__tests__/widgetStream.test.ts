@@ -6,7 +6,7 @@
  * load events, the paint.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { STREAM_RECEIVER_SCRIPT } from '../buildHtmlSrcDoc';
+import { STREAM_RECEIVER_SCRIPT } from '../frameScripts';
 
 let frame: HTMLIFrameElement;
 let win: Window & typeof globalThis;

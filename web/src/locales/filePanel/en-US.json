@@ -239,7 +239,6 @@
   "pdfScale": "Scale",
   "openInNewTab": "Open in new tab",
   "fullscreen": "Fullscreen",
-  "exitFullscreen": "Exit fullscreen",
   "widgetClickAgainIn": "Click again in {{count}}s",
   "widgetClickAgain": "Ready, click again",
   "widgetClickRefused": "That click came too soon after another one on the page, so it didn't count. Click again in a few seconds.",

@@ -1,7 +1,5 @@
 import { mapOutsideFences, mapOutsideMultilineCode } from '../../utils/markdownSegments';
 
-// --- Helpers ---
-
 /**
  * Returns true if a line is markdown-structural (headings, lists, blockquotes,
  * code fences, horizontal rules, or table rows) and should keep its newline.

@@ -67,8 +67,6 @@ import type {
 } from './buildRenderBlocks';
 import { toolActivity } from './buildRenderBlocks';
 
-// --- MessageContentSegments ---
-
 interface MessageContentSegmentsProps {
   /** The message's blocks as the list projected them, in the scope it drew
    *  them in (`projectMessageContent`). */

@@ -28,8 +28,7 @@
   margin-left: 0.75ch;
 }
 
-.turn-file-card.is-term .turn-file-open,
-.turn-file-card.is-term .turn-file-open.is-solo {
+.turn-file-card.is-term .turn-file-open {
   padding: 0;
   border: none;
   border-radius: 0;

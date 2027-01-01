@@ -54,5 +54,3 @@ export function ComputerChip({ computer, isThisMac, ...button }: ComputerChipPro
     </button>
   );
 }
-
-export default ComputerChip;

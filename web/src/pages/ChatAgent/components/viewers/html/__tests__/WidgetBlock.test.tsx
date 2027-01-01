@@ -9,7 +9,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 import WidgetBlock from '../../WidgetBlock';
-import { STREAM_RECEIVER_SCRIPT } from '../buildHtmlSrcDoc';
+import { STREAM_RECEIVER_SCRIPT } from '../frameScripts';
 import { resetInlineWidgetHeightCache } from '../../InlineWidget';
 import { DURATION } from '@/lib/motion';
 import { WorkspaceProvider } from '../../../../contexts/WorkspaceContext';

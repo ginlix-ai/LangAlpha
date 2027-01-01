@@ -423,7 +423,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     readFileFull: (path: string) => readSharedFile(access, path),
     // Previews read under the serve prefix (allow_files), matching the rendered
     // report; only the explicit save uses the download endpoint (allow_download).
-    downloadFile: (path: string) => servedObjectUrl(servePrefix, path),
     downloadFileAsArrayBuffer: (path: string) => servedBytes(servePrefix, path),
     triggerDownload: (path: string) => downloadSharedFile(access, path),
     servePrefix,

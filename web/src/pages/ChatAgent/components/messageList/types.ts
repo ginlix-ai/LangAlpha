@@ -4,8 +4,6 @@ import type { ThreadFeedback } from '../../utils/api/feedback';
 // Stable empty object to avoid defeating React.memo with fresh `|| {}` fallbacks
 export const EMPTY_OBJ = {} as Record<string, never>;
 
-// --- Shared Types ---
-
 export type { MessageRecord } from '../../hooks/utils/types';
 
 /** A turn without foldable work is `unfolded`. Both preferences use `live`
