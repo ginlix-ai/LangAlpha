@@ -16,8 +16,6 @@ const CELL_PIPE_RE = /(?<=(?<!\\)(?:\\\\)*)\|/;
  * count header columns, then rebuild the separator and pad/trim data rows.
  */
 function fixMarkdownTables(content: string): string {
-  if (!content || typeof content !== 'string') return content;
-
   const lines = content.split('\n');
   const result: string[] = [];
   let i = 0;
@@ -36,16 +34,8 @@ function fixMarkdownTables(content: string): string {
         const sepCols = lines[i + 1].trim().split('|').slice(1, -1).length;
 
         // If separator column count doesn't match header, rebuild it
-        if (sepCols !== colCount) {
-          result.push(line);
-          result.push('|' + Array(colCount).fill('---').join('|') + '|');
-          i += 2;
-        } else {
-          // Separator is fine, push both
-          result.push(line);
-          result.push(lines[i + 1]);
-          i += 2;
-        }
+        result.push(line, sepCols === colCount ? lines[i + 1] : '|' + Array(colCount).fill('---').join('|') + '|');
+        i += 2;
 
         // Now process data rows: pad or trim cells to match colCount
         while (i < lines.length) {
@@ -124,7 +114,6 @@ function escapeLoneOrderedMarkers(content: string, startsLine: boolean): string 
  * Without this, `---` renders as <hr> and YAML fields as plain text.
  */
 function stripFrontMatter(content: string): string {
-  if (!content || typeof content !== 'string') return content;
   if (!content.startsWith('---\n') && !content.startsWith('---\r\n')) return content;
   const end = content.indexOf('\n---', 3);
   if (end === -1) return content;
@@ -151,7 +140,6 @@ const OPENS_TICKER_RE = new RegExp(String.raw`^\$${TICKER}`, 'u');
  * in `($x$)` opens a formula of its own), and not itself opening a ticker.
  */
 function escapeCurrencyDollars(content: string): string {
-  if (!content || typeof content !== 'string') return content;
   // A dollar standing for the unit (`85 $/bbl`, `($)`) opens nothing either;
   // after a word it closes a formula, as in `($x$)`. A price already escaped
   // (an odd run of backslashes before it) is left as it is.
@@ -180,8 +168,6 @@ function closesInlineMath(content: string, from: number): boolean {
  * but remark-math only recognizes $$...$$ and $...$ delimiters.
  */
 function normalizeLatexDelimiters(content: string): string {
-  if (!content || typeof content !== 'string') return content;
-
   // Convert display math: \[...\] -> $$...$$
   // Match \[ ... \] allowing newlines in between
   content = content.replace(/\\\[([\s\S]*?)\\\]/g, (_, math) => `$$${math}$$`);
@@ -206,7 +192,6 @@ const ONE_LINE_DISPLAY_MATH_RE = /^( {0,3})\$\$((?:[^$\\\n]|\\.)+)\$\$[ \t]*$/gm
  * and an equation still streaming in has no closing `$$` to match yet.
  */
 function blockOneLineDisplayMath(content: string, split: (at: number) => void): string {
-  if (!content || typeof content !== 'string') return content;
   return content.replace(ONE_LINE_DISPLAY_MATH_RE, (line, indent: string, body: string, at: number) => {
     if (!body.trim()) return line;
     split(at);
@@ -223,7 +208,6 @@ function blockOneLineDisplayMath(content: string, split: (at: number) => void): 
  * for it, so only the three numbered ones are touched.
  */
 function dropTrailingRowBreaks(content: string, joined: (at: number, lines: number) => void): string {
-  if (!content || typeof content !== 'string') return content;
   return content.replace(/\\\\\s*(?=\\end\{(?:align|gather|alignat)\})/g, (dropped: string, at: number) => {
     const lines = breaks(dropped);
     if (lines) joined(at, lines);

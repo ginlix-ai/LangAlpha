@@ -281,5 +281,3 @@ function ComputerRowFace({ computer, isThisMac }: { computer: Computer; isThisMa
 function Mark({ on, className }: { on: boolean; className?: string }) {
   return <Check className={cn('h-3.5 w-3.5 shrink-0', className)} style={{ opacity: on ? 1 : 0 }} aria-hidden="true" />;
 }
-
-export default GalleryToolbar;

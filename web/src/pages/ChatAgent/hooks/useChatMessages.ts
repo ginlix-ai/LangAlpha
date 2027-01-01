@@ -48,7 +48,6 @@ import { isSubagentEvent } from '../session/subagents/liveEventHandlers';
 import { bumpThreadNavOrder } from './navOrderFreeze';
 import { invalidateNewWorkspace } from './workspaceRowActions';
 import { ensureThreadId } from '../session/threadCreation';
-export { removeStoredThreadId } from './utils/threadStorage';
 import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage } from './utils/messageHelpers';
 import { inlinePicturesOf, namesStagedFiles, needsOwnTurn, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
 import { discardAttachment, freshenStaged, withRestagedFiles } from '../utils/attachmentUpload';
@@ -76,7 +75,6 @@ import { invalidateThreadWakeups } from './useWakeups';
 import { invalidateThreadCommands } from './useCommands';
 import { refreshComputersAfterTurn } from './useComputers';
 
-// --- Module scope extracted to session/types + utils (W1) ---
 import type {
   TokenUsage, PendingInterrupt,
   SSEEvent, ModelOptions, SendOptions, OffloadBatch, TaskRefs,
@@ -112,7 +110,6 @@ import {
 } from '../session/stream/lifecycle';
 import { fetchRunTimes } from '../session/stream/fetchRunTimes';
 import { collectRenderedInterruptIds } from './utils/messageFinalizers';
-export { mapToolCallIdToAgentId } from './utils/messageFinalizers';
 
 /** A send the server started no run of. Its automatic resends carry it, so
  * the one that ends the chain can mark it never kept and give its turn back.
@@ -610,9 +607,7 @@ export function useChatMessages(
   // with the watch (watch → reconnectToStream → cleanupAfterStreamEnd →
   // watch.onStreamEnd). The ref starts as a no-op and is assigned the real reader
   // right after its definition — before any async watch callback can fire.
-  const reconnectToStreamRef = useRef<
-    (opts?: { activeTasks?: string[]; runId?: string | null; resetCursor?: boolean; idleAbortMs?: number; snapshotAtMs?: number }) => Promise<void>
-  >(async () => {});
+  const reconnectToStreamRef = useRef<(opts?: ReconnectOptions) => Promise<void>>(async () => {});
   // Counter to re-trigger loadAndMaybeReconnect (failed reconnection, or a
   // stale-run reactivation of a cached view). Declared before the watch so
   // `requestHistoryReload` below can close over the setter directly.
@@ -862,7 +857,6 @@ export function useChatMessages(
     renderedInterruptIdsRef,
     pendingAnalystBackfillRef,
     historyLoadingRef,
-    historyLoadedKeyRef,
     historyHasUnresolvedInterruptRef,
     unresolvedHistoryInterruptRef,
     lastRenderedTurnIndexRef,
@@ -1031,7 +1025,6 @@ export function useChatMessages(
         // Paging belongs to the thread we're leaving, and so does its page in flight.
         historyWindow.reset();
         recentlySentTrackerRef.current.clear();
-        turnCheckpointsRef.current = null;
         // The rendered-turn watermark belongs to the thread we're leaving, and
         // so does the newest run it saw; the next replay names the new one's.
         lastRenderedTurnIndexRef.current = null;
@@ -1145,10 +1138,6 @@ export function useChatMessages(
     markPersisted: () => markTranscriptPersisted(),
   }));
 
-  /**
-   * Loads conversation history for the current workspace and thread
-   * Uses the threadId from state (which should be a valid thread ID, not '__default__')
-   */
   /** History replay lives in session/history/replayHistory; the hook binds
    * the runtime and the cross-lane callbacks. */
   const loadConversationHistory = (
@@ -1828,10 +1817,6 @@ export function useChatMessages(
     return () => window.removeEventListener('online', retryFailedLoad);
   }, [workspaceId, threadId, reloadTrigger]);
 
-  // The report-back watch survives thread navigation (so a report-back and a
-  // live analyst stream coexist); useReportBackWatch owns its own unmount-time
-  // teardown, so the thread-load effect above deliberately doesn't touch it.
-
   // Leaving ChatAgent entirely gives up the session the same way navigating
   // between threads does, but nothing above notices: the route changes without
   // the resolved thread id changing, so a reconnect retry parked in an offline
@@ -2261,9 +2246,6 @@ export function useChatMessages(
       }
     }
   };
-
-  /** Live event routing lives in session/stream/processStreamEvent; the
-   * hook binds the runtime + cross-lane callbacks per stream start. */
 
   /**
    * Meets a turn request that failed (`readTurnFailure`): reads again what it
@@ -3236,9 +3218,7 @@ export function useChatMessages(
     // Drop the optimistic shimmer bubble; the send path re-adds the real one
     // (steering shimmer if a turn is still running, else a normal user bubble)
     // in its place, in the same batch.
-    if (messageId) {
-      setMessages((prev) => prev.filter((m) => m.id !== messageId));
-    }
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
     void handleSendMessage(message, additionalContext, attachmentMeta, modelOptions, { shown: { userId: messageId } });
     // Fires on isCompacting transitions. The send handler is captured from
     // the render where isCompacting went false — that render is the correct
@@ -3588,23 +3568,18 @@ export function useChatMessages(
   // Edit / Regenerate / Retry handlers
   // =====================================================================
 
-  /** Lazy-cached turn checkpoint data. Invalidated after each edit/regenerate. */
   type ThreadTurns = { turns: Array<{ edit_checkpoint_id: string | null; regenerate_checkpoint_id: string; turn_index: number }> };
-  const turnCheckpointsRef = useRef<ThreadTurns | null>(null);
 
   /**
-   * Helper: get or fetch turn checkpoints for the current thread.
-   * Caches the result in turnCheckpointsRef until invalidated.
+   * The thread's turn checkpoints, read afresh for each fork: a reload since
+   * the last read can have shown other turns.
    */
   const getTurnCheckpoints = useCallback(async (): Promise<ThreadTurns | null> => {
-    if (turnCheckpointsRef.current) return turnCheckpointsRef.current;
     const currentThreadId = threadIdRef.current;
     // A thread the server never created has no turns.
     if (!currentThreadId || currentThreadId === '__default__') return { turns: [] };
     try {
-      const data = await fetchThreadTurns(currentThreadId);
-      turnCheckpointsRef.current = data;
-      return data;
+      return await fetchThreadTurns(currentThreadId);
     } catch (err) {
       console.error('[useChatMessages] Failed to fetch turn checkpoints:', err);
       return null;
@@ -3622,9 +3597,6 @@ export function useChatMessages(
    */
   const claimForkPreflight = (): boolean => {
     if (isStreamingRef.current || historyLoadingRef.current) return false;
-    // Each fork reads the turns afresh: a reload since the last read can
-    // have shown other turns than the ones cached.
-    turnCheckpointsRef.current = null;
     sessionEpochRef.current += 1;
     historyWindow.hold();
     acquireStreamOwnership(threadId);
@@ -3797,9 +3769,6 @@ export function useChatMessages(
     });
     historyWindow.release();
     currentMessageRef.current = assistantMessageId;
-
-    // Invalidate turn checkpoints cache (branch creates new checkpoints)
-    turnCheckpointsRef.current = null;
 
     // One request_key per retry click / fork, reused on a retransmit after a
     // lost response — see createRequestKeyTracker. A resend of a send that

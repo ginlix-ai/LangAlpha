@@ -4,11 +4,9 @@
  * which starts on that workspace's own draft, if any, and a move back brings
  * it again.
  */
-import { act } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runAuthResets } from '@/lib/authResets';
 import { renderWithProviders } from '@/test/utils';
-import type { PageToViewer } from '../../pageProtocol';
 import { keepDraft, readDraft } from '../commentDrafts';
 import { DRAFT_ID } from '../pinPlaces';
 
@@ -32,6 +30,7 @@ vi.mock('@/hooks/useArtifact', async (importOriginal) => ({
 }));
 
 import CommentLayer from '../CommentLayer';
+import { fakeBridge, fakeUi } from './fakeBridge';
 
 const CHART = 'NVDA:1day';
 
@@ -51,19 +50,8 @@ function kept(workspaceId: string, spot: string) {
 }
 
 function setup(workspaceId: string) {
-  let send: (message: PageToViewer) => void = () => {};
-  const post = vi.fn();
-  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn() };
-  const bridge = {
-    session: 1,
-    path: CHART,
-    ready: true,
-    post,
-    subscribe: (listener: (message: PageToViewer) => void) => {
-      send = listener;
-      return () => {};
-    },
-  };
+  const { bridge, post, pick } = fakeBridge(CHART, 1);
+  const ui = fakeUi();
   const layer = (ws: string) => (
     <CommentLayer
       tabId="t"
@@ -82,14 +70,7 @@ function setup(workspaceId: string) {
     const item = (last?.items ?? []).find((i: { id: string }) => i.id === DRAFT_ID);
     return item ? (item.anchor.marks[0].time as string) : null;
   };
-  const pick = () => act(() => send({
-    type: 'page:pick',
-    anchor: { kind: 'element', path: '#a' },
-    rect: { x: 10, y: 20, width: 100, height: 30 },
-    title: null,
-    press: null,
-  } as PageToViewer));
-  return { draftSpot, pick, post, moveTo: (ws: string) => rerender(layer(ws)) };
+  return { draftSpot, pick: () => pick(null), post, moveTo: (ws: string) => rerender(layer(ws)) };
 }
 
 afterEach(() => {

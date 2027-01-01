@@ -3,37 +3,12 @@
  * sidebar and gallery cache. Nothing else refreshed them, so a workspace the
  * Chief of Staff created appeared only after a reload.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
+import { buildStream } from './streamHarness';
 
 function setup() {
-  const rt = {
-    setMessages: vi.fn(),
-    queueMessages: vi.fn(),
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: null },
-    pendingAnalystBackfillRef: { current: new Map() },
-  };
-  const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn() };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    'a1',
-    refs as Processor[3],
-    () => null,
-  );
+  const { process, deps } = buildStream();
   const toolCallResult = (content: string) =>
     process({ event: 'tool_call_result', tool_call_id: 'tc1', content } as SSEEvent);
   return { deps, toolCallResult };

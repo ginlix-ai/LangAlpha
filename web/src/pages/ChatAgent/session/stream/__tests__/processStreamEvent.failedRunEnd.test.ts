@@ -8,72 +8,15 @@
  * included. A hidden opener's reply that streamed nothing stays failed,
  * since it is the only place its turn's Retry can live.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
+import { buildStream, liveBubble } from './streamHarness';
 
-type Processor = Parameters<typeof createStreamEventProcessor>;
-
-const BUBBLE = 'a1';
-
-const emptyBubble = (id: string, extra: Record<string, unknown> = {}) => ({
-  id, role: 'assistant', content: '', isStreaming: true, contentSegments: [],
-  reasoningProcesses: {}, toolCallProcesses: {}, ...extra,
-}) as unknown as ChatMessage;
-
-function setup({ banner: initialBanner = null, reply = {} }: { banner?: unknown; reply?: Record<string, unknown> } = {}) {
-  let messages: ChatMessage[] = [emptyBubble(BUBBLE, reply)];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
-  let banner: unknown = initialBanner;
-  const setMessageError = vi.fn((next: unknown) => {
-    banner = typeof next === 'function' ? (next as (prev: unknown) => unknown)(banner) : next;
-  });
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    threadId: 'thread-1',
-    setThreadId: vi.fn(),
-    pendingAnalystBackfillRef: { current: new Map() },
-    subagentHistory: { toolCalls: new Map() },
-    setTokenUsage: vi.fn(),
-    setNextSummary: vi.fn(),
-    setComputerWait: vi.fn(),
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    nextSummaryOwedRef: { current: false },
-    setMessageError,
-    setFallbackSuggestion: vi.fn(),
-    t: (k: string) => k,
-  };
-  const deps = {
-    clearModelStatus: vi.fn(), armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshClaudeCodePlan: vi.fn(),
-    readMessage: (id: string) => messages.find((m) => m.id === id),
-  };
-  const processor = (isReconnect: boolean) => createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    BUBBLE,
-    {
-      contentOrderCounterRef: { current: 0 },
-      currentReasoningIdRef: { current: null },
-      currentToolCallIdRef: { current: null },
-      subagentStateRefs: {},
-      isReconnect,
-    } as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
-  // What reconnectToStream does after a drop: the run continues on the bubble,
-  // from its backlog, in a processor of the reconnect's own.
-  const reconnect = () => processor(true);
-  const bubble = () => messages.find((m) => m.id === BUBBLE) as unknown as Record<string, unknown>;
-  return { process: processor(false), reconnect, bubble, banner: () => banner, setMessageError, rt, deps };
+function setup({ banner, reply }: { banner?: unknown; reply?: Record<string, unknown> } = {}) {
+  const stream = buildStream({ messages: [liveBubble('a1', reply)], banner });
+  // A reconnect's own processor never saw the failure, so it reads the bubble for it.
+  Object.assign(stream.deps, { readMessage: stream.bubble });
+  return { ...stream, setMessageError: stream.rt.setMessageError };
 }
 
 const runEnd = { event: 'run_end', thread_id: 'thread-1', run_id: 'run-1', outcome: 'error' } as SSEEvent;

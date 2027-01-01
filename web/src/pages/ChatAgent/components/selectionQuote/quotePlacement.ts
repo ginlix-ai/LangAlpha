@@ -1,4 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useState, type RefObject } from 'react';
+import { clamp } from '@/lib/clamp';
 import type { BlockAnchor, ImageAnchor, QuoteAnchor, SelectionAnchor } from './quoteAnchor';
 
 const EDGE = 8;
@@ -12,10 +13,6 @@ interface Size { width: number; height: number }
 interface Placement { left: number; top: number; span: { top: number; bottom: number } }
 /** Null once the anchor is gone from the page. */
 export type Place<A> = (anchor: A, size: Size, bounds: DOMRect) => Placement | null;
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(value, Math.max(min, max)));
-}
 
 const leftWithin = (left: number, { width }: Size, bounds: DOMRect) => clamp(left, bounds.left + EDGE, bounds.right - width - EDGE);
 const boxOf = (element: Element) => (element.isConnected ? element.getBoundingClientRect() : null);

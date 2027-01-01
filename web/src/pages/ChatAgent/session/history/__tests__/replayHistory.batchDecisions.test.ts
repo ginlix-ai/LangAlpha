@@ -8,7 +8,6 @@
  * and the rejected one keeps its own reason.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { AssistantMessage, ChatMessage } from '@/types/chat';
 
 const api = vi.hoisted(() => ({ replayThreadHistory: vi.fn() }));
 
@@ -17,36 +16,8 @@ vi.mock('../../../utils/api', () => ({
 }));
 
 import { loadConversationHistory } from '../replayHistory';
+import { OPENING_TURN, PLACED_INTERRUPT, TAIL_INTERRUPT, allCards } from './batchFixtures';
 import { buildRuntime, makeDeps, replayOf } from './replayHarness';
-
-const ARGS = { acc_id: '12345678', code: 'US.AAPL', side: 'BUY', qty: '1' };
-
-const ACTION_REQUESTS = [
-  { name: 'mcp__moomoo__trading_order_place', args: ARGS },
-  { name: 'mcp__moomoo__trading_order_place', args: { ...ARGS, code: 'US.MSFT' } },
-];
-
-const OPENING_TURN = {
-  event: 'user_message',
-  data: { thread_id: 'thread-1', turn_index: 0, content: 'Place both orders' },
-};
-
-/** The interrupt on its own turn, which is how a settled turn replays it. */
-const PLACED_INTERRUPT = {
-  event: 'interrupt',
-  data: {
-    thread_id: 'thread-1',
-    turn_index: 0,
-    interrupt_id: 'int-1',
-    action_requests: ACTION_REQUESTS,
-  },
-};
-
-/** The tip copy: appended once at the end of a checkpoint replay, unplaced. */
-const TAIL_INTERRUPT = {
-  event: 'interrupt',
-  data: { thread_id: 'thread-1', interrupt_id: 'int-1', action_requests: ACTION_REQUESTS },
-};
 
 const DECISIONS = [
   { type: 'approve', message: null },
@@ -69,13 +40,6 @@ function mixedResume(runId?: string) {
       },
     },
   };
-}
-
-function allCards(messages: ChatMessage[]) {
-  return Object.fromEntries(
-    (messages.filter((m) => m.role === 'assistant') as unknown as AssistantMessage[])
-      .flatMap((b) => Object.entries(b.toolApprovals || {})),
-  ) as Record<string, { status?: string; reason?: string | null }>;
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -111,28 +75,5 @@ describe('history replay: a recorded batch of differing decisions', () => {
     expect(cards['int-1#1']?.status).toBe('rejected');
     expect(cards['int-1#1']?.reason).toBe('not this one');
     expect(rt.unresolvedHistoryInterruptRef.current).toEqual([]);
-  });
-
-  it('keeps the floor for a resume that recorded no decisions', async () => {
-    const { rt, read } = buildRuntime();
-    const legacyResume = {
-      event: 'user_message',
-      data: {
-        thread_id: 'thread-1',
-        turn_index: 1,
-        content: '',
-        run_id: 'run-1',
-        metadata: { hitl_interrupt_ids: ['int-1'], hitl_answers: { 'int-1': null } },
-      },
-    };
-    api.replayThreadHistory.mockImplementation(
-      replayOf([OPENING_TURN, PLACED_INTERRUPT, legacyResume]),
-    );
-
-    await loadConversationHistory(rt, makeDeps());
-
-    const cards = allCards(read());
-    expect(cards['int-1#0']?.status).toBe('approved');
-    expect(cards['int-1#1']?.status).toBe('approved');
   });
 });

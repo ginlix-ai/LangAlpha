@@ -5,17 +5,15 @@
  * `run_end`. Either way the chat draws the same rows, so what shows the
  * moment a turn ends is what a reload shows.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
 import { conversationVoice } from '../../../components/messageList/conversationMessage';
 import { planBotRows } from '../../../components/messageList/botTurnWork';
 import { projectMessageContent } from '../../../components/messageList/contentProjection';
 import { computeTurnTails, projectTurns } from '../../../components/messageList/turnProjection';
 import type { MessageRecord } from '../../../components/messageList/types';
+import { buildStream } from './streamHarness';
 
-type Processor = Parameters<typeof createStreamEventProcessor>;
 type Row = Record<string, unknown>;
 
 const POSTED = { artifact: { type: 'conversation_message' }, content: 'status: sent\nto: this conversation' };
@@ -64,50 +62,11 @@ function rowsOf(messages: Row[]): string[] {
 
 /** A live stream writing into `live`, over the chat's `messages`. */
 function stream(messages: Row[], live: string) {
-  let held = messages as unknown as ChatMessage[];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    held = updater(held);
-  };
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    threadId: 'thread-1',
-    setThreadId: vi.fn(),
-    pendingAnalystBackfillRef: { current: new Map() },
-    subagentHistory: { toolCalls: new Map() },
-    setTokenUsage: vi.fn(),
-    setNextSummary: vi.fn(),
-    setComputerWait: vi.fn(),
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    nextSummaryOwedRef: { current: false },
-    setMessageError: vi.fn(),
-    setFallbackSuggestion: vi.fn(),
-    t: (k: string) => k,
-  };
-  const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshClaudeCodePlan: vi.fn() };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    live,
-    refs as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
+  const { process, read } = buildStream({ messages, live });
   /** The run's end, saying what the server stamped. */
   const end = (outcome: string, postedNothing: boolean) => {
     process({ event: 'run_end', thread_id: 'thread-1', run_id: `run-${live}`, outcome, posted_nothing: postedNothing } as SSEEvent);
-    return held as unknown as Row[];
+    return read();
   };
   return { end };
 }

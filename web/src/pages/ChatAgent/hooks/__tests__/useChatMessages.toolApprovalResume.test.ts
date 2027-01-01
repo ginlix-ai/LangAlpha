@@ -77,23 +77,29 @@ function approvalCard(messages: readonly unknown[]) {
     .find(Boolean);
 }
 
-describe('useChatMessages: a refused resume of a tool approval', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockReplay.mockReset();
-    mockReplay.mockResolvedValue(undefined);
-    mockSend.mockReset();
-    mockSendHitl.mockReset();
-    mockTurns.mockReset();
-    mockTurns.mockResolvedValue({ turns: [], retry_checkpoint_id: null });
-    mockStatus.mockReset();
-    mockStatus.mockResolvedValue({ can_reconnect: false, status: 'completed' });
-    mockSend.mockImplementation(async (...args: unknown[]) => {
-      const onEvent = (args[3] as { onEvent: (e: Record<string, unknown>) => void }).onEvent;
-      onEvent(toolInterrupt);
-      return { disconnected: false };
-    });
+/** Has every send raise `interrupt` and end there. */
+function sendsRaise(interrupt: Record<string, unknown>) {
+  mockSend.mockImplementation(async (...args: unknown[]) => {
+    const onEvent = (args[3] as { onEvent: (e: Record<string, unknown>) => void }).onEvent;
+    onEvent(interrupt);
+    return { disconnected: false };
   });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockReplay.mockReset();
+  mockReplay.mockResolvedValue(undefined);
+  mockSend.mockReset();
+  mockSendHitl.mockReset();
+  mockTurns.mockReset();
+  mockTurns.mockResolvedValue({ turns: [], retry_checkpoint_id: null });
+  mockStatus.mockReset();
+  mockStatus.mockResolvedValue({ can_reconnect: false, status: 'completed' });
+});
+
+describe('useChatMessages: a refused resume of a tool approval', () => {
+  beforeEach(() => sendsRaise(toolInterrupt));
 
   async function raiseApproval() {
     const { result } = renderHookWithProviders(() => useChatMessages('ws-x', 'th-x'));
@@ -182,21 +188,8 @@ describe('useChatMessages: a refused resume of a tool approval', () => {
 
 describe('useChatMessages: an interrupt that stopped two calls', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    mockReplay.mockReset();
-    mockReplay.mockResolvedValue(undefined);
-    mockSend.mockReset();
-    mockSendHitl.mockReset();
     mockSendHitl.mockResolvedValue({ disconnected: false, aborted: false });
-    mockTurns.mockReset();
-    mockTurns.mockResolvedValue({ turns: [], retry_checkpoint_id: null });
-    mockStatus.mockReset();
-    mockStatus.mockResolvedValue({ can_reconnect: false, status: 'completed' });
-    mockSend.mockImplementation(async (...args: unknown[]) => {
-      const onEvent = (args[3] as { onEvent: (e: Record<string, unknown>) => void }).onEvent;
-      onEvent(batchedInterrupt);
-      return { disconnected: false };
-    });
+    sendsRaise(batchedInterrupt);
   });
 
   // The server errors unless the resume carries one decision per stopped call,

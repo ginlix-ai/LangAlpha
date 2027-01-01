@@ -24,21 +24,11 @@ vi.mock('@/hooks/useArtifact', async (importOriginal) => ({
 }));
 
 import CommentLayer from '../CommentLayer';
+import { fakeBridge, fakeUi } from './fakeBridge';
 
 function setup() {
-  let send: (message: PageToViewer) => void = () => {};
-  const post = vi.fn();
-  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn() };
-  const bridge = {
-    session: 's',
-    path: 'r.html',
-    ready: true,
-    post,
-    subscribe: (listener: (message: PageToViewer) => void) => {
-      send = listener;
-      return () => {};
-    },
-  };
+  const { bridge, post, send, pick } = fakeBridge();
+  const ui = fakeUi();
   renderWithProviders(
     <CommentLayer
       tabId="t"
@@ -54,13 +44,6 @@ function setup() {
     const last = post.mock.calls.map(([m]) => m).filter((m) => m.type === 'page:anchors').at(-1);
     return (last?.items ?? []).some((item: { id: string }) => item.id === DRAFT_ID);
   };
-  const pick = () => act(() => send({
-    type: 'page:pick',
-    anchor: { kind: 'element', path: '#a' },
-    rect: { x: 10, y: 20, width: 100, height: 30 },
-    title: 'Report',
-    press: null,
-  } as PageToViewer));
   return { ui, send, draftShown, pick };
 }
 

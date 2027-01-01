@@ -6,7 +6,6 @@ import {
   headingSlugs,
   findHeadingIndex,
   countLines,
-  markdownLineProbe,
   markdownLineTarget,
   headingIndexAbove,
   countHeadings,
@@ -139,15 +138,15 @@ describe('markdown line mapping', () => {
   ].join('\n');
 
   it('probes with the longest plain run of the source line', () => {
-    expect(markdownLineProbe(source, 3)).toBe('on strong demand.');
-    expect(markdownLineProbe(source, 5)).toBe('Valuation');
-    expect(markdownLineProbe(source, 7)).toBe('EV/EBITDA of 11.4x');
+    expect(markdownLineTarget(source, 3)?.probe).toBe('on strong demand.');
+    expect(markdownLineTarget(source, 5)?.probe).toBe('Valuation');
+    expect(markdownLineTarget(source, 7)?.probe).toBe('EV/EBITDA of 11.4x');
   });
 
   it('skips forward over a blank line and keeps code verbatim', () => {
-    expect(markdownLineProbe(source, 2)).toBe(markdownLineProbe(source, 3));
-    expect(markdownLineProbe(source, 10)).toBe('print("## not a heading")');
-    expect(markdownLineProbe(source, 99)).toBeNull();
+    expect(markdownLineTarget(source, 2)?.probe).toBe('on strong demand.');
+    expect(markdownLineTarget(source, 10)?.probe).toBe('print("## not a heading")');
+    expect(markdownLineTarget(source, 99)).toBeNull();
   });
 
   it('finds the nearest heading above a line, ignoring fenced code', () => {

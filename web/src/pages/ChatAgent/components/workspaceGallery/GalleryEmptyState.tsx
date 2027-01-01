@@ -130,5 +130,3 @@ function WorkspaceStart({ icon, title, description, action, onCreate, children }
     </div>
   );
 }
-
-export default GalleryEmptyState;

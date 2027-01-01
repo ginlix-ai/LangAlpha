@@ -40,9 +40,6 @@ describe('Markdown file links', () => {
   });
 
   it('renders a bare name with a line suffix and a title as a link', () => {
-    // The anchor is what proves it: without the `./`, react-markdown's
-    // `defaultUrlTransform` reads `model.py:` as a scheme and emits an <a>
-    // with a title and no href at all, which renders as unclickable text.
     // Without the `./`, react-markdown's `defaultUrlTransform` reads `model.py:`
     // as a scheme and emits no href, so the link falls through to the web-link
     // branch: a new tab with nothing to open, rather than the panel.
@@ -63,11 +60,6 @@ describe('Markdown file links', () => {
   });
 });
 
-/**
- * A link reads as the agent's Bash reads it from its working directory: a
- * sibling's folder opens that workspace, and a rooted path through the
- * workspace's own folder is a path in the workspace itself.
- */
 describe('Markdown image links', () => {
   const images = (html: string) => html.match(/<img /g)?.length ?? 0;
 
@@ -91,6 +83,11 @@ describe('Markdown image links', () => {
   });
 });
 
+/**
+ * A link reads as the agent's Bash reads it from its working directory: a
+ * sibling's folder opens that workspace, and a rooted path through the
+ * workspace's own folder is a path in the workspace itself.
+ */
 describe('Markdown links through a workspace folder', () => {
   const folders: ComputerFolders = {
     dirName: 'Home',

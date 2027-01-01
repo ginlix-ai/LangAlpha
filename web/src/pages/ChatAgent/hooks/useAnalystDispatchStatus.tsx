@@ -61,8 +61,7 @@ const POLL_FAST_COUNT = 5;
 export function mapLivenessStatus(raw: unknown): AnalystDispatchStatus {
   switch (raw) {
     case 'running':
-    case 'stopping':
-    case 'active': return 'running';
+    case 'stopping': return 'running';
     case 'interrupted': return 'needs_input';
     case 'completed': return 'completed';
     case 'failed': return 'failed';

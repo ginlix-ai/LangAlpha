@@ -66,18 +66,8 @@ export function isPublicHost(input: string): boolean {
   // Internal TLD suffixes.
   if (NON_PUBLIC_SUFFIXES.some((suffix) => host.endsWith(suffix))) return false;
 
-  // IPv4 literals — including RFC1918 / link-local private ranges.
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
-    const octets = host.split('.').map(Number);
-    if (octets.some((o) => o > 255)) return false; // malformed → treat as non-public
-    const [a, b] = octets;
-    if (a === 10) return false; // 10.0.0.0/8
-    if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12
-    if (a === 192 && b === 168) return false; // 192.168.0.0/16
-    if (a === 169 && b === 254) return false; // 169.254.0.0/16 link-local
-    if (a === 127) return false; // loopback
-    return false; // any other bare IPv4 literal is not a registrable domain
-  }
+  // No IPv4 literal is a registrable domain, private ranges included.
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
 
   return true;
 }

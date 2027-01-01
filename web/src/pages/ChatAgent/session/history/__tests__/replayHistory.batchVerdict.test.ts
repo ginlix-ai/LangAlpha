@@ -9,7 +9,6 @@
  * gets it placed a second time.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { AssistantMessage, ChatMessage } from '@/types/chat';
 
 const api = vi.hoisted(() => ({ replayThreadHistory: vi.fn() }));
 
@@ -18,36 +17,8 @@ vi.mock('../../../utils/api', () => ({
 }));
 
 import { loadConversationHistory } from '../replayHistory';
+import { OPENING_TURN, PLACED_INTERRUPT, TAIL_INTERRUPT, allCards } from './batchFixtures';
 import { buildRuntime, makeDeps, replayOf } from './replayHarness';
-
-const ARGS = { acc_id: '12345678', code: 'US.AAPL', side: 'BUY', qty: '1' };
-
-const ACTION_REQUESTS = [
-  { name: 'mcp__moomoo__trading_order_place', args: ARGS },
-  { name: 'mcp__moomoo__trading_order_place', args: { ...ARGS, code: 'US.MSFT' } },
-];
-
-const OPENING_TURN = {
-  event: 'user_message',
-  data: { thread_id: 'thread-1', turn_index: 0, content: 'Place both orders' },
-};
-
-/** The interrupt on its own turn, which is how a settled turn replays it. */
-const PLACED_INTERRUPT = {
-  event: 'interrupt',
-  data: {
-    thread_id: 'thread-1',
-    turn_index: 0,
-    interrupt_id: 'int-1',
-    action_requests: ACTION_REQUESTS,
-  },
-};
-
-/** The tip copy: appended once at the end of a checkpoint replay, unplaced. */
-const TAIL_INTERRUPT = {
-  event: 'interrupt',
-  data: { thread_id: 'thread-1', interrupt_id: 'int-1', action_requests: ACTION_REQUESTS },
-};
 
 /**
  * The resume for a mixed batch. A bare reject is the one reject shape the
@@ -65,13 +36,6 @@ function mixedResume(runId?: string) {
       metadata: { hitl_interrupt_ids: ['int-1'], hitl_answers: { 'int-1': null } },
     },
   };
-}
-
-function allCards(messages: ChatMessage[]) {
-  return Object.fromEntries(
-    (messages.filter((m) => m.role === 'assistant') as unknown as AssistantMessage[])
-      .flatMap((b) => Object.entries(b.toolApprovals || {})),
-  ) as Record<string, { status?: string; reason?: string | null }>;
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -117,7 +81,7 @@ describe('history replay: a batch answered with differing decisions', () => {
         OPENING_TURN,
         {
           ...PLACED_INTERRUPT,
-          data: { ...PLACED_INTERRUPT.data, action_requests: [ACTION_REQUESTS[0]] },
+          data: { ...PLACED_INTERRUPT.data, action_requests: [PLACED_INTERRUPT.data.action_requests[0]] },
         },
         mixedResume('run-1'),
       ]),

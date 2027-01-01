@@ -4,6 +4,7 @@
  * mode a press becomes a click, an area dragged out, or words selected, and
  * the host hears which once it is let go.
  */
+import { clamp } from '@/lib/clamp';
 import type { PageToViewerWire } from '../html/pageProtocol';
 import { toFrame } from './pageAnchors';
 import { contextPress } from './partModifier';
@@ -69,10 +70,6 @@ export interface PressHost {
   area(area: ReleasedArea): void;
   words(press: number): void;
   send(wire: PageToViewerWire): void;
-}
-
-function clamp(n: number, low: number, high: number): number {
-  return Math.min(high, Math.max(low, n));
 }
 
 export class PressTracker {

@@ -32,9 +32,6 @@ const PDF_SCALE_CHOICES = [0.8, 1, 1.25];
 
 // --- File type detection helpers ---
 
-/** The one extension and HTML readers; re-exported so this module's callers keep one import. */
-export { fileExtension as getFileExtension, isHtmlFile };
-
 export function isMarkdownFile(filePath: string, mime: string | null): boolean {
   return fileExtension(filePath) === 'md' || (mime?.includes('markdown') ?? false);
 }
@@ -53,7 +50,6 @@ interface FileHeaderActionsProps {
   selectedFile: string | null;
   isEditing: boolean;
   workspaceId: string;
-  fileContent: string | null;
   fileMime: string | null;
   canEdit: boolean;
   onStartEdit: () => void;
@@ -99,7 +95,6 @@ function FileHeaderActions({
   selectedFile,
   isEditing,
   workspaceId,
-  fileContent: _fileContent,
   fileMime,
   canEdit,
   onStartEdit,

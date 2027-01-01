@@ -22,24 +22,28 @@ import type {
   StreamRefs, TaskRefs, ToolCallChunkRecord, UpdateSubagentCard,
 } from '../streamRefs';
 
+/** Where message `id` sits in `messages`, opened at the end when it is not
+ *  there yet. The capture time says which run it belongs to, for the run that
+ *  has to find its closing prose among the task's later ones. */
+function openMessage(messages: MessageRecord[], id: string, openedAtMs?: number): number {
+  const at = messages.findIndex((m) => m.id === id);
+  if (at !== -1) return at;
+  return messages.push({
+    id,
+    role: 'assistant',
+    contentSegments: [],
+    reasoningProcesses: {},
+    toolCallProcesses: {},
+    isStreaming: true,
+    ...(openedAtMs !== undefined ? { openedAtMs } : {}),
+  }) - 1;
+}
+
 export function isSubagentEvent(event: Record<string, unknown> | null | undefined): boolean {
   return isTaskAgentId(event?.agent);
 }
 
-/**
- * Handles subagent message chunks during streaming
- * Similar to main agent handlers but for subagent events
- * @param {Object} params - Handler parameters
- * @param {string} params.taskId - Task ID (e.g., "Task-1")
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {string} params.contentType - Content type (reasoning_signal, reasoning, text)
- * @param {string} params.content - Content chunk
- * @param {string} params.finishReason - Optional finish reason
- * @param {Object} params.refs - Refs object with subagent state refs
- * @param {Function} params.updateSubagentCard - Callback to update subagent card
- * @param {number} [params.atMs] - When the writer captured the frame (epoch ms)
- * @returns {boolean} True if event was handled
- */
+/** Handles a subagent's message chunks (reasoning_signal, reasoning, text) during streaming. */
 export function handleSubagentMessageChunk({
   taskId,
   assistantMessageId,
@@ -63,6 +67,7 @@ export function handleSubagentMessageChunk({
   tokens?: number;
   refs: StreamRefs;
   updateSubagentCard: UpdateSubagentCard;
+  /** When the writer captured the frame (epoch ms). */
   atMs?: number;
 }): boolean {
   if (!taskId || !assistantMessageId || !updateSubagentCard) {
@@ -75,9 +80,6 @@ export function handleSubagentMessageChunk({
   // is: arrival is one instant for a backlog, and a reconnect has no other.
   // Without a capture time a reconnect's thought stays untimed.
   const frameAt = atMs ?? (refs.isReconnect ? undefined : Date.now());
-  // Which run a message belongs to, for the run that has to find its closing
-  // prose among the task's later ones.
-  const opened = atMs !== undefined ? { openedAtMs: atMs } : {};
 
   // Handle finishReason with no content — model call complete
   if (finishReason && !content && contentType !== 'reasoning_signal') {
@@ -94,18 +96,10 @@ export function handleSubagentMessageChunk({
     }
     // Its model call is done. One that stopped short before it said anything
     // still says how it ended.
-    if (msgIdx === -1 && isEarlyEnd(finishReason)) {
-      updatedMessages.push({
-        id: assistantMessageId,
-        role: 'assistant',
-        contentSegments: [],
-        reasoningProcesses: {},
-        toolCallProcesses: {},
-        ...opened,
-      });
-    }
-    const ended = msgIdx === -1 ? updatedMessages.length - 1 : msgIdx;
-    if (updatedMessages[ended]?.id === assistantMessageId) {
+    const ended = msgIdx === -1 && isEarlyEnd(finishReason)
+      ? openMessage(updatedMessages, assistantMessageId, atMs)
+      : msgIdx;
+    if (ended !== -1) {
       updatedMessages[ended] = { ...withCallEnd(withoutPending(updatedMessages[ended]), finishReason), isStreaming: false };
       taskRefs.messages = updatedMessages;
       updateSubagentCard(taskId, { messages: updatedMessages });
@@ -124,21 +118,7 @@ export function handleSubagentMessageChunk({
 
       // Update subagent message
       const updatedMessages = [...taskRefs.messages];
-      let messageIndex = updatedMessages.findIndex((m: MessageRecord) => m.id === assistantMessageId);
-
-      if (messageIndex === -1) {
-        // Create new message
-        updatedMessages.push({
-          id: assistantMessageId,
-          role: 'assistant',
-          contentSegments: [],
-          reasoningProcesses: {},
-          toolCallProcesses: {},
-          isStreaming: true,
-          ...opened,
-        });
-        messageIndex = updatedMessages.length - 1;
-      }
+      const messageIndex = openMessage(updatedMessages, assistantMessageId, atMs);
 
       const prev = updatedMessages[messageIndex];
       updatedMessages[messageIndex] = {
@@ -202,21 +182,7 @@ export function handleSubagentMessageChunk({
   if (contentType === 'reasoning' && content && currentReasoningIdRef.current) {
     const reasoningId = currentReasoningIdRef.current;
     const updatedMessages = [...taskRefs.messages];
-    let messageIndex = updatedMessages.findIndex((m: MessageRecord) => m.id === assistantMessageId);
-
-    // Create message if it doesn't exist (edge case: reasoning content arrives before start signal)
-    if (messageIndex === -1) {
-      updatedMessages.push({
-        id: assistantMessageId,
-        role: 'assistant',
-        contentSegments: [],
-        reasoningProcesses: {},
-        toolCallProcesses: {},
-        isStreaming: true,
-        ...opened,
-      });
-      messageIndex = updatedMessages.length - 1;
-    }
+    const messageIndex = openMessage(updatedMessages, assistantMessageId, atMs);
 
     const prev = updatedMessages[messageIndex];
     const reasoningProcesses = { ...((prev.reasoningProcesses as Record<string, Record<string, unknown>>) || {}) };
@@ -269,21 +235,7 @@ export function handleSubagentMessageChunk({
     const currentOrder = contentOrderCounterRef.current;
 
     const updatedMessages = [...taskRefs.messages];
-    let messageIndex = updatedMessages.findIndex((m: MessageRecord) => m.id === assistantMessageId);
-
-    if (messageIndex === -1) {
-      updatedMessages.push({
-        id: assistantMessageId,
-        role: 'assistant',
-        contentSegments: [],
-        reasoningProcesses: {},
-        toolCallProcesses: {},
-        content: '',
-        isStreaming: true,
-        ...opened,
-      });
-      messageIndex = updatedMessages.length - 1;
-    }
+    const messageIndex = openMessage(updatedMessages, assistantMessageId, atMs);
 
     // Replace with a fresh object: ``MessageBubble`` is ``React.memo``'d
     // on the message ref, so mutation would skip per-token re-renders and
@@ -312,13 +264,6 @@ export function handleSubagentMessageChunk({
  * Handles subagent tool_call_chunks events during streaming.
  * Updates pendingToolCallChunks on the subagent assistant message to show
  * a "preparing" indicator while the LLM streams tool arguments.
- * @param {Object} params - Handler parameters
- * @param {string} params.taskId - Task ID
- * @param {string} params.assistantMessageId - ID of the assistant message
- * @param {Array} params.chunks - Array of tool call chunk objects
- * @param {Object} params.refs - Refs object with subagent state refs
- * @param {Function} params.updateSubagentCard - Callback to update subagent card
- * @returns {boolean} True if event was handled
  */
 export function handleSubagentToolCallChunks({ taskId, assistantMessageId, chunks, refs, updateSubagentCard }: {
   taskId: string;
@@ -334,19 +279,7 @@ export function handleSubagentToolCallChunks({ taskId, assistantMessageId, chunk
   const taskRefs = getOrCreateTaskRefs(refs, taskId);
   const updatedMessages = [...taskRefs.messages];
 
-  let messageIndex = updatedMessages.findIndex((m: MessageRecord) => m.id === assistantMessageId);
-  if (messageIndex === -1) {
-    updatedMessages.push({
-      id: assistantMessageId,
-      role: 'assistant',
-      contentSegments: [],
-      reasoningProcesses: {},
-      toolCallProcesses: {},
-      pendingToolCallChunks: {},
-      isStreaming: true,
-    });
-    messageIndex = updatedMessages.length - 1;
-  }
+  const messageIndex = openMessage(updatedMessages, assistantMessageId);
 
   const msg = { ...updatedMessages[messageIndex] };
   let pending = (msg.pendingToolCallChunks as Record<string, PendingToolCallChunk> | undefined) ?? {};
@@ -364,23 +297,14 @@ export function handleSubagentToolCallChunks({ taskId, assistantMessageId, chunk
   return true;
 }
 
-/**
- * Handles subagent tool_calls events during streaming
- * @param {Object} params - Handler parameters
- * @param {string} params.taskId - Task ID
- * @param {string} params.assistantMessageId - ID of the assistant message
- * @param {Array} params.toolCalls - Array of tool call objects
- * @param {Object} params.refs - Refs object with subagent state refs
- * @param {Function} params.updateSubagentCard - Callback to update subagent card
- * @param {number} [params.atMs] - When the writer captured the frame (epoch ms)
- * @returns {boolean} True if event was handled
- */
+/** Handles subagent tool_calls events during streaming. */
 export function handleSubagentToolCalls({ taskId, assistantMessageId, toolCalls, refs, updateSubagentCard, atMs }: {
   taskId: string;
   assistantMessageId: string;
   toolCalls: ToolCallRecord[];
   refs: StreamRefs;
   updateSubagentCard: UpdateSubagentCard;
+  /** When the writer captured the frame (epoch ms). */
   atMs?: number;
 }): boolean {
   if (!taskId || !assistantMessageId || !toolCalls || !Array.isArray(toolCalls) || !updateSubagentCard) {
@@ -394,20 +318,7 @@ export function handleSubagentToolCalls({ taskId, assistantMessageId, toolCalls,
     const toolCallId = toolCall.id;
     if (toolCallId) {
       const updatedMessages = [...taskRefs.messages];
-      let messageIndex = updatedMessages.findIndex((m: MessageRecord) => m.id === assistantMessageId);
-
-      if (messageIndex === -1) {
-        updatedMessages.push({
-          id: assistantMessageId,
-          role: 'assistant',
-          contentSegments: [],
-          reasoningProcesses: {},
-          toolCallProcesses: {},
-          isStreaming: true,
-          ...(atMs !== undefined ? { openedAtMs: atMs } : {}),
-        });
-        messageIndex = updatedMessages.length - 1;
-      }
+      const messageIndex = openMessage(updatedMessages, assistantMessageId, atMs);
 
       const msg = updatedMessages[messageIndex];
       // A message the call chunks opened carries no capture time, and its
@@ -465,17 +376,7 @@ export function handleSubagentToolCalls({ taskId, assistantMessageId, toolCalls,
   return true;
 }
 
-/**
- * Handles subagent tool_call_result events during streaming
- * @param {Object} params - Handler parameters
- * @param {string} params.taskId - Task ID
- * @param {string} params.assistantMessageId - ID of the assistant message
- * @param {string} params.toolCallId - ID of the tool call
- * @param {Object} params.result - Tool call result object
- * @param {Object} params.refs - Refs object with subagent state refs
- * @param {Function} params.updateSubagentCard - Callback to update subagent card
- * @returns {boolean} True if event was handled
- */
+/** Handles subagent tool_call_result events during streaming. */
 export function handleSubagentToolCallResult({ taskId, assistantMessageId, toolCallId, result, refs, updateSubagentCard }: {
   taskId: string;
   assistantMessageId: string;
@@ -493,49 +394,19 @@ export function handleSubagentToolCallResult({ taskId, assistantMessageId, toolC
 
   const updatedMessages = [...taskRefs.messages];
 
-  // Find the message that contains this tool call
-  // tool_call_result events have a different event.id than tool_calls events,
-  // so we need to search by tool_call_id instead of message ID
-  let messageIndex = -1;
-  let targetMessage: MessageRecord | null = null;
-
-  // First, try to find message by assistantMessageId (if provided and matches)
-  if (assistantMessageId) {
-    messageIndex = updatedMessages.findIndex((m: MessageRecord) => m.id === assistantMessageId);
-    if (messageIndex !== -1) {
-      targetMessage = updatedMessages[messageIndex];
-      // Verify this message actually has the tool call
-      if (!(targetMessage.toolCallProcesses as Record<string, unknown>)?.[toolCallId]) {
-        if (import.meta.env.DEV) {
-          console.warn('[handleSubagentToolCallResult] Message found but tool call not in it:', {
-            messageId: assistantMessageId,
-            toolCallId,
-            availableToolCalls: Object.keys((targetMessage.toolCallProcesses as Record<string, unknown>) || {}),
-          });
-        }
-        messageIndex = -1;
-        targetMessage = null;
-      }
-    }
-  }
-
-  // If not found by message ID, search for message containing this tool call
-  if (messageIndex === -1) {
-    for (let i = 0; i < updatedMessages.length; i++) {
-      const msg = updatedMessages[i];
-      if ((msg.toolCallProcesses as Record<string, unknown>)?.[toolCallId]) {
-        messageIndex = i;
-        targetMessage = msg;
-        break;
-      }
-    }
-  }
+  // A result's event id is not its call's, so the message it names may not be
+  // the one holding the call.
+  const holdsCall = (m: MessageRecord) => !!(m.toolCallProcesses as Record<string, unknown> | undefined)?.[toolCallId];
+  const own = updatedMessages.findIndex((m: MessageRecord) => m.id === assistantMessageId);
+  const messageIndex = own !== -1 && holdsCall(updatedMessages[own]) ? own : updatedMessages.findIndex(holdsCall);
+  let isFailed: boolean;
 
   if (messageIndex === -1) {
     // Tool call doesn't exist yet - create new message with tool call result
     // This can happen if tool_call_result arrives before tool_calls
     contentOrderCounterRef.current++;
     const currentOrder = contentOrderCounterRef.current;
+    isFailed = isToolResultFailure(result);
 
     updatedMessages.push({
       id: assistantMessageId || `subagent-msg-${Date.now()}`,
@@ -558,7 +429,7 @@ export function handleSubagentToolCallResult({ taskId, assistantMessageId, toolC
           },
           isInProgress: false,
           isComplete: true,
-          isFailed: isToolResultFailure(result),
+          isFailed,
           order: currentOrder,
         },
       },
@@ -574,117 +445,38 @@ export function handleSubagentToolCallResult({ taskId, assistantMessageId, toolC
   } else {
     // Update existing tool call with result
     const msg = updatedMessages[messageIndex];
-    const toolCallProcesses = { ...((msg.toolCallProcesses as Record<string, Record<string, unknown>>) || {}) };
+    const toolCallProcesses = { ...(msg.toolCallProcesses as Record<string, Record<string, unknown>>) };
+    isFailed = isToolResultFailure({ ...result, toolName: toolNameOf(toolCallProcesses, toolCallId) });
 
-    const isFailed = isToolResultFailure({ ...result, toolName: toolNameOf(toolCallProcesses, toolCallId) });
-
-    if (toolCallProcesses[toolCallId]) {
-      toolCallProcesses[toolCallId] = {
-        ...toolCallProcesses[toolCallId],
-        toolCallResult: {
-          content: result.content,
-          content_type: result.content_type,
-          tool_call_id: result.tool_call_id,
-          artifact: result.artifact,
-        },
-        isInProgress: false,
-        isComplete: true,
-        isFailed,
-      };
-    } else {
-      // Edge case: message exists but tool call doesn't - add it
-      contentOrderCounterRef.current++;
-      const currentOrder = contentOrderCounterRef.current;
-
-      const contentSegments = [...((msg.contentSegments as Record<string, unknown>[]) || [])];
-      contentSegments.push({
-        type: 'tool_call',
-        toolCallId,
-        order: currentOrder,
-      });
-
-      toolCallProcesses[toolCallId] = {
-        toolName: 'Unknown Tool',
-        toolCall: null,
-        toolCallResult: {
-          content: result.content,
-          content_type: result.content_type,
-          tool_call_id: result.tool_call_id,
-          artifact: result.artifact,
-        },
-        isInProgress: false,
-        isComplete: true,
-        isFailed,
-        order: currentOrder,
-      };
-
-      msg.contentSegments = contentSegments;
-    }
-
+    toolCallProcesses[toolCallId] = {
+      ...toolCallProcesses[toolCallId],
+      toolCallResult: {
+        content: result.content,
+        content_type: result.content_type,
+        tool_call_id: result.tool_call_id,
+        artifact: result.artifact,
+      },
+      isInProgress: false,
+      isComplete: true,
+      isFailed,
+    };
     msg.toolCallProcesses = toolCallProcesses;
   }
 
   taskRefs.messages = updatedMessages;
 
-  // Detect if the tool call that just completed was a failure
-  // We need to check the tool call process that was just updated
-  let justCompletedToolFailed = false;
+  // A failure clears the card's tool even while another call still runs.
+  const running = isFailed ? undefined : updatedMessages
+    .flatMap((m) => Object.values((m.toolCallProcesses as Record<string, Record<string, unknown>>) || {}))
+    .find((call) => call.isInProgress && !call.isComplete);
 
-  // Find the tool call that just completed (it should be in updatedMessages now)
-  for (const msg of updatedMessages) {
-    const toolCallProcesses = (msg.toolCallProcesses as Record<string, Record<string, unknown>>) || {};
-    const completedToolCall = toolCallProcesses[toolCallId];
-    if (completedToolCall && completedToolCall.isComplete) {
-      // This is the tool call that just completed
-      justCompletedToolFailed = (completedToolCall.isFailed as boolean) || false;
-      break;
-    }
-  }
-
-  // Update subagent card: clear currentTool when tool call completes
-  // Priority:
-  // 1. If the tool that just completed failed, clear currentTool immediately
-  // 2. Otherwise, check if there are any other in-progress tool calls
-  let hasInProgressTool = false;
-  let currentToolName = '';
-
-  if (!justCompletedToolFailed) {
-    // Only check for in-progress tools if the completed tool didn't fail
-    // If it failed, we want to clear currentTool immediately
-    for (const msg of updatedMessages) {
-      const toolCallProcesses = (msg.toolCallProcesses as Record<string, Record<string, unknown>>) || {};
-      for (const [_tcId, tcProcess] of Object.entries(toolCallProcesses)) {
-        if (tcProcess.isInProgress && !tcProcess.isComplete) {
-          hasInProgressTool = true;
-          currentToolName = (tcProcess.toolName as string) || '';
-          break;
-        }
-      }
-      if (hasInProgressTool) break;
-    }
-  }
-
-  // Determine final currentTool value:
-  // - If tool just failed, clear it immediately
-  // - If there's an in-progress tool, show it
-  // - Otherwise, clear it
-  const finalCurrentTool = justCompletedToolFailed ? '' : (hasInProgressTool ? currentToolName : '');
-
-  // Update currentTool: clear if tool failed, otherwise use in-progress tool if any
   updateSubagentCard(taskId, {
     messages: updatedMessages,
-    currentTool: finalCurrentTool, // Explicitly pass empty string to clear when failed or no tools in progress
+    currentTool: (running?.toolName as string) || '', // The empty string clears it
   });
   return true;
 }
 
-/**
- * Reduces one `workflow_lifecycle` frame into the run task's card state, which
- * the inline WorkflowRunCard and the detail view both read.
- *
- * `run_started` is the lane epoch: a full-lane (re)delivery rebuilds from
- * scratch instead of double-appending onto carried state.
- */
 /** Reduce one lifecycle frame into the run's state and stamp its card.
  *
  *  Split out so ledger-driven settlement shares it: `applyWorkflowLifecycle`
@@ -775,6 +567,8 @@ export function handleWorkflowLifecycle({ taskId, event, refs, updateSubagentCar
   }
 
   const taskRefs = getOrCreateTaskRefs(refs, taskId);
+  // `run_started` is the lane epoch: a full-lane (re)delivery rebuilds from
+  // scratch instead of double-appending onto carried state.
   const prev = event.phase === 'run_started' ? undefined : taskRefs.workflowRun;
   reduceWorkflowRunFrame(taskId, taskRefs, prev, event, updateSubagentCard);
 
@@ -812,20 +606,13 @@ export interface DeliveredInstruction {
  * insert the instruction bubble, finalize the current assistant message,
  * and bump runIndex so subsequent events open a new assistant message
  * below the bubble.
- *
- * @param {Object} params - Handler parameters
- * @param {string} params.taskId - Task ID (e.g., "task:k7Xm2p")
- * @param {string} params.content - The steering instruction content
- * @param {Array} params.entries - The queue entries a delivery took, when it names them
- * @param {boolean} params.steered - Taken into the running run, not the instruction a run opens with
- * @param {Object} params.refs - Refs object with subagentStateRefs
- * @param {Function} params.updateSubagentCard - Callback to update subagent card
- * @returns {boolean} True if event was handled
  */
 export function handleTaskSteeringAccepted({ taskId, content, entries, steered, refs, updateSubagentCard }: {
   taskId: string;
   content: string;
+  /** The queue entries a delivery took, when it names them. */
   entries?: DeliveredInstruction[];
+  /** Taken into the running run, not the instruction a run opens with. */
   steered: boolean;
   refs: StreamRefs;
   updateSubagentCard: UpdateSubagentCard;

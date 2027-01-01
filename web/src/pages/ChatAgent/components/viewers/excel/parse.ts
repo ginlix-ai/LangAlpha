@@ -7,7 +7,7 @@ import ExcelJS from 'exceljs';
 import type { CSSProperties } from 'react';
 import { inBox, parseRange, type CellBox } from '@/pages/ChatAgent/utils/a1';
 import { countDrawings, type DrawingCount } from './drawings';
-import { formatCellValue, type DateSystem } from './numFmt';
+import { formatCellValue, type DateSystem, type ExcelScalar } from './numFmt';
 
 /** The window the viewer draws. A workbook past it is still reported in full. */
 export const MAX_PREVIEW_ROWS = 500;
@@ -157,9 +157,7 @@ function isFormula(v: ExcelJS.CellValue): v is FormulaValue {
 }
 
 /** The scalar a formatter can work on, or `undefined` when there is none. */
-type Scalar = string | number | boolean | Date | null | undefined;
-
-function scalarOf(v: ExcelJS.CellValue): Scalar {
+function scalarOf(v: ExcelJS.CellValue): ExcelScalar {
   if (v === null || v === undefined) return v;
   if (v instanceof Date) return v;
   if (typeof v !== 'object') return v;

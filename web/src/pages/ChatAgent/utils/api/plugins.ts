@@ -10,6 +10,7 @@
 import { api } from '@/api/client';
 import { apiErrorCoded, apiErrorObject } from '@/api/errors';
 import { downloadBlob } from '@/lib/inertUrl';
+import { uploadConfig } from './uploadConfig';
 
 export interface PluginDiagnostic {
   /** info: how the package was read, not a problem with it. */
@@ -179,25 +180,8 @@ export function fatalDiagnostics(err: unknown): PluginDiagnostic[] {
   return Array.isArray(diags) ? diags : [];
 }
 
-function uploadConfig(onProgress: ((percent: number) => void) | null) {
-  return {
-    onUploadProgress: onProgress
-      ? (e: { loaded: number; total?: number }) => {
-          if (e.total) onProgress(Math.round((e.loaded / e.total) * 100));
-        }
-      : undefined,
-  };
-}
-
 export async function getPlugins(): Promise<PluginListResponse> {
   const { data } = await api.get<PluginListResponse>('/api/v1/plugins');
-  return data;
-}
-
-export async function getPlugin(name: string): Promise<PluginInfo> {
-  const { data } = await api.get<PluginInfo>(
-    `/api/v1/plugins/${encodeURIComponent(name)}`,
-  );
   return data;
 }
 

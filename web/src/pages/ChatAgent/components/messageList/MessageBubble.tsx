@@ -1,8 +1,9 @@
 import { useSharedBubble } from './SharedThreadContext';
-import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, memo } from 'react';
+import React, { useState, useLayoutEffect, useRef, useMemo, memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, GitBranch, Info, Pencil, RefreshCw, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { ThumbDownDialog } from '../ThumbDownSentDialog';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 import { AnimatePresence } from '@/lib/framer';
 import { focusIsLost, lastInputWasPointer } from '@/lib/inputModality';
@@ -69,11 +70,6 @@ import type { HtmlWidgetData } from '../../hooks/utils/types';
 
 /** A bot of the reader's in a message they sent. */
 const ownBotToken: DraftTokenRenderer = (token) => (token.startsWith('@') ? <OwnBotChip token={token} /> : null);
-
-// --- MessageBubble ---
-
-/** How long Copy shows its check before it turns back. */
-const COPIED_MS = 1500;
 
 /** How far a message just sent rises into place, in px. */
 const SEND_RISE_PX = 8;
@@ -220,12 +216,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // or the composer after a save, whose turn hides the pencil while it runs.
   const refocusEditButton = useRef(false);
 
-  // Copy state
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-  }, []);
+  const [copied, markCopied] = useCopied();
 
   // Feedback state, seeded from the turn's stored rating. Data, not a lookup
   // callback: the old `getFeedbackForMessage` identity changed on every
@@ -441,14 +432,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     const text = isUser
       ? sentMessageForCopy(userMessageText(message))
       : [turnSaid ?? replyText(message), quietEnd?.status].filter(Boolean).join('\n\n');
-    // Confirm only after the write lands (it can reject when the document
-    // loses focus); rapid re-copies reset the shared timer instead of
-    // stacking timers that would cut the newer indicator short.
-    copyText(text).then(() => {
-      setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), COPIED_MS);
-    }).catch(() => {});
+    copyText(text).then(markCopied, () => {});
   });
 
   if (foldedAway) return null;

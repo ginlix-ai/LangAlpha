@@ -18,53 +18,7 @@ vi.mock('../../../utils/api', () => ({
 }));
 
 import { loadConversationHistory } from '../replayHistory';
-import type { HistoryRuntime } from '../../runtime';
-import type { HistoryInterruptInfo } from '../../types';
-import { createSubagentHistoryStore } from '../../subagents/historyStore';
-import type { ChatMessage } from '@/types/chat';
-
-type Ref<T> = { current: T };
-const ref = <T,>(current: T): Ref<T> => ({ current });
-
-function buildRuntime() {
-  let messages: ChatMessage[] = [];
-  return {
-    workspaceId: 'ws-1',
-    threadId: 'thread-1',
-    t: (key: string) => key,
-    setMessages: ((updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-      messages = updater(messages);
-    }) as HistoryRuntime['setMessages'],
-    setIsLoadingHistory: vi.fn(),
-    setHistoryLoadFailed: vi.fn(),
-    setIsCompacting: vi.fn(),
-    setMessageError: vi.fn(),
-    setFallbackSuggestion: vi.fn(),
-    setThreadModels: vi.fn(),
-    setTokenUsage: vi.fn(),
-    setForkDivider: vi.fn(),
-    setNextSummary: vi.fn(),
-    setReloadTrigger: vi.fn(),
-    setThreadId: vi.fn(),
-    historyLoadingRef: ref(false),
-    replayedRunIdsRef: ref([] as string[]),
-    historyLoadedKeyRef: ref<string | null>(null),
-    historyHasUnresolvedInterruptRef: ref(false),
-    unresolvedHistoryInterruptRef: ref([] as HistoryInterruptInfo[]),
-    lastRenderedTurnIndexRef: ref<number | null>(null),
-    newMessagesStartIndexRef: ref(0),
-    historyPendingTaskToolCallIdsRef: ref([] as string[]),
-    currentMessageRef: ref<string | null>(null),
-    latestRunIdRef: ref<string | null>(null),
-    latestRunEpochRef: ref(0),
-    lastEventIdRef: ref<number | string | null>(null),
-    renderedInterruptIdsRef: ref(new Set<string>()),
-    subagentHistory: createSubagentHistoryStore(),
-    recentlySentTrackerRef: ref({ isRecentlySent: () => false }),
-    requestKeyRef: ref({ delivered: () => {} }),
-    offloadBatchRef: ref(null),
-  } as unknown as HistoryRuntime;
-}
+import { buildRuntime, makeDeps } from './replayHarness';
 
 function replayOf(items: Array<Record<string, unknown>>) {
   return async (_threadId: string, onEvent: (e: Record<string, unknown>) => void) => {
@@ -102,14 +56,10 @@ const STOPPED = taskArtifact('tc-1', {
 const RESUMED = taskArtifact('tc-2', { action: 'resumed', status: 'running' });
 
 async function historyFor(items: Array<Record<string, unknown>>) {
-  const projectSubagentHistory = vi.fn();
+  const deps = makeDeps();
   api.replayThreadHistory.mockImplementation(replayOf(items));
-  await loadConversationHistory(buildRuntime(), {
-    applyFallbackSuggestion: vi.fn(),
-    loadFeedback: vi.fn().mockResolvedValue(undefined),
-    projectSubagentHistory,
-  });
-  return projectSubagentHistory.mock.calls[0][0].get('task:T1');
+  await loadConversationHistory(buildRuntime().rt, deps);
+  return deps.projectSubagentHistory.mock.calls[0][0].get('task:T1');
 }
 
 beforeEach(() => vi.clearAllMocks());

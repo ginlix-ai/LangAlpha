@@ -1,5 +1,6 @@
 import { provenanceDisplayKey, type ProvenanceRecord } from '@/types/chat';
 import type { ProvenanceSourceType } from '@/types/sse';
+import { hostOf } from '../components/charts/cardReaders';
 
 /** Stable display order of source-type groups. */
 const GROUP_ORDER: ProvenanceSourceType[] = [
@@ -12,15 +13,6 @@ const GROUP_ORDER: ProvenanceSourceType[] = [
   'memo_read',
   'memory_read',
 ];
-
-/** hostname (sans leading www.) for URL identifiers; '' when unparseable. */
-export function domainFromUrl(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return '';
-  }
-}
 
 export interface SourceRowData {
   /** Stable key for React (representative record_id, or dedup key fallback). */
@@ -63,7 +55,7 @@ function rowKey(record: ProvenanceRecord): string {
     return `web_search:${search}`;
   }
   if (record.source_type === 'web_fetch') {
-    const domain = domainFromUrl(record.identifier);
+    const domain = hostOf(record.identifier);
     if (domain) return `web_fetch@${domain}`;
   }
   return provenanceDisplayKey(record);

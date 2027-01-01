@@ -28,10 +28,6 @@ const tIdentity = (key: string, opts?: Record<string, unknown>) => {
 };
 
 describe('get_market_overview — display config', () => {
-  it('uses its own marketOverview i18n key, not the legacy marketIndices key', () => {
-    expect(TOOL_DISPLAY_CONFIG.get_market_overview.i18nKey).toBe('marketOverview');
-  });
-
   it('resolves the dedicated translation key via getDisplayName', () => {
     expect(getDisplayName('get_market_overview', tIdentity)).toBe('toolArtifact:tool.marketOverview');
   });

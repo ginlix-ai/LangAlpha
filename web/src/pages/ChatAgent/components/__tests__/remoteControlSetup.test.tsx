@@ -9,7 +9,7 @@ import type { Mock } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { renderWithProviders } from '@/test/utils';
+import { renderHookWithProviders, renderWithProviders } from '@/test/utils';
 import type { RemoteControlResult, RemoteControlStatus } from '@/lib/desktop';
 import type { Computer, ComputerProviderOption, SshPairingStatus, SshProbeResult } from '@/types/api';
 
@@ -43,7 +43,6 @@ import { createSshPairing, getComputerProviders, getComputers, getSshPairing } f
 import { addComputerRow } from '../../hooks/useComputers';
 import CreateComputerDialog from '../CreateComputerDialog';
 import { useRemoteControlSetup } from '../remoteControlSetupState';
-import { renderHookWithProviders } from '@/test/utils';
 
 const mockProviders = getComputerProviders as Mock;
 const mockGetComputers = getComputers as Mock;

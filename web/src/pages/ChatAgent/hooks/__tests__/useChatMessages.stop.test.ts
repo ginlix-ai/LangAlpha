@@ -21,7 +21,7 @@ import { userLocalStorage } from '@/lib/userStorage';
 import { forgetShared, lastShared, onSideChatAccepted } from '../utils/sideChatBookmarks';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
-import { renderHookWithProviders } from '@/test/utils';
+import { deferred, renderHookWithProviders } from '@/test/utils';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -54,16 +54,6 @@ const mockStatus = getWorkflowStatus as Mock;
 const mockReconnect = reconnectToWorkflowStream as Mock;
 
 type OnEvent = (e: Record<string, unknown>) => void;
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (v: T) => void;
-}
-function deferred<T>(): Deferred<T> {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => { resolve = r; });
-  return { promise, resolve };
-}
 
 /** Find the open reasoning process across the assistant message. */
 function findReasoning(msg: AssistantMessage | undefined) {

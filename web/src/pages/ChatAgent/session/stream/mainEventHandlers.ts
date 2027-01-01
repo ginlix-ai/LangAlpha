@@ -7,16 +7,17 @@
 import { isToolResultFailure, toolNameOf } from '../subagents/subagentStatus';
 import { ownerOfToolCall } from '../toolCallOwner';
 import { deriveTaskSegment, applyTaskSegment, applyLaunchReply } from '../subagents/taskSegmentBuilder';
-import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord, HtmlWidgetData } from '../../hooks/utils/types';
+import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord } from '../../hooks/utils/types';
 import type { ProvenanceEvent } from '@/types/sse';
 import type { AssistantMessage, CallDraft, ContentSegment, PendingToolCallChunk, ProvenanceRecord, SubagentTaskRecord, TurnStop, TextSegment } from '@/types/chat';
 import { readPlanBilled } from '@/lib/claudeCodePlan';
 import { readCliQueue, type CliQueueFrame, type CliQueueSignal } from '@/lib/claudeCodeQueue';
 import { appendNotificationSegmentOnce } from '../../hooks/utils/messageFinalizers';
+import { withoutDraftOf } from './htmlWidget';
 import { provenanceEventToRecord, provenanceRecordKey } from './provenance';
 import { withCallEnd, withThoughtTokens } from './stopBubble';
 import { appendTextChunk } from './textChunks';
-import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutCallDraft, withoutPending, withoutStreamDrafts } from './toolCallChunks';
+import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutPending, withoutStreamDrafts } from './toolCallChunks';
 import { widgetSegmentId } from './widgetIds';
 import type { StreamRefs, ToolCallChunkRecord } from '../streamRefs';
 
@@ -24,15 +25,7 @@ import type { StreamRefs, ToolCallChunkRecord } from '../streamRefs';
 const holdsThought = (msg: MessageRecord, reasoningId: string): boolean =>
   !!(msg.reasoningProcesses as Record<string, unknown> | undefined)?.[reasoningId];
 
-/**
- * Handles reasoning signal events during streaming
- * @param {Object} params - Handler parameters
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {string} params.signalContent - Signal content ('start', 'progress' or 'complete')
- * @param {Object} params.refs - Refs object with contentOrderCounterRef, currentReasoningIdRef
- * @param {Function} params.setMessages - State setter for messages
- * @returns {boolean} True if event was handled
- */
+/** Handles reasoning signal events ('start' | 'progress' | 'complete') during streaming. */
 export function handleReasoningSignal({ assistantMessageId, signalContent, refs, setMessages, eventId, elapsedMs, tokens }: {
   assistantMessageId: string;
   signalContent: string;
@@ -129,14 +122,7 @@ export function handleReasoningSignal({ assistantMessageId, signalContent, refs,
   return false;
 }
 
-/**
- * Handles reasoning content chunks during streaming
- * @param {Object} params - Handler parameters
- * @param {string} params.content - Reasoning content chunk
- * @param {Object} params.refs - Refs object with currentReasoningIdRef
- * @param {Function} params.setMessages - State setter for messages
- * @returns {boolean} True if event was handled
- */
+/** Handles reasoning content chunks during streaming. */
 export function handleReasoningContent({ content, refs, setMessages }: {
   content: string;
   refs: StreamRefs;
@@ -165,16 +151,7 @@ export function handleReasoningContent({ content, refs, setMessages }: {
   return false;
 }
 
-/**
- * Handles text content chunks during streaming
- * @param {Object} params - Handler parameters
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {string} params.content - Text content chunk
- * @param {string} params.finishReason - Optional finish reason
- * @param {Object} params.refs - Refs object with contentOrderCounterRef
- * @param {Function} params.setMessages - State setter for messages
- * @returns {boolean} True if event was handled
- */
+/** Handles text content chunks and finish_reason during streaming. */
 export function handleTextContent({ assistantMessageId, content, finishReason, stop = true, refs, setMessages, eventId, phase }: {
   assistantMessageId: string;
   content: string;
@@ -242,35 +219,15 @@ export function handleTextContent({ assistantMessageId, content, finishReason, s
       })
     );
     return true;
-  } else if (finishReason) {
-    // Message is complete (finish_reason present with no content means end of stream)
-    setMessages((prev: MessageRecord[]) =>
-      prev.map((msg: MessageRecord) =>
-        msg.id === assistantMessageId
-          ? { ...msg, isStreaming: false }
-          : msg
-      )
-    );
-    return true;
   }
   return false;
 }
 
-/**
- * Handles tool_calls events during streaming
- * @param {Object} params - Handler parameters
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {Array} params.toolCalls - Array of tool call objects
- * @param {string} params.finishReason - Optional finish reason
- * @param {string} params.earlyEnd - How the reply that made these calls stopped short, if it did
- * @param {Object} params.refs - Refs object with contentOrderCounterRef
- * @param {Function} params.setMessages - State setter for messages
- * @returns {boolean} True if event was handled
- */
-export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _finishReason, earlyEnd, refs, setMessages, eventId }: {
+/** Handles tool_calls events during streaming. */
+export function handleToolCalls({ assistantMessageId, toolCalls, earlyEnd, refs, setMessages, eventId }: {
   assistantMessageId: string;
   toolCalls: ToolCallRecord[];
-  finishReason: string | undefined;
+  /** How the reply that made these calls stopped short, if it did. */
   earlyEnd?: string;
   refs: StreamRefs;
   setMessages: SetMessages;
@@ -344,7 +301,7 @@ export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _
             (msg.pendingToolCallChunks as Record<string, PendingToolCallChunk> | undefined) ?? {}, toolCallId, firstLanding);
           // A landed ShowWidget call keeps drawing its widget, now from its
           // complete arguments, until the artifact takes its place
-          // (`handleHtmlWidget`) or the call ends without one. A landed
+          // (`applyHtmlWidget`) or the call ends without one. A landed
           // send_message draws from its own arguments.
           const drafts = (msg.callDrafts as Record<string, CallDraft> | undefined) ?? {};
           const drawn = !!(msg.htmlWidgetProcesses as Record<string, unknown> | undefined)?.[widgetSegmentId(toolCallId)];
@@ -365,23 +322,7 @@ export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _
   return true;
 }
 
-/** `msg` without the widget draft of `toolCallId`, and itself when it has none. */
-function withoutDraftOf(msg: MessageRecord, toolCallId: string): MessageRecord {
-  const drafts = msg.callDrafts as Record<string, CallDraft> | undefined;
-  const next = drafts && withoutCallDraft(drafts, toolCallId);
-  return next === drafts ? msg : { ...msg, callDrafts: next };
-}
-
-/**
- * Handles tool_call_result events during streaming
- * @param {Object} params - Handler parameters
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {string} params.toolCallId - ID of the tool call
- * @param {Object} params.result - Tool call result object
- * @param {Object} params.refs - Refs object with currentToolCallIdRef
- * @param {Function} params.setMessages - State setter for messages
- * @returns {boolean} True if event was handled
- */
+/** Handles tool_call_result events during streaming. */
 export function handleToolCallResult({ assistantMessageId, toolCallId, result, refs, setMessages }: {
   assistantMessageId: string;
   toolCallId: string;
@@ -464,12 +405,6 @@ export function handleToolCallResult({ assistantMessageId, toolCallId, result, r
  * the event), mirroring the live `tool_call_result` reader. Records are keyed
  * by `provenanceRecordKey` so multiple web_search URLs sharing one
  * `tool_call_id` never collide.
- *
- * @param {Object} params - Handler parameters
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {Object} params.event - The flat provenance event
- * @param {Function} params.setMessages - State setter for messages
- * @returns {boolean} True if event was handled
  */
 export function handleProvenance({ assistantMessageId, event, setMessages }: {
   assistantMessageId: string;
@@ -566,76 +501,9 @@ export function handleCliQueue({ assistantMessageId, event, order, setMessages }
 }
 
 /**
- * Handles artifact events with artifact_type: "html_widget" during streaming.
- * Creates a content segment for inline rendering of interactive HTML widgets.
- */
-export function handleHtmlWidget({ assistantMessageId, artifactType, artifactId, payload, refs, setMessages, eventId }: {
-  assistantMessageId: string;
-  artifactType: string;
-  artifactId: string;
-  payload: HtmlWidgetData | null;
-  refs: StreamRefs;
-  setMessages: SetMessages;
-  eventId?: number | null;
-}): boolean {
-  const { contentOrderCounterRef } = refs;
-
-  if (artifactType !== 'html_widget' || !payload) {
-    return false;
-  }
-
-  const { html, title } = payload;
-  const segmentId = widgetSegmentId(artifactId);
-  const currentOrder = eventId != null ? eventId : ++contentOrderCounterRef.current;
-
-  setMessages((prev: MessageRecord[]) => {
-    const updated = prev.map((msg: MessageRecord) => {
-      if (msg.id !== assistantMessageId) return msg;
-
-      const htmlWidgetProcesses = { ...((msg.htmlWidgetProcesses as Record<string, HtmlWidgetData>) || {}) };
-      const contentSegments = [...((msg.contentSegments as Record<string, unknown>[]) || [])];
-
-      // Prevent duplicates (e.g. on SSE reconnect replay)
-      const segmentExists = contentSegments.some((s: Record<string, unknown>) => s.widgetId === segmentId);
-      if (segmentExists) return withoutDraftOf(msg, artifactId);
-
-      contentSegments.push({
-        type: 'html_widget',
-        widgetId: segmentId,
-        order: currentOrder,
-      });
-
-      const widgetEntry: HtmlWidgetData = {
-        html: html || '',
-        title: title || '',
-      };
-      if (payload.data) {
-        widgetEntry.data = payload.data;
-      }
-      htmlWidgetProcesses[segmentId] = widgetEntry;
-
-      // The artifact's id is its call's, so it takes the place of the
-      // preview drawn from that call's arguments.
-      return withoutDraftOf({
-        ...msg,
-        contentSegments,
-        htmlWidgetProcesses,
-      }, artifactId);
-    });
-    return updated;
-  });
-
-  return true;
-}
-
-/**
  * Handles tool_call_chunks events during streaming.
  * Tracks pending tool call chunks so the UI can show a "preparing" indicator
  * while the LLM is still generating tool call arguments.
- * @param {Object} params - Handler parameters
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {Array} params.chunks - Array of tool_call_chunk objects
- * @param {Function} params.setMessages - State setter for messages
  */
 export function handleToolCallChunks({ assistantMessageId, chunks, setMessages }: {
   assistantMessageId: string;
@@ -658,14 +526,3 @@ export function handleToolCallChunks({ assistantMessageId, chunks, setMessages }
     );
   });
 }
-
-/**
- * Checks if an event is from a subagent.
- * Backend convention:
- * - Main agent: agent.startsWith("model:")
- * - Tool node: agent === "tools"
- * - Subagent: agent contains ":" but does NOT start with "model:" and is NOT "tools"
- * Subagent format: agent_id = "{subagent_type}:{uuid4}" (e.g., "research:550e8400-...")
- * @param {Object} event - Event object
- * @returns {boolean} True if event is from subagent
- */

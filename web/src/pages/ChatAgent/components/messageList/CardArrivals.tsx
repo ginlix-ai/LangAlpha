@@ -145,6 +145,22 @@ function asGhost(look: HTMLElement, top: number): HTMLElement {
   return look;
 }
 
+/** Lay a look over `box` as a ghost that fades and lifts away, and return it. */
+function fadeOutGhost(box: HTMLElement, { look, top }: { look: HTMLElement; top: number }): HTMLElement {
+  const fading = asGhost(look, top);
+  box.append(fading);
+  const leave = typeof fading.animate === 'function'
+    ? fading.animate(
+      [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateY(${-RISE_OUT_PX}px)` }],
+      { duration: DURATION.exit * 1000, easing: cssEase(EASE_OUT), fill: 'forwards' },
+    )
+    : null;
+  const drop = () => fading.remove();
+  if (leave) leave.finished.then(drop, drop);
+  else drop();
+  return fading;
+}
+
 /** The list's own child that holds `el`: the block a card's gap belongs to. */
 function listChildOf(el: HTMLElement, list: HTMLElement): HTMLElement | null {
   let child: HTMLElement | null = el;
@@ -317,17 +333,7 @@ export class CardArrivals extends React.Component<CardArrivalsProps> {
   private close({ box, content, from, ghost }: { box: HTMLElement; content: HTMLElement; from: number; ghost: { look: HTMLElement; top: number } }): void {
     box.style.position = 'relative';
     box.style.height = `${from}px`;
-    const fading = asGhost(ghost.look, ghost.top);
-    box.append(fading);
-    const leave = typeof fading.animate === 'function'
-      ? fading.animate(
-        [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateY(${-RISE_OUT_PX}px)` }],
-        { duration: DURATION.exit * 1000, easing: cssEase(EASE_OUT), fill: 'forwards' },
-      )
-      : null;
-    const drop = () => fading.remove();
-    if (leave) leave.finished.then(drop, drop);
-    else drop();
+    const fading = fadeOutGhost(box, ghost);
     let stopFollow = () => {};
     const land = () => {
       this.running.delete(stop);
@@ -356,19 +362,7 @@ export class CardArrivals extends React.Component<CardArrivalsProps> {
     box.style.height = `${from}px`;
     if (margin) margin.el.style.marginTop = `${margin.gap + margin.by}px`;
 
-    const fading = ghost && asGhost(ghost.look, ghost.top);
-    if (fading) {
-      box.append(fading);
-      const leave = typeof fading.animate === 'function'
-        ? fading.animate(
-          [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateY(${-RISE_OUT_PX}px)` }],
-          { duration: DURATION.exit * 1000, easing: cssEase(EASE_OUT), fill: 'forwards' },
-        )
-        : null;
-      const drop = () => fading.remove();
-      if (leave) leave.finished.then(drop, drop);
-      else drop();
-    }
+    const fading = ghost && fadeOutGhost(box, ghost);
     // The card rises in over the same quick beat it fades in on.
     const stopEntrance = content ? playEntrance(content, RISE_IN_PX, ENTER_DELAY, DURATION.quick) : () => {};
 

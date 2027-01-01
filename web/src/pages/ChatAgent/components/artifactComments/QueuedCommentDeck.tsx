@@ -137,8 +137,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const { ready, error, keep } = deck;
-  const rows = ready;
+  const { ready: rows, error, keep } = deck;
 
   const groups = commentsByFile(rows);
   const foldedRows = compact ? COMPACT_ROWS : FOLDED_ROWS;

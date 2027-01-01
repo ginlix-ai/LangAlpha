@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
-import { renderHookWithProviders, createTestQueryClient } from '@/test/utils';
+import { deferred, renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import { userSessionStorage } from '@/lib/userStorage';
 import type { Thread } from '@/types/api';
@@ -67,13 +67,6 @@ function row(llm_model: string | null): Thread {
   return { thread_id: THREAD, llm_model } as unknown as Thread;
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
-
 type Props = Parameters<typeof useThreadModel>[0];
 
 function setup(
@@ -90,6 +83,26 @@ function setup(
     { queryClient },
   );
   return { ...view, queryClient };
+}
+
+/** The model beside the subagents switch, whose save goes out on the same row. */
+function setupWithFlip() {
+  const queryClient = createTestQueryClient();
+  queryClient.setQueryData(queryKeys.threads.detail(THREAD), row('model-thread'));
+  mocks.server = row('model-thread');
+  mocks.getThread.mockImplementation(async () => mocks.server);
+  return renderHookWithProviders(
+    (p: Props = { threadId: THREAD, isLoading: true }) => ({
+      thread: useThreadModel(p),
+      flip: useThreadFieldSave({
+        threadId: THREAD,
+        field: 'subagents_allowed',
+        failedMessage: 'flip failed',
+        onFailed: () => {},
+      }),
+    }),
+    { queryClient },
+  );
 }
 
 function cachedModel(queryClient: ReturnType<typeof createTestQueryClient>) {
@@ -555,22 +568,7 @@ describe('useThreadModel', () => {
       // refused as removed stays cached unless the turn-end reread survives.
       const flip = deferred<Thread>();
       mocks.updateThread.mockReturnValue(flip.promise);
-      const queryClient = createTestQueryClient();
-      queryClient.setQueryData(queryKeys.threads.detail(THREAD), row('model-thread'));
-      mocks.server = row('model-thread');
-      mocks.getThread.mockImplementation(async () => mocks.server);
-      const { result, rerender } = renderHookWithProviders(
-        (p: Props = { threadId: THREAD, isLoading: true }) => ({
-          thread: useThreadModel(p),
-          flip: useThreadFieldSave({
-            threadId: THREAD,
-            field: 'subagents_allowed',
-            failedMessage: 'flip failed',
-            onFailed: () => {},
-          }),
-        }),
-        { queryClient },
-      );
+      const { result, rerender, queryClient } = setupWithFlip();
       await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 
       act(() => { void result.current.flip({ threadId: THREAD, value: false, before: null }); });
@@ -586,22 +584,7 @@ describe('useThreadModel', () => {
       const pick = deferred<Thread>();
       const flip = deferred<Thread>();
       mocks.updateThread.mockReturnValueOnce(pick.promise).mockReturnValueOnce(flip.promise);
-      const queryClient = createTestQueryClient();
-      queryClient.setQueryData(queryKeys.threads.detail(THREAD), row('model-thread'));
-      mocks.server = row('model-thread');
-      mocks.getThread.mockImplementation(async () => mocks.server);
-      const { result, rerender } = renderHookWithProviders(
-        (p: Props = { threadId: THREAD, isLoading: true }) => ({
-          thread: useThreadModel(p),
-          flip: useThreadFieldSave({
-            threadId: THREAD,
-            field: 'subagents_allowed',
-            failedMessage: 'flip failed',
-            onFailed: () => {},
-          }),
-        }),
-        { queryClient },
-      );
+      const { result, rerender, queryClient } = setupWithFlip();
       await waitFor(() => expect(queryClient.isFetching()).toBe(0));
       const reads = mocks.getThread.mock.calls.length;
       const cachedSwitch = () => queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD))?.subagents_allowed;

@@ -12,7 +12,6 @@ import ChatInput, { type ChatInputHandle } from '../chat-input';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/usePreferences', () => ({

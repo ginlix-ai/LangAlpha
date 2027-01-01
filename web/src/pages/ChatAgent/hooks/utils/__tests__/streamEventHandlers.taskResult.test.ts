@@ -64,7 +64,6 @@ function applyHistoryResult(
     assistantMessageId: 'assistant-1',
     toolCallId,
     result: { tool_call_id: toolCallId, ...result } as ToolCallResultRecord,
-    pairState: {} as Parameters<typeof handleHistoryToolCallResult>[0]['pairState'],
     setMessages: setMessages as unknown as Parameters<typeof handleHistoryToolCallResult>[0]['setMessages'],
   });
   const reducer = setMessages.mock.calls[0][0] as Reducer;

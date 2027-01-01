@@ -249,9 +249,6 @@ export async function sendRetryStream(
   return await postSSEStream(`/api/v1/threads/${threadId}/retry`, body, { onEvent, onRunIdResolved, signal });
 }
 
-export { isNoOpCancellation } from '../cancelOutcome';
-export type { CancelNoOpState, CancelOutcome, HeldSteer } from '../cancelOutcome';
-
 /**
  * Hard-cancel the workflow for a thread (stops the main agent AND kills all
  * subagents immediately, flushing the checkpoint so the next message resumes
@@ -315,7 +312,7 @@ export async function getRunTimes(threadId: string, runId: string): Promise<Part
 /**
  * The report-back slice shared by {@link ReportBackStatusResponse} and
  * {@link WorkflowStatusResponse}. `pending_report_back` is TRI-STATE — decode it
- * with {@link decodeReportBackSignal}, never branch on the raw `boolean | null`.
+ * with `decodeReportBackSignal`, never branch on the raw `boolean | null`.
  */
 interface ThreadReportBackStatus {
   // true=pending, false=drained, null=the backend's own Redis read failed.
@@ -361,12 +358,6 @@ export interface ReportBackOwedThread {
   workspace_name: string;
   title: string | null;
 }
-
-// Decoding lives in a dependency-free module (usable where `./api` is mocked);
-// re-exported here for the API boundary.
-export { decodeReportBackSignal, shouldArmReportBack } from '../reportBackSignal';
-
-export type { ReportBackSignal } from '../reportBackSignal';
 
 /** Tokens a thread has used, as the server counts them. `cached_tokens`, the
  *  cache reads within `input_tokens`, is absent from a server before it. */
@@ -567,14 +558,13 @@ export function getAgentMessageLiveness(messageId: string): Promise<AgentMessage
 type LivenessWaiter = { resolve: (row: AgentMessageLiveness | null) => void; reject: (error: unknown) => void };
 const livenessAsks = new Map<string, LivenessWaiter[]>();
 let livenessFlush: ReturnType<typeof setTimeout> | null = null;
-const LIVENESS_IDS_PER_CALL = 100;
 
 function flushLivenessAsks(): void {
   livenessFlush = null;
   const asks = [...livenessAsks];
   livenessAsks.clear();
-  for (let i = 0; i < asks.length; i += LIVENESS_IDS_PER_CALL) {
-    const batch = asks.slice(i, i + LIVENESS_IDS_PER_CALL);
+  for (let i = 0; i < asks.length; i += LIVENESS_IDS_PER_REQUEST) {
+    const batch = asks.slice(i, i + LIVENESS_IDS_PER_REQUEST);
     // Bounded, as the cancel call is: the client sets no timeout of its own,
     // and a slip's Open waits on this read before it goes.
     api.get('/api/v1/threads/dispatches/liveness', { params: { messages: batch.map(([id]) => id).join(',') }, timeout: 5000 })
@@ -736,12 +726,6 @@ export function watchThread(
  * When ``runId`` is provided, the backend targets the exact per-run Redis
  * stream key (``workflow:stream:{tid}:{rid}``). When omitted, the backend
  * falls back to the latest run on the thread.
- *
- * @param {string} threadId - The thread ID to reconnect to
- * @param {string|null} runId - The specific run to target; null = latest
- * @param {number|null} lastEventId - Last received event ID for deduplication
- * @param {Function} onEvent - Callback for each SSE event
- * @param {AbortSignal|null} signal - Abort the reader on a user stop
  */
 export async function reconnectToWorkflowStream(
   threadId: string,

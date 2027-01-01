@@ -213,5 +213,3 @@ function SortableCard({ id, draggable, droppable, dragging, held, children }: So
     </div>
   );
 }
-
-export default CardGrid;

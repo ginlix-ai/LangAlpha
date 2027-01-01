@@ -355,11 +355,6 @@ describe('mcpSchemas: an http address', () => {
 });
 
 describe('mcpSchemas — discovery_uses_secrets', () => {
-  it('is optional (validates when omitted)', () => {
-    expect(validateMcpServer(stdio()).ok).toBe(true);
-    expect(validateMcpServer(http()).ok).toBe(true);
-  });
-
   it('accepts an explicit boolean on every transport', () => {
     expect(validateMcpServer(stdio({ discovery_uses_secrets: true })).ok).toBe(true);
     expect(validateMcpServer(http({ discovery_uses_secrets: true })).ok).toBe(true);

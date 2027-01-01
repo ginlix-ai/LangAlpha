@@ -120,7 +120,6 @@ describe('useMediumAction, what gets it to Medium', () => {
   it('offers nothing while a change takes the computer down to Small, which is no way to Medium', () => {
     const down = { ...RESIZING, target_tier: 'standard', from_tier: 'performance' } as ComputerSpecChange;
     h.computers = [{ ...SMALL, spec_change: down }];
-    h.providers = [DAYTONA];
     h.quota = ON_PLAN;
     const { result } = renderHook(() => useMediumAction('c-1'), { wrapper });
     expect(result.current).toBeNull();
@@ -191,8 +190,6 @@ describe('useMediumAction, what gets it to Medium', () => {
 
 describe('useMediumAction, from the setup wizard', () => {
   it('asks the plan page to come back to the setup step, where onboarding left off', () => {
-    h.computers = [SMALL];
-    h.providers = [DAYTONA];
     h.quota = NOT_ON_PLAN;
     const setup = ({ children }: { children: ReactNode }) => (
       <MemoryRouter initialEntries={['/setup/claude-code']}>{children}</MemoryRouter>

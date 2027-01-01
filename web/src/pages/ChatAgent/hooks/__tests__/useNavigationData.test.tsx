@@ -16,7 +16,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { createTestQueryClient } from '@/test/utils';
 import { allWorkspacesKey } from '@/hooks/useAllWorkspaces';
 import type { WorkspacesResponse } from '@/types/api';
-import { useNavigationData, applyStableOrder, applyStableOrderBy } from '../useNavigationData';
+import { useNavigationData, applyStableOrderBy } from '../useNavigationData';
 import { resetStableNavOrder, bumpThreadNavOrder } from '../navOrderFreeze';
 import { pinThreadRow } from '../threadRowMutations';
 import { getNavThreadsSnapshot, resetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
@@ -53,11 +53,24 @@ interface TestThread {
 
 const thread = (id: string): TestThread => ({ thread_id: id, title: `Thread ${id}` });
 const threads = (...ids: string[]) => ids.map(thread);
+const threadId = (t: { thread_id: string }) => t.thread_id;
 
-describe('applyStableOrder (pure)', () => {
+function renderNavigationData(initialWsId = 'ws-1') {
+  const queryClient = createTestQueryClient();
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const rendered = renderHook(({ wsId }) => useNavigationData(wsId), {
+    wrapper,
+    initialProps: { wsId: initialWsId },
+  });
+  return { ...rendered, queryClient };
+}
+
+describe('applyStableOrderBy (pure)', () => {
   it('snapshots server order on first sight (no frozen order yet)', () => {
     const server = threads('t-3', 't-1', 't-2');
-    const { order, threads: result } = applyStableOrder(undefined, server);
+    const { order, items: result } = applyStableOrderBy(undefined, server, threadId);
 
     expect(order).toEqual(['t-3', 't-1', 't-2']);
     expect(result).toEqual(server);
@@ -67,7 +80,7 @@ describe('applyStableOrder (pure)', () => {
     const frozen = ['t-3', 't-1', 't-2'];
     // t-1 was active, so the server now lists it first.
     const server = threads('t-1', 't-3', 't-2');
-    const { order, threads: result } = applyStableOrder(frozen, server);
+    const { order, items: result } = applyStableOrderBy(frozen, server, threadId);
 
     expect(order).toEqual(frozen);
     expect(result.map((t) => t.thread_id)).toEqual(frozen);
@@ -76,7 +89,7 @@ describe('applyStableOrder (pure)', () => {
   it('surfaces a genuinely new thread id at the top and adds it to the order', () => {
     const frozen = ['t-3', 't-1', 't-2'];
     const server = threads('t-new', 't-1', 't-3', 't-2');
-    const { order, threads: result } = applyStableOrder(frozen, server);
+    const { order, items: result } = applyStableOrderBy(frozen, server, threadId);
 
     expect(order).toEqual(['t-new', 't-3', 't-1', 't-2']);
     expect(result.map((t) => t.thread_id)).toEqual(['t-new', 't-3', 't-1', 't-2']);
@@ -85,13 +98,13 @@ describe('applyStableOrder (pure)', () => {
   it('drops ids missing from the server response (deleted threads) without error', () => {
     const frozen = ['t-3', 't-1', 't-2'];
     const server = threads('t-3', 't-2'); // t-1 deleted server-side
-    const { threads: result } = applyStableOrder(frozen, server);
+    const { items: result } = applyStableOrderBy(frozen, server, threadId);
 
     expect(result.map((t) => t.thread_id)).toEqual(['t-3', 't-2']);
   });
 
   it('handles an empty server response', () => {
-    const { order, threads: result } = applyStableOrder(['t-1'], []);
+    const { order, items: result } = applyStableOrderBy(['t-1'], [], threadId);
 
     expect(order).toEqual(['t-1']);
     expect(result).toEqual([]);
@@ -101,7 +114,7 @@ describe('applyStableOrder (pure)', () => {
     const frozen = ['t-3', 't-1'];
     // t-old arrives after known ids — a paginated-in older entry, not a new thread.
     const server = threads('t-1', 't-3', 't-old');
-    const { order } = applyStableOrderBy(frozen, server, (t) => t.thread_id);
+    const { order } = applyStableOrderBy(frozen, server, threadId);
 
     expect(order).toEqual(['t-3', 't-1', 't-old']);
   });
@@ -129,17 +142,10 @@ describe('useNavigationData — stable thread ordering', () => {
   });
 
   function setup(initialWsId = 'ws-1') {
-    const queryClient = createTestQueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const rendered = renderHook(({ wsId }) => useNavigationData(wsId), {
-      wrapper,
-      initialProps: { wsId: initialWsId },
-    });
+    const rendered = renderNavigationData(initialWsId);
     const idsFor = (wsId: string) =>
       (rendered.result.current.workspaceThreads[wsId]?.threads ?? []).map((t) => t.thread_id);
-    return { ...rendered, queryClient, idsFor };
+    return { ...rendered, idsFor };
   }
 
   it('first load preserves server (recency) order', async () => {
@@ -353,16 +359,9 @@ describe('useNavigationData — stable workspace ordering', () => {
   });
 
   function setup(initialWsId = 'ws-1') {
-    const queryClient = createTestQueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const rendered = renderHook(({ wsId }) => useNavigationData(wsId), {
-      wrapper,
-      initialProps: { wsId: initialWsId },
-    });
+    const rendered = renderNavigationData(initialWsId);
     const wsIds = () => rendered.result.current.workspaces.map((ws) => ws.workspace_id);
-    return { ...rendered, queryClient, wsIds };
+    return { ...rendered, wsIds };
   }
 
   it('does not hoist the active workspace when refetches reshuffle recency', async () => {
@@ -542,13 +541,9 @@ describe('useNavigationData — drag-reorder workspaces', () => {
   });
 
   function setup() {
-    const queryClient = createTestQueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const rendered = renderHook(() => useNavigationData('ws-1'), { wrapper });
+    const rendered = renderNavigationData();
     const wsIds = () => rendered.result.current.workspaces.map((ws) => ws.workspace_id);
-    return { ...rendered, wsIds, queryClient };
+    return { ...rendered, wsIds };
   }
 
   // The gallery's Custom list, cached with no gallery mounted to observe it.
@@ -718,13 +713,9 @@ describe('useNavigationData — pinned-block partition & pin freeze reset', () =
   });
 
   function setup() {
-    const queryClient = createTestQueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const rendered = renderHook(() => useNavigationData('ws-a'), { wrapper });
+    const rendered = renderNavigationData('ws-a');
     const wsIds = () => rendered.result.current.workspaces.map((ws) => ws.workspace_id);
-    return { ...rendered, queryClient, wsIds };
+    return { ...rendered, wsIds };
   }
 
   it('never renders an unpinned workspace above Home, even when the server ranks it higher', async () => {
@@ -829,11 +820,7 @@ describe('useNavigationData — pin & rename workspace', () => {
   });
 
   function setup() {
-    const queryClient = createTestQueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const rendered = renderHook(() => useNavigationData('ws-1'), { wrapper });
+    const rendered = renderNavigationData();
     const byId = (id: string) => rendered.result.current.workspaces.find((ws) => ws.workspace_id === id);
     return { ...rendered, byId };
   }
@@ -930,14 +917,10 @@ describe('useNavigationData — pin thread', () => {
   });
 
   function setup() {
-    const queryClient = createTestQueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const rendered = renderHook(() => useNavigationData('ws-1'), { wrapper });
+    const rendered = renderNavigationData();
     const ids = () =>
       (rendered.result.current.workspaceThreads['ws-1']?.threads ?? []).map((t) => t.thread_id);
-    return { ...rendered, ids, queryClient };
+    return { ...rendered, ids };
   }
 
   it('pin hoists the row and unpin re-freezes from the refetched order', async () => {
@@ -977,13 +960,9 @@ describe('useNavigationData — thread paging', () => {
   });
 
   function setup() {
-    const queryClient = createTestQueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const rendered = renderHook(() => useNavigationData('ws-1'), { wrapper });
+    const rendered = renderNavigationData();
     const entry = () => rendered.result.current.workspaceThreads['ws-1'];
-    return { ...rendered, entry, queryClient };
+    return { ...rendered, entry };
   }
 
   it('fetches the first page with the configured page size and exposes the total', async () => {

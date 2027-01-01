@@ -176,7 +176,6 @@ export function sshCreateBody(ready: SshReady | null, folder: string): ComputerC
  * machine is in. The folder is the computer's own, so none is sent.
  */
 export function sshReconnectTarget(ready: SshReady | null): ComputerReconnectTarget | null {
-  if (!ready || !ready.probe.supported) return null;
-  const { host, port, username, tunnel_id: tunnelId } = ready.target;
-  return { host, port, username, ...(tunnelId ? { tunnel_id: tunnelId } : {}), host_key: ready.probe.host_key };
+  // An empty folder adds no `root_dir`.
+  return sshCreateBody(ready, '') ?? null;
 }

@@ -31,16 +31,11 @@ function anchorText(value: string | undefined): string | null {
   return oneLine(value, SHOWN_ANCHOR_CHARS) || null;
 }
 
-/** The last segment of a workspace path, what a file is called where it has no title. */
-export function fileNameOf(path: string): string {
-  return basename(path) || path;
-}
-
 /** What a comment's file is called: the document's title when it had one, else its name; a pack's kind of target as the pack names it (a chart by its symbol and timeframe). */
 export function commentFileTitle(comment: Pick<ShownArtifactComment, 'title' | 'path' | 'kind'>): string {
   const target = commentTargetKind(comment.kind);
   if (target) return target.title(comment.path);
-  return comment.title?.trim() || fileNameOf(comment.path);
+  return comment.title?.trim() || basename(comment.path) || comment.path;
 }
 
 /** The owner's words a send of `comment` delivers: those not sent yet. */

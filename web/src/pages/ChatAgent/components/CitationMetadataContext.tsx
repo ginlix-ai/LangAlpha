@@ -3,10 +3,8 @@ import { parseDisplayableResults, buildRichResultMap, resolveSnippet } from './w
 
 export interface CitationMeta {
   title: string;
-  url: string;
   snippet: string;
   date?: string;
-  domain: string;
   source?: string;
 }
 
@@ -45,15 +43,11 @@ export function CitationMetadataProvider({ toolCallProcesses, children }: Citati
         if (!itemUrl) continue;
 
         const rich = richByUrl.get(itemUrl);
-        let domain = '';
-        try { domain = new URL(itemUrl).hostname.replace(/^www\./, ''); } catch { /* skip */ }
 
         map.set(itemUrl, {
           title: (item.title as string) || '',
-          url: itemUrl,
           snippet: resolveSnippet(item, rich),
           date: (item.date as string) || (item.publish_time as string) || undefined,
-          domain,
           source: (item.source as string) || (item.site_name as string) || undefined,
         });
       }

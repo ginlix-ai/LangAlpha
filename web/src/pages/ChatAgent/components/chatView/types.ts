@@ -1,4 +1,3 @@
-/** ChatView's local type contracts, carved out of ChatView.tsx (5.9b). */
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import type { Speed } from '@/types/api';
 import type { AttachmentMeta } from '../../utils/fileUpload';

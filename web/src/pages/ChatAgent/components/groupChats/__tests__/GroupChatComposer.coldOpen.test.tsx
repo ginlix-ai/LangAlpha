@@ -13,7 +13,6 @@ import { GroupChatComposer } from '../GroupChatComposer';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('@/hooks/usePreferences', () => ({ usePreferences: () => ({ data: undefined, isLoading: false }) }));
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }), toast: vi.fn() }));

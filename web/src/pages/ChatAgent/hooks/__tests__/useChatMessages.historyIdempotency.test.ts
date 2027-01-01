@@ -28,6 +28,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
+import { settleMountEffect } from './chatHookHarness';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -70,11 +71,12 @@ describe('useChatMessages – history idempotency guard', () => {
   });
 
   it('loads history exactly once on initial mount', async () => {
-    renderHookWithProviders(() => useChatMessages('ws-A'));
+    const { rerender } = renderHookWithProviders(() => useChatMessages('ws-A'));
+    await waitFor(() => expect(mockReplay).toHaveBeenCalled());
+    rerender();
+    await settleMountEffect();
 
-    await waitFor(() => {
-      expect(mockReplay).toHaveBeenCalledTimes(1);
-    });
+    expect(mockReplay).toHaveBeenCalledTimes(1);
     // A first open asks for the newest page only, which its bytes may cut.
     expect(mockReplay).toHaveBeenCalledWith('thread-A', expect.any(Function), {
       page: { limit: expect.any(Number), maxBytes: expect.any(Number), minTurns: expect.any(Number) },

@@ -47,7 +47,7 @@ export async function fetchSnapshot(symbol: string, { signal }: { signal?: Abort
     // Single stock endpoint returns SnapshotData directly;
     // index batch returns { snapshots: [...], count } — extract first match
     if (isIndex) {
-      const results: SnapshotData[] = data?.snapshots || data?.results || [];
+      const results: SnapshotData[] = data?.snapshots || [];
       if (Array.isArray(results)) return results.find((s: SnapshotData) => normalizeIndexKey(s.symbol) === norm) || results[0] || null;
       return null;
     }

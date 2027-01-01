@@ -215,9 +215,7 @@ export const reconnectToStream = async (
   // detail view stuck at "Initializing" while its inline chip reads "Running".
   // resetSubagentProjection=false (report-back) preserves the live projection.
   if (resetSubagentProjection) {
-    if (deps.clearSubagentCards) {
-      deps.clearSubagentCards();
-    }
+    deps.clearSubagentCards?.();
     // The observed-terminal map shadows the card projection: a history-backed
     // reset rebuilds status from ledger truth, so the live-closure evidence is
     // no longer needed (and would otherwise mask a legitimately resumed task).
@@ -579,7 +577,6 @@ export const reconnectToStream = async (
 
     // Pre-seed subagent cards from history for tasks whose artifact events were
     // cleared from the Redis buffer after the spawning turn persisted to DB.
-    // This mirrors the Scenario B pre-seed at lines 1611-1626.
     // A task the (older) /status snapshot calls active but that is already
     // settled — terminal in history, or seen closing live this session — must
     // not be re-activated: no closure would ever arrive to wedge it back down.

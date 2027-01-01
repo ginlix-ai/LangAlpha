@@ -39,11 +39,13 @@ function postFromIframe(iframe: HTMLIFrameElement, data: unknown) {
   });
 }
 
+function stubOpenAndUrl() {
+  vi.stubGlobal('open', vi.fn(() => ({ print: vi.fn(), addEventListener: vi.fn() })));
+  vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+}
+
 describe('InlineWidget — sandbox bridge regressions', () => {
-  beforeEach(() => {
-    vi.stubGlobal('open', vi.fn(() => ({ print: vi.fn(), addEventListener: vi.fn() })));
-    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
-  });
+  beforeEach(stubOpenAndUrl);
 
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -126,10 +128,7 @@ describe('InlineWidget — sandbox bridge regressions', () => {
 });
 
 describe('InlineWidget — hover action bar + fullscreen', () => {
-  beforeEach(() => {
-    vi.stubGlobal('open', vi.fn(() => ({ print: vi.fn(), addEventListener: vi.fn() })));
-    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
-  });
+  beforeEach(stubOpenAndUrl);
 
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -253,8 +252,7 @@ describe('InlineWidget — hover action bar + fullscreen', () => {
 // element, so its document, and what the person did in it, carry over.
 describe('InlineWidget — expanding the live frame', () => {
   beforeEach(() => {
-    vi.stubGlobal('open', vi.fn(() => ({ print: vi.fn(), addEventListener: vi.fn() })));
-    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+    stubOpenAndUrl();
     Object.defineProperty(Element.prototype, 'moveBefore', {
       configurable: true,
       value(this: Element, node: Node, child: Node | null) {

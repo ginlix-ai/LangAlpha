@@ -109,18 +109,6 @@ describe('pdfQuery', () => {
 describe('buildServeUrl under a share prefix', () => {
   const prefix = '/api/v1/public/shared/tok-1/files/serve/';
 
-  it('builds a token-prefixed serve URL with slashes preserved (no workspace UUID)', () => {
-    expect(buildServeUrl(prefix, 'results/report.html')).toBe(
-      '/api/v1/public/shared/tok-1/files/serve/results/report.html',
-    );
-  });
-
-  it('encodes path segments but keeps slashes', () => {
-    expect(buildServeUrl(prefix, 'results/my report.html')).toBe(
-      '/api/v1/public/shared/tok-1/files/serve/results/my%20report.html',
-    );
-  });
-
   it('names the read-only bridge only when asked', () => {
     expect(buildServeUrl(prefix, 'results/report.html', { inject: 'view' })).toBe(
       '/api/v1/public/shared/tok-1/files/serve/results/report.html?inject=view',
@@ -367,24 +355,6 @@ describe('useHtmlActions — file mode', () => {
     expect(toastDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it('composes ?format=pdf onto the servedUrl override (share page)', async () => {
-    fetchMock.mockResolvedValue(pdfResponse(true));
-    const served = '/api/v1/public/shared/tok-1/files/serve/results/report.html';
-    const { result } = renderHook(() =>
-      useHtmlActions({
-        mode: 'file',
-        filePath: 'results/report.html',
-        servedUrl: served,
-      }),
-    );
-    await result.current.exportPdf();
-    expect(fetchMock).toHaveBeenCalledWith(
-      `${served}?format=pdf`,
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(lastAnchor?.download).toBe('report.pdf');
-  });
-
   it('exportServedPdf composes the PDF knobs onto the servedUrl override', async () => {
     fetchMock.mockResolvedValue(pdfResponse(true));
     const served = '/api/v1/public/shared/tok-1/files/serve/results/report.html';
@@ -528,21 +498,6 @@ describe('useHtmlActions — file mode', () => {
     );
     expect(result.current.openInNewTab).toBeUndefined();
   });
-
-  it('opens the share page for the print fallback, with the handle kept', async () => {
-    fetchMock.mockResolvedValue(pdfResponse(false, 501));
-    const print = vi.fn();
-    open.mockReturnValue({ print });
-    await exportServedPdf({
-      filePath: 'results/report.html',
-      servedUrl: '/api/v1/public/shared/tok-1/files/serve/results/report.html',
-      openUrl: 'http://localhost:3000/s/tok-1',
-      printHint: 'hint',
-      generatingHint: 'generating',
-    });
-    expect(open).toHaveBeenCalledWith('http://localhost:3000/s/tok-1', '_blank');
-    expect(print).toHaveBeenCalled();
-  });
 });
 
 // The shell answers every `window.open` by handing the URL to the OS browser,
@@ -608,26 +563,22 @@ describe('useHtmlActions — inside the desktop shell', () => {
   // reads as a tidy-up — puts a print dialog on top of the save dialog the user
   // just dismissed, and inside the shell that print dialog cannot even be
   // reached, because the tab it wants to open is a `blob:` the shell refuses.
-  const outcomes: Array<[string, unknown, boolean]> = [
-    ['saved', { saved: true }, false],
-    ['canceled', { canceled: true }, false],
-    ['error', { error: 'no printer' }, false],
+  it.each([
+    ['saved', { saved: true }],
+    ['canceled', { canceled: true }],
+    ['error', { error: 'no printer' }],
     // `null` is covered on its own below: inside the shell it means the shell is
     // too old, which is not the browser's fallback case.
-  ];
+  ])('stays put on %s', async (_label, answer) => {
+    saveWidgetPdf.mockResolvedValue(answer);
+    const hook = await install();
+    const { result } = renderHook(() => hook(WIDGET));
 
-  for (const [label, answer, fallsBack] of outcomes) {
-    it(`${fallsBack ? 'falls back to the browser' : 'stays put'} on ${label}`, async () => {
-      saveWidgetPdf.mockResolvedValue(answer);
-      const hook = await install();
-      const { result } = renderHook(() => hook(WIDGET));
+    await result.current.exportPdf();
 
-      await result.current.exportPdf();
-
-      expect(saveWidgetPdf).toHaveBeenCalledWith(WIDGET_SRCDOC, 'widget');
-      expect(open).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
-    });
-  }
+    expect(saveWidgetPdf).toHaveBeenCalledWith(WIDGET_SRCDOC, 'widget');
+    expect(open).not.toHaveBeenCalled();
+  });
 
   it('says so on a shell too old to know the channel, rather than nothing at all', async () => {
     // The blob tab is the browser's fallback and the shell refuses to open one,

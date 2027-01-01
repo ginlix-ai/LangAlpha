@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
-import { nextPanelOverride, useRightPanel } from '../useRightPanel';
+import { nextPanelOverride } from '../usePanelLinks';
+import { useRightPanel } from '../useRightPanel';
 import type { RouteLeaveGuard } from '../../../contexts/RouteLeaveGuardContext';
 
 // Home's panel shows its own files. A `__wsref__` link names a sibling, which

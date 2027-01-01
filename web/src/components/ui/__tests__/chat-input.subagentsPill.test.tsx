@@ -18,7 +18,6 @@ import type { ComposerNotices } from '../chat-input.notices';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 const prefs = vi.hoisted(() => ({ isLoaded: true }));

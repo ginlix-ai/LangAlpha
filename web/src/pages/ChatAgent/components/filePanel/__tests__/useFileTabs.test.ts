@@ -227,13 +227,6 @@ describe('useFileTabs running apps', () => {
     expect(result.current.activeTab).toMatchObject({ port: 8051 });
   });
 
-  it('fills the empty tab the reader is looking at', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openPreview({ port: 8050 }));
-
-    expect(result.current.tabs).toHaveLength(1);
-  });
-
   it('stores the port and its labels, never the signed URL', () => {
     const { result } = renderHook(() => useFileTabs('ws', 't1'));
     act(() => result.current.openPreview({

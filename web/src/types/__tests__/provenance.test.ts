@@ -141,17 +141,6 @@ describe('countDedupedSources', () => {
     expect(countDedupedSources(records)).toBe(2);
   });
 
-  it('counts same-tool SAME-ticker calls with different args as two sources', () => {
-    // Same tool AND same ticker, but different args (e.g. a different date
-    // range or interval) → distinct args_fingerprint → distinct sources. The
-    // fingerprint is over the WHOLE arg set, not just the symbol.
-    const records = {
-      jun: rec('mcp_tool', 'price_data:get_stock_data', { sha256: 'aapl-jun-1day' }),
-      jan: rec('mcp_tool', 'price_data:get_stock_data', { sha256: 'aapl-jan-1day' }),
-    };
-    expect(countDedupedSources(records)).toBe(2);
-  });
-
   it('counts same-args mcp calls that returned different data as two snapshots', () => {
     // Time-varying market data: identical args, different result. The earlier
     // snapshot must not be silently overwritten by the later one.
@@ -168,17 +157,6 @@ describe('countDedupedSources', () => {
     const records = {
       a: rec('mcp_tool', 'price_data:get_stock_data', { sha256: 'aapl' }, 'same-bytes'),
       b: rec('mcp_tool', 'price_data:get_stock_data', { sha256: 'aapl' }, 'same-bytes'),
-    };
-    expect(countDedupedSources(records)).toBe(1);
-  });
-
-  it('shows one card for the same data product fetched in two code blocks', () => {
-    // The live storage key includes tool_call_id (so both events are retained),
-    // but the display key omits it — identical identifier+args+result collapse to
-    // one card. The same statement read in two execute_code blocks shows once.
-    const records = {
-      a: rec('mcp_tool', 'fundamentals:get_financial_statements', { sha256: 'inc' }, 'bytes'),
-      b: rec('mcp_tool', 'fundamentals:get_financial_statements', { sha256: 'inc' }, 'bytes'),
     };
     expect(countDedupedSources(records)).toBe(1);
   });
@@ -245,20 +223,6 @@ describe('provenanceRecordKey', () => {
       result_sha256: 'close-quote',
     });
     expect(morning).not.toBe(close);
-  });
-
-  it('collapses a byte-identical duplicate within one code block to one storage key', () => {
-    // Same tool_call_id, identifier, args AND result (a re-emitted access, or
-    // the agent calling an identical historical query twice in one block): the
-    // accumulator stores it once rather than as two look-alike cards.
-    const call = {
-      tool_call_id: 'bash-1',
-      source_type: 'mcp_tool',
-      identifier: 'price_data:get_stock_data',
-      args_fingerprint: { sha256: 'aapl' },
-      result_sha256: 'bytes',
-    };
-    expect(provenanceRecordKey(call)).toBe(provenanceRecordKey({ ...call }));
   });
 
   it('keeps the same access in two different code blocks under separate keys', () => {

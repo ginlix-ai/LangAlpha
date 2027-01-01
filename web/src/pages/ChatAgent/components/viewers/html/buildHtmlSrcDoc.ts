@@ -18,8 +18,6 @@ import { frameStyles, ownsScrollbar } from './frameStyles';
 import { paletteCss, readThemePalette, type ThemePalette } from './frameTheme';
 import { SEND_PROMPT_DATA_MAX_BYTES } from './widgetProtocol';
 
-export { STREAM_RECEIVER_SCRIPT } from './frameScripts';
-
 export interface BuildHtmlSrcDocOptions {
   html: string;
   /** Inline data file contents, injected as `window.__WIDGET_DATA__`. */

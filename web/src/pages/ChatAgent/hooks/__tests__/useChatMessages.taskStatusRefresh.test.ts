@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
-import { settleMountEffect, threadStatus, captureWatchCalls, captureMuxConnections } from './chatHookHarness';
+import { settleMountEffect, threadStatus, captureWatchCalls, captureMuxConnections, streamedReconnect } from './chatHookHarness';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -43,15 +43,6 @@ const mockStatus = getWorkflowStatus as Mock;
 const mockReplay = replayThreadHistory as Mock;
 const mockReconnect = reconnectToWorkflowStream as Mock;
 const mockWatch = watchThread as Mock;
-
-/** A reconnect reader that streams one chunk and resolves — a successful attach. */
-function streamedReconnect() {
-  return (...args: unknown[]) => {
-    const onEvent = args[3] as (e: Record<string, unknown>) => void;
-    onEvent({ event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'text', content: 'summary…' });
-    return Promise.resolve({ disconnected: false, aborted: false });
-  };
-}
 
 describe('useChatMessages — refresh-window locks (replay dedup + per-task closure)', () => {
   beforeEach(() => {

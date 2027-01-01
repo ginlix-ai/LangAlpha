@@ -48,10 +48,6 @@ export interface NavWorkspace extends Pick<Workspace, 'is_home'> {
   [key: string]: unknown;
 }
 
-// Re-exported so nav-tree consumers keep importing the hook's row types from
-// the hook rather than reaching into the store module.
-export type { ThreadRecord, ThreadsData } from '@/lib/navThreadsStore';
-
 const NAV_WS_PARAMS = { limit: 20, includeHome: true };
 
 // Reorder `items` to a frozen id sequence. Unseen ids appearing before any
@@ -80,14 +76,6 @@ export function applyStableOrderBy<T>(
     .map((id) => byId.get(id))
     .filter((item): item is T => item !== undefined);
   return { order, items: merged };
-}
-
-export function applyStableOrder(
-  frozen: string[] | undefined,
-  serverThreads: ThreadRecord[],
-): { order: string[]; threads: ThreadRecord[] } {
-  const { order, items } = applyStableOrderBy(frozen, serverThreads, (thread) => thread.thread_id);
-  return { order, threads: items };
 }
 
 // The workspace ordering rule: an unpinned workspace never renders above a
@@ -129,8 +117,8 @@ export function partitionPinnedFirst(threads: ThreadRecord[]): ThreadRecord[] {
 
 /** A workspace's threads in the tree's order: the frozen order, then the pinned block first. */
 function orderNavThreads(wsId: string, rows: ThreadRecord[]): { order: string[]; threads: ThreadRecord[] } {
-  const { order, threads } = applyStableOrder(frozenThreadOrder(wsId), rows);
-  return { order, threads: partitionPinnedFirst(threads) };
+  const { order, items } = applyStableOrderBy(frozenThreadOrder(wsId), rows, (thread) => thread.thread_id);
+  return { order, threads: partitionPinnedFirst(items) };
 }
 
 /** Page 0 with the "Show more" rows beneath it; page 0's copy wins on overlap. */

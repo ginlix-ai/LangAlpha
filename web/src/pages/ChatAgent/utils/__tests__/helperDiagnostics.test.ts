@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 
 import type { HelperDiagnostics } from '@/types/api';
 
-import { collectDiagnostics, DiagnosticsTimeout, isAnswer } from '../helperDiagnostics';
+import { collectDiagnostics, DiagnosticsTimeout } from '../helperDiagnostics';
 
 function refused(status: number) {
   return Object.assign(new Error(`Request failed with status code ${status}`), { response: { status, data: { detail: 'x' } } });
@@ -33,17 +33,18 @@ describe('collectDiagnostics', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('polls past no report and an older one until its own lands', async () => {
+  it('polls past no report, an older one and one without an id until its own lands', async () => {
     const request = vi.fn().mockResolvedValue({ id: 'new' });
     const read = vi.fn()
       .mockRejectedValueOnce(refused(404))
       .mockResolvedValueOnce(report('old'))
+      .mockResolvedValueOnce({ ...report('old'), id: null })
       .mockResolvedValueOnce(report('new'));
     const done = collectDiagnostics('c1', { logs: true, request, read, interval: 1000 });
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(4000);
     await expect(done).resolves.toEqual(report('new'));
     expect(request).toHaveBeenCalledWith('c1', true, { signal: expect.any(AbortSignal) });
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(4);
   });
 
   it('gives up past its deadline', async () => {
@@ -110,16 +111,5 @@ describe('collectDiagnostics', () => {
     await outcome;
     await vi.advanceTimersByTimeAsync(5000);
     expect(read).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('isAnswer', () => {
-  it('takes its own id', () => {
-    expect(isAnswer(report('a'), 'a')).toBe(true);
-    expect(isAnswer(report('b'), 'a')).toBe(false);
-  });
-
-  it('never takes a report without an id for its answer', () => {
-    expect(isAnswer({ ...report('a'), id: null }, 'a')).toBe(false);
   });
 });

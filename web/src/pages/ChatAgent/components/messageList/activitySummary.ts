@@ -3,14 +3,13 @@ import {
   getActiveLabel,
   getCompletedRowTitle,
   getCompletedSummary,
-  isFailedCall,
   type ToolCategory,
 } from '../toolDisplayConfig';
 import { formatThoughtFor, type TFn } from '@/lib/elapsed';
 import type { LaNames } from '../laStepLabels';
 
 import type { ActivityItem, ToolActivityItem } from './activityTypes';
-export type { ActivityItem, LiveState } from './activityTypes';
+import { failedCall } from './groupFileToolRuns';
 
 /**
  * Slot = what the header emits. `memory`, `profile` and `automations` each
@@ -118,10 +117,6 @@ function fragmentLabel(f: SummaryFragment, t: TFn): string {
   if (f.slot === 'web') return t('toolArtifact:categoryCount.web', { count: f.count });
   if (f.slot === 'search') return t('toolArtifact:categoryCount.search', { count: f.count });
   return t('toolArtifact:categoryCount.generic', { count: f.count });
-}
-
-function failedCall(item: ActivityItem): boolean {
-  return item.type === 'tool_call' && isFailedCall(item);
 }
 
 /**

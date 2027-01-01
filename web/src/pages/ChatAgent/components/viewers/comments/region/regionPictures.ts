@@ -6,6 +6,7 @@
  * leaves nothing.
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { base64 } from '@/lib/inertUrl';
 import type { ArtifactCommentAnchor, ArtifactCommentRegionBox, CommentPicture } from '@/types/artifacts';
 import { uploadWorkspaceFile } from '../../../../utils/api/files';
 
@@ -155,10 +156,7 @@ function flattened(canvas: HTMLCanvasElement, scale: number): HTMLCanvasElement 
 }
 
 async function base64Of(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
+  return base64(new Uint8Array(await blob.arrayBuffer()));
 }
 
 /**

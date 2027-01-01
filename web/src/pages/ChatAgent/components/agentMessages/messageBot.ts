@@ -12,7 +12,7 @@ export interface MessageBot extends Pick<AgentMessageBot, 'name' | 'handle'> {
   look?: StoredBotLook;
 }
 
-const str = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+export const str = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
 /** A bot as the server names one (`AgentMessageBotWire`), or null. */
 export function readMessageBot(value: unknown): AgentMessageBot | null {

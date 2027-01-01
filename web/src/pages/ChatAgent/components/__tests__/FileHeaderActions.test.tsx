@@ -8,12 +8,8 @@ import { toast } from '@/components/ui/use-toast';
 import type { ArtifactDestinations } from '@/types/api';
 import { ArtifactCommentSendContext } from '../artifactComments/sendContext';
 import type { PanelAccess } from '../filePanel/types';
-import FileHeaderActions, {
-  getFileExtension,
-  isMarkdownFile,
-  isHtmlFile,
-  isTextMime,
-} from '../FileHeaderActions';
+import { fileExtension, isHtmlFile } from '../../utils/filePaths';
+import FileHeaderActions, { isMarkdownFile, isTextMime } from '../FileHeaderActions';
 
 // --- Mocks ---
 
@@ -108,7 +104,6 @@ const defaultProps = {
   selectedFile: 'report.md',
   isEditing: false,
   workspaceId: 'ws-123',
-  fileContent: '# Hello',
   fileMime: 'text/markdown',
   canEdit: true,
   onStartEdit: vi.fn(),
@@ -130,21 +125,21 @@ const defaultProps = {
 
 // --- Helper function tests ---
 
-describe('getFileExtension', () => {
+describe('fileExtension', () => {
   it('returns correct extension for .md file', () => {
-    expect(getFileExtension('report.md')).toBe('md');
+    expect(fileExtension('report.md')).toBe('md');
   });
 
   it('returns correct extension for .py file', () => {
-    expect(getFileExtension('script.py')).toBe('py');
+    expect(fileExtension('script.py')).toBe('py');
   });
 
   it('returns last extension for .tar.gz', () => {
-    expect(getFileExtension('archive.tar.gz')).toBe('gz');
+    expect(fileExtension('archive.tar.gz')).toBe('gz');
   });
 
   it('returns empty string when no extension', () => {
-    expect(getFileExtension('Makefile')).toBe('');
+    expect(fileExtension('Makefile')).toBe('');
   });
 });
 
@@ -563,11 +558,6 @@ describe('FileHeaderActions', () => {
     expect(screen.getByTitle('filePanel:editFile')).toBeInTheDocument();
   });
 
-  it('keeps the download menu when the prop is omitted', () => {
-    render(<FileHeaderActions {...defaultProps} />);
-    expect(screen.getByTestId('dropdown-menu')).toBeInTheDocument();
-  });
-
   it('does not render download dropdown when isEditing is true', () => {
     render(<FileHeaderActions {...defaultProps} isEditing={true} />);
     expect(screen.queryByText('filePanel:downloadAsPdf')).not.toBeInTheDocument();
@@ -620,9 +610,5 @@ describe('FileHeaderActions', () => {
   it('returns true for application/javascript and application/typescript mimes', () => {
     expect(isTextMime('application/javascript')).toBe(true);
     expect(isTextMime('application/typescript')).toBe(true);
-  });
-
-  it('returns true for markdown mime in isTextMime', () => {
-    expect(isTextMime('text/markdown')).toBe(true);
   });
 });

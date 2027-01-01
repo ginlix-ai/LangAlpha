@@ -63,13 +63,10 @@ import {
   reconnectToWorkflowStream,
   getReportBackStatus,
   getHandoffLiveness,
-  // Re-exported by the API boundary from ../reportBackSignal — importing them here
-  // pins that the boundary surface exposes the decoded signal.
-  decodeReportBackSignal,
-  shouldArmReportBack,
   formatApiErrorDetail,
   apiErrorDetailMessage,
 } from '../api';
+import { decodeReportBackSignal, shouldArmReportBack } from '../reportBackSignal';
 
 const mockGet = api.get as Mock;
 const mockPost = api.post as Mock;

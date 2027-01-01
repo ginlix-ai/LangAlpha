@@ -10,7 +10,12 @@ import React from 'react';
 import { vi } from 'vitest';
 import { act } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
+import type { ComposerSend } from '@/components/ui/chat-input.types';
 import { createEditDraftStore } from '../../hooks/utils/editDrafts';
+
+// jsdom has neither, and mounting ChatView scrolls.
+Element.prototype.scrollTo ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};
 
 export const WORKSPACE_ID = 'ws-harness';
 export const THREAD_ID = 'thread-harness-1';
@@ -50,7 +55,7 @@ export async function framerMock() {
     }),
     AnimatePresence: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children),
     animate: () => ({ stop: () => {} }),
-    useMotionValue: (v: unknown) => ({ get: () => v, set: () => {}, on: () => () => {}, onChange: () => () => {} }),
+    useMotionValue: (v: unknown) => ({ get: () => v, set: () => {}, jump: () => {}, getVelocity: () => 0, on: () => () => {}, onChange: () => () => {} }),
     useTransform: () => ({ get: () => 0, set: () => {}, on: () => () => {} }),
     useSpring: (v: unknown) => ({ get: () => v, set: () => {}, on: () => () => {} }),
     useReducedMotion: () => false,
@@ -70,11 +75,17 @@ export function markdownMock() {
 /** The props ChatView last handed the composer, which is heavy and separately owned. */
 export const chatInput = { props: null as Record<string, unknown> | null };
 
-export function chatInputMock() {
+/** `setValue` is the one handle method a draft is seeded through, for a suite that watches it. */
+export function chatInputMock(setValue?: (value: string) => void) {
+  const Stub = (props: Record<string, unknown>) => {
+    chatInput.props = props;
+    return <textarea data-testid="chat-input-stub" />;
+  };
+  if (!setValue) return { default: Stub };
   return {
-    default: (props: Record<string, unknown>) => {
-      chatInput.props = props;
-      return <textarea data-testid="chat-input-stub" />;
+    default: function StubWithHandle(props: Record<string, unknown>) {
+      React.useImperativeHandle(props.ref as React.Ref<unknown>, () => ({ setValue }));
+      return Stub(props);
     },
   };
 }
@@ -161,6 +172,13 @@ export function resetChatState() {
   chatState = baseChatState();
   chatInput.props = null;
   listeners.clear();
+}
+
+/** The composer's send, as a press of Enter makes it; returns the options ChatView sent on with it. */
+export function send(options: Record<string, unknown> = {}) {
+  act(() => { (chatInput.props!.onSend as (send: ComposerSend) => void)({ text: 'hello', files: [], mentions: [], commands: [], message: 'hello', modelOptions: options as unknown as ComposerSend['modelOptions'] }); });
+  const calls = chatState.handleSendMessage.mock.calls;
+  return calls[calls.length - 1][3] as Record<string, unknown>;
 }
 
 export function chatMessagesMock(original: unknown) {

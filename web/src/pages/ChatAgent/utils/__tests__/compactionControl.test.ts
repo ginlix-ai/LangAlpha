@@ -1,22 +1,18 @@
 // @vitest-environment node
 /**
  * Pure decision helpers for the manual-compaction Stop control in ChatView.
- * These cover three regressions:
+ * These cover two regressions:
  *  - the single Stop button must route to compaction-teardown only for a manual
  *    compaction (no streaming turn), never for a running turn (T2).
  *  - a user-cancelled compaction request rejects with a structured 409
  *    {code:"request_cancelled"}; that must read as a clean stop, not an error —
  *    even after a rapid stop→retrigger already consumed the local flag (T2).
- *  - a late resolution/rejection from a superseded compaction must NOT flip the
- *    isCompacting flag and unmask the input mid-compaction (RT#2 generation
- *    guard).
  */
 import { describe, it, expect } from 'vitest';
 import {
   routeStopAction,
   compactionErrorCode,
   isUserStoppedCompaction,
-  shouldClearCompactingFlag,
   isManualCompactionInFlight,
 } from '../compactionControl';
 
@@ -87,17 +83,5 @@ describe('isManualCompactionInFlight (duplicate-trigger guard, #1)', () => {
     // Refusing only when a manual compaction is genuinely running keeps the
     // legit stop→retrigger path open (Stop clears isCompacting synchronously).
     expect(isManualCompactionInFlight({ isCompacting: false, isLoading: false })).toBe(false);
-  });
-});
-
-describe('shouldClearCompactingFlag (RT#2 generation guard)', () => {
-  it('clears the flag for the current compaction', () => {
-    expect(shouldClearCompactingFlag(2, 2)).toBe(true);
-  });
-
-  it('does NOT clear the flag for a superseded compaction', () => {
-    // A stop→retrigger bumps the generation; the first compaction's late
-    // settlement must not flip isCompacting and unmask the input.
-    expect(shouldClearCompactingFlag(1, 2)).toBe(false);
   });
 });

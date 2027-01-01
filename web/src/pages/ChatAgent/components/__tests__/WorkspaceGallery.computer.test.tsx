@@ -170,7 +170,6 @@ const LOW_DISK = {
 } as const;
 
 /** Two machines, so each card says which it is on: Alpha on PRIMARY, Beta on the Mac. */
-/** Live Alpha on the primary, Live Beta on the Mac. */
 function onTwoMachines(primary: Partial<Computer> = {}, mac: Partial<Computer> = {}) {
   mockGetComputers.mockResolvedValue(computers({ ...PRIMARY, ...primary }, { ...MAC, ...mac }));
   mockUseAllWorkspaces.mockImplementation(() => listed([HOME, WORKSPACES[0], { ...WORKSPACES[1], computer_id: MAC_ID }]));
@@ -507,18 +506,11 @@ describe('WorkspaceGallery, machine line', () => {
 
   it('hands the banner to the next full machine when one is dismissed', async () => {
     // Two machines equally low: dismissing the one shown must not silence the other.
-    const disk = {
-      used_bytes: 9_000_000_000,
-      total_bytes: 10_000_000_000,
-      free_bytes: 1_000_000_000,
-      measured_at: '2026-09-16T02:23:43.210835Z',
-      level: 'warning',
-    };
     const [machine] = computerList('running').computers;
     mockGetComputers.mockResolvedValue({
       computers: [
-        { ...machine, computer_id: 'disk-a', name: 'Disk A', disk },
-        { ...machine, computer_id: 'disk-b', name: 'Disk B', is_primary: false, disk },
+        { ...machine, computer_id: 'disk-a', name: 'Disk A', disk: LOW_DISK },
+        { ...machine, computer_id: 'disk-b', name: 'Disk B', is_primary: false, disk: LOW_DISK },
       ],
       total: 2,
     });
@@ -551,13 +543,7 @@ describe('WorkspaceGallery, machine line', () => {
         ...machine,
         kind,
         resource_tier: 'max',
-        disk: {
-          used_bytes: 9_000_000_000,
-          total_bytes: 10_000_000_000,
-          free_bytes: 1_000_000_000,
-          measured_at: '2026-09-16T02:23:43.210835Z',
-          level: 'warning',
-        },
+        disk: LOW_DISK,
       }],
       total: 1,
     });

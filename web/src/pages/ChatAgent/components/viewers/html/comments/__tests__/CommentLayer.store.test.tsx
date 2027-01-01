@@ -4,12 +4,11 @@
  * that store's comments, writes a new one through that store's create, in
  * that store's box, and never looks an owner's record up.
  */
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/utils';
 import type { ArtifactComment } from '@/types/api';
-import type { PageToViewer } from '../../pageProtocol';
 import { CommentStoreContext, type CommentCalls, type CommentPlace, type CommentStore, type StoreComposerProps } from '../commentStore';
 import { DRAFT_ID } from '../pinPlaces';
 
@@ -43,6 +42,7 @@ vi.mock('@/hooks/useArtifact', async (importOriginal) => ({
 }));
 
 import CommentLayer from '../CommentLayer';
+import { fakeBridge, fakeUi } from './fakeBridge';
 
 function FakeComposer({ value, onChange, onSubmit, replyTo }: StoreComposerProps) {
   return (
@@ -73,19 +73,8 @@ afterEach(() => {
 });
 
 function setup(store: CommentStore | null, target: CommentPlace) {
-  let send: (message: PageToViewer) => void = () => {};
-  const post = vi.fn();
-  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
-  const bridge = {
-    session: 's',
-    path: target.path,
-    ready: true,
-    post,
-    subscribe: (listener: (message: PageToViewer) => void) => {
-      send = listener;
-      return () => {};
-    },
-  };
+  const { bridge, post, pick } = fakeBridge(target.path);
+  const ui = { ...fakeUi(), registerWordsTaker: vi.fn(() => () => {}) };
   const layer = (
     <CommentLayer tabId="t" workspaceId="ws" target={target} bridge={bridge as never} view={{ key: 'k', shown: true } as never} active ui={ui as never} />
   );
@@ -94,13 +83,6 @@ function setup(store: CommentStore | null, target: CommentPlace) {
     const last = post.mock.calls.map(([m]) => m).filter((m) => m.type === 'page:anchors').at(-1);
     return ((last?.items ?? []) as { id: string }[]).map((item) => item.id);
   };
-  const pick = () => act(() => send({
-    type: 'page:pick',
-    anchor: { kind: 'element', path: '#a' },
-    rect: { x: 10, y: 20, width: 100, height: 30 },
-    title: 'Report',
-    press: null,
-  } as PageToViewer));
   return { anchors, pick };
 }
 

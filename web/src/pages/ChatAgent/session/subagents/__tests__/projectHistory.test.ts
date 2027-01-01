@@ -151,27 +151,24 @@ describe('projectSubagentHistory workflow-child backfill', () => {
 });
 
 describe('projectSubagentHistory steering', () => {
-  const replayDelivery = (delivery: Record<string, unknown>) => {
+  /** The instructions a replay of `events` draws, in order. */
+  const replayUsers = (events: Record<string, unknown>[]) => {
     const rt = makeRuntime();
     projectSubagentHistory(
       rt,
-      new Map([
-        [
-          'task:k7Xm2p',
-          {
-            messages: [],
-            events: [
-              { event: 'message_chunk', role: 'assistant', content_type: 'text', content: 'Revenue' },
-              { event: 'steering_delivered', ...delivery },
-            ] as unknown as SSEEvent[],
-          },
-        ],
-      ]),
+      new Map([['task:k7Xm2p', { messages: [], events: events as unknown as SSEEvent[] }]]),
     );
     return (rt.subagentHistory.get().entries['task:k7Xm2p']!.messages as Record<string, unknown>[])
-      .filter((m) => m.role === 'user')
-      .map((m) => m.content);
+      .filter((m) => m.role === 'user');
   };
+  const replayDelivery = (delivery: Record<string, unknown>) => replayUsers([
+    { event: 'message_chunk', role: 'assistant', content_type: 'text', content: 'Revenue' },
+    { event: 'steering_delivered', ...delivery },
+  ]).map((m) => m.content);
+  const replayLabels = (events: Record<string, unknown>[]) =>
+    replayUsers(events).map((m) => [m.content, (m.provenance as { kind: string } | undefined)?.kind ?? null]);
+  const replayMarks = (events: Record<string, unknown>[]) =>
+    replayUsers(events).map((m) => [m.content, m.steeringDelivered === true]);
 
   it('replays each entry one delivery took as its own instruction', () => {
     // The user's instruction and the main agent's follow-up, drained in one step.
@@ -188,17 +185,6 @@ describe('projectSubagentHistory steering', () => {
     expect(replayDelivery({ content: 'Focus on margins\nSkip 2019' }))
       .toEqual(['Focus on margins\nSkip 2019']);
   });
-
-  const replayLabels = (events: Record<string, unknown>[]) => {
-    const rt = makeRuntime();
-    projectSubagentHistory(
-      rt,
-      new Map([['task:k7Xm2p', { messages: [], events: events as unknown as SSEEvent[] }]]),
-    );
-    return (rt.subagentHistory.get().entries['task:k7Xm2p']!.messages as Record<string, unknown>[])
-      .filter((m) => m.role === 'user')
-      .map((m) => [m.content, (m.provenance as { kind: string } | undefined)?.kind ?? null]);
-  };
 
   it('labels what the main agent wrote and leaves what the user sent unlabelled', () => {
     expect(replayLabels([
@@ -221,17 +207,6 @@ describe('projectSubagentHistory steering', () => {
       ['Skip 2019', null],
     ]);
   });
-
-  const replayMarks = (events: Record<string, unknown>[]) => {
-    const rt = makeRuntime();
-    projectSubagentHistory(
-      rt,
-      new Map([['task:k7Xm2p', { messages: [], events: events as unknown as SSEEvent[] }]]),
-    );
-    return (rt.subagentHistory.get().entries['task:k7Xm2p']!.messages as Record<string, unknown>[])
-      .filter((m) => m.role === 'user')
-      .map((m) => [m.content, m.steeringDelivered === true]);
-  };
 
   it('marks what a running run took in as steered, and the instruction a run opens with as not', () => {
     expect(replayMarks([

@@ -18,7 +18,6 @@ import { queryKeys } from '@/lib/queryKeys';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 const mocks = vi.hoisted(() => ({

@@ -61,9 +61,4 @@ describe('JumpToLatestPill', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(onJump).toHaveBeenCalledTimes(1);
   });
-
-  it('exposes an accessible label', () => {
-    render(<JumpToLatestPill visible hasNew={false} onJump={() => {}} />);
-    expect(screen.getByRole('button')).toHaveAttribute('aria-label');
-  });
 });

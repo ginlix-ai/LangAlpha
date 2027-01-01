@@ -27,6 +27,7 @@ import { dropBotCalls } from '@/lib/botCallsCache';
 import { mergeNamespaced } from '@/packs/merge';
 import { reportCaughtError } from '@/lib/sentry';
 import { isCacheOnlyMeta, queryKeys } from '@/lib/queryKeys';
+import { sleep } from '@/lib/sleep';
 import { PING_STREAM_BEAT_MS } from '@/lib/streamSilence';
 import { kindOf } from '@/lib/artifactKind';
 import { ALL, refreshArtifactComments, refreshArtifactRecord, refreshArtifactThreads, refreshEveryArtifact } from '@/lib/artifactCache';
@@ -176,20 +177,6 @@ const client: ClientState =
     unsubscribeCache: null,
     detachWindow: null,
   });
-
-/** Backoff nap that `stop()`/suspend can cut short through the loop's signal. */
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(finish, ms);
-    function finish(): void {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', finish);
-      resolve();
-    }
-    signal.addEventListener('abort', finish);
-  });
-}
 
 /** invalidateQueries only refetches enabled observers, and the nav tree's
  * page-0 lists observe cache-only (`enabled: false`) — a stale marking alone

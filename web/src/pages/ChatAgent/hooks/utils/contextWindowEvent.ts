@@ -1,6 +1,5 @@
 /**
- * context_window SSE event handling (compaction/offload notifications + token
- * usage). Extracted verbatim from useChatMessages module scope (W1).
+ * context_window SSE event handling (compaction/offload notifications + token usage).
  */
 
 import type { SSEEvent, ContextWindowCallbacks } from '../../session/types';
@@ -11,18 +10,6 @@ import { updateMessage } from './messageHelpers';
 /**
  * Shared handler for context_window SSE events (token_usage, summarize, offload).
  * Used by both history replay and live stream to avoid duplication.
- *
- * @param {Object} event - The context_window event
- * @param {Object} callbacks
- * @param {Function} callbacks.getMsgId - Returns current assistant message ID (or null)
- * @param {Function} callbacks.nextOrder - Returns next content order counter value
- * @param {Function} callbacks.setMessages - React state setter for messages
- * @param {Function} callbacks.setTokenUsage - React state setter for token usage
- * @param {boolean} callbacks.live - Whether the event comes off a live stream
- * @param {Function|null} callbacks.setIsCompacting - React state setter (null for history)
- * @param {Function} callbacks.insertNotification - Fallback: inserts standalone notification message
- * @param {Function} callbacks.t - i18n translation function
- * @param {React.MutableRefObject} callbacks.offloadBatch - Mutable ref for batching offload events
  */
 function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMessages, setTokenUsage, live, setIsCompacting, setCompactionTokens, insertNotification, t, offloadBatch }: ContextWindowCallbacks): void {
   const action = event.action;
@@ -100,14 +87,7 @@ function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMes
       if (batch.current.timer) clearTimeout(batch.current.timer);
       batch.current.flush = () => {
         const { args, reads, msgId } = batch.current;
-        let text;
-        if (args > 0 && reads > 0) {
-          text = t('chatView:chat.offloadedNotification', { args, reads });
-        } else if (reads > 0) {
-          text = t('chatView:chat.offloadedReadsNotification', { count: reads });
-        } else if (args > 0) {
-          text = t('chatView:chat.offloadedArgsNotification', { count: args });
-        }
+        const text = offloadText(args, reads, t);
 
         if (text) {
           if (msgId) {
@@ -124,6 +104,30 @@ function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMes
     }
     return;
   }
+}
+
+/** What an offload cleared, as its notice says it; undefined when nothing was. */
+function offloadText(args: number, reads: number, t: ContextWindowCallbacks['t']): string | undefined {
+  if (args > 0 && reads > 0) return t('chatView:chat.offloadedNotification', { args, reads });
+  if (reads > 0) return t('chatView:chat.offloadedReadsNotification', { count: reads });
+  if (args > 0) return t('chatView:chat.offloadedArgsNotification', { count: args });
+  return undefined;
+}
+
+/** The notice a task's transcript gets for its own finished compaction or
+ *  offload, live or replayed; null for an event that leaves none. */
+function taskContextNotice(event: SSEEvent, t: ContextWindowCallbacks['t']): { text: string; detail?: string } | null {
+  if (event.signal !== 'complete') return null;
+  if (event.action === 'summarize') {
+    return {
+      text: t('chatView:chat.compactedNotification', { from: event.original_message_count }),
+      detail: (event.summary_text as string | undefined) || undefined,
+    };
+  }
+  const text = event.action === 'offload'
+    ? offloadText(event.offloaded_args || 0, event.offloaded_reads || 0, t)
+    : undefined;
+  return text ? { text } : null;
 }
 
 /** Add a notification segment to the end of assistant message `msgId`. */
@@ -148,4 +152,4 @@ function flushOffloadBatch(batch: ContextWindowCallbacks['offloadBatch']): void 
 }
 
 
-export { handleContextWindowEvent, flushOffloadBatch };
+export { handleContextWindowEvent, taskContextNotice, flushOffloadBatch };

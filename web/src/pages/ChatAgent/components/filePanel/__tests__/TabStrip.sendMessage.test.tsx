@@ -10,6 +10,7 @@ import { TabStrip } from '../TabStrip';
 import type { FileTab } from '../useFileTabs';
 import type { ToolCallProcessRecord } from '../../ToolCallDetailView';
 import { createTranscriptStore } from '../transcriptStore';
+import { IDLE_STRIP } from './idleStrip';
 
 const delivery = (status: string, platform: string | null) => ({
   type: 'message_delivery', status, code: null, address: platform, platform,
@@ -31,17 +32,10 @@ function strip(records: Record<string, ToolCallProcessRecord>) {
   const transcript = createTranscriptStore({ messages: [{ toolCallProcesses: records }] }).reader;
   return renderWithProviders(
     <TabStrip
+      {...IDLE_STRIP}
       tabs={tabs}
       activeId={tabs[0].id}
-      onActivate={() => {}}
-      onClose={() => {}}
-      onPin={() => {}}
-      onNewTab={null}
-      hasChanged={() => false}
       transcript={transcript}
-      treeOpen={false}
-      onToggleTree={null}
-      onPanelClose={null}
     />,
   );
 }

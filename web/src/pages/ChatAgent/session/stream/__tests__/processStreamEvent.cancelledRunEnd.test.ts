@@ -5,63 +5,17 @@
  * open thought and tool rows closed, the way a reload shows the turn; left
  * open, the thought's clock ticks on until a reload.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
-
-const BUBBLE = 'a1';
+import { buildStream } from './streamHarness';
 
 function setup() {
-  let messages: ChatMessage[] = [{
-    id: BUBBLE, role: 'assistant', content: '', isStreaming: true, contentSegments: [],
-    reasoningProcesses: {}, toolCallProcesses: {},
-  } as unknown as ChatMessage];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    threadId: 'thread-1',
-    setThreadId: vi.fn(),
-    pendingAnalystBackfillRef: { current: new Map() },
-    subagentHistory: { toolCalls: new Map() },
-    setTokenUsage: vi.fn(),
-    setNextSummary: vi.fn(),
-    setComputerWait: vi.fn(),
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    nextSummaryOwedRef: { current: false },
-    t: (k: string) => k,
-  };
-  const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshClaudeCodePlan: vi.fn() };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    BUBBLE,
-    refs as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
-  const bubble = () => messages.find((m) => m.id === BUBBLE) as unknown as Record<string, unknown>;
+  const stream = buildStream();
   const thinking = () => {
-    process({ event: 'message_chunk', content_type: 'reasoning_signal', content: 'start' } as SSEEvent);
-    process({ event: 'message_chunk', content_type: 'reasoning', content: 'Bond markets began' } as SSEEvent);
+    stream.process({ event: 'message_chunk', content_type: 'reasoning_signal', content: 'start' } as SSEEvent);
+    stream.process({ event: 'message_chunk', content_type: 'reasoning', content: 'Bond markets began' } as SSEEvent);
   };
-  return { process, bubble, thinking, rt };
+  return { ...stream, thinking };
 }
 
 const runEnd = (outcome: string) => ({ event: 'run_end', thread_id: 'thread-1', run_id: 'run-1', outcome } as SSEEvent);

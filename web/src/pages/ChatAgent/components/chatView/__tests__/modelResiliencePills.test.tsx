@@ -1,13 +1,4 @@
 /**
- * Tests the real model-resilience pill components (extracted from ChatView in
- * 5.9b; formerly pinned via local copies in ChatViewModelStatusPill.test.tsx):
- *   - ModelStatusPill: rendered only when `modelStatus && isLoading`
- *     - retrying → "<model> error — retrying ({attempt+1}/{maxRetries+1})…"
- *     - fallback → "Falling back to <toModel>…"
- *
- * The suggestion to switch once a fallback answered is a notice on the model
- * pill now (useComposerNotices.test.tsx).
- *
  * Copy is asserted through the real i18n instance (global test setup) against
  * the chat.modelRetrying / chat.modelFallingBack keys in en-US.json.
  */

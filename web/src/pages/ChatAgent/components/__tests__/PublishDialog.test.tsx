@@ -88,6 +88,13 @@ const CODE = 'k7f2m9q1x4z8';
 const ENTRY = 'results/report.html';
 const HREF = `${window.location.origin}/a/${CODE}`;
 
+/** The dialog inside a chat of its own workspace, whose sends go to `send`. */
+const renderInChat = (send: Mock) => renderWithProviders(
+  <ThreadMessageContext value={{ workspaceId: WS, send }}>
+    <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
+  </ThreadMessageContext>,
+);
+
 function artifact(overrides: Partial<Artifact> = {}): Artifact {
   return {
     artifact_id: ID,
@@ -293,11 +300,7 @@ describe('PublishDialog', () => {
       mockStatus.mockResolvedValue(status([ENTRY_ROW], {
         root_refs: ['/assets/app.js'], shared_on_other_auto_link: true,
       }));
-      renderWithProviders(
-        <ThreadMessageContext value={{ workspaceId: WS, send }}>
-          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
-        </ThreadMessageContext>,
-      );
+      renderInChat(send);
       await screen.findByText(/Another shared link has Keep updated on/);
       await userEvent.click(screen.getByRole('button', { name: 'Ask agent to fix' }));
       expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Another shared link'));
@@ -313,11 +316,7 @@ describe('PublishDialog', () => {
     ])('shows the literal path but omits it from the user message for %s', async (example) => {
       const send = vi.fn();
       mockStatus.mockResolvedValue(status([ENTRY_ROW], { root_refs: [example] }));
-      renderWithProviders(
-        <ThreadMessageContext value={{ workspaceId: WS, send }}>
-          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
-        </ThreadMessageContext>,
-      );
+      renderInChat(send);
       const button = await screen.findByRole('button', { name: 'Ask agent to fix' });
       await waitFor(() => expect(button).toBeEnabled());
       const warning = screen.getByRole('status');
@@ -332,11 +331,7 @@ describe('PublishDialog', () => {
     it('replaces a rejected publish cap with the refreshed path warning before sending', async () => {
       const send = vi.fn();
       mockPublish.mockRejectedValue(apiError(422, { code: 'too_many_files', limit: 200 }));
-      renderWithProviders(
-        <ThreadMessageContext value={{ workspaceId: WS, send }}>
-          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
-        </ThreadMessageContext>,
-      );
+      renderInChat(send);
       await waitFor(() => expect(publishButton()).toBeEnabled());
       let finish!: (value: ArtifactStatus) => void;
       mockStatus.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
@@ -357,11 +352,7 @@ describe('PublishDialog', () => {
       mockStatus.mockResolvedValue(status([ENTRY_ROW], {
         over_cap: { code: 'too_many_files', limit: 200 }, page_sha256: null, live_sha256: null,
       }));
-      renderWithProviders(
-        <ThreadMessageContext value={{ workspaceId: WS, send }}>
-          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
-        </ThreadMessageContext>,
-      );
+      renderInChat(send);
       await userEvent.click(await screen.findByRole('button', { name: 'Ask agent to fix' }));
       expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('200 files'));
       expect(publishButton()).toBeDisabled();
@@ -652,11 +643,7 @@ describe('PublishDialog', () => {
         over_cap: { code: 'too_many_bytes', limit: 268435456 }, page_sha256: null,
       }));
       const send = vi.fn();
-      renderWithProviders(
-        <ThreadMessageContext value={{ workspaceId: WS, send }}>
-          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
-        </ThreadMessageContext>,
-      );
+      renderInChat(send);
       await screen.findByText(/Keep updated is on/);
       await userEvent.click(screen.getByRole('button', { name: 'Ask agent to fix' }));
       const [message] = send.mock.calls[0];

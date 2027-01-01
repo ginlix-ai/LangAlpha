@@ -45,6 +45,7 @@ vi.mock('@/hooks/useArtifact', async (importOriginal) => ({
 }));
 
 import CommentLayer from '../CommentLayer';
+import { fakeBridge, fakeUi } from './fakeBridge';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -52,19 +53,8 @@ afterEach(() => {
 });
 
 function setup({ surface = {} as CommentSurface, modeTab = 't', listTab = null as string | null, pagePath = 'e1' } = {}) {
-  let send: (message: PageToViewer) => void = () => {};
-  const post = vi.fn();
-  const ui = { modeTab, listTab, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
-  const bridge = {
-    session: 's',
-    path: pagePath,
-    ready: true,
-    post,
-    subscribe: (listener: (message: PageToViewer) => void) => {
-      send = listener;
-      return () => {};
-    },
-  };
+  const { bridge, post, send, pick } = fakeBridge(pagePath);
+  const ui = { ...fakeUi(), modeTab, listTab, registerWordsTaker: vi.fn(() => () => {}) };
   const view = render();
   function render() {
     return renderWithProviders(
@@ -85,13 +75,6 @@ function setup({ surface = {} as CommentSurface, modeTab = 't', listTab = null a
     const last = post.mock.calls.map(([m]) => m).filter((m) => m.type === 'page:anchors').at(-1);
     return ((last?.items ?? []) as { id: string }[]).map((item) => item.id);
   };
-  const pick = () => act(() => send({
-    type: 'page:pick',
-    anchor: { kind: 'element', path: '#a' },
-    rect: { x: 10, y: 20, width: 100, height: 30 },
-    title: 'Report',
-    press: null,
-  } as PageToViewer));
   return { ui, send, anchors, pick, view };
 }
 

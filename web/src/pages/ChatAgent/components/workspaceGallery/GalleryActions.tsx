@@ -38,5 +38,3 @@ export function GalleryActions({ onNewWorkspace, onNewSharedWorkspace, stacked }
     </div>
   );
 }
-
-export default GalleryActions;

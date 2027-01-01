@@ -4,6 +4,7 @@ import { renderHook, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
 import { useRightPanel } from '../useRightPanel';
+import { container, drag } from './panelDrag';
 import { CHART_SURFACE_MIN_WIDTH } from '@/pages/MarketView/components/chartSurfaceLayout';
 
 vi.mock('../../../utils/api', async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), getPreviewUrl: vi.fn() }));
@@ -11,12 +12,6 @@ vi.mock('../../../utils/api', async (importOriginal) => ({ ...(await importOrigi
 // A data card opens the panel at 480, under the chart surface's floor.
 const OVERVIEW = { toolName: 'get_company_overview', toolCall: { id: 'tc1', args: {} }, isComplete: true, toolCallResult: { artifact: { type: 'company_overview' } } };
 const MESSAGES = [{ id: 'm1', toolCallProcesses: { tc1: OVERVIEW } }];
-
-function container(width: number): HTMLDivElement {
-  const el = document.createElement('div');
-  Object.defineProperty(el, 'offsetWidth', { value: width });
-  return el;
-}
 
 function open(containerWidth = 1600) {
   const { result } = renderHook(() => useRightPanel({
@@ -28,12 +23,6 @@ function open(containerWidth = 1600) {
     messages: MESSAGES,
   }), { wrapper: ({ children }) => <MemoryRouter>{children}</MemoryRouter> });
   return result;
-}
-
-function drag(result: ReturnType<typeof open>, by: number) {
-  act(() => result.current.handleDividerMouseDown({ preventDefault: () => {}, clientX: 600 } as unknown as React.MouseEvent));
-  act(() => document.dispatchEvent(new MouseEvent('mousemove', { clientX: 600 - by })));
-  act(() => document.dispatchEvent(new MouseEvent('mouseup')));
 }
 
 beforeEach(() => localStorage.clear());

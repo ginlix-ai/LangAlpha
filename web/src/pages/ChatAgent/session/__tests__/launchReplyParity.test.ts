@@ -99,7 +99,7 @@ function driveMessage(
       refs: { currentToolCallIdRef: { current: null } } as unknown as StreamRefs,
     });
   } else {
-    handleHistoryToolCallResult({ ...shared, pairState: {} as never });
+    handleHistoryToolCallResult(shared);
   }
   const message = messages[0] as AssistantMessage;
   const tasks = message.subagentTasks as unknown as Record<string, Record<string, unknown>>;

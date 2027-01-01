@@ -8,18 +8,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 
-vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
-  const orig = await importOriginal<Record<string, unknown>>();
-  return {
-    ...orig,
-    readWorkspaceFile: vi.fn(async () => ({ content: '# Notes', mime: 'text/markdown', truncated: false, from: { kind: 'live' } })),
-    readWorkspaceFileFull: vi.fn(async () => ({ content: '# Notes', version: null, rewriting: false, from: { kind: 'live' } })),
-    writeWorkspaceFile: vi.fn(async () => ({ version: null })),
-    downloadWorkspaceFileAsArrayBuffer: vi.fn(async () => ({ buffer: new ArrayBuffer(3), from: { kind: 'live' } })),
-    triggerFileDownload: vi.fn(),
-    resolveWorkspaceFile: vi.fn(),
-  };
-});
+vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) =>
+  (await import('./filePanelHarness')).apiMock(await importOriginal(), {
+  downloadWorkspaceFileAsArrayBuffer: vi.fn(async () => ({ buffer: new ArrayBuffer(3), from: { kind: 'live' } })),
+}));
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
 let driveOn = true;

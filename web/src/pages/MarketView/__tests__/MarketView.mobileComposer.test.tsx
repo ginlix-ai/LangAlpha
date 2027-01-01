@@ -124,7 +124,6 @@ vi.mock('@/hooks/useWorkspaces', () => ({
 vi.mock('@/pages/ChatAgent/utils/api', async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
   getHomeWorkspace: vi.fn().mockResolvedValue({ workspace_id: 'home-ws', status: 'running', is_home: true }),
   updateThread: mocks.updateThread,
 }));

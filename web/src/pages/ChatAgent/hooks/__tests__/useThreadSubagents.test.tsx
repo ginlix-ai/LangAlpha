@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { useQuery } from '@tanstack/react-query';
-import { renderHookWithProviders, createTestQueryClient } from '@/test/utils';
+import { deferred, renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useUpdatePreferences } from '@/hooks/useUpdatePreferences';
 import { queryKeys } from '@/lib/queryKeys';
@@ -48,13 +48,6 @@ const FLIP_FAILED = { description: "Couldn't change this thread's subagents sett
 
 function row(subagents_allowed?: boolean | null, id = THREAD): Thread {
   return { thread_id: id, ...(subagents_allowed === undefined ? {} : { subagents_allowed }) } as unknown as Thread;
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
 }
 
 const DEFAULT_OFF: UserPreferences = { other_preference: { subagents_default: false } };

@@ -75,7 +75,7 @@ const suspendTab = () => window.dispatchEvent(new Event('pagehide'));
 
 // Start an in-flight main stream and wait until it is live (isLoading true,
 // run_id latched). Returns the rendered hook result.
-async function startActiveStream(visibility: { value: string }) {
+async function startActiveStream() {
   // Thread is NOT reconnectable on mount so the thread-load effect doesn't
   // reconnect — isolates the post-resume reconnect under test.
   mockStatus.mockResolvedValue({ can_reconnect: false, status: 'completed' });
@@ -98,7 +98,6 @@ async function startActiveStream(visibility: { value: string }) {
   mockStatus.mockClear();
   mockReconnect.mockClear();
 
-  void visibility; // visibility getter is wired by the suite's beforeEach
   return result;
 }
 
@@ -115,7 +114,7 @@ describe('useChatMessages — foreground (visibility) reconnect', () => {
   });
 
   it('re-kicks reconnect for an in-flight main stream when the tab returns to foreground', async () => {
-    await startActiveStream(visibility);
+    await startActiveStream();
 
     await act(async () => {
       suspendTab();
@@ -133,7 +132,7 @@ describe('useChatMessages — foreground (visibility) reconnect', () => {
   // Reconnects go quiet across any number of app switches in one long tool call,
   // and each says nothing against the link, so the loop must not run out on them.
   it('does not spend its attempts on a run whose reconnects only go silent', async () => {
-    const result = await startActiveStream(visibility);
+    const result = await startActiveStream();
     let silentDrops = 8;
     mockReconnect.mockImplementation((...args: unknown[]) => {
       if (silentDrops > 0) {
@@ -159,7 +158,7 @@ describe('useChatMessages — foreground (visibility) reconnect', () => {
   // A reconnect that opens and then goes quiet with the page in view is failing:
   // nothing about being away explains it, so the loop must still reach its end.
   it('gives up on reconnects that keep going silent with the page in view', async () => {
-    const result = await startActiveStream(visibility);
+    const result = await startActiveStream();
     mockReconnect.mockResolvedValue({ disconnected: true, aborted: false, contentLocation: null, silentOnReturn: false });
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -181,7 +180,7 @@ describe('useChatMessages — foreground (visibility) reconnect', () => {
   });
 
   it('re-kicks reconnect on a pageshow event too', async () => {
-    await startActiveStream(visibility);
+    await startActiveStream();
 
     await act(async () => {
       suspendTab();
@@ -244,7 +243,7 @@ describe('useChatMessages — foreground (visibility) reconnect', () => {
   });
 
   it('does nothing while the tab is still hidden (event fired but not visible)', async () => {
-    await startActiveStream(visibility);
+    await startActiveStream();
 
     visibility.value = 'hidden';
     await act(async () => {
@@ -261,7 +260,7 @@ describe('useChatMessages — foreground (visibility) reconnect', () => {
   // NOT abort the live stream — else every alt-tab during a turn would needlessly
   // tear it down and flash "Reconnecting…".
   it('does NOT reconnect on a bare visibilitychange with no genuine suspend (desktop alt-tab)', async () => {
-    const result = await startActiveStream(visibility);
+    const result = await startActiveStream();
 
     // No pagehide/freeze — just the visibility flip a desktop tab-switch produces.
     await act(async () => {

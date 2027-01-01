@@ -28,8 +28,6 @@ import { useDeepLink, useFileDeepLink } from './useFileDeepLink';
 import { useChatBrowser } from './useChatBrowser';
 import { showsLiveInStatus } from '../toolDisplayConfig';
 
-export { nextPanelOverride } from './usePanelLinks';
-
 // Held for a shortcut or a modified click; no intent of their own.
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
@@ -118,7 +116,6 @@ export function useRightPanel({
 
   // What the file panel has in front, reported by the panel as it changes.
   const [activeTabKind, setActiveTabKind] = useState<TabKindName | null>(null);
-  const handleActiveTabKindChange = useCallback((kind: TabKindName | null) => setActiveTabKind(kind), []);
   // Mobile-sheet-only preview state. On desktop a running app is a tab in the
   // file panel, which mints and refreshes its own URL; the bottom sheet has no
   // tab strip, shows one app at a time, and keeps this Map keyed by port in a
@@ -846,7 +843,7 @@ export function useRightPanel({
     handleRefreshPreview,
     handleToggleFilePanel,
     handleFilesLeaveGuardChange,
-    handleActiveTabKindChange,
+    handleActiveTabKindChange: setActiveTabKind,
     leaveFiles,
     chatCovered,
     uncoverChat,

@@ -9,7 +9,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ChatMessage } from '@/types/chat';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../../stream/processStreamEvent';
 
 const api = vi.hoisted(() => ({ replayThreadHistory: vi.fn() }));
 
@@ -18,6 +17,7 @@ vi.mock('../../../utils/api', () => ({
 }));
 
 import { loadConversationHistory } from '../replayHistory';
+import { buildStream, liveBubble } from '../../stream/__tests__/streamHarness';
 import { buildRuntime, makeDeps, replayOf } from './replayHarness';
 
 // Neutral placeholder ticker and made-up prices only.
@@ -89,41 +89,13 @@ describe('history replay: market targets', () => {
 
   it('draws the row a live attach to the wake drew, and takes the place of the live copy', async () => {
     // The row the run's first frame drew for an attach, before this reload.
-    let live: ChatMessage[] = [
-      { id: 'a1', role: 'assistant', content: '', isStreaming: true, contentSegments: [] } as unknown as ChatMessage,
-    ];
-    const setLive = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-      live = updater(live);
-    };
-    const process = createStreamEventProcessor(
-      {
-        setMessages: setLive,
-        queueMessages: setLive,
-        flushMessages: vi.fn(),
-        currentMessageRef: { current: 'a1' },
-        currentRunIdRef: { current: null },
-        latestRunIdRef: { current: null },
-        latestRunEpochRef: { current: 0 },
-        lastEventIdRef: { current: null },
-        threadIdRef: { current: 'thread-1' },
-      } as unknown as Parameters<typeof createStreamEventProcessor>[0],
-      { clearModelStatus: () => {}, refreshMarketWatch: vi.fn(), refreshWakeups: vi.fn(), refreshWorkspaceFolder: null } as unknown as Parameters<typeof createStreamEventProcessor>[1],
-      'a1',
-      {
-        contentOrderCounterRef: { current: 0 },
-        currentReasoningIdRef: { current: null },
-        currentToolCallIdRef: { current: null },
-        subagentStateRefs: {},
-        isReconnect: false,
-      } as unknown as Parameters<typeof createStreamEventProcessor>[3],
-      (event) => (event.agent as string) ?? null,
-    );
+    const { process, read: readLive } = buildStream();
     process({ event: 'metadata', thread_id: 'thread-1', run_id: 'run-wake', turn_index: 1, market_target: NOTICE } as unknown as SSEEvent);
-    const liveRow = live.find((m) => m.role === 'notification');
-    expect(liveRow?.id).toBe('history-market-alert-wake-1');
+    const liveRow = readLive().find((m) => m.role === 'notification') as unknown as ChatMessage;
+    expect(liveRow.id).toBe('history-market-alert-wake-1');
 
     const { rt, read } = buildRuntime();
-    rt.setMessages(() => [liveRow!]);
+    rt.setMessages(() => [liveRow]);
     api.replayThreadHistory.mockImplementation(replayOf([
       opener(0, 'Watch ACME above 205'),
       chunk(0, 'Watching.'),
@@ -230,38 +202,13 @@ describe('history replay: market targets', () => {
 
   it('draws the row the live stream drew, and takes the place of a live copy left on screen', async () => {
     // The live stream's row for the same entry.
-    let live: ChatMessage[] = [
-      { id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 0, contentSegments: [] } as unknown as ChatMessage,
-    ];
-    const setLive = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-      live = updater(live);
-    };
-    const process = createStreamEventProcessor(
-      {
-        setMessages: setLive,
-        queueMessages: setLive,
-        flushMessages: vi.fn(),
-        currentMessageRef: { current: 'a1' },
-        lastEventIdRef: { current: null },
-        threadIdRef: { current: 'thread-1' },
-      } as unknown as Parameters<typeof createStreamEventProcessor>[0],
-      { clearModelStatus: () => {}, refreshMarketWatch: vi.fn(), refreshWakeups: vi.fn() } as unknown as Parameters<typeof createStreamEventProcessor>[1],
-      'a1',
-      {
-        contentOrderCounterRef: { current: 0 },
-        currentReasoningIdRef: { current: null },
-        currentToolCallIdRef: { current: null },
-        subagentStateRefs: {},
-        isReconnect: false,
-      } as unknown as Parameters<typeof createStreamEventProcessor>[3],
-      (event) => (event.agent as string) ?? null,
-    );
+    const { process, read: readLive } = buildStream({ messages: [liveBubble('a1', { turnIndex: 0 })] });
     process({ event: 'steering_delivered', messages: [ALERT] } as unknown as SSEEvent);
-    const liveRow = live.find((m) => m.role === 'notification');
-    expect(liveRow?.id).toBe('market-alert-tg-1:hit');
+    const liveRow = readLive().find((m) => m.role === 'notification') as unknown as ChatMessage;
+    expect(liveRow.id).toBe('market-alert-tg-1:hit');
 
     const { rt, read } = buildRuntime();
-    rt.setMessages(() => [liveRow!]);
+    rt.setMessages(() => [liveRow]);
     api.replayThreadHistory.mockImplementation(replayOf([
       opener(0, 'Watch ACME and wait'),
       chunk(0, 'Waiting.'),

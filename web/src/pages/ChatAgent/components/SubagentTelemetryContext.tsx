@@ -8,7 +8,6 @@ import {
 } from '../session/subagents/resolveSubagentTelemetry';
 import type { UseCardStateResult } from '../hooks/useCardState';
 import type { useChatMessages } from '../hooks/useChatMessages';
-import { resolveWorkflowRun as workflowRun } from '../session/subagents/workflowRunState';
 import type { TaskRun } from '../session/subagents/taskRuns';
 
 export type SubagentTelemetryResolver = (subagentId: string) => SubagentTelemetry | undefined;
@@ -47,7 +46,8 @@ export function useTaskTelemetry(
 
   const resolveWorkflowRun = useCallback((id: string) => {
     const card = cards[`subagent-${resolveSubagentIdToAgentId(id)}`];
-    return workflowRun(card?.subagentData?.workflowRun, getSubagentHistory(id)?.workflowRun);
+    // The live card wins; history covers a reload, before any live event.
+    return card?.subagentData?.workflowRun ?? getSubagentHistory(id)?.workflowRun;
   }, [cards, resolveSubagentIdToAgentId, getSubagentHistory]);
 
   return { subagentTelemetry, resolveWorkflowRun };

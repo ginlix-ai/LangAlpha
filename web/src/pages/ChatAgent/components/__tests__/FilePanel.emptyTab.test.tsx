@@ -9,19 +9,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 
-vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
-  const orig = await importOriginal<Record<string, unknown>>();
-  return {
-    ...orig,
-    readWorkspaceFile: vi.fn(async () => ({ content: '# Notes', mime: 'text/markdown', truncated: false, from: { kind: 'live' } })),
-    readWorkspaceFileFull: vi.fn(async () => ({ content: '# Notes', version: null, rewriting: false, from: { kind: 'live' } })),
-    writeWorkspaceFile: vi.fn(async () => ({ version: null })),
-    downloadWorkspaceFileAsArrayBuffer: vi.fn(),
-    triggerFileDownload: vi.fn(),
-    resolveWorkspaceFile: vi.fn(),
-    getPreviewUrl: vi.fn(async () => ({ url: 'https://8050-sandbox.example.com/' })),
-  };
-});
+vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) =>
+  (await import('./filePanelHarness')).apiMock(await importOriginal(), {
+  getPreviewUrl: vi.fn(async () => ({ url: 'https://8050-sandbox.example.com/' })),
+}));
 // The reader has turned the browser on.
 vi.mock('@/pages/ChatAgent/hooks/useBrowserHere', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/pages/ChatAgent/hooks/useBrowserHere')>()),

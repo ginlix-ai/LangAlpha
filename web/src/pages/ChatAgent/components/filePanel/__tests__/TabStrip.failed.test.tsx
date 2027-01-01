@@ -10,6 +10,7 @@ import { TabStrip } from '../TabStrip';
 import type { FileTab } from '../useFileTabs';
 import type { ToolCallProcessRecord } from '../../ToolCallDetailView';
 import { createTranscriptStore } from '../transcriptStore';
+import { IDLE_STRIP } from './idleStrip';
 
 const tabs: FileTab[] = [
   { id: 'a', kind: 'tool', preview: false, toolCallId: 'tc-failed' },
@@ -27,17 +28,10 @@ const transcript = createTranscriptStore({ messages: [{ toolCallProcesses: recor
 
 const strip = (activeId: string) => (
   <TabStrip
+    {...IDLE_STRIP}
     tabs={tabs}
     activeId={activeId}
-    onActivate={() => {}}
-    onClose={() => {}}
-    onPin={() => {}}
-    onNewTab={null}
-    hasChanged={() => false}
     transcript={transcript}
-    treeOpen={false}
-    onToggleTree={null}
-    onPanelClose={null}
   />
 );
 

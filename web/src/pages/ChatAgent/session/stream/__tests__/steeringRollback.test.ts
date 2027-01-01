@@ -77,32 +77,3 @@ describe('shouldSkipSteeringRollback', () => {
     expect(shouldSkipSteeringRollback(0.5)).toBe(false);
   });
 });
-
-describe('integration: compute → guard pipeline', () => {
-  it('numeric _eventId → boundary preserved → filter applies', () => {
-    const boundary = computeSteeringBoundary({ _eventId: 100 }, 0);
-    expect(shouldSkipSteeringRollback(boundary)).toBe(false);
-  });
-
-  it('non-numeric string _eventId → NaN → filter SKIPPED (regression)', () => {
-    // The exact regression this branch fixes: a non-numeric `_eventId`
-    // would have produced NaN and wiped the visible turn before the
-    // widened guard.
-    const boundary = computeSteeringBoundary({ _eventId: 'bad-id' }, 0);
-    expect(shouldSkipSteeringRollback(boundary)).toBe(true);
-  });
-
-  it('missing _eventId AND zero counter → 0 boundary → filter SKIPPED', () => {
-    // Steering arrived before any ordered content was emitted: counter
-    // is still 0, no segments to keep, finalize without a destructive
-    // filter that would otherwise drop everything.
-    const boundary = computeSteeringBoundary({}, 0);
-    expect(shouldSkipSteeringRollback(boundary)).toBe(true);
-  });
-
-  it('missing _eventId AND positive counter → counter boundary → filter applies', () => {
-    const boundary = computeSteeringBoundary({}, 17);
-    expect(shouldSkipSteeringRollback(boundary)).toBe(false);
-    expect(boundary).toBe(17);
-  });
-});

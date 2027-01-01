@@ -7,8 +7,6 @@ import { BridgedFrame } from './html/BridgedFrame';
 import { useLiveFrame, type FrameLinkHandler } from './html/liveFrame';
 import './HtmlViewer.css';
 
-export type { HtmlArtifactView } from './html/ArtifactFrames';
-
 interface HtmlViewerProps {
   /** Full source (read unlimited so Source isn't truncated). */
   content: string;

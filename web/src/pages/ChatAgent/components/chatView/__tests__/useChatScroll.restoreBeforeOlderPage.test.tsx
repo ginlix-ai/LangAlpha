@@ -9,6 +9,7 @@ import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { useChatScroll } from '../useChatScroll';
+import { resolveScrollViewport } from '../../../utils/scrollDom';
 import { OlderHistoryRow } from '../OlderHistoryRow';
 import { scrollMemory } from '@/lib/scrollMemory';
 
@@ -75,8 +76,8 @@ function Harness({ isActive, isLoadingHistory, activeAgentId = 'main' }: { isAct
     currentThreadId: 't1',
     threadId: 't1',
   });
-  const { scrollAreaRef, getScrollContainer, entryRestored } = scroll;
-  const getRoot = React.useCallback(() => getScrollContainer(scrollAreaRef), [getScrollContainer, scrollAreaRef]);
+  const { scrollAreaRef, entryRestored } = scroll;
+  const getRoot = React.useCallback(() => resolveScrollViewport(scrollAreaRef.current), [scrollAreaRef]);
   // A subagent tab replaces the main transcript's viewport.
   if (activeAgentId !== 'main') return null;
   return (

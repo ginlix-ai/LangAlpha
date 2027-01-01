@@ -501,8 +501,7 @@
     position: static !important;
   }
   #root, .app-layout, .app-main, .main,
-  .chat-agent-container, .chat-split-container, .chat-split-right,
-  .file-panel, .file-panel-content-wrapper, .file-panel-content {
+  .file-panel, .file-panel-content {
     height: auto !important;
     overflow: visible !important;
     position: static !important;
@@ -572,9 +571,6 @@
     color: #1a1a1a !important;
     page-break-inside: avoid;
     break-inside: avoid;
-  }
-  .markdown-print-content pre code, .markdown-print-content pre span {
-    background: transparent !important;
   }
   .markdown-print-content code {
     background-color: #f3f4f6 !important;

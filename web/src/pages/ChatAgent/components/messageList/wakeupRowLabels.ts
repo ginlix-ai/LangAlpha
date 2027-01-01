@@ -9,10 +9,10 @@
 import type { TFunction } from 'i18next';
 import { epochMs } from '@/lib/elapsed';
 import { formatList } from '@/lib/format';
-import { formatDateTimeShort } from '../../../Automations/utils/time';
+import { formatDateTimeShort, zonedClock } from '../../../Automations/utils/time';
 import type { WakeupArrival } from '@/types/chat';
 import type { WakeNotice } from '@/types/wakeups';
-import { sameDay, triggerText, zonedClock } from '../wakeupLabels';
+import { sameDay, triggerText } from '../wakeupLabels';
 import type { QuietCheck } from './quietChecks';
 import { isBaseWakeupKind } from '../../utils/wakeupKinds';
 import { packWakeupKind } from './wakeupKinds';

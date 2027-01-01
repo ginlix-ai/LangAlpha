@@ -6,16 +6,17 @@
  * has its own projection in fromLiveEvent.
  */
 
-import type { AssistantMessage } from '@/types/chat';
-import { updateMessage } from '../../hooks/utils/messageHelpers';
 import {
   interruptCardType,
   setCardStatus,
   resolvePendingHistoryInterrupt,
   historyCardKey,
   CARD_BUCKET_FOR_TYPE,
+  withCards,
+  type DrawCards,
 } from './buckets';
 import { claimedCardFields, evidenceLookup, type ApprovalEvidence } from './claims';
+import { secretaryActionCard, startQuestionCard, userQuestionCard, workspaceCard } from './requestCards';
 import { handoffCard } from './handoffCard';
 import { buildCreditPauseState } from './creditPauseCard';
 import {
@@ -78,8 +79,7 @@ export function projectHistoryInterrupt(
     // resume with no run_id, so a tip trailing a terminal turn -- the resume
     // that failed to consume its Command -- finds none and re-arms too.
     if (
-      event.interrupt_id
-      && event.turn_index == null
+      event.turn_index == null
       && ctx.evidence.claims.has(event.interrupt_id)
     ) {
       return;
@@ -130,32 +130,20 @@ export function projectHistoryInterrupt(
     // event must not poison the set and drop a later valid re-raise.
     if (event.interrupt_id) rt.renderedInterruptIdsRef.current.add(event.interrupt_id);
 
+    const drawCards: DrawCards = (bucket, cards, segments) => {
+      rt.setMessages((prev) => withCards(prev, interruptAssistantId, bucket, cards, segments));
+    };
+
     if (actionType === 'ask_user_question') {
       // --- User question interrupt (history) ---
       const questionId = event.interrupt_id || `question-history-${Date.now()}`;
       const questionData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'user_question' as const, questionId, order }],
-            userQuestions: {
-              ...(msg.userQuestions || {}),
-              [questionId]: {
-                question: questionData.question,
-                options: questionData.options || [],
-                allow_multiple: questionData.allow_multiple || false,
-                interruptId: event.interrupt_id,
-                status: 'pending',
-                answer: null,
-              },
-            },
-          };
-        })
+      drawCards(
+        'userQuestions',
+        { [questionId]: userQuestionCard(questionData, event.interrupt_id) },
+        [{ type: 'user_question', questionId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -171,24 +159,10 @@ export function projectHistoryInterrupt(
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'create_workspace' as const, proposalId, order }],
-            workspaceProposals: {
-              ...(msg.workspaceProposals || {}),
-              [proposalId]: {
-                workspace_name: proposalData.workspace_name,
-                workspace_description: proposalData.workspace_description,
-                interruptId: event.interrupt_id,
-                status: 'pending',
-              },
-            },
-          };
-        })
+      drawCards(
+        'workspaceProposals',
+        { [proposalId]: workspaceCard(proposalData, event.interrupt_id) },
+        [{ type: 'create_workspace', proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -203,24 +177,10 @@ export function projectHistoryInterrupt(
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'start_question' as const, proposalId, order }],
-            questionProposals: {
-              ...(msg.questionProposals || {}),
-              [proposalId]: {
-                workspace_id: proposalData.workspace_id,
-                question: proposalData.question,
-                interruptId: event.interrupt_id,
-                status: 'pending',
-              },
-            },
-          };
-        })
+      drawCards(
+        'questionProposals',
+        { [proposalId]: startQuestionCard(proposalData, event.interrupt_id) },
+        [{ type: 'start_question', proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -235,19 +195,10 @@ export function projectHistoryInterrupt(
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'delegate_to_analyst' as const, proposalId, order }],
-            analystProposals: {
-              ...(msg.analystProposals || {}),
-              [proposalId]: handoffCard(proposalData, event.interrupt_id),
-            },
-          };
-        })
+      drawCards(
+        'analystProposals',
+        { [proposalId]: handoffCard(proposalData, event.interrupt_id) },
+        [{ type: 'delegate_to_analyst', proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -263,26 +214,10 @@ export function projectHistoryInterrupt(
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread', proposalId, order }],
-            secretaryActionProposals: {
-              ...(msg.secretaryActionProposals || {}),
-              [proposalId]: {
-                actionType: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread',
-                workspace_id: proposalData.workspace_id,
-                workspace_name: proposalData.workspace_name,
-                thread_id: proposalData.thread_id,
-                interruptId: event.interrupt_id,
-                status: 'pending',
-              },
-            },
-          };
-        })
+      drawCards(
+        'secretaryActionProposals',
+        { [proposalId]: secretaryActionCard(actionType, proposalData, event.interrupt_id) },
+        [{ type: actionType, proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -297,16 +232,10 @@ export function projectHistoryInterrupt(
       const pauseState = buildCreditPauseState(actionRequests[0], event.interrupt_id!);
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'credit_pause' as const, proposalId, order }],
-            creditPauses: { ...(msg.creditPauses || {}), [proposalId]: pauseState },
-          };
-        })
+      drawCards(
+        'creditPauses',
+        { [proposalId]: pauseState },
+        [{ type: 'credit_pause', proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -324,26 +253,10 @@ export function projectHistoryInterrupt(
       );
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [
-              ...(msg.contentSegments || []),
-              ...cards.map((card, i) => ({
-                type: 'tool_approval' as const,
-                proposalId: card.proposalId,
-                order: order + i,
-              })),
-            ],
-            toolApprovals: {
-              ...(msg.toolApprovals || {}),
-              ...Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
-            },
-          };
-        })
+      drawCards(
+        'toolApprovals',
+        Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
+        cards.map((card, i) => ({ type: 'tool_approval', proposalId: card.proposalId, order: order + i })),
       );
 
       for (const card of cards) {

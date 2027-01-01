@@ -15,5 +15,3 @@ export function Kicker({ children, className = '' }: { children: ReactNode; clas
     </div>
   );
 }
-
-export default Kicker;

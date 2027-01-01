@@ -7,7 +7,7 @@
  * assertions target ChatView-owned JSX: the transcript, the reconnecting
  * status, the model-resilience pill, and the error banner.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import { screen } from '@testing-library/react';
 
@@ -32,15 +32,6 @@ vi.mock('../../utils/api', async (importOriginal) => (await import('./chatViewHa
 
 import { assistant, chatState, mountChatView, resetChatState, userMsg } from './chatViewHarness';
 import ChatView from '../ChatView';
-
-beforeAll(() => {
-  if (!Element.prototype.scrollTo) {
-    Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
-  }
-  if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
-  }
-});
 
 beforeEach(resetChatState);
 

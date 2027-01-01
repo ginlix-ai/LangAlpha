@@ -12,6 +12,7 @@ import { QueryClient, queryOptions, useQuery, useQueryClient } from '@tanstack/r
 
 import { registerAuthReset } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
+import { sleep } from '@/lib/sleep';
 import type { Computer, ComputerProvidersResponse, ComputerStorage, ComputersResponse, SshPairingStatus } from '@/types/api';
 
 import {
@@ -48,19 +49,6 @@ export const SLOW_POLL_MS = 60_000;
  * machine that never leaves 'starting' to a few minutes of listening.
  */
 export const STATUS_RECONNECT = { baseMs: 500, capMs: 15_000, maxAttempts: 20 };
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const timer = setTimeout(done, ms);
-    function done() {
-      signal.removeEventListener('abort', done);
-      clearTimeout(timer);
-      resolve();
-    }
-    signal.addEventListener('abort', done, { once: true });
-  });
-}
 
 /**
  * The computer as the lists already read hold it, or null: for a decision
@@ -389,13 +377,6 @@ export function useComputerStorage(computerId: string, options: { enabled: boole
   }, [storage, computerId, queryClient]);
   return query;
 }
-
-/**
- * Write `status` into the computer and its cached workspace projections.
- * Exported because the action handlers reflect their own 202 through it, which
- * is also what arms the status stream for the transition that follows.
- */
-export { patchComputerStatusInCaches } from '../utils/warmWorkspace';
 
 /**
  * Subscribe to every machine in flight and mirror each transition onto the

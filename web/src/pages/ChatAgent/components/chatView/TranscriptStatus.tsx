@@ -156,22 +156,16 @@ export function TranscriptStatus({
   );
 }
 
-function turnHeldKey(reason: string): string {
-  if (reason === 'handoff') return 'chatView:chat.turnHeld.handoff';
-  if (reason === 'move') return 'chatView:chat.turnHeld.move';
-  return 'chatView:chat.turnHeld.other';
-}
-
 /** The wait's line. A hand-off names the model it goes to, never who writes
  *  the brief, which is settled only once one is written. */
 function TurnHeldLine({ reason, model }: { reason: string; model: string | null }): React.ReactElement {
   const { t } = useTranslation();
   const name = useModelName();
-  const text = reason !== 'brief'
-    ? t(turnHeldKey(reason))
-    : model
-      ? t('chatView:chat.turnHeld.brief', { model: name(model) })
-      : t('chatView:chat.turnHeld.briefNoModel');
+  const text = reason === 'handoff' ? t('chatView:chat.turnHeld.handoff')
+    : reason === 'move' ? t('chatView:chat.turnHeld.move')
+    : reason !== 'brief' ? t('chatView:chat.turnHeld.other')
+    : model ? t('chatView:chat.turnHeld.brief', { model: name(model) })
+    : t('chatView:chat.turnHeld.briefNoModel');
   return (
     <StatusLine glyph={<Loader size={12} className="text-(--color-accent-primary)" />}>
       {text}

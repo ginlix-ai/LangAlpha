@@ -140,5 +140,3 @@ export function ComputerBadge({ computer, isThisMac = false, name, variant = 'pi
     </span>
   );
 }
-
-export default ComputerBadge;

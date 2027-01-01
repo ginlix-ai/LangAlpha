@@ -1,4 +1,4 @@
-/** SSE event type union and per-event interfaces */
+/** SSE event names and the shapes their frames carry */
 import type {
   OrderAction,
   OrderFailure,
@@ -57,52 +57,10 @@ export interface BaseSSEEvent {
   timestamp?: string | number;
 }
 
-/**
- * First event of every workflow stream. Announces the authoritative
- * ``run_id`` for this turn so the client can latch reconnect logic onto
- * it. Mirrors the langgraph_sdk SSE ``metadata`` payload.
- */
-export interface MetadataEvent extends BaseSSEEvent {
-  event: 'metadata';
-  run_id: string;
-  thread_id: string;
-  /** The turn admission gave the run, the value replay names it by. Absent
-   *  from a backend that predates it, where the view counts the turn itself. */
-  turn_index?: number;
-  // A wake turn's frame also names what woke it, as the turn's query row
-  // keeps it, for the opener row a live attach draws, since no query row
-  // comes with the stream: `wakeup` with its notices, or `market_target` for
-  // a price target set before wakeups. Untrusted, and read only through
-  // `wakeTurnOpener`, so not typed here.
-}
-
-export interface ReasoningSignalEvent extends BaseSSEEvent {
-  event: 'reasoning_signal';
-  content: 'start' | 'complete';
-}
-
-export interface ReasoningContentEvent extends BaseSSEEvent {
-  event: 'reasoning_content';
-  content: string;
-}
-
-export interface MessageChunkEvent extends BaseSSEEvent {
-  event: 'message_chunk';
-  content?: string;
-  finish_reason?: string | null;
-  /** OpenAI Responses text-block phase. Absent on every other provider. */
-  phase?: 'commentary' | 'final_answer';
-}
-
 export interface ToolCallData {
   id: string;
   name: string;
   args?: Record<string, unknown>;
-}
-
-export interface ToolCallsEvent extends BaseSSEEvent {
-  event: 'tool_calls';
-  tool_calls: ToolCallData[];
 }
 
 export interface ToolCallResultData {
@@ -113,31 +71,6 @@ export interface ToolCallResultData {
   /** The ToolMessage status the backend stamped, 'success' or 'error'. Absent
    *  only on turns persisted before the field rode the wire. */
   status?: string;
-}
-
-export interface ToolCallResultEvent extends BaseSSEEvent {
-  event: 'tool_call_result';
-  tool_call_id: string;
-  content: string | unknown;
-  content_type?: string;
-  artifact?: unknown;
-  status?: string;
-}
-
-export interface ToolCallChunksEvent extends BaseSSEEvent {
-  event: 'tool_call_chunks';
-  tool_call_chunks: Array<{
-    id?: string;
-    name?: string;
-    args?: string;
-  }>;
-}
-
-export interface ArtifactEvent extends BaseSSEEvent {
-  event: 'artifact';
-  artifact_type: string;
-  artifact_id?: string;
-  payload?: unknown;
 }
 
 export type ProvenanceSourceType =
@@ -187,93 +120,10 @@ export interface ProvenanceEvent extends BaseSSEEvent {
 /** The keys a `provenance` event carries for its transport, not its record. */
 export type ProvenanceEnvelopeKey = 'event' | '_eventId' | 'turn_index' | 'response_id' | 'thread_id';
 
-export interface WorkflowStatusEvent extends BaseSSEEvent {
-  event: 'workflow_status';
-  status: string;
-  thread_id?: string;
-}
-
-export interface ThreadCreatedEvent extends BaseSSEEvent {
-  event: 'thread_created';
-  thread_id: string;
-  workspace_id: string;
-}
-
-/** One entry in an ``error`` event's ``attempted_models`` list: a model the
- *  resilience middleware tried before the turn failed, with its own error. */
-export interface AttemptedModel {
-  model: string;
-  error?: string;
-  status_code?: number | null;
-  attempts?: number;
-}
-
 /** Whose fault a failed turn was: the model provider's, this service's, or
  *  neither: the turn's own machine did not answer, or answered and could not
  *  be set up to run it. */
 export type ErrorKind = 'upstream' | 'internal' | 'computer_unreachable' | 'computer_not_ready';
-
-export interface ErrorEvent extends BaseSSEEvent {
-  event: 'error';
-  /** Legacy single-field message; newer backends send ``error``/``message``. */
-  content?: string;
-  error_type?: string;
-  /** Enriched fields from ``stream_errors.error_event_data``. */
-  error?: string;
-  message?: string;
-  /** With ``computer_unreachable`` and ``computer_not_ready``, the connect
-   *  code is in ``error_code``. */
-  error_kind?: ErrorKind;
-  /** ``timeout``, ``unreachable``, ``not_connected``, ``install_failed`` or ``runtime_unavailable``. */
-  error_code?: string;
-  /** With either: the computer it was, when known. */
-  computer_id?: string;
-  computer_name?: string;
-  status_code?: number | null;
-  hints?: string[];
-  /** User-configured (primary) model name, when the failure is model-attributable. */
-  model?: string;
-  /** Every model the resilience middleware attempted this turn (primary + fallbacks). */
-  attempted_models?: AttemptedModel[];
-}
-
-/**
- * Emitted before the resilience middleware retries the SAME model after a
- * transient provider error. NOT persisted to history; DOES replay on
- * live-reconnect. ``attempt`` = number of calls that have already FAILED, so
- * the retry about to happen is ``attempt + 1`` of ``max_retries + 1`` total.
- */
-export interface ModelRetryEvent extends BaseSSEEvent {
-  event: 'model_retry';
-  thread_id?: string;
-  model: string;
-  attempt: number;
-  max_retries: number;
-  error?: string;
-  status_code?: number | null;
-  delay_seconds?: number;
-}
-
-/**
- * Emitted when the resilience middleware gives up on one model and switches to
- * another. Persisted to history and replayed both on live-reconnect and in
- * history replay, so the transcript notification survives reload.
- */
-export interface ModelFallbackEvent extends BaseSSEEvent {
-  event: 'model_fallback';
-  thread_id?: string;
-  from_model: string;
-  to_model: string;
-  from_is_primary?: boolean;
-  error?: string;
-  status_code?: number | null;
-  attempts_on_from?: number;
-  /** Set where only the speed changed: `to_model` is `from_model`. */
-  to_speed?: 'standard';
-  /** The speed that had no room for the call, beside `to_speed`. Absent on
-   *  events saved before Flex, which all left Fast. */
-  from_speed?: 'fast' | 'flex';
-}
 
 /**
  * A Claude Code turn's wait for one of its computer's CLIs, which a computer
@@ -378,27 +228,6 @@ export function isDeliveredNotice(entry: SteeringDeliveredEntry): entry is Deliv
  *  spends the boundary an acceptance set. */
 export function isDeliveredSteer(entry: SteeringDeliveredEntry): entry is DeliveredSteer {
   return !isDeliveredReport(entry) && !isDeliveredNotice(entry);
-}
-
-export interface SteeringDeliveredEvent extends BaseSSEEvent {
-  event: 'steering_delivered';
-  messages: SteeringDeliveredEntry[];
-}
-
-export interface TaskSteeringAcceptedEvent extends BaseSSEEvent {
-  event: 'task_steering_accepted';
-  task_id: string;
-  content: string;
-  queue_position: number;
-}
-
-export interface UserMessageEvent extends BaseSSEEvent {
-  event: 'user_message';
-  content: string;
-  metadata?: {
-    attachments?: Attachment[];
-    [key: string]: unknown;
-  };
 }
 
 export interface Attachment {
@@ -527,25 +356,6 @@ export interface ActionRequest {
   message?: string;
 }
 
-export interface InterruptEvent extends BaseSSEEvent {
-  event: 'interrupt';
-  interrupt_id?: string;
-  /** `order_approval` for an interrupt raised by the order gate. Its action
-   *  requests still carry the HITL shape, so the card renders the same way;
-   *  the kind is what says the requests are keyed. */
-  kind?: string;
-  action_requests?: ActionRequest[];
-  thread_id?: string;
-  role?: string;
-  finish_reason?: string;
-  turn_index?: number;
-}
-
-export interface FinishEvent extends BaseSSEEvent {
-  event: 'finish';
-  finish_reason?: string;
-}
-
 /**
  * Where a Home turn ran while the machine Home lives on could not be reached:
  * on the user's cloud computer (`cloud_*`) standing in for it. `reason` is
@@ -561,39 +371,3 @@ export interface HomeFallback {
   at: string;
   reason: 'unreachable' | 'command';
 }
-
-/**
- * Sent once near the start of every Home turn: the cloud stand-in it runs on,
- * or null for Home's own computer, which on a retry clears the first attempt's.
- * A reconnect to a turn that ran there sends it again, with no id and no
- * `workspace_id`, ahead of the run's own frames.
- */
-export interface TurnPlacementEvent extends BaseSSEEvent {
-  event: 'turn_placement';
-  home_fallback: HomeFallback | null;
-  workspace_id?: string;
-}
-
-/** Discriminated union of all SSE events */
-export type SSEEvent =
-  | MetadataEvent
-  | ReasoningSignalEvent
-  | ReasoningContentEvent
-  | MessageChunkEvent
-  | ToolCallsEvent
-  | ToolCallResultEvent
-  | ToolCallChunksEvent
-  | ArtifactEvent
-  | ProvenanceEvent
-  | WorkflowStatusEvent
-  | ThreadCreatedEvent
-  | ErrorEvent
-  | ModelRetryEvent
-  | ModelFallbackEvent
-  | ClaudeCodeQueueEvent
-  | SteeringDeliveredEvent
-  | TaskSteeringAcceptedEvent
-  | UserMessageEvent
-  | InterruptEvent
-  | FinishEvent
-  | TurnPlacementEvent;

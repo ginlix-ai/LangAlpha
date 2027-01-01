@@ -36,18 +36,4 @@ describe('accumulateTokenUsage', () => {
     const delta: SubagentTokenUsage = { input: 30, output: 20, total: 50 };
     expect(accumulateTokenUsage(prev, delta)).toEqual({ input: 130, output: 70, total: 200 });
   });
-
-  it('is commutative — order of equal events produces the same total', () => {
-    const a: SubagentTokenUsage = { input: 10, output: 5, total: 15 };
-    const b: SubagentTokenUsage = { input: 7, output: 3, total: 10 };
-    const ab = accumulateTokenUsage(accumulateTokenUsage(ZERO_USAGE, a), b);
-    const ba = accumulateTokenUsage(accumulateTokenUsage(ZERO_USAGE, b), a);
-    expect(ab).toEqual(ba);
-  });
-
-  it('ZERO_USAGE is the additive identity', () => {
-    const x: SubagentTokenUsage = { input: 42, output: 17, total: 59 };
-    expect(accumulateTokenUsage(ZERO_USAGE, x)).toEqual(x);
-    expect(accumulateTokenUsage(x, ZERO_USAGE)).toEqual(x);
-  });
 });

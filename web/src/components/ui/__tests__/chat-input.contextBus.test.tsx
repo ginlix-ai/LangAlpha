@@ -12,7 +12,6 @@ import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 // usage and we don't need them for deck behavior.
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/usePreferences', () => ({

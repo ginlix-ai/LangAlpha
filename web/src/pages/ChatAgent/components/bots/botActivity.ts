@@ -6,6 +6,7 @@
  */
 import type { TFunction } from 'i18next';
 import { MESSAGE_TOOL } from '../../session/stream/toolCallChunks';
+import { hostOf, text } from '../charts/cardReaders';
 import { categorizeTool, isTaskTool } from '../toolDisplayConfig';
 import { HIDDEN_TOOL_CALL_NAMES } from '../messageList/buildRenderBlocks';
 
@@ -21,15 +22,6 @@ export interface BotActivity {
 
 type Loose = Record<string, unknown>;
 
-export function siteOf(url: unknown): string | undefined {
-  if (typeof url !== 'string') return undefined;
-  try {
-    return new URL(url).hostname.replace(/^www\./, '') || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The kind of a call in flight, or null for one the bubble does not name:
  *  the bot's message (which shows itself), a plan or a question (drawn on
  *  their own), a subagent's launch. `root` is the computer's own, so a path
@@ -40,7 +32,7 @@ export function callActivity(toolName: string, toolCall: Loose | undefined, root
   const args = toolCall?.args as Loose | undefined;
   if (toolName === 'WebSearch') return { kind: 'search' };
   if (toolName === 'WebFetch') {
-    const site = siteOf(args?.url);
+    const site = hostOf(text(args?.url));
     return site ? { kind: 'fetch', site } : { kind: 'fetch' };
   }
   switch (categorizeTool(toolName, toolCall as Parameters<typeof categorizeTool>[1], root)) {

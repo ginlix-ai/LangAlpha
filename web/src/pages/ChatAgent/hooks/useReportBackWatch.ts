@@ -38,6 +38,7 @@ import { computerWaitReader } from '@/lib/threadLifecycle/computerWait';
 // works where the hook tests mock `../utils/api`.
 import { decodeReportBackSignal, reportOwedForStatus, shouldArmForStatus, shouldArmReportBack } from '../utils/reportBackSignal';
 import { isLastingRefusal } from '@/api/errors';
+import type { ReconnectOptions } from '../session/stream/lifecycle';
 
 /**
  * Re-subscribe pacing for the push watch. The watch NEVER stops retrying while
@@ -93,21 +94,6 @@ const REPORT_BACK_IDLE_ABORT_MS = 4_000;
  */
 export const REPORT_BACK_IDLE_MAX_REARMS = 6;
 
-/** Options accepted by the host's shared reconnect reader. */
-interface ReconnectToStreamOptions {
-  activeTasks?: string[];
-  runId?: string | null;
-  resetCursor?: boolean;
-  idleAbortMs?: number;
-  /**
-   * Whether to wipe the subagent detail-card projection before reattaching.
-   * History-backed reconnects set true (they replay the run and would double
-   * cards); a report-back attach sets false (no subagent replay — a wipe would
-   * only strand a live sibling). See reconnectToStream in useChatMessages.
-   */
-  resetSubagentProjection?: boolean;
-}
-
 /** Reloads asked for a newest run the transcript lacks: one can fail. */
 const MISSING_RUN_RELOADS = 3;
 
@@ -140,7 +126,7 @@ export interface UseReportBackWatchParams {
   /** Mirrors the host's isLoading, set by a send, edit or regenerate before it takes the stream. */
   isLoadingRef: MutableRefObject<boolean>;
   /** The host's shared reconnect reader. */
-  reconnectToStream: (opts?: ReconnectToStreamOptions) => Promise<void>;
+  reconnectToStream: (opts?: ReconnectOptions) => Promise<void>;
   /**
    * Bump the host's reload trigger, re-running the full load-then-reconnect
    * flow (/status → history replay → reconnect to the live run).
@@ -396,7 +382,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     // even after completion) so the summary streams into a fresh bubble — no
     // full-history reload, which would also duplicate the live dispatch card.
     // Skips the run already on screen.
-    const attach = async (runId: string | null, activeTasks: string[]) => {
+    const attach = async (runId: string | null) => {
       if (!runId || runId === currentRunIdRef.current) return false;
       clearIdleConfirm(); // attaching IS evidence of life
       // This run is the report arriving. Whether another is still owed is the
@@ -415,7 +401,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
       // synthetic notification turn, never subagent events, so the reader's
       // subagent-card wipe would only destroy a still-running sibling's live
       // detail projection with nothing to rebuild it. Preserve it.
-      await reconnectToStream({ activeTasks, runId, resetCursor: true, idleAbortMs: REPORT_BACK_IDLE_ABORT_MS, resetSubagentProjection: false });
+      await reconnectToStream({ runId, resetCursor: true, idleAbortMs: REPORT_BACK_IDLE_ABORT_MS, resetSubagentProjection: false });
       // A zero-content stream end releases currentRunIdRef in the reader's
       // teardown — read that as "never actually rendered" and un-record the run
       // for a bounded retry.
@@ -430,11 +416,11 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     // Drain ONE attach off the FIFO head; heads that dedup are dropped and the
     // next tried. Returns false only with an emptied queue, so the idle-teardown
     // check below can trust "no attach" to mean "nothing un-attached remains".
-    const attachQueueHead = async (activeTasks: string[]): Promise<boolean> => {
+    const attachQueueHead = async (): Promise<boolean> => {
       while (reportBackRunQueueRef.current.length > 0) {
         const head = reportBackRunQueueRef.current.shift()!;
         if (attachedRunIdsRef.current.has(head) || head === currentRunIdRef.current) continue;
-        if (await attach(head, activeTasks)) return true;
+        if (await attach(head)) return true;
       }
       return false;
     };
@@ -474,7 +460,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
 
       // On the dispatching thread and idle: attach the queued head immediately. One
       // attach per reconcile; the attached stream's end pokes the next.
-      if (await attachQueueHead([])) return;
+      if (await attachQueueHead()) return;
 
       let status: ReportBackStatusResponse;
       if (statusOverride) {
@@ -514,9 +500,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
       if (recents && recents.length > 0) {
         for (const rid of [...recents].reverse()) enqueueReportBackRun(rid);
       }
-      // The dispatching thread's report-back slice carries no subagent tasks,
-      // so the task list is empty.
-      if (await attachQueueHead([])) return;
+      if (await attachQueueHead()) return;
 
       const signal = decodeReportBackSignal(status.pending_report_back);
       if (shouldArmReportBack(signal)) setReportBackOwed(true);

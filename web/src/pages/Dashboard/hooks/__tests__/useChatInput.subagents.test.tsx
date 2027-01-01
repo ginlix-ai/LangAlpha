@@ -29,7 +29,6 @@ vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null }) }));
 vi.mock('@/pages/ChatAgent/utils/api', async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
   getWorkspaceThreads: vi.fn().mockResolvedValue({ threads: [], total: 0 }),
   getHomeWorkspace: mocks.getHomeWorkspace,
 }));

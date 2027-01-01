@@ -1,20 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { knownGroupChat } from '@/lib/groupChats';
-import { queryKeys } from '@/lib/queryKeys';
-import type { Workspace } from '@/types/api';
+import { cachedWorkspaceLists } from '../utils/warmWorkspace';
 import { navThreadRows } from './useNavigationData';
-
-/** The workspace's row in whichever cached list holds it, for the name and status a route carries. */
-function cachedWorkspace(queryClient: QueryClient, wsId: string): Workspace | undefined {
-  for (const [, data] of queryClient.getQueriesData<{ workspaces?: Workspace[] }>({ queryKey: queryKeys.workspaces.lists() })) {
-    const ws = data?.workspaces?.find((row) => row.workspace_id === wsId);
-    if (ws) return ws;
-  }
-  return undefined;
-}
 
 /**
  * Opening a thread, and removing one (archive, delete) from a surface that
@@ -40,7 +30,7 @@ export function useRemoveThread(currentThreadId: string | null | undefined, fall
   // Route-state contract: the workspace name/status ride along so ChatAgent
   // skips the workspace refetch.
   const routeState = useCallback((wsId: string) => {
-    const ws = cachedWorkspace(queryClient, wsId);
+    const ws = cachedWorkspaceLists(queryClient).find((row) => row.workspace_id === wsId);
     return { workspaceName: label(ws) || fallbackWorkspaceName, workspaceStatus: ws?.status || null };
   }, [queryClient, label, fallbackWorkspaceName]);
 

@@ -4,6 +4,7 @@ import type { AnalystProposalState } from '@/types/chat';
 import { useDispatchStatuses } from '../../hooks/useAnalystDispatchStatus';
 import { useOpenDispatchedThread, type DispatcherContext } from '../../hooks/useOpenDispatchedThread';
 import { ResolveSwap, TOGETHER } from '../decisionCardMotion';
+import { mapsEqual } from '@/lib/threadLifecycle/store';
 import { useBotChatMode } from '@/lib/transcriptDisplay';
 import '../bots/botSurface.css';
 import '../bots/BotAttachment.css';
@@ -68,18 +69,12 @@ function stackKeysOf(pieces: readonly Piece[]): StackKeys {
   return keys;
 }
 
-function sameKeys(a: StackKeys, b: StackKeys): boolean {
-  if (a.size !== b.size) return false;
-  for (const [k, v] of a) if (b.get(k) !== v) return false;
-  return true;
-}
-
 /** The run's pieces, keyed as they were last drawn (see `piecesOf`). */
 function usePieces(members: readonly AnalystHandoffMember[]): Piece[] {
   const [stackKeys, setStackKeys] = useState<StackKeys>(() => stackKeysOf(piecesOf(members, new Map())));
   const pieces = piecesOf(members, stackKeys);
   const next = stackKeysOf(pieces);
-  if (!sameKeys(next, stackKeys)) setStackKeys(next);
+  if (!mapsEqual(next, stackKeys)) setStackKeys(next);
   return pieces;
 }
 

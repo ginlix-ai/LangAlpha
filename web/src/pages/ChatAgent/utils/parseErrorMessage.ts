@@ -53,8 +53,6 @@ export function parseErrorMessage(raw: string, t: Translate): ParsedError {
     // Clean up the detail - remove status code prefix like "400 Bad Request. "
     if (detail) {
       detail = detail.replace(/^\d{3}\s+[A-Za-z ]+\.\s*/, '');
-      // Remove Python dict wrappers if present
-      detail = detail.replace(/^\{.*\}$/s, '').trim() || detail;
     }
 
     const title = errorType || (statusCode ? t('chatView:chat.errorTitle.status', { code: statusCode }) : t('chatView:chat.errorTitle.model'));

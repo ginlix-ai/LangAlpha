@@ -165,6 +165,5 @@
     }
   },
   "filesUploaded_one": "{{count}} file uploaded",
-  "filesUploaded_other": "{{count}} files uploaded",
-  "filesFailed": "{{count}} failed"
+  "filesUploaded_other": "{{count}} files uploaded"
 }

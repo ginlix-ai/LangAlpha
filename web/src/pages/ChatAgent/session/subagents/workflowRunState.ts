@@ -395,15 +395,3 @@ export function applyWorkflowLifecycle(
       return state;
   }
 }
-
-/**
- * Pick the workflow-run state for a card, live source first. Mirrors the
- * telemetry resolver's dual-source rule: the live card (fed by SSE) wins when
- * hydrated; the history entry covers post-refresh reads before any live event.
- */
-export function resolveWorkflowRun(
-  cardState: WorkflowRunState | undefined,
-  historyState: WorkflowRunState | undefined,
-): WorkflowRunState | undefined {
-  return cardState ?? historyState;
-}

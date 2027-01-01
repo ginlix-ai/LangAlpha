@@ -1,8 +1,8 @@
 /**
  * Single decode of the backend's TRI-STATE `pending_report_back` wire value, so
  * the raw `boolean | null | undefined` never leaks into UI control flow.
- * Dependency-free (re-exported from `./api`) so the report-back watch can decode
- * wire status even where the hook tests mock `../utils/api`.
+ * Dependency-free so the report-back watch can decode wire status even where
+ * the hook tests mock `../utils/api`.
  */
 
 /**

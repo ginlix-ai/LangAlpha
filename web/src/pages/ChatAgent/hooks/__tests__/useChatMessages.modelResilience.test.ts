@@ -26,7 +26,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
-import { renderHookWithProviders } from '@/test/utils';
+import { deferred, type Deferred, renderHookWithProviders } from '@/test/utils';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -59,18 +59,6 @@ const mockGetStoredThreadId = getStoredThreadId as Mock;
 
 type OnEvent = (e: Record<string, unknown>) => void;
 type HookResult = { current: ReturnType<typeof useChatMessages> };
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (v: T) => void;
-}
-function deferred<T>(): Deferred<T> {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
 
 /**
  * Emits `events` synchronously, then hangs so the turn stays "running"

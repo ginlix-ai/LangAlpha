@@ -61,7 +61,7 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'pages/ChatAgent/components/viewers/html/comments/ModeHintBar.tsx': [1, 'a key name'],
   'pages/ChatAgent/session/history/resumeSettlement.ts': [4, 'a tool\'s reply, matched'],
   'pages/ChatAgent/session/interrupts/buckets.ts': [1, 'a tool\'s reply, matched'],
-  'pages/ChatAgent/session/subagents/liveEventHandlers.ts': [2, 'a tool the stream did not name, kept by that name'],
+  'pages/ChatAgent/session/subagents/liveEventHandlers.ts': [1, 'a tool the stream did not name, kept by that name'],
   'pages/ChatAgent/utils/api/sandbox.ts': [1, 'the server\'s reply, matched'],
   'pages/ChatAgent/utils/directTools.ts': [1, 'a tool\'s reply, matched'],
   'pages/ChatAgent/utils/workspaceUpload.ts': [1, 'the server\'s reply, matched'],

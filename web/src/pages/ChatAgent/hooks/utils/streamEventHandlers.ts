@@ -8,23 +8,5 @@
  */
 
 export { provenanceRecordKey, provenanceEventToRecord } from '../../session/stream/provenance';
-export {
-  handleReasoningSignal,
-  handleReasoningContent,
-  handleTextContent,
-  handleToolCalls,
-  handleToolCallResult,
-  handleProvenance,
-  handleHtmlWidget,
-  handleToolCallChunks,
-} from '../../session/stream/mainEventHandlers';
-export {
-  isSubagentEvent,
-  handleSubagentMessageChunk,
-  handleSubagentToolCallChunks,
-  handleSubagentToolCalls,
-  handleSubagentToolCallResult,
-  handleTaskSteeringAccepted,
-} from '../../session/subagents/liveEventHandlers';
-export { getOrCreateTaskRefs } from '../../session/streamRefs';
+export { handleToolCallResult } from '../../session/stream/mainEventHandlers';
 export { coerceSymbols, handleMarketWatchUpdate, type MarketWatchState } from '../../session/marketWatchEvents';

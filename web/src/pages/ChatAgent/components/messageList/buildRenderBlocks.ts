@@ -19,6 +19,12 @@ import type { ActivityItem, ToolActivityItem, LiveState, ToolCallData, ToolCallR
 /** Tools the transcript never draws a card for; the spinner gate skips them too. */
 export const HIDDEN_TOOL_CALL_NAMES = new Set(['TodoWrite', 'UpdatePlan', 'task', 'Task', 'AskUserQuestion', 'manage_workspaces', 'ptc_agent', 'agent_output', 'manage_threads', 'ShowWidget', 'delegate_to_analyst']);
 
+/** Segments kept whatever else the reply holds; a widget's or a tool call's depends on its record. */
+const ALWAYS_DRAWN = new Set([
+  'text', 'reasoning', 'notification', 'subagent_task', 'user_question', 'create_workspace', 'start_question',
+  'delegate_to_analyst', 'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause', 'tool_approval',
+]);
+
 /** Render block types for the inline activity grouping */
 export interface ActivityRenderBlock {
   type: 'activity';
@@ -295,18 +301,7 @@ export function buildRenderBlocks(
     const sendByCall = new Map(sends.map((send) => [send.key, send]));
     const widgets = placeWidgets(groupedSegments, toolCallProcesses, callDrafts);
     const filtered = groupedSegments.filter((s) => {
-        if (s.type === 'text' || s.type === 'reasoning') return true;
-        if (s.type === 'notification') return true;
-        if (s.type === 'subagent_task') return true;
-        if (s.type === 'user_question') return true;
-        if (s.type === 'create_workspace') return true;
-        if (s.type === 'start_question') return true;
-        if (s.type === 'delegate_to_analyst') return true;
-        if (s.type === 'delete_workspace') return true;
-        if (s.type === 'stop_workspace') return true;
-        if (s.type === 'delete_thread') return true;
-        if (s.type === 'credit_pause') return true;
-        if (s.type === 'tool_approval') return true;
+        if (ALWAYS_DRAWN.has(s.type)) return true;
         if (s.type === 'html_widget') return !widgets.absorbed.has(s.widgetId!);
         if (s.type === 'tool_call') {
           if (widgets.atCall.has(s.toolCallId!)) return true;
@@ -383,26 +378,19 @@ export function buildRenderBlocks(
             const completedAt = proc._completedAt as number | undefined;
             const completedAge = completedAt ? now - completedAt : Infinity;
 
-            if (!streamEnded && completedAge < MIN_LIVE_EXPOSURE_MS) {
-              pendingItems.push({
-                type: 'reasoning',
-                id: seg.reasoningId!,
-                  content: reasoningContent,
-                reasoningElapsedMs: proc.elapsedMs as number | undefined,
-                _liveState: 'completing',
-              });
+            const completing = !streamEnded && completedAge < MIN_LIVE_EXPOSURE_MS;
+            pendingItems.push({
+              type: 'reasoning',
+              id: seg.reasoningId!,
+              content: reasoningContent,
+              reasoningElapsedMs: proc.elapsedMs as number | undefined,
+              _liveState: completing ? 'completing' : 'completed',
+            });
+            if (completing) {
               const expiry = completedAt! + MIN_LIVE_EXPOSURE_MS;
               if (computedNextExpiry === null || expiry < computedNextExpiry) {
                 computedNextExpiry = expiry;
               }
-            } else {
-              pendingItems.push({
-                type: 'reasoning',
-                id: seg.reasoningId!,
-                  content: reasoningContent,
-                reasoningElapsedMs: proc.elapsedMs as number | undefined,
-                _liveState: 'completed',
-              });
             }
           }
         } else if (seg.type === 'tool_call') {

@@ -4,6 +4,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
 import { invalidateMcpFanout } from './mcpFanout';
 import { FAIL_FAST_OFFLINE } from '../lib/network';
+import { sleep } from '../lib/sleep';
 import { needsDiscoveryProbe, PROBE_KICK_WINDOW_MS } from '../pages/ChatAgent/components/mcp/mcpState';
 import { useAccount } from './useAccount';
 import { settledServerPacks, useServedPacks } from './useServerPacks';
@@ -225,17 +226,9 @@ export async function waitForServerTools(
   const cancel = () => stop.abort();
   if (signal?.aborted) stop.abort();
   signal?.addEventListener('abort', cancel, { once: true });
-  const sleep = (ms: number) =>
-    new Promise<void>((resolve) => {
-      const id = setTimeout(resolve, ms);
-      stop.signal.addEventListener('abort', () => {
-        clearTimeout(id);
-        resolve();
-      }, { once: true });
-    });
   // Raced against every read as well as every pause, so a slow request cannot
   // hold the caller past the cap.
-  const expired = sleep(timeoutMs).then(() => {
+  const expired = sleep(timeoutMs, stop.signal).then(() => {
     stop.abort();
     return false;
   });
@@ -248,7 +241,7 @@ export async function waitForServerTools(
     while (!stop.signal.aborted) {
       if (await Promise.race([hasTools(), expired])) return true;
       if (stop.signal.aborted) break;
-      await Promise.race([sleep(intervalMs), expired]);
+      await Promise.race([sleep(intervalMs, stop.signal), expired]);
     }
     return false;
   } finally {

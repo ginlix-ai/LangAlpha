@@ -303,5 +303,3 @@ function WorksOn({ name, computer, isThisMac, onOpen }: { name: string; computer
     </div>
   );
 }
-
-export default ChiefOfStaffCard;

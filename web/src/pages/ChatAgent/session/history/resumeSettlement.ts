@@ -7,7 +7,7 @@
  */
 import type { AssistantMessage, ChatMessage } from '@/types/chat';
 import { handleHistoryToolCallResult } from './historyHandlers';
-import type { SSEEvent, HistoryInterruptInfo, PairState } from '../types';
+import type { SSEEvent, HistoryInterruptInfo } from '../types';
 import { resolvePendingHistoryInterrupt, setCardStatus, setCardFields, settleProposalFromResult } from '../interrupts/buckets';
 import {
   batchToolApprovalFields,
@@ -168,10 +168,9 @@ export function markSteeredResumeCards(messages: ChatMessage[], steeredAgentIds:
  * Shared by the replay and by an older page, whose calls can get their results
  * from the newer page's turn after them.
  */
-export function applyHistoryToolResult({ event, assistantMessageId, pairState, pending, setMessages }: {
+export function applyHistoryToolResult({ event, assistantMessageId, pending, setMessages }: {
   event: SSEEvent;
   assistantMessageId: string;
-  pairState: PairState;
   pending: HistoryInterruptInfo[];
   setMessages: HistoryRuntime['setMessages'];
 }): void {
@@ -185,7 +184,6 @@ export function applyHistoryToolResult({ event, assistantMessageId, pairState, p
       artifact: event.artifact,
       status: event.status,
     },
-    pairState,
     setMessages: setMessages as unknown as (
       updater: (prev: Record<string, unknown>[]) => Record<string, unknown>[]
     ) => void,

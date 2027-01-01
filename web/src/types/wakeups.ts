@@ -76,11 +76,6 @@ export interface TriggerFields extends PackWakeupFields {
   timezone?: string | null;
 }
 
-export interface WakeupMeta {
-  v: 1;
-  notices: WakeNotice[];
-}
-
 /** A thread's wakeups with the zone the user's own times read in. */
 export interface WakeupList {
   items: Wakeup[];

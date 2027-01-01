@@ -1,7 +1,7 @@
 /**
  * Pure decision helpers for the manual-compaction Stop control in ChatView.
- * Kept out of the component so the routing / error-classification / staleness
- * rules can be unit-tested without rendering the whole chat surface.
+ * Kept out of the component so the routing / error-classification rules can be
+ * unit-tested without rendering the whole chat surface.
  */
 
 export type StopRoute = 'compaction' | 'workflow';
@@ -55,16 +55,4 @@ export function isUserStoppedCompaction(opts: {
   errorCode?: string;
 }): boolean {
   return opts.userStopped || opts.errorCode === 'request_cancelled';
-}
-
-/**
- * Only the most recent compaction owns the isCompacting flag. A late
- * resolution/rejection from a superseded compaction must not flip the flag and
- * unmask the input while a newer compaction is still running (RT#2).
- */
-export function shouldClearCompactingFlag(
-  myGeneration: number,
-  currentGeneration: number,
-): boolean {
-  return myGeneration === currentGeneration;
 }

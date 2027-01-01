@@ -915,13 +915,3 @@ export type WakeupArrival =
   | { source: 'wake'; notices: import('./wakeups').WakeNotice[]; turnIndex: number; legacy?: true };
 
 export type ChatMessage = UserMessage | AssistantMessage | NotificationMessage;
-
-// --- Subagent Task Refs ---
-
-export interface SubagentTaskRefs {
-  contentOrderCounterRef: { current: number };
-  currentReasoningIdRef: { current: string | null };
-  currentToolCallIdRef: { current: string | null };
-  messages: AssistantMessage[];
-  runIndex: number;
-}

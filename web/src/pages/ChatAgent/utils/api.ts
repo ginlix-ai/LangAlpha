@@ -26,7 +26,6 @@ export * from './api/workflowStatus';
 export * from './api/files';
 export * from './api/readFrom';
 export * from './api/sandbox';
-export * from './api/metadata';
 export * from './api/feedback';
 export * from './api/clientTimings';
 export * from './api/userVault';

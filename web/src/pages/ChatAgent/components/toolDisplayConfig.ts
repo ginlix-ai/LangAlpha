@@ -368,6 +368,11 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
   const own = toolEntry(rawToolName)?.inProgress;
   if (own) return own(args, tr);
 
+  const fileText = (verb: 'writing' | 'reading' | 'editing'): string => {
+    const name = (args?.file_path || args?.filePath || '').split('/').pop();
+    return name ? (tr?.(`${verb}File`, { name }) ?? `${verb} ${name}...`) : (tr?.(verb) ?? `${verb}...`);
+  };
+
   switch (rawToolName) {
     case 'schedule_wakeup':
       if (quietArg(args)) return wakeupWords(t, 'endingQuietly', 'ending the check...');
@@ -402,27 +407,12 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
         return tr?.('fetching') ?? 'fetching...';
       }
     }
-    case 'Write': {
-      const fp = args?.file_path || args?.filePath || '';
-      const name = fp.split('/').pop();
-      return name
-        ? (tr?.('writingFile', { name }) ?? `writing ${name}...`)
-        : (tr?.('writing') ?? 'writing...');
-    }
-    case 'Read': {
-      const fp = args?.file_path || args?.filePath || '';
-      const name = fp.split('/').pop();
-      return name
-        ? (tr?.('readingFile', { name }) ?? `reading ${name}...`)
-        : (tr?.('reading') ?? 'reading...');
-    }
-    case 'Edit': {
-      const fp = args?.file_path || args?.filePath || '';
-      const name = fp.split('/').pop();
-      return name
-        ? (tr?.('editingFile', { name }) ?? `editing ${name}...`)
-        : (tr?.('editing') ?? 'editing...');
-    }
+    case 'Write':
+      return fileText('writing');
+    case 'Read':
+      return fileText('reading');
+    case 'Edit':
+      return fileText('editing');
     case 'CopyFile': {
       const name = typeof args?.source === 'string' ? args.source.split('/').pop() : '';
       return name

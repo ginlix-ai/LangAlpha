@@ -312,13 +312,6 @@ export async function stopCommand(threadId: string, commandId: string): Promise<
   return data;
 }
 
-/**
- * Get all threads for a specific workspace
- * @param {string} workspaceId - The workspace ID
- * @param {number} limit - Maximum threads to return (default: 20)
- * @param {number} offset - Pagination offset (default: 0)
- * @returns {Promise<Object>} Response with threads array, total, limit, offset
- */
 /** The most threads one read of a workspace's list returns. */
 export const THREAD_LIST_MAX = 100;
 
@@ -433,8 +426,6 @@ const QUEUED_WRITE_TIMEOUT_MS = 30_000;
 export function updateThreadTitle(threadId: string, title: string | null) {
   return titleWrites(threadId, () => updateThread(threadId, { title }, { timeout: QUEUED_WRITE_TIMEOUT_MS }));
 }
-
-// --- Streaming (fetch + ReadableStream; the API client does not stream) ---
 
 /**
  * Get current share status for a thread
@@ -580,5 +571,3 @@ export async function getBotUsage(botId: string): Promise<BotUsage> {
   const { data } = await api.get<BotUsage>(`/api/v1/bots/${encodeURIComponent(botId)}/usage`);
   return data;
 }
-
-// --- Skills ---

@@ -5,52 +5,13 @@
  * composer's row do not keep the plan from before it. A subagent's run end
  * does not.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
+import { buildStream } from './streamHarness';
 
 function setup() {
-  let messages = [{ id: 'a1', role: 'assistant', content: 'Done.', contentSegments: [] }] as unknown as ChatMessage[];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    threadId: 'thread-1',
-    setThreadId: vi.fn(),
-    pendingAnalystBackfillRef: { current: new Map() },
-    subagentHistory: { toolCalls: new Map() },
-    setTokenUsage: vi.fn(),
-    setNextSummary: vi.fn(),
-    setComputerWait: vi.fn(),
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    nextSummaryOwedRef: { current: false },
-    t: (k: string) => k,
-  };
-  const refreshClaudeCodePlan = vi.fn();
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    { clearModelStatus: () => {}, refreshClaudeCodePlan } as unknown as Processor[1],
-    'a1',
-    {
-      contentOrderCounterRef: { current: 0 },
-      currentReasoningIdRef: { current: null },
-      currentToolCallIdRef: { current: null },
-      subagentStateRefs: {},
-      isReconnect: false,
-    } as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
-  return { process, refreshClaudeCodePlan };
+  const { process, deps } = buildStream();
+  return { process, refreshClaudeCodePlan: deps.refreshClaudeCodePlan };
 }
 
 describe('the end of a turn', () => {

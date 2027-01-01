@@ -5,6 +5,7 @@ import { api } from '@/api/client';
 import { renderWithProviders } from '@/test/utils';
 import { TabStrip } from '../TabStrip';
 import type { FileTab } from '../useFileTabs';
+import { IDLE_STRIP } from './idleStrip';
 
 const drive = (id: string, link: string | null): FileTab => ({ id, kind: 'drive', loc: { shared: true, link }, preview: false }) as FileTab;
 
@@ -16,16 +17,9 @@ it('names each shared file by its own name, whatever order the reads land in', a
   }));
   renderWithProviders(
     <TabStrip
+      {...IDLE_STRIP}
       tabs={[drive('list', null), drive('a', 'codeA'), drive('b', 'codeB')]}
       activeId="a"
-      onActivate={() => {}}
-      onClose={() => {}}
-      onPin={() => {}}
-      onNewTab={null}
-      hasChanged={() => false}
-      treeOpen={false}
-      onToggleTree={null}
-      onPanelClose={null}
     />,
   );
   const names = () => ['list', 'a', 'b'].map((id) => document.querySelector(`[data-tab-id="${id}"]`)?.textContent);

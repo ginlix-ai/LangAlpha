@@ -4,8 +4,6 @@ import { useModelName, usePaidByLabel } from '@/hooks/useModelName';
 import type { HandOffNotice, ModelFallbackNotice, NotificationDetailKind, NotificationMessage } from '@/types/chat';
 import type { MessageRecord } from './types';
 
-// --- NotificationDivider ---
-
 interface NotificationDividerProps {
   message?: MessageRecord;
   content?: string;
