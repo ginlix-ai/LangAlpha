@@ -37,7 +37,6 @@ line.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import subprocess
@@ -45,61 +44,7 @@ import sys
 from pathlib import Path
 
 import pdfplumber
-from pypdf import PdfReader
-
-
-def fail(message: str, **extra) -> None:
-    print(json.dumps({"status": "error", "message": message, **extra}, indent=2))
-    sys.exit(1)
-
-
-def pdf_reader(path: Path) -> PdfReader:
-    """A PdfReader over a file that may not be a readable PDF at all.
-
-    pypdf raises out of the constructor on an empty, truncated or non-PDF file, and a
-    traceback is not this script's contract: every other failure here is a JSON report.
-    """
-    try:
-        return PdfReader(str(path))
-    except Exception as exc:
-        fail(f"cannot read {path} as a PDF: {type(exc).__name__}: {exc}", unreadable=True)
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def parse_pages(spec: str, total: int) -> list[int]:
-    """The pages an explicit `--pages` asks for, as a sorted list.
-
-    A spec that selects nothing is an error, not an empty read: `--pages ""` and `--pages ,`
-    asked for pages, and a report of `ok` over no page at all reads as a document with
-    nothing in it. A token that is not a number is the same kind of mistake and gets the
-    same JSON error rather than a traceback.
-    """
-    wanted: list[int] = []
-    for part in spec.replace(" ", "").split(","):
-        if not part:
-            continue
-        try:
-            if "-" in part:
-                first, _, last = part.partition("-")
-                start = int(first) if first else 1
-                end = int(last) if last else total
-            else:
-                start = end = int(part)
-        except ValueError:
-            fail(f"--pages {part!r} is not a page number or range; write 3, 2-5, -4 or 7-")
-        if start < 1 or end > total or start > end:
-            fail(f"page range {part!r} is outside 1-{total}")
-        wanted += list(range(start, end + 1))
-    if not wanted:
-        fail(f"--pages {spec!r} selects no page; give a page number or range within 1-{total}")
-    return sorted(set(wanted))
+from pdf_common import fail, parse_args, parse_pages, pdf_reader, sha256
 
 
 def layout_text(path: Path, pages: list[int], password: str | None) -> dict[int, str]:
@@ -219,39 +164,6 @@ TAKES_VALUE: dict[str, bool] = {
     "--raw-tables": False,
     "--layout": False,
 }
-
-
-def parse_args(argv: list[str], takes_value: dict[str, bool], usage: str) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token `takes_value` does not name.
-
-    A value is still read by position, so `--out x.pdf` works when x.pdf is also an input
-    name, but it is never read off another option: `--out --layout` used to write a file
-    called `--layout`, read the pages with pdfplumber because the layout switch had been
-    eaten, and report all of that as a success. A repeated option is the same kind of
-    mistake, since the last one silently won: `--pages 1-2 --pages 3` reported `ok` over
-    page 3 alone, with no sign that pages 1 and 2 were asked for and never read.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in takes_value:
-            fail(f"unknown option: {token}; usage: {usage}")
-        elif token in flags:
-            fail(f"repeated option: {token}; usage: {usage}")
-        elif not takes_value[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; usage: {usage}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
 
 
 def main(argv: list[str]) -> None:

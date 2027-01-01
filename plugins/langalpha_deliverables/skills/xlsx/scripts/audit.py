@@ -126,6 +126,8 @@ from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import Token
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.utils.cell import coordinate_from_string
+from recalc import external_operand
+from xlsx_cli import fail, parse_args
 
 DYNAMIC_ARRAY = {"XLOOKUP", "XMATCH", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "LET", "LAMBDA", "RANDARRAY"}
 NEEDS_XLFN = {"TEXTJOIN", "CONCAT", "IFS", "SWITCH", "MAXIFS", "MINIFS", "IFNA", "FORECAST.LINEAR", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "AGGREGATE"}
@@ -311,25 +313,6 @@ def sheet_refs(text: str) -> list[str]:
     return [(quoted or bare).replace("''", "'") for quoted, bare in SHEET_REF_RE.findall(masked)]
 
 
-def external_reference(text: str) -> str | None:
-    """The first operand naming another workbook, as `[Book.xlsx]Sheet!A1`, or None.
-
-    Same predicate as recalc.py's gate, so the two scripts agree on what a link is: read
-    the operands through the tokenizer, because a `[` inside a string literal is prose and
-    a `Table[Column]` operand names no book at all.
-    """
-    try:
-        tokens = Tokenizer(text if text.startswith("=") else "=" + text).items
-    except Exception:
-        return None  # an unparseable formula is recalc's to report, not this check's
-    for token in tokens:
-        if token.type != Token.OPERAND or token.subtype != Token.RANGE or "!" not in token.value:
-            continue
-        if "[" in token.value.rsplit("!", 1)[0]:
-            return token.value
-    return None
-
-
 def defined_names(wb) -> list[tuple[str | None, str, str]]:
     """(scope, name, expression) for every defined name, scope None for a workbook name.
 
@@ -351,7 +334,7 @@ def external_names(wb) -> list[tuple[str, str, str]]:
     """
     found: list[tuple[str, str, str]] = []
     for scope, name, expression in defined_names(wb):
-        linked = external_reference(expression)
+        linked = external_operand(expression)
         if linked:
             found.append((scope or "workbook", name, linked))
     return found
@@ -814,7 +797,7 @@ def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
                 for ref in sheet_refs(text):
                     if ref and ref.lower() not in sheet_names_lower and not ref.startswith("["):
                         f("references", "fail", "cross-sheet reference to a sheet that does not exist").add(ws.title, c.coordinate, ref)
-                linked = external_reference(text)
+                linked = external_operand(text)
                 if linked:
                     f("references_external", "fail", "reference to another workbook; recalc cannot resolve it").add(ws.title, c.coordinate, linked)
                 if LITERAL_FORMULA.match(text):
@@ -1032,45 +1015,11 @@ USAGE = "usage: audit.py <file.xlsx> [--strict] [--sheet NAME]"
 TAKES_VALUE = {"--strict": False, "--sheet": True}
 
 
-def fail(message: str) -> None:
-    print(json.dumps({"status": "error", "message": message}))
-    sys.exit(1)
-
-
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt flag used to fall through unread, so `--stirct` audited without the
-    gate it asked for and exited 0 on a workbook that fails.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if not args:
         fail(USAGE)
     path = Path(args[0]).expanduser().resolve()

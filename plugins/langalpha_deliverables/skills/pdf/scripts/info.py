@@ -21,7 +21,6 @@ Exit code is 1 only when the file cannot be opened or the password is wrong.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import subprocess
@@ -29,6 +28,7 @@ import sys
 from pathlib import Path
 
 import pdfplumber
+from pdf_common import as_bool, fail, parse_args, pdf_reader, sha256
 from pypdf import PdfReader
 from pypdf.constants import UserAccessPermissions as UAP
 
@@ -52,36 +52,6 @@ BASE_14 = {
     "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
     "Symbol", "ZapfDingbats",
 }
-
-
-def fail(message: str, **extra) -> None:
-    print(json.dumps({"status": "error", "message": message, **extra}, indent=2))
-    sys.exit(1)
-
-
-def pdf_reader(path: Path) -> PdfReader:
-    """A PdfReader over a file that may not be a readable PDF at all.
-
-    pypdf raises out of the constructor on an empty, truncated or non-PDF file, and a
-    traceback is not this script's contract: every other failure here is a JSON report.
-    """
-    try:
-        return PdfReader(str(path))
-    except Exception as exc:
-        fail(f"cannot read {path} as a PDF: {type(exc).__name__}: {exc}", unreadable=True)
-
-
-def as_bool(value) -> bool:
-    """pypdf's BooleanObject has no __bool__, so bool(BooleanObject(False)) is True."""
-    return bool(getattr(value, "value", value))
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def paper_name(width: float, height: float) -> str:
@@ -352,38 +322,6 @@ TAKES_VALUE: dict[str, bool] = {
     "--max-pages": True,
     "--no-fonts": False,
 }
-
-
-def parse_args(argv: list[str], takes_value: dict[str, bool], usage: str) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token `takes_value` does not name.
-
-    A value is still read by position, so a `--password` that looks like a file name still
-    works, but it is never read off another option: `--password --no-fonts` used to take
-    `--no-fonts` as the password, list the fonts it had just been told to skip, and report
-    `ok` over a file it had opened with a password nobody chose. A repeated option is the
-    same kind of mistake, since the last one silently won.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in takes_value:
-            fail(f"unknown option: {token}; usage: {usage}")
-        elif token in flags:
-            fail(f"repeated option: {token}; usage: {usage}")
-        elif not takes_value[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; usage: {usage}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
 
 
 def main(argv: list[str]) -> None:

@@ -43,6 +43,7 @@ from urllib.parse import unquote
 
 from lxml import etree
 
+from docx_cli import fail, parse_args
 from docx_parts import NS, REVISION_ID_TAGS, Package, iter_elements, iter_paragraphs, local, para_text, qn
 
 METRIC_SAFE = {"arial", "calibri", "cambria", "times new roman", "courier new"}
@@ -630,46 +631,11 @@ USAGE = "usage: validate.py <file.docx> [--strict] [--final]"
 TAKES_VALUE = {"--strict": False, "--final": False}
 
 
-def fail(message: str) -> None:
-    print(json.dumps({"status": "error", "message": message}))
-    sys.exit(1)
-
-
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt --final used to fall through unread, so `validate.py draft.docx
-    --fianl --strict` never ran the final checks and called a document still
-    carrying tracked changes and comments a clean pass.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if len(args) != 1:
         fail(USAGE)
     path = Path(args[0]).expanduser().resolve()

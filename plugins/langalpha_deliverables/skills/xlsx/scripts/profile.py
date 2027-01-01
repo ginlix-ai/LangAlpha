@@ -71,6 +71,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+from xlsx_cli import fail, parse_args
 
 BLANK_TOKENS = {"", "-", "--", "n/a", "na", "null", "none", "nan"}
 # The shape audit.py and recalc.py match, so the bare #ERROR! a calculation engine caches
@@ -478,45 +479,11 @@ USAGE = "usage: profile.py <file.xlsx|.csv> [--sheet NAME] [--max-rows N] [--del
 TAKES_VALUE = {"--sheet": True, "--max-rows": True, "--delimiter": True}
 
 
-def fail(message: str) -> None:
-    print(json.dumps({"status": "error", "message": message}))
-    sys.exit(1)
-
-
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt flag used to fall through unread, so `--shet Data` profiled every
-    sheet and reported success; a value flag at the end of argv raised IndexError.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if not args:
         fail(USAGE)
     sheet = flags.get("--sheet")

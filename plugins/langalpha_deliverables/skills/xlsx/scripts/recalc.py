@@ -75,7 +75,6 @@ from openpyxl import load_workbook
 from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
-EXCEL_ERRORS = ("#DIV/0!", "#REF!", "#NAME?", "#VALUE!", "#N/A", "#NUM!", "#NULL!", "#ERROR!", "#SPILL!", "#CALC!")
 # IronCalc answers a construct it cannot evaluate with a bare #ERROR!, which is not an
 # Excel error and so was never counted; any #TOKEN! or #TOKEN? string is an error.
 ERROR_SHAPE = re.compile(r"^#(?:N/A|[A-Z0-9/]+[!?])$")
@@ -516,7 +515,7 @@ def scan_errors(path: Path, formulas: dict[tuple[str, str], str]) -> list[dict]:
             for cell in row:
                 if (ws.title, cell.coordinate) not in formulas:
                     continue  # a typed "#N/A" is text a provider wrote, not a calculation error
-                if isinstance(cell.value, str) and (cell.value in EXCEL_ERRORS or ERROR_SHAPE.match(cell.value)):
+                if isinstance(cell.value, str) and ERROR_SHAPE.match(cell.value):
                     found.append({"sheet": ws.title, "cell": cell.coordinate, "error": cell.value, "formula": formulas.get((ws.title, cell.coordinate), "")})
     return found
 

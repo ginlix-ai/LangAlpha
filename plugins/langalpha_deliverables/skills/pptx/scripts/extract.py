@@ -45,18 +45,20 @@ from pathlib import Path
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
-from pptx.exc import InvalidXmlError
+from pptx_cli import fail, parse_args
+from pptx_shapes import (
+    EMU_PER_IN,
+    child_space,
+    is_hidden,
+    notes_text,
+    rows_height_emu,
+)
 
-EMU_PER_IN = 914400
-A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 C_NS = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
-P_NS = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 USAGE = "usage: extract.py <deck.pptx> [--slide N] [--text-only]"
 TAKES_VALUE = {"--slide": True, "--text-only": False}
 SLIDE_SPACE = (0.0, 0.0, 1.0, 1.0)  # shift x, shift y, scale x, scale y, in slide inches
 ASSUMED_PT = 18.0  # the size check.py assumes when nothing in the file states one
-HIDDEN = {"1", "true"}  # how the file spells a shape nobody is meant to see
-FLIPPED = {"1", "true"}  # and how it spells a transform mirrored about its own box
 # python-pptx models nine plot types; for the rest its lax element layer hands back a
 # plain lxml element, so a chart it does not know raises under any of these four names.
 UNMODELLED_CHART = (AttributeError, IndexError, ValueError, NotImplementedError)
@@ -79,16 +81,6 @@ def near_edge(start, size, scale: float, shift: float):
     return min(inches(start, scale, shift), inches(far, scale, shift))
 
 
-def rows_height_emu(shape) -> int:
-    total = 0
-    for row in shape.table.rows:
-        try:
-            total += row.height
-        except InvalidXmlError:  # a row that declares no height, which no writer emits
-            continue
-    return total
-
-
 def run_points(run, paragraph) -> float | None:
     """The size this run renders at: its own, or the paragraph default standing behind it.
 
@@ -101,20 +93,6 @@ def run_points(run, paragraph) -> float | None:
         if source is not None:
             return source.pt
     return None
-
-
-def is_hidden(shape) -> bool:
-    """Whether the file marks this shape hidden, which means no renderer draws it.
-
-    The flag sits on the shape's own `p:cNvPr`, and that is the one under its
-    non-visual properties: searching its descendants instead would let a member
-    of a group answer for the group.
-    """
-    for child in shape.element:  # the non-visual properties come first
-        node = child.find(f"{P_NS}cNvPr")
-        if node is not None:
-            return node.get("hidden") in HIDDEN
-    return False
 
 
 def kind_of(shape) -> str:
@@ -131,39 +109,6 @@ def kind_of(shape) -> str:
     if shape.has_text_frame and shape.text_frame.text.strip():
         return "text"
     return "shape"
-
-
-def child_space(group, outer: tuple) -> tuple:
-    """`outer`, extended by the map from this group's child space onto the slide.
-
-    Resizing a group rewrites its ext and leaves chExt, and every child, alone:
-    a child's stored width is the width it had before the resize, and only the
-    ratio of the two says how wide the slide draws it, and a flip on the group
-    mirrors every member about the group's own box, which is that scale turned
-    negative and measured from the far edge. check.py applies the same transform
-    and then sweeps any rotation, so the coordinates in this report are the
-    frames it audits before the turn.
-    """
-    xfrm = group.element.find(f"{P_NS}grpSpPr/{A_NS}xfrm")
-    try:
-        off, ext = xfrm.find(f"{A_NS}off"), xfrm.find(f"{A_NS}ext")
-        ch_off, ch_ext = xfrm.find(f"{A_NS}chOff"), xfrm.find(f"{A_NS}chExt")
-        scale_x = int(ext.get("cx")) / int(ch_ext.get("cx"))
-        scale_y = int(ext.get("cy")) / int(ch_ext.get("cy"))
-        if scale_x <= 0 or scale_y <= 0:  # a group scaled to nothing draws nothing
-            return outer
-        flip_x = xfrm.get("flipH") in FLIPPED
-        flip_y = xfrm.get("flipV") in FLIPPED
-        scale_x = -scale_x if flip_x else scale_x
-        scale_y = -scale_y if flip_y else scale_y
-        edge_x = int(ext.get("cx")) if flip_x else 0
-        edge_y = int(ext.get("cy")) if flip_y else 0
-        shift_x = (int(off.get("x")) + edge_x - int(ch_off.get("x")) * scale_x) / EMU_PER_IN
-        shift_y = (int(off.get("y")) + edge_y - int(ch_off.get("y")) * scale_y) / EMU_PER_IN
-    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
-        return outer
-    dx, dy, sx, sy = outer
-    return dx + shift_x * sx, dy + shift_y * sy, scale_x * sx, scale_y * sy
 
 
 def describe_shape(shape, transform: tuple = SLIDE_SPACE) -> dict:
@@ -340,13 +285,8 @@ def walk_shapes(shapes):
 
 
 def text_of(shape) -> list[str]:
+    """The lines of one shape that walk_shapes yields."""
     out = []
-    if is_hidden(shape):  # nothing a hidden box holds is on the slide to read
-        return out
-    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-        for child in shape.shapes:
-            out.extend(text_of(child))
-        return out
     if getattr(shape, "has_table", False):
         # Table text belongs in the prose too, so --text-only returns the whole slide.
         for row in shape.table.rows:
@@ -358,21 +298,6 @@ def text_of(shape) -> list[str]:
             if line:
                 out.append(line)
     return out
-
-
-def notes_text(slide) -> str:
-    """The speaker notes on this slide, empty when the notes part carries none.
-
-    A notes part with no body placeholder is still a notes part: the text a
-    reader typed into the notes pane lives in that placeholder, so without one
-    there are no notes to read, and `notes_text_frame` is None rather than an
-    empty frame. Reading `.text` straight off it is what stopped both scripts
-    dead on a deck whose notes pages hold ordinary boxes instead.
-    """
-    if not slide.has_notes_slide:
-        return ""
-    frame = slide.notes_slide.notes_text_frame
-    return frame.text.strip() if frame is not None else ""
 
 
 def title_of(slide, slide_height):
@@ -412,11 +337,6 @@ def title_of(slide, slide_height):
     return None, None
 
 
-def fail(message: str) -> None:
-    print(json.dumps({"status": "error", "message": message}))
-    sys.exit(1)
-
-
 def extract(path: Path, only_slide: int | None, text_only: bool) -> dict:
     prs = Presentation(str(path))
     if only_slide is not None and not 1 <= only_slide <= len(prs.slides):
@@ -431,11 +351,11 @@ def extract(path: Path, only_slide: int | None, text_only: bool) -> dict:
             continue
         entry: dict = {"index": index, "layout": slide.slide_layout.name}
         entry["title"], entry["title_from"] = title_of(slide, prs.slide_height)
-        entry["text"] = [line for shape in slide.shapes for line in text_of(shape)]
+        flat = list(walk_shapes(slide.shapes))
+        entry["text"] = [line for shape in flat for line in text_of(shape)]
         entry["notes"] = notes_text(slide)
         if not text_only:
             entry["shapes"] = [describe_shape(shape) for shape in slide.shapes]
-            flat = list(walk_shapes(slide.shapes))
             tables = [describe_table(s) for s in flat if getattr(s, "has_table", False)]
             charts = [describe_chart(s) for s in flat if getattr(s, "has_chart", False)]
             if tables:
@@ -446,40 +366,11 @@ def extract(path: Path, only_slide: int | None, text_only: bool) -> dict:
     return report
 
 
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt --slide used to drop out of the list unread, so the whole deck
-    came back and the caller read slide 1 as the slide it had asked for.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if not args:
         fail(USAGE)
     if len(args) > 1:

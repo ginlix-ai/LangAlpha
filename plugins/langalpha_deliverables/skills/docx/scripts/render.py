@@ -25,6 +25,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from docx_cli import parse_args
+
 
 class RenderFailed(Exception):
     """A render that did not finish, so the staging directory it half filled is discarded.
@@ -122,41 +124,11 @@ def fail(message: str) -> None:
     sys.exit(message)
 
 
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt --out used to be dropped on the floor, so `render.py doc.docx
-    --uot review` rendered into the default directory and cleared the pages
-    sitting there instead of the ones the caller named.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE, fail)
     if len(args) != 1:
         fail(USAGE)
     src = Path(args[0]).expanduser().resolve()

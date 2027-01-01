@@ -24,12 +24,15 @@ along with the body.
 
 from __future__ import annotations
 
+import itertools
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from lxml import etree
 
+from docx_cli import fail, parse_args
 from docx_parts import (
     DEFAULT_AUTHOR,
     Package,
@@ -44,7 +47,7 @@ from docx_parts import (
     para_text,
     qn,
     revision_attrs,
-    split_run,
+    runs_covering,
     wrap_deleted,
 )
 
@@ -96,11 +99,6 @@ SURVIVES_RESTORE = {
 }
 TYPE_NAMES = {"ins": "insert", "del": "delete", "moveTo": "move-to", "moveFrom": "move-from"}
 PSTYLE = qn("w:pPr") + "/" + qn("w:pStyle")
-
-
-def fail(message: str) -> None:
-    print(json.dumps({"status": "error", "message": message}))
-    sys.exit(1)
 
 
 def kind_of(el) -> str:
@@ -483,15 +481,6 @@ def report(pkg: Package, want_paragraphs: bool) -> dict:
 
 # -- tracked edits --------------------------------------------------------
 
-class Ids:
-    def __init__(self, start: int):
-        self.n = start
-
-    def next(self) -> int:
-        self.n += 1
-        return self.n
-
-
 def groups_of(runs: list) -> list[list]:
     """Contiguous same-parent run groups, so one w:del never spans two parents."""
     out: list[list] = []
@@ -503,7 +492,7 @@ def groups_of(runs: list) -> list[list]:
     return out
 
 
-def split_past_ins(el, ids: Ids):
+def split_past_ins(el, ids: Iterator[int]):
     """A w:del lifted out of the w:ins wrappers around it, which hold no place of their own.
 
     A wrapper that runs on past the deletion is cut in two first, so that it
@@ -521,7 +510,7 @@ def split_past_ins(el, ids: Ids):
             rest = etree.Element(ins.tag, nsmap=ins.nsmap)
             for k, v in ins.attrib.items():
                 rest.set(k, v)
-            rest.set(qn("w:id"), str(ids.next()))
+            rest.set(qn("w:id"), str(next(ids)))
             for child in tail:
                 rest.append(child)
             ins.addnext(rest)
@@ -529,7 +518,7 @@ def split_past_ins(el, ids: Ids):
     return el
 
 
-def insertion_anchor(p, dels: list, ids: Ids):
+def insertion_anchor(p, dels: list, ids: Iterator[int]):
     """The element a replacement's w:ins goes after, given the w:del elements it made.
 
     Beside the deletion while they all share a parent, so a phrase wholly
@@ -555,27 +544,19 @@ def insertion_anchor(p, dels: list, ids: Ids):
     return anchor
 
 
-def mark_replace(p, start: int, end: int, replacement: str, ids: Ids, author: str, date: str) -> dict:
-    for r, s, e in editable_runs(p):
-        if s < end < e:
-            split_run(r, end - s)
-            break
-    for r, s, e in editable_runs(p):
-        if s < start < e:
-            split_run(r, start - s)
-            break
-    covered = [r for r, s, e in editable_runs(p) if s >= start and e <= end and e > s]
+def mark_replace(p, start: int, end: int, replacement: str, ids: Iterator[int], author: str, date: str) -> dict:
+    covered = runs_covering(p, start, end)
     if not covered:
         raise ValueError("the matched text resolved to no runs")
     del_ids, dels = [], []
     for group in groups_of(covered):
-        rid = ids.next()
+        rid = next(ids)
         del_ids.append(rid)
         dels.append(wrap_deleted(group, rid, author, date))
     ins_id = None
     if replacement:
         ins = etree.Element(qn("w:ins"))
-        ins_id = ids.next()
+        ins_id = next(ids)
         revision_attrs(ins, ins_id, author, date)
         ins.append(make_run(covered[0], replacement))
         insertion_anchor(p, dels, ids).addnext(ins)
@@ -601,20 +582,20 @@ def para_rpr(p):
     return rpr
 
 
-def mark_paragraph_deleted(p, ids: Ids, author: str, date: str) -> dict:
+def mark_paragraph_deleted(p, ids: Iterator[int], author: str, date: str) -> dict:
     del_ids = []
     for group in groups_of([r for r, _s, _e in editable_runs(p)]):
-        rid = ids.next()
+        rid = next(ids)
         del_ids.append(rid)
         wrap_deleted(group, rid, author, date)
     marker = etree.Element(qn("w:del"))
-    mark_id = ids.next()
+    mark_id = next(ids)
     revision_attrs(marker, mark_id, author, date)
     para_rpr(p).insert(0, marker)
     return {"del_ids": del_ids, "mark_id": mark_id}
 
 
-def build_inserted_paragraph(ref, text: str, style: str | None, ids: Ids, author: str, date: str):
+def build_inserted_paragraph(ref, text: str, style: str | None, ids: Iterator[int], author: str, date: str):
     p = etree.Element(qn("w:p"))
     ppr = etree.SubElement(p, qn("w:pPr"))
     if style is None:
@@ -625,10 +606,10 @@ def build_inserted_paragraph(ref, text: str, style: str | None, ids: Ids, author
         etree.SubElement(ppr, qn("w:pStyle")).set(qn("w:val"), style)
     rpr = etree.SubElement(ppr, qn("w:rPr"))
     mark = etree.SubElement(rpr, qn("w:ins"))
-    mark_id = ids.next()
+    mark_id = next(ids)
     revision_attrs(mark, mark_id, author, date)
     ins = etree.SubElement(p, qn("w:ins"))
-    ins_id = ids.next()
+    ins_id = next(ids)
     revision_attrs(ins, ins_id, author, date)
     template = next((r for r, _s, _e in editable_runs(ref)), None)
     ins.append(make_run(template, text))
@@ -645,41 +626,11 @@ TAKES_VALUE = {
 }
 
 
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt --out used to fall through unread, so `replace --uot copy.docx`
-    rewrote in place the document the caller was trying to leave untouched, and
-    said ok.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if len(args) < 2:
         fail(USAGE)
     action, path = args[0], Path(args[1]).expanduser().resolve()
@@ -729,7 +680,7 @@ def main(argv: list[str]) -> None:
 
     root = pkg.touch("word/document.xml")
     paras = iter_paragraphs(root)
-    ids = Ids(max_revision_id(pkg))
+    ids = itertools.count(max_revision_id(pkg) + 1)
     result: dict
 
     if action == "replace":

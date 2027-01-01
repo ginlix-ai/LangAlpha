@@ -27,26 +27,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pypdf import PdfReader
+from pdf_common import fail, parse_args, parse_pages, pdf_reader
 
 PAGE_PNG = re.compile(r"^page-(\d+)\.png$")
-
-
-def fail(message: str, **extra) -> None:
-    print(json.dumps({"status": "error", "message": message, **extra}, indent=2))
-    sys.exit(1)
-
-
-def pdf_reader(path: Path) -> PdfReader:
-    """A PdfReader over a file that may not be a readable PDF at all.
-
-    pypdf raises out of the constructor on an empty, truncated or non-PDF file, and a
-    traceback is not this script's contract: every other failure here is a JSON report.
-    """
-    try:
-        return PdfReader(str(path))
-    except Exception as exc:
-        fail(f"cannot read {path} as a PDF: {type(exc).__name__}: {exc}", unreadable=True)
 
 
 MAX_DPI = 600
@@ -61,35 +44,6 @@ def parse_dpi(value) -> int:
     if not 1 <= dpi <= MAX_DPI:
         fail(f"--dpi must be between 1 and {MAX_DPI}; {dpi} would rasterise pages nothing can open")
     return dpi
-
-
-def parse_pages(spec: str, total: int) -> list[int]:
-    """The pages an explicit `--pages` asks for, as a sorted list.
-
-    A spec that selects nothing is an error, not an empty render: `--pages ""` and
-    `--pages ,` asked for pages, and this script deletes the previous run's PNGs before it
-    rasterises, so reporting `ok` over an empty selection leaves an empty directory behind.
-    A token that is not a number gets the same JSON error rather than a traceback.
-    """
-    wanted: list[int] = []
-    for part in spec.replace(" ", "").split(","):
-        if not part:
-            continue
-        try:
-            if "-" in part:
-                first, _, last = part.partition("-")
-                start = int(first) if first else 1
-                end = int(last) if last else total
-            else:
-                start = end = int(part)
-        except ValueError:
-            fail(f"--pages {part!r} is not a page number or range; write 3, 2-5, -4 or 7-")
-        if start < 1 or end > total or start > end:
-            fail(f"page range {part!r} is outside 1-{total}")
-        wanted += list(range(start, end + 1))
-    if not wanted:
-        fail(f"--pages {spec!r} selects no page; give a page number or range within 1-{total}")
-    return sorted(set(wanted))
 
 
 def page_files(out: Path) -> list[Path]:
@@ -124,39 +78,6 @@ TAKES_VALUE: dict[str, bool] = {
     "--dpi": True,
     "--password": True,
 }
-
-
-def parse_args(argv: list[str], takes_value: dict[str, bool], usage: str) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token `takes_value` does not name.
-
-    A value is still read by position, so `--out x` works when x is also an input name, but
-    it is never read off another option: `--out --dpi 300` used to rasterise into a
-    directory called `--dpi`, at the default 150 because the 300 had been dropped as a
-    stray positional, and report all of that as a success. A repeated option is the same
-    kind of mistake, since the last one silently won and the directory the first one named
-    was never written.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in takes_value:
-            fail(f"unknown option: {token}; usage: {usage}")
-        elif token in flags:
-            fail(f"repeated option: {token}; usage: {usage}")
-        elif not takes_value[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; usage: {usage}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
 
 
 def main(argv: list[str]) -> None:

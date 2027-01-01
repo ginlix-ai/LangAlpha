@@ -685,8 +685,6 @@ class Editor:
             node.text = self.shift.formula(old, context)
             if node.text != old:
                 self.report[counter] += 1
-                return True
-        return False
 
     def rewrite_cells(self, root, sheet):
         records = cell_formulas(root)

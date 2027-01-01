@@ -34,6 +34,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from docx_cli import fail, parse_args
 from docx_parts import (
     CT_COMMENTS,
     CT_COMMENTS_EXTENDED,
@@ -52,7 +53,7 @@ from docx_parts import (
     now_stamp,
     para_text,
     qn,
-    split_run,
+    runs_covering,
     used_para_ids,
 )
 
@@ -73,45 +74,11 @@ ANCHOR_TAGS = ("commentRangeStart", "commentRangeEnd", "commentReference")
 STRIP_PARTS = COMMENT_PARTS + (PEOPLE,)
 
 
-def fail(message: str) -> None:
-    print(json.dumps({"status": "error", "message": message}))
-    sys.exit(1)
-
-
 USAGE = "usage: comments.py list|add|reply|resolve|reopen|strip <file.docx> [...]; --help for the flags"
 TAKES_VALUE = {
     "--paragraph": True, "--find": True, "--text": True, "--to": True, "--id": True,
     "--author": True, "--initials": True, "--date": True, "--out": True,
 }
-
-
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt --out used to fall through unread, so `add --uot copy.docx` wrote
-    the comment into the caller's own document instead, and said ok.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
 
 
 def initials_for(name: str) -> str:
@@ -421,23 +388,13 @@ def next_id(croot) -> int:
 
 
 def anchor_runs(p, find: str | None) -> list:
-    runs = editable_runs(p)
     if not find:
-        return [r for r, s, e in runs if e > s]
+        return [r for r, s, e in editable_runs(p) if e > s]
     text = para_text(p, "accept")
     at = text.find(find)
     if at < 0:
         return []
-    start, end = at, at + len(find)
-    for r, s, e in editable_runs(p):
-        if s < end < e:
-            split_run(r, end - s)
-            break
-    for r, s, e in editable_runs(p):
-        if s < start < e:
-            split_run(r, start - s)
-            break
-    return [r for r, s, e in editable_runs(p) if s >= start and e <= end and e > s]
+    return runs_covering(p, at, at + len(find))
 
 
 def cmd_add(pkg: Package, flags: dict) -> dict:
@@ -593,7 +550,7 @@ def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if len(args) < 2:
         fail(USAGE)
     action, path = args[0], Path(args[1]).expanduser().resolve()
