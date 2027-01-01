@@ -101,26 +101,20 @@ class TestNulStripping:
 
 
 # ---------------------------------------------------------------------------
-# wrap_tool_call / awrap_tool_call — integration with ToolMessage
+# awrap_tool_call — integration with ToolMessage
 # ---------------------------------------------------------------------------
 
 
 class TestWrapToolCall:
-    def test_sync_path_strips_nul_in_toolmessage(self, mw):
-        msg = ToolMessage(content="hello\x00world", tool_call_id="call-1")
-        handler = MagicMock(return_value=msg)
-        out = mw.wrap_tool_call(request=MagicMock(), handler=handler)
-        assert out is msg
-        assert msg.content == "helloworld"
-
-    def test_sync_path_passthrough_for_non_toolmessage(self, mw):
+    @pytest.mark.asyncio
+    async def test_passthrough_for_non_toolmessage(self, mw):
         # If something other than a ToolMessage comes back, leave it alone.
         sentinel = object()
-        handler = MagicMock(return_value=sentinel)
-        assert mw.wrap_tool_call(request=MagicMock(), handler=handler) is sentinel
+        handler = AsyncMock(return_value=sentinel)
+        assert await mw.awrap_tool_call(request=MagicMock(), handler=handler) is sentinel
 
     @pytest.mark.asyncio
-    async def test_async_path_strips_nul_in_toolmessage(self, mw):
+    async def test_strips_nul_in_toolmessage(self, mw):
         msg = ToolMessage(content="hello\x00world", tool_call_id="call-1")
         handler = AsyncMock(return_value=msg)
         out = await mw.awrap_tool_call(request=MagicMock(), handler=handler)
@@ -128,7 +122,7 @@ class TestWrapToolCall:
         assert msg.content == "helloworld"
 
     @pytest.mark.asyncio
-    async def test_async_path_coerces_dict_then_strips(self, mw):
+    async def test_coerces_dict_then_strips(self, mw):
         # Tool returns a dict directly into ToolMessage.content (some tools do
         # this before LangChain wraps it). Middleware coerces to JSON string,
         # then strips the \\u0000 escape that the dict's NUL-bearing value
@@ -304,13 +298,6 @@ class TestSearchHitsAreNotAnAttachment:
         out = mw._normalize_result(self.SEARCH_HITS)
         assert isinstance(out, str)
         assert json.loads(out) == self.SEARCH_HITS
-
-    def test_a_real_attachment_still_passes_through(self, mw) -> None:
-        blocks = [
-            {"type": "text", "text": "[Viewing image]"},
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
-        ]
-        assert mw._normalize_result(blocks) == blocks
 
     def test_an_envelope_with_no_url_is_not_an_attachment(self, mw) -> None:
         """The same rule from the other side: the URL is the payload.

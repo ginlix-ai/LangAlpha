@@ -1277,11 +1277,6 @@ class TestAFailureCostsTheRowNeverTheTurn:
 
         assert await TurnContextMiddleware(now=NOW).abefore_agent({}) is None
 
-    @pytest.mark.asyncio
-    async def test_the_sync_hook_writes_nothing(self):
-        """The async agent never calls it, but the protocol requires it."""
-        assert TurnContextMiddleware(now=NOW).before_agent({}) is None
-
 
 class TestTheFactFormOfTheSessionLine:
     def test_relative_false_names_the_instant_with_no_countdown(self):

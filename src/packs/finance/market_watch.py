@@ -216,10 +216,6 @@ class MarketWatchMiddleware(AgentMiddleware):
         self._last_body_sha: str | None = None
         self._body_tasks: set = set()
 
-    def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
-
     async def abefore_model(
         self, state: Any, runtime: Any = None
     ) -> dict[str, Any] | None:

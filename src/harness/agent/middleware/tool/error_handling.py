@@ -68,21 +68,6 @@ class ToolErrorHandlingMiddleware(AgentMiddleware):
     - Removes verbose input arguments that make errors unreadable
     """
 
-    def wrap_tool_call(self, request, handler):
-        """Synchronous tool error handler."""
-        try:
-            return handler(request)
-        except GraphBubbleUp:
-            raise  # Let LangGraph control-flow exceptions (interrupt, etc.) propagate
-        except Exception as e:
-            tool_name = request.tool_call.get("name", "unknown")
-            error_message = format_tool_error(e, tool_name)
-            return ToolMessage(
-                content=error_message,
-                tool_call_id=request.tool_call["id"],
-                status="error"
-            )
-
     async def awrap_tool_call(self, request, handler):
         """Asynchronous tool error handler."""
         try:

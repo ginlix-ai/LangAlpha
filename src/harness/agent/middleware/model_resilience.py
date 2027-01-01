@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import math
 import random
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -556,18 +555,6 @@ class ModelResilienceMiddleware(AgentMiddleware):
     def _hands_up(self, exc: Exception) -> bool:
         return self.compacts_overflow and is_context_overflow(exc)
 
-    def _raise_overflow(self, records: list[_AttemptRecord], exc: Exception) -> NoReturn:
-        """Hand an overflow up to compaction, which sits outside this middleware.
-
-        Reached once no fallback with a larger window is left: one no larger
-        is sent the same history and refuses it the same way, so the compacted
-        request is the one worth sending, and it comes back through here with
-        the whole chain. The overflow is what is raised even when another
-        candidate failed otherwise, since it is the failure the compaction can
-        act on.
-        """
-        self._raise_exhausted(records, exc)
-
     @staticmethod
     def _worth_trying(
         request: ModelRequest, candidate: tuple[str, Any | None], refused_at: float | None
@@ -674,7 +661,7 @@ class ModelResilienceMiddleware(AgentMiddleware):
     def _decide(
         self, exc: Exception, attempts: int, req: ModelRequest, *, escalated: bool
     ) -> tuple[int | None, _Recovery | None]:
-        """What to do about a failed attempt, shared by the sync and async loops.
+        """What to do about a failed attempt.
 
         ``None`` means give up on this candidate. A reasoning-payload 400 is the
         one non-retryable status worth another call: the provider rejected the
@@ -792,75 +779,6 @@ class ModelResilienceMiddleware(AgentMiddleware):
     # ------------------------------------------------------------------
     # Hooks
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelCallResult:
-        # Sync twin of awrap_model_call. Unused in production (the graph is
-        # only driven async) — time.sleep here would stall an event loop.
-        request = _keep_unsent(request)
-        candidates = self._candidates(request)
-        records: list[_AttemptRecord] = []
-        # The largest window that refused the request as too long (infinite
-        # when it declared none), and the refusal compaction is handed.
-        refused_at: float | None = None
-        overflow: Exception | None = None
-
-        for index, (name, client) in enumerate(candidates):
-            if not self._worth_trying(request, candidates[index], refused_at):
-                continue
-            target = request if client is None else request.override(model=client)
-            req = self._at_open_speed(request, target, name)
-            attempts = 0
-            escalated = False
-            stripped: list[str] = []
-            while True:
-                attempts += 1
-                try:
-                    with _answering(index, request.model):
-                        response = handler(req)
-                    _refuse_unfinished(response)
-                    return self._answered(response, name, client, request, stripped)
-                except Exception as exc:
-                    status, recovery = self._decide(
-                        exc, attempts, req, escalated=escalated
-                    )
-                    if recovery is None:
-                        records.append(_AttemptRecord(name, exc, status, attempts))
-                        if self._hands_up(exc):
-                            overflow = exc
-                            refused_at = max(refused_at or 0, max_input_tokens(req.model) or math.inf)
-                        break
-                    if recovery.slowed is not None:
-                        self._leave_speed(
-                            _AttemptRecord(name, exc, status, attempts), req, recovery.slowed,
-                            from_is_primary=index == 0, main=self._is_main(request),
-                        )
-                        req, attempts = recovery.slowed, 0
-                        continue
-                    self._emit_retry(name, attempts, exc, status, recovery.delay)
-                    if recovery.request is not None:
-                        stripped = _stripped_ids(req.messages, recovery.request.messages)
-                        req, escalated = recovery.request, True
-                    elif recovery.delay > 0:
-                        time.sleep(recovery.delay)
-                    continue
-            following = self._next_tried(request, candidates, index, refused_at)
-            if following is not None:
-                to_model, to_client = candidates[following]
-                self._emit_fallback(
-                    records[-1],
-                    to_model,
-                    to_client,
-                    request,
-                    from_is_primary=index == 0,
-                )
-
-        if overflow is not None:
-            self._raise_overflow(records, overflow)
-        return self._raise_exhausted(records)
-
     async def awrap_model_call(
         self,
         request: ModelRequest,
@@ -925,5 +843,11 @@ class ModelResilienceMiddleware(AgentMiddleware):
                 )
 
         if overflow is not None:
-            self._raise_overflow(records, overflow)
+            # No fallback with a larger window is left, and one no larger refuses
+            # the same history the same way, so the overflow goes up to
+            # compaction, which sits outside this middleware and sends the
+            # compacted request back through the whole chain. It is raised even
+            # when another candidate failed otherwise, since it is the failure
+            # the compaction can act on.
+            self._raise_exhausted(records, overflow)
         return self._raise_exhausted(records)

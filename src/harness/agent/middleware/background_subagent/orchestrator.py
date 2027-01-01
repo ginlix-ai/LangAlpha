@@ -44,18 +44,6 @@ class BackgroundSubagentOrchestrator:
     2. After agent ends: Orchestrator waits for pending background tasks
     3. If tasks completed: Re-invoke agent with notification message
     4. Agent calls TaskOutput() to retrieve cached results
-
-    Usage:
-        middleware = BackgroundSubagentMiddleware(timeout=60.0, subagent_types=["research"])
-        agent = create_deep_agent(
-            model=...,
-            tools=...,
-            middleware=[middleware],
-        )
-        orchestrator = BackgroundSubagentOrchestrator(agent, middleware)
-
-        # Use orchestrator instead of agent directly
-        result = await orchestrator.ainvoke(input_state)
     """
 
     def __init__(
@@ -171,28 +159,6 @@ class BackgroundSubagentOrchestrator:
             max_iterations=self.max_iterations,
         )
         return result
-
-    def invoke(
-        self,
-        input_state: dict[str, Any],
-        config: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Synchronous invoke - no background task support.
-
-        For sync execution, background tasks are not supported.
-        Falls back to direct agent invocation.
-
-        Args:
-            input_state: Initial state for the agent
-            config: Optional config dict for the agent
-
-        Returns:
-            Agent result
-        """
-        logger.warning(
-            "Sync invoke called - background tasks not supported in sync mode"
-        )
-        return self.agent.invoke(input_state, config or {})
 
     async def astream(
         self,
@@ -384,42 +350,6 @@ class BackgroundSubagentOrchestrator:
             f"Call `TaskOutput(task_id=\"...\")` for each task's result. A task "
             f"marked stopped produced no result; do not re-dispatch it unless asked."
         )
-
-    def get_pending_tasks_status(self) -> dict[str, Any]:
-        """Get status of pending background tasks for CLI display.
-
-        Returns:
-            Dict with task counts and details for display
-        """
-        tasks = list(self.middleware.registry._tasks.values())
-        pending = [t for t in tasks if not t.completed]
-        settled = [t for t in tasks if t.completed]
-
-        return {
-            "total": len(tasks),
-            "pending": len(pending),
-            "completed": len(settled),
-            "pending_tasks": [
-                {
-                    "id": t.display_id,
-                    "type": t.subagent_type,
-                    "description": t.description[:50],
-                }
-                for t in pending
-            ],
-            "completed_tasks": [
-                {
-                    "id": t.display_id,
-                    "type": t.subagent_type,
-                    "status": t.terminal_status,
-                }
-                for t in settled
-            ],
-        }
-
-    def has_pending_tasks(self) -> bool:
-        """Check if there are any pending background tasks."""
-        return self.middleware.registry.has_pending_tasks()
 
     async def _message_checker(
         self, config: dict[str, Any], *, last_pass: bool = False

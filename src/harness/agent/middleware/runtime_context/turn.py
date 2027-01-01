@@ -530,10 +530,6 @@ class TurnContextMiddleware(AgentMiddleware):
             )
             return None
 
-    def before_agent(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
-
     async def abefore_model(
         self, state: Any, runtime: Any = None
     ) -> dict[str, Any] | None:
@@ -558,10 +554,6 @@ class TurnContextMiddleware(AgentMiddleware):
             )
         opened = await self.abefore_agent(state, runtime, resumed=True)
         return _joined(opened, self._time_up(state))
-
-    def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
 
     def restated_after_summary(self, state: Any) -> list[Any]:
         """The persistent brief, when the summary just written took it from

@@ -156,14 +156,6 @@ class ComputerUnreachableStopMiddleware(AgentMiddleware):
         # of them fails, from a call made since.
         self._returns = 0
 
-    def wrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
-        # Sandbox calls are async; a sync tool never reaches the machine.
-        return handler(request)
-
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,

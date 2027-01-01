@@ -416,10 +416,6 @@ class BaselineContextMiddleware(AgentMiddleware):
             if whole and diff_shows_all(entry.text, read.content, read.path):
                 source.shown(read.content)
 
-    def before_agent(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
-
     async def abefore_model(
         self, state: Any, runtime: Any = None
     ) -> dict[str, Any] | None:
@@ -436,10 +432,6 @@ class BaselineContextMiddleware(AgentMiddleware):
         if self._opened and not _unseen_compaction(state):
             return None
         return await self.abefore_agent(state, runtime)
-
-    def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
 
     async def read_observations(
         self, state: Any, *, sending: Sequence[Any] = ()
@@ -738,14 +730,6 @@ class BaselineContextMiddleware(AgentMiddleware):
         return f"<user_profile>\n{content}\n</user_profile>"
 
     # -- middleware hooks ---------------------------------------------------
-
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
 
     async def awrap_model_call(
         self,

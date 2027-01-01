@@ -122,16 +122,6 @@ class ToolResultNormalizationMiddleware(AgentMiddleware):
         logger.warning("Stripped NUL bytes from tool result")
         return text.replace("\x00", "")
 
-    def wrap_tool_call(self, request, handler):
-        """Synchronous tool result normalizer."""
-        result = handler(request)
-
-        # Normalize ToolMessage content
-        if isinstance(result, ToolMessage):
-            result.content = self._normalize_result(result.content)
-
-        return result
-
     async def awrap_tool_call(self, request, handler):
         """Asynchronous tool result normalizer."""
         result = await handler(request)

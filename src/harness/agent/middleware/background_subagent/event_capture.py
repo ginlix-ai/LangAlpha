@@ -183,14 +183,6 @@ class SubagentEventCaptureMiddleware(AgentMiddleware):
                     error=str(e),
                 )
 
-    def wrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
-        """Synchronous wrap_tool_call - no tracking in sync mode."""
-        return handler(request)
-
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,
@@ -227,14 +219,6 @@ class SubagentToolResultCaptureMiddleware(AgentMiddleware):
         super().__init__()
         self.tools = []
         self.registry = registry
-
-    def wrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
-        """Synchronous wrap_tool_call - no capture in sync mode."""
-        return handler(request)
 
     async def awrap_tool_call(
         self,

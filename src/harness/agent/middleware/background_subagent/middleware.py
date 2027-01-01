@@ -120,14 +120,6 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
             create_task_output_tool(self),
         ]
 
-    def wrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
-        """Sync path: no background spawn, falls back to blocking execution."""
-        return handler(request)
-
     async def _admit_followup(
         self, task: "BackgroundTask", prompt: str, *, input_id: str | None = None
     ) -> tuple[str, str | None]:

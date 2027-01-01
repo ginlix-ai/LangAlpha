@@ -446,14 +446,6 @@ class SkillsMiddleware(AgentMiddleware):
                 return skill_name
         return None
 
-    def wrap_tool_call(
-        self,
-        request: Any,
-        handler: Callable[[Any], Any],
-    ) -> Any:
-        """Sync pass-through: auto-load needs the async path, which returns the state update."""
-        return handler(request)
-
     async def awrap_tool_call(
         self,
         request: Any,
