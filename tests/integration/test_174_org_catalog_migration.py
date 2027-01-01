@@ -22,8 +22,8 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import _tables, scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
+from tests.integration.test_141_shared_workspaces_migration import _tables
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -150,12 +150,12 @@ async def _check_library_guarded(c) -> None:
     assert deleted.rowcount == 1
 
 
-async def test_174_move_down_and_up_again(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "173")
+async def test_174_move_down_and_up_again(scratch):
+    await alembic_run(scratch, "upgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await _seed(c)
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert CATALOG_TABLES <= await _tables(c)
         await _check_moved(c)
@@ -163,13 +163,13 @@ async def test_174_move_down_and_up_again(scratch):  # noqa: F811
         await _check_library_guarded(c)
         await _check_library_untouched(c)
 
-    await _alembic(scratch, "downgrade", "173")
+    await alembic_run(scratch, "downgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert not CATALOG_TABLES & await _tables(c)
         assert not await _guard_exists(c)
         await _check_library_untouched(c)
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await _check_moved(c)
         await _check_library_untouched(c)
@@ -232,10 +232,10 @@ async def _seed_reach(c) -> dict[str, str]:
     return ids
 
 
-async def test_174_tables_answer_the_catalogs_reads_and_writes(scratch, monkeypatch):  # noqa: F811
+async def test_174_tables_answer_the_catalogs_reads_and_writes(scratch, monkeypatch):
     from src.server.database import org_catalog as db
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed_reach(c)
 
@@ -297,13 +297,13 @@ async def test_174_tables_answer_the_catalogs_reads_and_writes(scratch, monkeypa
             assert tx is None
 
 
-async def test_a_draft_and_its_description_stay_with_whoever_may_maintain_the_item(scratch, monkeypatch):  # noqa: F811
+async def test_a_draft_and_its_description_stay_with_whoever_may_maintain_the_item(scratch, monkeypatch):
     """A draft reaches its publisher only while they maintain the item or
     admin the organization, and a version never live lends its description
     to no one else."""
     from src.server.database import org_catalog as db
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed_reach(c)
         await c.execute("UPDATE org_catalog_versions SET description = 'v' || version")
@@ -341,13 +341,13 @@ async def test_a_draft_and_its_description_stay_with_whoever_may_maintain_the_it
         assert listed["down"]["description"] == "v1"
 
 
-async def test_a_write_that_waited_for_the_lock_sees_a_maintainer_removed_meanwhile(scratch, monkeypatch):  # noqa: F811
+async def test_a_write_that_waited_for_the_lock_sees_a_maintainer_removed_meanwhile(scratch, monkeypatch):
     """Under READ COMMITTED a statement that waited for a row lock reads
     other tables as they were before the wait; the item's lock and the
     writer's standing are read in two statements so the removal counts."""
     from src.server.database import org_catalog as db
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with (
         await psycopg.AsyncConnection.connect(scratch, autocommit=True) as remover,
         await psycopg.AsyncConnection.connect(scratch, autocommit=True) as writer,

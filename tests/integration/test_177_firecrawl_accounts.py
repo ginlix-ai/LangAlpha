@@ -11,13 +11,12 @@ import pytest
 
 from src.server.database import firecrawl_accounts as db, pool
 from src.server.services import firecrawl_accounts as accounts
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def test_firecrawl_identities_survive_upgrade_and_key_replacement(scratch, monkeypatch):  # noqa: F811
+async def test_firecrawl_identities_survive_upgrade_and_key_replacement(scratch, monkeypatch):
     @asynccontextmanager
     async def connect():
         async with await psycopg.AsyncConnection.connect(scratch) as conn:
@@ -29,7 +28,7 @@ async def test_firecrawl_identities_survive_upgrade_and_key_replacement(scratch,
     monkeypatch.setattr(pool, "open_session_connection", open_session)
     monkeypatch.setattr(db, "get_db_connection", connect)
     monkeypatch.setattr(db, "get_encryption_key", lambda: "test-only")
-    await _alembic(scratch, "upgrade", "176")
+    await alembic_run(scratch, "upgrade", "176")
     async with connect() as conn:
         await conn.execute("""
             INSERT INTO users (user_id, email)
@@ -39,9 +38,9 @@ async def test_firecrawl_identities_survive_upgrade_and_key_replacement(scratch,
             INSERT INTO user_firecrawl_accounts (user_id, contact_email, api_key)
             VALUES ('old', 'original@example.org', pgp_sym_encrypt('old-key', 'test-only'))
         """)
-    await _alembic(scratch, "upgrade", "177")
-    await _alembic(scratch, "downgrade", "176")
-    await _alembic(scratch, "upgrade", "177")
+    await alembic_run(scratch, "upgrade", "177")
+    await alembic_run(scratch, "downgrade", "176")
+    await alembic_run(scratch, "upgrade", "177")
     assert await db.get_account_key("old") == "old-key"
 
     requests = []
@@ -87,5 +86,5 @@ async def test_firecrawl_identities_survive_upgrade_and_key_replacement(scratch,
         assert await db.get_account_key("new") == "key-3"
 
     with pytest.raises(RuntimeError, match="Firecrawl accounts use external IDs"):
-        await _alembic(scratch, "downgrade", "176")
+        await alembic_run(scratch, "downgrade", "176")
     assert await db.get_account_key("new") == "key-3"

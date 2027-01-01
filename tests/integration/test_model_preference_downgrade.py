@@ -18,17 +18,9 @@ import psycopg
 import pytest
 import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _recreate,
-    _uri,
-)
+from tests.integration.migration_support import alembic_run, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-#: Its own database, because this test downgrades the schema and the shared one
-#: is session-scoped: every table the suite relies on would go with it.
-SCRATCH_DB = "langalpha_migration_roundtrip"
 
 #: The rows, keyed by what makes each one interesting. ``profiles`` and
 #: ``prompt_guidance`` are the settings 034 did not lift out of the old column,
@@ -66,11 +58,9 @@ async def _rows(uri: str, columns: str) -> dict[str, Any]:
 @pytest_asyncio.fixture(scope="module")
 async def round_trip() -> RoundTrip:
     """Seed at 034, roll back to 033, roll forward again; snapshot each stop."""
-    uri = _uri(SCRATCH_DB)
-
-    await _recreate(SCRATCH_DB, create=True)
-    try:
-        await _alembic(uri, "upgrade", "034")
+    # This downgrades the schema, which the suite's shared database cannot survive.
+    async with scratch_database() as uri:
+        await alembic_run(uri, "upgrade", "034")
 
         async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
             for user_id, (model_pref, other_pref) in SEED.items():
@@ -85,10 +75,10 @@ async def round_trip() -> RoundTrip:
                 )
         seeded_at = await _rows(uri, "updated_at")
 
-        await _alembic(uri, "downgrade", "033")
+        await alembic_run(uri, "downgrade", "033")
         after_downgrade = await _rows(uri, "other_preference, updated_at")
 
-        await _alembic(uri, "upgrade", "034")
+        await alembic_run(uri, "upgrade", "034")
         after_reupgrade = await _rows(uri, "model_preference, other_preference")
 
         async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
@@ -100,8 +90,6 @@ async def round_trip() -> RoundTrip:
             column = await cur.fetchone()
 
         yield RoundTrip(seeded_at, after_downgrade, after_reupgrade, column)
-    finally:
-        await _recreate(SCRATCH_DB, create=False)
 
 
 class TestDowngrade:

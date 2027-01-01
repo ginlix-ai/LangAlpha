@@ -10,8 +10,7 @@ from __future__ import annotations
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_117_legacy_annotations_to_layers_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -29,8 +28,8 @@ async def _choose(uri: str, user: str, mode: str) -> None:
         await conn.execute("UPDATE claude_code_custody SET mode = %s WHERE user_id = %s", (mode, user))
 
 
-async def test_the_api_key_choice_reads_as_local_and_cannot_be_written_until_rolled_back(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "112")
+async def test_the_api_key_choice_reads_as_local_and_cannot_be_written_until_rolled_back(scratch):
+    await alembic_run(scratch, "upgrade", "112")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as conn:
         for user, mode in CHOICES.items():
             await conn.execute("INSERT INTO users (user_id, email) VALUES (%s, %s)", (user, f"{user}@example.com"))
@@ -39,7 +38,7 @@ async def test_the_api_key_choice_reads_as_local_and_cannot_be_written_until_rol
                 (user, mode, *(("2026-11-01T00:00:00+00:00", "terms") if user == "user-113-blocked" else (None, None))),
             )
 
-    await _alembic(scratch, "upgrade", "113")
+    await alembic_run(scratch, "upgrade", "113")
     assert await _modes(scratch) == {
         "user-113-key": ("local", False), "user-113-blocked": ("local", True),
         "user-113-stored": ("stored", False), "user-113-local": ("local", False),
@@ -47,9 +46,9 @@ async def test_the_api_key_choice_reads_as_local_and_cannot_be_written_until_rol
     with pytest.raises(psycopg.errors.CheckViolation):
         await _choose(scratch, "user-113-local", "api_key")
 
-    await _alembic(scratch, "downgrade", "112")
+    await alembic_run(scratch, "downgrade", "112")
     await _choose(scratch, "user-113-local", "api_key")
     assert (await _modes(scratch))["user-113-local"] == ("api_key", False)
     await _choose(scratch, "user-113-local", "local")
-    await _alembic(scratch, "upgrade", "113")
+    await alembic_run(scratch, "upgrade", "113")
     assert (await _modes(scratch))["user-113-stored"] == ("stored", False)

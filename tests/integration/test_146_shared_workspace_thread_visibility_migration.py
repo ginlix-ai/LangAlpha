@@ -18,8 +18,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -59,8 +58,8 @@ async def _state(c) -> dict[str, tuple]:
     return {r[0]: tuple(r[1:]) for r in rows}
 
 
-async def test_146_up_down_up(scratch, monkeypatch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "145")
+async def test_146_up_down_up(scratch, monkeypatch):
+    await alembic_run(scratch, "upgrade", "145")
     shared_ws, own_ws = uuid.uuid4(), uuid.uuid4()
     holder = f"shared-{shared_ws}"
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
@@ -97,7 +96,7 @@ async def test_146_up_down_up(scratch, monkeypatch):  # noqa: F811
         "gone-in-shared": (True, None, False),
         "maya-own": (None, None, True),
     }
-    await _alembic(scratch, "upgrade", "146")
+    await alembic_run(scratch, "upgrade", "146")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _state(c) == expected
         # The key is validated, not left NOT VALID.
@@ -112,18 +111,18 @@ async def test_146_up_down_up(scratch, monkeypatch):  # noqa: F811
         assert (await _state(c))["new"] == (None, None, True)
 
     with pytest.raises(RuntimeError, match=r"1 thread\(s\) in 1 shared workspace\(s\)"):
-        await _alembic(scratch, "downgrade", "145")
+        await alembic_run(scratch, "downgrade", "145")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _columns(c) == {"workspace_shared_at", "workspace_shared_by"}
 
     monkeypatch.setenv("MIGRATION_146_DOWNGRADE_SHOWS_PRIVATE_THREADS", "1")
-    await _alembic(scratch, "downgrade", "145")
+    await alembic_run(scratch, "downgrade", "145")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _columns(c) == set()
         assert await _key_validated(c) is None
         assert (await (await c.execute("SELECT count(*) FROM conversation_threads")).fetchone())[0] == 5
 
-    await _alembic(scratch, "upgrade", "146")
+    await alembic_run(scratch, "upgrade", "146")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _columns(c) == {"workspace_shared_at", "workspace_shared_by"}
         assert await _state(c) == {**expected, "new": (True, STARTERS[1], False)}

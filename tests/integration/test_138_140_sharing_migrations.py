@@ -14,8 +14,8 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import _tables, scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
+from tests.integration.test_141_shared_workspaces_migration import _tables
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -39,8 +39,8 @@ async def _keys(c) -> set[str]:
     return {r[0] for r in rows}
 
 
-async def test_138_to_140_up_down_up(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "137")
+async def test_138_to_140_up_down_up(scratch):
+    await alembic_run(scratch, "upgrade", "137")
     ws, thread, artifact = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await c.execute("INSERT INTO users (user_id, email) VALUES ('u-137', 'u@example.com')")
@@ -59,7 +59,7 @@ async def test_138_to_140_up_down_up(scratch):  # noqa: F811
             (ws, artifact),
         )
 
-    await _alembic(scratch, "upgrade", "140")
+    await alembic_run(scratch, "upgrade", "140")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert (await (await c.execute("SELECT audience FROM share_links")).fetchone()) == (None,)
         assert await _keys(c) == set(KEYS)
@@ -90,7 +90,7 @@ async def test_138_to_140_up_down_up(scratch):  # noqa: F811
             )
         assert "org_library_item_id" in await _columns(c, "user_skills")
 
-    await _alembic(scratch, "downgrade", "137")
+    await alembic_run(scratch, "downgrade", "137")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "org_library_items" not in await _tables(c)
         assert "audience" not in await _columns(c, "share_links")
@@ -99,7 +99,7 @@ async def test_138_to_140_up_down_up(scratch):  # noqa: F811
         row = await (await c.execute("SELECT code, shared_at IS NOT NULL FROM share_links")).fetchone()
         assert row == ("c126aaaaaaaa", True)
 
-    await _alembic(scratch, "upgrade", "140")
+    await alembic_run(scratch, "upgrade", "140")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "org_library_items" in await _tables(c)
         assert await _keys(c) == set(KEYS)

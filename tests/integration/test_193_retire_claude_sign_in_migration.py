@@ -14,7 +14,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_113_claude_code_no_api_key_migration import _alembic, scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -130,11 +130,11 @@ async def _one(conn, sql: str, *params):
     return row[0] if row else None
 
 
-async def test_the_sign_in_and_every_choice_made_on_it_go(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "192")
+async def test_the_sign_in_and_every_choice_made_on_it_go(scratch):
+    await alembic_run(scratch, "upgrade", "192")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as conn:
         ids = await _seed(conn)
-    await _alembic(scratch, "upgrade", "193")
+    await alembic_run(scratch, "upgrade", "193")
 
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as conn:
         tokens = await (await conn.execute("SELECT user_id, provider FROM user_oauth_tokens ORDER BY 1, 2")).fetchall()
@@ -173,7 +173,7 @@ async def test_the_sign_in_and_every_choice_made_on_it_go(scratch):  # noqa: F81
             assert (thread, shared_thread, bot, automation, fields.get("model")) == (kept,) * 5, user
             assert fields["effort"] == "high"
 
-    await _alembic(scratch, "downgrade", "192")
+    await alembic_run(scratch, "downgrade", "192")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as conn:
         assert not await _one(
             conn, "SELECT COUNT(*) FROM user_preferences WHERE other_preference ? 'claude_sign_in_retired'"

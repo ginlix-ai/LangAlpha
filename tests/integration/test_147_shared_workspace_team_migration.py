@@ -14,8 +14,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -36,8 +35,8 @@ async def _shape(c) -> tuple[set[str], set[str], int]:
     return {r[0] for r in cols}, {r[0] for r in checks}, index[0]
 
 
-async def test_147_up_down_up(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "146")
+async def test_147_up_down_up(scratch):
+    await alembic_run(scratch, "upgrade", "146")
     ws = uuid.uuid4()
     holder = f"shared-{ws}"
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
@@ -53,7 +52,7 @@ async def test_147_up_down_up(scratch):  # noqa: F811
             (ws, holder),
         )
 
-    await _alembic(scratch, "upgrade", "147")
+    await alembic_run(scratch, "upgrade", "147")
     shape = (
         {"team_id", "team_since"},
         {"shared_workspaces_team_since", "shared_workspaces_team_or_everyone"},
@@ -70,11 +69,11 @@ async def test_147_up_down_up(scratch):  # noqa: F811
             await c.execute("UPDATE shared_workspaces SET team_id = 't'")
         await c.execute("UPDATE shared_workspaces SET team_id = 't', team_since = now()")
 
-    await _alembic(scratch, "downgrade", "146")
+    await alembic_run(scratch, "downgrade", "146")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _shape(c) == (set(), set(), 0)
         assert (await (await c.execute("SELECT count(*) FROM shared_workspaces")).fetchone())[0] == 1
 
-    await _alembic(scratch, "upgrade", "147")
+    await alembic_run(scratch, "upgrade", "147")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _shape(c) == shape

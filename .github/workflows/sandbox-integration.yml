@@ -50,6 +50,7 @@ on:
       - tests/conftest.py
       - tests/computer_manager_patch.py
       - tests/integration/conftest.py
+      - tests/integration/migration_support.py
       - tests/integration/sandbox/**
       - tests/integration/test_message_hot_path.py
       - .github/workflows/sandbox-integration.yml

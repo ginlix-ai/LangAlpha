@@ -8,27 +8,15 @@ beside the first, downgrades (the documented rollback) and upgrades again.
 
 from __future__ import annotations
 
-import tempfile
 import uuid
-from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _execute,
-    _fetch,
-    _recreate,
-    _uri,
-)
+from tests.integration.migration_support import alembic_run, execute, fetch, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-#: Its own database: this test downgrades the schema, which the shared
-#: session-scoped one cannot survive.
-SCRATCH_DB = "langalpha_migration_075"
 
 USER = "user-075-a"
 WORKSPACE = str(uuid.uuid4())
@@ -70,31 +58,31 @@ def _seed() -> list[tuple[str, tuple]]:
 
 
 async def _read(uri: str) -> dict[str, Any]:
-    pk = await _fetch(
+    pk = await fetch(
         uri,
         "SELECT a.attname FROM pg_index i"
         " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)"
         " WHERE i.indrelid = 'platform_secret_rollouts'::regclass AND i.indisprimary"
         " ORDER BY array_position(i.indkey::int2[], a.attnum)",
     )
-    sequence = (await _fetch(
+    sequence = (await fetch(
         uri, "SELECT to_regclass('platform_secret_generation_seq') IS NOT NULL",
     ))[0][0]
     state: dict[str, Any] = {
         "pk": [row[0] for row in pk],
         "sequence": None,
-        "rows": sorted(await _fetch(
+        "rows": sorted(await fetch(
             uri,
             "SELECT provider, secret_key, generation, provider_secret_id"
             " FROM platform_secret_rollouts",
         )),
-        "versions": dict(await _fetch(
+        "versions": dict(await fetch(
             uri, "SELECT computer_id::text, platform_secret_version FROM computers",
         )),
     }
     if sequence:
         # Read without consuming: (next value, whether it was already handed out).
-        state["sequence"] = (await _fetch(
+        state["sequence"] = (await fetch(
             uri, "SELECT last_value, is_called FROM platform_secret_generation_seq",
         ))[0]
     return state
@@ -102,40 +90,31 @@ async def _read(uri: str) -> dict[str, Any]:
 
 @pytest_asyncio.fixture(scope="module")
 async def run() -> dict[str, Any]:
-    uri = _uri(SCRATCH_DB)
-
-    await _recreate(SCRATCH_DB, create=True)
     out: dict[str, Any] = {}
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            # Earlier migrations read the bundled servers; keep them as shipped.
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            await _alembic(uri, "upgrade", "074")
-            await _execute(uri, _seed())
-            out["before"] = await _read(uri)
+    # This downgrades the schema, which the suite's shared database cannot survive.
+    async with scratch_database() as uri:
+        await alembic_run(uri, "upgrade", "074")
+        await execute(uri, _seed())
+        out["before"] = await _read(uri)
 
-            await _alembic(uri, "upgrade", "075")
-            out["up"] = await _read(uri)
+        await alembic_run(uri, "upgrade", "075")
+        out["up"] = await _read(uri)
 
-            # What a second kind's registration writes: the same secret key
-            # beside the first kind's, at the generation the sequence issues.
-            generation = (await _fetch(
-                uri, "SELECT nextval('platform_secret_generation_seq')",
-            ))[0][0]
-            out["issued"] = generation
-            await _execute(uri, [_rollout("FMP_API_KEY", "e2b", generation)])
-            out["both"] = await _read(uri)
+        # What a second kind's registration writes: the same secret key
+        # beside the first kind's, at the generation the sequence issues.
+        generation = (await fetch(
+            uri, "SELECT nextval('platform_secret_generation_seq')",
+        ))[0][0]
+        out["issued"] = generation
+        await execute(uri, [_rollout("FMP_API_KEY", "e2b", generation)])
+        out["both"] = await _read(uri)
 
-            await _alembic(uri, "downgrade", "074")
-            out["down"] = await _read(uri)
+        await alembic_run(uri, "downgrade", "074")
+        out["down"] = await _read(uri)
 
-            await _alembic(uri, "upgrade", "075")
-            out["again"] = await _read(uri)
+        await alembic_run(uri, "upgrade", "075")
+        out["again"] = await _read(uri)
         yield out
-    finally:
-        await _recreate(SCRATCH_DB, create=False)
 
 
 class TestUpgrade:

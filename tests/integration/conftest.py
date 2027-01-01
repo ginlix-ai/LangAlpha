@@ -29,6 +29,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from harness.core.sandbox.runtime import SandboxHostUnavailableError
+from tests.integration.migration_support import build_db_uri, scratch  # noqa: F401 - scratch is a fixture
 
 
 # ---------------------------------------------------------------------------
@@ -424,24 +425,6 @@ _ALL_TABLES = [
 _TRUNCATE_ALL = f"TRUNCATE TABLE {', '.join(_ALL_TABLES)} CASCADE"
 
 
-def _build_db_uri() -> str:
-    """Build PostgreSQL connection string from env vars (CI-compatible defaults).
-
-    Uses TEST_DB_* env vars so the app's .env (which sets DB_HOST to
-    host.docker.internal for Docker networking) does not bleed into tests
-    that run on the host machine.
-    """
-    host = os.getenv("TEST_DB_HOST", "localhost")
-    port = os.getenv("TEST_DB_PORT", "5432")
-    name = os.getenv("TEST_DB_NAME", "langalpha_test")
-    user = os.getenv("TEST_DB_USER", "postgres")
-    password = os.getenv("TEST_DB_PASSWORD", "postgres")
-    # Deliberately not DB_SSLMODE — reading it would let a production-shaped .env
-    # dictate test TLS policy, which is what TEST_DB_* exists to prevent.
-    sslmode = os.getenv("TEST_DB_SSLMODE", "prefer")
-    return f"postgresql://{user}:{password}@{host}:{port}/{name}?sslmode={sslmode}"
-
-
 async def _run_alembic_upgrade(db_uri: str) -> None:
     """Run every migration chain against the given database URI: the base's,
     then each pack's, as ``python -m src.packs.migrate upgrade`` does, so the
@@ -465,7 +448,7 @@ async def _run_alembic_upgrade(db_uri: str) -> None:
 @pytest.fixture(scope="session")
 def test_db_uri() -> str:
     """Build and return the test database URI."""
-    return _build_db_uri()
+    return build_db_uri()
 
 
 @pytest_asyncio.fixture(scope="session")

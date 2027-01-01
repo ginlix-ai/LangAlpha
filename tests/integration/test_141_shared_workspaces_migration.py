@@ -14,8 +14,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_117_legacy_annotations_to_layers_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -45,8 +44,8 @@ async def _key(c) -> bool:
     return row is not None
 
 
-async def test_141_up_down_up(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "140")
+async def test_141_up_down_up(scratch):
+    await alembic_run(scratch, "upgrade", "140")
     ws, thread, shared_ws = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await c.execute("INSERT INTO users (user_id, email) VALUES ('u-140', 'u@example.com')")
@@ -60,7 +59,7 @@ async def test_141_up_down_up(scratch):  # noqa: F811
             (thread, ws),
         )
 
-    await _alembic(scratch, "upgrade", "141")
+    await alembic_run(scratch, "upgrade", "141")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert {"shared_workspaces", "shared_workspace_members"} <= await _tables(c)
         assert await _key(c)
@@ -100,12 +99,12 @@ async def test_141_up_down_up(scratch):  # noqa: F811
 
     # A live shared workspace keeps the rollback from orphaning its rows.
     with pytest.raises(Exception, match="shared workspaces exist"):
-        await _alembic(scratch, "downgrade", "140")
+        await alembic_run(scratch, "downgrade", "140")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "shared_workspaces" in await _tables(c)
         await c.execute("UPDATE workspaces SET status = 'deleted' WHERE workspace_id = %s", (shared_ws,))
 
-    await _alembic(scratch, "downgrade", "140")
+    await alembic_run(scratch, "downgrade", "140")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert not {"shared_workspaces", "shared_workspace_members"} & await _tables(c)
         assert not await _has_created_by(c)
@@ -113,7 +112,7 @@ async def test_141_up_down_up(scratch):  # noqa: F811
         row = await (await c.execute("SELECT count(*) FROM conversation_threads")).fetchone()
         assert row == (1,)
 
-    await _alembic(scratch, "upgrade", "141")
+    await alembic_run(scratch, "upgrade", "141")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert {"shared_workspaces", "shared_workspace_members"} <= await _tables(c)
         assert await _has_created_by(c) and await _key(c)

@@ -21,8 +21,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 from tests.unit.migrations.test_173_thread_handles import _load as _migration
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -96,8 +95,8 @@ async def _pool_on(uri: str):
         yield
 
 
-async def test_a_thread_whose_starter_is_gone_gets_its_holders_handle(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "172")
+async def test_a_thread_whose_starter_is_gone_gets_its_holders_handle(scratch):
+    await alembic_run(scratch, "upgrade", "172")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed(c)
         gone = await _thread(c, ids["shared"], "NVDA gross margins", GONE)
@@ -107,7 +106,7 @@ async def test_a_thread_whose_starter_is_gone_gets_its_holders_handle(scratch): 
 
     # Before the fix this raised a foreign-key violation on ``gone``, every
     # time it was run.
-    await _alembic(scratch, "upgrade", "173")
+    await alembic_run(scratch, "upgrade", "173")
 
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         filed = await _filed(c)
@@ -136,8 +135,8 @@ async def test_a_thread_whose_starter_is_gone_gets_its_holders_handle(scratch): 
         assert await _filed(c) == filed
 
 
-async def test_the_app_writer_files_a_gone_starters_thread_under_the_holder(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "173")
+async def test_the_app_writer_files_a_gone_starters_thread_under_the_holder(scratch):
+    await alembic_run(scratch, "upgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed(c)
         gone = await _thread(c, ids["shared"], "NVDA gross margins", GONE)
@@ -191,8 +190,8 @@ def _engine(uri: str):
     )
 
 
-async def test_the_backfill_skips_what_goes_between_its_read_and_its_write(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "173")
+async def test_the_backfill_skips_what_goes_between_its_read_and_its_write(scratch):
+    await alembic_run(scratch, "upgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed(c)
         lee = "u-173-lee"
@@ -221,8 +220,8 @@ async def test_the_backfill_skips_what_goes_between_its_read_and_its_write(scrat
     assert sum(t in filed for t in crowded) == 1
 
 
-async def test_a_batch_that_times_out_on_a_lock_is_tried_again(scratch, monkeypatch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "173")
+async def test_a_batch_that_times_out_on_a_lock_is_tried_again(scratch, monkeypatch):
+    await alembic_run(scratch, "upgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed(c)
         thread = await _thread(c, ids["own"], "Locked a while", MAYA)
@@ -265,10 +264,10 @@ async def test_a_batch_that_times_out_on_a_lock_is_tried_again(scratch, monkeypa
         assert module.backfill(bind)["given"] == 1
 
 
-async def test_a_listings_handles_are_read_together_the_callers_own_first(scratch):  # noqa: F811
+async def test_a_listings_handles_are_read_together_the_callers_own_first(scratch):
     """What ``reaching`` rests on: a handle two people drew names the
     caller's own thread, and one two others drew names neither."""
-    await _alembic(scratch, "upgrade", "173")
+    await alembic_run(scratch, "upgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed(c)
         await c.execute("INSERT INTO users (user_id) VALUES ('u-173-ben')")

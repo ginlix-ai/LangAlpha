@@ -13,28 +13,17 @@ from __future__ import annotations
 import json
 import logging
 import logging.config
-import tempfile
 import uuid
-from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _execute,
-    _fetch,
-    _recreate,
-    _uri,
-)
+from tests.integration.migration_support import alembic_run, execute, fetch, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-#: Its own database: this test downgrades the schema, which the shared
-#: session-scoped one cannot survive.
-SCRATCH_DB = "langalpha_migration_055"
 KEY = "test-byok-key"
 
 U1, U2 = "user-055-a", "user-055-b"
@@ -148,7 +137,7 @@ def _seed() -> list[tuple[str, tuple]]:
 
 
 async def _off(uri: str) -> dict[str, set[str]]:
-    rows = await _fetch(
+    rows = await fetch(
         uri,
         "SELECT workspace_id, name FROM workspace_mcp_servers "
         "WHERE source = 'user' AND NOT enabled",
@@ -160,7 +149,7 @@ async def _off(uri: str) -> dict[str, set[str]]:
 
 
 async def _servers(uri: str) -> dict[str, tuple[bool, bool, dict]]:
-    rows = await _fetch(
+    rows = await fetch(
         uri,
         "SELECT name, enabled, enabled_in_new_workspaces, headers "
         "FROM user_mcp_servers WHERE user_id = %s",
@@ -170,7 +159,7 @@ async def _servers(uri: str) -> dict[str, tuple[bool, bool, dict]]:
 
 
 async def _vault(uri: str) -> dict[str, str]:
-    rows = await _fetch(
+    rows = await fetch(
         uri,
         "SELECT name, pgp_sym_decrypt(value, %s) FROM user_vault_secrets "
         "WHERE user_id = %s",
@@ -180,7 +169,7 @@ async def _vault(uri: str) -> dict[str, str]:
 
 
 async def _workspace_columns(uri: str) -> dict[str, tuple[Any, ...]]:
-    rows = await _fetch(
+    rows = await fetch(
         uri, "SELECT workspace_id, config, mcp_config_version, updated_at FROM workspaces"
     )
     return {LABEL.get(str(r[0]), str(r[0])): r[1:] for r in rows}
@@ -189,7 +178,7 @@ async def _workspace_columns(uri: str) -> dict[str, tuple[Any, ...]]:
 async def _new_workspace(uri: str, user_id: str, name: str) -> str:
     """Inserted the way the previous build does: no selection call after it."""
     workspace_id = str(uuid.uuid4())
-    await _execute(uri, [(
+    await execute(uri, [(
         "INSERT INTO workspaces (workspace_id, user_id, name, name_key) "
         "VALUES (%s, %s, %s, %s)",
         (workspace_id, user_id, name, name.lower()),
@@ -209,20 +198,15 @@ class _Records(logging.Handler):
 
 @pytest_asyncio.fixture(scope="module")
 async def run() -> dict[str, Any]:
-    uri = _uri(SCRATCH_DB)
-    await _recreate(SCRATCH_DB, create=True)
     out: dict[str, Any] = {}
     records = _Records()
     migration_log = logging.getLogger("alembic.runtime.migration")
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
+    # This downgrades the schema, which the suite's shared database cannot survive.
+    async with scratch_database() as uri:
+        with pytest.MonkeyPatch.context() as mp:
             mp.setenv("BYOK_ENCRYPTION_KEY", KEY)
-            # The bundled servers as shipped, whatever config sits beside the run.
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            await _alembic(uri, "upgrade", "054")
-            await _execute(uri, _seed())
+            await alembic_run(uri, "upgrade", "054")
+            await execute(uri, _seed())
             out["before"] = await _workspace_columns(uri)
 
             # env.py's fileConfig would strip the handler from the logger.
@@ -230,28 +214,28 @@ async def run() -> dict[str, Any]:
                 quiet.setattr(logging.config, "fileConfig", lambda *a, **k: None)
                 migration_log.addHandler(records)
                 try:
-                    await _alembic(uri, "upgrade", "055")
+                    await alembic_run(uri, "upgrade", "055")
                 finally:
                     migration_log.removeHandler(records)
             out["logs"] = records.records
 
             out["servers"] = await _servers(uri)
             out["off"] = await _off(uri)
-            out["builtin"] = await _fetch(
+            out["builtin"] = await fetch(
                 uri,
                 "SELECT workspace_id::text, name FROM workspace_mcp_servers "
                 "WHERE source = 'builtin'",
             )
-            out["local_left"] = await _fetch(
+            out["local_left"] = await fetch(
                 uri, "SELECT count(*) FROM workspace_mcp_servers WHERE source = 'workspace'"
             )
             out["vault"] = await _vault(uri)
-            out["workspace_vault_left"] = await _fetch(
+            out["workspace_vault_left"] = await fetch(
                 uri, "SELECT count(*) FROM workspace_vault_secrets"
             )
             out["schemas"] = {
                 (LABEL[str(ws)], name, digest)
-                for ws, name, digest in await _fetch(
+                for ws, name, digest in await fetch(
                     uri,
                     "SELECT workspace_id, server_name, config_hash "
                     "FROM workspace_mcp_tool_schemas",
@@ -294,7 +278,7 @@ async def run() -> dict[str, Any]:
 
             # Rolled back: the previous build writes its own rows again, then
             # this build upgrades once more.
-            await _alembic(uri, "downgrade", "054")
+            await alembic_run(uri, "downgrade", "054")
             out["rolled_back_writes"] = {
                 "local server": await _sqlstate(
                     uri,
@@ -313,18 +297,16 @@ async def run() -> dict[str, Any]:
             out["new_rolled_back"] = await _new_workspace(uri, U1, "Rolled back")
             out["rolled_back_off"] = await _off(uri)
 
-            await _alembic(uri, "upgrade", "055")
+            await alembic_run(uri, "upgrade", "055")
             out["again_servers"] = await _servers(uri)
             out["again_vault"] = await _vault(uri)
             out["again"] = await _workspace_columns(uri)
             out["triggers"] = {
-                name for (name,) in await _fetch(
+                name for (name,) in await fetch(
                     uri, "SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg_workspace%%'"
                 )
             }
         yield out
-    finally:
-        await _recreate(SCRATCH_DB, create=False)
 
 
 class TestServers:

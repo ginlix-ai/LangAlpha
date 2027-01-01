@@ -16,17 +16,10 @@ from collections.abc import AsyncIterator
 import pytest
 import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _execute,
-    _fetch,
-    _recreate,
-    _uri,
-)
+from tests.integration.migration_support import alembic_run, execute, fetch, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-SCRATCH_DB = "langalpha_migration_059"
 USER = "user-059"
 WORKSPACE = str(uuid.uuid4())
 A, C = "model-a", "model-c"
@@ -164,21 +157,17 @@ def _seed() -> _Seed:
 
 @pytest_asyncio.fixture(scope="module")
 async def models() -> AsyncIterator[dict[str, str | None]]:
-    uri = _uri(SCRATCH_DB)
-    await _recreate(SCRATCH_DB, create=True)
-    try:
-        await _alembic(uri, "upgrade", "058")
+    async with scratch_database() as uri:
+        await alembic_run(uri, "upgrade", "058")
         seed = _seed()
-        await _execute(uri, seed.statements)
-        await _alembic(uri, "upgrade", "059")
+        await execute(uri, seed.statements)
+        await alembic_run(uri, "upgrade", "059")
         label = {v: k for k, v in seed.threads.items()}
-        rows = await _fetch(
+        rows = await fetch(
             uri,
             "SELECT conversation_thread_id::text, llm_model FROM conversation_threads",
         )
         yield {label[thread_id]: model for thread_id, model in rows}
-    finally:
-        await _recreate(SCRATCH_DB, create=False)
 
 
 class TestSeed:

@@ -38,7 +38,7 @@ from src.packs.migrate import (
 )
 from src.server.services import pack_migrations
 from src.server.services.pack_migrations import PackMigrationsBehind, check_pack_migrations
-from tests.integration.conftest import _build_db_uri as _uri
+from tests.integration.migration_support import build_db_uri as _uri
 from tests.unit.migrations import pack_fixture
 
 pytestmark = pytest.mark.integration

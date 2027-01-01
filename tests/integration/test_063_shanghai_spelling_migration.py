@@ -10,29 +10,17 @@ again; and re-runs the upgrade over rows already respelled.
 from __future__ import annotations
 
 import json
-import tempfile
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _execute,
-    _fetch,
-    _recreate,
-    _uri,
-)
+from tests.integration.migration_support import alembic_run, execute, fetch, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-#: Its own database: this test downgrades the schema, which the shared
-#: session-scoped one cannot survive.
-SCRATCH_DB = "langalpha_migration_063"
 
 USER = "user-063-a"
 WORKSPACE = str(uuid.uuid4())
@@ -147,22 +135,22 @@ def _seed() -> list[tuple[str, tuple]]:
 
 
 async def _read(uri: str) -> dict[str, Any]:
-    items = await _fetch(
+    items = await fetch(
         uri,
         "SELECT watchlist_item_id::text, symbol, name, notes, alert_settings, metadata"
         " FROM watchlist_items",
     )
-    lots = await _fetch(
+    lots = await fetch(
         uri,
         "SELECT user_portfolio_id::text, symbol, quantity, average_cost, currency,"
         " notes, metadata, first_purchased_at FROM user_portfolios",
     )
-    annotations = await _fetch(
+    annotations = await fetch(
         uri,
         "SELECT chart_id, symbol, annotation_id, payload FROM chart_annotations"
         " ORDER BY annotation_id",
     )
-    triggers = dict(await _fetch(
+    triggers = dict(await fetch(
         uri, "SELECT automation_id::text, trigger_config->>'symbol' FROM automations",
     ))
     return {
@@ -176,34 +164,26 @@ async def _read(uri: str) -> dict[str, Any]:
 
 @pytest_asyncio.fixture(scope="module")
 async def run() -> dict[str, Any]:
-    uri = _uri(SCRATCH_DB)
-    await _recreate(SCRATCH_DB, create=True)
     out: dict[str, Any] = {}
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            # Earlier migrations read the bundled servers; keep them as shipped.
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            await _alembic(uri, "upgrade", "062")
-            await _execute(uri, _seed())
+    # This downgrades the schema, which the suite's shared database cannot survive.
+    async with scratch_database() as uri:
+        await alembic_run(uri, "upgrade", "062")
+        await execute(uri, _seed())
 
-            await _alembic(uri, "upgrade", "063")
-            out["up"] = await _read(uri)
+        await alembic_run(uri, "upgrade", "063")
+        out["up"] = await _read(uri)
 
-            # Rows already respelled: running the upgrade over them is a no-op.
-            await _alembic(uri, "stamp", "062")
-            await _alembic(uri, "upgrade", "063")
-            out["rerun"] = await _read(uri)
+        # Rows already respelled: running the upgrade over them is a no-op.
+        await alembic_run(uri, "stamp", "062")
+        await alembic_run(uri, "upgrade", "063")
+        out["rerun"] = await _read(uri)
 
-            await _alembic(uri, "downgrade", "062")
-            out["down"] = await _read(uri)
+        await alembic_run(uri, "downgrade", "062")
+        out["down"] = await _read(uri)
 
-            await _alembic(uri, "upgrade", "063")
-            out["again"] = await _read(uri)
+        await alembic_run(uri, "upgrade", "063")
+        out["again"] = await _read(uri)
         yield out
-    finally:
-        await _recreate(SCRATCH_DB, create=False)
 
 
 def _symbols(state: dict[str, Any]) -> set[str]:

@@ -20,7 +20,6 @@ import pytest_asyncio
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
 from tests.integration.test_workspace_bot_chats_db import (  # noqa: F401
     BO,
     CY,
@@ -651,15 +650,15 @@ async def test_a_call_delivered_again_waits_again_and_reads_by_its_new_turn(s): 
 
 
 @pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
-async def test_190_lets_a_post_under_way_finish(scratch, direction):  # noqa: F811
+async def test_190_lets_a_post_under_way_finish(scratch, direction):
     """A post has written its chat's row and locks its bot next, as the
     migration starts: it waits for the post, which never waits for it."""
     import psycopg
 
-    from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
+    from tests.integration.migration_support import alembic_run
 
     start, end = ("189", "190") if direction == "upgrade" else ("190", "189")
-    await _alembic(scratch, "upgrade", start)
+    await alembic_run(scratch, "upgrade", start)
     ws, thread, bot = (str(uuid.uuid4()) for _ in range(3))
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await c.execute("INSERT INTO users (user_id) VALUES (%s)", (CY,))
@@ -680,7 +679,7 @@ async def test_190_lets_a_post_under_way_finish(scratch, direction):  # noqa: F8
             "UPDATE conversation_threads SET updated_at = now() WHERE conversation_thread_id = %s",
             (thread,),
         )
-        migrating = asyncio.create_task(_alembic(scratch, direction, end))
+        migrating = asyncio.create_task(alembic_run(scratch, direction, end))
         await asyncio.sleep(2)
         assert not migrating.done()
         await asyncio.wait_for(
@@ -1432,18 +1431,18 @@ async def test_a_chats_delete_waits_for_a_delivery_being_recorded(s, told, test_
 
 
 @pytest.mark.parametrize("ran", ["all", "bots_left"])
-async def test_190s_downgrade_runs_again_after_it_failed_past_the_threads_columns(scratch, ran):  # noqa: F811
+async def test_190s_downgrade_runs_again_after_it_failed_past_the_threads_columns(scratch, ran):
     import psycopg
 
-    from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
+    from tests.integration.migration_support import alembic_run
 
-    await _alembic(scratch, "upgrade", "190")
-    await _alembic(scratch, "downgrade", "189")
+    await alembic_run(scratch, "upgrade", "190")
+    await alembic_run(scratch, "downgrade", "189")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await c.execute("UPDATE alembic_version SET version_num = '190'")
         if ran == "bots_left":
             await c.execute("ALTER TABLE bots ADD COLUMN llm_model TEXT, ADD COLUMN created_by TEXT")
-    await _alembic(scratch, "downgrade", "189")
+    await alembic_run(scratch, "downgrade", "189")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         left = await (await c.execute(
             "SELECT count(*) FROM information_schema.columns WHERE column_name IN"
@@ -1453,4 +1452,4 @@ async def test_190s_downgrade_runs_again_after_it_failed_past_the_threads_column
             "SELECT count(*) FROM pg_indexes WHERE indexname = 'uq_threads_bot_conversation'"
         )).fetchone()
     assert (left[0], old) == (0, 1)
-    await _alembic(scratch, "upgrade", "190")
+    await alembic_run(scratch, "upgrade", "190")
