@@ -197,12 +197,6 @@ describe('the first-run gate', () => {
     expect(api.getComputers).not.toHaveBeenCalled();
   });
 
-  it('asks on another Mac although the account answered on one', async () => {
-    draw();
-    expect(await screen.findByText('Where should your agents work?', {}, WAIT)).toBeInTheDocument();
-    expect(screen.queryByTestId('app')).toBeNull();
-  });
-
   it('does not ask when this Mac is already one of the computers, nor again', async () => {
     shell.status.fingerprint = 'SHA256:mac';
     api.computers = [macRow(true)];

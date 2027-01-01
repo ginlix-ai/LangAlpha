@@ -79,10 +79,6 @@ vi.mock('@/api/user', () => ({
   uploadAvatar: vi.fn(async () => ({ avatar_url: '' })),
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
-  getUserApiKeys: vi.fn(async () => ({ providers: [] })),
-}));
-
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getHomeWorkspace: vi.fn(async () => ({ workspace_id: 'ws-home' })),
 }));

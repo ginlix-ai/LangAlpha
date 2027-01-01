@@ -122,6 +122,11 @@ beforeEach(() => {
   usageByKey = {};
 });
 
+/** The address bar's query, for a link that is stripped once acted on. */
+function Search() {
+  return <span data-testid="search">{useLocation().search}</span>;
+}
+
 /** The inline confirm under a row; the row's own trash button is also "Delete". */
 /** The open delete questions; the page's folds are groups too. */
 const confirmStrips = () => screen.queryAllByRole('group').filter((el) => el.tagName !== 'DETAILS');
@@ -593,9 +598,6 @@ describe('SecretsManager via the user vault adapter: edit and deep link', () => 
   it('opens the add form prefilled from a "Set up NAME" link, once', async () => {
     // The workspace MCP tab links here for a missing secret; the param is
     // stripped once acted on, so a remount does not reopen the form.
-    function Search() {
-      return <span data-testid="search">{useLocation().search}</span>;
-    }
     renderWithProviders(
       <>
         <PluginSecrets />
@@ -625,9 +627,6 @@ describe('SecretsManager via the user vault adapter: edit and deep link', () => 
       secrets: [userSecret('FIRST_TOKEN'), userSecret('WIND_API_KEY', { description: 'wind' })],
       remaining_slots: 18,
     };
-    function Search() {
-      return <span data-testid="search">{useLocation().search}</span>;
-    }
     renderWithProviders(
       <>
         <PluginSecrets />
@@ -656,9 +655,6 @@ describe('SecretsManager via the user vault adapter: edit and deep link', () => 
   it('keeps `?edit=NAME` through a failed list, for the Retry that lands it', async () => {
     userVaultData = undefined;
     userVaultError = new Error('Request failed with status code 500');
-    function Search() {
-      return <span data-testid="search">{useLocation().search}</span>;
-    }
     const tree = () => (
       <>
         <PluginSecrets />

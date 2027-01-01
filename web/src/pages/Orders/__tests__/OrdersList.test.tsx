@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { OrderAttempt, OrderSummary } from '@/pages/ChatAgent/utils/api';
+import { orderAttempt } from '@/test/factories';
 import { OrdersList } from '../components/OrdersList';
 
 // The row names the broker in the words the chat receipt uses, so it reads the
@@ -27,46 +28,8 @@ const ACCOUNT = '1234567';
 const ID = '11111111-2222-4333-8444-555555555555';
 
 function attempt(overrides: Partial<OrderAttempt> = {}): OrderAttempt {
-  return {
-    attempt_id: ID,
-    thread_id: '33333333-3333-4333-8333-333333333333',
-    workspace_id: null,
-    conversation_response_id: null,
-    vendor: 'moomoo',
-    server: 'moomoo',
-    tool: 'sim_trade_input_order',
-    action: 'place',
-    mode: 'paper',
-    account_ref: ACCOUNT,
-    asset_class: 'equity',
-    order: {
-      asset_class: 'equity',
-      instrument: { kind: 'equity', symbol: 'AAPL', venue: 'US' },
-      side: 'buy',
-      qty: '12',
-      order_type: 'limit',
-      limit_price: '180.50',
-      currency: 'USD',
-      time_in_force: 'day',
-    },
-    status: 'filled',
-    approval_required: true,
-    decided_at: null,
-    decision_message: null,
-    executed_at: null,
-    completed_at: null,
-    vendor_order_id: '900104',
-    filled_qty: null,
-    avg_fill_price: null,
-    fees: null,
-    action_url: null,
-    route: { market: '100' },
-    failure: null,
-    parent_attempt_id: null,
-    created_at: '2026-09-09T06:51:19+00:00',
-    updated_at: '2026-09-09T06:51:20+00:00',
-    ...overrides,
-  };
+  const base = orderAttempt({ attempt_id: ID, account_ref: ACCOUNT });
+  return { ...base, order: { ...base.order, time_in_force: 'day' }, ...overrides };
 }
 
 function draw(orders: OrderAttempt[], { hidden = false, hasMore = false, onOpen = () => {} } = {}) {

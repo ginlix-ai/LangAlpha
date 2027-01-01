@@ -78,14 +78,6 @@ vi.mock('@/api/user', () => ({
   uploadAvatar: vi.fn(async () => ({ avatar_url: '' })),
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
-  getUserApiKeys: vi.fn(async () => ({ providers: [] })),
-  initiateCodexDevice: vi.fn(async () => ({})),
-  pollCodexDevice: vi.fn(async () => ({})),
-  getCodexOAuthStatus: vi.fn(async () => ({ connected: false })),
-  disconnectCodexOAuth: vi.fn(async () => ({})),
-}));
-
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getHomeWorkspace: vi.fn(async () => ({ workspace_id: 'ws-home' })),
 }));

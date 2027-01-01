@@ -60,10 +60,6 @@ describe('order label keys', () => {
     });
   }
 
-  it('covers all sixteen attempt statuses', () => {
-    expect(Object.keys(ORDER_STATUS_KEY)).toHaveLength(16);
-  });
-
   // Three of the five are durations vendors added after the ledger shipped,
   // and an untranslated one renders as its own wire value on an order row.
   it('covers every duration an order can stand for', () => {

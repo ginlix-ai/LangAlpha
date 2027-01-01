@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import { clickRemove } from '@/test/clickRemove';
 import { renderWithProviders } from '@/test/utils';
 import { CLAUDE_CODE_TOKEN_URL } from '@/lib/claudeCode';
 import type { ClaudeCodeSetup, ClaudeCodeState } from '@/api/model';
@@ -58,16 +59,6 @@ const row = () => {
   const group = within(screen.getByRole('dialog', { name: 'Claude Code' })).getByText('Setup token').parentElement as HTMLElement;
   return within(group).getByRole('listitem');
 };
-
-
-/** Remove is a line's button where it is the only action, and the item of
- *  its More actions menu beside any other. */
-function clickRemove(row: HTMLElement) {
-  const more = within(row).queryByRole('button', { name: 'More actions' });
-  if (!more) return fireEvent.click(within(row).getByRole('button', { name: 'Remove' }));
-  fireEvent.keyDown(more, { key: 'Enter' });
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
-}
 
 describe('ModelAccessSection: Claude Code', () => {
   // The expiry lines read against today, so today is fixed.

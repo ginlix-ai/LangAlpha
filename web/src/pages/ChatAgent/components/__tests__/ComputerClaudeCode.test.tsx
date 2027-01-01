@@ -3,7 +3,8 @@
  * which token it uses, and the actions, which the Computers dialog opens.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { clickRemove } from '@/test/clickRemove';
 import { renderWithProviders } from '@/test/utils';
 import type { ClaudeCodeComputer } from '@/api/model';
 import type { MachineActions } from '../computerParts';
@@ -21,16 +22,6 @@ function render() {
   const actions = { claudeCodeToken: vi.fn(), removeClaudeCodeToken: vi.fn() } as unknown as MachineActions;
   const view = renderWithProviders(<ComputerClaudeCode computerId="cmp-mac" actions={actions} />);
   return { ...view, actions };
-}
-
-
-/** Remove is a line's button where it is the only action, and the item of
- *  its More actions menu beside any other. */
-function clickRemove(row: HTMLElement) {
-  const more = within(row).queryByRole('button', { name: 'More actions' });
-  if (!more) return fireEvent.click(within(row).getByRole('button', { name: 'Remove' }));
-  fireEvent.keyDown(more, { key: 'Enter' });
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
 }
 
 describe('ComputerClaudeCode', () => {

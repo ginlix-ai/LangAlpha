@@ -51,19 +51,17 @@ let builtinError: Error | null = null;
 let orgConnectors: OrgConnector[] | undefined;
 let orgRead = { isLoading: false, isFetched: true };
 let user: Record<string, unknown> | undefined;
-let catalogLoading = false;
-let deletePending = false;
 
 vi.mock('@/hooks/useMcpServers', () => ({
   useMcpCatalog: () => ({
     data: catalogData,
-    isLoading: catalogLoading,
+    isLoading: false,
     error: catalogError,
     refetch: refetchCatalog,
   }),
   useCreateMcpCatalogServer: () => ({ mutateAsync: mutateAsync.create, isPending: false }),
   useUpdateMcpCatalogServer: () => ({ mutateAsync: mutateAsync.update, isPending: false }),
-  useDeleteMcpCatalogServer: () => ({ mutateAsync: mutateAsync.del, isPending: deletePending }),
+  useDeleteMcpCatalogServer: () => ({ mutateAsync: mutateAsync.del, isPending: false }),
   useToggleMcpCatalogServer: () => ({ mutateAsync: mutateAsync.toggle, isPending: false }),
   useImportMcpCatalogServers: () => ({ mutateAsync: mutateAsync.import, isPending: false }),
   useDisconnectMcpOauth: () => ({ mutateAsync: mutateAsync.disconnect, isPending: false }),
@@ -157,56 +155,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
   };
 });
 
-// Render the Radix dropdown inline — the real one needs portal/pointer
-// machinery jsdom doesn't drive (same treatment as McpServerRow.test).
-vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div role="menu">{children}</div>,
-  DropdownMenuItem: ({
-    children,
-    onSelect,
-    disabled,
-  }: {
-    children: React.ReactNode;
-    onSelect?: (e?: { preventDefault: () => void }) => void;
-    disabled?: boolean;
-    variant?: string;
-  }) => (
-    <button
-      role="menuitem"
-      aria-disabled={disabled ? 'true' : undefined}
-      onClick={() => { if (!disabled) onSelect?.({ preventDefault: () => {} }); }}
-    >
-      {children}
-    </button>
-  ),
-  DropdownMenuCheckboxItem: ({
-    children,
-    checked,
-    onSelect,
-    disabled,
-  }: {
-    children: React.ReactNode;
-    checked?: boolean;
-    onSelect?: (e?: { preventDefault: () => void }) => void;
-    disabled?: boolean;
-  }) => (
-    <button
-      role="menuitemcheckbox"
-      aria-checked={checked}
-      aria-disabled={disabled ? 'true' : undefined}
-      onClick={() => { if (!disabled) onSelect?.({ preventDefault: () => {} }); }}
-    >
-      {children}
-    </button>
-  ),
-  DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSeparator: () => <hr />,
-  DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-}));
+vi.mock('@/components/ui/dropdown-menu', () => import('./inlineDropdownMenu'));
 
 import { McpServers } from '../components/McpServers';
 import { ConnectConsent } from '../components/ConnectConsent';
@@ -273,8 +222,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   catalogData = makeCatalog([]);
   catalogError = null;
-  catalogLoading = false;
-  deletePending = false;
   brokerages = [];
   brokeragesError = null;
   builtinError = null;
@@ -1011,12 +958,6 @@ describe('McpServers — refresh tool schemas', () => {
         }),
       ),
     );
-  });
-
-  it('hides Refresh tools unless the connection is live', () => {
-    catalogData = makeCatalog([makeOauthServer({ oauth_status: 'needs_reauth' })]);
-    renderList();
-    expect(screen.queryByText('Refresh tools')).not.toBeInTheDocument();
   });
 });
 

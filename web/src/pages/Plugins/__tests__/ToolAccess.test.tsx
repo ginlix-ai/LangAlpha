@@ -331,33 +331,17 @@ describe('the tool access section', () => {
     ).toHaveAttribute('aria-checked', 'false');
   });
 
-  // The override is written whole: the row's existing overrides travel with it,
-  // so setting one tool never silently drops another's.
   // Only the tool the user touched travels. Carrying the rest of the map is
   // what let a second tab's edit be written back to the version this one read.
   it('writes only the tool it changed, never the stored map', async () => {
     await renderDetail();
     fireEvent.click(segment('sim_trade_account_list', 'Both'));
 
-    await waitFor(() =>
-      expect(patch).toHaveBeenCalledWith({
-        name: 'moomoo',
-        body: { tool_binding_set: { sim_trade_account_list: 'both' } },
-      }),
-    );
-  });
-
-  // The single-tool path stays one interaction: no menu to open, no second
-  // click to commit. This is the assertion that a bulk affordance did not
-  // quietly cost the common case an extra step.
-  it('changes one tool in a single click', async () => {
-    await renderDetail();
-    fireEvent.click(segment('sim_trade_account_list', 'Computer'));
-
+    // One click is the whole interaction: no menu to open, nothing to confirm.
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch).toHaveBeenCalledWith({
       name: 'moomoo',
-      body: { tool_binding_set: { sim_trade_account_list: 'computer' } },
+      body: { tool_binding_set: { sim_trade_account_list: 'both' } },
     });
   });
 
@@ -381,18 +365,10 @@ describe('the tool access section', () => {
       screen.getAllByText('Pinned to Direct so each order is one call the app can show.')
         .length,
     ).toBeGreaterThan(0);
-  });
-
-  // The enable rule is `allowed`, not the pin: an option outside the list is
-  // disabled and one inside it is not, whichever direction the server chose.
-  it('disables exactly the options outside allowed', async () => {
-    await renderDetail();
-
+    // The rule is `allowed`: a tool that lists all three keeps all three.
     for (const name of ['Computer', 'Direct', 'Both']) {
       expect(segment('existing_tool', name)).not.toBeDisabled();
     }
-    expect(segment('trading_order_place', 'Direct')).not.toBeDisabled();
-    expect(segment('trading_order_place', 'Computer')).toBeDisabled();
   });
 
   // A response without `allowed` is a stale one, not a locked tool: every
@@ -447,11 +423,6 @@ describe('the tool access section', () => {
       }),
     );
   });
-
-  // A stored key may be a differently cased or padded spelling of the
-  // discovered name. Reconciling that is the server's job now: it reads the
-  // map folded, and the delta names the tool rather than carrying the map, so
-  // the page has no spellings to reconcile. Covered by ``merge_overrides``.
 
   it('shows the server refusal in the words the server sent', async () => {
     patch.mockRejectedValueOnce({

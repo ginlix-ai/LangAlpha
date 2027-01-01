@@ -63,11 +63,9 @@ describe('PluginDialog dismissable', () => {
 
   it('ignores a backdrop click when not dismissable', () => {
     const onClose = vi.fn();
-    const { container } = open(false, onClose);
+    open(false, onClose);
     // The backdrop is the dialog's parent: the fixed inset-0 ground.
     const backdrop = screen.getByRole('dialog').parentElement as HTMLElement;
-    expect(backdrop).toBeTruthy();
-    expect(container).toBeTruthy();
     fireEvent.mouseDown(backdrop);
     fireEvent.mouseUp(backdrop);
     fireEvent.click(backdrop);

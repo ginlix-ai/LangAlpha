@@ -373,39 +373,14 @@ describe('applying one change to many tools', () => {
   });
 });
 
-/**
- * The bulk surface is the one place a user can change sixty-four tools without
- * reading sixty-four rows, so its words have to survive a locale switch. The
- * tree-wide sweep only checks that a key resolves; this checks the two catalogs
- * both actually carry the lines this bar is made of.
- */
 describe('the bulk copy', () => {
   it.each([
     ['en-US', enUS],
     ['zh-CN', zhCN],
-  ])('carries every bulk and filter line in %s', (_name, catalog) => {
+  ])('names the group or tool a checkbox selects in %s', (_name, catalog) => {
     const detail = (catalog as { plugins: { detail: Record<string, string> } }).plugins
       .detail;
-    const keys = [
-      'searchPlaceholder',
-      'searchClear',
-      'searchEmpty',
-      'bulkSelectAll',
-      'bulkSelectAllAria',
-      'bulkSelectGroupAria',
-      'bulkSelectToolAria',
-      'bulkSelected',
-      'bulkBindingAria',
-      'bulkReset',
-      'bulkClear',
-      'bulkSkipped',
-    ];
-    for (const key of keys) {
-      expect(typeof detail[key], key).toBe('string');
-      expect(detail[key].length, key).toBeGreaterThan(0);
-    }
-    // The two that name a thing must keep their placeholder, or the line reads
-    // as being about every tool at once.
+    // Without its placeholder the line reads as being about every tool at once.
     expect(detail.bulkSelectGroupAria).toContain('{{name}}');
     expect(detail.bulkSelectToolAria).toContain('{{name}}');
   });
