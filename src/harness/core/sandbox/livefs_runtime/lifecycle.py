@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,7 +37,8 @@ def package_files() -> list[tuple[str, bytes]]:
     return files
 
 
-def _version(files: list[tuple[str, bytes]]) -> str:
+def version_of(files: Iterable[tuple[str, bytes]]) -> str:
+    """The version a package of *files* is kept under on a machine."""
     digest = hashlib.sha256()
     for name, data in files:
         digest.update(name.encode() + b"\0" + data)
@@ -46,7 +47,7 @@ def _version(files: list[tuple[str, bytes]]) -> str:
 
 def code_version() -> str:
     """What a running daemon is compared against, so a shipped change restarts it."""
-    return _version(package_files())
+    return version_of(package_files())
 
 
 def code_manifest() -> dict[str, str]:

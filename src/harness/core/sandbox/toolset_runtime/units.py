@@ -126,11 +126,6 @@ def validate(raw: object) -> Table:
     return Table(revision, tuple(units))
 
 
-def version(table: Table | None = None) -> str:
-    """*table*'s version, the shipped table's by default."""
-    return (table if table is not None else load()).version
-
-
 def canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
 

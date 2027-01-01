@@ -4,8 +4,6 @@ Tests for SandboxConfig, DockerConfig, and backward-compat config loading.
 Covers:
 - SandboxConfig defaults
 - DockerConfig defaults
-- CoreConfig.daytona property shim
-- AgentConfig.daytona property shim
 - validate_api_keys() conditional on provider
 - create_sandbox_config() with "sandbox" and "daytona" YAML keys
 - SANDBOX_PROVIDER env var override
@@ -82,7 +80,7 @@ class TestDockerConfigDefaults:
 # ---------------------------------------------------------------------------
 
 
-class TestCoreConfigDaytonaShim:
+class TestCoreConfigValidateApiKeys:
     def _make_core(self, **overrides) -> CoreConfig:
         defaults = dict(
             sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="shim-test")),
@@ -93,11 +91,6 @@ class TestCoreConfigDaytonaShim:
         )
         defaults.update(overrides)
         return CoreConfig(**defaults)
-
-    def test_daytona_returns_sandbox_daytona(self):
-        cfg = self._make_core()
-        assert cfg.daytona is cfg.sandbox.daytona
-        assert cfg.daytona.api_key == "shim-test"
 
     def test_validate_api_keys_skips_for_docker(self):
         cfg = self._make_core(

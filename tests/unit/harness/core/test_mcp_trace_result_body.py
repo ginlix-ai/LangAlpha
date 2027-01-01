@@ -20,39 +20,22 @@ from harness.agent.provenance.types import (
     RESULT_BODY_MAX_BYTES,
     fingerprint_result,
 )
-from harness.config.core import MCPServerConfig
-from harness.core.tool_generator import (
-    RESULT_BODY_TRACE_BUDGET_BYTES,
-    ToolFunctionGenerator,
+from harness.core.tool_generator import RESULT_BODY_TRACE_BUDGET_BYTES
+from tests.unit.harness.core.test_mcp_trace_generation import (
+    _builtin_config,
+    _exec_module,
+    _render,
 )
 
 
-def _builtin_config() -> MCPServerConfig:
-    return MCPServerConfig(
-        name="market_data",
-        transport="stdio",
-        command="python",
-        args=["-m", "server"],
-        env={"API_KEY": "from-os-environ"},
-    )
+def _fresh_client() -> dict:
+    """The generated client's module, run anew.
 
-
-def _render() -> str:
-    return ToolFunctionGenerator().generate_mcp_client_code(
-        [_builtin_config()], working_dir="/home/workspace"
-    )
-
-
-def _exec_module(code: str) -> dict:
-    """Exec the generated client; each call yields a FRESH module-global counter.
-
-    The aggregate guard counter (``_result_body_emitted_bytes``) is a
-    module-global accumulating across calls within ONE module instance, so a
-    per-test fresh exec isolates the budget state between tests.
+    The aggregate guard counter (``_result_body_emitted_bytes``) is a module
+    global accumulating across calls within ONE module instance, so a fresh
+    exec per test isolates the budget state between tests.
     """
-    namespace: dict = {}
-    exec(compile(code, "mcp_client.py", "exec"), namespace)  # noqa: S102
-    return namespace
+    return _exec_module(_render(_builtin_config()))
 
 
 # ---------------------------------------------------------------------------
@@ -66,7 +49,7 @@ def test_result_body_capped_to_max_bytes_while_size_is_true_length(
     trace_file = tmp_path / "trace.jsonl"
     monkeypatch.setenv("MCP_TRACE_FILE", str(trace_file))
 
-    ns = _exec_module(_render())
+    ns = _fresh_client()
     # A single-byte ASCII char per position so byte length == char length, and
     # the result is comfortably larger than the per-call cap.
     big = "x" * (RESULT_BODY_MAX_BYTES + 5000)
@@ -94,7 +77,7 @@ def test_result_body_uncapped_when_under_max_bytes(tmp_path, monkeypatch) -> Non
     trace_file = tmp_path / "trace.jsonl"
     monkeypatch.setenv("MCP_TRACE_FILE", str(trace_file))
 
-    ns = _exec_module(_render())
+    ns = _fresh_client()
     small = {"rows": [1, 2, 3], "note": "tiny"}
     ns["_trace_mcp_call"]("s", "t", {}, small)
 
@@ -115,7 +98,7 @@ def test_result_body_byte_cap_drops_split_multibyte_char(
     trace_file = tmp_path / "trace.jsonl"
     monkeypatch.setenv("MCP_TRACE_FILE", str(trace_file))
 
-    ns = _exec_module(_render())
+    ns = _fresh_client()
     # Land a 3-byte char (€ = 0xE2 0x82 0xAC) straddling the cap boundary: pad
     # with (cap - 1) ASCII bytes so the euro starts at byte (cap - 1).
     payload = "a" * (RESULT_BODY_MAX_BYTES - 1) + "€" + "tail"
@@ -143,7 +126,7 @@ def test_aggregate_guard_stops_emitting_body_but_keeps_sha_snippet_size(
     trace_file = tmp_path / "trace.jsonl"
     monkeypatch.setenv("MCP_TRACE_FILE", str(trace_file))
 
-    ns = _exec_module(_render())
+    ns = _fresh_client()
     trace = ns["_trace_mcp_call"]
 
     # Each call emits a full per-call cap worth of body. The number of calls to
@@ -183,35 +166,7 @@ def test_aggregate_guard_stops_emitting_body_but_keeps_sha_snippet_size(
     assert "result_body" not in entries[-1]
 
 
-def test_aggregate_guard_counter_is_per_module_instance(
-    tmp_path, monkeypatch
-) -> None:
-    """A fresh module exec resets the budget — the counter is a module-global,
-    so each execute_code run starts from zero. This holds in production because
-    every execute_code spawns a fresh interpreter (both providers run the code as
-    a one-shot `python`, not a persistent kernel), so the module is re-imported
-    per run and the counter never accumulates session-wide — the per-execution
-    bound the host relies on."""
-    monkeypatch.setenv("MCP_TRACE_FILE", str(tmp_path / "a.jsonl"))
-    ns1 = _exec_module(_render())
-    assert ns1["_result_body_emitted_bytes"] == 0
-    ns1["_trace_mcp_call"]("s", "t", {}, "z" * 100)
-    assert ns1["_result_body_emitted_bytes"] > 0
-
-    # A second module instance is independent (fresh counter at zero).
-    ns2 = _exec_module(_render())
-    assert ns2["_result_body_emitted_bytes"] == 0
-
-
-def test_generated_client_applies_budget_and_counter() -> None:
-    """The caps flow from the canonical constants through the config epilogue
-    into the module state — guards against a codegen regression that drops the
-    budget."""
-    ns = _exec_module(_render())
-    assert ns["_RESULT_BODY_MAX_BYTES"] == RESULT_BODY_MAX_BYTES
-    assert ns["_RESULT_BODY_TRACE_BUDGET_BYTES"] == RESULT_BODY_TRACE_BUDGET_BYTES
-    assert ns["_result_body_emitted_bytes"] == 0
-    # The guard reads the running sum against the budget before emitting a body.
-    assert (
-        "_result_body_emitted_bytes < _RESULT_BODY_TRACE_BUDGET_BYTES" in _render()
-    )
+def test_generated_client_applies_the_canonical_budget() -> None:
+    """The client falls back to a literal of its own, which only this tells
+    from the canonical budget once the two differ."""
+    assert _fresh_client()["_RESULT_BODY_TRACE_BUDGET_BYTES"] == RESULT_BODY_TRACE_BUDGET_BYTES

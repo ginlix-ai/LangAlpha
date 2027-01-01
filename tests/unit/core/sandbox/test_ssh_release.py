@@ -100,6 +100,23 @@ def test_package_sources_are_data_and_computer_overrides_machine(tmp_path):
     assert not (tmp_path / "executed").exists()
 
 
+def _manifest(**over) -> dict:
+    """A release manifest this recipe built, its archives named a to d."""
+    return dict(
+        tools="a" * 64,
+        python="b" * 64,
+        minimal="c" * 64,
+        extra="d" * 64,
+        recipe=bootstrap.recipe_hash(),
+        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
+        full_only_imports=["pandas"],
+        wheels={
+            "minimal": {"mcp-2-py3-none-any.whl": "e" * 64},
+            "extra": {"pandas-3-py3-none-any.whl": "f" * 64},
+        },
+    ) | over
+
+
 def test_profiles_share_packs_and_require_opt_in(tmp_path, monkeypatch):
     import json
     from src.config.ssh_release import profiles_available
@@ -117,20 +134,7 @@ def test_profiles_share_packs_and_require_opt_in(tmp_path, monkeypatch):
     )
     assert runtime_release("arm64").runtime == "a" * 64
     assert not profiles_available("Linux", "arm64")
-    data = dict(
-        tools="a" * 64,
-        python="b" * 64,
-        minimal="c" * 64,
-        extra="d" * 64,
-        recipe=bootstrap.recipe_hash(),
-        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
-        full_only_imports=["pandas"],
-        wheels={
-            "minimal": {"mcp-2-py3-none-any.whl": "e" * 64},
-            "extra": {"pandas-3-py3-none-any.whl": "f" * 64},
-        },
-    )
-    data["sizes"] = {k * 64: 10 for k in "abcdef"}
+    data = _manifest(sizes={k * 64: 10 for k in "abcdef"})
     manifest.write_text(json.dumps({**data, "recipe": "stale"}))
     assert not profiles_available("Linux", "arm64")
     with pytest.raises(ValueError, match="Rebuild"):
@@ -211,14 +215,7 @@ def test_archive_or_individual_estimate_and_shared_runtime(tmp_path, monkeypatch
     monkeypatch.setenv("SSH_RELEASE_DIR", str(tmp_path))
     monkeypatch.delenv("SSH_RELEASE_MIRROR", raising=False)
     tools, python, mini, extra, core, big, small = (c * 64 for c in "abcdef0")
-    data = dict(
-        tools=tools,
-        python=python,
-        minimal=mini,
-        extra=extra,
-        recipe=bootstrap.recipe_hash(),
-        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
-        full_only_imports=["pandas"],
+    data = _manifest(
         wheels={
             "minimal": {"mcp-2-py3-none-any.whl": core},
             "extra": {"big-3-py3-none-any.whl": big, "small-1-py3-none-any.whl": small},
@@ -253,20 +250,7 @@ async def test_preflight_timeout_is_optional(tmp_path, monkeypatch):
 
     monkeypatch.setenv("SSH_RELEASE_DIR", str(tmp_path))
     monkeypatch.delenv("SSH_RELEASE_MIRROR", raising=False)
-    manifest = dict(
-        tools="a" * 64,
-        python="b" * 64,
-        minimal="c" * 64,
-        extra="d" * 64,
-        recipe=bootstrap.recipe_hash(),
-        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
-        full_only_imports=["pandas"],
-        wheels={
-            "minimal": {"mcp-2-py3-none-any.whl": "e" * 64},
-            "extra": {"pandas-3-py3-none-any.whl": "f" * 64},
-        },
-        sizes={k * 64: 123 for k in "abcdef"},
-    )
+    manifest = _manifest(sizes={k * 64: 123 for k in "abcdef"})
     (tmp_path / "linux-x86_64.json").write_text(json.dumps(manifest))
     link = SimpleNamespace(run=AsyncMock(side_effect=TimeoutError))
     assert await preflight(link, "x86_64") is None

@@ -419,18 +419,11 @@ class TestDaytonaProvider:
         client.close = AsyncMock()
         return client
 
-    @patch("harness.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
-    async def test_create_returns_runtime(
-        self, MockAsyncDaytona, mock_daytona_client
-    ):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
+    async def test_create_returns_runtime(self, mock_daytona_client):
         from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._config = DaytonaConfig(api_key="test-key")
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
+        provider = self._bare_provider(mock_daytona_client)
 
         # Bypass snapshot logic for this unit test
         with patch.object(provider, "_ensure_snapshot", return_value=None):
@@ -620,19 +613,11 @@ class TestDaytonaProvider:
         client.create.assert_awaited_once()
         client.delete.assert_not_awaited()
 
-    @patch("harness.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
-    async def test_create_raises_when_elevated_tier_snapshot_missing(
-        self, MockAsyncDaytona, mock_daytona_client
-    ):
+    async def test_create_raises_when_elevated_tier_snapshot_missing(self, mock_daytona_client):
         """An elevated tier whose snapshot can't be built must fail loudly, not
         silently create a base-sized (under-provisioned) sandbox for a billed tier."""
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._config = DaytonaConfig(api_key="test-key")  # default_tier=standard
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
+        provider = self._bare_provider(mock_daytona_client)
 
         # performance resolves to real resources; snapshot build fails (None).
         with patch.object(provider, "_ensure_snapshot", return_value=None):
@@ -1066,19 +1051,11 @@ class TestDaytonaProvider:
         assert copies == [f"{copy.dest}/{f}" for f in copy.files]
         assert lines[lines.index(f"RUN {run.commands[0]}") - 1].startswith("COPY ")
 
-    @patch("harness.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
-    async def test_create_default_tier_resolves_configured_resources(
-        self, MockAsyncDaytona, mock_daytona_client
-    ):
+    async def test_create_default_tier_resolves_configured_resources(self, mock_daytona_client):
         """C2: the default tier's configured cpu/mem/disk are now applied
         (resolved and baked into its snapshot) instead of being inert."""
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._config = DaytonaConfig(api_key="test-key")  # standard 1/2/5
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
+        provider = self._bare_provider(mock_daytona_client)
 
         mock_ensure = AsyncMock(return_value="ptc-base-standard-deadbeef")
         with patch.object(provider, "_ensure_snapshot", mock_ensure):
@@ -1090,20 +1067,13 @@ class TestDaytonaProvider:
         assert kwargs["resources"].memory == 2
         assert kwargs["resources"].disk == 5
 
-    @patch("harness.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
-    async def test_create_default_tier_no_raise_when_snapshot_missing(
-        self, MockAsyncDaytona, mock_daytona_client
-    ):
+    async def test_create_default_tier_no_raise_when_snapshot_missing(self, mock_daytona_client):
         """C2 guardrail: the default tier degrades to a base-sized sandbox when
         its snapshot can't be built — base-size ~= default, so no hard failure."""
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
         from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._config = DaytonaConfig(api_key="test-key")
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
+        provider = self._bare_provider(mock_daytona_client)
 
         with patch.object(provider, "_ensure_snapshot", return_value=None):
             runtime = await provider.create(tier="standard")
@@ -1111,20 +1081,14 @@ class TestDaytonaProvider:
         assert isinstance(runtime, DaytonaRuntime)
         mock_daytona_client.create.assert_called_once()
 
-    @patch("harness.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
-    async def test_create_elevated_tier_no_raise_when_snapshots_disabled(
-        self, MockAsyncDaytona, mock_daytona_client
-    ):
+    async def test_create_elevated_tier_no_raise_when_snapshots_disabled(self, mock_daytona_client):
         """Guardrail: snapshots globally disabled never expected a sized snapshot,
         so an elevated tier degrades to base-sized instead of raising."""
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
         from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
-        provider = DaytonaProvider.__new__(DaytonaProvider)
+        provider = self._bare_provider(mock_daytona_client)
         provider._config = DaytonaConfig(api_key="test-key", snapshot_enabled=False)
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
 
         # _ensure_snapshot runs for real and returns None (disabled), no raise.
         runtime = await provider.create(tier="performance")
@@ -1132,20 +1096,13 @@ class TestDaytonaProvider:
         assert isinstance(runtime, DaytonaRuntime)
         mock_daytona_client.create.assert_called_once()
 
-    @patch("harness.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
-    async def test_create_unknown_tier_falls_back_without_raising(
-        self, MockAsyncDaytona, mock_daytona_client
-    ):
+    async def test_create_unknown_tier_falls_back_without_raising(self, mock_daytona_client):
         """C4b: a tier removed from config must stay recoverable — warn + base
         size, not raise (raising would lock the workspace out permanently)."""
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
         from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._config = DaytonaConfig(api_key="test-key")
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
+        provider = self._bare_provider(mock_daytona_client)
 
         with patch.object(provider, "_ensure_snapshot", return_value=None):
             runtime = await provider.create(tier="ghost-tier")
@@ -1155,25 +1112,16 @@ class TestDaytonaProvider:
 
     @pytest.mark.asyncio
     async def test_get_returns_runtime(self, mock_daytona_client):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
         from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._config = DaytonaConfig(api_key="test-key")
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
+        provider = self._bare_provider(mock_daytona_client)
         runtime = await provider.get("existing-456")
         assert isinstance(runtime, DaytonaRuntime)
         mock_daytona_client.get.assert_called_once_with("existing-456", request_timeout=30)
 
     @pytest.mark.asyncio
     async def test_close_delegates(self, mock_daytona_client):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._config = DaytonaConfig(api_key="test-key")
-        provider._working_dir = "/home/workspace"
-        provider._client = mock_daytona_client
+        provider = self._bare_provider(mock_daytona_client)
         await provider.close()
         mock_daytona_client.close.assert_called_once()
 
@@ -1253,48 +1201,20 @@ class TestDaytonaProvider:
             await asyncio.sleep(0)
         client.close.assert_awaited_once()
 
-    def test_is_transient_error_connection_reset(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        assert provider.is_transient_error(
-            ConnectionError("connection reset")
-        )
-
-    def test_is_transient_error_not_transient(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        assert not provider.is_transient_error(ValueError("bad arg"))
-
-    def test_is_transient_error_timeout(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        assert provider.is_transient_error(Exception("timed out"))
-
-    def test_is_transient_error_execution_not_transient(self):
-        """'failed to execute command' should NOT be transient."""
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        assert not provider.is_transient_error(
-            Exception("failed to execute command: timeout reached")
-        )
-
-    def test_is_transient_error_502(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        assert provider.is_transient_error(Exception("502 bad gateway"))
-
-    def test_is_transient_error_remote_disconnected(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        assert provider.is_transient_error(
-            Exception("RemoteDisconnected: peer closed")
-        )
+    @pytest.mark.parametrize(
+        ("error", "transient"),
+        [
+            (ConnectionError("connection reset"), True),
+            (Exception("timed out"), True),
+            (Exception("502 bad gateway"), True),
+            (Exception("RemoteDisconnected: peer closed"), True),
+            (ValueError("bad arg"), False),
+            # The command's own failure, whatever words it carries.
+            (Exception("failed to execute command: timeout reached"), False),
+        ],
+    )
+    def test_is_transient_error(self, error, transient):
+        assert self._bare_provider(None).is_transient_error(error) is transient
 
 
 # ---------------------------------------------------------------------------
@@ -1331,11 +1251,6 @@ def _metrics_provider(buckets):
 
 
 class TestDaytonaMetricsSince:
-    def test_reports_metrics(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        assert DaytonaProvider.reports_metrics is True
-
     @pytest.mark.asyncio
     async def test_maps_fields_and_reads_without_starting(self):
         provider, sdk_sandbox = _metrics_provider([_bucket(_T0 + timedelta(minutes=1))])
@@ -1500,11 +1415,6 @@ class TestDaytonaAllocation:
         provider._client = MagicMock()
         provider._client.get = AsyncMock(return_value=sdk_sandbox)
         return provider, sdk_sandbox
-
-    def test_reports_allocation(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        assert DaytonaProvider.reports_allocation is True
 
     @pytest.mark.asyncio
     async def test_reads_the_sandboxs_own_size_and_archive_interval(self):

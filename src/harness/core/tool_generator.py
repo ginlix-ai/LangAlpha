@@ -402,13 +402,10 @@ except ImportError:
         construction) while they stay small enough to read as a signature;
         arrays pick up their item type; ``nullable`` appends ``| None``.
         """
-        annotation = self._base_annotation(info)
+        annotation = base_annotation(info)
         if info.get("nullable") and annotation != "Any" and not annotation.endswith("| None"):
             annotation = f"{annotation} | None"
         return annotation
-
-    def _base_annotation(self, info: dict[str, Any]) -> str:
-        return base_annotation(info)
 
     @staticmethod
     def _doc_sections(

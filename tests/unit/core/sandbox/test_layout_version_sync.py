@@ -65,7 +65,6 @@ def _make_sandbox():
     sandbox._install_tool_modules = AsyncMock()
     sandbox._start_internal_mcp_servers = AsyncMock()
     sandbox._write_unified_manifest = AsyncMock()
-    sandbox._cleanup_legacy_manifests = AsyncMock()
     sandbox._upload_mcp_server_files_impl = AsyncMock()
     sandbox._upload_internal_packages = AsyncMock()
     return sandbox
@@ -215,7 +214,6 @@ class TestAMissingStampOnAMachineBornLater:
         sandbox = _make_sandbox()
         sandbox.provider = object.__new__(SSHProvider)
         sandbox._read_unified_manifest = AsyncMock(return_value=None)
-        sandbox.adownload_file_bytes = AsyncMock(return_value=None)
         sandbox.adownload_file_bytes_capped = AsyncMock(return_value=None)
         migrate = AsyncMock(side_effect=lambda _rt, _wd, version, **_kw: version)
 

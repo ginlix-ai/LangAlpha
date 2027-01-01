@@ -118,17 +118,6 @@ class SchemaOnlyRegistry:
         tools_by_server.update(self._user_tools)
         return tools_by_server
 
-    def get_tool_info(self, server_name: str, tool_name: str) -> MCPToolInfo | None:
-        """Look up a tool by server + name across built-ins and user servers."""
-        if server_name in self._disabled_builtin_names:
-            return None
-        if server_name in self._user_tools:
-            for tool in self._user_tools[server_name]:
-                if tool.name == tool_name:
-                    return tool
-            return None
-        return self._builtin_registry.get_tool_info(server_name, tool_name)
-
 
 def build_composite_registry(
     builtin_registry: "MCPRegistry",

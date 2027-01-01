@@ -25,6 +25,7 @@ from harness.core.sandbox.providers._ssh_algorithms import (
     logged_names,
     unshared,
 )
+from harness.core.sandbox.providers._ssh_authorized_key import openssh_version
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.config.product import get_product
 from src.utils import refusals
@@ -83,7 +84,6 @@ _KINDS = {
 }
 # The server's own name for its software, shown only when it is this plain.
 _SOFTWARE = re.compile(r"SSH-2\.0-([A-Za-z0-9._+-]{1,40})")
-_OPENSSH = re.compile(r"SSH-2\.0-OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)")
 _DROPBEAR = re.compile(r"SSH-2\.0-dropbear_(\d+)\.(\d+)")
 # For each kind, one of ours every current OpenSSH has, and the sshd_config
 # setting that turns it on.
@@ -160,9 +160,9 @@ def _age(server_version: str) -> bool | None:
     """True for an sshd too old to share an algorithm with the client, False
     for one new enough that only its configuration can have turned them all
     off, None for any other server."""
-    found = _OPENSSH.match(server_version)
-    if found is not None:
-        return (int(found[1]), int(found[2])) < (7, 2)
+    version = openssh_version(server_version)
+    if version is not None:
+        return version < (7, 2)
     found = _DROPBEAR.match(server_version)
     if found is not None:
         return (int(found[1]), int(found[2])) < (2020, 79)

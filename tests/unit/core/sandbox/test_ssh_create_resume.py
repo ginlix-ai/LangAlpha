@@ -45,6 +45,12 @@ _HOST_KEY = (
 )
 
 
+async def _run(script: str, *, timeout: float, root: bool = False):
+    """A link's ``run``, on this machine."""
+    done = subprocess.run(["bash", "-c", script], capture_output=True)
+    return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout)
+
+
 def _sh(script: str, home: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["bash", "-c", script],
@@ -253,15 +259,11 @@ def test_the_create_probe_clears_only_a_removed_computers_mark(
     home = str(tmp_path.resolve())
     root = f"{home}/langalpha"
 
-    async def run(script: str, *, timeout: float, root: bool = False):
-        done = subprocess.run(["bash", "-c", script], capture_output=True)
-        return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout)
-
     claim = root_dir_script(root, computers=computers_dir(home), computer_id="c1")
     for script in (claim, layout_script(computer_dir(home, "c1"))):
         assert subprocess.run(["bash", "-c", script]).returncode == 0
 
-    link = SimpleNamespace(run=run)
+    link = SimpleNamespace(run=_run)
     assert (
         asyncio.run(_check_root(link, root, home=home, reclaim=reclaim, timeout=30))
         == (*checked, root)
@@ -340,10 +342,6 @@ def test_a_take_over_of_a_folder_renamed_since_stops_nothing(tmp_path):
 
     home = str(tmp_path.resolve())
 
-    async def run(script: str, *, timeout: float, root: bool = False):
-        done = subprocess.run(["bash", "-c", script], capture_output=True)
-        return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout)
-
     claim = root_dir_script(
         f"{home}/LangAlpha", computers=computers_dir(home), computer_id="c1"
     )
@@ -354,7 +352,7 @@ def test_a_take_over_of_a_folder_renamed_since_stops_nothing(tmp_path):
 
     checked = asyncio.run(
         _check_root(
-            SimpleNamespace(run=run),
+            SimpleNamespace(run=_run),
             f"{home}/langalpha",
             home=home,
             reclaim=("c1",),
@@ -395,13 +393,9 @@ def test_a_folder_typed_in_another_spelling_is_kept_as_the_disk_has_it(
     if not (tmp_path / "RESEARCH").exists() or not (tmp_path / "Cafe\u0301").exists():
         pytest.skip("the disk tells names apart by case or normalization")
 
-    async def run(script: str, *, timeout: float, root: bool = False):
-        done = subprocess.run(["bash", "-c", script], capture_output=True)
-        return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout)
-
     found = asyncio.run(
         _check_root(
-            SimpleNamespace(run=run), f"{home}/{typed}", home=home, reclaim=(), timeout=30
+            SimpleNamespace(run=_run), f"{home}/{typed}", home=home, reclaim=(), timeout=30
         )
     )
 

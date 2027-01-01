@@ -298,8 +298,6 @@ def sanitize_tool_name(name: str) -> str | None:
         candidate = f"_{candidate}"
     if not candidate or candidate == "_" * len(candidate):
         return None
-    if not candidate.isidentifier():
-        return None
     # Python forbids assigning __debug__. The generated module needs its
     # dispatcher to stay its own even if a server uses the same name, and
     # every dunder (its missing-name hook, __file__, __name__, __builtins__)

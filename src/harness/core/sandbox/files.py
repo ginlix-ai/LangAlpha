@@ -114,21 +114,6 @@ class SandboxWriteVerificationError(SandboxTransientError):
     """
 
 
-# The text writes live in ``text_write``, which builds on this module; their
-# names stay importable here for the sandbox's delegators.
-_TEXT_WRITE_NAMES = frozenset(
-    {"WriteGuard", "WritePreconditionFailed", "awrite_file_text", "awrite_file_text_guarded"}
-)
-
-
-def __getattr__(name: str) -> Any:
-    if name in _TEXT_WRITE_NAMES:
-        from harness.core.sandbox import text_write
-
-        return getattr(text_write, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def _lock_scope(sandbox: "Sandbox") -> str:
     """Key that separates one sandbox's path locks from another's."""
     return str(getattr(sandbox, "sandbox_id", None) or "unbound")

@@ -20,7 +20,11 @@ from harness.config.core import MCPConfig, MCPServerConfig
 from harness.config.file_utils import clear_config_cache, load_yaml_config
 from harness.config.header_env import HeaderExpansionError, expand_headers
 from harness.config.utils import create_mcp_config
-from harness.core.mcp_registry import MCPServerConnector, connector_networks
+from harness.core.mcp_registry import (
+    MCPServerConnector,
+    _configured_headers,
+    connector_networks,
+)
 from src.server.services.egress.builtin_parts import CredentialKind
 from src.server.services.egress.platform_accounts import disable_unreachable_platform_servers
 from src.server.services.shared_workspaces.holder import withheld_from_holder
@@ -185,11 +189,11 @@ class TestDiscovery:
             connector = MCPServerConnector(
                 MCPServerConfig(name="own", transport="http", url=url, headers=headers, source=source)
             )
-            assert connector._resolve_headers() == headers
+            assert _configured_headers(connector.config) == headers
             assert connector._expand_url() == url
 
         builtin = MCPServerConnector(MCPServerConfig(**_relayed()))
-        assert builtin._resolve_headers() == {"Authorization": f"Bearer {SECRET}"}
+        assert _configured_headers(builtin.config) == {"Authorization": f"Bearer {SECRET}"}
 
 
 class TestHolder:
@@ -256,7 +260,7 @@ class TestLegacyDiscovery:
             headers={"X-Key": value},
         )
 
-        assert MCPServerConnector(server)._resolve_headers() == {"X-Key": expected}
+        assert _configured_headers(server) == {"X-Key": expected}
 
 
 def _resolving(*addresses: str):

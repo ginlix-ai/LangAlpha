@@ -104,7 +104,7 @@ class TestAgentConfigCreate:
             )
         assert config.llm.name == "custom"
         assert config.llm_client is mock_llm
-        assert config.daytona.api_key == "test-key-123"
+        assert config.sandbox.daytona.api_key == "test-key-123"
 
     def test_create_uses_env_var(self):
         """create() should fall back to DAYTONA_API_KEY env var."""
@@ -112,7 +112,7 @@ class TestAgentConfigCreate:
         with patch.dict(os.environ, {"DAYTONA_API_KEY": "env-key-456"}, clear=False):
             os.environ.pop("SANDBOX_PROVIDER", None)
             config = AgentConfig.create(llm=mock_llm)
-        assert config.daytona.api_key == "env-key-456"
+        assert config.sandbox.daytona.api_key == "env-key-456"
 
     def test_create_auto_detects_docker_without_api_key(self):
         """create() should auto-detect docker provider when no DAYTONA_API_KEY."""
@@ -159,7 +159,7 @@ class TestAgentConfigCreate:
                 background_auto_wait=True,
                 subagents_enabled=["general-purpose", "research"],
             )
-        assert config.daytona.python_version == "3.11"
+        assert config.sandbox.daytona.python_version == "3.11"
         assert config.logging.level == "DEBUG"
         assert config.background_auto_wait is True
         assert config.subagents.enabled == ["general-purpose", "research"]
@@ -213,7 +213,7 @@ class TestAgentConfigToCoreConfig:
         core = config.to_core_config()
 
         assert isinstance(core, CoreConfig)
-        assert core.daytona.api_key == "test-key"
+        assert core.sandbox.daytona.api_key == "test-key"
         assert core.config_file_dir == Path("/test/dir")
 
     def test_preserves_all_sections(self):

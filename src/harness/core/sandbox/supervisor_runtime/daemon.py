@@ -45,6 +45,8 @@ MAX_INFLIGHT = 32
 MAX_SERVER_WAITERS = 8
 _QUEUE_POLL_S = 0.05
 _REAP_TICK_S = 5.0
+#: The code and message of every call refused while the daemon stands down.
+_DRAINING = ("draining", "supervisor is draining acknowledged calls; retry")
 #: A request line past this is a framing error, not a call: tool arguments that
 #: large belong in a file.
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
@@ -368,13 +370,7 @@ class Supervisor:
             self._log_rejection(
                 request_id, str(request.get("server") or ""), "draining"
             )
-            conn.send(
-                p.error_frame(
-                    request_id,
-                    "draining",
-                    "supervisor is draining acknowledged calls; retry",
-                )
-            )
+            conn.send(p.error_frame(request_id, *_DRAINING))
             return
         arrived = time.monotonic()
         threading.Thread(
@@ -467,13 +463,7 @@ class Supervisor:
             with self._drain_lock:
                 if self._draining.is_set():
                     self._log_rejection(request_id, server, "draining")
-                    conn.send(
-                        p.error_frame(
-                            request_id,
-                            "draining",
-                            "supervisor is draining acknowledged calls; retry",
-                        )
-                    )
+                    conn.send(p.error_frame(request_id, *_DRAINING))
                     return
                 if not conn.send(p.ack_frame(request_id, server, cold=cold)):
                     self._log_rejection(request_id, server, "client_disconnected")
@@ -588,10 +578,7 @@ class Supervisor:
                 if self._draining.is_set():
                     self._log_lock_wait(request_id, server, arrived)
                     self._log_rejection(request_id, server, "draining")
-                    return None, (
-                        "draining",
-                        "supervisor is draining acknowledged calls; retry",
-                    )
+                    return None, _DRAINING
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     self._log_lock_wait(request_id, server, arrived)
@@ -616,10 +603,7 @@ class Supervisor:
                 return False, ("client_disconnected", "client disconnected")
             if self._draining.is_set():
                 self._log_rejection(request_id, server, "draining")
-                return False, (
-                    "draining",
-                    "supervisor is draining acknowledged calls; retry",
-                )
+                return False, _DRAINING
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 self._log_rejection(request_id, server, "queue_timeout")
@@ -646,10 +630,7 @@ class Supervisor:
     def _refuse(self, request: dict[str, Any], server: str) -> tuple[str, str] | None:
         """The workspace-selection check, or None when the call may proceed."""
         if self._draining.is_set():
-            return (
-                "draining",
-                "supervisor is draining acknowledged calls; retry",
-            )
+            return _DRAINING
         view = self._workspace_view(request)
         if view is not None:
             # Before the membership check: a server the caller's newer config
@@ -701,7 +682,6 @@ class Supervisor:
         started = time.monotonic()
         deadline = started + self.drain_timeout_s
         self._log(f"event=drain_start timeout_s={self.drain_timeout_s:.3f}")
-        remaining = 0
         while True:
             with self._inflight_lock:
                 remaining = len(self._inflight)
@@ -1005,9 +985,7 @@ def _socket_is_live(path: str) -> bool:
 
 
 def _fingerprints_by_path(stamp: Any) -> dict[str, tuple[Any, ...]] | None:
-    """Normalize path stamps while accepting the old opaque backend seam."""
-    if isinstance(stamp, dict):
-        return {str(path): (value,) for path, value in stamp.items()}
+    """A backend's rows of path and stamp, by path; None for any other stamp."""
     if not isinstance(stamp, (list, tuple)):
         return None
     normalized = {}

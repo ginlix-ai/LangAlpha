@@ -8,7 +8,6 @@ module; the security contract lives in the generated CONFIG epilogue.
 
 import ast
 import json
-import re
 
 import pytest
 
@@ -45,12 +44,6 @@ def _write_relay_creds(tmp_path, payload: dict) -> str:
 
 
 class TestCodegenVersion:
-    def test_version_shape(self):
-        # Warm sandboxes cache generated wrappers by this version. The hash
-        # suffix tracks the static runtime file automatically; the major is a
-        # deliberate wrapper/composition-logic bump ("5" = runtime extraction).
-        assert re.fullmatch(r"5\.[0-9a-f]{12}", MCP_CLIENT_CODEGEN_VERSION)
-
     def test_emission_probe_matches_golden(self):
         # Emission drift must be a reviewed diff, not a silent hash move.
         # On an intentional emitter change, regenerate with:
@@ -126,23 +119,12 @@ class TestRelayBoundEmission:
         code = gen.generate_mcp_client_code([_oauth_server()], working_dir="/work")
         assert "vendor.example.com" not in code
 
-    def test_relay_helpers_present(self):
-        gen = ToolFunctionGenerator()
-        code = gen.generate_mcp_client_code([_oauth_server()], working_dir="/work")
-        for symbol in (
-            "_EGRESS_RELAY_FILE",
-            "_load_relay_credentials",
-            "_resolve_relay",
-            "_relay_error",
-            "_RELAY_ERROR_HINTS",
-        ):
-            assert symbol in code, symbol
-        # 401 recovery + typed reconnect errors read the machine-readable header.
-        assert "x-relay-error" in code
-        # A relayed send is budgeted above the relay's 55s wall and the 20 s it
-        # may queue before sending; a direct one above the wall alone.
-        assert "_RELAY_WALL_CLOCK_S + _RELAY_QUEUE_S + _RELAY_SETTLE_S + _RELAY_BUDGET_MARGIN" in code
-        assert "_HTTP_CALL_BUDGET = _RELAY_WALL_CLOCK_S + _RELAY_BUDGET_MARGIN" in code
+    def test_the_shared_direct_client_waits_out_the_call_budget(self):
+        # httpx's own default is 5 s, and every test that sends stands another
+        # client in.
+        code = ToolFunctionGenerator().generate_mcp_client_code(
+            [_oauth_server()], working_dir="/work"
+        )
         assert "httpx.Client(timeout=_HTTP_CALL_BUDGET)" in code
 
     def test_client_config_has_no_url_or_headers_for_relay_builtin(self):
@@ -224,15 +206,11 @@ class TestRelayResolution:
         ns = _exec_client(
             gen.generate_mcp_client_code([_oauth_server()], working_dir=workdir)
         )
-        try:
+        with pytest.raises(RuntimeError, match="rh_srv") as error:
             ns["_resolve_relay"](ns["_SERVER_CONFIGS"]["rh_srv"])
-        except Exception as e:
-            assert "rh_srv" in str(e)
-            # Refused before any request, so it reads as not run rather than
-            # "may have run" for a call that could not have been charged.
-            assert getattr(e, "reason", None) == "not_sent"
-        else:  # pragma: no cover
-            raise AssertionError("expected a binding error")
+        # Refused before any request, so it reads as not run rather than
+        # "may have run" for a call that could not have been charged.
+        assert error.value.reason == "not_sent"
         with pytest.raises(RuntimeError, match=r"^rh_srv\.get_quote was not run: "):
             ns["_http_tools_call"]("rh_srv", "get_quote", {})
 

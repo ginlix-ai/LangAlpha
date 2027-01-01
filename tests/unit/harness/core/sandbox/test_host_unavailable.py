@@ -20,15 +20,6 @@ from daytona.v0._utils.errors import intercept_errors
 from daytona.v0.common.errors import DaytonaServiceUnavailableError
 from daytona_api_client_async.exceptions import ServiceException
 
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
 from harness.core.sandbox import start_report
 from harness.core.sandbox.providers.daytona import DaytonaProvider
 from harness.core.sandbox.providers.ssh import SSHProvider
@@ -43,6 +34,10 @@ from harness.core.sandbox.runtime import (
     SandboxHostUnavailableError,
     SandboxRuntime,
     SandboxTransientError,
+)
+from tests.unit.harness.core.sandbox.test_error_state_is_recoverable import (
+    _config,
+    _ticking,
 )
 
 HOST_RECOVERING = (
@@ -155,19 +150,12 @@ def _policy(
 
 
 def _sandbox(failure: Exception | None, policy=None) -> tuple[Sandbox, _Runtime]:
-    config = CoreConfig(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
     runtime = _Runtime(failure)
     with patch(
         "harness.core.sandbox.sandbox.create_provider",
         return_value=_Provider(runtime),
     ):
-        sandbox = Sandbox(config, None, host_unavailable_policy=policy)
+        sandbox = Sandbox(_config(), None, host_unavailable_policy=policy)
     sandbox._start_internal_mcp_servers = AsyncMock(return_value=True)
     return sandbox, runtime
 
@@ -538,18 +526,6 @@ async def test_a_start_refused_mid_transition_is_detected_on_the_real_sdk_error(
     assert _daytona().is_host_unavailable(exc) is False
 
 
-def _ticking(step: float):
-    """``time.monotonic`` that moves *step* seconds a read, so the waits'
-    deadlines pass with ``asyncio.sleep`` patched out."""
-    now = {"t": 0.0}
-
-    def tick():
-        now["t"] += step
-        return now["t"]
-
-    return tick
-
-
 class _Booting(_Runtime):
     """Stopped when first read; the start is refused 409 while the provider
     boots it, and later reads walk through *after*."""
@@ -695,9 +671,6 @@ def test_a_boot_step_on_a_cold_runner_reads_as_starting(raw):
 async def test_a_read_that_hangs_ends_the_wait_near_its_deadline():
     """Each read gets what is left of the wait, so a provider read that hangs
     cannot hold a boot wait past its deadline by the read's own budget."""
-    import asyncio
-    import time
-
     from harness.core.sandbox import reconnect
 
     async def hangs(*_args):
@@ -744,8 +717,6 @@ async def test_a_slow_note_of_a_move_is_not_cut_by_the_reads_budget():
     """A move read inside the budget is told to the outage clock however long
     that takes: cut there, the wait would end on the state before the move,
     which the clock may still hold, and read the sandbox as stuck in it."""
-    import asyncio
-
     from harness.core.sandbox import reconnect
 
     noted = []

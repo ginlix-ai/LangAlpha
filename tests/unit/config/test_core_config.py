@@ -168,7 +168,6 @@ class TestLoggingConfig:
     def test_defaults(self):
         cfg = LoggingConfig()
         assert cfg.level == "INFO"
-        assert cfg.file == "logs/agent.log"
 
 
 # ---------------------------------------------------------------------------
@@ -190,13 +189,8 @@ class TestCoreConfig:
 
     def test_construction(self):
         cfg = self._make_core()
-        assert cfg.daytona.api_key == "test-key"
+        assert cfg.sandbox.daytona.api_key == "test-key"
         assert cfg.config_file_dir is None
-
-    def test_daytona_property_shim(self):
-        """config.daytona returns config.sandbox.daytona."""
-        cfg = self._make_core()
-        assert cfg.daytona is cfg.sandbox.daytona
 
     def test_validate_api_keys_valid(self):
         cfg = self._make_core()

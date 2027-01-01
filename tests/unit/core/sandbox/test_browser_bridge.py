@@ -460,9 +460,22 @@ def test_a_command_line_is_read_once_into_one_shape():
         (("batch", "snapshot", "batch 'state load x'"), "state"),
         (("-p=browserbase", "open", "https://example.com"), "-p"),
         (("cookies", "--allow-unknown", "set", "a", "b"), "cookies set"),
+        (("--json", "state", "load", "saved.json"), "state"),
+        (("--json", "auth", "login", "site"), "auth"),
+        (("--json", "true", "auth", "login", "site"), "auth"),
+        (("--download-path", "/tmp", "state", "load", "x"), "state"),
+        (("--max-output", "10", "connect", "9222"), "connect"),
+        (("cookies", "set", "sid", "1"), "cookies set"),
+        (("--json", "cookies", "set", "--curl", "c.txt"), "cookies set"),
+        (("set", "credentials", "u", "p"), "set credentials"),
+        (("set", "auth", "u", "p"), "set auth"),
+        (("set", "headers", '{"Authorization": "x"}'), "set headers"),
+        (("open", "https://example.com", "--headers", "{}"), "--headers"),
+        (("batch", "open https://example.com", "state load x"), "state"),
+        (("batch", "--bail", "snapshot", "'cookies' set a b"), "cookies set"),
     ],
 )
-def test_a_login_past_an_unknown_option_or_inside_a_batch_is_refused(engine, capsys, args, named):
+def test_a_login_is_refused_wherever_the_command_stands(engine, capsys, args, named):
     assert _run(*args) == protocol.REFUSED
     assert capsys.readouterr().err == protocol.LOGGED_OUT_MESSAGE.format(named) + "\n"
     assert engine == {}
@@ -1955,7 +1968,7 @@ def test_the_toolset_step_carries_a_runtime_that_runs(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     status = json.loads(result.stdout.strip().splitlines()[-1])
-    assert status["target"] == toolset_units.version()
+    assert status["target"] == toolset_units.load().version
     assert "units.json" in step.files
     assert run.commands[0].split()[:3] == ["python3", "-IS", step.dest]
 
@@ -2068,6 +2081,17 @@ def test_only_the_token_the_bridge_recorded_is_served_video(state):
     assert TOKEN not in (state / relay._VIDEO_FILE).read_text()
 
 
+class _Listening(Exception):
+    """A bridge got as far as serving."""
+
+
+def _stop_once_listening(monkeypatch) -> None:
+    def start():
+        raise _Listening
+
+    monkeypatch.setattr(relay.tabs, "start", start)
+
+
 @pytest.mark.parametrize("replacing", [False, True])
 def test_a_bridge_records_its_video_before_its_token(state, monkeypatch, replacing):
     """A status that reads the token must find the video record beside it, or
@@ -2082,14 +2106,8 @@ def test_a_bridge_records_its_video_before_its_token(state, monkeypatch, replaci
         written.append(name)
         real_write(name, text, mode)
 
-    class _Listening(Exception):
-        pass
-
-    def listening():
-        raise _Listening
-
     monkeypatch.setattr(relay, "write_state", recording)
-    monkeypatch.setattr(relay.tabs, "start", listening)
+    _stop_once_listening(monkeypatch)
     monkeypatch.setattr(video, "encoder_installed", lambda: True)
     with pytest.raises(_Listening):
         relay.serve(replacing=replacing)
@@ -2102,14 +2120,7 @@ def test_a_bridge_on_a_mac_with_the_desktop_app_serves_video_without_pyav(state,
     no PyAV, still marks its bridge as one that serves video; each browser's
     own is asked of its gate (``video.available``)."""
     monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
-
-    class _Listening(Exception):
-        pass
-
-    def listening():
-        raise _Listening
-
-    monkeypatch.setattr(relay.tabs, "start", listening)
+    _stop_once_listening(monkeypatch)
     monkeypatch.setattr(video, "encoder_installed", lambda: False)
     monkeypatch.setattr(relay.host, "current", lambda: SimpleNamespace(bridge_address="127.0.0.1", bridge_port=1, desktop_app="/Applications/LangAlpha.app"))
     with pytest.raises(_Listening):
@@ -2122,14 +2133,7 @@ def test_a_bridge_whose_python_has_no_pyav_serves_no_video_until_it_ends(state, 
     started, whose own path never takes it: a status read in a newer process
     would find it and offer video that bridge refuses."""
     monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
-
-    class _Listening(Exception):
-        pass
-
-    def listening():
-        raise _Listening
-
-    monkeypatch.setattr(relay.tabs, "start", listening)
+    _stop_once_listening(monkeypatch)
     monkeypatch.setattr(video, "encoder_installed", lambda: False)
     with pytest.raises(_Listening):
         relay.serve()
@@ -2378,30 +2382,6 @@ def test_a_command_of_ours_or_the_engine_is_seen_starting(tmp_path, monkeypatch)
     shutil.rmtree(daemon_entry)
     _fake_proc(tmp_path, 4, 1, [protocol.ENGINE_BIN, "open", "x"], exe=protocol.ENGINE_BIN)
     assert care.look().busy() is True
-
-
-@pytest.mark.parametrize(
-    ("args", "named"),
-    [
-        (("--json", "state", "load", "saved.json"), "state"),
-        (("--json", "auth", "login", "site"), "auth"),
-        (("--json", "true", "auth", "login", "site"), "auth"),
-        (("--download-path", "/tmp", "state", "load", "x"), "state"),
-        (("--max-output", "10", "connect", "9222"), "connect"),
-        (("cookies", "set", "sid", "1"), "cookies set"),
-        (("--json", "cookies", "set", "--curl", "c.txt"), "cookies set"),
-        (("set", "credentials", "u", "p"), "set credentials"),
-        (("set", "auth", "u", "p"), "set auth"),
-        (("set", "headers", '{"Authorization": "x"}'), "set headers"),
-        (("open", "https://example.com", "--headers", "{}"), "--headers"),
-        (("batch", "open https://example.com", "state load x"), "state"),
-        (("batch", "--bail", "snapshot", "'cookies' set a b"), "cookies set"),
-    ],
-)
-def test_a_login_is_refused_wherever_the_command_stands(engine, capsys, args, named):
-    assert _run(*args) == protocol.REFUSED
-    assert capsys.readouterr().err == protocol.LOGGED_OUT_MESSAGE.format(named) + "\n"
-    assert engine == {}
 
 
 def test_a_batch_read_from_stdin_is_checked_and_handed_on(engine, monkeypatch, capsys):
@@ -4394,7 +4374,6 @@ class _App:
         self.keeps_tabs = False
         # The runs whose gates answer, each by its port and token.
         self.runs: set[tuple[int, str]] = set()
-        self.probes = 0
         # The gate's version and the tab the app shows.
         self.version = 2
         self.front: str | None = None
@@ -4444,7 +4423,6 @@ class _App:
                 if method == "Browser.getVersion":
                     # Whether the gate answers its token, which asks nothing
                     # of the app and is kept apart from what does.
-                    app.probes += 1
                     return {}
                 app.calls.append((method, params))
                 if method == "Target.getTargets":
@@ -5123,14 +5101,9 @@ def test_an_engine_on_a_gate_that_does_not_answer_in_time_is_not_ended_as_browse
     assert killed == [2]
 
 
-def test_a_save_that_moves_the_app_s_tabs_to_another_profile_ends_the_browser_on_the_last(state, desktop, capsys, monkeypatch):
-    """The app closes its tabs to switch, and the engine would open the next in
-    the profile the save chose, on a launch that still names the last."""
-    url = desktop.up()
-    assert _hand(capsys, signins=False, signins_revision=_EARLIER, revision=_EARLIER) is True
-    processes = _attached_daemon(state, monkeypatch, url, desktop)
-    desktop.listening.add(host.current().stream_port)
-    monkeypatch.setattr(care.os, "kill", lambda pid, sig: shutil.rmtree(processes / str(pid), ignore_errors=True))
+def _close_tabs_on_a_switch(desktop, monkeypatch) -> None:
+    """The app closes its tabs when it takes new choices, as a real one does
+    to change profile."""
     gate_of = desktop_host.DevTools
 
     @contextlib.contextmanager
@@ -5147,6 +5120,17 @@ def test_a_save_that_moves_the_app_s_tabs_to_another_profile_ends_the_browser_on
             yield connection
 
     monkeypatch.setattr(desktop_host, "DevTools", switching)
+
+
+def test_a_save_that_moves_the_app_s_tabs_to_another_profile_ends_the_browser_on_the_last(state, desktop, capsys, monkeypatch):
+    """The app closes its tabs to switch, and the engine would open the next in
+    the profile the save chose, on a launch that still names the last."""
+    url = desktop.up()
+    assert _hand(capsys, signins=False, signins_revision=_EARLIER, revision=_EARLIER) is True
+    processes = _attached_daemon(state, monkeypatch, url, desktop)
+    desktop.listening.add(host.current().stream_port)
+    monkeypatch.setattr(care.os, "kill", lambda pid, sig: shutil.rmtree(processes / str(pid), ignore_errors=True))
+    _close_tabs_on_a_switch(desktop, monkeypatch)
     assert care.look().browser_up() and not launch.current().kept
     assert _hand(capsys) is True
     assert launch.current() is None and care.look().daemons() == []
@@ -5165,22 +5149,7 @@ def test_a_save_handed_to_the_app_under_a_command_that_moves_its_tabs_ends_the_b
     desktop.hangs = True
     assert _hand(capsys) is False
     desktop.hangs = False
-    gate_of = desktop_host.DevTools
-
-    @contextlib.contextmanager
-    def switching(url, timeout):
-        with gate_of(url, timeout) as connection:
-            call = connection.call
-
-            def answer(method, params=None):
-                if method == "LangAlpha.setChoices":
-                    desktop.tabs = []
-                return call(method, params)
-
-            connection.call = answer
-            yield connection
-
-    monkeypatch.setattr(desktop_host, "DevTools", switching)
+    _close_tabs_on_a_switch(desktop, monkeypatch)
     assert not launch.current().kept
     opened = _check("act")
     assert opened.kept and opened.attach == url
@@ -5312,22 +5281,7 @@ def test_a_switch_the_app_took_under_a_command_running_on_its_open_browser_ends_
     monkeypatch.setattr(care.os, "kill", lambda pid, sig: shutil.rmtree(processes / str(pid), ignore_errors=True))
     monkeypatch.setattr(Launch, "run", lambda self, h, *args, timeout: "")
     _fake_proc(processes, 3, 1, [protocol.ENGINE_BIN, "wait", "5000"], exe=protocol.ENGINE_BIN)
-    gate_of = desktop_host.DevTools
-
-    @contextlib.contextmanager
-    def switching(url, timeout):
-        with gate_of(url, timeout) as connection:
-            call = connection.call
-
-            def answer(method, params=None):
-                if method == "LangAlpha.setChoices":
-                    desktop.tabs = []
-                return call(method, params)
-
-            connection.call = answer
-            yield connection
-
-    monkeypatch.setattr(desktop_host, "DevTools", switching)
+    _close_tabs_on_a_switch(desktop, monkeypatch)
     assert not launch.current().kept
     _choose(signins=True, revision=_SAVE_2, signins_revision=_SAVE_2)
     opened = _check("act")
@@ -5634,8 +5588,6 @@ def test_a_save_reaches_the_app_at_the_next_command_on_its_open_browser(desktop,
 
 
 def test_skip_playwright_forwarder_and_use_real_cached_chromium(tmp_path, monkeypatch):
-    from harness.core.sandbox.browser_runtime import install
-
     monkeypatch.setattr(install.sys, "platform", "linux")
     monkeypatch.setattr(install, "BROWSERS", ())
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -5653,7 +5605,6 @@ def test_skip_playwright_forwarder_and_use_real_cached_chromium(tmp_path, monkey
 
 def test_local_browser_download_verified_before_use(state, tmp_path, monkeypatch):
     import hashlib
-    from harness.core.sandbox.browser_runtime import install
 
     monkeypatch.setenv("HOME", str(tmp_path))
     digest = hashlib.sha256(b"binary").hexdigest()
@@ -5661,7 +5612,6 @@ def test_local_browser_download_verified_before_use(state, tmp_path, monkeypatch
     path = tmp_path / ".langalpha/downloads" / (digest + ".bin")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"wrong")
-    import io
     monkeypatch.setattr(install.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b"invalid"))
     with pytest.raises(ValueError):
         install._engine(release)
@@ -5685,8 +5635,6 @@ def test_chromium_title_preserves_profile_and_does_not_adopt_renderers():
 
 @pytest.mark.parametrize("chrome,found", [(False, False), (False, True), (True, False)])
 def test_only_request_missing_browser_pins_for_this_platform(state, monkeypatch, chrome, found):
-    from types import SimpleNamespace
-
     release = install.EngineRelease("1", "https://invalid.example", "a" * 64)
     monkeypatch.setattr(install, "engine_release", lambda platform: release)
     monkeypatch.setattr(install.toolset_runtime("converge"), "platform_name", lambda: "linux-amd64")

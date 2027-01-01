@@ -28,7 +28,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from . import lifecycle
-from .daemon import call_in_environ, link_folders
+from .daemon import call_in_environ, link_folders, memory_limit
 from .drive_cache import Cache, drop_all
 from .drive_client import DriveClient
 from .drive_journal import Journal
@@ -157,14 +157,6 @@ def _call_or_process(pid: int) -> str | None:
         return call
     tag = process_of(pid)
     return PROCESS_PREFIX + tag if tag else None
-
-
-def _memory_limit(cgroup: str = "/sys/fs/cgroup") -> int | None:
-    for name in ("memory.max", "memory/memory.limit_in_bytes"):
-        with contextlib.suppress(OSError), open(os.path.join(cgroup, name)) as f:
-            value = f.read().strip()
-            return int(value) if value.isdigit() else None
-    return None
 
 
 # --- start ---------------------------------------------------------------
@@ -493,7 +485,7 @@ def serve(args, paths: DrivePaths) -> None:
     cache.scan()
     journal = Journal(paths.journal)
     notices = Notices(paths.notices)
-    limit = _memory_limit()
+    limit = memory_limit()
     warm_bytes = int(
         settings.get("warm_bytes")
         or min(WARM_DEFAULT_BYTES, (limit // 4) if limit else WARM_DEFAULT_BYTES)

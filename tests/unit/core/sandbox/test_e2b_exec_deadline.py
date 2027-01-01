@@ -29,9 +29,7 @@ async def test_a_command_past_its_timeout_raises_the_timeout_not_a_cancel():
         yield data_event("stdout", b"partial")
         await asyncio.Event().wait()
 
-    runtime = E2BRuntime(
-        e2b_client(), "sbx-1", sandbox=command_sandbox(script), window_s=3600, max_timeout_s=3600
-    )
+    runtime = _runtime(script)
 
     with pytest.raises(TimeoutException):
         await runtime.exec("sleep 60", timeout=0.2)

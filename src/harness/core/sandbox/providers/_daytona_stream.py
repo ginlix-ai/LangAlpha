@@ -37,9 +37,6 @@ _STATUS_READ_MISSES = 5
 # How long one status read may take: a read that hangs is a miss, so a
 # signal's exit is still seen within the stream's own windows.
 _STATUS_READ_S = 5.0
-# How often, at most, an open stream counts as activity; a short auto-stop
-# interval is touched more often, at a quarter of it.
-_KEEP_ALIVE_S = 60
 
 
 class LineHoldback:
@@ -187,7 +184,13 @@ class DaytonaStream(FedStream):
         self._signalled = asyncio.Event()
         self._spawn(self._read())
         if keep_awake:
-            self._spawn(self._keep_up())
+            self._spawn(
+                self._keep_up(
+                    "Daytona",
+                    lambda: (runtime.raw.auto_stop_interval or 0) * 60,
+                    lambda: runtime.raw.refresh_activity(request_timeout=CALL_TIMEOUT_S),
+                )
+            )
 
     async def _on_stdout(self, text: str) -> None:
         if self._ended.is_set():
@@ -240,24 +243,6 @@ class DaytonaStream(FedStream):
             self._signalled.clear()
             delay = min(delay * 2, _REATTACH_MAX_DELAY_S)
             self._reattach()
-
-    async def _keep_up(self) -> None:
-        while True:
-            minutes = self._runtime.raw.auto_stop_interval or 0
-            try:
-                async with asyncio.timeout(min(_KEEP_ALIVE_S, minutes * 15 or _KEEP_ALIVE_S)):
-                    await self._ended.wait()
-                return
-            except TimeoutError:
-                pass
-            try:
-                await self._runtime.raw.refresh_activity(request_timeout=CALL_TIMEOUT_S)
-            except Exception as exc:  # noqa: BLE001 - the next tick tries again
-                logger.warning(
-                    "Could not keep Daytona sandbox up for its stream",
-                    sandbox_id=self._runtime.id,
-                    error=str(exc) or type(exc).__name__,
-                )
 
     async def _follow_logs(self) -> bool:
         """Deliver the log until its socket closes; False when it dropped."""

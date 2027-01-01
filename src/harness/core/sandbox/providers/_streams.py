@@ -15,7 +15,7 @@ import asyncio
 import shlex
 import uuid
 from abc import abstractmethod
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 import structlog
@@ -46,6 +46,10 @@ _KILL_WAIT_S = 20.0
 # answers, which leaves the kill room after a full wait for the pid line.
 _CLOSE_WAIT_S = 10.0
 _RELEASE_WAIT_S = 4.0
+# How often, at most, an open stream counts as activity. A short idle window
+# is touched more often, at a quarter of it, so the sandbox never comes near
+# its stop while the stream is open.
+_KEEP_ALIVE_S = 60
 # The status of a kill whose pid file names no process group.
 _BAD_PID_FILE = 3
 
@@ -201,6 +205,29 @@ class FedStream(StreamProcess):
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
+
+    async def _keep_up(
+        self, name: str, window_s: Callable[[], float], touch: Callable[[], Awaitable[Any]]
+    ) -> None:
+        """Count the stream as activity, through *touch*, until it ends.
+        *window_s* is how long the sandbox sits idle before it stops (0 for
+        never), asked each time since it can change under a stream."""
+        while True:
+            window = window_s()
+            try:
+                async with asyncio.timeout(min(_KEEP_ALIVE_S, window / 4 or _KEEP_ALIVE_S)):
+                    await self._ended.wait()
+                return
+            except TimeoutError:
+                pass
+            try:
+                await touch()
+            except Exception as exc:  # noqa: BLE001 - the next tick tries again
+                logger.warning(
+                    f"Could not keep {name} sandbox up for its stream",
+                    sandbox_id=self._runtime.id,
+                    error=str(exc) or type(exc).__name__,
+                )
 
     def _out(self, data: bytes) -> None:
         self._feed(self.stdout, data)

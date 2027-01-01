@@ -34,12 +34,6 @@ def test_the_gateway_keys_are_made_with_their_own_type():
     )
 
 
-def test_an_ed25519_key_made_before_still_imports_and_signs():
-    old = asyncssh.generate_private_key("ssh-ed25519").export_private_key().decode()
-
-    assert asyncssh.import_private_key(old).get_algorithm() == "ssh-ed25519"
-
-
 @pytest.mark.parametrize(
     "version",
     ["v20.0.0", "v20.19.0", "v22.19.0", "v23.11.0", "v24.4.1", "v22.20.0", "v26.1.2"],

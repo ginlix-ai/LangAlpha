@@ -402,11 +402,6 @@ def _slot_key(raw: Mapping[str, Any]) -> Optional[tuple[str, str]]:
     return kind, slot_id
 
 
-def _slot_of(line: bytes) -> Optional[tuple[str, str]]:
-    """The slot a line names, as the server reads it; None for a line it drops."""
-    return _read_line(line)[0]
-
-
 def _read_line(line: bytes) -> tuple[Optional[tuple[str, str]], bool, bool]:
     """The slot a line names, as the server reads it (None for a line it
     drops), whether the server keeps ``data`` from it, and whether it ends

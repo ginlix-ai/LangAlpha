@@ -18,14 +18,6 @@ from harness.core.sandbox import _skill_sync_script as script
 from src.server.services.user_skills.validate import _ignored
 
 
-def _sandbox_projected_files():
-    return script.projected_files
-
-
-def _sandbox_tree_state():
-    return script.tree_state
-
-
 def _build_tree(root: Path) -> None:
     for rel in (
         "SKILL.md",
@@ -53,8 +45,7 @@ def test_sandbox_and_host_projections_agree(tmp_path):
     skill_dir = tmp_path / "demo"
     _build_tree(skill_dir)
 
-    projected_files = _sandbox_projected_files()
-    files, special = projected_files(str(skill_dir))
+    files, special = script.projected_files(str(skill_dir))
     sandbox_view = {rel for rel, _ in files}
 
     on_disk = {
@@ -92,7 +83,7 @@ def test_sandbox_reports_a_symlink_as_unsyncable(tmp_path):
     (skill_dir / "SKILL.md").write_text("x")
     (skill_dir / "link.md").symlink_to(skill_dir / "SKILL.md")
 
-    files, special = _sandbox_projected_files()(str(skill_dir))
+    files, special = script.projected_files(str(skill_dir))
 
     assert {rel for rel, _ in files} == {"SKILL.md"}
     assert special and "non-regular file" in special
@@ -111,7 +102,7 @@ def test_sandbox_reports_a_symlinked_directory_as_unsyncable(tmp_path):
     (skill_dir / "SKILL.md").write_text("x")
     (skill_dir / "data").symlink_to(outside, target_is_directory=True)
 
-    files, special = _sandbox_projected_files()(str(skill_dir))
+    files, special = script.projected_files(str(skill_dir))
 
     assert {rel for rel, _ in files} == {"SKILL.md"}
     assert special == "symlinked directory: data"
@@ -129,7 +120,7 @@ def test_the_stat_cache_is_keyed_on_ctime_as_well(tmp_path):
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text("aaaa")
 
-    tree_state = _sandbox_tree_state()
+    tree_state = script.tree_state
     true_hash, cache, special = tree_state(str(skill_dir), {})
     assert special is None
     (rel,) = cache

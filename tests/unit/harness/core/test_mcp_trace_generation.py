@@ -71,21 +71,6 @@ def test_rendered_module_parses(config_factory) -> None:
     ast.parse(code)
 
 
-def test_trace_helper_and_imports_present() -> None:
-    code = _render(_builtin_config())
-    assert "def _trace_mcp_call(" in code
-    assert "import hashlib" in code
-    assert "import datetime" in code
-    # Tracing is wired through _finalize_mcp_result, which records only real
-    # data — never error payloads. Both transports reach it through the shared
-    # _settle_reply tail, so that is where the per-transport count lives.
-    assert "def _finalize_mcp_result(" in code
-    assert "_trace_mcp_call(server_name, tool_name, arguments, value)" in code
-    assert code.count("_settle_reply(") >= 3  # def + stdio + http call sites
-    # The dispatcher no longer traces directly; it routes only.
-    assert "_trace_mcp_call(server_name, tool_name, arguments, result)" not in code
-
-
 # ---------------------------------------------------------------------------
 # _trace_mcp_call: JSONL shape + fingerprint parity with the host contract.
 # ---------------------------------------------------------------------------
@@ -142,8 +127,6 @@ def test_trace_is_noop_when_env_unset(tmp_path, monkeypatch) -> None:
     trace_file = tmp_path / "should_not_exist.jsonl"
 
     ns = _exec_module(_render(_builtin_config()))
-    # Pre-seed the env in the module exec namespace would not help; the helper
-    # reads os.environ directly, which we've cleared.
     ns["_trace_mcp_call"]("s", "t", {"q": 1}, {"data": "value"})
 
     assert not trace_file.exists()

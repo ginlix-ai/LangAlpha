@@ -310,10 +310,7 @@ async def test_a_trace_read_to_record_stays_for_the_discard(shell, computer):
     fails can read it again."""
     spec = computer.spec("""echo '{"server":"s"}' >> "$MCP_TRACE_FILE"; sleep 30""")
     await jobs.run_job(shell, spec, 0)
-    for _ in range(100):
-        if os.path.exists(spec.ref.trace_path):
-            break
-        await asyncio.sleep(0.05)
+    await _until(lambda: os.path.exists(spec.ref.trace_path))
     await jobs.stop_job(shell, spec.ref)
     read = await jobs.read_job_end(shell, spec.ref, trace=True)
     assert read == ([{"server": "s"}], protocol.Outbox())
@@ -434,10 +431,7 @@ async def test_a_computers_stop_ends_every_running_job_and_leaves_it_vanished(sh
     for spec in running:
         await jobs.run_job(shell, spec, 0)
     await jobs.run_job(shell, done, 5)
-    for _ in range(100):
-        if len(_processes(marker)) == 2:
-            break
-        await asyncio.sleep(0.05)
+    await _until(lambda: len(_processes(marker)) == 2)
 
     assert await jobs.end_jobs(shell, computer.layout.system_jobs) == 2
 
@@ -667,10 +661,7 @@ async def test_a_wrapper_killed_in_the_wait_reads_137_and_vanished(shell, comput
     spec = computer.spec("sleep 30")
     launched = await jobs.run_job(shell, spec, 0)
     record = Path(spec.ref.state_dir, "pid")
-    for _ in range(100):
-        if record.exists() and record.read_text().strip():
-            break
-        await asyncio.sleep(0.05)
+    await _until(lambda: record.exists() and record.read_text().strip())
     os.killpg(int(record.read_text().split()[0]), signal.SIGKILL)
 
     killed = await jobs.continue_job(shell, launched, 10)
@@ -1237,10 +1228,7 @@ async def test_a_held_read_finds_a_job_killed_before_it_could_write_its_code(she
     spec = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")
     await jobs.run_job(shell, spec, 0)
     record = Path(spec.ref.state_dir, "pid")
-    for _ in range(100):
-        if record.exists() and record.read_text().strip():
-            break
-        await asyncio.sleep(0.05)
+    await _until(lambda: record.exists() and record.read_text().strip())
     os.killpg(int(record.read_text().split()[0]), signal.SIGKILL)
 
     began = time.monotonic()

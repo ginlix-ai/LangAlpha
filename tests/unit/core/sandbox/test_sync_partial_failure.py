@@ -20,6 +20,7 @@ from harness.core.project_context import ProjectContext
 from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
 from harness.core.sandbox.runtime import ExecResult, SandboxRuntime, SandboxTransientError
 from tests.unit.core.sandbox.fake_provider import fake_provider
+from tests.unit.core.sandbox.test_fresh_sync_manifest import _skill_dirs
 from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 WORK_DIR = "/home/workspace"
@@ -58,20 +59,12 @@ def _make_sandbox(order: list[str]):
     )
     sandbox._start_internal_mcp_servers = AsyncMock()
     sandbox._write_unified_manifest = AsyncMock()
-    sandbox._cleanup_legacy_manifests = AsyncMock()
     sandbox._upload_mcp_server_files_impl = AsyncMock()
     sandbox._upload_internal_packages = AsyncMock()
     sandbox._download_skills_lock = AsyncMock(return_value=None)
     sandbox._prune_remote_skills = AsyncMock()
     sandbox._upload_skills = AsyncMock(return_value=({}, set()))
     return sandbox
-
-
-def _skill_dirs(tmp_path):
-    skill = tmp_path / "skills" / "charting"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: charting\n---\nDraw.\n")
-    return [str(tmp_path / "skills")]
 
 
 async def _sync(sandbox, tmp_path):

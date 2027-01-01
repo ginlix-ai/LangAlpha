@@ -1,10 +1,9 @@
 """Unit tests for DockerRuntime and DockerProvider with mocked aiodocker.
 
 Covers:
-- DockerRuntime state mapping (_DOCKER_STATE_MAP)
+- DockerRuntime state mapping
 - DockerRuntime exec: mock container.exec(), verify ExecResult
 - DockerRuntime lifecycle: start/stop/delete delegate to container methods
-- DockerRuntime abilities: no archive, env update or auto-stop
 - DockerRuntime archive: raises NotImplementedError
 - DockerRuntime tar upload/download: mock container.put_archive/get_archive
 - DockerRuntime bind upload/download: use tmp_path for real filesystem
@@ -44,7 +43,6 @@ from harness.core.sandbox.providers._tiers import parse_memory
 from harness.core.sandbox.providers.docker import (
     DockerProvider,
     DockerRuntime,
-    _DOCKER_STATE_MAP,
     _parse_proxy_port_range,
 )
 from harness.core.sandbox.runtime import (
@@ -73,72 +71,28 @@ def _sandbox_network_exists(monkeypatch):
 
 
 class TestParseMemory:
-    def test_bytes_plain(self):
-        assert parse_memory("1024") == 1024
-
-    def test_kilobytes(self):
-        assert parse_memory("1k") == 1024
-
-    def test_kilobytes_with_b(self):
-        assert parse_memory("1kb") == 1024
-
-    def test_megabytes(self):
-        assert parse_memory("512m") == 512 * 1024**2
-
-    def test_megabytes_with_b(self):
-        assert parse_memory("512mb") == 512 * 1024**2
-
-    def test_gigabytes(self):
-        assert parse_memory("4g") == 4 * 1024**3
-
-    def test_gigabytes_with_b(self):
-        assert parse_memory("4gb") == 4 * 1024**3
-
-    def test_terabytes(self):
-        assert parse_memory("1t") == 1024**4
-
-    def test_fractional(self):
-        assert parse_memory("1.5g") == int(1.5 * 1024**3)
-
-    def test_with_whitespace(self):
-        assert parse_memory("  4g  ") == 4 * 1024**3
-
-    def test_uppercase_is_lowered(self):
-        assert parse_memory("4G") == 4 * 1024**3
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("1024", 1024),
+            ("1k", 1024),
+            ("1kb", 1024),
+            ("512m", 512 * 1024**2),
+            ("512mb", 512 * 1024**2),
+            ("4g", 4 * 1024**3),
+            ("4gb", 4 * 1024**3),
+            ("1t", 1024**4),
+            ("1.5g", int(1.5 * 1024**3)),
+            ("  4g  ", 4 * 1024**3),
+            ("4G", 4 * 1024**3),
+        ],
+    )
+    def test_sizes_in_bytes(self, value, expected):
+        assert parse_memory(value) == expected
 
     def test_invalid_raises(self):
         with pytest.raises(ValueError, match="Cannot parse memory limit"):
             parse_memory("not_a_number")
-
-
-# ---------------------------------------------------------------------------
-# DockerRuntime — state mapping
-# ---------------------------------------------------------------------------
-
-
-class TestDockerRuntimeStateMapping:
-    """Verify _DOCKER_STATE_MAP covers expected Docker statuses."""
-
-    def test_running_maps_to_running(self):
-        assert _DOCKER_STATE_MAP["running"] == RuntimeState.RUNNING
-
-    def test_created_maps_to_stopped(self):
-        assert _DOCKER_STATE_MAP["created"] == RuntimeState.STOPPED
-
-    def test_exited_maps_to_stopped(self):
-        assert _DOCKER_STATE_MAP["exited"] == RuntimeState.STOPPED
-
-    def test_paused_maps_to_stopped(self):
-        assert _DOCKER_STATE_MAP["paused"] == RuntimeState.STOPPED
-
-    def test_dead_maps_to_error(self):
-        assert _DOCKER_STATE_MAP["dead"] == RuntimeState.ERROR
-
-    def test_restarting_maps_to_starting(self):
-        assert _DOCKER_STATE_MAP["restarting"] == RuntimeState.STARTING
-
-    def test_removing_maps_to_stopping(self):
-        assert _DOCKER_STATE_MAP["removing"] == RuntimeState.STOPPING
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +112,9 @@ class TestDockerRuntimeProperties:
             runtime_id="docker-test123",
             working_dir="/home/workspace",
         )
+
+    def test_it_cannot_archive_update_env_or_stop_itself(self, runtime):
+        assert not (runtime.archives or runtime.updates_env or runtime.autostops)
 
     def test_id_property(self, runtime):
         assert runtime.id == "docker-test123"
@@ -187,11 +144,6 @@ class TestDockerRuntimeProperties:
     async def test_fetch_working_dir(self, runtime):
         result = await runtime.fetch_working_dir()
         assert result == "/home/workspace"
-
-    def test_capabilities_no_archive(self, runtime):
-        assert not runtime.archives
-        assert not runtime.updates_env
-        assert not runtime.autostops
 
     @pytest.mark.asyncio
     async def test_archive_raises_not_implemented(self, runtime):
@@ -315,10 +267,23 @@ class TestDockerRuntimeLifecycle:
         container.show.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_get_state_exited(self, runtime, container):
-        container.show = AsyncMock(return_value={"State": {"Status": "exited"}})
-        state = await runtime.get_state()
-        assert state == RuntimeState.STOPPED
+    @pytest.mark.parametrize(
+        ("status", "expected"),
+        [
+            ("running", RuntimeState.RUNNING),
+            ("created", RuntimeState.STOPPED),
+            ("exited", RuntimeState.STOPPED),
+            ("paused", RuntimeState.STOPPED),
+            ("dead", RuntimeState.ERROR),
+            ("restarting", RuntimeState.STARTING),
+            ("removing", RuntimeState.STOPPING),
+        ],
+    )
+    async def test_get_state_maps_every_docker_status(
+        self, runtime, container, status, expected
+    ):
+        container.show = AsyncMock(return_value={"State": {"Status": status}})
+        assert await runtime.get_state() == expected
 
     @pytest.mark.asyncio
     async def test_get_state_unknown_defaults_to_error(self, runtime, container):
@@ -332,8 +297,6 @@ async def test_the_client_bounds_connect_and_reads_but_not_whole_requests():
     """A request with no limit hangs forever on a daemon that went quiet; a
     total would cut off a big archive transfer, and aiohttp's ``connect`` would
     also cut the calls waiting for a pooled connection behind many execs."""
-    import aiohttp
-
     with patch("aiodocker.Docker") as docker_cls:
         await DockerProvider(DockerConfig())._get_client()
     assert docker_cls.call_args.kwargs["timeout"] == aiohttp.ClientTimeout(
@@ -442,8 +405,6 @@ class TestDockerRuntimeExec:
 
     @pytest.mark.asyncio
     async def test_a_lost_daemon_connection_mid_read_is_raised(self, runtime, container):
-        import aiohttp
-
         exec_mock = make_exec_mock()
         exec_mock.start.return_value.__aenter__.return_value.read_out = AsyncMock(
             side_effect=aiohttp.ServerDisconnectedError()
@@ -637,8 +598,6 @@ class TestDockerRuntimeDownload:
     async def test_a_download_the_daemon_did_not_answer_is_not_a_missing_file(
         self, runtime, container
     ):
-        import aiohttp
-
         container.exec = AsyncMock(side_effect=aiohttp.ServerTimeoutError("read timed out"))
         with pytest.raises(aiohttp.ServerTimeoutError):
             await runtime.download_file("/home/workspace/file.txt")
@@ -992,15 +951,13 @@ class TestDockerProvider:
     @pytest.mark.asyncio
     async def test_create_config_includes_image(self, provider, mock_client):
         await provider.create()
-        call_kwargs = mock_client.containers.create.call_args
-        config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
+        config = mock_client.containers.create.call_args.kwargs["config"]
         assert config["Image"] == "test-sandbox:latest"
 
     @pytest.mark.asyncio
     async def test_create_config_includes_env_vars(self, provider, mock_client):
         await provider.create(env_vars={"MY_VAR": "value1", "OTHER": "value2"})
-        call_kwargs = mock_client.containers.create.call_args
-        config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
+        config = mock_client.containers.create.call_args.kwargs["config"]
         env = config.get("Env", [])
         assert "MY_VAR=value1" in env
         assert "OTHER=value2" in env
@@ -1011,8 +968,7 @@ class TestDockerProvider:
     ):
         """Without caller env the container still gets the BLAS thread caps."""
         await provider.create()
-        call_kwargs = mock_client.containers.create.call_args
-        config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
+        config = mock_client.containers.create.call_args.kwargs["config"]
         # One helper for both providers; the image bakes NUMEXPR at 1, so the
         # container has to override it too.
         assert set(config["Env"]) == {
@@ -1074,8 +1030,7 @@ class TestDockerProvider:
     async def test_create_without_bind_mount_no_binds(self, provider, mock_client):
         """Default (non-dev) mode should not include Binds."""
         await provider.create()
-        call_kwargs = mock_client.containers.create.call_args
-        config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
+        config = mock_client.containers.create.call_args.kwargs["config"]
         host_config = config["HostConfig"]
         assert "Binds" not in host_config
 
@@ -1214,23 +1169,20 @@ class TestDockerProviderTransientErrors:
         p._client = None
         return p
 
-    def test_connection_refused(self, provider):
-        assert provider.is_transient_error(Exception("connection refused"))
-
-    def test_connection_reset(self, provider):
-        assert provider.is_transient_error(Exception("connection reset"))
-
-    def test_connection_aborted(self, provider):
-        assert provider.is_transient_error(Exception("connection aborted"))
-
-    def test_broken_pipe(self, provider):
-        assert provider.is_transient_error(Exception("broken pipe"))
-
-    def test_timed_out(self, provider):
-        assert provider.is_transient_error(Exception("timed out"))
-
-    def test_timeout(self, provider):
-        assert provider.is_transient_error(Exception("timeout"))
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "connection refused",
+            "connection reset",
+            "connection aborted",
+            "broken pipe",
+            "timed out",
+            "timeout",
+            "Connection Refused",
+        ],
+    )
+    def test_transient_messages(self, provider, message):
+        assert provider.is_transient_error(Exception(message))
 
     def test_transient_by_type_with_no_message(self, provider):
         assert provider.is_transient_error(TimeoutError())
@@ -1268,9 +1220,6 @@ class TestDockerProviderTransientErrors:
 
     def test_non_transient_generic(self, provider):
         assert not provider.is_transient_error(Exception("file not found"))
-
-    def test_case_insensitive(self, provider):
-        assert provider.is_transient_error(Exception("Connection Refused"))
 
 
 # ---------------------------------------------------------------------------
@@ -1354,7 +1303,6 @@ class TestDockerRuntimePreviewUrl:
         assert info.url == "http://localhost:13000"
         assert info.token == ""
         assert runtime._port_map[8080] == 13000
-        assert runtime._forwarder_pids[13000] == "12345"
         assert forwarders.started == [(13000, 8080)]
 
     @pytest.mark.asyncio
@@ -1509,7 +1457,6 @@ class TestDockerRuntimePreviewUrl:
         assert forwarders.started == [(13000, 8080), (13001, 8080)]
         assert forwarders.listening == {13000: 3000, 13001: 8080}
         assert runtime._port_map == {8080: 13001}
-        assert 13000 not in runtime._forwarder_pids
         assert not any("pkill" in c or "kill " in c for c in forwarders.commands)
 
     @pytest.mark.asyncio
@@ -1523,7 +1470,6 @@ class TestDockerRuntimePreviewUrl:
         assert DockerProvider(DockerConfig()).is_transient_error(caught.value)
         assert len(forwarders.started) == 3
         assert runtime._port_map == {}
-        assert runtime._forwarder_pids == {}
 
     @pytest.mark.asyncio
     async def test_a_forwarder_that_never_listens_releases_its_port(self, runtime):
@@ -1532,7 +1478,6 @@ class TestDockerRuntimePreviewUrl:
         with pytest.raises(RuntimeError, match="did not start listening"):
             await runtime._allocate_proxy_port(8080)
         assert 8080 not in runtime._port_map
-        assert 13000 not in runtime._forwarder_pids
 
     @pytest.mark.asyncio
     async def test_an_unreadable_container_raises_before_reserving(self, runtime):
@@ -1544,8 +1489,6 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_concurrent_allocations_get_different_ports(self, runtime):
         """Two concurrent _allocate_proxy_port calls get different proxy ports."""
-        import asyncio
-
         self._serve(runtime)
         p1, p2 = await asyncio.gather(
             runtime._allocate_proxy_port(8080),
@@ -1570,7 +1513,6 @@ class TestDockerRuntimePreviewUrl:
             await runtime._allocate_proxy_port(8080)
         # Port should be released for retry
         assert 8080 not in runtime._port_map
-        assert 13000 not in runtime._forwarder_pids
 
     @staticmethod
     def _hang_at_start(runtime, started):
@@ -1591,8 +1533,6 @@ class TestDockerRuntimePreviewUrl:
     ):
         """A setup cut by its deadline leaves no reservation, so the retry
         starts a forwarder instead of handing back a port nothing listens on."""
-        import asyncio
-
         started = asyncio.Event()
         self._hang_at_start(runtime, started)
         task = asyncio.create_task(runtime.get_preview_url(8080))
@@ -1602,7 +1542,6 @@ class TestDockerRuntimePreviewUrl:
         with pytest.raises(asyncio.CancelledError):
             await task
         assert 8080 not in runtime._port_map
-        assert 13000 not in runtime._forwarder_pids
 
         forwarders = self._serve(runtime)
         info = await runtime.get_preview_url(8080)
@@ -1616,8 +1555,6 @@ class TestDockerRuntimePreviewUrl:
         """A start mid-setup resets the maps, and a newer setup for the same
         target takes the same port and is itself still pending. Cancelling the
         old one stays a cancel and leaves the newer reservation alone."""
-        import asyncio
-
         started = asyncio.Event()
         self._hang_at_start(runtime, started)
         old = asyncio.create_task(runtime._allocate_proxy_port(8080))
@@ -1633,7 +1570,6 @@ class TestDockerRuntimePreviewUrl:
         with pytest.raises(asyncio.CancelledError):
             await old
         assert runtime._port_map == {8080: 13000}
-        assert runtime._forwarder_pids == {13000: ""}
         newer.cancel()
         with pytest.raises(asyncio.CancelledError):
             await newer
@@ -2187,6 +2123,14 @@ class TestDockerSessionsAcrossRestartsAndPidReuse:
 
 
 class TestDockerProviderPreviewConfig:
+    @staticmethod
+    def _client(container) -> MagicMock:
+        client = MagicMock()
+        client.containers.create = AsyncMock(return_value=container)
+        client.containers.get = AsyncMock(return_value=container)
+        client.images.inspect = AsyncMock()
+        return client
+
     @pytest.mark.asyncio
     async def test_create_removes_a_container_when_post_start_inspection_fails(self):
         config = DockerConfig()
@@ -2194,12 +2138,7 @@ class TestDockerProviderPreviewConfig:
 
         mock_container = make_mock_container()
         mock_container.show.side_effect = RuntimeError("inspect unavailable")
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.create = AsyncMock(return_value=mock_container)
-        mock_client.images = MagicMock()
-        mock_client.images.inspect = AsyncMock()
-        provider._client = mock_client
+        provider._client = self._client(mock_container)
 
         with pytest.raises(RuntimeError, match="inspect unavailable"):
             await provider.create()
@@ -2244,18 +2183,12 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13002")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = make_mock_container()
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.create = AsyncMock(return_value=mock_container)
-        mock_client.images = MagicMock()
-        mock_client.images.inspect = AsyncMock()
-        provider._client = mock_client
+        provider._client = self._client(make_mock_container())
 
         await provider.create()
 
-        create_call = mock_client.containers.create.call_args
-        container_config = create_call[1]["config"]
+        create_call = provider._client.containers.create.call_args
+        container_config = create_call.kwargs["config"]
         host_config = container_config["HostConfig"]
 
         assert "PortBindings" in host_config
@@ -2277,18 +2210,11 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig()
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = make_mock_container()
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.create = AsyncMock(return_value=mock_container)
-        mock_client.images = MagicMock()
-        mock_client.images.inspect = AsyncMock()
-        provider._client = mock_client
+        provider._client = self._client(make_mock_container())
 
         await provider.create()
 
-        create_call = mock_client.containers.create.call_args
-        host_config = create_call[1]["config"]["HostConfig"]
+        host_config = _created_host_config(provider._client)
         assert host_config.get("Init") is True
 
     @pytest.mark.asyncio
@@ -2297,13 +2223,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13002")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = make_mock_container()
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.create = AsyncMock(return_value=mock_container)
-        mock_client.images = MagicMock()
-        mock_client.images.inspect = AsyncMock()
-        provider._client = mock_client
+        provider._client = self._client(make_mock_container())
 
         runtime = await provider.create()
         assert runtime._proxy_ports == [13000, 13001, 13002]
@@ -2314,13 +2234,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_base_url="http://10.0.0.1")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = make_mock_container()
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.create = AsyncMock(return_value=mock_container)
-        mock_client.images = MagicMock()
-        mock_client.images.inspect = AsyncMock()
-        provider._client = mock_client
+        provider._client = self._client(make_mock_container())
 
         runtime = await provider.create()
         assert runtime._preview_base_url == "http://10.0.0.1"
@@ -2331,11 +2245,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13004")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = make_mock_container()
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.get = AsyncMock(return_value=mock_container)
-        provider._client = mock_client
+        provider._client = self._client(make_mock_container())
 
         runtime = await provider.get("docker-abc123")
         assert runtime._proxy_ports == [13000, 13001, 13002, 13003, 13004]
@@ -2358,12 +2268,7 @@ class TestDockerProviderPreviewConfig:
                 }
             },
         })
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.create = AsyncMock(return_value=mock_container)
-        mock_client.images = MagicMock()
-        mock_client.images.inspect = AsyncMock()
-        provider._client = mock_client
+        provider._client = self._client(mock_container)
 
         runtime = await provider.create()
         assert runtime._host_port_map == {13000: 49152, 13001: 49153}
@@ -2400,10 +2305,7 @@ class TestDockerProviderPreviewConfig:
                 }
             },
         })
-        mock_client = MagicMock()
-        mock_client.containers = MagicMock()
-        mock_client.containers.get = AsyncMock(return_value=mock_container)
-        provider._client = mock_client
+        provider._client = self._client(mock_container)
 
         runtime = await provider.get("docker-abc123")
         assert runtime._host_port_map == {13000: 49200, 13001: 49201}
@@ -2414,6 +2316,7 @@ class TestDockerProviderPreviewConfig:
 # ---------------------------------------------------------------------------
 
 _GIB = 1024**3
+_STANDARD = ResourceTier(cpu=1, memory=1, disk=3)
 
 
 def _make_tier_client(
@@ -2464,127 +2367,49 @@ def _created_env(client: MagicMock) -> dict[str, str]:
 
 class TestDockerProviderResourceTiers:
     @pytest.mark.asyncio
-    async def test_default_tier_keeps_the_configured_size(self):
-        """tier=None sizes at the operator's own memory_limit/cpu_count."""
-        provider = DockerProvider(
-            DockerConfig(memory_limit="4g", cpu_count=2.0),
-            working_dir="/home/workspace",
-        )
-        client, _ = _make_tier_client()
-        provider._client = client
-
-        await provider.create()
-
-        host_config = _created_host_config(client)
-        assert host_config["Memory"] == 4 * _GIB
-        assert host_config["NanoCpus"] == 2_000_000_000
-
-    @pytest.mark.asyncio
-    async def test_elevated_tier_raises_cpu_and_memory(self):
-        provider = DockerProvider(
-            DockerConfig(memory_limit="1g", cpu_count=1.0),
-            working_dir="/home/workspace",
-        )
-        client, _ = _make_tier_client()
-        provider._client = client
-
-        await provider.create(tier="max")
-
-        host_config = _created_host_config(client)
-        assert host_config["Memory"] == 8 * _GIB
-        assert host_config["NanoCpus"] == 2_000_000_000
-
-    @pytest.mark.asyncio
-    async def test_performance_tier_sizes_from_the_preset(self):
-        provider = DockerProvider(
-            DockerConfig(memory_limit="1g", cpu_count=1.0),
-            working_dir="/home/workspace",
-        )
-        client, _ = _make_tier_client()
-        provider._client = client
-
-        await provider.create(tier="performance")
-
-        host_config = _created_host_config(client)
-        assert host_config["Memory"] == 4 * _GIB
-        assert host_config["NanoCpus"] == 2_000_000_000
-
-    @pytest.mark.asyncio
-    async def test_tier_never_shrinks_below_the_configured_size(self):
-        """A bigger box stays bigger: the config is a floor, not a default."""
-        provider = DockerProvider(
-            DockerConfig(memory_limit="16g", cpu_count=8.0),
-            working_dir="/home/workspace",
-        )
-        client, _ = _make_tier_client()
-        provider._client = client
-
-        await provider.create(tier="performance")
-
-        host_config = _created_host_config(client)
-        assert host_config["Memory"] == 16 * _GIB
-        assert host_config["NanoCpus"] == 8_000_000_000
-
-    @pytest.mark.asyncio
-    async def test_unknown_tier_falls_back_to_the_configured_size(self):
-        """A tier dropped from config must not lock its workspace out."""
-        provider = DockerProvider(
-            DockerConfig(memory_limit="4g", cpu_count=2.0),
-            working_dir="/home/workspace",
-        )
-        client, _ = _make_tier_client()
-        provider._client = client
-
-        await provider.create(tier="retired-tier")
-
-        host_config = _created_host_config(client)
-        assert host_config["Memory"] == 4 * _GIB
-        assert host_config["NanoCpus"] == 2_000_000_000
-
-    @pytest.mark.asyncio
-    async def test_custom_tier_preset_is_honoured(self):
-        provider = DockerProvider(
-            DockerConfig(
-                memory_limit="1g",
-                cpu_count=1.0,
-                resource_tiers={
-                    "standard": ResourceTier(cpu=1, memory=1, disk=3),
-                    "wide": ResourceTier(cpu=3, memory=6, disk=8),
-                },
+    @pytest.mark.parametrize(
+        ("config", "tier", "memory_gib", "cpus"),
+        [
+            # No tier sizes at the operator's own memory_limit/cpu_count.
+            pytest.param({"memory_limit": "4g", "cpu_count": 2.0}, None, 4, 2, id="no-tier"),
+            pytest.param({}, "max", 8, 2, id="max"),
+            pytest.param({}, "performance", 4, 2, id="performance"),
+            # A bigger box stays bigger: the config is a floor, not a default.
+            pytest.param(
+                {"memory_limit": "16g", "cpu_count": 8.0}, "performance", 16, 8, id="config-is-a-floor"
             ),
-            working_dir="/home/workspace",
-        )
-        client, _ = _make_tier_client()
-        provider._client = client
-
-        await provider.create(tier="wide")
-
-        host_config = _created_host_config(client)
-        assert host_config["Memory"] == 6 * _GIB
-        assert host_config["NanoCpus"] == 3_000_000_000
-
-    @pytest.mark.asyncio
-    async def test_a_tier_larger_than_other_providers_build_is_honoured(self):
-        """The host is Docker's only ceiling, and the daemon refuses past it."""
-        provider = DockerProvider(
-            DockerConfig(
-                memory_limit="1g",
-                cpu_count=1.0,
-                resource_tiers={
-                    "standard": ResourceTier(cpu=1, memory=1, disk=3),
-                    "huge": ResourceTier(cpu=16, memory=32, disk=100),
-                },
+            # A tier dropped from config must not lock its workspace out.
+            pytest.param(
+                {"memory_limit": "4g", "cpu_count": 2.0}, "retired-tier", 4, 2, id="unknown-tier"
             ),
-            working_dir="/home/workspace",
-        )
+            pytest.param(
+                {"resource_tiers": {"standard": _STANDARD, "wide": ResourceTier(cpu=3, memory=6, disk=8)}},
+                "wide",
+                6,
+                3,
+                id="custom-tier",
+            ),
+            # The host is Docker's only ceiling, and the daemon refuses past it.
+            pytest.param(
+                {"resource_tiers": {"standard": _STANDARD, "huge": ResourceTier(cpu=16, memory=32, disk=100)}},
+                "huge",
+                32,
+                16,
+                id="larger-than-other-providers-build",
+            ),
+        ],
+    )
+    async def test_a_tier_sizes_memory_and_cpu(self, config, tier, memory_gib, cpus):
+        config = {"memory_limit": "1g", "cpu_count": 1.0, **config}
+        provider = DockerProvider(DockerConfig(**config), working_dir="/home/workspace")
         client, _ = _make_tier_client()
         provider._client = client
 
-        await provider.create(tier="huge")
+        await provider.create(tier=tier)
 
         host_config = _created_host_config(client)
-        assert host_config["NanoCpus"] == 16 * 1_000_000_000
-        assert host_config["Memory"] == 32 * _GIB
+        assert host_config["Memory"] == memory_gib * _GIB
+        assert host_config["NanoCpus"] == cpus * 1_000_000_000
 
 
 class TestDockerProviderTierDisk:

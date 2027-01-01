@@ -230,10 +230,18 @@ def _write_config(tmp_path, payload):
 _DEFAULT_CALL_CONFIG = {}
 
 def _call(request_id, server, **kwargs):
-    kwargs.setdefault("config_path", _DEFAULT_CALL_CONFIG.get("path", ""))
-    kwargs.setdefault("tool", "quote")
-    kwargs.setdefault("args", {})
-    return p.call_request(request_id, server=server, **kwargs)
+    return {
+        "v": p.VERSION,
+        "id": request_id,
+        "op": p.OP_CALL,
+        "server": server,
+        "tool": "quote",
+        "args": {},
+        "workspace_id": "",
+        "config_path": _DEFAULT_CALL_CONFIG.get("path", ""),
+        "config_version": 0,
+        **kwargs,
+    }
 
 
 def _wait_until(predicate, timeout=READ_TIMEOUT_S):
@@ -432,7 +440,7 @@ def test_config_for_another_workspace_is_a_mismatch(start_supervisor, tmp_path):
 def test_caller_config_newer_than_the_daemon_is_stale(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}, config_version=3))
     # The version compared is the one in the caller's config file on disk, not
-    # the config_version field call_request puts in the request.
+    # the config_version field in the request.
     config = _write_config(
         tmp_path,
         {"workspace_id": "ws", "servers": {"alpha": {}}, "computer_config_version": 7},
@@ -842,39 +850,40 @@ class TestAckGatedRetry:
     three times. For a ``trading`` server that is a duplicated order.
     """
 
-    def test_a_break_after_the_ack_raises_instead_of_retrying(self, monkeypatch):
+    @staticmethod
+    def _client(monkeypatch):
+        """The client runtime, believing a daemon is up, its exchange unset."""
         from harness.core.sandbox import mcp_client_runtime as c
 
+        monkeypatch.setattr(c, "_supervisor_unavailable", False)
+        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
+        monkeypatch.setattr(c, "_workspace_view", lambda: {})
+        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
+        return c
+
+    def test_a_break_after_the_ack_raises_instead_of_retrying(self, monkeypatch):
+        c = self._client(monkeypatch)
         attempts = []
 
         def broke(path, request):
             attempts.append(request["id"])
             raise c._SupervisorBroke(OSError("peer reset"), acked=True)
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", broke)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         with pytest.raises(RuntimeError, match="may have run"):
             c._supervisor_reply("alpha", "one", {})
         assert len(attempts) == 1
 
     def test_a_break_before_the_ack_is_retried_with_a_fresh_id(self, monkeypatch):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
 
         def broke(path, request):
             attempts.append(request["id"])
             raise c._SupervisorBroke(OSError("no such socket"), acked=False)
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", broke)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         # None is the in-process fallback, which is safe because nothing ran.
         assert c._supervisor_reply("alpha", "one", {}) is None
@@ -885,8 +894,7 @@ class TestAckGatedRetry:
     def test_exhausted_pre_ack_retries_fall_back_in_process(
         self, monkeypatch, capsys, code
     ):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
         delays = []
 
@@ -894,12 +902,8 @@ class TestAckGatedRetry:
             attempts.append(request["id"])
             return "error", {"type": "error", "code": code, "message": "wait"}
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", refused)
         monkeypatch.setattr(c.time, "sleep", delays.append)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         assert c._supervisor_reply("alpha", "one", {}) is None
         assert len(attempts) == c._SUPERVISOR_RETRY_ATTEMPTS
@@ -914,19 +918,14 @@ class TestAckGatedRetry:
         "code", ["transport", "not_enabled", "unknown_server", "config_mismatch"]
     )
     def test_terminal_failure_raises_without_retry_or_fallback(self, monkeypatch, code):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
 
         def refused(path, request):
             attempts.append(request["id"])
             return "error", {"type": "error", "code": code, "message": "refused"}
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", refused)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         with pytest.raises(
             RuntimeError, match="may have run" if code == "transport" else "refused"
@@ -935,8 +934,7 @@ class TestAckGatedRetry:
         assert len(attempts) == 1
 
     def test_draining_reconnects_and_returns_the_fresh_daemons_reply(self, monkeypatch):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
 
         def exchange(path, request):
@@ -949,12 +947,8 @@ class TestAckGatedRetry:
                 }
             return "reply", {"type": "reply", "reply": {"result": {"ok": True}}}
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", exchange)
         monkeypatch.setattr(c.time, "sleep", lambda seconds: None)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         assert c._supervisor_reply("alpha", "one", {}) == {"result": {"ok": True}}
         assert len(attempts) == 2

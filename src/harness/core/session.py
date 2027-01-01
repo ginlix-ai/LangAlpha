@@ -210,16 +210,16 @@ class Session:
             self._owns_mcp_registry = True
         self._builtin_mcp_registry = self.mcp_registry
 
+        self.sandbox = Sandbox(
+            self.config,
+            None,
+            resource_tier=self.resource_tier or tier,
+            host_unavailable_policy=self.host_unavailable_policy,
+            computer_id=self.computer_id,
+        )
+
         if sandbox_id:
             # RECONNECT MODE: Run MCP connections and sandbox start in parallel
-            self.sandbox = Sandbox(
-                self.config,
-                None,
-                resource_tier=self.resource_tier or tier,
-                host_unavailable_policy=self.host_unavailable_policy,
-                computer_id=self.computer_id,
-            )
-
             try:
                 await asyncio.gather(
                     self.mcp_registry.connect_all(),
@@ -228,13 +228,7 @@ class Session:
                     ),
                 )
             except (Exception, asyncio.CancelledError):
-                if self.mcp_registry and self._owns_mcp_registry:
-                    try:
-                        await self.mcp_registry.disconnect_all()
-                    except Exception:
-                        pass
-                self.mcp_registry = None
-                self._owns_mcp_registry = False
+                await self._drop_mcp_registry()
                 self.sandbox = None
                 raise
 
@@ -247,14 +241,6 @@ class Session:
             )
         else:
             # NEW SANDBOX MODE: Run workspace setup and MCP connect concurrently
-            self.sandbox = Sandbox(
-                self.config,
-                None,
-                resource_tier=self.resource_tier or tier,
-                host_unavailable_policy=self.host_unavailable_policy,
-                computer_id=self.computer_id,
-            )
-
             try:
                 await asyncio.gather(
                     self.sandbox.setup_sandbox_workspace(
@@ -265,13 +251,7 @@ class Session:
                     self.mcp_registry.connect_all(),
                 )
             except Exception:
-                if self.mcp_registry and self._owns_mcp_registry:
-                    try:
-                        await self.mcp_registry.disconnect_all()
-                    except Exception:
-                        pass
-                self.mcp_registry = None
-                self._owns_mcp_registry = False
+                await self._drop_mcp_registry()
                 failed, self.sandbox = self.sandbox, None
                 if failed.runtime is not None:
                     # Created, then failed before any row named it: once
@@ -373,17 +353,6 @@ class Session:
             f"borrowed_global={not self._owns_mcp_registry}",
         )
 
-    async def get_sandbox(self) -> Sandbox | None:
-        """Get the sandbox for this session (initializes if needed).
-
-        Returns:
-            Sandbox instance
-        """
-        if not self._initialized:
-            await self.initialize()
-
-        return self.sandbox
-
     def refresh_builtin_registry(self) -> MCPRegistry | None:
         """Follow the global snapshot a background reconnect has replaced.
 
@@ -397,6 +366,32 @@ class Session:
             if current is not None:
                 self._builtin_mcp_registry = current
         return self._builtin_mcp_registry
+
+    async def _drop_mcp_registry(self) -> None:
+        """Forget the registry a failed start took, closing it if owned."""
+        if self.mcp_registry and self._owns_mcp_registry:
+            try:
+                await self.mcp_registry.disconnect_all()
+            except Exception:
+                pass
+        self.mcp_registry = None
+        self._owns_mcp_registry = False
+
+    def _reset_derived_state(self) -> None:
+        """Forget everything a start set up, so the next one reinitializes."""
+        self._initialized = False
+        self.mcp_registry = None
+        self._builtin_mcp_registry = None
+        self._owns_mcp_registry = False
+        self.mcp_tool_summary = None
+        self.mcp_config_version = None
+        self.mcp_config_workspace_id = None
+        self.direct_mcp_tools = {}
+        self.turn_profile = None
+        # The binding records what the (now gone) sandbox held; keeping it
+        # would violate that invariant and read as a teardown trigger on the
+        # next sync.
+        self.egress_binding = None
 
     async def cleanup(self) -> None:
         """Clean up session resources."""
@@ -420,20 +415,7 @@ class Session:
         # The state is cleared before that await, so a start that
         # reinitializes this session meanwhile keeps what it installs.
         registry = self._builtin_mcp_registry if self._owns_mcp_registry else None
-        self.mcp_registry = None
-        self._builtin_mcp_registry = None
-        self._owns_mcp_registry = False
-        self.mcp_tool_summary = None
-        self.mcp_config_version = None
-        self.mcp_config_workspace_id = None
-        self.direct_mcp_tools = {}
-        self.turn_profile = None
-        # The binding records what the (now gone) sandbox held; keeping it
-        # would violate that invariant and read as a teardown trigger on the
-        # next sync.
-        self.egress_binding = None
-
-        self._initialized = False
+        self._reset_derived_state()
         if registry:
             await registry.disconnect_all()
 
@@ -473,17 +455,8 @@ class Session:
         # Mark as uninitialized so the next restart will reconnect.
         # This preserves the fast early-return path in initialize() when the
         # session is genuinely already initialized.
-        self._initialized = False
+        self._reset_derived_state()
         self.sandbox = None
-        self.mcp_registry = None
-        self._builtin_mcp_registry = None
-        self._owns_mcp_registry = False
-        self.mcp_tool_summary = None
-        self.mcp_config_version = None
-        self.mcp_config_workspace_id = None
-        self.direct_mcp_tools = {}
-        self.turn_profile = None
-        self.egress_binding = None
         # Restore the pristine server list so a restart re-enters Sandbox with
         # the unresolved built-ins, not the stale per-workspace resolution.
         self.config.mcp.servers = list(self._pristine_mcp_servers)
@@ -517,39 +490,6 @@ class SessionManager:
     """
 
     _sessions: dict[str, Session] = {}
-
-    @classmethod
-    async def stop_session(cls, session_key: str) -> None:
-        """Stop (but do not delete) a specific session.
-
-        This is intended for graceful shutdown / persistence: it stops the
-        underlying sandbox so it can be reconnected later, but avoids calling
-        Session.cleanup() which deletes the sandbox.
-
-        Args:
-            session_key: The machine whose session to stop.
-        """
-        if session_key in cls._sessions:
-            session = cls._sessions.pop(session_key)
-            await session.stop()
-            logger.info("Session stopped and removed", session_key=session_key)
-
-    @classmethod
-    async def stop_all(cls) -> None:
-        """Stop all active sessions without deleting sandboxes."""
-        logger.info("Stopping all sessions", count=len(cls._sessions))
-
-        for session_key in list(cls._sessions.keys()):
-            try:
-                await cls.stop_session(session_key)
-            except Exception as e:
-                logger.warning(
-                    "Error stopping session",
-                    session_key=session_key,
-                    error=str(e),
-                )
-
-        logger.info("All sessions stopped")
 
     @classmethod
     def detach_all(cls) -> None:
@@ -654,27 +594,3 @@ class SessionManager:
                 "Session cleaned up (replacement retained)",
                 session_key=session_key,
             )
-
-    @classmethod
-    async def cleanup_all(cls) -> None:
-        """Clean up all active sessions."""
-        logger.info("Cleaning up all sessions", count=len(cls._sessions))
-
-        for session_key in list(cls._sessions.keys()):
-            await cls.cleanup_session(session_key)
-
-        logger.info("All sessions cleaned up")
-
-    @classmethod
-    def get_active_sessions(cls) -> list[str]:
-        """Get list of active session keys."""
-        return list(cls._sessions.keys())
-
-    @classmethod
-    def get_session_count(cls) -> int:
-        """Get count of active sessions.
-
-        Returns:
-            Number of active sessions
-        """
-        return len(cls._sessions)

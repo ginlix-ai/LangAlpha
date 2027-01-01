@@ -97,9 +97,7 @@ DAYTONA_REQUIRED_FIELDS = [
 # their config, so the loader ignores them rather than refuse to start.
 MCP_RETIRED_FIELDS = frozenset({"tool_discovery_enabled", "lazy_load", "cache_duration"})
 
-LOGGING_REQUIRED_FIELDS = ["level", "file"]
-
-FILESYSTEM_REQUIRED_FIELDS: list[str] = []  # all fields derive from working_directory
+LOGGING_REQUIRED_FIELDS = ["level"]
 
 
 # Factory functions for creating config objects from dictionaries
@@ -473,10 +471,7 @@ def create_logging_config(data: dict[str, Any]) -> LoggingConfig:
     from harness.config.core import LoggingConfig
 
     validate_section_fields(data, LOGGING_REQUIRED_FIELDS, "logging")
-    return LoggingConfig(
-        level=data["level"],
-        file=data["file"],
-    )
+    return LoggingConfig(level=data["level"])
 
 
 def create_filesystem_config(data: dict[str, Any]) -> FilesystemConfig:
@@ -490,7 +485,6 @@ def create_filesystem_config(data: dict[str, Any]) -> FilesystemConfig:
     """
     from harness.config.core import FilesystemConfig
 
-    validate_section_fields(data, FILESYSTEM_REQUIRED_FIELDS, "filesystem")
     _fs_defaults = FilesystemConfig()
     return FilesystemConfig(
         working_directory=data.get("working_directory", _fs_defaults.working_directory),

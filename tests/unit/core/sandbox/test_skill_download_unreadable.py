@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.core.sandbox import skill_sync
+from harness.core.sandbox import _skill_sync_script, skill_sync
 
 pytestmark = pytest.mark.skipif(
     os.geteuid() == 0, reason="root reads whatever the permission bits say"
@@ -41,7 +41,7 @@ def _download(tmp_path: Path, *, upload: bool) -> tuple[dict, Path]:
     }
     done = subprocess.run(
         [sys.executable, "-I", "-c", skill_sync._SCRIPT],
-        env={skill_sync._ARGS_ENV: json.dumps(args)},
+        env={skill_sync.ARGS_ENV: json.dumps(args)},
         capture_output=True,
         text=True,
         check=False,
@@ -97,10 +97,8 @@ def test_a_readable_tree_still_downloads_whole(tmp_path, tree):
 
 def test_the_report_reads_a_folder_that_cannot_be_listed_as_unsyncable(tree):
     """Else its hash matches the synced one and the folder is never news."""
-    from tests.unit.core.sandbox.test_skill_projection_parity import _sandbox_tree_state
-
     skill, locked = tree
-    tree_state = _sandbox_tree_state()
+    tree_state = _skill_sync_script.tree_state
     whole, _, _ = tree_state(str(skill), {})
     (skill / "refs").chmod(0)
     locked.append(skill / "refs")
@@ -111,39 +109,21 @@ def test_the_report_reads_a_folder_that_cannot_be_listed_as_unsyncable(tree):
     assert tree_hash != whole
 
 
-def _sandbox_delete_in_place(os_module):
-    """``delete_in_place`` and its helpers out of the script, over ``os_module``."""
-    import ast
-    import shutil
-    import stat
-
-    module = ast.parse(skill_sync._SCRIPT)
-    wanted = {"delete_in_place", "remove_path", "open_up"}
-    fns = [n for n in module.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
-    ns: dict = {"os": os_module, "stat": stat, "shutil": shutil, "DELETING": ".deleting-"}
-    exec(compile(ast.Module(body=fns, type_ignores=[]), "<skill_sync>", "exec"), ns)
-    return ns["delete_in_place"]
-
-
-class _SkillMdStays:
-    """``os`` with an unlink that refuses SKILL.md, as an immutable file does."""
-
-    def __getattr__(self, name):
-        return getattr(os, name)
-
-    @staticmethod
-    def unlink(path, *args, **kwargs):
-        if os.path.basename(path) == "SKILL.md":
-            raise PermissionError(1, "Operation not permitted", path)
-        return os.unlink(path, *args, **kwargs)
-
-
-def test_a_delete_in_place_whose_skill_md_stays_deletes_nothing_else(tree):
+def test_a_delete_in_place_whose_skill_md_stays_deletes_nothing_else(tree, monkeypatch):
     """Taking the rest would leave a SKILL.md over part of its files, which
     the next pass reads as an edit and pulls up over the row."""
     skill, _ = tree
 
-    _sandbox_delete_in_place(_SkillMdStays())(str(skill))
+    real_unlink = os.unlink
+
+    def refuse_skill_md(path, *args, **kwargs):
+        """As an immutable file does."""
+        if os.path.basename(path) == "SKILL.md":
+            raise PermissionError(1, "Operation not permitted", path)
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", refuse_skill_md)
+    _skill_sync_script.delete_in_place(str(skill))
 
     assert (skill / "SKILL.md").exists()
     assert (skill / "refs" / "notes.md").read_text() == "notes"
@@ -155,7 +135,7 @@ def test_a_read_only_skill_folder_is_still_deleted_in_place(tree):
     skill.chmod(0o500)
     locked.append(skill)
 
-    _sandbox_delete_in_place(os)(str(skill))
+    _skill_sync_script.delete_in_place(str(skill))
 
     assert not skill.exists()
     assert not (skill.parent / ".deleting-demo").exists()

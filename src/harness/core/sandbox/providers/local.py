@@ -28,7 +28,6 @@ from harness.core.sandbox.providers.local_runtime import (
 )
 from harness.core.sandbox.providers.ssh_errors import connect_failure
 from harness.core.sandbox.runtime import (
-    SandboxFailureKind,
     SandboxProvider,
     SandboxTransientError,
 )
@@ -188,12 +187,3 @@ class LocalProvider(SandboxProvider):
     def is_host_unavailable(self, exc: Exception) -> bool:
         """Never: the machine answering is what the server is running on."""
         return False
-
-    def classify_error(self, exc: Exception) -> SandboxFailureKind:
-        """Never ``SANDBOX_GONE``: the machine is not the server's to replace,
-        and a missing computer folder is laid out again by a start."""
-        if isinstance(exc, FileNotFoundError):
-            return SandboxFailureKind.PATH_ABSENT
-        if self.is_transient_error(exc):
-            return SandboxFailureKind.TRANSIENT
-        return SandboxFailureKind.UNKNOWN

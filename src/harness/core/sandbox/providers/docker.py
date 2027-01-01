@@ -340,7 +340,6 @@ class DockerRuntime(ExecSessionRuntime):
         self._server_address = server_address
         self._server_port_map: dict[int, int] = server_port_map or {}
         self._port_map: dict[int, int] = {}  # agent port → container proxy port
-        self._forwarder_pids: dict[int, str] = {}  # container proxy port → socat PID
         # agent port → its setup in flight, so a second ask for the target
         # waits for that setup's verdict instead of taking its reservation.
         self._port_pending: dict[int, asyncio.Future[int]] = {}
@@ -379,7 +378,6 @@ class DockerRuntime(ExecSessionRuntime):
             info, self._proxy_ports, self._server_address
         )
         self._port_map.clear()
-        self._forwarder_pids.clear()
         self._port_pending.clear()
         self._ports_generation += 1
 
@@ -755,7 +753,6 @@ class DockerRuntime(ExecSessionRuntime):
         for port, (state, target) in rows.items():
             if state == "listen" and target == target_port and port not in used:
                 self._port_map[target_port] = port
-                self._forwarder_pids[port] = ""
                 logger.info(
                     "Proxy port adopted", target_port=target_port, proxy_port=port
                 )
@@ -780,7 +777,6 @@ class DockerRuntime(ExecSessionRuntime):
         # Reserve immediately to prevent concurrent coroutines from picking
         # the same proxy port (multiple awaits follow).
         self._port_map[target_port] = proxy_port
-        self._forwarder_pids[proxy_port] = ""  # mark in-progress
 
         try:
             # Write a minimal Python TCP proxy as fallback when socat is unavailable
@@ -837,15 +833,12 @@ class DockerRuntime(ExecSessionRuntime):
                 raise _PortTakenError(
                     f"Preview port {proxy_port} was taken by another forwarder"
                 )
-
-            self._forwarder_pids[proxy_port] = pid
         except BaseException:
             # On a cancel too: a reservation left behind hands every later ask
             # a port nothing listens on. Unless a start reset the maps, which
             # took this one with them and may have let another take the port.
             if self._ports_generation == generation:
                 del self._port_map[target_port]
-                del self._forwarder_pids[proxy_port]
             raise
 
         logger.info(
@@ -899,8 +892,6 @@ class DockerRuntime(ExecSessionRuntime):
         """
         if cls._server_side_host is not None:
             return cls._server_side_host
-
-        import asyncio
 
         loop = asyncio.get_running_loop()
         try:
@@ -977,9 +968,6 @@ class DockerRuntime(ExecSessionRuntime):
         await self._container.put_archive(
             "/", _upload_tar([(content, dest_path)], uid, gid)
         )
-
-    # -- Internal: bind-mount file I/O --
-
 
 
 # ---------------------------------------------------------------------------
@@ -1646,11 +1634,6 @@ def _upload_tar(entries: Sequence[tuple[bytes, str]], uid: int, gid: int) -> byt
             info.mtime = now
             tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()
-
-
-def _shell_escape(value: str) -> str:
-    """Shell-escape a value for use in an export command."""
-    return "'" + value.replace("'", "'\\''") + "'"
 
 
 def _is_container_gone(exc: Exception) -> bool:

@@ -89,7 +89,7 @@ def restricts(server_version: str) -> bool:
     """
     if is_dropbear(server_version):
         return False
-    found = _openssh(server_version)
+    found = openssh_version(server_version)
     return found is None or found >= (7, 2)
 
 
@@ -97,7 +97,7 @@ def known_to_restrict(server_version: str) -> bool:
     """Whether the server is an OpenSSH known to take the current line (7.2 or
     later). Any other may refuse it, so a pairing that finds the key refused
     there tries the older line before it gives up."""
-    found = _openssh(server_version)
+    found = openssh_version(server_version)
     return found is not None and found >= (7, 2)
 
 
@@ -120,7 +120,9 @@ def is_dropbear(server_version: str) -> bool:
     return server_version.startswith(_DROPBEAR)
 
 
-def _openssh(server_version: str) -> tuple[int, int] | None:
+def openssh_version(server_version: str) -> tuple[int, int] | None:
+    """The version of the OpenSSH sshd that sent ``server_version``, or None
+    for any other server."""
     found = _OPENSSH.match(server_version)
     return None if found is None else (int(found[1]), int(found[2]))
 
@@ -159,7 +161,7 @@ def converged_line(
     Raises:
         ValueError: As for :func:`authorized_key_line`.
     """
-    if _openssh(server_version) is None and not is_dropbear(server_version):
+    if openssh_version(server_version) is None and not is_dropbear(server_version):
         return None
     return line_for(public_key, login_from, server_version)
 

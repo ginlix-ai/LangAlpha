@@ -10,32 +10,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
 from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxRuntime,
     SandboxTransientError,
 )
+from tests.unit.core.sandbox.core_config import make_config
 from tests.unit.core.sandbox.fake_provider import fake_provider
-
-
-def _config() -> CoreConfig:
-    return CoreConfig(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
 
 
 @pytest.mark.asyncio
@@ -61,7 +43,7 @@ async def test_a_transient_inside_a_direct_reconnect_starts_no_second_one():
     with patch(
         "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ) as create:
-        sandbox = Sandbox(config=_config())
+        sandbox = Sandbox(config=make_config())
         sandbox._start_internal_mcp_servers = AsyncMock(return_value=True)
 
         await sandbox.reconnect("sb-1")

@@ -16,7 +16,6 @@ import io
 import json
 import os
 import stat
-import subprocess
 import time
 import zipfile
 from pathlib import Path
@@ -33,42 +32,10 @@ from src.server.services.user_skills.validate import (
     validate_skill_archive,
     zip_entry,
 )
-from tests.unit.sandbox_call_fakes import FakeSandboxCalls
+from tests.unit.sandbox_call_fakes import ShellSandbox
 
 _ENTRY = {"owner": "platform", "sourceType": "platform"}
 _ROOT = os.geteuid() == 0
-
-
-class _ShellRuntime:
-    async def upload_file(self, content: bytes, dest_path: str):
-        path = Path(dest_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-
-    async def exec(self, command: str, *args, env=None, **kwargs):
-        proc = subprocess.run(
-            command,
-            shell=True,
-            capture_output=True,
-            text=True,
-            check=False,
-            env={**os.environ, **(env or {})},
-        )
-        return SimpleNamespace(stdout=proc.stdout, stderr=proc.stderr, exit_code=proc.returncode)
-
-
-class _FakeSandbox(FakeSandboxCalls):
-    def __init__(self, working_dir: str) -> None:
-        self.working_dir = working_dir
-        self._work_dir = working_dir
-        self.layout = SandboxLayout(working_dir)
-        self.runtime = _ShellRuntime()
-
-    async def _runtime_call(self, fn, *args, retry_policy=None, **kwargs):
-        return await fn(*args, **kwargs)
-
-    async def adownload_file_bytes_capped(self, path, cap):
-        return Path(path).read_bytes()
 
 
 @pytest.fixture
@@ -79,7 +46,7 @@ def box(tmp_path):
     shared.mkdir(parents=True)
     ws.mkdir(parents=True)
     yield SimpleNamespace(
-        sandbox=_FakeSandbox(str(tmp_path)),
+        sandbox=ShellSandbox(str(tmp_path)),
         shared=shared,
         ws=ws,
         leftovers=Path(layout.join(SandboxLayout.LEFTOVERS_DIR)),
@@ -229,7 +196,7 @@ class TestExecutableBit:
         assert _mode(box.shared / "brief/scripts/run.sh") == 0o755
         assert _mode(box.shared / "brief/notes.md") == 0o644
         ledger = _ledger(box)
-        tree = asyncio.run(skill_sync.report(box.sandbox))["brief"]["treeHash"]
+        tree = asyncio.run(skill_sync.scan(box.sandbox)).skills["brief"]["treeHash"]
         assert ledger["brief"]["deliveredTreeHash"] == tree
 
         # Pulled back up, the folder zips to the same canonical archive.
@@ -254,9 +221,9 @@ class TestExecutableBit:
 
     def test_a_chmod_alone_is_an_edit(self, box):
         _install(box, V1)
-        before = asyncio.run(skill_sync.report(box.sandbox))["brief"]["treeHash"]
+        before = asyncio.run(skill_sync.scan(box.sandbox)).skills["brief"]["treeHash"]
         (box.shared / "brief/notes.md").chmod(0o755)
-        after = asyncio.run(skill_sync.report(box.sandbox))["brief"]["treeHash"]
+        after = asyncio.run(skill_sync.scan(box.sandbox)).skills["brief"]["treeHash"]
         assert after != before
         # And the delivery keeps it, as any edit.
         _install(box, V2)
@@ -330,7 +297,7 @@ class TestReadOnly:
         trash.chmod(0o555)
         old = time.time() - 7200
         os.utime(trash, (old, old))
-        asyncio.run(skill_sync.report(box.sandbox))
+        asyncio.run(skill_sync.scan(box.sandbox))
         assert not trash.exists()
 
     @pytest.mark.skipif(_ROOT, reason="root deletes through any mode")
@@ -374,7 +341,7 @@ class TestSetAside:
         assert _mode(kept / "scripts/run.sh") == 0o755
         assert (box.shared / "brief/notes.md").read_bytes() == b"two"
         # Hidden, so no tier reads it as a skill.
-        assert aside not in asyncio.run(skill_sync.report(box.sandbox))
+        assert aside not in asyncio.run(skill_sync.scan(box.sandbox)).skills
 
     def test_an_edit_equal_to_the_new_delivery_is_not_kept(self, box):
         _install(box, V1)
@@ -592,8 +559,6 @@ class TestPrune:
         self, box, monkeypatch, capsys, edited
     ):
         """A folder in a read-only overlay layer refuses a rename (EXDEV)."""
-        import errno
-
         _install(box, V1)
         if edited:
             _edit(box)

@@ -102,15 +102,9 @@ async def get_preview_url(
 ) -> PreviewInfo:
     """Get a signed preview URL for a service running on the given port.
 
-        Args:
-            port: Port number (3000-9999) the service is listening on.
-            expires_in: URL expiry in seconds (default: 3600 = 1 hour).
-            wake: ``False`` for a caller that must not start a computer that
-                stopped: one attempt and no reconnect, as ``get_preview_link``.
-
-        Returns:
-            PreviewInfo with url and token.
-        """
+    ``wake=False`` is for a caller that must not start a computer that
+    stopped: one attempt and no reconnect, as ``get_preview_link``.
+    """
     await sandbox._wait_ready()
     assert sandbox.runtime is not None
     return await sandbox._runtime_call(
@@ -361,26 +355,3 @@ async def get_preview_server_logs(sandbox: "Sandbox", port: int) -> dict[str, An
         "stderr": result.stderr,
         "port": port,
     }
-
-
-async def stop_preview_server(sandbox: "Sandbox", port: int) -> bool:
-    """Stop the preview server on the given port by deleting its session.
-
-        Returns True if the session was found and deleted.
-        """
-    session_id = sandbox._preview_sessions.get(port)
-    if session_id is None:
-        return False
-    await sandbox._wait_ready()
-    assert sandbox.runtime is not None
-    try:
-        await sandbox._runtime_call(
-            sandbox.runtime.delete_session,
-            session_id,
-            retry_policy=RetryPolicy.SAFE,
-        )
-        logger.info("Preview server stopped", port=port, session_id=session_id)
-    except Exception:
-        logger.debug("Failed to delete preview session", session_id=session_id)
-    sandbox._preview_sessions.pop(port, None)
-    return True

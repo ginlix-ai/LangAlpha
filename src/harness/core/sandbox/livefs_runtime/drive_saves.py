@@ -33,6 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .drive_client import DriveClient, Refused
+from .drive_disk import sha256_fd
 from .drive_effects import Effects
 from .drive_journal import Journal
 from .drive_notices import Notices
@@ -576,14 +577,7 @@ class Saves:
                 return None
             if p.digest is not None and p.digest[0] == p.rev:
                 return p.digest[1]
-            h, at = hashlib.sha256(), 0
-            while at < p.size:
-                chunk = os.pread(p.fd, min(8 << 20, p.size - at), at)
-                if not chunk:
-                    break
-                h.update(chunk)
-                at += len(chunk)
-            return h.hexdigest()
+            return sha256_fd(p.fd, p.size)
 
     # --- telling the agent ----------------------------------------------------
 

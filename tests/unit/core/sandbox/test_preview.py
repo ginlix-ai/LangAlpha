@@ -13,15 +13,6 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
 from harness.core.paths import WorkspaceLayout
 from harness.core.sandbox.execution import app_command
 from harness.core.sandbox.runtime import (
@@ -33,24 +24,13 @@ from harness.core.sandbox.runtime import (
     SessionState,
 )
 from harness.core.sandbox.sessions import _preview_session_id
+from tests.unit.core.sandbox.core_config import make_config
 from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _make_config(**overrides) -> CoreConfig:
-    defaults = dict(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
-    defaults.update(overrides)
-    return CoreConfig(**defaults)
 
 
 def _make_sandbox(mock_provider, mock_runtime):
@@ -61,7 +41,7 @@ def _make_sandbox(mock_provider, mock_runtime):
         "harness.core.sandbox.sandbox.create_provider",
         return_value=mock_provider,
     ):
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
     sandbox.runtime = mock_runtime
     sandbox._ready_event = asyncio.Event()
     sandbox._ready_event.set()
@@ -178,70 +158,23 @@ class TestIsPreviewReachable:
     """Tests for Sandbox._is_preview_reachable."""
 
     @pytest.mark.asyncio
-    async def test_returns_true_for_200(self, sandbox, mock_runtime):
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-
+    @pytest.mark.parametrize(
+        ("status", "reachable"),
+        [
+            (200, True),
+            # The server is running, only the path is not there.
+            (404, True),
+            # The proxy can't reach the backend.
+            (502, False),
+            (503, False),
+        ],
+    )
+    async def test_reads_the_status_the_proxy_answers(self, sandbox, status, reachable):
         with patch("httpx.AsyncClient") as MockClient:
-            client_instance = AsyncMock()
-            client_instance.head = AsyncMock(return_value=mock_response)
-            MockClient.return_value.__aenter__ = AsyncMock(
-                return_value=client_instance
-            )
-            MockClient.return_value.__aexit__ = AsyncMock(return_value=False)
+            client = MockClient.return_value.__aenter__.return_value
+            client.head = AsyncMock(return_value=MagicMock(status_code=status))
 
-            result = await sandbox._is_preview_reachable(8080)
-            assert result is True
-
-    @pytest.mark.asyncio
-    async def test_returns_true_for_404(self, sandbox, mock_runtime):
-        """404 means server IS running but path not found."""
-        mock_response = MagicMock()
-        mock_response.status_code = 404
-
-        with patch("httpx.AsyncClient") as MockClient:
-            client_instance = AsyncMock()
-            client_instance.head = AsyncMock(return_value=mock_response)
-            MockClient.return_value.__aenter__ = AsyncMock(
-                return_value=client_instance
-            )
-            MockClient.return_value.__aexit__ = AsyncMock(return_value=False)
-
-            result = await sandbox._is_preview_reachable(8080)
-            assert result is True
-
-    @pytest.mark.asyncio
-    async def test_returns_false_for_502(self, sandbox, mock_runtime):
-        """502 means proxy can't reach the backend."""
-        mock_response = MagicMock()
-        mock_response.status_code = 502
-
-        with patch("httpx.AsyncClient") as MockClient:
-            client_instance = AsyncMock()
-            client_instance.head = AsyncMock(return_value=mock_response)
-            MockClient.return_value.__aenter__ = AsyncMock(
-                return_value=client_instance
-            )
-            MockClient.return_value.__aexit__ = AsyncMock(return_value=False)
-
-            result = await sandbox._is_preview_reachable(8080)
-            assert result is False
-
-    @pytest.mark.asyncio
-    async def test_returns_false_for_503(self, sandbox, mock_runtime):
-        mock_response = MagicMock()
-        mock_response.status_code = 503
-
-        with patch("httpx.AsyncClient") as MockClient:
-            client_instance = AsyncMock()
-            client_instance.head = AsyncMock(return_value=mock_response)
-            MockClient.return_value.__aenter__ = AsyncMock(
-                return_value=client_instance
-            )
-            MockClient.return_value.__aexit__ = AsyncMock(return_value=False)
-
-            result = await sandbox._is_preview_reachable(8080)
-            assert result is False
+            assert await sandbox._is_preview_reachable(8080) is reachable
 
     @pytest.mark.asyncio
     async def test_returns_false_on_exception(self, sandbox, mock_runtime):
@@ -249,33 +182,6 @@ class TestIsPreviewReachable:
 
         result = await sandbox._is_preview_reachable(8080)
         assert result is False
-
-
-class TestStopPreviewServer:
-    """Tests for Sandbox.stop_preview_server."""
-
-    @pytest.mark.asyncio
-    async def test_found_and_deleted(self, sandbox, mock_runtime):
-        sandbox._preview_sessions[8080] = "preview-8080"
-        result = await sandbox.stop_preview_server(8080)
-        assert result is True
-        mock_runtime.delete_session.assert_called_once()
-        assert 8080 not in sandbox._preview_sessions
-
-    @pytest.mark.asyncio
-    async def test_not_found_returns_false(self, sandbox):
-        result = await sandbox.stop_preview_server(9999)
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_delete_fails_still_cleans_up(self, sandbox, mock_runtime):
-        sandbox._preview_sessions[8080] = "preview-8080"
-        mock_runtime.delete_session.side_effect = Exception("network error")
-
-        result = await sandbox.stop_preview_server(8080)
-        # Returns True even if delete fails (session entry is still cleaned up)
-        assert result is True
-        assert 8080 not in sandbox._preview_sessions
 
 
 class TestGetPreviewServerLogs:
@@ -347,13 +253,6 @@ def mock_sandbox_for_endpoint():
         )
     )
     return sandbox
-
-
-@pytest.fixture
-def mock_session_for_endpoint(mock_sandbox_for_endpoint):
-    session = MagicMock()
-    session.sandbox = mock_sandbox_for_endpoint
-    return session
 
 
 class TestWorkspaceScopedPreviewCommands:

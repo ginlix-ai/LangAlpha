@@ -160,42 +160,6 @@ class TestStartPreviewServer:
         assert sandbox._preview_sessions[3000] != sandbox._preview_sessions[8080]
 
 
-class TestStopPreviewServer:
-    """Sandbox.stop_preview_server with mocked runtime sessions."""
-
-    async def test_stop_deletes_session_and_cleans_up(self, sandbox):
-        """Stopping a preview server deletes the session and removes tracking."""
-        deleted_sessions = []
-
-        async def fake_create_session(session_id):
-            pass
-
-        async def fake_delete_session(session_id):
-            deleted_sessions.append(session_id)
-
-        async def fake_session_execute(session_id, command):
-            return "cmd-001"
-
-        sandbox.runtime.create_session = fake_create_session
-        sandbox.runtime.delete_session = fake_delete_session
-        sandbox.runtime.session_execute = fake_session_execute
-
-        await sandbox.start_preview_server("python -m http.server 8080", 8080)
-        assert 8080 in sandbox._preview_sessions
-
-        session_id = sandbox._preview_sessions[8080]
-        result = await sandbox.stop_preview_server(8080)
-
-        assert result is True
-        assert session_id in deleted_sessions
-        assert 8080 not in sandbox._preview_sessions
-
-    async def test_stop_nonexistent_port_returns_false(self, sandbox):
-        """Stopping a port with no preview server returns False."""
-        result = await sandbox.stop_preview_server(9999)
-        assert result is False
-
-
 class TestGetPreviewServerLogs:
     """Sandbox.get_preview_server_logs with mocked runtime sessions."""
 

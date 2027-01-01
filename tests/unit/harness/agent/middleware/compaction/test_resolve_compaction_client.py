@@ -11,16 +11,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from harness.config import AgentConfig, LLMConfig
-from harness.config.core import (
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
 from harness.agent.middleware.compaction.model import resolve_compaction_client
+from harness.config import LLMConfig
+from tests.unit.harness.config.test_client_for_role import _config
 
 
 @dataclass
@@ -32,19 +25,6 @@ class _FakeClient:
 
     def model_copy(self) -> "_FakeClient":
         return replace(self, _tag=object())
-
-
-def _config(**overrides) -> AgentConfig:
-    base = dict(
-        llm=LLMConfig(name="main-model"),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(),
-    )
-    base.update(overrides)
-    return AgentConfig(**base)
 
 
 class TestResolveCompactionClient:

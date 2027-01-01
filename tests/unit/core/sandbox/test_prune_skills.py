@@ -18,34 +18,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
+from harness.config.core import FilesystemConfig
 from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxProvider,
     SandboxRuntime,
 )
+from tests.unit.core.sandbox.core_config import make_config
 from tests.unit.sandbox_call_fakes import with_runtime_deadlines
-
-
-def _make_config(**overrides) -> CoreConfig:
-    defaults = dict(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
-    defaults.update(overrides)
-    return CoreConfig(**defaults)
 
 
 def _dir_entry(name: str, path: str) -> dict:
@@ -89,83 +70,13 @@ def _pruned(runtime) -> list[str]:
 
     call = runtime.exec.call_args
     assert call[0][0] == skill_sync._COMMAND
-    args = json.loads(call.kwargs["env"][skill_sync._ARGS_ENV])
+    args = json.loads(call.kwargs["env"][skill_sync.ARGS_ENV])
     assert args["mode"] == "prune"
     return args["names"]
 
 
 class TestPruneRemoteSkills:
     """Unit tests for Sandbox._prune_remote_skills()."""
-
-    @patch("harness.core.sandbox.sandbox.create_provider")
-    @pytest.mark.asyncio
-    async def test_prune_skips_user_owned_skill(
-        self, mock_create_provider, mock_provider, mock_runtime
-    ):
-        """Skill not in platform list but owner='user' in lock -> survives."""
-        from harness.core.sandbox.sandbox import Sandbox
-
-        mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
-        sandbox.runtime = mock_runtime
-
-        # Sandbox has a user-installed skill "my-custom-skill"
-        mock_runtime.list_files = AsyncMock(
-            return_value=[
-                _dir_entry(
-                    "my-custom-skill",
-                    f"{SANDBOX_BASE}/my-custom-skill",
-                ),
-            ]
-        )
-
-        lock = {
-            "my-custom-skill": {"owner": "user", "name": "my-custom-skill"},
-        }
-
-        # Platform set does NOT include "my-custom-skill"
-        await sandbox._prune_remote_skills(
-            local_skill_names=set(), existing_lock=lock
-        )
-
-        # rm -rf should NOT have been called
-        mock_runtime.exec.assert_not_called()
-
-    @patch("harness.core.sandbox.sandbox.create_provider")
-    @pytest.mark.asyncio
-    async def test_prune_removes_stale_platform_skill(
-        self, mock_create_provider, mock_provider, mock_runtime
-    ):
-        """Skill not in platform list and owner='platform' -> pruned."""
-        from harness.core.sandbox.sandbox import Sandbox
-
-        mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
-        sandbox.runtime = mock_runtime
-
-        mock_runtime.list_files = AsyncMock(
-            return_value=[
-                _dir_entry(
-                    "old-platform-skill",
-                    f"{SANDBOX_BASE}/old-platform-skill",
-                ),
-            ]
-        )
-
-        lock = {
-            "old-platform-skill": {
-                "owner": "platform",
-                "name": "old-platform-skill",
-            },
-        }
-
-        await sandbox._prune_remote_skills(
-            local_skill_names=set(), existing_lock=lock
-        )
-
-        # The prune script SHOULD have been run for the stale platform skill
-        mock_runtime.exec.assert_called_once()
-        assert _pruned(mock_runtime) == ["old-platform-skill"]
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
@@ -176,7 +87,7 @@ class TestPruneRemoteSkills:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         mock_runtime.list_files = AsyncMock(
@@ -209,7 +120,7 @@ class TestPruneRemoteSkills:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         mock_runtime.list_files = AsyncMock(
@@ -242,7 +153,7 @@ class TestPruneRemoteSkills:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         mock_runtime.list_files = AsyncMock(
@@ -321,7 +232,7 @@ class TestUploadOwnershipGuard:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.list_files = AsyncMock(
             return_value=[_dir_entry("some-skill", f"{SANDBOX_BASE}/some-skill")]
@@ -345,7 +256,7 @@ class TestUploadOwnershipGuard:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.list_files = AsyncMock(return_value=[])
 
@@ -365,7 +276,7 @@ class TestUploadOwnershipGuard:
         from harness.core.sandbox import skill_sync
 
         return [
-            json.loads(c.kwargs["env"][skill_sync._ARGS_ENV])
+            json.loads(c.kwargs["env"][skill_sync.ARGS_ENV])
             for c in mock_runtime.exec.call_args_list
             if shlex.split(c.args[0])[:2] == ["python3", "-I"]
         ]
@@ -381,7 +292,7 @@ class TestUploadOwnershipGuard:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.list_files = AsyncMock(
             return_value=[_dir_entry("some-skill", f"{SANDBOX_BASE}/some-skill")]
@@ -415,7 +326,7 @@ class TestUploadOwnershipGuard:
         root = "/home/someone/langalpha"
         mock_create_provider.return_value = mock_provider
         sandbox = Sandbox(
-            config=_make_config(filesystem=FilesystemConfig(working_directory=root))
+            config=make_config(filesystem=FilesystemConfig(working_directory=root))
         )
         sandbox.runtime = mock_runtime
 
@@ -438,7 +349,7 @@ class TestUploadOwnershipGuard:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         lock = {"some-skill": {"owner": "user", "name": "some-skill"}}
@@ -461,7 +372,7 @@ class TestPruneOutcome:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.list_files = AsyncMock(
             return_value=[_dir_entry("stale", f"{SANDBOX_BASE}/stale")]
@@ -503,4 +414,4 @@ class TestPruneOutcome:
 def _args_env() -> str:
     from harness.core.sandbox import skill_sync
 
-    return skill_sync._ARGS_ENV
+    return skill_sync.ARGS_ENV

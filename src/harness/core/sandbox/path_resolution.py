@@ -132,6 +132,15 @@ def _under_any(folded: str, folders: Iterable[str]) -> bool:
     )
 
 
+def _allowed(sandbox: "Sandbox", path: str) -> bool:
+    """Whether *path* is an allowed directory or inside one, its case as
+    written."""
+    return any(
+        path == allowed or path.startswith(allowed + "/")
+        for allowed in sandbox.config.filesystem.allowed_directories
+    )
+
+
 def validate_path(
     sandbox: "Sandbox", filepath: str, project: ProjectContext | None = None
 ) -> bool:
@@ -165,13 +174,8 @@ def validate_path(
         # can read it, so this only keeps the file tools' reach off it.
         return not _under_any(folded, machine.denied)
 
-    # Check against allowed directories
-    for allowed_dir in sandbox.config.filesystem.allowed_directories:
-        # Exact match or path within allowed directory
-        if normalized_path == allowed_dir or normalized_path.startswith(
-            allowed_dir + "/"
-        ):
-            return True
+    if _allowed(sandbox, normalized_path):
+        return True
 
     logger.warning(
         "Path validation failed",
@@ -191,9 +195,7 @@ def validate_and_normalize_path(
     the caller wrote rather than about a re-reading of the result.
     """
     normalized = sandbox.normalize_path(path, project)
-    if sandbox.config.filesystem.enable_path_validation and not sandbox.validate_path(
-        path, project
-    ):
+    if not sandbox.validate_path(path, project):
         return normalized, f"Access denied: {path} is not in allowed directories"
     return normalized, None
 
@@ -222,11 +224,4 @@ def _validate_path_allow_denied(sandbox: "Sandbox", path: str) -> bool:
     The agent-infrastructure directories stay out of the agent's own globs,
     but a person who asks for one by name still gets it.
     """
-
-    normalized_path = sandbox._normalize_search_path(path)
-    for allowed_dir in sandbox.config.filesystem.allowed_directories:
-        if normalized_path == allowed_dir or normalized_path.startswith(
-            allowed_dir + "/"
-        ):
-            return True
-    return False
+    return _allowed(sandbox, sandbox._normalize_search_path(path))

@@ -85,11 +85,6 @@ def _error_detail(error: BaseException) -> str:
     return f"{type(error).__name__}: {error!s}" if str(error) else type(error).__name__
 
 
-def _allowed_servers_value(servers: frozenset[str]) -> str:
-    """Comma-joined and sorted, so one set always exports one string."""
-    return ",".join(sorted(servers))
-
-
 async def execute_bash_command(
     sandbox: "Sandbox",
     command: str,
@@ -314,7 +309,8 @@ def _job_env(
             WorkspaceLayout.tool_results_subdir(context.thread_id)
         )
     if context.allowed_servers is not None:
-        env[ALLOWED_SERVERS_ENV] = _allowed_servers_value(context.allowed_servers)
+        # Sorted, so one set always exports one string.
+        env[ALLOWED_SERVERS_ENV] = ",".join(sorted(context.allowed_servers))
     if context.call_id:
         env[livefs_protocol.CALL_ENV] = context.call_id
     return command_env({**env, **(extra or {})})

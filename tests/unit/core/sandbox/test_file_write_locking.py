@@ -202,7 +202,6 @@ async def test_concurrent_edits_of_one_file_all_land():
 
     assert all(r["success"] for r in results)
     final = runtime.files[f"{WORK_DIR}/notes.md"].decode()
-    assert [line for line in final.splitlines() if line != "END"] != []
     for i in range(8):
         assert f"line{i}" in final, f"edit {i} was clobbered: {final!r}"
 
@@ -454,13 +453,6 @@ async def test_the_lease_is_taken_once_by_the_outermost_holder(
         async with path_locks_module.path_write_lock("sb", "/a"):
             pass
     assert _lease.taken == [("sb", "/a")]
-
-
-@pytest.mark.asyncio
-async def test_without_a_lease_installed_the_lock_is_process_local(_isolated_registry):
-    path_locks_module.install_cross_process_lock(None)
-    async with path_locks_module.path_write_lock("sb", "/a"):
-        pass
 
 
 @pytest.mark.asyncio

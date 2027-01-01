@@ -509,7 +509,7 @@ async def _upload_skills(
     sandbox: "Sandbox",
     local_skills_dirs: list[str],
     *,
-    manifest: dict[str, Any] | None = None,
+    manifest: dict[str, Any],
     existing_lock: dict[str, Any] | None = None,
     skills: SkillDelivery = _NO_SKILLS,
     baselines: Mapping[str, Mapping[str, Any]] | None = None,
@@ -525,7 +525,7 @@ async def _upload_skills(
     Args:
         local_skills_dirs: Host directories, in precedence order. Every one
             lands in the sandbox's skills folder.
-        manifest: Pre-computed skills manifest. If None, computed from local_skills_dirs.
+        manifest: The skills manifest computed from local_skills_dirs.
         existing_lock: Previously downloaded lock entries, or None for fresh sandbox.
         skills: The user's part of the delivery.
         baselines: What the last manifest delivered, for ledger entries with
@@ -542,9 +542,6 @@ async def _upload_skills(
     """
 
     assert sandbox.runtime is not None
-
-    if manifest is None:
-        manifest = await sandbox._compute_skills_module(list(local_skills_dirs), skills)
 
     if not manifest.get("files"):
         logger.debug("No skills found; skipping upload")

@@ -33,10 +33,6 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
-# How often, at most, an open stream pushes the pause deadline out. A short
-# idle window renews more often, at a quarter of it, the runtime's renewal
-# slack, so the deadline never comes near while the stream is open.
-_KEEP_ALIVE_S = 60
 # How long a command the cap killed gets to report its end, and the status it
 # reports when that never comes (a child it left still holds its output open):
 # SIGKILL's, as the shell reports it.
@@ -277,7 +273,7 @@ class E2BStream(FedStream):
         self._handle = handle
         self._spawn(self._follow())
         if keep_awake:
-            self._spawn(self._keep_up())
+            self._spawn(self._keep_up("E2B", lambda: runtime._window_s, runtime.note_activity))
 
     async def _follow(self) -> None:
         try:
@@ -288,23 +284,6 @@ class E2BStream(FedStream):
             self._fail(f"its event stream dropped: {str(exc) or type(exc).__name__}")
         else:
             self._end(result.exit_code)
-
-    async def _keep_up(self) -> None:
-        while True:
-            try:
-                async with asyncio.timeout(min(_KEEP_ALIVE_S, self._runtime._window_s / 4)):
-                    await self._ended.wait()
-                return
-            except TimeoutError:
-                pass
-            try:
-                await self._runtime.note_activity()
-            except Exception as exc:  # noqa: BLE001 - the next tick tries again
-                logger.warning(
-                    "Could not keep E2B sandbox up for its stream",
-                    sandbox_id=self._runtime.id,
-                    error=str(exc) or type(exc).__name__,
-                )
 
     async def _send(self, data: bytes) -> None:
         await self._sandbox.commands.send_stdin(self._handle.pid, data)

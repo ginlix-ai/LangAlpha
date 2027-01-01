@@ -26,8 +26,7 @@ _SMALL_CAP = 64  # two _NOISE lines breach it, one does not
 class _CountingLines:
     """A capped-readline source that records how far the pump actually read.
 
-    ``consumed`` counts source lines the reader has started on; ``remaining``
-    is what a reader that stopped early left unread.
+    ``consumed`` counts source lines the reader has started on.
     """
 
     def __init__(self, lines):
@@ -47,10 +46,6 @@ class _CountingLines:
             end = min(end, size)
         piece, self._buf = self._buf[:end], self._buf[end:]
         return piece
-
-    @property
-    def remaining(self):
-        return len(self._buf) + sum(len(line) for line in self._lines)
 
 
 class _Sink:
@@ -128,6 +123,21 @@ def _install(monkeypatch, *, stdout=(), stderr=()) -> _FakeSubprocess:
     return fake
 
 
+def _install_stream(monkeypatch, name: str, source) -> None:
+    """Every spawned proc reads *source* as its ``name`` (stdout or stderr)."""
+
+    class _Sub:
+        PIPE = -1
+
+        @staticmethod
+        def Popen(cmd, **kwargs):  # noqa: N802 - mirrors subprocess.Popen
+            proc = _FakeProc()
+            setattr(proc, name, source)
+            return proc
+
+    monkeypatch.setattr(m, "subprocess", _Sub())
+
+
 def _drain_to_terminator(q, timeout=2.0):
     """Return (lines, terminator) — the pump ends on the sentinel or EOF."""
     lines = []
@@ -181,17 +191,7 @@ class TestPumpBound:
         assert len(r1) < _SMALL_CAP < len(r1) + len(r2)  # only the SUM breaches
 
         paced = _PacedLines([r1, r2])
-
-        class _Sub:
-            PIPE = -1
-
-            @staticmethod
-            def Popen(cmd, **kwargs):  # noqa: N802 - mirrors subprocess.Popen
-                proc = _FakeProc()
-                proc.stdout = paced
-                return proc
-
-        monkeypatch.setattr(m, "subprocess", _Sub())
+        _install_stream(monkeypatch, "stdout", paced)
         proc = m._spawn_mcp_process("srv")
 
         assert m._read_reply("srv", proc, 1, 5.0)["result"] == 1
@@ -207,17 +207,7 @@ class TestPumpBound:
         monkeypatch.setattr(m, "_REPLY_MAX_BYTES", _SMALL_CAP)
         monkeypatch.setattr(m, "_STDIO_CHUNK_CHARS", 16)
         source = _EndlessUnterminated()
-
-        class _Sub:
-            PIPE = -1
-
-            @staticmethod
-            def Popen(cmd, **kwargs):  # noqa: N802 - mirrors subprocess.Popen
-                proc = _FakeProc()
-                proc.stdout = source
-                return proc
-
-        monkeypatch.setattr(m, "subprocess", _Sub())
+        _install_stream(monkeypatch, "stdout", source)
         proc = m._spawn_mcp_process("srv")
 
         assert proc.mcp_stdout_queue.get(timeout=2) is m._STDIO_OVERSIZE
@@ -346,17 +336,7 @@ class TestStderrTailBound:
         unbounded) right when a crash report needs it."""
         monkeypatch.setattr(m, "_STDERR_LINE_MAX_BYTES", 32)
         source = _StuckMidLine()
-
-        class _Sub:
-            PIPE = -1
-
-            @staticmethod
-            def Popen(cmd, **kwargs):  # noqa: N802 - mirrors subprocess.Popen
-                proc = _FakeProc()
-                proc.stderr = source
-                return proc
-
-        monkeypatch.setattr(m, "subprocess", _Sub())
+        _install_stream(monkeypatch, "stderr", source)
         proc = m._spawn_mcp_process("srv")
 
         assert _wait_until(lambda: len(proc.mcp_stderr_tail) == 1)

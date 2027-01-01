@@ -451,15 +451,8 @@ async def test_capability_absent_defaults_raise():
 
 
 def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
-    from harness.core.sandbox.sandbox import Sandbox
-
-    monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
-    with patch(
-        "harness.core.sandbox.sandbox.create_provider",
-        return_value=fake_provider(),
-    ):
-        sandbox = Sandbox(_config())
+    sandbox = _hosted_sandbox(monkeypatch, _config())
 
     bindings = build_platform_secret_bindings(sandbox.config)
     env_vars = sandbox._build_sandbox_env_vars(bindings)

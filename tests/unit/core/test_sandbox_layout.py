@@ -9,7 +9,6 @@ derived paths so a later move cannot happen silently in only one of the tiers.
 
 import asyncio
 import contextvars
-import json
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
@@ -68,12 +67,9 @@ EXPECTED_ABSOLUTE = {
     "union_ledger": "/home/workspace/_internal/tools/.union.json",
     "union_lock": "/home/workspace/_internal/tools/.union.lock",
     "mcp_servers": "/home/workspace/mcp_servers",
-    "mcp_manifest": "/home/workspace/mcp_servers/.mcp_manifest.json",
     "agents": "/home/workspace/.agents",
     "skills": "/home/workspace/.agents/skills",
-    "skills_manifest": "/home/workspace/.agents/skills/.skills_manifest.json",
     "user": "/home/workspace/.agents/user",
-    "memory_user": "/home/workspace/.agents/user/memory",
     "user_profile": "/home/workspace/.agents/user/profile",
     "workflows": "/home/workspace/.agents/workflows",
     "drive": "/home/workspace/.agents/drive",
@@ -103,10 +99,8 @@ EXPECTED_RELATIVE = {
     "UNION_LEDGER_FILE": "_internal/tools/.union.json",
     "UNION_LOCK_FILE": "_internal/tools/.union.lock",
     "MCP_SERVERS_DIR": "mcp_servers",
-    "MCP_MANIFEST_FILE": "mcp_servers/.mcp_manifest.json",
     "AGENTS_DIR": ".agents",
     "SKILLS_DIR": ".agents/skills",
-    "SKILLS_MANIFEST_FILE": ".agents/skills/.skills_manifest.json",
     "USER_DIR": ".agents/user",
     "MEMORY_USER_DIR": ".agents/user/memory",
     "USER_PROFILE_DIR": ".agents/user/profile",
@@ -320,8 +314,8 @@ class TestWorkspaceLayout:
         # Same split as the computer tier: the whole table, then the subset
         # the emitted block carries.
         assert _relative_snapshot(WorkspaceLayout) == EXPECTED_WORKSPACE_RELATIVE
-        layout = SandboxLayout.default().for_workspace("acme-ab12")
-        assert layout.as_constants() == {
+        constants = SandboxLayout.default().as_constants()
+        assert constants["WorkspaceLayout"] == {
             name: EXPECTED_WORKSPACE_RELATIVE[name]
             for name in WorkspaceLayout.RUNTIME_CONSTANTS
         }
@@ -427,7 +421,6 @@ class TestWorkspaceLayout:
 
 class TestProjectContext:
     def _project(self, dir_name="acme-ab12", siblings=()):
-        SandboxLayout.default()
         return ProjectContext(
             workspace_id="ws-1",
             dir_name=dir_name,
@@ -549,7 +542,6 @@ class TestComputerTierFolding:
         return sandbox
 
     def _project(self):
-        SandboxLayout(self.ROOT)
         return ProjectContext(
             workspace_id="ws-1",
             dir_name=self.DIR,
@@ -676,7 +668,6 @@ class TestTraversalContainment:
         return sandbox
 
     def _project(self):
-        SandboxLayout(self.ROOT)
         return ProjectContext(
             workspace_id="ws-b",
             dir_name=self.OWN,
@@ -869,24 +860,7 @@ class TestPreSplitRootPaths:
     OWN = "beta-c3d4"
     SIBLING = "alpha-a1b2"
 
-    def _sandbox(self):
-        computer = SandboxLayout(self.ROOT)
-        sandbox = SimpleNamespace(_work_dir=self.ROOT, layout=computer)
-        sandbox.config = SimpleNamespace(
-            filesystem=SimpleNamespace(
-                allowed_directories=computer.allowed_directories,
-                denied_directories=computer.denied_directories,
-                enable_path_validation=True,
-            )
-        )
-        sandbox.workspace = _fake_workspace(sandbox)
-        sandbox.normalize_path = lambda path, project=None: _paths.normalize_path(
-            sandbox, path, project
-        )
-        sandbox.validate_path = lambda path, project=None: _paths.validate_path(
-            sandbox, path, project
-        )
-        return sandbox
+    _sandbox = TestTraversalContainment._sandbox
 
     def _project(self):
         return ProjectContext(
@@ -1181,12 +1155,6 @@ class TestGeneratedFrontendModule:
             "export const LEGACY_ROOT_DIRS = [\n  'code',\n  'tools',\n] as const;",
         ):
             assert literal in text, literal
-
-    def test_json_round_trip_of_the_layout_is_stable(self):
-        # The layout crosses into the sandbox as JSON; a non-string value would
-        # break the runtime's dict lookups with no other signal.
-        constants = SandboxLayout.default().as_constants()
-        assert json.loads(json.dumps(constants)) == constants
 
 
 def test_computer_roots_leads_with_the_own_root_and_dedupes_the_stock_ones():

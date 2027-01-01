@@ -8,14 +8,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import asyncssh
 import pytest
-from asyncssh.packet import Byte, NameList
 from structlog.testing import capture_logs
 
 from harness.core.sandbox.providers import _ssh_connect
-from harness.core.sandbox.providers._ssh_algorithms import (
-    CLIENT_ALGORITHMS,
-    HOST_KEY_ALGS,
-)
+from harness.core.sandbox.providers._ssh_algorithms import CLIENT_ALGORITHMS
 from harness.core.sandbox.providers._ssh_connect import SSHTarget
 from harness.core.sandbox.providers._ssh_connect_errors import (
     Handshake,
@@ -24,6 +20,7 @@ from harness.core.sandbox.providers._ssh_connect_errors import (
 from harness.core.sandbox.providers._ssh_transport import HostFacts, Link
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+from tests.unit.core.sandbox.test_ssh_algorithm_fallbacks import _Handshaken, _theirs
 
 
 @pytest.fixture(autouse=True)
@@ -37,45 +34,6 @@ def _lines(logs: list[dict], name: str) -> list[str]:
         for e in logs
         if e["log_level"] == "warning" and e["event"].startswith(f"[guard:{name}]")
     ]
-
-
-def _kexinit(*lists: list[str]) -> bytes:
-    return (
-        Byte(20)
-        + bytes(16)
-        + b"".join(NameList([n.encode() for n in names]) for names in lists)
-    )
-
-
-def _ours() -> bytes:
-    a = CLIENT_ALGORITHMS
-    return _kexinit(
-        a["kex_algs"],
-        list(HOST_KEY_ALGS),
-        a["encryption_algs"],
-        a["encryption_algs"],
-        a["mac_algs"],
-        a["mac_algs"],
-        a["compression_algs"],
-        a["compression_algs"],
-    )
-
-
-def _theirs(kex=("curve25519-sha256",), host=("ssh-ed25519",)) -> bytes:
-    cipher, mac = ["aes256-ctr"], ["hmac-sha2-256"]
-    return _kexinit(list(kex), list(host), cipher, cipher, mac, mac, ["none"], ["none"])
-
-
-class _Handshaken:
-    def __init__(self, server: bytes, version: str, sig_algs: set[bytes] | None = None):
-        self._client_kexinit = _ours()
-        self._server_kexinit = server
-        self._version = version
-        if sig_algs is not None:
-            self._server_sig_algs = sig_algs
-
-    def get_extra_info(self, name: str, default: object = None) -> object:
-        return self._version if name == "server_version" else default
 
 
 def _shaken(conn) -> Handshake:

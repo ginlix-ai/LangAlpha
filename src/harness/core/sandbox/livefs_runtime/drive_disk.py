@@ -68,11 +68,8 @@ def pwrite_all(fd: int, data: memoryview | bytes, offset: int) -> None:
 
 def write_at(fd: int, data: memoryview | bytes, offset: int) -> None:
     """All of ``data`` at ``offset``; ``DiskFull`` when the disk has no room."""
-    view = memoryview(data)
     try:
-        while view:
-            n = os.pwrite(fd, view, offset)
-            view, offset = view[n:], offset + n
+        pwrite_all(fd, data, offset)
     except OSError as exc:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
             raise DiskFull from exc

@@ -85,34 +85,6 @@ class TestDockerHostFolderContainment:
 
         assert await runtime.download_file("/home/workspace/empty.txt") == b""
 
-    @pytest.mark.asyncio
-    async def test_a_fifo_is_refused_rather_than_read_forever(self, runtime, folder):
-        os.mkfifo(folder / "pipe")
-        with pytest.raises(PermissionError):
-            await asyncio.wait_for(runtime.download_file("/home/workspace/pipe"), 5)
-
-    def test_a_link_swapped_in_after_the_check_is_not_followed(
-        self, runtime, folder, tmp_path, monkeypatch
-    ):
-        """Resolved before the open, then opened component by component
-        without following a link: a folder the sandbox replaces by a link in
-        between fails the open."""
-        (folder / "sub").mkdir()
-        (tmp_path / "elsewhere").mkdir()
-        (tmp_path / "elsewhere" / "f").write_bytes(b"outside")
-        real_realpath = os.path.realpath
-
-        def swap_then_resolve(path, *args, **kwargs):
-            resolved = real_realpath(path, *args, **kwargs)
-            if path.endswith("sub/f") and (folder / "sub").is_dir():
-                (folder / "sub").rmdir()
-                (folder / "sub").symlink_to(tmp_path / "elsewhere")
-            return resolved
-
-        monkeypatch.setattr(docker_provider.os.path, "realpath", swap_then_resolve)
-        with pytest.raises(PermissionError):
-            _host_open(str(folder), "/home/workspace", "/home/workspace/sub/f", os.O_RDONLY)
-
 
 @pytest.mark.parametrize("host_mode", ["platform", "hosted", ""])
 def test_dev_mode_is_refused_on_a_server_of_many_users(monkeypatch, host_mode):
@@ -163,6 +135,9 @@ class TestRefusalsAreGuardLines:
         assert "not a regular file" in line["event"]
 
     def test_a_link_swapped_in(self, folder, tmp_path, monkeypatch):
+        """Resolved before the open, then opened component by component
+        without following a link: a folder the sandbox replaces by a link in
+        between fails the open."""
         from structlog.testing import capture_logs
 
         (folder / "sub").mkdir()

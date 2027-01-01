@@ -219,7 +219,7 @@ def test_any_mapping_is_written_as_a_json_object(path):
     ],
 )
 def test_a_rewrite_names_each_lines_slot_as_the_reader_does(line, slot):
-    assert job_progress._slot_of(line) == slot
+    assert job_progress._read_line(line)[0] == slot
     record = progress.parse_line(line.decode())
     assert (None if record is None else record.slot) == slot
 

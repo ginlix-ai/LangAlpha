@@ -223,27 +223,12 @@ async def discover_user_mcp_schemas(
                 )
                 return name, {"status": "error", "error": str(e), "tools": []}
             finally:
-                # Best-effort temp-file cleanup; never fail discovery on it.
-                try:
-                    await sandbox._exec_call(
-                        f"rm -f {shlex.quote(out_path)}",
-                        retry_policy=RetryPolicy.SAFE,
-                    )
-                except Exception:
-                    pass
+                await _remove_files(sandbox, (out_path,))
 
     try:
         pairs = await asyncio.gather(*[_discover_one(s) for s in servers])
     finally:
-        # Best-effort removal of this call's discovery client; never fail
-        # discovery on cleanup.
-        try:
-            await sandbox._exec_call(
-                f"rm -f {shlex.quote(client_path)}",
-                retry_policy=RetryPolicy.SAFE,
-            )
-        except Exception:
-            pass
+        await _remove_files(sandbox, (client_path,))
     return dict(pairs)
 
 
@@ -385,7 +370,7 @@ async def check_user_mcp_server(
             raw = await sandbox.adownload_file_bytes(out_path)
     finally:
         cleanup = asyncio.ensure_future(
-            _remove_check_files(sandbox, (client_path, vault_path, out_path))
+            _remove_files(sandbox, (client_path, vault_path, out_path))
         )
         _check_cleanups.add(cleanup)
         cleanup.add_done_callback(_check_cleanups.discard)
@@ -417,14 +402,16 @@ async def check_user_mcp_server(
     }
 
 
-async def _remove_check_files(sandbox: "Sandbox", paths: tuple[str, ...]) -> None:
+async def _remove_files(sandbox: "Sandbox", paths: tuple[str, ...]) -> None:
+    """Remove a run's temporary files, never failing it: a check's own run
+    already removed the two that hold secrets."""
     try:
         await sandbox._exec_call(
             "rm -f " + " ".join(shlex.quote(p) for p in paths),
             retry_policy=RetryPolicy.SAFE,
         )
-    except Exception as e:  # noqa: BLE001 - the run removed the secret-bearing files
-        logger.warning("MCP command check cleanup failed", error=str(e))
+    except Exception as e:  # noqa: BLE001 - the run's answer stands
+        logger.warning("MCP temporary file cleanup failed", error=str(e))
 
 
 async def _start_internal_mcp_servers(

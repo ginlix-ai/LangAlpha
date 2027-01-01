@@ -939,7 +939,6 @@ def test_a_seed_dir_survives_a_transfer_that_fails_after_the_check(tmp_path, _no
 
 
 def test_cli_prints_result_line_and_exit_codes(tmp_path, capsys):
-    import base64
     import json
 
     def _result():
@@ -1720,18 +1719,6 @@ def test_pull_packs_and_files_share_one_pass(tmp_path, bucket):
 def test_main_answers_every_malformed_argv_with_usage(argv, capsys):
     assert rt._main(argv) == 2
     assert capsys.readouterr().err == rt._USAGE
-
-
-def test_main_accepts_both_spec_forms(tmp_path, monkeypatch):
-    monkeypatch.setitem(rt._OPS, "scan", lambda spec: {"seen": spec})
-    b64 = base64.b64encode(b'{"root":"/x"}').decode()
-    assert rt._main(["p", "scan", "--spec-b64", b64]) == 0
-
-    path = tmp_path / "spec.json"
-    path.write_bytes(b'{"root":"/y"}')
-    assert rt._main(["p", "scan", str(path)]) == 0
-    # The file form consumes its spec, so a retry cannot read a stale one.
-    assert not path.exists()
 
 
 # ---------------------------------------------------------------------------

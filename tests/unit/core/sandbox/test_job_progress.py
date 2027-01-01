@@ -27,7 +27,7 @@ from harness.core.sandbox.jobs.progress import (
     TailSplit,
 )
 from harness.core.sandbox.runtime import ExecResult
-from tests.unit.core.sandbox.test_job_progress_writer import hold_writer
+from tests.unit.core.sandbox.test_job_progress_writer import path as _progress_path
 from tests.unit.core.sandbox.test_jobs import _PATH, Computer, Shell, _shells
 
 
@@ -751,11 +751,7 @@ async def test_a_held_read_never_sleeps_past_its_hold(shell, computer, tmp_path)
     # a function that logs what it was asked, so no clock is measured.
     ref = await _held(shell, computer)
     log = tmp_path / "slept"
-    fake = f'sleep() {{ echo "$1" >> {shlex.quote(str(log))}; }}\n'
-
-    async def exec_fn(script: str, timeout: int) -> ExecResult:
-        return await shell(fake + script, timeout)
-
+    exec_fn = _logging_sleeps(shell, log, real=False)
     reads = await asyncio.wait_for(
         jobs.read_progress(exec_fn, [(ref, ProgressFrom())], hold_s=3, tick_s=2), 30
     )
@@ -1129,17 +1125,7 @@ async def test_a_held_read_waits_out_an_unfinished_line(shell, computer):
 # -- The helper ---------------------------------------------------------------
 
 
-@pytest.fixture
-def helper(tmp_path, monkeypatch):
-    path = tmp_path / "progress"
-    monkeypatch.setenv(PROGRESS_FILE_ENV, str(path))
-    hold_writer(monkeypatch)
-    job_progress._pending.clear()
-    job_progress._written_at.clear()
-    yield path
-    job_progress.flush()
-    job_progress._pending.clear()
-    job_progress._written_at.clear()
+helper = _progress_path
 
 
 def _lines(path) -> list[dict]:

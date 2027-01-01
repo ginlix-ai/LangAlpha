@@ -29,7 +29,7 @@ from harness.core.sandbox.providers._machine_folder import (
     MachineFolderRuntime,
     too_large,
 )
-from src.config.ssh_release import Artifact, RuntimeChoice, runtime_release
+from src.config.ssh_release import Artifact, LinuxRelease, RuntimeChoice, runtime_release
 from . import _ssh_bootstrap as bootstrap
 from ._ssh_health import diagnostic_script
 from ._ssh_packages import INTACT_SH, PYTHON_ONLY_PROBE, runtime_probe
@@ -117,6 +117,11 @@ def set_key_line_noticer(noticer: KeyLineNoticer | None) -> None:
     """Register how this worker records what the owner is told of a line."""
     global _key_line_noticer
     _key_line_noticer = noticer
+
+
+def _linux_release(link: Link) -> LinuxRelease | None:
+    facts = link.facts
+    return runtime_release(facts.arch) if facts and facts.os == "Linux" else None
 
 
 class _ConnectionLost(SandboxTransientError):
@@ -296,16 +301,14 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
 
     async def prepare_browser(self, requirements: dict[str, str]) -> None:
         link = await self._link()
-        facts = link.facts
-        release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+        release = _linux_release(link)
         if release and release.browser:
             await RuntimeInstaller(self, link, self._bootstrap_timeout).stage_browser(release, requirements)
 
     # -- Lifecycle --
 
     def _profiles(self, link: Link) -> bool:
-        facts = link.facts
-        release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+        release = _linux_release(link)
         return bool(release and release.minimal)
 
     def _probe(self, link: Link, *, thorough: bool = False) -> str:
@@ -385,8 +388,7 @@ D={shlex.quote(self._dir(link))}
     async def prepare_upgrade(self, options: tuple = (), *, operation: str) -> None:
         """Build under the machine lock without changing the active record."""
         async def prepare(link: Link) -> None:
-            facts = link.facts
-            release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+            release = _linux_release(link)
             if not release or not release.minimal:
                 raise SSHConnectError("runtime_unavailable", "Full runtime unavailable.")
             if options and not release.options:
@@ -489,8 +491,7 @@ fi
         super()._refuse_root(link, result)
 
     async def _install_runtime(self, link: Link, timeout: int) -> FramedResult | None:
-        facts = link.facts
-        release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+        release = _linux_release(link)
         if self._choice != RuntimeChoice() and not (release and release.minimal):
             raise SSHConnectError("runtime_unavailable", "This machine needs a Linux release with runtime profiles.")
         if not release:

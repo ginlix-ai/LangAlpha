@@ -207,16 +207,22 @@ def call_in_environ(pid: int, proc: str = "/proc") -> str | None:
     return None
 
 
-def content_budget(default: int, cgroup: str = "/sys/fs/cgroup") -> int:
-    """``default``, or a sixteenth of the sandbox's memory limit when smaller."""
+def memory_limit(cgroup: str = "/sys/fs/cgroup") -> int | None:
+    """The sandbox's memory limit in bytes, None where it has none."""
     for name in ("memory.max", "memory/memory.limit_in_bytes"):
         try:
             with open(os.path.join(cgroup, name)) as f:
                 limit = f.read().strip()
         except OSError:
             continue
-        return min(default, int(limit) // 16) if limit.isdigit() else default
-    return default
+        return int(limit) if limit.isdigit() else None
+    return None
+
+
+def content_budget(default: int, cgroup: str = "/sys/fs/cgroup") -> int:
+    """``default``, or a sixteenth of the sandbox's memory limit when smaller."""
+    limit = memory_limit(cgroup)
+    return default if limit is None else min(default, limit // 16)
 
 
 def _truncate_fuse_3(fuse, path, length, fip):

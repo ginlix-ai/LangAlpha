@@ -24,6 +24,7 @@ from harness.core.sandbox.providers._ssh_connect_errors import (
     connect_error,
     unmatched,
 )
+from tests.unit.core.sandbox.fake_ssh_server import ssh_server
 
 
 def _broken(name: str) -> bool:
@@ -118,38 +119,13 @@ def test_the_restored_fallbacks_follow_the_stronger():
     ids=["p256", "group14", "group-exchange", "aes128-sha1-mac", "aes128-gcm"],
 )
 async def test_a_server_with_only_a_fallback_connects(server, agreed):
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
-    client_key = asyncssh.generate_private_key("ssh-ed25519")
-    listener = await asyncssh.listen(
-        "127.0.0.1",
-        0,
-        server_host_keys=[host_key],
-        authorized_client_keys=asyncssh.import_authorized_keys(
-            client_key.export_public_key().decode()
-        ),
-        config=None,
-        **server,
-    )
-    try:
-        target = SSHTarget(
-            host="127.0.0.1",
-            port=listener.sockets[0].getsockname()[1],
-            username="alex",
-            host_key=host_key.export_public_key().decode(),
-            key_owner="u1",
-            allow_private=True,
-        )
-        conn = await _ssh_connect.connect(
-            target, client_key.export_private_key().decode()
-        )
+    async with ssh_server(**server) as (target, key):
+        conn = await _ssh_connect.connect(target, key)
         try:
             assert agreed in (negotiated_kex(conn), conn.get_extra_info("send_cipher"))
         finally:
             conn.close()
             await conn.wait_closed()
-    finally:
-        listener.close()
-        await listener.wait_closed()
 
 
 @pytest.mark.needs_host("loopback")
@@ -157,34 +133,10 @@ async def test_a_server_with_only_a_fallback_connects(server, agreed):
 @pytest.mark.enable_socket  # a loopback listener, nothing beyond it
 @pytest.mark.parametrize("key_type", ["ssh-ed25519", "ecdsa-sha2-nistp384"])
 async def test_a_key_of_either_type_minted_so_far_logs_in(key_type):
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
-    client_key = asyncssh.generate_private_key(key_type)
-    listener = await asyncssh.listen(
-        "127.0.0.1",
-        0,
-        server_host_keys=[host_key],
-        authorized_client_keys=asyncssh.import_authorized_keys(
-            client_key.export_public_key().decode()
-        ),
-        config=None,
-    )
-    try:
-        target = SSHTarget(
-            host="127.0.0.1",
-            port=listener.sockets[0].getsockname()[1],
-            username="alex",
-            host_key=host_key.export_public_key().decode(),
-            key_owner="u1",
-            allow_private=True,
-        )
-        conn = await _ssh_connect.connect(
-            target, client_key.export_private_key().decode()
-        )
+    async with ssh_server(client_key_type=key_type) as (target, key):
+        conn = await _ssh_connect.connect(target, key)
         conn.close()
         await conn.wait_closed()
-    finally:
-        listener.close()
-        await listener.wait_closed()
 
 
 def _kexinit(*lists: list[str]) -> bytes:

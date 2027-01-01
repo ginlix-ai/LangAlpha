@@ -241,15 +241,13 @@ class TestCreateMcpConfig:
 
 class TestCreateLoggingConfig:
     def test_creates_config(self):
+        # ``file`` is what an earlier release's agent_config.yaml still sets.
         data = {"level": "DEBUG", "file": "logs/debug.log"}
-        cfg = create_logging_config(data)
-        assert cfg.level == "DEBUG"
-        assert cfg.file == "logs/debug.log"
+        assert create_logging_config(data).level == "DEBUG"
 
     def test_missing_required_field(self):
-        data = {"level": "INFO"}
-        with pytest.raises(ValueError, match="file"):
-            create_logging_config(data)
+        with pytest.raises(ValueError, match="level"):
+            create_logging_config({})
 
 
 # ---------------------------------------------------------------------------

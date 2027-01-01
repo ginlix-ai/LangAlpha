@@ -157,7 +157,7 @@ def _argv(command: str) -> list[str]:
 
 def test_the_target_is_the_shipped_tables_version(installing):
     installing(())
-    assert module.target() == units.version(units.load())
+    assert module.target() == units.load().version
 
 
 def test_a_parts_wheel_moves_the_target_the_package_and_its_retry_clock(installing):

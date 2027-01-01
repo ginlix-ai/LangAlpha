@@ -12,17 +12,9 @@ import subprocess
 import pytest
 
 from harness.core.sandbox.providers._proc_sh import PROC_SH, ps_start_sh
+from tests.unit.core.sandbox.test_jobs import _shells
 
 _PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
-
-
-def _shells() -> list[str]:
-    found: dict[str, str] = {}
-    for path in ("/bin/bash", "/bin/dash", "/bin/zsh", "/usr/bin/zsh"):
-        name = os.path.basename(path)
-        if name not in found and os.access(path, os.X_OK):
-            found[name] = path
-    return list(found.values())
 
 
 def _stat_line(pid: int, start: int, *, pgrp: int, state: str) -> str:
@@ -124,6 +116,16 @@ def test_the_grace_kills_only_a_group_still_led_by_the_process_it_found(
         group.wait()
 
 
+def _run(shell: str, script: str, tz: str) -> str:
+    return subprocess.run(
+        [shell, "-c", '[ -z "${ZSH_VERSION-}" ] || emulate sh\n' + script],
+        capture_output=True,
+        text=True,
+        env={"PATH": _PATH, "TZ": tz},
+        timeout=30,
+    ).stdout.strip()
+
+
 @pytest.mark.needs_host("ps")
 @pytest.mark.parametrize("shell", _shells(), ids=os.path.basename)
 def test_a_time_zone_change_leaves_a_recorded_process_its_own(shell, tmp_path):
@@ -133,21 +135,11 @@ def test_a_time_zone_change_leaves_a_recorded_process_its_own(shell, tmp_path):
     victim = subprocess.Popen(["sleep", "30"], start_new_session=True)
     try:
         record = tmp_path / "pid"
-
-        def run(script: str, tz: str) -> str:
-            return subprocess.run(
-                [shell, "-c", '[ -z "${ZSH_VERSION-}" ] || emulate sh\n' + script],
-                capture_output=True,
-                text=True,
-                env={"PATH": _PATH, "TZ": tz},
-                timeout=30,
-            ).stdout.strip()
-
-        start = run(ps_start_sh(str(victim.pid)), "America/New_York")
+        start = _run(shell, ps_start_sh(str(victim.pid)), "America/New_York")
         record.write_text(f"{victim.pid} {start}\n")
         check = PROC_SH.replace("/proc/", no_proc) + f"plive {record} && echo live"
 
-        assert run(check, "Europe/Berlin") == "live"
+        assert _run(shell, check, "Europe/Berlin") == "live"
     finally:
         victim.kill()
         victim.wait()
@@ -162,25 +154,15 @@ def test_an_older_local_time_record_is_never_matched_in_utc(shell, tmp_path):
     no_proc = f"{tmp_path}/no-proc/"
     victim = subprocess.Popen(["sleep", "30"], start_new_session=True)
     try:
-
-        def run(script: str, tz: str) -> str:
-            return subprocess.run(
-                [shell, "-c", '[ -z "${ZSH_VERSION-}" ] || emulate sh\n' + script],
-                capture_output=True,
-                text=True,
-                env={"PATH": _PATH, "TZ": tz},
-                timeout=30,
-            ).stdout.strip()
-
-        utc = run(ps_start_sh(str(victim.pid)), "Asia/Tokyo")
+        utc = _run(shell, ps_start_sh(str(victim.pid)), "Asia/Tokyo")
         record = tmp_path / "pid"
         # Untagged, as a local-time record is, but reading as the UTC start.
         record.write_text(f"{victim.pid} {utc.removesuffix('Z')}\n")
         check = PROC_SH.replace("/proc/", no_proc) + f"plive {record} && echo live"
 
-        assert run(check, "Asia/Tokyo") == ""
+        assert _run(shell, check, "Asia/Tokyo") == ""
         record.write_text(f"{victim.pid} {utc}\n")
-        assert run(check, "Asia/Tokyo") == "live"
+        assert _run(shell, check, "Asia/Tokyo") == "live"
     finally:
         victim.kill()
         victim.wait()
