@@ -668,7 +668,6 @@ async def test_stamp_terminal_retention_runs_even_when_circuit_open(monkeypatch,
     # resurrect the shorter post-collection retention window.
     assert queued["expire"] == [
         {"name": f"subagent:stream:thread-x:{task.task_id}", "ttl": 86400, "nx": True},
-        {"name": f"subagent:events:meta:thread-x:{task.task_id}", "ttl": 86400, "nx": True},
         {"name": "subagent:stream:thread-x:run-77", "ttl": 86400, "nx": True},
     ]
     assert queued["xadd"] == []

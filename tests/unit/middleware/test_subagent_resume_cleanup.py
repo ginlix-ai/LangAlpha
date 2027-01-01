@@ -1,9 +1,8 @@
 """Regression test for resume-time Redis spool cleanup.
 
-Without clearing the Redis stream + meta hash when a completed task is
-resumed, the new run's records (with seq starting at 1 again) would XADD
-into the prior run's stream and the meta hash counter would advance from
-the prior run's high-water mark — both break reconnect/persistence.
+Without clearing the Redis stream when a completed task is resumed, the new
+run's records (with seq starting at 1 again) would XADD into the prior run's
+stream, which breaks reconnect/persistence.
 """
 
 from __future__ import annotations
@@ -66,17 +65,15 @@ async def _reset(
 
 
 @pytest.mark.asyncio
-async def test_reset_for_resume_deletes_stream_and_meta_keys():
-    """Resume must DELETE both ``subagent:events:meta:{thread}:{task}`` and
-    ``subagent:stream:{thread}:{task}`` before resetting seq counters. Otherwise
-    the new run's seq=1 XADD lands after the prior run's seq=N entries and the
-    meta hash counter starts at N+1 instead of 1."""
+async def test_reset_for_resume_deletes_the_stream_key():
+    """Resume must DELETE ``subagent:stream:{thread}:{task}`` before resetting
+    seq counters. Otherwise the new run's seq=1 XADD lands after the prior
+    run's seq=N entries."""
     task = _make_completed_task("abc123")
 
     cache = await _reset(task)
 
     deleted_keys = [call.args[0] for call in cache.delete.await_args_list]
-    assert "subagent:events:meta:thread-x:abc123" in deleted_keys
     # Legacy List key gets a one-release backward-compat DEL so resumes that
     # cross a rolling deploy don't leave pre-cutover RPUSH state behind.
     assert "subagent:events:thread-x:abc123" in deleted_keys
@@ -177,7 +174,6 @@ async def test_unconfirmed_stream_delete_keeps_the_current_epoch():
     # The best-effort keys are still cleared: they precede the stream delete
     # precisely so its failure cannot skip them.
     deleted_keys = [call.args[0] for call in cache.delete.await_args_list]
-    assert "subagent:events:meta:thread-x:abc123" in deleted_keys
     assert "subagent:events:thread-x:abc123" in deleted_keys
 
 

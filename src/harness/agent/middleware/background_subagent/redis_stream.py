@@ -31,17 +31,6 @@ def task_stream_key(thread_id: str, task_id: str) -> str:
     return f"subagent:stream:{thread_id}:{task_id}"
 
 
-def task_meta_key(thread_id: str, task_id: str) -> str:
-    """Write-only counter hash, no longer written by this release.
-
-    LEGACY_META_COMPAT — retained so the terminal stamp and the resume cleanup
-    still reach hashes a previous-release worker created during a rolling
-    deploy. Grep that tag for every site that goes with it; the removal
-    checklist lives in ``stream_retention_sweep``.
-    """
-    return f"subagent:events:meta:{thread_id}:{task_id}"
-
-
 def run_stream_key(thread_id: str, task_run_id: str) -> str:
     return f"subagent:stream:{thread_id}:{task_run_id}"
 
@@ -74,7 +63,6 @@ async def stamp_task_retention(
     ttl = get_redis_ttl_workflow_events()
     async with cache.client.pipeline(transaction=False) as pipe:
         pipe.expire(task_stream_key(thread_id, task_id), ttl, nx=True)
-        pipe.expire(task_meta_key(thread_id, task_id), ttl, nx=True)
         if task_run_id:
             pipe.expire(run_stream_key(thread_id, task_run_id), ttl, nx=True)
         if timeout is not None:
