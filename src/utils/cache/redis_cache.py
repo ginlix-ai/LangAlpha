@@ -227,23 +227,6 @@ class RedisCacheClient:
         else:
             logger.error(f"{context}: {err}")
 
-    async def health_check(self) -> bool:
-        """
-        Check Redis connection health.
-
-        Returns:
-            True if healthy, False otherwise
-        """
-        if not self.enabled or not self.client:
-            return False
-
-        try:
-            await self.client.ping()
-            return True
-        except Exception as e:
-            logger.error(f"Redis health check failed: {e}")
-            return False
-
     async def get(self, key: str) -> Optional[Any]:
         """The key's JSON-decoded value; None when absent or Redis cannot answer."""
         if not self.enabled or not self.client:
@@ -529,54 +512,6 @@ class RedisCacheClient:
         except Exception as e:
             logger.error(f"Cache delete error for {key}: {e}")
             return False
-
-    async def delete_pattern(self, pattern: str) -> int:
-        """
-        Delete all keys matching pattern.
-
-        Uses SCAN for safe iteration over large keysets.
-
-        Args:
-            pattern: Key pattern (e.g., "cache:results:*")
-
-        Returns:
-            Number of keys deleted
-        """
-        if not self.enabled or not self.client:
-            return 0
-
-        try:
-            deleted_count = 0
-
-            # Use SCAN to iterate safely
-            async for key in self.client.scan_iter(match=pattern, count=100):
-                await self.client.delete(key)
-                deleted_count += 1
-
-            logger.debug(f"Cache DELETE pattern '{pattern}': {deleted_count} keys")
-            return deleted_count
-
-        except Exception as e:
-            logger.error(f"Cache delete pattern error for {pattern}: {e}")
-            return 0
-
-    async def scan_keys(self, pattern: str) -> list[str]:
-        """Return all keys matching *pattern* using non-blocking SCAN.
-
-        Uses SCAN (via ``scan_iter``) rather than KEYS so a large keyspace can't
-        block the Redis event loop on a shared instance.
-        """
-        if not self.enabled or not self.client:
-            return []
-
-        try:
-            keys: list[str] = []
-            async for key in self.client.scan_iter(match=pattern, count=100):
-                keys.append(key.decode("utf-8") if isinstance(key, bytes) else key)
-            return keys
-        except Exception as e:
-            self._log_error(f"Cache scan error for {pattern}", e)
-            return []
 
     async def acquire_lock(self, key: str, token: str, ttl_ms: int) -> bool | None:
         """Try to acquire a short-lived distributed lock via ``SET key NX PX``.

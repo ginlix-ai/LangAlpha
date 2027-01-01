@@ -1,7 +1,7 @@
 """Tests for src/tools/market_data/ utility functions and formatters.
 
 Tests the pure helper functions in utils.py and the normalize/formatting
-logic in implementations.py without hitting any external APIs.
+logic of the per-tool modules without hitting any external APIs.
 """
 
 from src.tools.market_data.utils import format_percentage

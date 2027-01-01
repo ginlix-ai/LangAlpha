@@ -2,7 +2,7 @@
 LangChain tool wrappers for market data operations.
 
 This module provides @tool decorated functions that serve as the LangChain interface.
-The actual business logic is implemented in implementations.py.
+The actual business logic is in the per-tool modules beside it.
 """
 
 # NOTE: Tool docstrings in this file are hand-tuned agent prompt surface (the
@@ -20,15 +20,11 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 from src.data_client.market_units import market_output
 
 from ._shared import names_fallbacks
-from .implementations import (
-    fetch_company_overview,
-    fetch_daily_prices,
-    fetch_market_movers,
-    fetch_market_overview,
-    fetch_options_chain,
-    fetch_quote,
-    fetch_stock_screener,
-)
+from .company import fetch_company_overview
+from .market_overview import fetch_market_overview
+from .prices import fetch_daily_prices
+from .quotes import fetch_market_movers, fetch_options_chain, fetch_quote
+from .screener import fetch_stock_screener
 
 
 def _overview_rows(card: dict) -> dict:
