@@ -3,6 +3,7 @@ import { print } from "../../output.js";
 import { type Command, command } from "../../commands/command.js";
 
 interface Plan {
+  plan_id: string;
   name: string;
   status: string;
   expired: boolean;
@@ -20,7 +21,7 @@ export const tradingPlans: Command[] = [
         query: { show: args.has("all") ? "all" : undefined },
       });
       print(json, items, () =>
-        items.map((plan) => `${plan.name} (${plan.expired ? "expired" : plan.status}): ${plan.summary}`).join("\n") || "(none)");
+        items.map((plan) => `${plan.name} (${plan.expired ? "expired" : plan.status}, plan_id ${plan.plan_id}): ${plan.summary}`).join("\n") || "(none)");
     },
   }),
 ];

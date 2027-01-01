@@ -331,9 +331,13 @@ In the agent's sandbox, `la layouts snapshot file.json --symbol NVDA` renders a 
 
 `la layouts list` shows saved layouts and private previews. Use `la layouts get ID` for the editable JSON. `la layouts publish file.json --symbol NVDA` returns a private MarketView preview path. To propose a revision, add `--update ID --revision N` using the revision you read. To refine a pending preview, use `--replace-preview ID --seen TIME` with the exact `updated_at` from `la layouts get ID --json`. The user saves or discards the preview in MarketView. These commands use a computer token or the local OSS server.
 
+## Past orders
+
+`la orders list` prints the orders the app sent or followed at every brokerage, open ones first, each with what became of it, why it was placed, and the files and trading plan it rested on. `--symbol` keeps one ticker and `--limit` lists more than the first 20. `la orders show ID` prints one in full, by the id the list shows. A file is named with the version the order used, such as `memo v3`. Account numbers and the brokerage's own ids are left out. These commands use a computer token or the local OSS server and place nothing.
+
 ## Trading plans
 
-`la trading-plans list` prints the trading plans the user approved, active and paused, with their limits and what is left of each. Run by the agent, it lists the ones that hold in its workspace. `--all` adds the ones that ended or were never approved. A plan is approved, paused and stopped only in the app. The command uses a computer token or the local OSS server.
+`la trading-plans list` prints the trading plans the user approved, active and paused, with each one's id, its limits and what is left of them. Run by the agent, it lists the ones that hold in its workspace. `--all` adds the ones that ended or were never approved. A plan is approved, paused and stopped only in the app. The command uses a computer token or the local OSS server.
 
 ## Inside a computer
 

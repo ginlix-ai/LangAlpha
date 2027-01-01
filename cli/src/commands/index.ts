@@ -13,6 +13,7 @@ import { message } from "./message.js";
 import { driveMemo } from "./driveMemo.js";
 import { charts } from "../packs/finance/charts.js";
 import { layouts } from "../packs/finance/layouts.js";
+import { orders } from "../packs/finance/orders.js";
 import { tradingPlans } from "../packs/finance/tradingPlans.js";
 import { models } from "./models.js";
 import { skills } from "./skills.js";
@@ -20,4 +21,4 @@ import { threads } from "./threads.js";
 import { vault } from "./vault.js";
 import { workspaces } from "./workspaces.js";
 
-export const COMMANDS: readonly Command[] = [...auth, connect, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...charts, ...layouts, ...tradingPlans, ...models, ...apps, ...adminCatalog];
+export const COMMANDS: readonly Command[] = [...auth, connect, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...charts, ...layouts, ...orders, ...tradingPlans, ...models, ...apps, ...adminCatalog];
