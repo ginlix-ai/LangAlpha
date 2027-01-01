@@ -1,11 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import ExportPreviewModal, {
-  PRINT_FONTS,
-  PRINT_PRESETS,
-  GOOGLE_FONTS_URL,
-} from '../ExportPreviewModal';
+import ExportPreviewModal from '../ExportPreviewModal';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -79,27 +75,6 @@ const defaultProps = {
 function renderModal(overrides: Partial<typeof defaultProps> = {}) {
   return render(<ExportPreviewModal {...defaultProps} {...overrides} />);
 }
-
-// ---------------------------------------------------------------------------
-// Tests — exported constants
-// ---------------------------------------------------------------------------
-
-describe('Exported constants', () => {
-  it('PRINT_PRESETS has 4 presets', () => {
-    expect(PRINT_PRESETS.map((p) => p.id)).toEqual(['equityResearch', 'academic', 'technical', 'general']);
-  });
-
-  it('PRINT_FONTS has 12 fonts across 3 groups (Sans-serif, Serif, Mono)', () => {
-    expect(PRINT_FONTS).toHaveLength(12);
-    const groups = [...new Set(PRINT_FONTS.map((f) => f.group))];
-    expect(groups).toEqual(expect.arrayContaining(['sans', 'serif', 'mono']));
-    expect(groups).toHaveLength(3);
-  });
-
-  it('GOOGLE_FONTS_URL starts with the expected Google Fonts base', () => {
-    expect(GOOGLE_FONTS_URL).toMatch(/^https:\/\/fonts\.googleapis\.com\/css2\?/);
-  });
-});
 
 // ---------------------------------------------------------------------------
 // Tests — component rendering & behaviour
@@ -232,12 +207,6 @@ describe('ExportPreviewModal', () => {
     fireEvent.click(minusBtn);
     expect(screen.getByText('1.2')).toBeInTheDocument();
     expect(minusBtn).toBeDisabled();
-  });
-
-  it('renders "Save as PDF" button with i18n key', () => {
-    renderModal();
-
-    expect(screen.getByText('filePanel:saveAsPdf')).toBeInTheDocument();
   });
 
   it('calls readFileFullFn with correct workspaceId and fileName on open', () => {

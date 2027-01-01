@@ -51,9 +51,9 @@ const KIND_ICONS: Record<FileKind, LucideIcon> = {
 /**
  * The file's extension in lower case, or '' when the name carries none.
  *
- * The one extension reader in the app: `fileMeta` and `FileHeaderActions`
- * re-export it, so a dotfile (`.env` → `env`) and an extensionless name
- * (`Makefile` → '') read the same everywhere.
+ * The one extension reader in the app: `fileMeta` re-exports it, so a dotfile
+ * (`.env` → `env`) and an extensionless name (`Makefile` → '') read the same
+ * everywhere.
  *
  * Takes a path, not a link destination. A `#` reaches here as part of the name
  * (`issue#1.md`), so cutting at one reported no extension and made the file

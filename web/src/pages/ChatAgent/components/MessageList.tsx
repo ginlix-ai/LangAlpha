@@ -796,8 +796,5 @@ export function LiveMessageList({ store, ...props }: Omit<MessageListProps, 'mes
 }
 
 export default MessageList;
-export { MessageContentSegments } from './messageList/MessageContentSegments';
 // eslint-disable-next-line react-refresh/only-export-components
 export { normalizeSubagentText } from './messageList/normalizeSubagentText';
-// eslint-disable-next-line react-refresh/only-export-components
-export { isOrphanAssistantMessage } from './messageList/contentProjection';

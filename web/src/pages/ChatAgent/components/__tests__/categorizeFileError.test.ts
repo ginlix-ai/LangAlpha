@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { categorizeFileError } from '../FilePanel';
+import { categorizeFileError } from '../filePanel/fileErrors';
 
 function makeApiError(status: number, detail: string) {
   return { response: { status, data: { detail } } };
@@ -91,26 +91,12 @@ describe('categorizeFileError', () => {
     });
   });
 
-  it('returns unknown for network error (no response)', () => {
-    const err = new Error('Network Error');
-    expect(categorizeFileError(err)).toEqual({
-      category: 'unknown',
-      detail: '',
-    });
-  });
-
-  it('returns unknown for null error', () => {
-    expect(categorizeFileError(null)).toEqual({
-      category: 'unknown',
-      detail: '',
-    });
-  });
-
-  it('returns unknown for undefined error', () => {
-    expect(categorizeFileError(undefined)).toEqual({
-      category: 'unknown',
-      detail: '',
-    });
+  it.each([
+    ['network error (no response)', new Error('Network Error')],
+    ['null error', null],
+    ['undefined error', undefined],
+  ])('returns unknown for %s', (_label, err) => {
+    expect(categorizeFileError(err)).toEqual({ category: 'unknown', detail: '' });
   });
 
   it('returns not_found for 404 when wsStatus is undefined', () => {

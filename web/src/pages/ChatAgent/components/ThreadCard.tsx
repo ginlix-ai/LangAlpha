@@ -64,19 +64,6 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
   // Left unsent in its composer: the line under the title leads with it.
   const hasDraft = useWaitingDraft(draftKeys.thread(tid)) !== null;
   const date = thread.updated_at ? shortMonthDay(new Date(thread.updated_at as string), locale) : null;
-  const handleDeleteClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent card click when clicking delete icon
-    if (onDelete) {
-      onDelete(thread);
-    }
-  };
-
-  const handleRenameClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent card click when clicking edit icon
-    if (onRename) {
-      onRename(thread);
-    }
-  };
   return (
     <div
       className={GALLERY_ROW}
@@ -155,7 +142,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
           {/* Edit/Rename icon */}
           {onRename && (
             <button
-              onClick={handleRenameClick}
+              onClick={(e) => { e.stopPropagation(); onRename(thread); }}
               className="p-1.5 rounded-md transition-colors hover:bg-foreground/10"
               style={{ color: 'var(--color-text-tertiary)' }}
               title={t('thread.renameThread')}
@@ -187,7 +174,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
           {/* Delete icon */}
           {onDelete && (
             <button
-              onClick={handleDeleteClick}
+              onClick={(e) => { e.stopPropagation(); onDelete(thread); }}
               className="p-1.5 rounded-md transition-colors hover:bg-(--color-danger-hover-bg)"
               style={{ color: 'var(--color-loss)' }}
               title={t('thread.deleteThread')}

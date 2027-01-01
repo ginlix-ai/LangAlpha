@@ -225,20 +225,6 @@
   flex: 0 1 auto;
 }
 
-/* "Done" terminus row anchors the timeline. */
-.titem.titem-done .titem-icon::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-border-default);
-}
-
-.titem.titem-done .titem-title {
-  color: var(--Labels-Tertiary);
-  font-weight: 400;
-}
-
 /* --- Object pill chip (clickable affordance) ------------------------------ */
 
 .obj {
@@ -281,28 +267,6 @@
   }
 }
 
-/* --- Content-aware accordion header -------------------------------------- */
-
-.nhdr {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.8125rem;
-  color: var(--Labels-Tertiary);
-}
-
-.nhdr-frag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.nhdr-sep {
-  color: var(--Labels-Tertiary);
-  opacity: 0.5;
-  margin: 0 2px;
-}
-
 /* --- Reasoning content card (in timeline) -------------------------------- */
 
 .titem-reasoning-card {
@@ -340,10 +304,5 @@
   }
   .titem::after {
     top: 29px;
-  }
-  .nhdr {
-    font-size: 0.7188rem;
-    flex-wrap: wrap;
-    row-gap: 4px;
   }
 }

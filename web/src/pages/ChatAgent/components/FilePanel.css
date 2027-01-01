@@ -169,20 +169,6 @@
     overflow-y: auto;
   }
   /* ====== Resizable Split Layout ====== */
-  .chat-split-container {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-  }
-  
-  .chat-split-left {
-    display: flex;
-    flex-direction: column;
-    min-width: 300px;
-    overflow: hidden;
-  }
-  
   .chat-split-divider {
     width: 4px;
     cursor: col-resize;
@@ -204,11 +190,6 @@
     left: -8px;
     right: -8px;
     cursor: col-resize;
-  }
-  
-  .chat-split-right {
-    min-width: 280px;
-    overflow: hidden;
   }
 
   /* ====== Upload Progress ====== */
@@ -378,7 +359,6 @@
     flex-shrink: 0;
   }
 
-  /* ====== Selection Tooltip ("Add to context") ====== */
   /* ====== Right-click Context Menu ====== */
   /* The menus' surface in the open card styles. */
   .file-panel-context-menu {
@@ -592,8 +572,6 @@
   }
   /* ====== Mobile responsive ====== */
   @media (max-width: 767px) {
-    .chat-split-left { min-width: 0; }
-    .chat-split-right { min-width: 0; width: 100%; }
     .chat-split-divider { display: none; }
 
     /* The overlay ends above the tab bar already (.app-main reserves it), and a

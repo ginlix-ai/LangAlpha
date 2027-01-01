@@ -163,6 +163,5 @@
     }
   },
   "filesUploaded_one": "已上传 {{count}} 个文件",
-  "filesUploaded_other": "已上传 {{count}} 个文件",
-  "filesFailed": "{{count}} 个失败"
+  "filesUploaded_other": "已上传 {{count}} 个文件"
 }

@@ -281,7 +281,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   const isInProgress = phase === 'progress' && creationStep === 'uploading';
   const canClose = !isInProgress && !submitting;
 
-  const failedCount = Object.values(fileStatuses).filter((s) => s === 'failed').length;
   const doneCount = Object.values(fileStatuses).filter((s) => s === 'done').length;
 
   const progress = (
@@ -292,7 +291,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
             label={t('workspaces:workspace.uploadingFiles')}
             status={
               creationStep === 'uploading' ? 'active'
-                : creationStep === 'done' ? (failedCount > 0 ? 'error' : 'done')
+                : creationStep === 'done' ? 'done'
                   : 'error'
             }
           />
@@ -333,7 +332,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           <div className="cwm-done-summary">
             <div className="cwm-done-subtitle">
               {t('workspaces:filesUploaded', { count: doneCount })}
-              {failedCount > 0 && ` · ${t('workspaces:filesFailed', { count: failedCount })}`}
             </div>
           </div>
         )}

@@ -52,7 +52,6 @@ export interface FileRefResolution {
 export interface ApiAdapter {
   readFile?: (path: string) => Promise<{ content: string; mime?: string }>;
   readFileFull?: (path: string) => Promise<{ content: string }>;
-  writeFile?: (path: string, content: string) => Promise<unknown>;
   downloadFileAsArrayBuffer?: (path: string) => Promise<ArrayBuffer>;
   triggerDownload?: (path: string) => Promise<void>;
   resolveFile?: (candidates: string[], recentWrites: string[]) => Promise<FileRefResolution>;

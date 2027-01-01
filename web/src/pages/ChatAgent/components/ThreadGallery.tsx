@@ -309,13 +309,11 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   // Card callbacks are useCallback-stable: ThreadCard is memoized, so a fresh
   // closure per render would defeat the memo for the whole list.
   const handleThreadClick = useCallback((thread: Record<string, unknown>) => {
-    if (onThreadSelect) {
-      onThreadSelect(workspaceId, thread.thread_id as string);
-    }
+    onThreadSelect(workspaceId, thread.thread_id as string);
   }, [onThreadSelect, workspaceId]);
 
   const openGroupChat = useCallback((threadId: string) => {
-    onThreadSelect?.(workspaceId, threadId);
+    onThreadSelect(workspaceId, threadId);
   }, [onThreadSelect, workspaceId]);
 
   // Rename, archive and delete, as a group chat's row has them. A deleted

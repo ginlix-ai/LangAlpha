@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { FileErrorDisplay } from '../FilePanel';
+import { FileErrorDisplay } from '../filePanel/fileErrors';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -16,13 +16,8 @@ describe('FileErrorDisplay', () => {
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
-  it('shows retry button for unknown category', () => {
-    render(<FileErrorDisplay error={{ category: 'unknown' }} onRetry={vi.fn()} />);
-    expect(screen.getByText('filePanel:error.retry')).toBeInTheDocument();
-  });
-
-  it('shows retry button for sandbox_unavailable category', () => {
-    render(<FileErrorDisplay error={{ category: 'sandbox_unavailable' }} onRetry={vi.fn()} />);
+  it.each(['unknown', 'sandbox_unavailable'] as const)('shows retry button for %s category', (category) => {
+    render(<FileErrorDisplay error={{ category }} onRetry={vi.fn()} />);
     expect(screen.getByText('filePanel:error.retry')).toBeInTheDocument();
   });
 

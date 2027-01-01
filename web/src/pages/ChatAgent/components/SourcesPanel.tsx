@@ -132,11 +132,6 @@ function urlPath(url: string): string {
   }
 }
 
-function shortSha(sha?: string): string {
-  if (!sha) return '';
-  return sha.length > 12 ? sha.slice(0, 12) : sha;
-}
-
 /** "mcp_tool" → "Mcp Tool": humanize an unmapped enum for the i18n fallback. */
 function humanizeType(type: string): string {
   return type
@@ -170,10 +165,9 @@ function argsSummary(a?: Record<string, unknown> | null, omit?: Set<string>): st
  *  than repeating the URL. */
 const URL_REDUNDANT_ARGS = new Set(['url']);
 
-/** Compact display for an args value: redaction sentinel verbatim, strings as
+/** Compact display for an args value: strings (the redaction sentinel too) as
  *  themselves, everything else JSON-stringified. */
 function argValueText(value: unknown): string {
-  if (value === REDACTED) return REDACTED;
   if (typeof value === 'string') return value;
   return JSON.stringify(value);
 }
@@ -819,7 +813,7 @@ function FingerprintRows({ record }: { record: ProvenanceRecord }): React.ReactE
   if (record.result_sha256)
     meta.push({
       label: t('chatView:chat.sources.fingerprint.checksum'),
-      value: shortSha(record.result_sha256),
+      value: record.result_sha256.slice(0, 12),
       mono: true,
       icon: <Fingerprint className="h-3 w-3 shrink-0" style={TERTIARY} />,
     });
