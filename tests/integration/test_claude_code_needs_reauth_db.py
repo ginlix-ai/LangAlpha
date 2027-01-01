@@ -8,27 +8,22 @@ Requires pgcrypto (pgp_sym_encrypt/decrypt and digest), which the migrations cre
 from __future__ import annotations
 
 import hashlib
-import os
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.asyncio,
+    pytest.mark.usefixtures("byok_key"),
+]
 
-_KEY = "test-byok-encryption-key-32char!"
 _LATER = datetime.now(timezone.utc) + timedelta(days=300)
 
 
 def _sha(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-@pytest.fixture(autouse=True)
-def _encryption_key():
-    with patch.dict(os.environ, {"BYOK_ENCRYPTION_KEY": _KEY}):
-        yield
 
 
 @pytest_asyncio.fixture

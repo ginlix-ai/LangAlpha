@@ -16,31 +16,17 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.graph import START, StateGraph
 
-from harness.agent.state import DeltaAgentState
 from scripts.utils import backfill_turn_slices as backfill
 from src.server.services.history import slices
 from src.server.services.history.replay import keys
+from tests.integration.fork_fixtures import reply_graph as _graph
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 DEAD_TURN = 1
-
-
-def _graph(saver):
-    def reply(state):
-        n = len(state["messages"])
-        return {"messages": [AIMessage(content=f"reply {n}", id=f"ai-{uuid.uuid4()}")]}
-
-    return (
-        StateGraph(DeltaAgentState)
-        .add_node("reply", reply)
-        .add_edge(START, "reply")
-        .compile(checkpointer=saver)
-    )
 
 
 async def _thread(saver, workspace_id: str, *, dead: int | None) -> str:

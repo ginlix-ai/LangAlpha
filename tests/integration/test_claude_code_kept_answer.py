@@ -2,7 +2,6 @@
 compare and the write are one Lua step, so an answer kept after the turn was
 built is never overwritten or dropped by it."""
 
-import os
 import time
 from dataclasses import asdict
 from unittest.mock import patch
@@ -12,6 +11,7 @@ import pytest_asyncio
 
 from src.server.services.claude_code import machine
 from src.server.services.claude_code.machine import MachineAnswer, answer_key, keep_unless_newer, read_answer
+from tests.integration.conftest import connect_test_redis
 
 pytestmark = pytest.mark.integration
 
@@ -20,18 +20,7 @@ CID = "0b9e6a7c-3f0e-4c47-9a53-2f4b1d1c8e21"
 
 @pytest_asyncio.fixture
 async def cache():
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    if not redis_url.startswith("redis://"):
-        pytest.skip("REDIS_URL not set to a real Redis instance")
-    from src.utils.cache.redis_cache import RedisCacheClient
-
-    client = RedisCacheClient(url=redis_url, max_connections=2)
-    try:
-        await client.connect()
-    except Exception as exc:
-        pytest.skip(f"Redis is not reachable at REDIS_URL: {exc}")
-    if not client.enabled or not client.client:
-        pytest.skip("Redis client did not initialize")
+    client = await connect_test_redis(max_connections=2)
     await client.delete(answer_key(CID))
     with patch.object(machine, "get_cache_client", return_value=client):
         yield client

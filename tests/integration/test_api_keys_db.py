@@ -1,28 +1,18 @@
 """Integration tests for BYOK API keys CRUD against real PostgreSQL.
 
-These tests require pgcrypto extension (for pgp_sym_encrypt/decrypt).
-The conftest schema DDL creates it via CREATE EXTENSION IF NOT EXISTS pgcrypto.
+Requires pgcrypto (pgp_sym_encrypt/decrypt), which the migrations create.
 """
 
 from __future__ import annotations
 
-import os
-from unittest.mock import patch
 
 import pytest
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-# A deterministic encryption key used only during tests.
-_TEST_ENCRYPTION_KEY = "test-byok-encryption-key-32char!"
-
-
-@pytest.fixture(autouse=True)
-def _mock_encryption_key():
-    """Provide a test encryption key for pgcrypto operations."""
-    with patch.dict(os.environ, {"BYOK_ENCRYPTION_KEY": _TEST_ENCRYPTION_KEY}):
-        yield
-
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.asyncio,
+    pytest.mark.usefixtures("byok_key"),
+]
 
 class TestUpsertAndGetKeys:
     """Test API key upsert and retrieval."""

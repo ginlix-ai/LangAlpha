@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
 
 import psycopg
@@ -39,19 +38,10 @@ from src.packs.migrate import (
 )
 from src.server.services import pack_migrations
 from src.server.services.pack_migrations import PackMigrationsBehind, check_pack_migrations
+from tests.integration.conftest import _build_db_uri as _uri
 from tests.unit.migrations import pack_fixture
 
 pytestmark = pytest.mark.integration
-
-
-def _uri() -> str:
-    host = os.getenv("TEST_DB_HOST", "localhost")
-    port = os.getenv("TEST_DB_PORT", "5432")
-    name = os.getenv("TEST_DB_NAME", "langalpha_test")
-    user = os.getenv("TEST_DB_USER", "postgres")
-    password = os.getenv("TEST_DB_PASSWORD", "postgres")
-    sslmode = os.getenv("TEST_DB_SSLMODE", "prefer")
-    return f"postgresql://{user}:{password}@{host}:{port}/{name}?sslmode={sslmode}"
 
 
 def _columns(conn, table: str) -> set[str]:

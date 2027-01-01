@@ -26,6 +26,7 @@ from src.server.database.sql_fences import SPEC_CHANGE_STALE_SECONDS
 from src.server.contracts.computer_errors import ComputerBusyError, SpecChangeLostError
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.spec_change import SPEC_CHANGE_IN_PROGRESS
+from tests.integration.test_computer_start_claim import _stopped_computer
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -38,17 +39,6 @@ def _manager():
             skills=SkillsConfig(enabled=False),
         )
     )
-
-
-async def _stopped_computer(seed_user, test_db_pool, name):
-    computer = await create_computer(seed_user["user_id"], kind="docker", name=name)
-    computer_id = str(computer["computer_id"])
-    async with test_db_pool.connection() as conn:
-        await conn.execute(
-            "UPDATE computers SET status='stopped', provider_ref='spec-test' WHERE computer_id=%s",
-            (computer_id,),
-        )
-    return computer_id
 
 
 async def test_a_peer_is_turned_away_before_it_tears_anything_down(seed_user, test_db_pool):
@@ -293,7 +283,6 @@ async def test_a_runner_that_lost_its_claim_stops_before_teardown(
     assert row["resource_tier"] == "standard"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("before_tier_write", "tier_write", "after_tier_write", "built_at", "reached"),
     [
@@ -341,10 +330,10 @@ async def test_a_failed_change_whose_rebuild_bound_a_new_sandbox_keeps_its_tier(
             computer_id,
             "max",
             expected_status="stopped",
-            expected_provider_ref=before_tier_write or "spec-test",
+            expected_provider_ref=before_tier_write or "old-sandbox",
             spec_claim_id=claim_id,
         )
-        assert written["spec_change"]["from_ref"] == (before_tier_write or "spec-test")
+        assert written["spec_change"]["from_ref"] == (before_tier_write or "old-sandbox")
     else:
         # Persisted by some other writer; the change never got that far.
         async with test_db_pool.connection() as conn:
@@ -365,7 +354,6 @@ async def test_a_failed_change_whose_rebuild_bound_a_new_sandbox_keeps_its_tier(
     assert row["resource_tier"] == ("max" if reached else claimed["spec_change"]["from_tier"])
 
 
-@pytest.mark.asyncio
 async def test_the_changes_tier_write_lands_only_for_its_own_claim(seed_user, test_db_pool):
     from src.server.database.computer import set_computer_resource_tier
 
@@ -377,7 +365,7 @@ async def test_the_changes_tier_write_lands_only_for_its_own_claim(seed_user, te
             computer_id,
             "max",
             expected_status="stopped",
-            expected_provider_ref="spec-test",
+            expected_provider_ref="old-sandbox",
             spec_claim_id="someone-else",
         )
         is None
@@ -397,7 +385,7 @@ async def test_a_takeover_of_a_change_that_rebuilt_keeps_its_tier(seed_user, tes
         computer_id,
         "max",
         expected_status="stopped",
-        expected_provider_ref="spec-test",
+        expected_provider_ref="old-sandbox",
         spec_claim_id=dead["spec_change"]["claim_id"],
     )
     await _bind(test_db_pool, computer_id, "spec-at-max", "max")
@@ -501,7 +489,7 @@ async def test_a_takeover_of_a_change_bound_since_at_another_size_reverts(
         computer_id,
         "max",
         expected_status="stopped",
-        expected_provider_ref="spec-test",
+        expected_provider_ref="old-sandbox",
         spec_claim_id=dead["spec_change"]["claim_id"],
     )
     await _bind(test_db_pool, computer_id, "spec-recovered", "standard")
