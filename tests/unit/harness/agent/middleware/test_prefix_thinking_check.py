@@ -27,8 +27,10 @@ from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMidd
 from tests.unit.harness.agent.prefix_stability import (
     Wire,
     anthropic_model,
+    compaction_reply,
     is_compaction_request,
     listed,
+    measured,
     reply,
     thinking_count,
 )
@@ -41,20 +43,6 @@ THRESHOLD = 10_000
 def get_data(query: str) -> str:
     """Look something up."""
     return f"data for {query}"
-
-
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 50, "total_tokens": input_tokens + 50}
-    return message
-
-
-def _compaction(payload: dict) -> AIMessage:
-    return AIMessage(
-        content=[{"type": "compaction", "content": "The user asked for help.", "signature": "cmp-1"}],
-        id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
-        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -82,15 +70,15 @@ def _agent(saver: InMemorySaver, rules: int = 800):
 
 def _replies() -> list:
     return [
-            _measured(reply(1, text="Hello."), 2_000),
-            _measured(reply(2, text="Ready."), 7_000),
-            _measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
-            _measured(reply(4, tool=("get_data", {"query": "b"})), 7_200),
-            _measured(reply(5, tool=("get_data", {"query": "c"})), 9_990),
-            _compaction,
-            _measured(reply(7, text="Done."), 4_000),
-            _measured(reply(8, tool=("get_data", {"query": "d"})), 4_100),
-            _measured(reply(9, text="Still done."), 4_200),
+            measured(reply(1, text="Hello."), 2_000),
+            measured(reply(2, text="Ready."), 7_000),
+            measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
+            measured(reply(4, tool=("get_data", {"query": "b"})), 7_200),
+            measured(reply(5, tool=("get_data", {"query": "c"})), 9_990),
+            compaction_reply,
+            measured(reply(7, text="Done."), 4_000),
+            measured(reply(8, tool=("get_data", {"query": "d"})), 4_100),
+            measured(reply(9, text="Still done."), 4_200),
     ]
 
 

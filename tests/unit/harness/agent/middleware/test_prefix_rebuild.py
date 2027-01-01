@@ -19,7 +19,7 @@ import pytest
 from langchain.agents import create_agent
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -35,8 +35,10 @@ from tests.unit.harness.agent.prefix_stability import (
     Wire,
     anthropic_model,
     api_drops,
+    compaction_reply,
     is_compaction_request,
     kept_breaks,
+    measured,
     reply,
     thinking_count,
 )
@@ -85,20 +87,6 @@ def _agent(saver: InMemorySaver, system: str, data_tool, notes_dir: str | None =
     )
 
 
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 50, "total_tokens": input_tokens + 50}
-    return message
-
-
-def _compaction(payload: dict) -> AIMessage:
-    return AIMessage(
-        content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
-        id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
-        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-    )
-
-
 def _system(payload: dict) -> str:
     return json.dumps([block["text"] for block in payload["system"]])
 
@@ -117,15 +105,15 @@ async def _pin(saver: InMemorySaver) -> dict:
 async def test_a_deploy_reaches_the_thread_through_a_summary_that_keeps_no_turns(monkeypatch, notes_dir):
     wire = Wire(
         [
-            _measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
-            _measured(reply(2, text="Here it is."), 2_100),
+            measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
+            measured(reply(2, text="Here it is."), 2_100),
             # After the deploy: still under the threshold.
-            _measured(reply(3, tool=("get_data", {"query": "b", "limit": 5})), 2_200),
-            _measured(reply(4, text="Here too."), 9_995),
+            measured(reply(3, tool=("get_data", {"query": "b", "limit": 5})), 2_200),
+            measured(reply(4, text="Here too."), 9_995),
             # The next turn starts over it.
-            _compaction,
-            _measured(reply(6, tool=("get_data", {"query": "c", "limit": 5})), 1_500),
-            _measured(reply(7, text="Done."), 1_600),
+            compaction_reply,
+            measured(reply(6, tool=("get_data", {"query": "c", "limit": 5})), 1_500),
+            measured(reply(7, text="Done."), 1_600),
         ]
     ).install(monkeypatch)
     saver = InMemorySaver()
@@ -162,12 +150,12 @@ async def test_a_summary_mid_loop_keeps_its_turns_and_leaves_the_rebuild_pending
     the thread stays on the old render."""
     wire = Wire(
         [
-            _measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
-            _measured(reply(2, text="Here it is."), 2_100),
-            _measured(reply(3, tool=("get_data", {"query": "b", "limit": 5})), 7_000),
-            _measured(reply(4, tool=("get_data", {"query": "c", "limit": 5})), 9_995),
-            _compaction,
-            _measured(reply(6, text="Done."), 4_000),
+            measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
+            measured(reply(2, text="Here it is."), 2_100),
+            measured(reply(3, tool=("get_data", {"query": "b", "limit": 5})), 7_000),
+            measured(reply(4, tool=("get_data", {"query": "c", "limit": 5})), 9_995),
+            compaction_reply,
+            measured(reply(6, text="Done."), 4_000),
         ]
     ).install(monkeypatch)
     saver = InMemorySaver()
