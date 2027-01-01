@@ -37,6 +37,7 @@ def hosted(monkeypatch, tmp_path):
     monkeypatch.setattr(launchers, "tier_refusal", lambda c: c.get("too_small"))
     computers = []
     monkeypatch.setattr(launchers, "get_computers_for_user", AsyncMock(return_value=computers))
+    monkeypatch.setattr(launchers, "computer_is_moving", AsyncMock(return_value=False))
     allowed = AsyncMock(return_value=True)
     for module in (launchers, saved):
         monkeypatch.setattr(module, "saved_token_runs", allowed)
@@ -301,9 +302,15 @@ async def test_offline_status_preserves_a_prior_refusal_and_never_checks_on_the_
     saved.run_check.assert_not_awaited()
 
 
-async def test_a_full_computer_is_passed_over_before_the_code_is_spent(hosted, monkeypatch):
+@pytest.mark.parametrize("reason", ["full", "moving", "move_during_install"])
+async def test_a_busy_computer_is_passed_over_before_the_code_is_spent(hosted, monkeypatch, reason):
     hosted.computers.append(hosted.cloud)
-    hosted.busy.add("box")
+    if reason == "full":
+        hosted.busy.add("box")
+    else:
+        launchers.computer_is_moving.side_effect = lambda cid: cid == "box" and (
+            reason == "moving" or cli_install.ensure_cli.await_count > 0
+        )
     home = saved.SavedHome("user")
     await flow.start_sign_in(home)
     pending = await home.sign_in.read()
@@ -315,6 +322,8 @@ async def test_a_full_computer_is_passed_over_before_the_code_is_spent(hosted, m
     assert exc.value.error["code"] == "check_busy" and exc.value.error["retryable"]
     assert await home.sign_in.read() == pending
     mint.assert_not_awaited()
+    if reason == "moving":
+        hosted.runtime.refresh_state.assert_not_awaited()
     hosted.computers.append({**hosted.cloud, "computer_id": "free"})
 
     async def exchange(*args, target):

@@ -119,7 +119,7 @@
       "removeBody": "在你添加新 token 前，使用此 token 的 Claude Code 无法运行。",
       "removeConfirm": "移除 token",
       "removeFailed": "无法移除 token，请重试。",
-      "checkBusy": "可用的计算机都在运行 Claude Code，请稍后重试。",
+      "checkBusy": "可用的计算机都在忙，请稍后重试。",
       "noOwnCheckComputer": "请连接一台未单独设置令牌的个人电脑，然后重试。",
       "noCheckComputer": "请启动一台中型或更大的云端计算机后重试，也可以使用已连接且未单独设置令牌的电脑。",
       "turnsRunning": "你的 token 已删除，但仍有一个使用它的 Claude Code 对话未能停止。请在该对话中手动停止。",

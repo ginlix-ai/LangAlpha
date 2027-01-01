@@ -25,6 +25,7 @@ from harness.core.sandbox.providers._ssh_transport import Link, Machine, SlotWai
 from harness.core.sandbox.providers.ssh import SSHProvider
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.database.computer import get_computers_for_user
+from src.server.database.computer_move import computer_is_moving
 from src.server.models.computer import ComputerStatus
 from src.server.services.oauth_signin import OAuthRefusal
 from src.server.services.computer_usage.causes import computer_cause
@@ -125,6 +126,10 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                 else:
                     if tier_refusal(computer):
                         continue
+                    # A move can stop every process while the VM still reports running.
+                    if await computer_is_moving(cid):
+                        full = True
+                        continue
                     machine = await _sandbox_machine(computer, attempt)
                 if machine is None:
                     continue
@@ -136,6 +141,10 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                 # A code works once. Secure capacity for the check before
                 # spending it. The launcher must not take a second slot.
                 await attempt.enter_async_context(computer_cli_slot(cid, BACKGROUND_CLI_SLOT_WAIT_S))
+                # Installing the CLI can take long enough for a move to start.
+                if not personal and await computer_is_moving(cid):
+                    full = True
+                    continue
                 if personal and not await attempt.enter_async_context(relay_allowed(cast(Link, link), cid)):
                     continue
             except (SlotWaitTimeout, OAuthRefusal) as exc:
@@ -154,7 +163,7 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
             return launcher, ExchangeTarget(link, ssh_id, cid)
     if full:
         raise OAuthRefusal(
-            503, "check_busy", "All available computers are busy with Claude Code. Try again shortly.", retryable=True,
+            503, "check_busy", "All available computers are busy. Try again shortly.", retryable=True,
         )
     if setup_failed:
         raise OAuthRefusal(

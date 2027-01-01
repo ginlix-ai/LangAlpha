@@ -119,7 +119,7 @@
       "removeBody": "Claude Code won't run where it uses this token until you add a new one.",
       "removeConfirm": "Remove token",
       "removeFailed": "Couldn't remove the token. Try again.",
-      "checkBusy": "All available computers are busy with Claude Code. Try again shortly.",
+      "checkBusy": "All available computers are busy. Try again shortly.",
       "noOwnCheckComputer": "Connect one of your own computers without a separate setup token and try again.",
       "noCheckComputer": "Start a Medium or larger cloud computer and try again. You can also use a connected computer without its own setup token.",
       "turnsRunning": "Your token is deleted, but a Claude Code turn using it couldn't be stopped. Stop it in its thread.",
