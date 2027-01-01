@@ -1,7 +1,7 @@
 """What ``/analyst-data`` keeps in the cache every user shares."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
@@ -32,7 +32,8 @@ class _Cache(dict):
 
 
 async def _grades(_symbol, limit):
-    return [{"date": f"2026-01-{i % 28 + 1:02d}", "gradingCompany": f"Firm {i}"} for i in range(limit)]
+    """Every grade FMP has, as it may send them whatever ``limit`` asks for."""
+    return [{"date": f"2026-01-{i % 28 + 1:02d}", "gradingCompany": f"Firm {i}"} for i in range(250)]
 
 
 @pytest_asyncio.fixture
@@ -42,12 +43,12 @@ async def route():
 
     cache = _Cache()
     targets = AsyncMock(return_value=TARGETS)
-    fmp = SimpleNamespace(get_stock_grades=AsyncMock(side_effect=_grades), close=AsyncMock())
+    fmp = SimpleNamespace(get_stock_grades=AsyncMock(side_effect=_grades))
     provider = SimpleNamespace(financial=SimpleNamespace(get_analyst_price_targets=targets))
     with (
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
         patch("src.data_client.get_financial_data_provider", AsyncMock(return_value=provider)),
-        patch("src.data_client.fmp.fmp_client.FMPClient", MagicMock(return_value=fmp)) as fmp_client,
+        patch("src.data_client.fmp.get_fmp_client", AsyncMock(return_value=fmp)) as fmp_client,
     ):
         transport = ASGITransport(app=create_test_app(router))
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -79,3 +80,24 @@ async def test_a_deployment_with_no_fmp_key_keeps_its_answer(route):
 
     assert (answer["priceTargets"]["targetHigh"], answer["grades"]) == (300, [])
     assert route.cache.ttls == [900]
+
+
+async def test_an_empty_answer_is_kept_only_briefly(route):
+    """yfinance answers a request that failed with an empty result."""
+    route.fmp_client.side_effect = ValueError("FMP API key required.")
+    route.targets.return_value = []
+
+    await route.client.get(URL)
+
+    assert route.cache.ttls == [60]
+
+
+async def test_every_grade_limit_is_cut_from_one_fetch(route):
+    answers = [
+        (await route.client.get(URL, params={"grade_limit": limit})).json()["grades"]
+        for limit in (2, 200, 50)
+    ]
+
+    assert [len(grades) for grades in answers] == [2, 200, 50]
+    assert answers[1][:2] == answers[0]
+    assert route.grades.await_count == route.targets.await_count == 1
