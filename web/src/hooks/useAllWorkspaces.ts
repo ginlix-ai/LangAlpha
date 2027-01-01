@@ -55,12 +55,6 @@ export async function getAllWorkspaces(
 export const allWorkspacesKey = (sortBy: string, includeHome: boolean) =>
   queryKeys.workspaces.list({ view: 'all', sortBy, includeHome });
 
-/**
- * Every workspace, page by page, for a surface that lists or counts all of
- * them: one page stops at 100, and a count read off a truncated list is wrong
- * without looking wrong. Cached in the list shape so an optimistic row patch
- * reaches it too.
- */
 /** The read behind `useAllWorkspaces`, for a caller that reads it without
  *  mounting the hook. */
 export const allWorkspacesQuery = (sortBy: string, includeHome: boolean) => ({
@@ -72,6 +66,12 @@ export const allWorkspacesQuery = (sortBy: string, includeHome: boolean) => ({
   staleTime: 30_000,
 });
 
+/**
+ * Every workspace, page by page, for a surface that lists or counts all of
+ * them: one page stops at 100, and a count read off a truncated list is wrong
+ * without looking wrong. Cached in the list shape so an optimistic row patch
+ * reaches it too.
+ */
 export function useAllWorkspaces({ sortBy = 'custom', includeHome = false, enabled = true }: { sortBy?: string; includeHome?: boolean; enabled?: boolean } = {}) {
   return useQuery({
     ...allWorkspacesQuery(sortBy, includeHome),
