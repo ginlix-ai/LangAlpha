@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '../../../../test/utils';
 import { usePortfolioData } from '../usePortfolioData';
 
-vi.mock('@/components/ui/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
-}));
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
+vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 vi.mock('../../utils/api', () => ({
   addPortfolioHolding: vi.fn(),
@@ -17,7 +16,7 @@ vi.mock('../../utils/api', () => ({
 
 vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: vi.fn() }));
 
-import { getPortfolio } from '../../utils/api';
+import { deletePortfolioHolding, getPortfolio } from '../../utils/api';
 import { fetchSnapshotBatch } from '@/lib/quotes/snapshotApi';
 
 const mockGetPortfolio = getPortfolio as Mock;
@@ -117,5 +116,23 @@ describe('usePortfolioData', () => {
       marketValue: 40140,
       unrealizedPlPercent: null,
     });
+  });
+
+  async function editing(holding: Record<string, unknown>) {
+    mockGetPortfolio.mockResolvedValue({
+      holdings: [{ user_portfolio_id: '1', symbol: 'AAPL', quantity: 2, currency: 'USD', ...holding }],
+    });
+    mockFetchSnapshotBatch.mockResolvedValue({ snapshots: [] });
+    const { result } = renderHookWithProviders(() => usePortfolioData());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.openEdit(result.current.rows[0]));
+    return result;
+  }
+
+  it('says so when a holding could not be removed', async () => {
+    (deletePortfolioHolding as Mock).mockRejectedValue(new Error('Network Error'));
+    const result = await editing({ average_cost: 10 });
+    await act(() => result.current.handleDelete('1').onConfirm());
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', title: 'Cannot remove holding' }));
   });
 });

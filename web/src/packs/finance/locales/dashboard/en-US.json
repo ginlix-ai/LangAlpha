@@ -745,7 +745,9 @@
     "updateFailed": "Update failed",
     "updateFailedBody": "Something went wrong while saving your portfolio.",
     "removeTitle": "Remove holding",
-    "removeBody": "Remove this holding from your portfolio?"
+    "removeBody": "Remove this holding from your portfolio?",
+    "removeFailed": "Cannot remove holding",
+    "removeFailedBody": "Failed to remove holding. Please try again."
   },
   "watchlistToast": {
     "added": "Stock added",
@@ -753,7 +755,9 @@
     "duplicate": "Already in watchlist",
     "duplicateBody": "{{symbol}} is already in your watchlist.",
     "addFailed": "Cannot add stock",
-    "addFailedBody": "Failed to add to watchlist. Please try again."
+    "addFailedBody": "Failed to add to watchlist. Please try again.",
+    "removeFailed": "Cannot remove stock",
+    "removeFailedBody": "Failed to remove from watchlist. Please try again."
   },
   "saveFailed": "Couldn’t save dashboard",
   "saveFailedBody": "Your latest change didn’t sync. We restored the last saved layout.",

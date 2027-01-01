@@ -190,11 +190,16 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
           } catch (e: unknown) {
             const err = e as ApiError;
             console.error('Delete portfolio holding failed:', err?.response?.status, err?.response?.data, err?.message);
+            toast({
+              variant: 'destructive',
+              title: t('dashboard:holdingToast.removeFailed'),
+              description: t('dashboard:holdingToast.removeFailedBody'),
+            });
           }
         },
       };
     },
-    [queryClient, t]
+    [queryClient, toast, t]
   );
 
   const openEdit = useCallback((row: PortfolioRow | null) => {
