@@ -15,6 +15,8 @@ chain, so conversion happens exactly once per path.
 from __future__ import annotations
 
 import calendar
+import math
+import numbers
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta, timezone
 import re
@@ -52,6 +54,29 @@ _QUOTE_PRICE_FIELDS = (
     "price", "change", "previousClose", "open", "dayHigh", "dayLow",
     "yearHigh", "yearLow", "priceAvg50", "priceAvg200",
 )
+
+
+def finite_number(value: Any) -> float | None:
+    """*value* as a float when it is a finite number, else None.
+
+    A vendor's row can hold one field null while others carry data, so a
+    number read off a row is checked before anything compares it. JSON reads
+    ``1e999`` as infinity, Python's parser takes ``NaN``, and an integer too
+    long for a float raises.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def positive_number(value: Any) -> float | None:
+    """:func:`finite_number`, when it is above zero."""
+    number = finite_number(value)
+    return number if number is not None and number > 0 else None
 
 
 class _Declared(NamedTuple):

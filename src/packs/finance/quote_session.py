@@ -11,27 +11,13 @@ roll is read from the fields a rolled row lacks, never from that one.
 
 from __future__ import annotations
 
-import math
-import numbers
 from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
 from market_protocol.enums import PRE_OPEN_PHASES, MarketPhase
 
-from src.data_client.normalize import change_from
+from src.data_client.normalize import change_from, finite_number, positive_number as _positive
 from .market_hours import ET, is_pre_market_print
-
-
-def _number(value: Any) -> Optional[float]:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        return None
-    value = float(value)
-    return value if math.isfinite(value) else None
-
-
-def _positive(value: Any) -> Optional[float]:
-    value = _number(value)
-    return value if value is not None and value > 0 else None
 
 
 class PreOpenBase(NamedTuple):
@@ -57,7 +43,7 @@ def pre_open_base(snap: dict[str, Any], phase: Optional[MarketPhase]) -> Optiona
         return None
     previous = _positive(snap.get("previous_close"))
     regular_only = snap.get("regular_only") is True
-    change = _number(snap.get("regular_trading_change"))
+    change = finite_number(snap.get("regular_trading_change"))
     # Yahoo pairs the trade with an explicit regular close even when it
     # lacks the older close needed to compute the regular day's change.
     unrolled = regular_only or change is not None or snap.get("source") == "yfinance"
@@ -84,7 +70,7 @@ def pre_market_move(snap: dict[str, Any], now: datetime | None = None) -> PreMar
     if snap.get("market_status") != "early_trading":
         return None
     price = _positive(snap.get("last_trade_price"))
-    stamp = _number(snap.get("last_trade_at"))
+    stamp = finite_number(snap.get("last_trade_at"))
     if price is None or stamp is None or not is_pre_market_print(int(stamp), now or datetime.now(ET)):
         return None
     base = pre_open_base(snap, MarketPhase.PRE)

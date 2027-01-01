@@ -10,12 +10,12 @@ from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 import pytest
 
 import src.server.services.price_monitor as pm
-from src.server.models.automation import MarketType, PriceConditionType
+from src.server.models.automation import MarketType, PriceConditionType, PriceTriggerConfig
 from src.server.services.market_data_feed import MarketDataFeed
 from src.server.services.price_monitor import ConditionEvaluator, PriceMonitorService
 
 _DB = "src.packs.finance.database.market_targets"
-_NUDGE = "src.server.services.price_monitor._nudge_hook_drainer"
+_NUDGE = "src.server.services.price_monitor.nudge"
 _AAPL = ("AAPL", MarketType.STOCK)
 _SPX = ("SPX", MarketType.INDEX)
 
@@ -509,12 +509,12 @@ class TestTargetFire:
         target = _target(symbol="SPX", market="index", kind="pct_down", value=2.0,
                          pct_from="previous_close", created_at=before)
         await _load(svc, [target])
-        down_2 = {"symbol": "SPX", "market": "index", "conditions": [
-            {"type": "pct_change_below", "value": 2.0, "reference": "previous_close"}]}
+        down_2 = PriceTriggerConfig(symbol="SPX", market="index", conditions=[
+            {"type": "pct_change_below", "value": 2.0, "reference": "previous_close"}])
         after = datetime(2026, 11, 5, 21, 10, tzinfo=timezone.utc)
-        early = {"automation_id": "early", "trigger_config": down_2, "created_at": before}
-        late = {"automation_id": "late", "trigger_config": down_2, "created_at": after}
-        edited = {"automation_id": "edited", "trigger_config": down_2,
+        early = {"automation_id": "early", "_parsed_config": down_2, "created_at": before}
+        late = {"automation_id": "late", "_parsed_config": down_2, "created_at": after}
+        edited = {"automation_id": "edited", "_parsed_config": down_2,
                   "created_at": before, "updated_at": after}
         svc._symbol_automations = {_SPX: [early, late, edited]}
         provider = AsyncMock()

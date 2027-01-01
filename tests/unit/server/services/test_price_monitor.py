@@ -39,19 +39,21 @@ def _make_automation(
     retrigger = {"mode": retrigger_mode}
     if cooldown_seconds is not None:
         retrigger["cooldown_seconds"] = cooldown_seconds
+    trigger_config = {
+        "symbol": symbol,
+        "market": market,
+        "conditions": [
+            {"type": condition_type, "value": value, "reference": reference}
+        ],
+        "retrigger": retrigger,
+    }
     return {
         "automation_id": auto_id,
         "user_id": "test-user",
         "name": f"Test {symbol} alert",
         "trigger_type": "price",
-        "trigger_config": {
-            "symbol": symbol,
-            "market": market,
-            "conditions": [
-                {"type": condition_type, "value": value, "reference": reference}
-            ],
-            "retrigger": retrigger,
-        },
+        "trigger_config": trigger_config,
+        "_parsed_config": PriceTriggerConfig(**trigger_config),
         "status": "active",
         "instruction": "Analyze the price movement",
         "workspace_id": None,
@@ -211,16 +213,6 @@ class TestEvaluateAndTrigger:
 
         with patch.object(svc, "_try_trigger", new_callable=AsyncMock) as mock_trigger:
             await svc._evaluate_and_trigger(auto, 155.0)
-            mock_trigger.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_skips_invalid_trigger_config(self):
-        svc = PriceMonitorService()
-        auto = _make_automation()
-        auto["trigger_config"] = {"invalid": True}  # missing required fields
-
-        with patch.object(svc, "_try_trigger", new_callable=AsyncMock) as mock_trigger:
-            await svc._evaluate_and_trigger(auto, 149.0)
             mock_trigger.assert_not_called()
 
 
