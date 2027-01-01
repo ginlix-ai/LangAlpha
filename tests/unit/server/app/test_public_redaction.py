@@ -435,14 +435,6 @@ class TestServeSharedFile:
         # No inject param → byte-faithful, no bridge.
         assert plain.content == html.encode()
 
-    async def test_revoked_share_returns_404(self, public_client):
-        # Toggling sharing off deletes the share-token row → lookup returns None.
-        with patch(_THREAD_BY_TOKEN, AsyncMock(return_value=None)):
-            resp = await public_client.get(
-                "/api/v1/public/shared/revoked-token/files/serve/results/report.html"
-            )
-        assert resp.status_code == 404
-
 
 class TestServeSharedFileErrorPage:
     """A revoked/forbidden shared link renders a branded HTML page for browsers,

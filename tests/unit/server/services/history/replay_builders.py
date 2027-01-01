@@ -3,6 +3,7 @@ reader, and an in-memory slice store."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field, replace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -19,6 +20,21 @@ from src.server.services.history.slices import SpanDelta, TurnSlice
 
 THREAD = "thread-r"
 TIP = "cp-tip"
+
+
+def parse_sse(body: str) -> list[dict]:
+    """The named frames of an SSE body, each with its data decoded."""
+    events = []
+    for block in body.split("\n\n"):
+        kind = payload = None
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                kind = line[len("event: ") :]
+            elif line.startswith("data: "):
+                payload = json.loads(line[len("data: ") :])
+        if kind:
+            events.append({"event": kind, "data": payload})
+    return events
 
 
 @dataclass

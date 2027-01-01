@@ -13,18 +13,14 @@ the route, across turns and onto the wire.
 
 from __future__ import annotations
 
-import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from src.server.services.history.replay.pages import ReplayPage
 from src.server.services.history.replay.items import _user_message_item
 from src.server.services.history.replay.lines import line_of
-from tests.conftest import create_test_app
-from tests.unit.server.services.history.replay_builders import replay_rows
+from tests.unit.server.services.history.replay_builders import parse_sse, replay_rows
 
 pytestmark = pytest.mark.asyncio
 
@@ -132,17 +128,6 @@ def _call(name: str, args: dict, message_id: str | None = "msg-1") -> dict:
     return {"event": "tool_calls", "data": data}
 
 
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.public import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
-
-
 async def _replay(
     client,
     events: list[dict] | None = None,
@@ -203,21 +188,11 @@ async def _replay(
         resp = await client.get(f"/api/v1/public/shared/{_SHARE_TOKEN}/replay")
         assert resp.status_code == 200
         body = resp.text
-    events = []
-    for block in body.split("\n\n"):
-        kind = payload = None
-        for line in block.splitlines():
-            if line.startswith("event: "):
-                kind = line[len("event: ") :]
-            elif line.startswith("data: "):
-                payload = json.loads(line[len("data: ") :])
-        if kind:
-            events.append({"event": kind, "data": payload})
-    return body, events
+    return body, parse_sse(body)
 
 
-async def test_replay_carries_no_identifier_of_the_order(client):
-    body, events = await _replay(client)
+async def test_replay_carries_no_identifier_of_the_order(public_client):
+    body, events = await _replay(public_client)
     kinds = {e["event"] for e in events}
     assert not kinds & {"provenance", "interrupt"}
     result = next(e for e in events if e["event"] == "tool_call_result")
@@ -234,7 +209,7 @@ async def test_replay_carries_no_identifier_of_the_order(client):
         assert value not in body
 
 
-async def test_replay_empties_an_order_call_whose_result_lands_in_a_later_turn(client):
+async def test_replay_empties_an_order_call_whose_result_lands_in_a_later_turn(public_client):
     """An approval ends the turn that made the call; its result follows the resume."""
     call = {
         "event": "tool_calls",
@@ -255,14 +230,14 @@ async def test_replay_empties_an_order_call_whose_result_lands_in_a_later_turn(c
         "order": {"action": "place", "mode": "paper"},
     }
     body, events = await _replay(
-        client, [call], later_events=[_tool_result(stamp, "{}")]
+        public_client, [call], later_events=[_tool_result(stamp, "{}")]
     )
     replayed = next(e for e in events if e["event"] == "tool_calls")
     assert replayed["data"]["tool_calls"][0]["args"] == {}
     assert "1234567" not in body
 
 
-async def test_replay_strips_the_order_verdicts_the_owners_resume_recorded(client):
+async def test_replay_strips_the_order_verdicts_the_owners_resume_recorded(public_client):
     """The resume that answers an approval names the order by its ledger id.
 
     Everything else on the order is already stripped, so this field was the one
@@ -277,7 +252,7 @@ async def test_replay_strips_the_order_verdicts_the_owners_resume_recorded(clien
         "order": {"action": "place", "mode": "paper"},
     }
     body, events = await _replay(
-        client,
+        public_client,
         [_call("mcp__moomoo__sim_trade_input_order", {"acc_id": "1234567"})],
         later_events=[_tool_result(stamp, "{}")],
         later_metadata={
@@ -294,8 +269,8 @@ async def test_replay_strips_the_order_verdicts_the_owners_resume_recorded(clien
     assert "attempt_id" not in body
 
 
-async def test_replay_still_carries_the_rest_of_the_turn(client):
-    _, events = await _replay(client)
+async def test_replay_still_carries_the_rest_of_the_turn(public_client):
+    _, events = await _replay(public_client)
     kinds = [e["event"] for e in events]
     assert kinds.count("user_message") == 1
     assert "message_chunk" in kinds
@@ -318,7 +293,7 @@ async def test_replay_still_carries_the_rest_of_the_turn(client):
     ],
     ids=["question", "credit_pause"],
 )
-async def test_replay_drops_every_interrupt(client, request_):
+async def test_replay_drops_every_interrupt(public_client, request_):
     """An interrupt asks the owner, and no share renders or answers one."""
     interrupt = {
         "event": "interrupt",
@@ -337,7 +312,7 @@ async def test_replay_drops_every_interrupt(client, request_):
         "event": "message_chunk",
         "data": {"content_type": "text", "content": "Done."},
     }
-    body, events = await _replay(client, [before, interrupt, after])
+    body, events = await _replay(public_client, [before, interrupt, after])
     assert [e["event"] for e in events] == [
         "user_message",
         "message_chunk",
@@ -349,7 +324,7 @@ async def test_replay_drops_every_interrupt(client, request_):
     assert ids == ["1", "2", "3", "4"]
 
 
-async def test_replay_keeps_a_wakeup_on_an_order_to_its_label(client):
+async def test_replay_keeps_a_wakeup_on_an_order_to_its_label(public_client):
     """A wakeup on an order names the order and its fill wherever it reaches a
     turn: the wake turn's own prompt, the notice on its query row and on a
     running turn's steering entry, and the agent's ``schedule_wakeup`` call
@@ -394,7 +369,7 @@ async def test_replay_keeps_a_wakeup_on_an_order_to_its_label(client):
         },
     }
     body, events = await _replay(
-        client,
+        public_client,
         [steered, set_call, set_answer],
         later_events=[],
         later_metadata={"wakeup": {"v": 1, "notices": [notice]}},
