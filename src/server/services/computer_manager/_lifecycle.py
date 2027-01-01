@@ -287,8 +287,8 @@ class SessionLifecycleMixin:
         Observe reconnect state for archived-restore SSE without an extra SDK probe.
         A changed skills_signature bypasses cooldown so warm sandboxes converge;
         None skips only that comparison, while transitions still sync.
-        ``user_id`` is the caller, which nothing here reads for the machine:
-        it only rides into a retry. ``_wait_by`` (loop clock) bounds every wait
+        ``user_id`` is the caller, which nothing here reads: everything the
+        machine is given is its owner's. ``_wait_by`` (loop clock) bounds every wait
         on another's start in this acquire, its re-entries included: a row can
         go from running back to starting between reads, and a fresh deadline
         per wait would let them add up past one start's."""
@@ -550,8 +550,6 @@ class SessionLifecycleMixin:
         if pending_stop_wait:
             return await self._await_stop_and_retry(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 assets_later=assets_later,
@@ -569,8 +567,6 @@ class SessionLifecycleMixin:
             # Attach/retry applies sizing and always-on at create/restart; no extra check.
             attached = await self._await_in_flight_start(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 assets_later=assets_later,
@@ -629,7 +625,6 @@ class SessionLifecycleMixin:
             )
             return await self._acquire_session(
                 workspace_id,
-                user_id=user_id,
                 on_state_observed=on_state_observed,
                 skills_signature=skills_signature,
                 _attempt=_attempt + 1,
@@ -641,8 +636,6 @@ class SessionLifecycleMixin:
             # runs it, so wait on the row as a cross-worker waiter does.
             return await self._await_in_flight_start(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 assets_later=assets_later,
@@ -653,8 +646,6 @@ class SessionLifecycleMixin:
             # As a cross-worker waiter reading 'stopping' does.
             return await self._await_stop_and_retry(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 assets_later=assets_later,
@@ -705,8 +696,6 @@ class SessionLifecycleMixin:
         self,
         binding: ComputerBinding,
         *,
-        user_id: str | None,
-        workspace_user_id: str | None,
         on_state_observed: Callable[[str], None] | None,
         attempt: int,
         assets_later: bool = False,
@@ -756,7 +745,6 @@ class SessionLifecycleMixin:
                 )
         return await self._acquire_session(
             workspace_id,
-            user_id=user_id or workspace_user_id,
             on_state_observed=on_state_observed,
             skills_signature=skills_signature,
             _attempt=attempt + 1,
@@ -990,8 +978,6 @@ class SessionLifecycleMixin:
         self,
         binding: ComputerBinding,
         *,
-        user_id: str | None,
-        workspace_user_id: str | None,
         on_state_observed: Callable[[str], None] | None,
         attempt: int,
         assets_later: bool = False,
@@ -1028,7 +1014,6 @@ class SessionLifecycleMixin:
             # waited out there.
             return await self._acquire_session(
                 workspace_id,
-                user_id=user_id,
                 on_state_observed=on_state_observed,
                 skills_signature=skills_signature,
                 _attempt=attempt,
@@ -1043,7 +1028,6 @@ class SessionLifecycleMixin:
             )
             return await self._acquire_session(
                 workspace_id,
-                user_id=user_id,
                 on_state_observed=on_state_observed,
                 skills_signature=skills_signature,
                 _attempt=attempt + 1,
@@ -1054,8 +1038,6 @@ class SessionLifecycleMixin:
             # The owner promoted and then a stop won before this read.
             return await self._await_stop_and_retry(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=attempt,
                 assets_later=assets_later,
@@ -1796,11 +1778,7 @@ class SessionLifecycleMixin:
                 mark("bind_attached_sandbox")
 
             # Install before asset sync so codegen includes user-server wrappers.
-            ws_version = (
-                int(workspace.get("mcp_config_version") or 0)
-                if workspace.get("mcp_config_version") is not None
-                else 0
-            )
+            ws_version = int(workspace.get("mcp_config_version") or 0)
             resolved_mcp = await self._apply_session_mcp(
                 binding, workspace_user_id, session, ws_version=ws_version
             )
@@ -2202,7 +2180,6 @@ class SessionLifecycleMixin:
                     ws_version=int(workspace.get("platform_secret_version") or 0),
                 )
 
-            if not lazy_init:
                 await self._sync_restore_and_reconcile(
                     binding, user_id, session, source="restart"
                 )

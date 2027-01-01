@@ -224,13 +224,8 @@ def _remove_set_aside(layout: WorkspaceLayout) -> str:
     """Delete every folder a prune set aside. A dir the agent made read-only
     refuses ``rm`` to anyone but root, so a refusal opens the folders to
     their owner and tries once more."""
-    folders = f"{_set_aside(layout)}*"
+    folders = f"{shlex.quote(layout.join(THREAD_DIRS_SET_ASIDE))}*"
     return (
         f"rm -rf -- {folders} 2>/dev/null || "
         f"{{ chmod -R u+rwX -- {folders} 2>/dev/null; rm -rf -- {folders}; }}"
     )
-
-
-def _set_aside(layout: WorkspaceLayout) -> str:
-    """The quoted prefix of the folders a prune moves dead dirs into."""
-    return shlex.quote(layout.join(THREAD_DIRS_SET_ASIDE))

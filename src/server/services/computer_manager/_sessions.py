@@ -106,15 +106,6 @@ class SessionCacheMixin:
             raise WorkspaceNotOnComputer(workspace_id)
         return self._binding_from_computer(workspace_id, computer)
 
-    async def binding_for_computer(self, computer_id: str) -> ComputerBinding:
-        """A machine operation names no project, so the binding carries none."""
-        from src.server.database.computer import get_computer
-
-        computer = await get_computer(computer_id)
-        if computer is None:
-            raise ValueError(f"Computer {computer_id} not found")
-        return self._binding_from_computer("", computer)
-
     async def workspace_row(self, workspace_id: str) -> Optional[Dict[str, Any]]:
         """The project row, for callers that need its columns and not the machine's."""
         return await db_get_workspace(workspace_id)
@@ -457,23 +448,10 @@ class SessionCacheMixin:
         safe_add(session_path_counter, 1, {"path": "stale_reattach"})
         return None
 
-    async def retire_session_if_present(
-        self, workspace_id: str, *, reason: str
-    ) -> bool:
-        """Invalidate only this worker: another worker may still own the sandbox.
-
-        Resolves the machine rather than consulting a local index, so a project
-        this worker has never served still reaches its machine's session."""
-        computer = await get_computer_for_workspace(workspace_id)
-        if computer is None:
-            return False
-        return await self.retire_computer_session_if_present(
-            str(computer["computer_id"]), reason=reason
-        )
-
     async def retire_computer_session_if_present(
         self, computer_id: str, *, reason: str
     ) -> bool:
+        """Invalidate only this worker: another worker may still own the sandbox."""
         if self._cached_session(computer_id) is None:
             return False
         async with self._acquire_machine_lock(computer_id):

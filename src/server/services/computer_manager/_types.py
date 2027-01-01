@@ -309,8 +309,7 @@ class MachineState:
     """This worker's execution context for one machine, never authority over it.
 
     One record per machine, so a teardown drops the whole context in a single
-    move. The twelve maps this replaces had to be remembered site by site, and
-    whichever one a path forgot outlived the session it described."""
+    move and no part of it outlives the session it describes."""
 
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     session: Optional[Session] = None

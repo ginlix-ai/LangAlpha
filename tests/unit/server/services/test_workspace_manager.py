@@ -442,24 +442,6 @@ class TestInitAndStats:
         assert wm._machines == {}
         assert wm._shutdown is False
 
-    def test_get_stats_empty(self):
-        config = _make_config()
-        wm = WorkspaceManager(config)
-        stats = wm.get_stats()
-        assert stats["cached_sessions"] == 0
-        assert stats["cached_computer_ids"] == []
-
-    def test_get_stats_with_sessions(self):
-        """The cache is keyed by machine: two projects sharing one computer are
-        one cached session, not two."""
-        config = _make_config()
-        wm = WorkspaceManager(config)
-        wm._machine("computer-1").session = _make_mock_session()
-        wm._machine("computer-2").session = _make_mock_session()
-        stats = wm.get_stats()
-        assert stats["cached_sessions"] == 2
-        assert set(stats["cached_computer_ids"]) == {"computer-1", "computer-2"}
-
 
 # ---------------------------------------------------------------------------
 # create_workspace
@@ -4232,8 +4214,6 @@ class TestSandboxRecovery:
         ):
             result = await manager._await_stop_and_retry(
                 _binding("ws-a", stopped),
-                user_id="user-1",
-                workspace_user_id="user-1",
                 on_state_observed=None,
                 attempt=1,
             )
@@ -4241,7 +4221,6 @@ class TestSandboxRecovery:
         assert result is session
         manager._acquire_session.assert_awaited_once_with(
             "ws-a",
-            user_id="user-1",
             on_state_observed=None,
             skills_signature=None,
             _attempt=2,
@@ -7148,8 +7127,6 @@ class TestMultiWorkerStartMutex:
 
         got = await manager._await_in_flight_start(
             _binding(ws_id),
-            user_id="user-1",
-            workspace_user_id="user-1",
             on_state_observed=None,
             attempt=0,
         )
@@ -7486,8 +7463,6 @@ class TestMultiWorkerStartMutex:
         ):
             got = await manager._await_in_flight_start(
                 _binding(ws_id),
-                user_id="user-1",
-                workspace_user_id="user-1",
                 on_state_observed=None,
                 attempt=0,
                 start_by=start_by,
@@ -7554,8 +7529,6 @@ class TestMultiWorkerStartMutex:
             else:
                 got = await manager._await_in_flight_start(
                     _binding(ws_id),
-                    user_id="user-1",
-                    workspace_user_id="user-1",
                     on_state_observed=None,
                     attempt=0,
                     skills_signature="sig-2",
@@ -7579,8 +7552,6 @@ class TestMultiWorkerStartMutex:
 
         got = await manager._await_in_flight_start(
             _binding(ws_id),
-            user_id="user-1",
-            workspace_user_id="user-1",
             on_state_observed=None,
             attempt=0,
             skills_signature="sig-2",
@@ -7622,8 +7593,6 @@ class TestMultiWorkerStartMutex:
         with _patch_identity(running):
             got = await manager._await_in_flight_start(
                 _binding(ws_id),
-                user_id="user-1",
-                workspace_user_id="user-1",
                 on_state_observed=None,
                 attempt=0,
                 skills_signature=turn_signature,
@@ -7660,8 +7629,6 @@ class TestMultiWorkerStartMutex:
         ):
             got = await manager._await_in_flight_start(
                 stale,
-                user_id="user-1",
-                workspace_user_id="user-1",
                 on_state_observed=None,
                 attempt=0,
             )
@@ -10522,11 +10489,10 @@ class TestPlatformSecretWiring:
         WorkspaceManager.reset_instance()
 
     @pytest.mark.asyncio
-    async def test_retire_session_if_present_leaves_the_sandbox_alone(self):
+    async def test_retire_computer_session_if_present_leaves_the_sandbox_alone(self):
         # Retirement drops both caches without touching the sandbox — the
         # primitive the sweeper needs after restarting a sandbox in place, and
-        # the one a stale-identity re-attach uses. A project names the machine
-        # whose session is retired; the caches are keyed by that machine.
+        # the one a stale-identity re-attach uses.
         manager = WorkspaceManager.get_instance(config=_make_config())
         session = _make_mock_session()
         manager._machine(_STUB_COMPUTER_ID).session = session
@@ -10548,7 +10514,9 @@ class TestPlatformSecretWiring:
             ) as remove,
         ):
             assert (
-                await manager.retire_session_if_present("ws-retire", reason="test")
+                await manager.retire_computer_session_if_present(
+                    _STUB_COMPUTER_ID, reason="test"
+                )
                 is True
             )
             # Both caches dropped, so the next get_session builds a fresh
@@ -10562,7 +10530,9 @@ class TestPlatformSecretWiring:
             session.cleanup.assert_not_awaited()
 
             assert (
-                await manager.retire_session_if_present("ws-retire", reason="test")
+                await manager.retire_computer_session_if_present(
+                    _STUB_COMPUTER_ID, reason="test"
+                )
                 is False
             )
 
@@ -10737,8 +10707,6 @@ class TestPlatformSecretWiring:
             result_session, record = await manager._provision_sandbox_session(
                 _binding(workspace_id),
                 "user-1",
-                ws_version=None,
-                kick_discovery=False,
                 post_init=AsyncMock(),
                 core_config=manager.config.to_core_config(),
                 expected_previous_sandbox_id="sb-old",
@@ -10793,8 +10761,6 @@ class TestPlatformSecretWiring:
                 await manager._provision_sandbox_session(
                     _binding(workspace_id),
                     "user-1",
-                    ws_version=None,
-                    kick_discovery=False,
                     post_init=AsyncMock(),
                     core_config=manager.config.to_core_config(),
                 )
@@ -10846,8 +10812,6 @@ class TestPlatformSecretWiring:
                 await manager._provision_sandbox_session(
                     _binding(workspace["workspace_id"]),
                     "user-1",
-                    ws_version=None,
-                    kick_discovery=False,
                     post_init=AsyncMock(),
                     core_config=manager.config.to_core_config(),
                 )
@@ -10907,8 +10871,6 @@ class TestPlatformSecretWiring:
                 await manager._provision_sandbox_session(
                     _binding(workspace["workspace_id"]),
                     "user-1",
-                    ws_version=None,
-                    kick_discovery=False,
                     post_init=AsyncMock(),
                     core_config=manager.config.to_core_config(),
                 )
@@ -11239,8 +11201,6 @@ class TestRestoreGuard:
             await manager._provision_sandbox_session(
                 _binding(workspace_id),
                 "user-1",
-                ws_version=None,
-                kick_discovery=False,
                 post_init=AsyncMock(),
                 core_config=manager.config.to_core_config(),
             )

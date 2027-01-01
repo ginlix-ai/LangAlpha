@@ -243,14 +243,6 @@ class McpSecretsMixin:
             computer_id, user_id, getattr(sandbox, "sandbox_id", None), write
         )
 
-    @staticmethod
-    async def _revoke_data_token(computer_id: Any) -> None:
-        """A machine leaving service loses market data at once, rather than
-        when the token it holds would have run out."""
-        from src.server.services import data_tokens
-
-        await data_tokens.revoke(computer_id)
-
     async def _keep_cli_token(
         self, computer_id: str, user_id: str | None, sandbox: Any
     ) -> None:
@@ -282,11 +274,13 @@ class McpSecretsMixin:
         )
 
     async def _revoke_computer_tokens(self, computer_id: Any) -> None:
-        from src.server.services import cli_tokens
+        """A machine leaving service loses its access at once, rather than
+        when the tokens it holds would have run out."""
+        from src.server.services import cli_tokens, data_tokens
         from src.server.services.finder import leases
 
         await _each(
-            self._revoke_data_token(computer_id),
+            data_tokens.revoke(computer_id),
             cli_tokens.revoke(computer_id),
             leases.retire(str(computer_id)),
         )
@@ -531,11 +525,9 @@ class McpSecretsMixin:
             resolved.hidden_builtin_names,
         )
 
-        try:
-            tool_exposure = self.config.mcp.tool_exposure_mode
-        except Exception:
-            tool_exposure = "summary"
-        tool_summary = build_tool_summary_from_registry(composite, mode=tool_exposure)
+        tool_summary = build_tool_summary_from_registry(
+            composite, mode=self.config.mcp.tool_exposure_mode
+        )
         view = WorkspaceToolView(
             workspace_id=workspace_id,
             session=session,
@@ -703,8 +695,6 @@ class McpSecretsMixin:
                             and records.get(workspace_id) is owed
                         ):
                             del records[workspace_id]
-            except asyncio.CancelledError:
-                raise
             except Exception as e:
                 logger.warning(
                     "[ASSET_SYNC] background MCP discovery failed for %s: %s",

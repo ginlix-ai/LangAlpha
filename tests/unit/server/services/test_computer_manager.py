@@ -6359,9 +6359,9 @@ class TestAttachOnly(_Base):
     @pytest.mark.parametrize(
         "acquire",
         [
-            lambda m, b: m._await_stop_and_retry(b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0),
+            lambda m, b: m._await_stop_and_retry(b, on_state_observed=None, attempt=0),
             lambda m, b: m._await_in_flight_start(
-                b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0
+                b, on_state_observed=None, attempt=0
             ),
             lambda m, b: m._claim_and_restart(b, None, None, from_status="stopped", start_by=0.0),
             lambda m, b: m._recover_sandbox(b, "user-1", None),

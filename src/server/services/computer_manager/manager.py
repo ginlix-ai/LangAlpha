@@ -216,15 +216,3 @@ class ComputerManager(
         self._projects_attached.clear()
 
         logger.info("ComputerManager shutdown complete")
-
-    def get_stats(self) -> Dict[str, Any]:
-        cached = [
-            computer_id
-            for computer_id, machine in self._machines.items()
-            if machine.session is not None
-        ]
-        return {
-            "cached_sessions": len(cached),
-            "cleanup_interval": self.cleanup_interval,
-            "cached_computer_ids": cached,
-        }
