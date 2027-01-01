@@ -302,6 +302,29 @@ async def resolve_shared_file(share_token: str, body: ResolveFileRefRequest):
     return {**result, **marks}
 
 
+async def _reached_file(share_token: str, path: str, **required: bool):
+    """The owner's vault secrets to redact, and the file, or a 404."""
+    # See list_shared_files: reject `..` before the sandbox validator, which
+    # does not resolve it.
+    if _has_traversal(path):
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+
+    target = await resolve_shared_files(share_token, **required)
+    normalized_path = contained_relative_path(
+        path, target.work_dir, previous_dir_names_of(target.workspace)
+    )
+    if normalized_path is None or not target.visible(normalized_path):
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+
+    vault_secrets, resolved = await asyncio.gather(
+        get_vault_secrets_for_redaction(target.workspace["user_id"]),
+        _shared_file_bytes(target, normalized_path),
+    )
+    if resolved is None:
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    return vault_secrets, resolved
+
+
 @share_files_router.get("/shared/{share_token}/files/read")
 async def read_shared_file(
     share_token: str,
@@ -315,24 +338,7 @@ async def read_shared_file(
     ),
 ):
     """Read a text file from a shared thread's workspace. Requires allow_files permission."""
-    # See list_shared_files: reject `..` before the sandbox validator, which
-    # does not resolve it.
-    if _has_traversal(path):
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-
-    target = await resolve_shared_files(share_token, require_files=True)
-    normalized_path = contained_relative_path(
-        path, target.work_dir, previous_dir_names_of(target.workspace)
-    )
-    if normalized_path is None or not target.visible(normalized_path):
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-
-    vault_secrets, resolved = await asyncio.gather(
-        get_vault_secrets_for_redaction(target.workspace["user_id"]),
-        _shared_file_bytes(target, normalized_path),
-    )
-    if resolved is None:
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    vault_secrets, resolved = await _reached_file(share_token, path, require_files=True)
     if _is_binary(resolved.path):
         raise HTTPException(
             status_code=415, detail="Cannot read binary file as text."
@@ -361,25 +367,7 @@ async def download_shared_file(
     path: str = Query(..., description="File path to download."),
 ):
     """Download a raw file from a shared thread's workspace. Requires allow_download permission."""
-    # See list_shared_files: reject `..` before the sandbox validator, which
-    # does not resolve it.
-    if _has_traversal(path):
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-
-    target = await resolve_shared_files(share_token, require_download=True)
-    normalized_path = contained_relative_path(
-        path, target.work_dir, previous_dir_names_of(target.workspace)
-    )
-    if normalized_path is None or not target.visible(normalized_path):
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-
-    vault_secrets, resolved = await asyncio.gather(
-        get_vault_secrets_for_redaction(target.workspace["user_id"]),
-        _shared_file_bytes(target, normalized_path),
-    )
-    if resolved is None:
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-
+    vault_secrets, resolved = await _reached_file(share_token, path, require_download=True)
     content = resolved.content
     # Redact any UTF-8-decodable body, not just declared text types: a secret
     # written to a mis-named file would otherwise leave verbatim.

@@ -76,9 +76,7 @@ async def get_page_file(
         if variant is not None and found.size <= _BRIDGED_MAX_BYTES:
             return await _bridged(request, found, variant, headers)
         status, start, end = asked_part(request, headers, tag=found.sha256, size=found.size)
-    if status == 304:
-        return Response(status_code=status, headers=headers)
-    if request.method == "HEAD":
+    if status == 304 or request.method == "HEAD":
         return Response(status_code=status, headers=headers)
     return StreamingResponse(drive.stream(found, start, end), status_code=status, headers=headers)
 

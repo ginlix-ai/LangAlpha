@@ -294,6 +294,14 @@ def _decode_file_text(raw_bytes: bytes) -> str | None:
     return str(match)
 
 
+def line_page(text: str, offset: int, limit: int, unlimited: bool) -> tuple[str, bool]:
+    """The lines a read asked for, and whether more follow them."""
+    if unlimited:
+        return text, False
+    lines = text.splitlines()
+    return "\n".join(lines[offset : offset + limit]), len(lines) > offset + limit
+
+
 async def folder_unmoved(workspace_id: str, dir_name: str | None) -> bool:
     """Whether the row still names ``dir_name`` as a settled folder.
 

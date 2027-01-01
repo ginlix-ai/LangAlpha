@@ -52,10 +52,10 @@ from src.server.app.workspace_files.crud import (
 from src.server.utils.http_headers import content_disposition
 from tests.unit.server.utils.byteranges import slices_of
 from src.server.app.workspace_files.serve import (
-    _owner_visible,
     serve_workspace_file,
     serve_workspace_file_endpoint,
 )
+from src.server.services.served_paths import page_may_load
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 from harness.core.sandbox.runtime import SandboxTransientError
 
@@ -448,7 +448,7 @@ async def test_serve_falls_back_to_the_mirror_when_the_probe_cannot_run(tree) ->
         _warm(mgr, tree.sandbox)
         fp.get_file_content = AsyncMock(return_value=record)
         response = await serve_workspace_file(
-            WS_ID, "work/report.html", visible=_owner_visible
+            WS_ID, "work/report.html", visible=page_may_load
         )
     assert response.status_code == 200
     assert response.body == b"mirrored"
@@ -483,7 +483,7 @@ async def test_serve_denies_a_symlink_out_of_the_serve_root(tree) -> None:
         fp.get_file_content = AsyncMock(return_value=None)
         with pytest.raises(HTTPException) as exc:
             await serve_workspace_file(
-                WS_ID, "work/escape/secret.txt", visible=_owner_visible
+                WS_ID, "work/escape/secret.txt", visible=page_may_load
             )
     assert exc.value.status_code == 404
     assert tree.sandbox.reads == []
@@ -503,7 +503,7 @@ async def test_serve_denies_a_symlink_into_the_reserved_runtime_dir(tree) -> Non
         fp.get_file_content = AsyncMock(return_value=None)
         with pytest.raises(HTTPException) as exc:
             await serve_workspace_file(
-                WS_ID, "work/reserved/secret.txt", visible=_owner_visible
+                WS_ID, "work/reserved/secret.txt", visible=page_may_load
             )
     assert exc.value.status_code == 404
     assert tree.sandbox.reads == []
@@ -522,7 +522,7 @@ async def test_serve_returns_a_contained_file(tree) -> None:
         _warm(mgr, tree.sandbox)
         fp.get_file_content = AsyncMock(return_value=None)
         response = await serve_workspace_file(
-            WS_ID, "work/report.html", visible=_owner_visible
+            WS_ID, "work/report.html", visible=page_may_load
         )
     assert response.status_code == 200
     assert response.body == REPORT_HTML
@@ -540,7 +540,7 @@ async def test_serve_denies_a_traversal_path_without_touching_the_sandbox(tree) 
         _warm(mgr, tree.sandbox)
         with pytest.raises(HTTPException) as exc:
             await serve_workspace_file(
-                WS_ID, "../outside/secret.txt", visible=_owner_visible
+                WS_ID, "../outside/secret.txt", visible=page_may_load
             )
     assert exc.value.status_code == 404
     assert tree.sandbox.runtime.commands == []
