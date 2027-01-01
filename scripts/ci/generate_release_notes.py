@@ -85,22 +85,13 @@ def parse_commits(
             scope = match.group("scope")
             message = match.group("message")
 
-            category = None
-            for prefix, cat_name in CATEGORIES:
-                if commit_type == prefix:
-                    category = cat_name
-                    break
-
-            if category is None:
-                category = "Other Changes"
+            category = dict(CATEGORIES).get(commit_type, "Other Changes")
         else:
             category = "Other Changes"
             scope = None
             message = subject
 
-        if category not in groups:
-            groups[category] = []
-        groups[category].append(
+        groups.setdefault(category, []).append(
             {"scope": scope, "message": message, "sha": short_sha}
         )
 
@@ -208,9 +199,7 @@ def format_notes(
     for category in seen_categories:
         n = len(parsed[category])
         total += n
-        singular, plural = CATEGORY_LABELS.get(
-            category, (category.lower(), category.lower() + "s")
-        )
+        singular, plural = CATEGORY_LABELS[category]
         count_parts.append(f"{n} {singular if n == 1 else plural}")
 
     lines.append(f"*{', '.join(count_parts)} — {total} changes total*")

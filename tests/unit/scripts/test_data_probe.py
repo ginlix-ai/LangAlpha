@@ -30,7 +30,6 @@ from scripts.data_probe.probe import (
     snapshot_as_of_ms,
     snapshot_coverage,
 )
-from scripts.data_probe.report import render_table
 from scripts.data_probe.store import credential_fingerprint, merge_rulesets, save_ruleset
 from market_protocol import PriceTreatment, Tier, classify_lag
 from market_protocol.routing.ruleset import (
@@ -977,13 +976,6 @@ def test_an_unknown_provider_names_the_market_scoped_ones_as_known(monkeypatch):
     _scoped_registry(monkeypatch, [])
     with pytest.raises(SystemExit, match="known: plain, scoped"):
         asyncio.run(cli.build_sources(["nope"]))
-
-
-def test_plain_table_is_aligned_when_rich_is_unavailable():
-    text = render_table(("cell", "provider"), [["cn/equity/daily", "tushare"]])
-    lines = text.splitlines()
-    assert lines[0].startswith("cell")
-    assert "cn/equity/daily  tushare" in lines[2]
 
 
 def test_declared_bar_tier_is_venue_aware_for_fmp():

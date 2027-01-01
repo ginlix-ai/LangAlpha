@@ -52,13 +52,11 @@ class Replayer:
 
     def __init__(
         self,
-        thread_id: str,
         tree: Tree,
         loader: Loader,
         read_blob: Callable[[str], Awaitable[tuple[str, bytes] | None]],
         read_writes: Callable[[], Awaitable[Writes]],
     ) -> None:
-        self._thread_id = thread_id
         self._tree = tree
         self._spec = loader.spec
         self.serde = loader.serde

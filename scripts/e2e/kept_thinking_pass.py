@@ -169,7 +169,6 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
     """The recipe through the agent's own request path."""
     import anthropic
     from langchain.agents import create_agent
-    from langchain_anthropic import ChatAnthropic
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage, HumanMessage
     from langchain_core.tools import tool
@@ -181,20 +180,11 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
     from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
     from src.llms.llm import create_llm
     from tests.unit.harness.agent.prefix_stability import (
-        Wire,
         is_compaction_request,
         kept_breaks,
-        thinking_prefixes,
     )
 
-    sent = Wire()
-    acreate = ChatAnthropic._acreate
-
-    async def recording(model, payload):
-        sent.payloads.append(json.loads(json.dumps(payload, default=str)))
-        return await acreate(model, payload)
-
-    ChatAnthropic._acreate = recording
+    sent = _recorder()
 
     # A refusal the resilience middleware answers by stripping the reasoning
     # never reaches the caller, so the strip itself is what fails the pass.
@@ -281,19 +271,7 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
     ]
     flagged = [entries for entries in listed if entries]
     print(f"[stack] answers listing a dropped or flagged block: {len(flagged)}")
-    # A block answered the last request before the one that first sent it
-    # back that asked for an answer: a compaction request in between answers
-    # with its block alone, and leaves out the turns it keeps.
-    first_sent: dict[str, int] = {}
-    for n, payload in enumerate(sent.payloads):
-        for signature in thinking_prefixes(payload):
-            first_sent.setdefault(signature, n)
-    answered = [n for n, payload in enumerate(sent.payloads) if not is_compaction_request(payload)]
-    sent.produced = [
-        (max(a for a in answered if a < n), signature)
-        for signature, n in first_sent.items()
-        if any(a < n for a in answered)
-    ]
+    _attribute(sent)
     print(f"[stack] harness prefix check: {kept_breaks(sent) or 'no break'}")
     if strips:
         print(f"[stack] reasoning stripped after a 400 on request(s) {strips}; the log line above has the text")
@@ -354,7 +332,8 @@ def _stamp_middleware():
 
 def _attribute(sent) -> None:
     """Each block to the last request before the one that first sent it back
-    that asked for an answer (see stack_phase)."""
+    that asked for an answer: a compaction request in between answers with its
+    block alone, and leaves out the turns it keeps."""
     from tests.unit.harness.agent.prefix_stability import is_compaction_request, thinking_prefixes
 
     first_sent: dict[str, int] = {}
@@ -548,18 +527,6 @@ async def deploy_phase(model_name: str, behavior: str) -> bool:
             print(f"[deploy] answer to body {n + 1}: HTTP {status} {json.dumps(body)[:600]}")
         return False
 
-    for n, status, body in sent.answers:
-        for block in body.get("content") or []:
-            if block.get("type") == "compaction":
-                print(f"[deploy/5.2] compaction answer to body {n + 1}: keys={sorted(block)} tool_changes={json.dumps(block.get('tool_changes'))[:900]}")
-    for n, body in enumerate(sent.bodies):
-        if n and "compaction" in sent.bodies[n - 1]:
-            print(f"[deploy/5.3] body {n + 1}, first after the compaction request: {_shape(body)}")
-            print(f"[deploy/5.3] tools on body {n + 1}: {[t.get('name') + ('(deferred)' if t.get('defer_loading') else '') for t in body.get('tools') or []]}")
-            for m in body["messages"]:
-                for block in m.get("content") if isinstance(m.get("content"), list) else []:
-                    if block.get("type") == "compaction":
-                        print(f"[deploy/5.2] compaction block sent on body {n + 1}: keys={sorted(block)} tool_changes={json.dumps(block.get('tool_changes'))[:900]}")
     stamps, unscoped, quoted = 0, [], set()
     for n, body in enumerate(sent.bodies):
         found = dict(_stamps(body))

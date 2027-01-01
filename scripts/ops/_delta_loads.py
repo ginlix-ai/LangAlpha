@@ -341,7 +341,6 @@ class Result(Generic[R]):
     report: R | None = None
     checks: list[Check] = field(default_factory=list)
     committed: Check | None = None
-    committed_load: Walk | None = None
     committed_match: bool | None = None
 
     @property
@@ -393,7 +392,6 @@ async def rewrite_thread(
             except Exception as exc:
                 result.committed_match, result.reason = False, f"committed load failed: {where(exc)}"
             else:
-                result.committed_load = walk
                 assert check.after is not None
                 result.committed_match = digest == check.digest and walk.no_longer_than(check.after)
     return result

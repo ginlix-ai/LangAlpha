@@ -163,6 +163,24 @@ prompt_secret() {
     echo "$result"
 }
 
+# Asks for the namespace a shared secret store keeps this deployment's secrets
+# under and saves it as $1; leaves it in $namespace. The default comes from this
+# machine and checkout path, so two local deployments never update each other's
+# (path alone collides across containers that all mount /app), and an operator
+# can name a production one.
+set_secret_namespace() {
+    local default
+    default="langalpha-local-$(printf '%s' "$(hostname)-$REPO_ROOT" | cksum | awk '{print $1}')"
+    # The format resolve_platform_secrets requires at boot, so an invalid entry
+    # fails here, not as a fail-closed startup error later.
+    while true; do
+        namespace=$(prompt_choice "$1" "$default")
+        printf '%s' "$namespace" | grep -Eq '^[A-Za-z_][A-Za-z0-9_-]{0,62}$' && break
+        printf "  Invalid namespace: must match ^[A-Za-z_][A-Za-z0-9_-]{0,62}\$ (letters/digits/_/-, max 63 chars)\n" >&2
+    done
+    set_env "$1" "$namespace"
+}
+
 MANIFEST_DIR="$REPO_ROOT/src/llms/manifest"
 
 # Query model manifest files (providers.json + models.json)
@@ -387,35 +405,16 @@ case $sandbox in
     2)
         key=$(prompt_secret "DAYTONA_API_KEY")
         [ -n "$key" ] && set_env "DAYTONA_API_KEY" "$key"
-        # Daytona Secrets are organization-scoped. Derive a stable default from
-        # this machine + checkout path so local/staging deployments cannot
-        # accidentally update another deployment's platform Secret (path alone
-        # collides across containers that all mount /app), while still letting
-        # operators choose an explicit production namespace.
-        namespace_default="langalpha-local-$(printf '%s' "$(hostname)-$REPO_ROOT" | cksum | awk '{print $1}')"
-        # Enforce the same format resolve_platform_secrets requires at boot so an
-        # invalid entry fails here, not as a fail-closed startup error later.
-        while true; do
-            namespace=$(prompt_choice "DAYTONA_SECRET_NAMESPACE" "$namespace_default")
-            printf '%s' "$namespace" | grep -Eq '^[A-Za-z_][A-Za-z0-9_-]{0,62}$' && break
-            printf "  Invalid namespace: must match ^[A-Za-z_][A-Za-z0-9_-]{0,62}\$ (letters/digits/_/-, max 63 chars)\n" >&2
-        done
-        set_env "DAYTONA_SECRET_NAMESPACE" "$namespace"
+        # Daytona Secrets are shared by a whole organization.
+        set_secret_namespace "DAYTONA_SECRET_NAMESPACE"
         set_env "SANDBOX_PROVIDER" "daytona"
         success "Daytona configured — namespace: $namespace"
         ;;
     3)
         key=$(prompt_secret "E2B_API_KEY")
         [ -n "$key" ] && set_env "E2B_API_KEY" "$key"
-        # E2B Secrets are shared by every deployment on one account, so the
-        # namespace gets the same machine + checkout default as Daytona's.
-        namespace_default="langalpha-local-$(printf '%s' "$(hostname)-$REPO_ROOT" | cksum | awk '{print $1}')"
-        while true; do
-            namespace=$(prompt_choice "E2B_SECRET_NAMESPACE" "$namespace_default")
-            printf '%s' "$namespace" | grep -Eq '^[A-Za-z_][A-Za-z0-9_-]{0,62}$' && break
-            printf "  Invalid namespace: must match ^[A-Za-z_][A-Za-z0-9_-]{0,62}\$ (letters/digits/_/-, max 63 chars)\n" >&2
-        done
-        set_env "E2B_SECRET_NAMESPACE" "$namespace"
+        # E2B Secrets are shared by every deployment on one account.
+        set_secret_namespace "E2B_SECRET_NAMESPACE"
         set_env "SANDBOX_PROVIDER" "e2b"
         success "E2B configured, namespace: $namespace. Templates build on first use, or run 'make e2b-templates' to prebuild them"
         ;;
