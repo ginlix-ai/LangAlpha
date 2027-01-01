@@ -8,6 +8,15 @@ import { fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import type { ClaudeCodeSteps as Steps } from '@/hooks/useClaudeCodeSteps';
 
+const power = vi.hoisted(() => vi.fn());
+vi.mock('@/pages/ChatAgent/hooks/useComputerActions', () => ({
+  useMachinePower: (id: string) => ({ power: (action: string) => power(id, action), powerBusy: false, error: null }),
+}));
+vi.mock('@/pages/ChatAgent/hooks/useComputers', () => ({
+  useComputerProviders: () => ({}),
+  useComputerStatusFanout: () => {},
+}));
+
 vi.mock('@/hooks/useClaudeCode', () => ({
   useClaudeCodeStatus: () => ({ email: null }),
   useClaudeCodeSetup: () => ({ setup: { on: true } }),
@@ -53,6 +62,17 @@ describe('ClaudeCodeSteps during a size change', () => {
     fireEvent.change(code, { target: { value: 'pending-code' } });
     view.rerender(show(steps));
     expect(code).not.toBeVisible();
+    const stopped = {
+      ...ready,
+      home: { computer_id: 'home', status: 'stopped', resource_tier: 'performance' } as Steps['home'],
+      token: { state: 'locked' as const },
+    };
+    view.rerender(show(stopped));
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(power).toHaveBeenCalledWith('home', 'start');
+    expect(code).not.toBeVisible();
+    view.rerender(show({ ...stopped, home: { ...stopped.home, status: 'starting' } as Steps['home'] }));
+    expect(screen.getByRole('button', { name: 'Starting' })).toBeDisabled();
     view.rerender(show(ready));
     expect(screen.getByLabelText('Code from Claude')).toHaveValue('pending-code');
   });

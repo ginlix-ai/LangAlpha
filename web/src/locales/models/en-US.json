@@ -233,7 +233,8 @@
           "mediumPlan": "You're on {{plan}} now. Next, change {{home}}'s computer to {{size}}.",
           "token": "Almost there. Sign in to Claude.",
           "resizing": "{{home}}'s computer is changing size.",
-          "start": "Start {{home}}'s computer to sign in to Claude."
+          "start": "Start {{home}}'s computer to sign in to Claude.",
+          "starting": "Starting {{home}}'s computer…"
         },
         "plan": {
           "title": "Plan with a {{size}} or larger computer",

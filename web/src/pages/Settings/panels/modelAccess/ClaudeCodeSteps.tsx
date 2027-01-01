@@ -26,8 +26,10 @@ import { specChangeEffect } from '@/pages/ChatAgent/components/specChangeEffect'
 import { effectiveTier, specChangeLabel } from '@/pages/ChatAgent/components/specChangeUi';
 import { useLocale } from '@/hooks/useLocale';
 import { PLAN_CHANGED_PARAM, plansOpenInPlace } from '@/pages/ChatAgent/hooks/computerPanelStore';
-import { useComputerActions } from '@/pages/ChatAgent/hooks/useComputerActions';
-import { useComputerProviders, useComputers } from '@/pages/ChatAgent/hooks/useComputers';
+import { useComputerActions, useMachinePower } from '@/pages/ChatAgent/hooks/useComputerActions';
+import { isComputerMoveRunning } from '@/pages/ChatAgent/hooks/useComputerMove';
+import { denialMessage } from '@/pages/ChatAgent/utils/denialMessage';
+import { useComputerProviders, useComputers, useComputerStatusFanout } from '@/pages/ChatAgent/hooks/useComputers';
 import { readPlanAfterChange, useTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
 import type { Computer, ComputerSpecChange, ResourceTier } from '@/types/api';
 
@@ -211,6 +213,22 @@ function MediumProgress({ change }: { change: ComputerSpecChange }) {
   );
 }
 
+/** Start Home without closing the sheet and losing a pending sign-in code. */
+function StartHome({ home }: { home: Computer }) {
+  const { t } = useTranslation();
+  const { power, powerBusy, error } = useMachinePower(home.computer_id);
+  useComputerStatusFanout();
+  const starting = powerBusy || home.status === 'starting';
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Button type="button" size="sm" className="tap-target" disabled={starting || isComputerMoveRunning(home.move)} onClick={() => power('start')}>
+        {t(starting ? 'computer.statusStarting' : 'computer.start')}
+      </Button>
+      {error != null && <p role="alert" className="text-sm text-(--color-icon-danger)">{denialMessage(error, t)}</p>}
+    </div>
+  );
+}
+
 /**
  * Signing in to Claude, in this sheet: the token's own ways in, under the box
  * the user ticks to let the app store it, as /setup asks (`askConsent`).
@@ -304,11 +322,14 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
   const [tokenOpened, setTokenOpened] = useState(false);
   if (!tokenOpened && token.state === 'active') setTokenOpened(true);
   const offset = plan ? 1 : 0;
+  const startHome = medium.state === 'done' && token.state === 'locked' && home
+    && (home.status === 'stopped' || home.status === 'error' || home.status === 'starting');
   const lead = {
     plan: t(`${K}.lead.plan`, { home: homeName }),
     medium: changedTo ? t(`${K}.lead.mediumPlan`, { plan: changedTo, home: homeName, size: target }) : t(`${K}.lead.medium`, { home: homeName, size: target }),
     resizing: t(`${K}.lead.resizing`, { home: homeName }),
-    token: token.state === 'locked' ? t(`${K}.lead.start`, { home: homeName }) : t(`${K}.lead.token`),
+    token: token.state !== 'locked' ? t(`${K}.lead.token`)
+      : t(home?.status === 'starting' ? `${K}.lead.starting` : `${K}.lead.start`, { home: homeName }),
   }[steps.next];
 
   return (
@@ -340,7 +361,13 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
           />
         ))}
         {medium.state === 'done' ? (
-          <Step n={offset + 1} state="done" title={t(`${K}.medium.doneTitle`, { size: homeSize })} detail={t(`${K}.medium.doneDetail`, { home: homeName, size: homeSize })} />
+          <Step
+            n={offset + 1}
+            state="done"
+            title={t(`${K}.medium.doneTitle`, { size: homeSize })}
+            detail={t(`${K}.medium.doneDetail`, { home: homeName, size: homeSize })}
+            action={startHome && <StartHome home={home} />}
+          />
         ) : medium.state === 'running' && medium.change ? (
           <Step n={offset + 1} state="running" title={t(`${K}.medium.running`, { size: tierLabel(t, medium.change.target_tier) })}>
             <MediumProgress change={medium.change} />

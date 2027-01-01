@@ -233,7 +233,8 @@
           "mediumPlan": "你已升级到 {{plan}}。下一步：把 {{home}} 的计算机改为{{size}}。",
           "token": "就差一步了：登录 Claude。",
           "resizing": "正在调整 {{home}} 的计算机规格。",
-          "start": "启动 {{home}} 的计算机，然后登录 Claude。"
+          "start": "启动 {{home}} 的计算机，然后登录 Claude。",
+          "starting": "正在启动 {{home}} 的计算机…"
         },
         "plan": {
           "title": "含{{size}}及以上计算机的套餐",
