@@ -70,11 +70,15 @@ def hosted(monkeypatch, tmp_path):
         finally:
             attached.pop()
 
-    manager = SimpleNamespace(computer_runtime=attach)
+    keep_alive = AsyncMock(return_value=True)
+    manager = SimpleNamespace(computer_runtime=attach, keep_computer_alive=keep_alive)
     monkeypatch.setattr(ComputerManager, "get_instance", lambda: manager)
     cloud = dict(kind="daytona", status="running", computer_id="box", root_dir=str(tmp_path), provider_ref="vm")
     with serving(Cache()):
-        yield SimpleNamespace(computers=computers, runtime=runtime, allowed=allowed, cloud=cloud, attached=attached, slots=slots, busy=busy)
+        yield SimpleNamespace(
+            computers=computers, runtime=runtime, allowed=allowed, cloud=cloud, attached=attached, slots=slots, busy=busy,
+            keep_alive=keep_alive,
+        )
     assert not attached and not slots
     cli_install.fetch_worker_cli.assert_not_called()
     launchers.LocalLauncher.assert_not_called()
@@ -165,6 +169,49 @@ async def test_offline_preserves_sign_in_and_never_spends_the_code_or_downloads(
     async with home.ready(install=False) as link:
         assert link is None
     hosted.runtime.refresh_state.assert_awaited_once()
+    hosted.keep_alive.assert_not_awaited()
+
+
+async def test_check_renews_activity_from_install_until_the_vm_is_released(hosted, monkeypatch):
+    hosted.computers.append(hosted.cloud)
+    monkeypatch.setattr(launchers, "_CHECK_KEEP_ALIVE_S", 0)
+    installing, checking, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def keep_alive(computer, ref, *, runtime):
+        assert computer == hosted.cloud and ref == "vm" and runtime is hosted.runtime
+        if hosted.slots:
+            checking.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                assert hosted.attached == ["vm"]
+                stopped.set()
+        if cli_install.ensure_cli.await_count:
+            installing.set()
+        return True
+
+    async def install(*args, **kwargs):
+        assert hosted.keep_alive.await_count >= 1
+        await installing.wait()
+        return "/cli"
+
+    hosted.keep_alive.side_effect = keep_alive
+    cli_install.ensure_cli.side_effect = install
+    async with asyncio.timeout(5):
+        async with saved.SavedHome("user").ready():
+            await checking.wait()
+            assert not stopped.is_set()
+    assert stopped.is_set()
+
+
+async def test_a_vm_that_paused_before_the_first_activity_stamp_is_skipped(hosted):
+    hosted.computers.append(hosted.cloud)
+    hosted.keep_alive.return_value = False
+    with pytest.raises(OAuthRefusal) as exc:
+        async with saved.SavedHome("user").ready():
+            pytest.fail("a paused VM must not receive a code")
+    assert exc.value.error["code"] == "no_check_computer"
+    cli_install.ensure_cli.assert_not_awaited()
 
 
 async def test_a_missing_computer_cannot_contact_claude_or_launch_in_the_worker(hosted, monkeypatch):

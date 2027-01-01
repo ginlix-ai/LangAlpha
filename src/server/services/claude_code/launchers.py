@@ -31,6 +31,7 @@ from src.server.services.oauth_signin import OAuthRefusal
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.ssh_computer_info import tunnels_for
 from src.server.services.ssh_computers import is_own_computer, machine_id
+from src.utils.concurrency import cancel_and_join
 
 from .checks import Held
 from .cli_slots import computer_cli_slot
@@ -51,6 +52,9 @@ logger = logging.getLogger(__name__)
 #: theirs, and a compaction that waited would send its summary request ever
 #: nearer the cache entry's expiry.
 BACKGROUND_CLI_SLOT_WAIT_S = 10.0
+
+#: Inside the shortest idle window, even if one renewal fails.
+_CHECK_KEEP_ALIVE_S = 30
 
 
 class CheckCredential:
@@ -84,10 +88,28 @@ async def _sandbox_machine(computer: dict, stack: AsyncExitStack) -> Machine[San
 
     async with asyncio.timeout(MACHINE_IO_S):
         manager = ComputerManager.get_instance()
-        runtime = await stack.enter_async_context(manager.computer_runtime(computer, str(computer["provider_ref"])))
+        ref = str(computer["provider_ref"])
+        runtime = await stack.enter_async_context(manager.computer_runtime(computer, ref))
         if await runtime.refresh_state() != "running":
             return None
+        # No turn or command row protects a check from the idle sweep. Count
+        # it before installation, which can itself outlast an idle window.
+        keep_alive = partial(manager.keep_computer_alive, computer, ref, runtime=runtime)
+        if not await keep_alive():
+            return None
         root = computer.get("root_dir") or await runtime.fetch_working_dir()
+
+    async def renew() -> None:
+        while True:
+            await asyncio.sleep(_CHECK_KEEP_ALIVE_S)
+            try:
+                async with asyncio.timeout(MACHINE_IO_S):
+                    if not await keep_alive():
+                        return
+            except Exception:
+                logger.warning("[claude_code] could not renew activity for computer_id=%s", computer["computer_id"])
+
+    stack.push_async_callback(cancel_and_join, asyncio.create_task(renew()))
     link = SandboxLink(runtime)
 
     async def connect() -> SandboxLink:
