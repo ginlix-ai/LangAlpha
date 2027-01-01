@@ -9,13 +9,6 @@ describe('ApiKeyInput', () => {
     onChange: vi.fn(),
   };
 
-  it('renders with placeholder text', () => {
-    render(<ApiKeyInput {...defaultProps} />);
-
-    const input = screen.getByPlaceholderText('Paste your API key here');
-    expect(input).toBeInTheDocument();
-  });
-
   it('masks key by default, toggles to text on eye button click', () => {
     render(<ApiKeyInput {...defaultProps} value="sk-test1234567890" />);
 
@@ -70,16 +63,7 @@ describe('ApiKeyInput', () => {
     expect(screen.queryByText(/Key works!/)).not.toBeInTheDocument();
   });
 
-  it('shows error state on blur when empty (no maskedKey)', () => {
-    render(<ApiKeyInput {...defaultProps} value="" />);
-
-    const input = screen.getByPlaceholderText('Paste your API key here');
-    fireEvent.blur(input);
-
-    expect(screen.getByRole('alert')).toHaveTextContent('Please enter an API key');
-  });
-
-  it('sets aria-invalid when error, aria-describedby links to error message', () => {
+  it('flags an empty key on blur (no maskedKey) and points the input at its error', () => {
     render(<ApiKeyInput {...defaultProps} value="" />);
 
     const input = screen.getByPlaceholderText('Paste your API key here');
@@ -92,5 +76,6 @@ describe('ApiKeyInput', () => {
     const errorEl = document.getElementById(errorId!);
     expect(errorEl).toBeInTheDocument();
     expect(errorEl).toHaveTextContent('Please enter an API key');
+    expect(errorEl).toHaveAttribute('role', 'alert');
   });
 });

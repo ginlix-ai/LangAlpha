@@ -38,7 +38,6 @@
     "setupSecret": "Set up {{name}}",
     "edit": "Edit",
     "testConnection": "Test connection",
-    "delete": "Delete",
     "enableAria": "Enable {{name}}",
     "disableAria": "Disable {{name}}",
     "actionsAria": "Actions for {{name}}",
@@ -68,7 +67,6 @@
   "modal": {
     "addTitle": "Add connector",
     "editTitle": "Edit connector",
-    "close": "Close",
     "entryLabel": "Address or command",
     "entryHint": "Paste an MCP endpoint URL, a command like npx -y <package>, or a JSON config from Claude Desktop or Cursor. The rest is worked out from it.",
     "entryPlaceholder": "https://example.com/mcp  or  npx -y @scope/server",
@@ -203,7 +201,6 @@
   "import": {
     "title": "Import connectors",
     "hint": "Paste an mcpServers config from Claude Desktop or Cursor. Keys written inline are saved to Secrets.",
-    "close": "Close",
     "found_one": "Found {{count}} connector",
     "found_other": "Found {{count}} connectors",
     "unparseable_one": "({{count}} can't be parsed)",

@@ -348,6 +348,7 @@ describe('Confirming workspace updates', () => {
 
     it('is staged with the draft and sent with Confirm', async () => {
       expect(bots()).not.toBeChecked();
+      expect(bots()).toHaveAccessibleDescription(/Each person chooses which of their own bots to add/);
       expect(confirm()).toBeDisabled();
       fireEvent.click(bots());
       expect(bots()).toBeChecked();

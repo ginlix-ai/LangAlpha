@@ -27,7 +27,7 @@ import { useSetupStatus } from '@/hooks/useServerSetup';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
 import { afterSetupPathFor } from './afterSetup';
-import { nextSetupPath, nextSetupStep, readAnswers, setupFinished, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
+import { SETUP_STEP_PATHS, nextSetupStep, readAnswers, setupFinished, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
 
 /**
  * The server's own step, from its setup status: owed while it says the step is,
@@ -154,6 +154,6 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     next,
     hasWelcome: afterSetup === WELCOME_PATH,
     /** Where setup goes from here, what follows it once it is done; null while unknown. */
-    nextPath: next === null ? null : next === 'done' ? afterSetup : nextSetupPath(next),
+    nextPath: next === null ? null : next === 'done' ? afterSetup : SETUP_STEP_PATHS[next],
   };
 }

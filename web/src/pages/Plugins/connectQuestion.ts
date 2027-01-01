@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
+import { createValueStore } from '@/lib/valueStore';
 import type { ResolvedConnect } from './hooks/useMcpOauthActions';
 import { withCopy } from '@/i18n';
 
@@ -27,36 +28,24 @@ export interface ConnectQuestion {
   cancel: () => void;
 }
 
-let current: ConnectQuestion | null = null;
-const listeners = new Set<() => void>();
+const question = createValueStore<ConnectQuestion | null>(null);
 
-export function readConnectQuestion(): ConnectQuestion | null {
-  return current;
-}
-
-export function setConnectQuestion(next: ConnectQuestion | null): void {
-  current = next;
-  for (const listener of listeners) listener();
-}
+export const readConnectQuestion = question.get;
+export const setConnectQuestion = question.set;
 
 // A question belongs to the account that raised it: it can hold the keys a
 // plugin's install was given, and its Yes would start that install as whoever
 // signs in next. Taken back rather than dropped, so the surface waiting on it
 // hears so.
 registerAuthReset(() => {
-  const open = current;
+  const open = question.get();
   if (open === null) return;
   open.cancel();
-  if (current === open) setConnectQuestion(null);
+  if (question.get() === open) setConnectQuestion(null);
 });
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
 export function useConnectQuestion(): ConnectQuestion | null {
-  return useSyncExternalStore(subscribe, readConnectQuestion, () => null);
+  return useSyncExternalStore(question.subscribe, readConnectQuestion, () => null);
 }
 
 /** The dialog that answers, in its own chunk: most sessions never ask. */

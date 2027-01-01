@@ -92,24 +92,6 @@ export interface CustomModelEntry {
   display_name?: string;
 }
 
-export interface CustomModelFormState {
-  name: string;
-  model_id: string;
-  provider: string;
-  parameters: string;
-  extra_body: string;
-  input_modalities?: string[];
-  _customProvider?: boolean;
-}
-
-export interface AddProviderFormState {
-  name: string;
-  parent_provider: string;
-  api_key?: string;
-  base_url?: string;
-  use_response_api?: boolean;
-}
-
 export interface ProviderModelsData {
   models?: string[];
   display_name?: string;

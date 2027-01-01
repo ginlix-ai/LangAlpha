@@ -7,7 +7,7 @@
  * in one place.
  */
 import type { OnboardingProgress, OnboardingSetupOn as SetupOn } from '@/api/onboarding';
-import { nextSetupPath, setupFinished, type SetupStep } from './setupSteps';
+import { SETUP_STEP_PATHS, setupFinished, type SetupStep } from './setupSteps';
 
 export interface OnboardingRouteInput {
   platform: boolean;
@@ -50,7 +50,7 @@ export function onboardingRoute(input: OnboardingRouteInput): OnboardingRoute {
   if (input.hasAnswers) {
     if (input.next === null) return { kind: 'loading' };
     if (input.setupCompleted || input.next === 'done') return { kind: 'done' };
-    return { kind: 'answers', next: input.next, nextPath: nextSetupPath(input.next), owner: input.setupOn, unpaired: input.unpaired };
+    return { kind: 'answers', next: input.next, nextPath: SETUP_STEP_PATHS[input.next], owner: input.setupOn, unpaired: input.unpaired };
   }
   if (!input.platform && !input.onboarded) return { kind: 'questions', unpaired: input.unpaired };
   return input.needsProvider ? { kind: 'provider' } : { kind: 'done' };

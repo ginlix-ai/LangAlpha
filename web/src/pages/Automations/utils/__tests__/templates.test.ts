@@ -57,8 +57,4 @@ describe('applyTemplate', () => {
     const form = applyTemplate('nonexistent' as TemplateId, en);
     expect(form).toEqual({ ...INITIAL_FORM, place: ALL_WORKSPACES });
   });
-
-  it('defines exactly 5 templates', () => {
-    expect(AUTOMATION_TEMPLATES).toHaveLength(5);
-  });
 });

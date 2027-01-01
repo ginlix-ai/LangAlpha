@@ -8,6 +8,11 @@ import {
 import { authSessionCheck } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
 
+/** Counts the writes sent, across every reader, so an answer knows it is the latest. */
+let writesSent = 0;
+
+const answered = (query: { state: { data: unknown } }) => query.state.data !== undefined;
+
 /**
  * The onboarding progress record, read and written. Read again on every mount
  * and focus, since the hosted onboarding and the app on another device
@@ -25,11 +30,6 @@ import { queryKeys } from '@/lib/queryKeys';
  * hook or another reader's: its answer may predate that write. One answered after a sign-out or an account switch was the
  * last account's, so it rejects instead and stores nothing.
  */
-/** Counts the writes sent, across every reader, so an answer knows it is the latest. */
-let writesSent = 0;
-
-const answered = (query: { state: { data: unknown } }) => query.state.data !== undefined;
-
 export function useOnboardingProgress(options: { enabled?: boolean; refetchInterval?: number | false } = {}) {
   const queryClient = useQueryClient();
   const key = queryKeys.user.onboarding();

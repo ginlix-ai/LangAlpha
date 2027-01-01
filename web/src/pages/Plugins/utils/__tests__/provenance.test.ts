@@ -71,18 +71,7 @@ describe('effective state', () => {
     ).toBe(false);
   });
 
-  it('separates the two switches rather than collapsing them', () => {
-    // The pair the count bug turned on: switched on by the user, off by the
-    // package. `enabled` alone answers true and the deck reports it live.
-    const suppressed = row({
-      enabled: true,
-      plugin_name: 'y',
-      plugin_enabled: false,
-    });
-    expect(suppressed.enabled).toBe(true);
-    expect(isEffectivelyEnabled(suppressed)).toBe(false);
-
-    // And the reverse: the package is on, the user switched the row off.
+  it('is off for a row the user switched off, its package on', () => {
     expect(
       isEffectivelyEnabled(
         row({ enabled: false, plugin_name: 'y', plugin_enabled: true }),

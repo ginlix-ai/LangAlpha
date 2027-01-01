@@ -1,6 +1,6 @@
 import { PANEL_CAPTURE_MS } from '../src/packs/finance/marketLayouts/panelTiming';
 import { test, expect, mockAPI } from './fixtures.js';
-import { WORKSPACE, switchTheme, bars, sendLayoutQuestion } from './market-view-helpers.js';
+import { WORKSPACE, switchTheme, bars, dailyBars, sendLayoutQuestion } from './market-view-helpers.js';
 
 function watchLayoutPng(mode) {
   const shown = document.querySelector('.market-chart-container');
@@ -190,9 +190,7 @@ function panelPixels(page, png, ids) {
 }
 
 test('only the sending layout replies with a chart and sandboxed panels', async ({ page }) => {
-  const daily = Array.from({ length: 365 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(365);
   daily[150] = { ...daily[150], low: 0.0000004, close: 0.0000005 };
   const other = await page.context().newPage();
   const uploads = [];
@@ -320,9 +318,7 @@ test('a custom panel draws in isolation, filters locally and selects native bars
   await page.addInitScript(() => window.addEventListener('message', event => {
     if (event.data?.type === 'market:select' && event.data.start === 30) event.data.version--;
   }, true));
-  const daily = Array.from({ length: 100 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(100);
   const layout = {
     name: 'Events', arrangement: 'stack', sessions: 63,
     panes: [{ symbol: '$symbol', study: 'price', ma: [20] }],

@@ -25,13 +25,10 @@ import { sharedRefusal, type SharedRefusal } from '@/lib/sharedWorkspaceRefusal'
 import { WorkspaceRemovalDialog, type RemovalAction } from './WorkspaceRemovalDialog';
 import { MAX_WORKSPACE_INVITATIONS, type WorkspaceEdits } from '@/types/sharedWorkspaces';
 import { SharedRefusalRow } from './SharedRefusalRow';
-import { MemberContextSetting } from './MemberContextSetting';
 import { SwitchRow } from './SwitchRow';
 import { ShareOutSetting } from './ShareOutSetting';
 import { SectionLabel, TeamSection } from './TeamSection';
-import { MemberBotsSetting } from './MemberBotsSetting';
 import { BotMakersSetting } from './BotMakersSetting';
-import { BotOutsideCallsSetting } from './BotOutsideCallsSetting';
 import { useWorkspaceBotsOn } from '@/hooks/useWorkspaceBots';
 import { useBotsInSharedAccess } from '@/hooks/useBotSeats';
 import { personLabel } from '@/lib/sharedThreads';
@@ -73,7 +70,7 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
   const [discardOpen, setDiscardOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   const [savedRevision, setSavedRevision] = useState<number | null>(null);
-  const ids = { email: useId(), everyone: useId() };
+  const ids = { email: useId() };
   const clearFeedback = () => {
     setSaved(false);
     setRefusal(null);
@@ -255,7 +252,6 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
             )}
             <SwitchRow
               divided={canManage}
-              id={ids.everyone}
               label={t('sharedWorkspace.everyone', { organization: org })}
               description={canManage
                 ? (myTeams.length || teams.length ? t('sharedWorkspace.team.everyoneClears') : t('sharedWorkspace.members.everyoneBody'))
@@ -267,7 +263,7 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
               checked={everyone}
               disabled={locked}
               showSwitch={canManage}
-              onChange={() => stage({ everyone: !everyone })}
+              onChange={(on) => stage({ everyone: on })}
             />
 
             {showTeam && (
@@ -398,18 +394,22 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
               />
             )}
             {view && (view.member_context.organization || (canManage && view.member_context.offered)) && (
-              <MemberContextSetting
-                on={edits?.member_context ?? view.member_context.workspace}
-                canManage={canManage}
-                disabled={locked}
+              <SwitchRow
+                divided
+                label={t('sharedWorkspace.memberContext.label')}
+                description={t('sharedWorkspace.memberContext.body')}
+                checked={edits?.member_context ?? view.member_context.workspace}
+                disabled={!canManage || locked}
                 onChange={(on) => stage({ member_context: on === view.member_context.workspace ? undefined : on })}
               />
             )}
             {view && botsShared && (
-              <MemberBotsSetting
-                on={edits?.member_bots ?? view.member_bots}
-                canManage={canManage}
-                disabled={locked}
+              <SwitchRow
+                divided
+                label={t('sharedWorkspace.memberBots.label')}
+                description={t('sharedWorkspace.memberBots.body')}
+                checked={edits?.member_bots ?? view.member_bots}
+                disabled={!canManage || locked}
                 onChange={(on) => stage({ member_bots: on === view.member_bots ? undefined : on })}
               />
             )}
@@ -422,10 +422,12 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
               />
             )}
             {view && workspaceBotsOn && (
-              <BotOutsideCallsSetting
-                on={edits?.bot_outside_calls ?? view.bot_outside_calls ?? false}
-                canManage={canSetBots}
-                disabled={locked}
+              <SwitchRow
+                divided
+                label={t('sharedWorkspace.botOutsideCalls.label')}
+                description={t('sharedWorkspace.botOutsideCalls.help')}
+                checked={edits?.bot_outside_calls ?? view.bot_outside_calls ?? false}
+                disabled={!canSetBots || locked}
                 onChange={(on) => stage({ bot_outside_calls: on === (view.bot_outside_calls ?? false) ? undefined : on })}
               />
             )}

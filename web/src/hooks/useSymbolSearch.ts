@@ -6,8 +6,6 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 export const SYMBOL_SEARCH_DEBOUNCE_MS = 300;
 
 interface SymbolSearchOptions {
-  /** How long the query has to rest before it is sent. */
-  delayMs?: number;
   /** A false value clears the hits and sends nothing, for a field that is not showing. */
   enabled?: boolean;
 }
@@ -25,10 +23,10 @@ interface SymbolSearchState {
 export function useSymbolSearch(
   query: string,
   limit = 8,
-  { delayMs = SYMBOL_SEARCH_DEBOUNCE_MS, enabled = true }: SymbolSearchOptions = {},
+  { enabled = true }: SymbolSearchOptions = {},
 ): SymbolSearchState {
   const live = enabled ? query.trim() : '';
-  const rested = useDebouncedValue(live, delayMs);
+  const rested = useDebouncedValue(live, SYMBOL_SEARCH_DEBOUNCE_MS);
   const [result, setResult] = useState<{ query: string; hits: StockSearchHit[] }>({ query: '', hits: [] });
 
   useEffect(() => {

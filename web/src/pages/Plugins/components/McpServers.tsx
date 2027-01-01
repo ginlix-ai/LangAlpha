@@ -25,7 +25,7 @@ import {
   type CatalogServer,
 } from '@/pages/ChatAgent/utils/api';
 import { refusalSaying } from '@/pages/ChatAgent/utils/api/refusal';
-import { invalidateMcpFanout } from '@/hooks/usePlugins';
+import { invalidateMcpFanout } from '@/hooks/mcpFanout';
 import { useAddIntent } from '../hooks/useAddIntent';
 import { useDetailParam } from '../hooks/useDetailParam';
 import { markJustAdded } from '../hooks/useJustAdded';

@@ -268,5 +268,3 @@ export function usePluginLifecycle(
     dialogs,
   };
 }
-
-export type PluginLifecycle = ReturnType<typeof usePluginLifecycle>;

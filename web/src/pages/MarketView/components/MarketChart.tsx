@@ -9,7 +9,7 @@ import { PriceStylePicker } from '@/packs/finance/marketLayouts/PriceStylePicker
 import * as z from 'zod/mini';
 import type { PriceStyle } from '@/packs/finance/marketLayouts/model.mjs';
 import { removeChartAfterCleanups } from '@/packs/finance/chartTeardown';
-import type { CandlestickData, HistogramData, IChartApi, IPaneApi, ITextWatermarkPluginApi, LogicalRange, MouseEventParams, Time, UTCTimestamp } from 'lightweight-charts';
+import type { CandlestickData, HistogramData, IChartApi, IPaneApi, IPriceLine, ISeriesApi, ITextWatermarkPluginApi, LogicalRange, MouseEventParams, SeriesType, Time, UTCTimestamp } from 'lightweight-charts';
 import './MarketChart.css';
 import {
   defaultBarsView,
@@ -210,7 +210,7 @@ export interface MarketChartHandle {
 
 const NO_MAS: number[] = [];
 
-function clearCloseLine(series: any, line: { current: any }): void {
+function clearCloseLine(series: ISeriesApi<SeriesType> | null, line: { current: IPriceLine | null }): void {
   if (line.current) try { series?.removePriceLine(line.current); } catch (_) { /* ok */ }
   line.current = null;
 }

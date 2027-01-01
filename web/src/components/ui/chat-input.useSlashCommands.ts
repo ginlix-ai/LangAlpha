@@ -60,12 +60,7 @@ export function useSlashCommands({
       // Matching the description surfaces irrelevant commands (e.g. /subagent
       // for "comp" because its blurb says "...complete this task"); skills and
       // builtins follow the same name-based rule.
-      .filter((item) => {
-        if (!q) return true;
-        if (item.name.toLowerCase().includes(q)) return true;
-        if (item.aliases?.some((a: string) => a.toLowerCase().includes(q))) return true;
-        return false;
-      })
+      .filter((item) => [item.name, ...(item.aliases ?? [])].some((name) => name.toLowerCase().includes(q)))
       // Rank: prefix (char-by-char from the start) matches before substring-only
       // matches; within a tier, system/service commands (/compact, /offload,
       // /subagent) outrank skills. So `/d` puts /dcf-model (prefix) above
@@ -186,5 +181,3 @@ export function useSlashCommands({
     restore,
   };
 }
-
-export type SlashCommandsMachine = ReturnType<typeof useSlashCommands>;

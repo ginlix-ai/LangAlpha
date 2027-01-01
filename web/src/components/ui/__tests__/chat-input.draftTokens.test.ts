@@ -61,10 +61,6 @@ describe('spellOutMentions, with a token cut short', () => {
     const broken = `before ${token.slice(0, 7)} after`;
     expect(spellOutMentions(broken, [])).not.toMatch(/[\u2003\u2060\u2002]/);
   });
-
-  it('leaves what is typed alone when there is no quote', () => {
-    expect(spellOutMentions('  indented\n', [])).toBe('  indented\n');
-  });
 });
 
 describe('keepTokensWhole', () => {

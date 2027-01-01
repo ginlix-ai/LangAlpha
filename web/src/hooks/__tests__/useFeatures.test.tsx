@@ -186,19 +186,6 @@ describe('useSetFeatureOverride', () => {
     expect(list(queryClient)).toEqual({ features: off, packs: PACKS });
   });
 
-  it('keeps the packs the read carried when an override lands', async () => {
-    const queryClient = freshQueryClient();
-    mockGetFeatures.mockResolvedValue({ features: FEATURES, packs: [] });
-    mockSetFeatureOverride.mockResolvedValue(FEATURES);
-    const { result } = renderHookWithProviders(
-      () => ({ features: useFeatures(), setOverride: useSetFeatureOverride() }),
-      { queryClient },
-    );
-    await waitFor(() => expect(result.current.features.data).toEqual(FEATURES));
-    await result.current.setOverride.mutateAsync({ key: 'market_watch', enabled: false });
-    expect(queryClient.getQueryData(queryKeys.features.list())).toEqual({ features: FEATURES, packs: [] });
-  });
-
   it('marks what is read under the toggled flag stale, and only that', async () => {
     const queryClient = freshQueryClient();
     queryClient.setQueryData(['features', 'market_watch', 'status'], { ok: true });

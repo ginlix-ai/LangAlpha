@@ -33,7 +33,7 @@ export function YoursSummary({ section, data }: { section: Section; data: ShellD
       {line.attention.length > 0 ? (
         <>
           <span className="plugins-summary-sep" aria-hidden>·</span>
-          <StatusDot tone="attn" />
+          <StatusDot />
           <b>
             {line.attention.map((clause, i) => (
               <Fragment key={i}>

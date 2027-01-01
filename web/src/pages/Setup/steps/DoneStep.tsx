@@ -17,10 +17,6 @@ import { readSetupReturn, returnFromSetup } from '@/lib/setupReturn';
 import { openingPathFor } from '@/lib/appRoutes';
 import { useServerPacks } from '@/hooks/useServerPacks';
 
-// ---------------------------------------------------------------------------
-// DoneStep — confirmation screen
-// ---------------------------------------------------------------------------
-
 export default function DoneStep() {
   const navigate = useNavigate();
   const opening = openingPathFor(useServerPacks());
@@ -43,10 +39,6 @@ export default function DoneStep() {
     navigate(opening, { replace: true });
   };
 
-  // ---------------------------------------------------------------------------
-  // Derive summary data
-  // ---------------------------------------------------------------------------
-
   const configuredProviderNames = [
     // One waiting to be signed in again runs nothing yet.
     ...providers.filter((p) => p.state === 'connected').map((p) => p.display_name),
@@ -64,10 +56,6 @@ export default function DoneStep() {
     ? configuredProviderNames.join(', ')
     // "Not configured" only once every read has said so.
     : providersLoading || providersUnread || claudeCodeLoading || claudeCodeUnread ? DASH : t('setup:notConfigured');
-
-  // ---------------------------------------------------------------------------
-  // Render
-  // ---------------------------------------------------------------------------
 
   return (
     <div>
@@ -110,10 +98,6 @@ export default function DoneStep() {
     </div>
   );
 }
-
-// ---------------------------------------------------------------------------
-// SummaryRow
-// ---------------------------------------------------------------------------
 
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (

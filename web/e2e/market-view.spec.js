@@ -1,5 +1,5 @@
 import { test, expect, mockAPI } from './fixtures.js';
-import { WORKSPACE, storedPref, bars, hasMagenta } from './market-view-helpers.js';
+import { WORKSPACE, storedPref, bars, dailyBars, hasMagenta } from './market-view-helpers.js';
 
 const showRsi = (page) => page.addInitScript(() =>
   localStorage.setItem('market-chart:rsi', JSON.stringify({ period: 14, shown: true })));
@@ -142,9 +142,7 @@ test('hiding market chat gives the chart the whole row and keeps the draft', asy
 });
 
 test('the company overview never squeezes the chart away, whatever the chat and window take', async ({ page }) => {
-  const days = Array.from({ length: 400 }, (_, i) => ({
-    time: Date.UTC(2025, 6, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const days = dailyBars(400, 2025, 6);
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': route => route.fulfill({
       json: { data: new URL(route.request().url()).searchParams.has('to') ? [] : days },
@@ -857,7 +855,6 @@ test.describe('chart actions on touch screens', () => {
   });
 });
 
-// Observe the final layout export, excluding individual chart canvases.
 test('the chart remembers the candle type and each volume toggle', async ({ page }) => {
   await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: bars } });
   await page.setViewportSize({ width: 1850, height: 1000 });

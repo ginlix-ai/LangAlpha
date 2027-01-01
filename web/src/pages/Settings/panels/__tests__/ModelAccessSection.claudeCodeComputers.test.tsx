@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
+import { clickRemove } from '@/test/clickRemove';
 import { renderWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import { claudeCodeTokenUrl } from '@/lib/claudeCode';
@@ -98,16 +99,6 @@ const listRead = async () => {
   await act(async () => {});
 };
 const buttonsOf = (row: HTMLElement) => within(row).queryAllByRole('button').map((b) => b.textContent || b.getAttribute('aria-label'));
-
-
-/** Remove is a line's button where it is the only action, and the item of
- *  its More actions menu beside any other. */
-function clickRemove(row: HTMLElement) {
-  const more = within(row).queryByRole('button', { name: 'More actions' });
-  if (!more) return fireEvent.click(within(row).getByRole('button', { name: 'Remove' }));
-  fireEvent.keyDown(more, { key: 'Enter' });
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
-}
 
 describe('ModelAccessSection: Claude Code on own computers', () => {
   beforeEach(() => vi.clearAllMocks());

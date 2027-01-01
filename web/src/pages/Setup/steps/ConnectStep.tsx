@@ -5,10 +5,6 @@ import { SubscriptionConnect } from './connectStep/SubscriptionConnect';
 import { CustomProviderConnect } from './connectStep/CustomProviderConnect';
 import { ApiKeyConnect } from './connectStep/ApiKeyConnect';
 
-// ---------------------------------------------------------------------------
-// ConnectStep — Step 3: a subscription sign-in or an API key
-// ---------------------------------------------------------------------------
-
 export default function ConnectStep() {
   const navigate = useNavigate();
   const location = useLocation();

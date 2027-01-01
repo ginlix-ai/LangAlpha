@@ -1,46 +1,9 @@
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
 
-// Render the Radix dropdown inline — the real one needs portal/pointer
-// machinery jsdom doesn't drive (same treatment as McpServers.test).
-vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => (
-    <div role="menu">{children}</div>
-  ),
-  DropdownMenuItem: ({
-    children,
-    onSelect,
-    disabled,
-  }: {
-    children: React.ReactNode;
-    onSelect?: (e?: { preventDefault: () => void }) => void;
-    disabled?: boolean;
-  }) => (
-    <button
-      role="menuitem"
-      aria-disabled={disabled ? 'true' : undefined}
-      onClick={() => {
-        if (!disabled) onSelect?.({ preventDefault: () => {} });
-      }}
-    >
-      {children}
-    </button>
-  ),
-  DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSeparator: () => <hr />,
-  DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  DropdownMenuSubContent: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-}));
+vi.mock('@/components/ui/dropdown-menu', () => import('./inlineDropdownMenu'));
 
 import { BulkScopeMenu, type BulkScopeSpec } from '../components/BulkScopeMenu';
 

@@ -4,13 +4,6 @@
   "high": "H",
   "low": "L",
   "vol": "Vol",
-  "marketStatusDetail": {
-    "early_trading": "Pre-Market",
-    "open": "Regular Hours",
-    "late_trading": "After-Hours",
-    "closed": "Market Closed"
-  },
-  "periodChange": "Period Change",
   "nResults": "{{count}} result",
   "nResults_other": "{{count}} results",
   "filingDate": "Filing Date",
@@ -26,7 +19,6 @@
   "instruction": "Instruction",
   "configuration": "Configuration",
   "triggerType": "Trigger Type",
-  "recurringCron": "Recurring (cron)",
   "oneTime": "One-time",
   "recurring": "Recurring",
   "manualTrigger": "Manual trigger",

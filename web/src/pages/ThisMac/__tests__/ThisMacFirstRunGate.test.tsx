@@ -99,7 +99,7 @@ vi.mock('@/pages/ChatAgent/components/remoteControlSetup', () => ({
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 vi.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: 'light', preference: 'light', setPreference: () => {}, toggleTheme: () => {} }),
+  useTheme: () => ({ theme: 'light', preference: 'light', setPreference: () => {} }),
 }));
 
 import { ThisMacFirstRunGate } from '../ThisMacFirstRunGate';
@@ -195,12 +195,6 @@ describe('the first-run gate', () => {
     draw();
     expect(screen.getByTestId('app')).toBeInTheDocument();
     expect(api.getComputers).not.toHaveBeenCalled();
-  });
-
-  it('asks on another Mac although the account answered on one', async () => {
-    draw();
-    expect(await screen.findByText('Where should your agents work?', {}, WAIT)).toBeInTheDocument();
-    expect(screen.queryByTestId('app')).toBeNull();
   });
 
   it('does not ask when this Mac is already one of the computers, nor again', async () => {

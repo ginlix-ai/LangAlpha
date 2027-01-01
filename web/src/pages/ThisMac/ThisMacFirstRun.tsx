@@ -32,10 +32,8 @@ import PageLoading from '@/components/PageLoading/PageLoading';
 import { Loader } from '@/components/ui/loader';
 import { WizardFooter, WizardShell, WizardStepHeader, type WizardFooterProps } from '@/components/ui/wizard';
 import { useHereT } from '@/lib/hereT';
-import { queryKeys } from '@/lib/queryKeys';
-import type { Computer, ComputerChoice } from '@/types/api';
+import type { Computer } from '@/types/api';
 
-import { updateCurrentUser } from '@/api/user';
 import { providerIsOwnMachine } from '@/pages/ChatAgent/components/providerUi';
 import { CreateRefusal, createRefusalMessage } from '@/pages/ChatAgent/components/addComputer';
 import { useAddThisMac } from '@/pages/ChatAgent/components/addThisMac';
@@ -45,6 +43,7 @@ import { useComputerActions } from '@/pages/ChatAgent/hooks/useComputerActions';
 import { useComputers } from '@/pages/ChatAgent/hooks/useComputers';
 import { useThisMacAvailability } from '@/pages/ChatAgent/hooks/useRemoteControl';
 import { folderMarkedOwner } from '@/pages/ChatAgent/utils/sshLimit';
+import { saveComputerChoice } from '@/pages/Setup/answers/addOwnComputer';
 
 import { markAskedOnThisMac } from './computerChoiceGate';
 import { forgetSetup, setupUnderWay } from './setupUnderWay';
@@ -122,17 +121,12 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
     setStep('setup');
   }
 
-  const saveChoice = async (choice: ComputerChoice) => {
-    await updateCurrentUser({ computer_choice: choice });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.user.me() });
-  };
-
   // Home on another machine of the user's own stays there, so the answer
   // is that they work on their own machines, not on the cloud.
   const chooseElsewhere = () => {
     setSaveError(false);
     setSavingCloud(true);
-    saveChoice(homeNow.kind === 'machine' ? 'own_machine' : 'cloud').then(
+    saveComputerChoice(queryClient, homeNow.kind === 'machine' ? 'own_machine' : 'cloud').then(
       () => {
         markAskedOnThisMac();
         onDone();
@@ -170,7 +164,7 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
       return;
     }
     const backedUp = row.files_backup !== false;
-    await saveChoice(backedUp || homeFrom.kind === 'machine' ? 'own_machine' : 'cloud').catch(() => {});
+    await saveComputerChoice(queryClient, backedUp || homeFrom.kind === 'machine' ? 'own_machine' : 'cloud').catch(() => {});
     setOutcome(!backedUp ? 'notPrimary' : homeFrom.kind === 'none' ? 'primary' : 'moving');
     setStep('done');
   };

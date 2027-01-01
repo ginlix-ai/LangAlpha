@@ -16,7 +16,7 @@ import {
 import { failureFromError, nextPollStep, type DeviceFailure, type PollOutcome } from './devicePoll';
 import { SubscriptionBefore } from './SubscriptionBefore';
 import { CopyButton, FlowFailure, OpenProviderLink, StepRow } from './parts';
-import { countdown } from './countdown';
+import { formatCountdown } from '@/lib/elapsed';
 import { copyText } from '@/lib/clipboard';
 
 /** A code with no expiry from the server is given this long, as before. */
@@ -216,7 +216,7 @@ export function DeviceConnect({
         <CopyButton text={device.user_code} onCopied={() => markWaiting({ copied: true })} />
         {waiting && (
           <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-            {waiting.retrying ? t(`${ns}.retrying`) : t(`${ns}.expiresIn`, { time: countdown(remaining) })}
+            {waiting.retrying ? t(`${ns}.retrying`) : t(`${ns}.expiresIn`, { time: formatCountdown(remaining) })}
           </span>
         )}
       </div>

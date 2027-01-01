@@ -4,13 +4,6 @@
   "high": "高",
   "low": "低",
   "vol": "量",
-  "marketStatusDetail": {
-    "early_trading": "盘前交易",
-    "open": "盘中交易",
-    "late_trading": "盘后交易",
-    "closed": "已休市"
-  },
-  "periodChange": "区间涨跌",
   "nResults": "{{count}} 个结果",
   "filingDate": "提交日期",
   "nMoreAutomations": "还有 {{count}} 个",
@@ -24,7 +17,6 @@
   "instruction": "指令",
   "configuration": "配置",
   "triggerType": "触发类型",
-  "recurringCron": "定期（cron）",
   "oneTime": "一次性",
   "recurring": "定期",
   "manualTrigger": "手动触发",

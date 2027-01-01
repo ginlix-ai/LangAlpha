@@ -75,10 +75,6 @@ vi.mock('@/api/user', () => ({
   uploadAvatar: vi.fn(async () => ({ avatar_url: '' })),
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
-  getUserApiKeys: vi.fn(async () => ({ providers: [] })),
-}));
-
 vi.mock('@/api/tradingPermission', () => ({
   getTradingPermission: vi.fn(async () => ({
     level: 'approve_each',

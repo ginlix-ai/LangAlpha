@@ -8,14 +8,13 @@
  * on its own, at once, as a person's bot's do. Anyone else in the workspace
  * who lands here reads it with every control off.
  */
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Button } from '@/components/ui/button';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
-import PageLoading from '@/components/PageLoading/PageLoading';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 import { apiErrorDetailMessage, apiErrorObject } from '@/api/errors';
 import { useBot, useBotOptions } from '@/hooks/useBots';
@@ -31,41 +30,27 @@ import { BotAvatar } from '@/pages/ChatAgent/components/bots/BotAvatar';
 import { BotModelMenu } from '@/pages/ChatAgent/components/bots/BotPickers';
 import { BOT_REPLY_STYLES, botReplyStyle } from '@/pages/ChatAgent/components/bots/botStyles';
 import '@/pages/Settings/Settings.css';
-import { ChoiceRow, RowError, refusalLine } from './rowParts';
+import { ChoiceRow, RowError } from './rowParts';
 import { BriefGroup, ToolsGroup } from './BotBriefGroups';
 import { LookGroup } from './BotLookGroup';
 import { DescriptionRow, EditorsRow, HandleRow, NameRow, WorkspaceRow } from './aboutRows';
 import { BotMemoryGroup } from './BotMemoryGroup';
+import { BotSettingsPage } from './BotSettingsPage';
 import { MemoryEditor } from './MemoryEditor';
 import { MoveBotDialog } from './MoveBotDialog';
 import { useMemoryDraft } from './useMemoryDraft';
+import { useRowSaves } from './useRowSaves';
 
 export default function SharedBotSettings() {
   const { botId = '' } = useParams<{ botId: string }>();
-  const { t } = useTranslation();
   // Read again on arrival: another editor may have changed it.
   const { bot, isPending, isError } = useWorkspaceBot(botId, { fresh: true });
   usePageTabTitle(bot?.name);
 
-  let body: ReactNode;
-  if (bot) body = <SharedBotSettingsBody key={bot.bot_id} bot={bot} />;
-  else if (isPending) body = <PageLoading variant="pane" />;
-  else {
-    body = (
-      <div className="settings-column">
-        <header className="settings-head">
-          <h1 className="page-head-title">{t(isError ? 'bots:settings.loadFailed' : 'bots:settings.notFound')}</h1>
-        </header>
-      </div>
-    );
-  }
   return (
-    <div className="settings-page">
-      <div className="chrome-drag-strip" aria-hidden="true" />
-      <div className="settings-body">
-        <div className="settings-scroll">{body}</div>
-      </div>
-    </div>
+    <BotSettingsPage isPending={isPending} isError={isError}>
+      {bot && <SharedBotSettingsBody key={bot.bot_id} bot={bot} />}
+    </BotSettingsPage>
   );
 }
 
@@ -78,10 +63,10 @@ function SharedBotSettingsBody({ bot }: { bot: WorkspaceBot }) {
   const { data: options } = useBotOptions();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [rowErrors, setRowErrors] = useState<Readonly<Record<string, string>>>({});
-  const setRowError = (row: string, message: string | null) => setRowErrors(({ [row]: _, ...rest }) => (
-    message ? { ...rest, [row]: message } : rest
-  ));
+  const { save, errorFor, setRowError } = useRowSaves<WorkspaceBotPatch>(
+    (patch) => update.mutateAsync(patch),
+    (err) => apiErrorObject(err)?.type === 'handle_taken',
+  );
   const workspace = bot.workspace.name ?? t('bots:shared.thisWorkspace');
   const editable = bot.can_edit;
   // The viewer's own chat with it, from their bots list, which lists every
@@ -89,22 +74,6 @@ function SharedBotSettingsBody({ bot }: { bot: WorkspaceBot }) {
   const listed = useBot(bot.bot_id).bot;
   const openBotChat = useOpenBotChat();
   const openChat = () => { if (listed) openBotChat(listed); };
-
-  /** Saves one row, as a person's bot's settings do: only the latest save of
-   *  a row may leave its error. Resolves whether it was saved. */
-  const latest = useRef<Record<string, number>>({});
-  const save = (row: string, patch: WorkspaceBotPatch, onTaken?: () => void): Promise<boolean> => {
-    setRowError(row, null);
-    const mine = (latest.current[row] ?? 0) + 1;
-    latest.current[row] = mine;
-    return update.mutateAsync(patch).then(() => true, (err: unknown) => {
-      if (latest.current[row] !== mine) return false;
-      if (apiErrorObject(err)?.type === 'handle_taken' && onTaken) onTaken();
-      else setRowError(row, refusalLine(err, t));
-      return false;
-    });
-  };
-  const errorFor = (row: string) => rowErrors[row] ?? null;
 
   return (
     <div className="settings-column">

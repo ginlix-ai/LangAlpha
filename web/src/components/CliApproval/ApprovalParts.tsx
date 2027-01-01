@@ -15,11 +15,11 @@ import {
   approvalPreview,
   approvalTitle,
   catalogDiff,
-  formatCountdown,
   requestSentence,
   VARIANT,
   variant,
 } from '@/lib/cliApprovals/copy';
+import { formatCountdown } from '@/lib/elapsed';
 import { threadPath } from '@/lib/desktopNotifications/notifications';
 import { cn } from '@/lib/utils';
 

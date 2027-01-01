@@ -107,7 +107,7 @@ export function PluginsRail({
         <span className={cn('page-rail-name', active && 'rail-prompt')}>{t(SECTION_LABEL_KEYS[s])}</span>
         {attention[s] && (
           <>
-            <StatusDot tone="attn" />
+            <StatusDot />
             <span className="sr-only">{t('plugins:shell.needsAttention')}</span>
           </>
         )}
@@ -135,7 +135,7 @@ export function PluginsRail({
         {!plugin.enabled && <span className="sr-only">{t('plugins:shell.pluginOff')}</span>}
         {problem && (
           <>
-            <StatusDot tone="attn" />
+            <StatusDot />
             <span className="sr-only">{t('plugins:shell.needsAttention')}</span>
           </>
         )}
@@ -172,7 +172,7 @@ export function PluginsRail({
               <FoldArrow open={builtInOpen} />
             </span>
             <span className="page-rail-name">{t('plugins:shell.group.builtIn')}</span>
-            {!builtInOpen && builtInAttention && <StatusDot tone="attn" />}
+            {!builtInOpen && builtInAttention && <StatusDot />}
             <span className="plugins-rail-count">{builtIn.length}</span>
           </button>
           {builtInOpen && builtIn.map(pluginLink)}

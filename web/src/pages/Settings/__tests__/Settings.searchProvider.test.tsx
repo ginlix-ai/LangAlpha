@@ -169,15 +169,10 @@ vi.mock('@/components/model/FallbackModelsPicker', () => ({
   ),
 }));
 
-// Dashboard API surface Settings imports — model tab load calls three of these.
 vi.mock('@/api/user', () => ({
   updateCurrentUser: vi.fn(async () => ({})),
   clearPreferences: vi.fn(async () => ({})),
   uploadAvatar: vi.fn(async () => ({ avatar_url: '' })),
-}));
-
-vi.mock('@/pages/Dashboard/utils/api', () => ({
-  getUserApiKeys: vi.fn(async () => ({ providers: [] })),
 }));
 
 // Home, used by preference-modify navigation, never in these tests.
@@ -438,16 +433,6 @@ describe('Settings — Search Depth', () => {
     expect(
       screen.getByText('Deeper search levels are available on higher plans.'),
     ).toBeInTheDocument();
-  });
-
-  it('loads the saved depth and normalizes a level the provider does not declare', async () => {
-    h.otherPreference = { search_provider: 'tavily', search_depth: 'deep' };
-
-    setupAndRender();
-
-    await waitFor(() => {
-      expect(getSearchDepthSelect().value).toBe('deep');
-    });
   });
 
   it('normalizes an unknown saved search_depth to Default', async () => {

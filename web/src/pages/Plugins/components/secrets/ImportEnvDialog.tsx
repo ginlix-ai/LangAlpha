@@ -21,7 +21,7 @@ import {
 import { toast } from '@/components/ui/use-toast';
 import { useImportUserVaultSecrets, usePreviewUserVaultImport } from '@/hooks/useUserVault';
 import { useLocale } from '@/hooks/useLocale';
-import { formatList } from '@/lib/format';
+import { byteLength, formatList } from '@/lib/format';
 import { MAX_SECRET_IMPORT_BYTES } from '@/pages/ChatAgent/utils/api/userVault';
 import { markJustAdded } from '../../hooks/useJustAdded';
 import { SecretImportList, SkippedLine } from './SecretImportList';
@@ -44,8 +44,6 @@ function refusal(t: TFunction, err: unknown): Refusal {
   const reason = apiErrorReason(err, t);
   return { message: reason ? t('vault:import.failed', { reason }) : t('vault:import.failedRetry'), skipped: [] };
 }
-
-const byteLength = (text: string) => new TextEncoder().encode(text).byteLength;
 
 /** Where the text came from: a file by its name, or the paste box. */
 type Source = { kind: 'file'; name: string } | { kind: 'paste' };

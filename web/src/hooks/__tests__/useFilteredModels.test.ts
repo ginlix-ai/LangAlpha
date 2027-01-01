@@ -79,23 +79,23 @@ describe('filterModelsByAccess', () => {
     expect(result.openrouter?.models).toEqual(['deepinfra-model-1']);
   });
 
-  it('excludes groupKey fallback when access_type differs (OAuth leak)', () => {
-    // codex-oauth models grouped under openai — user only has api_key for openai
-    const providerMap = makeProviderMap({
-      openai: ['gpt-4o', 'gpt-5.4-oauth'],
-    });
+  // The user holds only the group's api_key; the second model needs another access type.
+  it.each([
+    { leak: 'OAuth', group: 'openai', own: 'gpt-4o', other: 'gpt-5.4-oauth', provider: 'codex-oauth', access_type: 'oauth' },
+    { leak: 'coding_plan', group: 'dashscope', own: 'qwen3-turbo', other: 'qwen3.5-plus-coding', provider: 'dashscope-coding', access_type: 'coding_plan' },
+  ])('excludes groupKey fallback when access_type differs ($leak leak)', ({ group, own, other, provider, access_type }) => {
+    const providerMap = makeProviderMap({ [group]: [own, other] });
     const metadata: Record<string, ModelMetadataEntry> = {
-      'gpt-4o': { provider: 'openai', access_type: 'api_key' },
-      'gpt-5.4-oauth': { provider: 'codex-oauth', access_type: 'oauth' },
+      [own]: { provider: group, access_type: 'api_key' },
+      [other]: { provider, access_type },
     };
     const { configuredSet, configuredTypeMap } = makeConfigured([
-      { provider: 'openai', display_name: 'OpenAI', access_type: 'api_key' },
+      { provider: group, display_name: group, access_type: 'api_key' },
     ]);
 
     const result = filterModelsByAccess(providerMap, metadata, configuredSet, configuredTypeMap);
 
-    // gpt-4o should be included (direct match), gpt-5.4-oauth excluded (different access_type)
-    expect(result.openai?.models).toEqual(['gpt-4o']);
+    expect(result[group]?.models).toEqual([own]);
   });
 
   it('returns empty map when configuredSet is empty (zero keys = zero models)', () => {
@@ -131,24 +131,6 @@ describe('filterModelsByAccess', () => {
     const result = filterModelsByAccess(providerMap, metadata, configuredSet, configuredTypeMap);
 
     expect(result.openai?.models).toEqual(['gpt-4o']);
-  });
-
-  it('excludes groupKey fallback when access_type differs (coding_plan leak)', () => {
-    // dashscope-coding models grouped under dashscope — user only has api_key
-    const providerMap = makeProviderMap({
-      dashscope: ['qwen3-turbo', 'qwen3.5-plus-coding'],
-    });
-    const metadata: Record<string, ModelMetadataEntry> = {
-      'qwen3-turbo': { provider: 'dashscope', access_type: 'api_key' },
-      'qwen3.5-plus-coding': { provider: 'dashscope-coding', access_type: 'coding_plan' },
-    };
-    const { configuredSet, configuredTypeMap } = makeConfigured([
-      { provider: 'dashscope', display_name: 'DashScope', access_type: 'api_key' },
-    ]);
-
-    const result = filterModelsByAccess(providerMap, metadata, configuredSet, configuredTypeMap);
-
-    expect(result.dashscope?.models).toEqual(['qwen3-turbo']);
   });
 
   it('excludes groupKey fallback when variant requires own key (regional variant)', () => {
@@ -742,13 +724,7 @@ describe('variant isolation (no brand_key promotion)', () => {
   });
 
   it('augmentPlatformWithLocal does not promote brand_key', () => {
-    const platform: PlatformModelsResponse = {
-      tier: 0,
-      model_tier: 0,
-      byok_providers: [],
-      oauth_providers: [],
-    } as unknown as PlatformModelsResponse;
-    const augmented = augmentPlatformWithLocal(platform, [
+    const augmented = augmentPlatformWithLocal(makePlatform(), [
       {
         provider: 'z-ai-coding',
         display_name: 'Zhipu AI',
@@ -802,12 +778,7 @@ describe('oauth_plans gate', () => {
   });
 
   it('applies the gate in platform mode too', () => {
-    const platform = {
-      tier: 0,
-      model_tier: 0,
-      byok_providers: [],
-      oauth_providers: ['codex-oauth'],
-    } as unknown as PlatformModelsResponse;
+    const platform = makePlatform({ oauth_providers: ['codex-oauth'] });
     const result = buildVisibleModels(rawApiModels, rawMetadata, [], {}, platform, codexConnected('team'));
     expect(result.models.openai?.models).toEqual(['gpt-5.6-sol-oauth']);
   });

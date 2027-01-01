@@ -12,9 +12,12 @@ export const switchTheme = page => page.evaluate(() => {
   return newValue;
 });
 
-export const bars = Array.from({ length: 80 }, (_, i) => ({
-  time: Date.UTC(2026, 6, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
+/** `n` daily bars from the first of a month, the start of 2025 unless given, each a dollar above the last. */
+export const dailyBars = (n, year = 2025, month = 0) => Array.from({ length: n }, (_, i) => ({
+  time: Date.UTC(year, month, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
 }));
+
+export const bars = dailyBars(80, 2026, 6);
 
 export const hasMagenta = locator => locator.evaluate(el =>
   [...el.querySelectorAll('canvas')].some(canvas => {

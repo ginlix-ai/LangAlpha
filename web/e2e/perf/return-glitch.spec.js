@@ -58,10 +58,7 @@ function overrides(state) {
 function indexOfMarker(events, marker) {
   let acc = '';
   for (let i = 0; i < events.length; i++) {
-    const d = events[i]?.data;
-    const c = typeof d === 'string' ? (() => { try { return JSON.parse(d); } catch { return null; } })() : d;
-    const text = c?.content ?? c?.data?.content ?? '';
-    if (typeof text === 'string') acc += text;
+    acc += events[i].data.content ?? '';
     if (acc.includes(marker)) return i;
   }
   return -1;

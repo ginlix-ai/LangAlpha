@@ -10,7 +10,7 @@ import type {
   OrderSummary,
 } from '@/pages/ChatAgent/utils/api';
 import { queryKeys } from '@/lib/queryKeys';
-import { httpCatalogServer } from '@/test/factories';
+import { httpCatalogServer, orderAttempt } from '@/test/factories';
 import Orders from '../Orders';
 import OrdersRedirect from '../OrdersRedirect';
 
@@ -75,46 +75,19 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
   };
 });
 
+/** One the broker refused after the user approved it. */
 function attempt(overrides: Partial<OrderAttempt> = {}): OrderAttempt {
-  return {
+  return orderAttempt({
     attempt_id: ATTEMPT,
-    thread_id: '33333333-3333-4333-8333-333333333333',
-    workspace_id: null,
-    conversation_response_id: null,
-    vendor: 'moomoo',
-    server: 'moomoo',
-    tool: 'sim_trade_input_order',
-    action: 'place',
-    mode: 'paper',
-    account_ref: '1234567',
-    asset_class: 'equity',
-    order: {
-      asset_class: 'equity',
-      instrument: { kind: 'equity', symbol: 'AAPL', venue: 'US' },
-      side: 'buy',
-      qty: '12',
-      order_type: 'limit',
-      limit_price: '180.50',
-      currency: 'USD',
-    },
     status: 'failed',
-    approval_required: true,
     decided_at: '2026-09-09T06:51:19+00:00',
     decision_message: 'go ahead',
     executed_at: '2026-09-09T06:51:20+00:00',
     completed_at: '2026-09-09T06:51:25+00:00',
-    vendor_order_id: '900104',
-    filled_qty: null,
-    avg_fill_price: null,
-    fees: null,
-    action_url: null,
-    route: { market: '100' },
     failure: { kind: 'vendor', code: '-1', message: 'insufficient funds' },
-    parent_attempt_id: null,
-    created_at: '2026-09-09T06:51:19+00:00',
     updated_at: '2026-09-09T06:51:25+00:00',
     ...overrides,
-  };
+  });
 }
 
 /** The same sale of AAPL, priced the way one order type is. */

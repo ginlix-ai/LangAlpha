@@ -6,8 +6,7 @@
 import { configureSSE, mockAPI, resetMockServer, test, expect } from './fixtures.js';
 import { sseEvents } from './helpers/mockResponses.js';
 import { TH, WS, chatViewOverrides, replayNothing } from './helpers/chatScenario.js';
-import fs from 'node:fs';
-import path from 'node:path';
+import { serveMonacoLocally } from './helpers/serveMonaco.js';
 
 const FIRST = "#662's three Codex threads are fixed and resolved. The fix round is pushed at bfd7de0c, on the current main 29ff9cd5.";
 const SECOND = 'The summary line no longer disappears when the server cannot read the state at the end of a run.';
@@ -76,16 +75,6 @@ async function openFile(page) {
   await page.locator('button[title="Workspace Files"]').click();
   await page.getByRole('treeitem', { name: 'notes.md' }).dispatchEvent('click');
   await expect(page.getByText(FILE_LINE)).toBeVisible({ timeout: 15000 });
-}
-
-const MONACO_MIN = path.resolve(import.meta.dirname, '../node_modules/monaco-editor/min');
-async function serveMonacoLocally(page) {
-  await page.route(/cdn\.jsdelivr\.net\/npm\/monaco-editor@[^/]+\/min\//, (route) => {
-    const rel = new URL(route.request().url()).pathname.replace(/^.*?\/min\//, '');
-    const file = path.join(MONACO_MIN, rel);
-    if (!file.startsWith(MONACO_MIN + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-    return route.fulfill({ path: file });
-  });
 }
 
 /**

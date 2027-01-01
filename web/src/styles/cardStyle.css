@@ -56,7 +56,6 @@
   --cs-text-control: 0.71875rem;
   --cs-text-row: 0.78125rem;
   --cs-text-label: 0.6875rem;
-  --cs-weight-control: 600;
   /* Kickers and group labels, heavier in mono, and the picked one of a row
      of words (a filter, a tab, an interval) said by weight; the selected row
      of a list (the sidebar, a rail) is said by full ink and weight rather

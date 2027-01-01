@@ -5,7 +5,6 @@ import { type PlaceRow, runsInHome } from '../utils/place';
 export interface AutomationPlace {
   /** Home's id, which stands for the Chief of Staff; undefined until it resolves. */
   homeId: string | undefined;
-  runsInHome: (row: PlaceRow) => boolean;
   /** Where the row runs, in one phrase that names its workspace when given. */
   label: (row: PlaceRow, workspaceName?: string) => string;
 }
@@ -17,12 +16,10 @@ export interface AutomationPlace {
 export function useAutomationPlace(): AutomationPlace {
   const { t } = useTranslation();
   const homeId = useHomeWorkspaceId();
-  const inHome = (row: PlaceRow) => runsInHome(row, homeId);
   return {
     homeId,
-    runsInHome: inHome,
     label: (row, workspaceName) => {
-      if (inHome(row)) return t('agents.chiefOfStaff');
+      if (runsInHome(row, homeId)) return t('agents.chiefOfStaff');
       return workspaceName ? t('agents.inWorkspace', { workspace: workspaceName }) : t('automation:detailWorkspace');
     },
   };

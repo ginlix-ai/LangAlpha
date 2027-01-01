@@ -63,29 +63,15 @@ describe('usePlatformModels', () => {
     await waitFor(() => { expect(result.current.isLoading).toBe(false); });
   });
 
-  it('returns null on network error (fail-open)', async () => {
-    mockGet.mockRejectedValue(new Error('Network Error'));
-
-    const { result } = renderHookWithProviders(() => usePlatformModels());
-
-    // Should stay null — the hook never throws
-    await waitFor(() => {
-      // Give React Query time to process the error
-      expect(result.current.platform).toBeNull();
-    });
-  });
-
-  it('returns null on 401 (fail-open)', async () => {
-    const error = Object.assign(new Error('Unauthorized'), {
-      response: { status: 401, data: { detail: 'Not authenticated' } },
-    });
+  it.each([
+    ['network error', new Error('Network Error')],
+    ['401', Object.assign(new Error('Unauthorized'), { response: { status: 401, data: { detail: 'Not authenticated' } } })],
+  ])('returns null on %s (fail-open)', async (_name, error) => {
     mockGet.mockRejectedValue(error);
 
     const { result } = renderHookWithProviders(() => usePlatformModels());
 
-    await waitFor(() => {
-      expect(result.current.platform).toBeNull();
-    });
+    await waitFor(() => expect(result.current).toEqual({ platform: null, isLoading: false }));
   });
 });
 

@@ -253,5 +253,3 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
     </NoticePanel>
   );
 }
-
-export default ErrorBanner;

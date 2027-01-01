@@ -5,7 +5,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import '@testing-library/jest-dom';
 import { createTestQueryClient, renderWithProviders } from '@/test/utils';
 import i18n from '@/i18n';
 import type { CliApproval } from '@/api/cliApprovals';

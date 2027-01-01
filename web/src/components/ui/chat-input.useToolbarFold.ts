@@ -76,8 +76,6 @@ export function computeFold({
   rightReserve,
   rightFloor = rightReserve,
   status = 0,
-  gap = TOOLBAR_GAP,
-  overflowWidth = ICON_BUTTON_W,
 }: {
   containerWidth: number;
   widths: Readonly<Record<string, number>> | null;
@@ -93,8 +91,6 @@ export function computeFold({
    *  up the room for it, so items don't hop into ⋯ as it comes and goes;
    *  only past the name's floor does it cost them their slot. */
   status?: number;
-  gap?: number;
-  overflowWidth?: number;
 }): FoldResult {
   const candidates = items.filter((i) => i.visible).map((i) => i.id);
   const measured = widths && Object.values(widths).some((w) => w > 0) ? widths : null;
@@ -102,8 +98,8 @@ export function computeFold({
     return { inline: new Set(candidates), folded: [], levelHidden: false, nameHidden: false };
   }
 
-  const cost = (ids: readonly string[]) => ids.reduce((sum, id) => sum + (measured[id] ?? 0) + gap, 0);
-  const trigger = gap + overflowWidth; // the ⋯ trigger itself
+  const cost = (ids: readonly string[]) => ids.reduce((sum, id) => sum + (measured[id] ?? 0) + TOOLBAR_GAP, 0);
+  const trigger = TOOLBAR_GAP + ICON_BUTTON_W; // the ⋯ trigger itself
   const nameHidden = fixedLeft + status + rightFloor + (candidates.length > 0 ? trigger : 0) > containerWidth;
   // The row as it paints with the pill whole: whatever it lacks, the level
   // gives up first.

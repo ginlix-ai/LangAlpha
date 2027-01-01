@@ -71,25 +71,19 @@
   letter-spacing: -0.01em;
 }
 
-/* === Staggered fade-up entrance ===
+/* === Fade-up entrance ===
 
    `backwards`, not `both`: a forwards fill keeps the last keyframe's
    transform applied after the animation ends (an identity matrix, never
    `none`), which makes every element using this the containing block for its
-   fixed-position children for good (Sidebar.css has the same note). Backwards
-   still covers the delay, and the end state equals the natural style. */
+   fixed-position children for good (Sidebar.css has the same note). The end
+   state equals the natural style. */
 @keyframes fade-up-enter {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
 .enter-fade-up { animation: fade-up-enter var(--motion-enter) var(--ease-out) backwards; }
-.enter-fade-up-d1 { animation-delay: 0ms; }
-.enter-fade-up-d2 { animation-delay: var(--motion-stagger); }
-.enter-fade-up-d3 { animation-delay: calc(var(--motion-stagger) * 2); }
-.enter-fade-up-d4 { animation-delay: calc(var(--motion-stagger) * 3); }
-.enter-fade-up-d5 { animation-delay: var(--motion-stagger); }
-.enter-fade-up-d6 { animation-delay: calc(var(--motion-stagger) * 2); }
 
 /* === Hover lift ===
 

@@ -205,5 +205,3 @@ export function useCustomProviderForm() {
     error,
   };
 }
-
-export type CustomProviderFormState = ReturnType<typeof useCustomProviderForm>;

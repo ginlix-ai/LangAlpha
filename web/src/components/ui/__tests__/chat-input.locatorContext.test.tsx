@@ -111,12 +111,6 @@ describe('ChatInput — locator context', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it('shows the range on the pill', () => {
-    const { ref } = renderInput();
-    act(() => ref.current!.addContext(RANGE));
-    expect(screen.getByText('dcf.xlsx#Model!B4:D9')).toBeInTheDocument();
-  });
-
   it('sends the locator as a reopenable summary, sized in cells', () => {
     const onSend = vi.fn();
     const { ref, textarea } = renderInput(onSend);

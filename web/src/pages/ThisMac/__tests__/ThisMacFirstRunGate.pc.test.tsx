@@ -32,7 +32,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/pages/ChatAgent/utils/api', async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 vi.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: 'light', preference: 'light', setPreference: () => {}, toggleTheme: () => {} }),
+  useTheme: () => ({ theme: 'light', preference: 'light', setPreference: () => {} }),
 }));
 
 import { ThisMacFirstRunGate } from '../ThisMacFirstRunGate';

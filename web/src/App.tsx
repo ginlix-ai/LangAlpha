@@ -243,7 +243,6 @@ function RootRedirect() {
   return <Navigate to={resume ?? opening} replace />;
 }
 
-/** Leaves the app for an address outside it, without a history entry to come back to. */
 /** Legacy shared-host entry path — sends stale /app links to the root entry. */
 function LegacyAppPathRedirect() {
   const { search } = useLocation();

@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { ProviderModelsData } from '@/components/model/types';
 import { getModelDisplayName } from '@/components/ui/chat-input.helpers';
+import { byteLength } from '@/lib/format';
 import { effortLabelFor } from '@/lib/modelTuning';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import type {
@@ -14,6 +15,7 @@ import type {
   SubagentView,
   SubagentsResponse,
 } from '@/pages/ChatAgent/utils/api';
+import { capitalizeFirst } from '../../utils/sentence';
 
 /**
  * The Subagents pane's vocabulary: what each problem, tool, field and source
@@ -92,16 +94,12 @@ export function orderedTools(tools: readonly SubagentTool[]): SubagentTool[] {
   return TOOL_ORDER.filter((tool) => tools.includes(tool));
 }
 
-export function capitalize(text: string, locale: string): string {
-  return text ? text.charAt(0).toLocaleUpperCase(locale) + text.slice(1) : text;
-}
-
 /** "Market data, code, shell": a run of the short names, as a meta line or a
  *  fact reads them. */
-export function toolsSummary(t: TFunction, tools: readonly SubagentTool[], locale: string): string {
+export function toolsSummary(t: TFunction, tools: readonly SubagentTool[]): string {
   const words = orderedTools(tools).map((tool) => t(TOOL_COPY[tool].short));
   if (words.length === 0) return t('plugins:subagents.tool.none');
-  return capitalize(words.join(t('plugins:shell.summary.sep')), locale);
+  return capitalizeFirst(words.join(t('plugins:shell.summary.sep')));
 }
 
 /** What a user's row can set, in the words a sentence about it uses. */
@@ -229,21 +227,16 @@ export function isResettable(view: SubagentView): boolean {
   return view.kind === 'base' && !isOrphan(view) && (view.edited || hasProblem(view, 'base_removed'));
 }
 
-/** What taking a row away does: a custom one or an orphan goes, and a base
- *  the user changed loses only their row. */
-function removal(view: SubagentView): 'remove' | 'reset' {
-  return isCustom(view) || isOrphan(view) ? 'remove' : 'reset';
-}
-
-/** The confirm for `removal`, its message naming `fields`, the ones a reset
- *  drops. */
+/** The confirm for taking a row away. A custom one or an orphan goes; a base
+ *  the user changed loses only their row, and the message names `fields`, the
+ *  ones that reset drops. */
 export function removalCopy(
   t: TFunction,
   view: SubagentView,
   fields: string | null,
   busy: boolean,
 ): { message: string; confirmLabel: string } {
-  const reset = removal(view) === 'reset';
+  const reset = !isCustom(view) && !isOrphan(view);
   return {
     message: !reset
       ? t('plugins:subagents.removeConfirm', { name: view.name })
@@ -411,10 +404,6 @@ export const RESERVED_NAMES: ReadonlySet<string> = new Set(['main']);
 /** Characters as the server counts them: code points, not UTF-16 units. */
 export function charLength(text: string): number {
   return Array.from(text).length;
-}
-
-export function byteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
 }
 
 /** A custom subagent's two texts, the page's editor and the New form alike. */

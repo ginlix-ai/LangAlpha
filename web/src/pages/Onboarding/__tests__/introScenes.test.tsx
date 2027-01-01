@@ -18,22 +18,24 @@ vi.mock('@/packs/finance/introScenes/dashboard', async (load) => (imported.add('
 vi.mock('@/packs/finance/introScenes/market', async (load) => (imported.add('market'), load()));
 vi.mock('../engine/introScenes/automations', async (load) => (imported.add('automations'), load()));
 
-const byId = (id: string) => PAGE_INTROS.find((i) => i.id === id)!;
+async function play(id: string) {
+  const intro = PAGE_INTROS.find((i) => i.id === id)!;
+  // One awaited act holds the render, its suspension and the retry once the
+  // load it suspended on is in.
+  await act(async () => {
+    render(
+      <Suspense fallback={null}>
+        <PageIntroModal intro={intro} onClose={vi.fn()} onAbandon={vi.fn()} />
+      </Suspense>
+    );
+    await loadIntroScenes(intro.steps.map((s) => s.visual));
+  });
+}
 
 describe('intro scenes', () => {
   it('load with the intro that plays them, and no other page’s', async () => {
     expect([...imported]).toEqual([]);
-    const market = byId('market');
-    // One awaited act holds the render, its suspension and the retry once the
-    // load it suspended on is in.
-    await act(async () => {
-      render(
-        <Suspense fallback={null}>
-          <PageIntroModal intro={market} onClose={vi.fn()} onAbandon={vi.fn()} />
-        </Suspense>
-      );
-      await loadIntroScenes(market.steps.map((s) => s.visual));
-    });
+    await play('market');
     expect(screen.getByTestId('intro-illustration')).toBeInTheDocument();
     expect([...imported]).toEqual(['market']);
   });
@@ -42,15 +44,7 @@ describe('intro scenes', () => {
   // that thread, not the chat intro's other scenes.
   it('give the thread intro its own share scene, without the chat intro’s', async () => {
     imported.clear();
-    const thread = byId('thread');
-    await act(async () => {
-      render(
-        <Suspense fallback={null}>
-          <PageIntroModal intro={thread} onClose={vi.fn()} onAbandon={vi.fn()} />
-        </Suspense>
-      );
-      await loadIntroScenes(thread.steps.map((s) => s.visual));
-    });
+    await play('thread');
     expect(screen.getByTestId('intro-illustration')).toBeInTheDocument();
     expect([...imported].sort()).toEqual(['share', 'thread', 'threadChart', 'threadFiles']);
   });
@@ -59,15 +53,7 @@ describe('intro scenes', () => {
   // dashboard record, so the intro fetches the one module.
   it('give the dashboard intro its three scenes from one module', async () => {
     imported.clear();
-    const dashboard = byId('dashboard');
-    await act(async () => {
-      render(
-        <Suspense fallback={null}>
-          <PageIntroModal intro={dashboard} onClose={vi.fn()} onAbandon={vi.fn()} />
-        </Suspense>
-      );
-      await loadIntroScenes(dashboard.steps.map((s) => s.visual));
-    });
+    await play('dashboard');
     expect(screen.getByTestId('intro-illustration')).toBeInTheDocument();
     expect([...imported]).toEqual(['dashboard']);
   });

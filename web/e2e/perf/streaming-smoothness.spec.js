@@ -4,8 +4,7 @@
  * Off by default; flags and invocations are in e2e/perf/README.md.
  */
 import { configureSSE, resetMockServer, mockAPI, test, expect } from '../fixtures.js';
-import { sseEvents } from '../helpers/mockResponses.js';
-import { TH, WS, chatViewOverrides, preferencesWith } from '../helpers/chatScenario.js';
+import { TH, WS, chatViewOverrides, preferencesWith, replayNothing } from '../helpers/chatScenario.js';
 import { buildReply, buildEvents, buildCodeFile, END_MARKER, TAB_CALL_OUTPUT } from './streamFixture.js';
 import { installSmoothProbe } from './metrics.js';
 import { label, writeRun } from './run.js';
@@ -141,12 +140,7 @@ test.describe('streaming smoothness', () => {
     await mockAPI(page, { ...chatViewOverrides(), ...preferencesWith({ reply_scroll: 'follow' }), ...(PANEL ? panelOverrides() : {}) });
     // Wide enough for the tree to dock beside the file rather than float over it.
     if (PANEL) await page.setViewportSize({ width: 1600, height: 900 });
-    await configureSSE({
-      method: 'GET',
-      path: `/api/v1/threads/${TH}/messages/replay`,
-      events: [sseEvents.replayDone()],
-      delay: 10,
-    });
+    await replayNothing();
     const reply = buildReply(SECTIONS);
     const events = buildEvents(CHUNK_CHARS, { toolTabPause: PANEL === 'tool' ? TOOL_TAB_PAUSE_MS : 0, sections: SECTIONS });
     await configureSSE({

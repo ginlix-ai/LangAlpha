@@ -146,10 +146,9 @@ function LocationProbe() {
 /** The welcome flow's hand-off into the chat it opens. */
 const WELCOME_HANDOFF = { pathname: '/chat/t/__default__', state: { handoff: true } };
 
-function renderAt(route: string | { pathname: string; state: unknown }, { withHost = false } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
+function tree(route: string | { pathname: string; state: unknown }, { withHost = false } = {}) {
+  return (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[route]}>
         <OnboardingProvider>
           <Harness />
@@ -159,6 +158,8 @@ function renderAt(route: string | { pathname: string; state: unknown }, { withHo
     </QueryClientProvider>
   );
 }
+
+const renderAt = (...args: Parameters<typeof tree>) => render(tree(...args));
 
 const phase = () => screen.getByTestId('phase').textContent;
 const intro = () => screen.getByTestId('intro').textContent;
@@ -465,15 +466,7 @@ describe('OnboardingProvider', () => {
 
     // Simulate the server write landing: seen map empties, provider re-renders.
     mockPrefs = { ...emptyOnboardingPrefs(), firstRunAt: 1 };
-    rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={['/chat']}>
-          <OnboardingProvider>
-            <Harness />
-          </OnboardingProvider>
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
+    rerender(tree('/chat'));
     expect(intro()).toBe('chat');
   });
 
@@ -497,15 +490,7 @@ describe('OnboardingProvider', () => {
     // Even with server prefs cleared, the un-cleared mirror still suppresses:
     // the refusal left local state intact, so the intro must NOT re-show.
     mockPrefs = { ...emptyOnboardingPrefs(), firstRunAt: 1 };
-    rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={['/chat']}>
-          <OnboardingProvider>
-            <Harness />
-          </OnboardingProvider>
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
+    rerender(tree('/chat'));
     expect(intro()).toBe('none');
   });
 

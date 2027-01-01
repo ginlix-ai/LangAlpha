@@ -406,19 +406,24 @@ describe('Drive uploads checking what was sent', () => {
   });
 });
 
+/** Stands in for the browser's locks: another tab holds `uploadId`'s and never lets go. */
+function anotherTabSends(uploadId: string) {
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      query: async () => ({ held: [{ name: `langalpha-drive-upload:${uploadId}` }] }),
+      request: async (_name: string, opts: object | (() => unknown), cb?: (l: null) => unknown) =>
+        (typeof opts === 'function' ? opts : cb)!(null),
+    },
+  });
+}
+
 describe('Drive uploads cleared while another tab sends them', () => {
   it('dismissing leaves an upload another tab has taken up open, and remembered', async () => {
     const store = await freshStore();
     await interrupted(store, 'a', 'u-a');
     // Another tab continues it, holding its lock.
-    Object.defineProperty(navigator, 'locks', {
-      configurable: true,
-      value: {
-        query: async () => ({ held: [{ name: 'langalpha-drive-upload:u-a' }] }),
-        request: async (_name: string, opts: object | (() => unknown), cb?: (l: null) => unknown) =>
-          (typeof opts === 'function' ? opts : cb)!(null),
-      },
-    });
+    anotherTabSends('u-a');
     try {
       store.dismiss();
       await settle();
@@ -500,14 +505,7 @@ describe('Drive uploads cancelled while another tab sends them', () => {
     expect(await store.resume(id, { file })).toBe('sent');
     expect(store.snapshot().find((i) => i.id === id)?.status).toBe('queued');
     // Meanwhile another tab takes it up.
-    Object.defineProperty(navigator, 'locks', {
-      configurable: true,
-      value: {
-        query: async () => ({ held: [{ name: 'langalpha-drive-upload:open' }] }),
-        request: async (_name: string, opts: object | (() => unknown), cb?: (l: null) => unknown) =>
-          (typeof opts === 'function' ? opts : cb)!(null),
-      },
-    });
+    anotherTabSends('open');
     try {
       store.cancel(id);
       await settle();

@@ -24,22 +24,21 @@ export function EntryMenuItems({ entry, parts: { Item, Separator } }: { entry: D
   const canPublish = useCanPublishKnowledge();
   const file = entry.kind === 'file';
   const state = memoState(entry);
-  if (!here.allows.change) {
-    return (
-      <>
-        <Item onSelect={() => ask.copy(entry)}>
-          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-          {t('drive:actions.copy')}
+  const out = (
+    <>
+      <Item onSelect={() => ask.copy(entry)}>
+        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+        {t('drive:actions.copy')}
+      </Item>
+      {file && (
+        <Item onSelect={() => void actions.download(entry)}>
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('drive:actions.download')}
         </Item>
-        {file && (
-          <Item onSelect={() => void actions.download(entry)}>
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            {t('drive:actions.download')}
-          </Item>
-        )}
-      </>
-    );
-  }
+      )}
+    </>
+  );
+  if (!here.allows.change) return out;
   return (
     <>
       {file && (
@@ -59,16 +58,7 @@ export function EntryMenuItems({ entry, parts: { Item, Separator } }: { entry: D
         <FolderInput className="h-3.5 w-3.5" aria-hidden="true" />
         {t('drive:actions.move')}
       </Item>
-      <Item onSelect={() => ask.copy(entry)}>
-        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-        {t('drive:actions.copy')}
-      </Item>
-      {file && (
-        <Item onSelect={() => void actions.download(entry)}>
-          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          {t('drive:actions.download')}
-        </Item>
-      )}
+      {out}
       {file && (
         <>
           <Separator />

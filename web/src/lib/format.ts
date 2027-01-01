@@ -204,6 +204,11 @@ export function formatWallClockRange(fromSecs: number, toSecs: number, locale: s
   return wallClockRange(locale).formatRange(new Date(a * 1000), new Date(b * 1000));
 }
 
+const utf8 = new TextEncoder();
+
+/** The bytes `text` takes as UTF-8, which is how the server counts a size limit. */
+export const byteLength = (text: string): number => utf8.encode(text).length;
+
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
 // A byte count in the largest binary unit it reaches, one decimal under ten

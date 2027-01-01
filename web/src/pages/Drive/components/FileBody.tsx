@@ -69,32 +69,6 @@ export type BodyView =
   /** The version the URL names is not kept (expired or cleared). */
   | { kind: 'versionGone'; onBack: () => void };
 
-function Editor({ name, value, original, compare, modelPath, editorRef, onChange }: {
-  name: string;
-  value: string;
-  original: string;
-  compare: boolean;
-  modelPath: string;
-  editorRef: React.RefObject<editor.IStandaloneCodeEditor | null>;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div className="drive-editor">
-      <Suspense fallback={<DriveLoading />}>
-        <CodeEditor
-          value={value}
-          onChange={onChange}
-          fileName={name}
-          diffMode={compare}
-          originalValue={original}
-          editorRef={editorRef}
-          modelPath={modelPath}
-        />
-      </Suspense>
-    </div>
-  );
-}
-
 /** The file as `view` says to show it. */
 export function FileBody({ view, imageLoader, onOpenLink }: {
   view: BodyView;
@@ -108,15 +82,19 @@ export function FileBody({ view, imageLoader, onOpenLink }: {
   switch (view.kind) {
     case 'editor':
       return (
-        <Editor
-          name={view.name}
-          value={view.draft}
-          original={view.original}
-          compare={view.compare}
-          modelPath={view.modelPath}
-          editorRef={view.editorRef}
-          onChange={view.onChange}
-        />
+        <div className="drive-editor">
+          <Suspense fallback={<DriveLoading />}>
+            <CodeEditor
+              value={view.draft}
+              onChange={view.onChange}
+              fileName={view.name}
+              diffMode={view.compare}
+              originalValue={view.original}
+              editorRef={view.editorRef}
+              modelPath={view.modelPath}
+            />
+          </Suspense>
+        </div>
       );
     case 'html':
       return <DriveHtml content={view.content} name={view.name} source={view.source} page={view.page} comments={view.comments} onDocumentFailed={view.onDocumentFailed} />;

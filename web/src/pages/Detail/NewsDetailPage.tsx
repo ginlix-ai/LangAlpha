@@ -93,8 +93,6 @@ function NewsArticleView() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(false);
     getNewsArticle(id!)
       .then((data) => { if (!cancelled) setArticle(data as unknown as NewsArticle); })
       .catch(() => { if (!cancelled) setError(true); })

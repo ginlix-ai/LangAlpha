@@ -29,12 +29,6 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'locales/computers/zh-CN.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
 };
 
-/**
- * Source literals not yet read from `config/brand.ts`. Empty: a new one is a
- * `{{brand}}` in copy or a `BRAND_NAME` in code, not a row here.
- */
-const WAITING: Record<string, number> = {};
-
 const TEXT = /\.(ts|tsx|js|jsx|mjs|json|css|html|md|svg)$/;
 const TEST_CODE = /(^|\/)(__tests__|__preview__|test)\/|\.test\.(ts|tsx|js|jsx)$|\.d\.ts$/;
 // The name as a word: `LangAlphaMark` and the key `goToLangAlpha` are identifiers.
@@ -66,10 +60,6 @@ function textFiles(dir: string, out: string[] = []): string[] {
 }
 
 describe('the product name in source', () => {
-  it('keeps no catalog literal but the names that never follow it', () => {
-    expect(Object.keys(WAITING).filter((file) => file.endsWith('.json'))).toEqual([]);
-  });
-
   it('is only the literals already listed, at the counts listed', () => {
     const found: Record<string, number> = {};
     for (const file of textFiles(SRC)) {
@@ -77,8 +67,8 @@ describe('the product name in source', () => {
       const count = nameCount(file, readFileSync(path.join(SRC, file), 'utf8'));
       if (count) found[file] = count;
     }
-    const listed = (file: string) => KEEPS[file]?.[0] ?? WAITING[file] ?? 0;
-    const all = new Set([...Object.keys(found), ...Object.keys(KEEPS), ...Object.keys(WAITING)]);
+    const listed = (file: string) => KEEPS[file]?.[0] ?? 0;
+    const all = new Set([...Object.keys(found), ...Object.keys(KEEPS)]);
 
     const added = [...all]
       .filter((file) => (found[file] ?? 0) > listed(file))

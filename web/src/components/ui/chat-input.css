@@ -812,26 +812,6 @@
   opacity: 1;
 }
 
-.widget-deck-fan-hint {
-  position: absolute;
-  top: -2px;
-  right: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  color: var(--color-text-tertiary, #8a8a8a);
-  pointer-events: none;
-  opacity: 0.6;
-  z-index: 100;
-  transition: opacity var(--motion-quick) var(--ease-out);
-}
-
-.widget-deck-stack.fanned .widget-deck-fan-hint {
-  opacity: 0;
-}
-
 /* ====== ChatInput — subagents glyph ======
    Turning on sends an agent out of the core to each seat, one after another;
    turning off brings them back together. The offsets are set per node. */

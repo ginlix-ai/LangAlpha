@@ -1122,10 +1122,6 @@
     },
     "tour": {
       "createWorkspaceTask": "为一个项目单独开辟空间，配有专属分析师和文件。"
-    },
-    "intro": {
-      "handoff": "已交给分析师",
-      "taskHandoff": "任务已交给分析师"
     }
   },
   "homePlacement": {

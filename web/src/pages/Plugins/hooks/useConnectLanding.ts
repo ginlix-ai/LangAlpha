@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
+import { createValueStore } from '@/lib/valueStore';
 import type { ConnectRecord, ConnectRetry } from '../connectReturn';
 
 /** Where the connects this tab sent out are kept, one record per server. The
@@ -49,17 +50,11 @@ export type ConnectLanding =
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-let current: ConnectLanding | null = null;
+const store = createValueStore<ConnectLanding | null>(null);
 let nextId = 1;
-const listeners = new Set<() => void>();
-
-function emit(next: ConnectLanding | null) {
-  current = next;
-  for (const listener of listeners) listener();
-}
 
 export function setConnectLanding(landing: DistributiveOmit<ConnectLanding, 'id'>): void {
-  emit({ ...landing, id: nextId++ });
+  store.set({ ...landing, id: nextId++ });
 }
 
 /**
@@ -68,15 +63,15 @@ export function setConnectLanding(landing: DistributiveOmit<ConnectLanding, 'id'
  * that changed before the store's null arrived) acts once.
  */
 export function spendConnectLanding(id: number): boolean {
-  if (current?.id !== id) return false;
-  emit(null);
+  if (store.get()?.id !== id) return false;
+  store.set(null);
   return true;
 }
 
 // A landing and the connects this tab sent out belong to the account that
 // started them: the next one to sign in here must not reopen its drafts.
 registerAuthReset(() => {
-  if (current !== null) emit(null);
+  store.set(null);
   try {
     sessionStorage.removeItem(CONNECTS_KEY);
   } catch {
@@ -84,23 +79,16 @@ registerAuthReset(() => {
   }
 });
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-const getSnapshot = () => current;
-
 type PageLanding = Extract<ConnectLanding, { owner: 'page' }>;
 
 /** The landing waiting for a surface of this kind, or null. */
 export function useConnectLanding(kinds: readonly ConnectRetry['kind'][]): PageLanding | null {
-  const landing = useSyncExternalStore(subscribe, getSnapshot);
+  const landing = useSyncExternalStore(store.subscribe, store.get);
   return landing?.owner === 'page' && kinds.includes(landing.draft.retry.kind) ? landing : null;
 }
 
 /** The landing waiting for the welcome flow, or null. */
 export function useWelcomeLanding(): Extract<ConnectLanding, { owner: 'welcome' }> | null {
-  const landing = useSyncExternalStore(subscribe, getSnapshot);
+  const landing = useSyncExternalStore(store.subscribe, store.get);
   return landing?.owner === 'welcome' ? landing : null;
 }

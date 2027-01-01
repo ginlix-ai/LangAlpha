@@ -196,7 +196,7 @@ export function SubagentNew({
                   onPick={() => pick(s.name)}
                   mark={<BrandMark name={s.name} kind="subagent" size="md" />}
                   name={s.name}
-                  meta={startMeta(t, s, models, locale)}
+                  meta={startMeta(t, s, models)}
                   line={
                     s.source === 'plugin'
                       ? t('plugins:subagents.fromPluginLine', { plugin: s.plugin.display_name, description: s.description })
@@ -288,13 +288,13 @@ type T = ReturnType<typeof useTranslation>['t'];
 
 /** "Haiku 5.5 · Low · Market data, code, shell": what a pick would bring,
  *  the model only where it pins one. */
-function startMeta(t: T, s: SubagentView, models: SubagentModels, locale: string): string {
+function startMeta(t: T, s: SubagentView, models: SubagentModels): string {
   const parts = s.model ? modelMeta(t, s, models.metadata) : [];
   if (!s.model) {
     const effort = effortLabelFor(t, s.effort);
     if (effort) parts.push(effort);
   }
-  parts.push(toolsSummary(t, s.tools, locale));
+  parts.push(toolsSummary(t, s.tools));
   return parts.join(' · ');
 }
 
@@ -347,7 +347,7 @@ function CopyFacts({
         items={[
           [t('plugins:subagents.model'), pinned ? modelName(pinned, models.metadata) : t('plugins:subagents.threadsModel')],
           [t('plugins:subagents.effort'), effort],
-          [t('plugins:subagents.tools'), toolsSummary(t, source ? source.tools : BLANK_TOOLS, locale)],
+          [t('plugins:subagents.tools'), toolsSummary(t, source ? source.tools : BLANK_TOOLS)],
           // A blank one gets every connector and connected brokerages, as
           // every subagent of the user's own starts.
           [

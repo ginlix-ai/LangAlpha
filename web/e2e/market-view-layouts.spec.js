@@ -1,14 +1,12 @@
 import { test, expect, mockAPI } from './fixtures.js';
-import { WORKSPACE, switchTheme, bars, hasMagenta, sendLayoutQuestion } from './market-view-helpers.js';
+import { WORKSPACE, switchTheme, bars, dailyBars, hasMagenta, sendLayoutQuestion } from './market-view-helpers.js';
 
 async function usdPrice(output) {
   return Number((await output.textContent()).match(/^\$([\d.]+)$/)?.[1]);
 }
 
 test('resizing a divider only changes its neighbours and persists per layout', async ({ page }) => {
-  const daily = Array.from({ length: 120 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(120);
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': { data: daily },
     'GET /market-data/daily/stocks/QQQ': { data: daily },
@@ -72,9 +70,7 @@ test('breakout period, opening window and volume profile stay independently edit
 });
 
 test('Breakout radar edits one lookback and switches the comparison without changing the primary ticker', async ({ page }) => {
-  const daily = Array.from({ length: 120 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(120);
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': { data: daily },
     'GET /market-data/daily/stocks/QQQ': { data: daily },
@@ -121,9 +117,7 @@ test('explicitly picking the substitute benchmark edits the built-in layout', as
 });
 
 test('a published grid follows Market View and switches back to the single chart', async ({ page }) => {
-  const daily = Array.from({ length: 220 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(220);
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': { data: daily },
     'GET /market-data/daily/stocks/SPY': { data: daily.map(bar => ({ ...bar, close: bar.close + 1 })) },
@@ -185,9 +179,7 @@ test('layout prices keep the served precision on each axis and in the crosshair'
 });
 
 test('a drag and wheel zoom on different panes share a timeline and Latest restores Auto', async ({ page }) => {
-  const daily = Array.from({ length: 320 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(320);
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': { data: daily },
     'GET /market-data/daily/stocks/SPY': { data: daily },
@@ -321,9 +313,7 @@ test('Sync can be disabled while a pane loads older sessions and re-enabled from
 });
 
 test('HTML panels select historical candles and return to the latest price', async ({ page }) => {
-  const daily = Array.from({ length: 365 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(365);
   await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: daily } });
   await page.goto('/market?symbol=AAPL&layout=pattern-explorer');
   const frames = page.locator('.market-panel-frame');
@@ -476,9 +466,7 @@ test('similar periods omit undefined returns and recover after a zero live close
 });
 
 test('adaptive candle detail follows the pane width and keeps the month across mobile rotation', async ({ page }) => {
-  const daily = Array.from({ length: 365 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(365);
   const layout = {
     name: 'Adaptive', arrangement: 'stack', sessions: 252,
     panes: [{ symbol: '$symbol', study: 'price', ma: [20, 50] }],
@@ -508,9 +496,7 @@ test('adaptive candle detail follows the pane width and keeps the month across m
 });
 
 test('a personal preview opens beside charts, saves explicitly and keeps its address', async ({ page }) => {
-  const daily = Array.from({ length: 320 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(320);
   const layout = {
     name: 'Momentum', arrangement: 'grid', sessions: 95, panels: ['monthly-returns'],
     panes: [{ study: 'price', symbol: '$symbol', ma: [20, 50] }, { study: 'rsi', symbol: '$symbol', period: 14 }],
@@ -587,9 +573,7 @@ test('switching a layout interval updates both panes and keeps intraday panel se
 });
 
 test('a pane style change keeps the selected month and only saves on request', async ({ page }) => {
-  const daily = Array.from({ length: 365 }, (_, i) => ({
-    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
-  }));
+  const daily = dailyBars(365);
   const layout = {
     name: 'Volume', arrangement: 'stack', sessions: 252, panels: ['monthly-returns'],
     panes: [{ symbol: '$symbol', study: 'price', candle: 'hollow', volumeOverlays: ['profile'] }],

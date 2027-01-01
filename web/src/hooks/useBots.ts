@@ -237,6 +237,19 @@ function laterSave(queryClient: QueryClient, botId: string): boolean {
   return queryClient.isMutating({ mutationKey: queryKeys.bots.save(botId) }) > 1;
 }
 
+/** How a save, a photo's too, lands the bot the server answers with. */
+const settleSave = (queryClient: QueryClient, botId: string) => ({
+  onSuccess: (bot: Bot, _sent: unknown, context: { mark: ReturnType<typeof cacheMark> }) => {
+    if (!sameCache(queryClient, context.mark)) return;
+    putConversation(queryClient, bot);
+    if (laterSave(queryClient, botId)) return;
+    queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
+  },
+  onSettled: () => {
+    if (!laterSave(queryClient, botId)) refreshBots(queryClient);
+  },
+});
+
 /**
  * Saves part of a bot. The list shows the change at once and takes back that
  * change alone if the server refuses it, so another save made meanwhile
@@ -263,15 +276,7 @@ export function useUpdateBot(botId: string) {
       const before = context?.before;
       if (before && sameCache(queryClient, context.mark)) mapBot((b) => revertBotPatch(b, before, patch));
     },
-    onSuccess: (bot, _patch, context) => {
-      if (!sameCache(queryClient, context.mark)) return;
-      putConversation(queryClient, bot);
-      if (laterSave(queryClient, botId)) return;
-      queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
-    },
-    onSettled: () => {
-      if (!laterSave(queryClient, botId)) refreshBots(queryClient);
-    },
+    ...settleSave(queryClient, botId),
   });
 }
 
@@ -303,15 +308,7 @@ export function useUploadBotPhoto(botId: string) {
       await queryClient.cancelQueries({ queryKey: queryKeys.bots.list() });
       return { mark: cacheMark(queryClient) };
     },
-    onSuccess: (bot, _file, context) => {
-      if (!sameCache(queryClient, context.mark)) return;
-      putConversation(queryClient, bot);
-      if (laterSave(queryClient, botId)) return;
-      queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
-    },
-    onSettled: () => {
-      if (!laterSave(queryClient, botId)) refreshBots(queryClient);
-    },
+    ...settleSave(queryClient, botId),
   });
 }
 

@@ -11,6 +11,7 @@ import { driveErrorType } from '@/api/drive';
 import { cancelDriveUpload, DriveUploadFailed, getDriveUpload } from '@/api/driveUploads';
 import { apiErrorStatus } from '@/api/errors';
 import { authSessionCheck, registerAuthReset } from '@/lib/authResets';
+import { createEmitter } from '@/lib/emitter';
 import { keepHandle, loadHandle, readHandle } from '@/lib/fileHandles';
 import { holdPageLeave } from '@/lib/reloadHolds';
 import type { DriveUsage } from '@/types/drive';
@@ -99,7 +100,9 @@ const FINAL = new Set(['too_large', 'over_quota', 'too_many_entries', 'exists', 
 let items: UploadItem[] = [];
 let nextId = 1;
 let restored = false;
-const listeners = new Set<() => void>();
+const changes = createEmitter();
+/** Each space in which a file landed or failed. */
+const settled = createEmitter<string>();
 const controllers = new Map<number, AbortController>();
 let running = 0;
 let releaseHold: (() => void) | null = null;
@@ -113,7 +116,7 @@ function emit(): void {
     releaseHold();
     releaseHold = null;
   }
-  for (const listener of listeners) listener();
+  changes.emit();
 }
 
 const itemOf = (id: number) => items.find((i) => i.id === id);
@@ -145,7 +148,7 @@ function cancelOnServer(space: string, uploadId: string, id?: number): Promise<v
     (ended) => {
       forgetUpload(uploadId);
       if (ended === 'done' && id !== undefined && move(id, ['canceled', 'failed'], (item) => ({ ...rowOf(item), status: 'done' }))) {
-        onSettled(space);
+        settled.emit(space);
       }
     },
     (e) => {
@@ -396,7 +399,7 @@ async function run(item: In<'queued'>): Promise<void> {
       },
     });
     toDone(id);
-    onSettled(item.space);
+    settled.emit(item.space);
   } catch (error) {
     // The person's cancel: the upload has already been ended.
     if (ctrl.signal.aborted) {
@@ -408,7 +411,7 @@ async function run(item: In<'queued'>): Promise<void> {
     // Each file meets its own refusal: one too large for the space left may leave room for a smaller one.
     // An upload left open is continued by a retry, here or from a later page; any other ended with the failure.
     toFailed(id, file, { error }, continuable(error));
-    onSettled(item.space);
+    settled.emit(item.space);
   } finally {
     ended = true;
     (release as (() => void) | null)?.();
@@ -434,11 +437,6 @@ function looksLikeIts(file: File, item: In<'failed'>): boolean {
   if (item.remembered) return looksSame(file, item.remembered);
   const was = item.file;
   return !!was && was.name === file.name && was.size === file.size && was.lastModified === file.lastModified;
-}
-
-const settledListeners = new Set<(space: string) => void>();
-function onSettled(space: string): void {
-  for (const listener of settledListeners) listener(space);
 }
 
 /** One remembered upload as the server now has it, as a row; null to forget it, undefined to ask again later. */
@@ -501,16 +499,10 @@ export interface NewUpload {
 export type ResumeResult = 'sent' | 'pick' | 'refused';
 
 export const driveUploads = {
-  subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  },
+  subscribe: changes.subscribe,
   snapshot: (): UploadItem[] => items,
   /** Called with a space whenever a file in it lands or fails, to read it again. */
-  onSettled(listener: (space: string) => void): () => void {
-    settledListeners.add(listener);
-    return () => settledListeners.delete(listener);
-  },
+  onSettled: settled.subscribe,
   /** The uploads an earlier page left open, as rows: once per page and person. */
   restore(): void {
     if (restored) return;

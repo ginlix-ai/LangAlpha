@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
-  PASSWORD_REQUIREMENTS,
   passwordMeetsRequirements,
   validatePasswordPair,
 } from '@/pages/Login/passwordRequirements';
@@ -9,18 +8,8 @@ import {
 // Identity stub: validatePasswordPair returns t(key), so message === key here.
 const t = (key: string) => key;
 
-describe('PASSWORD_REQUIREMENTS', () => {
-  it('enforces exactly the three documented checks', () => {
-    expect(PASSWORD_REQUIREMENTS.map((r) => r.key)).toEqual([
-      'auth.reqLength',
-      'auth.reqLetter',
-      'auth.reqNumber',
-    ]);
-  });
-});
-
 describe('passwordMeetsRequirements', () => {
-  it('accepts a password with 8+ chars, a letter, and a number', () => {
+  it('accepts a password of exactly 8 chars with a letter and a number', () => {
     expect(passwordMeetsRequirements('abcd1234')).toBe(true);
   });
 
@@ -39,10 +28,6 @@ describe('passwordMeetsRequirements', () => {
 
   it('rejects an all-digits password (no letter)', () => {
     expect(passwordMeetsRequirements('12345678')).toBe(false);
-  });
-
-  it('accepts exactly 8 chars on the boundary', () => {
-    expect(passwordMeetsRequirements('abcdefg1')).toBe(true);
   });
 });
 

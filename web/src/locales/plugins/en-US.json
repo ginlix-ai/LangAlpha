@@ -41,7 +41,6 @@
     "nameTakenFix": "Two plugins can't share a name. Uninstall that one to install this one."
   },
   "servers": {
-    "empty": "No servers yet. Add a server or import a JSON config.",
     "toggleFailed": "Could not change server state",
     "enabledWithWarnings": "Server enabled with warnings",
     "deleteFailed": "Could not delete server",
@@ -168,8 +167,6 @@
     "empty": "No keys stored yet. Add an API key or token that a connector or your code needs."
   },
   "mcp": {
-    "platform": "Platform servers",
-    "yours": "Your servers",
     "builtinLoadFailed": "Couldn't load the servers that ship with the app."
   },
   "skills": {
@@ -233,8 +230,6 @@
     "subagentCount_one": "{{count}} subagent",
     "subagentCount_other": "{{count}} subagents",
     "componentCount": "{{servers}}, {{skills}}",
-    "sourceZip": "zip",
-    "sourceRemote": "remote",
     "disabledState": "Off, components suppressed in every workspace",
     "update": "Update",
     "export": "Export",
@@ -247,7 +242,6 @@
     "uninstallFailed": "Uninstall failed",
     "uninstallConfirmYes": "Uninstall",
     "uninstallConfirmNo": "Keep",
-    "sourceBundled": "Ships with {{brand}}",
     "updateKeysTitle": "Update {{plugin}}",
     "updateKeysSubmit": "Check and update",
     "uninstalledRemoved": "Removed {{what}}.",
@@ -256,7 +250,6 @@
   },
   "component": {
     "fromPlugin": "Provided by {{plugin}}",
-    "customize": "Customize",
     "suppressed": "Suppressed: {{plugin}} is off",
     "suppressedBadge": "plugin off"
   },
@@ -665,7 +658,6 @@
     "oneWorkspace": "One workspace",
     "builtIn": "Built in",
     "fromCatalog": "From the catalog",
-    "uploaded": "Uploaded",
     "openPlugin": "Open plugin",
     "pluginOff": "Plugin off",
     "workspaces": "Workspaces…",

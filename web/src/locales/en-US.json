@@ -1129,10 +1129,6 @@
     },
     "tour": {
       "createWorkspaceTask": "A desk for one project, with its own Analyst and files."
-    },
-    "intro": {
-      "handoff": "handed to an analyst",
-      "taskHandoff": "task handed to an analyst"
     }
   },
   "homePlacement": {

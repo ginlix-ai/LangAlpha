@@ -5,6 +5,7 @@ import type {
   McpToolSummary,
 } from '@/pages/ChatAgent/utils/api';
 import type { CapabilityGroup } from '../brokerages';
+import { matchesFilter } from '../utils/groupOrigins';
 
 /**
  * Which of a server's tools a bulk change can reach, and what one write looks
@@ -98,19 +99,12 @@ export function toolSections(
   return sections;
 }
 
-/** Substring, case-insensitive, on the tool's name. An empty query matches all. */
-export function matchesToolFilter(tool: McpToolSummary, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return true;
-  return tool.name.toLowerCase().includes(needle);
-}
-
 /** The same sections with each bucket narrowed to the query; empty ones drop. */
 export function filterSections(sections: ToolSection[], query: string): ToolSection[] {
   if (!query.trim()) return sections;
   const out: ToolSection[] = [];
   for (const section of sections) {
-    const tools = section.tools.filter((tool) => matchesToolFilter(tool, query));
+    const tools = section.tools.filter((tool) => matchesFilter(query, tool.name));
     if (tools.length > 0) out.push({ ...section, tools });
   }
   return out;

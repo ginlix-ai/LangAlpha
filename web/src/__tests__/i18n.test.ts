@@ -1,9 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { getLocaleCookie, setLocaleCookie, detectLocale } from '../lib/locale';
 
-// localStorage-based locale + the cross-tab `storage` listener were replaced by a
-// single shared `locale` cookie (readable server-side, unlike localStorage).
-// These cover the cookie helpers + cookie-first detection.
 function clearLocaleCookie() {
   document.cookie = 'locale=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
 }

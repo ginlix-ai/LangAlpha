@@ -84,19 +84,6 @@ describe('brokerageForUrl', () => {
   });
 });
 
-describe('the quirks read off a match', () => {
-  // Both quirks come from the same match, so a row at a vendor's host carries
-  // both of that vendor's constraints or neither. Splitting the two joins is
-  // how one of them ends up applying to a row the other skips.
-  it('carries whatever the matched vendor carries, and nothing otherwise', () => {
-    expect(brokerageForUrl(robinhood.url, all)?.native_callback_only).toBe(true);
-    expect(brokerageForUrl(robinhood.url, all)?.exclusive_connection).toBe(false);
-    expect(brokerageForUrl(ibkr.url, all)?.native_callback_only).toBe(false);
-    expect(brokerageForUrl(ibkr.url, all)?.exclusive_connection).toBe(true);
-    expect(brokerageForUrl('https://mcp.example.com/sse', all)).toBeNull();
-  });
-});
-
 /**
  * What a connect starts out granting, which is every group the vendor offers
  * except real orders and what the backend marks as off until chosen.

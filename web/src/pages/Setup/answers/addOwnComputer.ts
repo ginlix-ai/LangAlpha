@@ -19,7 +19,7 @@ import { CREATE_COMPUTER_MUTATION_KEY, fetchComputerList } from '@/pages/ChatAge
 import { startWorkspace } from '@/pages/ChatAgent/utils/api';
 import { isNeedsComputer, needsBackupOf } from '@/pages/ChatAgent/utils/needsComputer';
 import { updateCurrentUser } from '@/api/user';
-import type { Computer, ComputerCreate } from '@/types/api';
+import type { Computer, ComputerChoice, ComputerCreate } from '@/types/api';
 
 /**
  * Where Home is once the computer is added: on it, moving to it from a cloud
@@ -32,7 +32,7 @@ export type HomeOutcome =
 
 async function bindHomeOnCloud(queryClient: QueryClient) {
   // An earlier own-machine choice would refuse the cloud computer.
-  await saveChoice(queryClient, 'cloud');
+  await saveComputerChoice(queryClient, 'cloud');
   const home = await queryClient.fetchQuery(homeWorkspaceQuery(queryClient));
   try {
     await startWorkspace(home.workspace_id, { lazy: true, reason: 'onboarding' });
@@ -43,7 +43,7 @@ async function bindHomeOnCloud(queryClient: QueryClient) {
   }
 }
 
-async function saveChoice(queryClient: QueryClient, choice: 'cloud' | 'own_machine') {
+export async function saveComputerChoice(queryClient: QueryClient, choice: ComputerChoice) {
   await updateCurrentUser({ computer_choice: choice });
   void queryClient.invalidateQueries({ queryKey: queryKeys.user.me() });
 }
@@ -67,7 +67,7 @@ export function useAddOwnComputer(runsOn: OnboardingRunsOn | null | undefined) {
       if (!backedUp) return { computer, home: { kind: 'stays' } };
       // Best effort, as in the first run: the machine holds Home either way,
       // and the answer only decides once the user has no primary.
-      await saveChoice(queryClient, 'own_machine').catch(() => {});
+      await saveComputerChoice(queryClient, 'own_machine').catch(() => {});
       if (!primary) return { computer, home: { kind: 'here' } };
       return { computer, home: { kind: 'moving', fromMachine: providerIsOwnMachine(primary.kind) ? primary.name : null } };
     },

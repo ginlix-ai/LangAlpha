@@ -5,7 +5,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useHereT } from '@/lib/hereT';
 import { cn, safeLocalStorage } from '@/lib/utils';
-import { STAMP_WAIT_MS } from '../consoleHandOff';
+import { openAfterStamp } from '../consoleHandOff';
 import { useOnboarding, type GettingStartedTaskState } from '../OnboardingProvider';
 import type { GettingStartedTaskDef } from '../registry';
 import './GettingStarted.css';
@@ -221,8 +221,7 @@ export function GettingStartedLauncher() {
       // The portal shares this window in the desktop app, as Usage & Plan
       // does, and the shell answers a window.open with a window of its own or
       // the browser. Leaving unloads the page, so the stamp goes first.
-      const waited = new Promise<void>((resolve) => setTimeout(resolve, STAMP_WAIT_MS));
-      void Promise.race([stamps ? completeTask(def.id) : undefined, waited]).then(() => window.location.assign(def.to));
+      openAfterStamp(stamps ? completeTask(def.id) : Promise.resolve(), def.to);
       return;
     }
     // Cross-app page — no route of ours to observe, so a successful open is

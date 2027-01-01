@@ -23,8 +23,6 @@ export interface ConnectorGroups {
    *  side at the end rather than each taking a full-width band. */
   plugins: Array<{ plugin: string; servers: CatalogServer[]; pluginOff: boolean }>;
   builtins: BuiltinMcpServer[];
-  /** Every connector left, across all groups. */
-  total: number;
 }
 
 export function groupConnectors(
@@ -54,11 +52,5 @@ export function groupConnectors(
     }))
     .sort((a, b) => b.servers.length - a.servers.length || a.plugin.localeCompare(b.plugin));
 
-  return {
-    attention,
-    own,
-    plugins,
-    builtins,
-    total: servers.length + builtins.length,
-  };
+  return { attention, own, plugins, builtins };
 }

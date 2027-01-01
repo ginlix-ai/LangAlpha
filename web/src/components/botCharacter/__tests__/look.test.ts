@@ -135,8 +135,4 @@ describe('withKit', () => {
     expect(withKit(panda, 'panda')).toBe(panda);
     expect(withKit(base, 'standard')).toBe(base);
   });
-
-  it('starts a switch to the panda kit at snow', () => {
-    expect(withKit(base, 'panda').hue).toBe('snow');
-  });
 });

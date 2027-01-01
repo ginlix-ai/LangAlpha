@@ -41,7 +41,7 @@ export function CreateSharedWorkspaceDialog({ open, allowed = true, onClose, onC
   const [selected, setSelected] = useState<string[]>([]);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [refusal, setRefusal] = useState<SharedRefusal | null>(null);
-  const ids = { form: useId(), emails: useId(), everyone: useId(), team: useId() };
+  const ids = { form: useId(), emails: useId(), team: useId() };
   // A team chosen and then gone from the account (it was left meanwhile) is not sent.
   const teamIds = selected.filter((id) => teams.some((team) => team.id === id));
   // A team can be picked before the Drive lookup finishes. Remember each
@@ -147,12 +147,11 @@ export function CreateSharedWorkspaceDialog({ open, allowed = true, onClose, onC
           />
           <SwitchRow
             divided
-            id={ids.everyone}
             label={t('sharedWorkspace.everyone', { organization: org })}
             description={t('workspaces:sharedWorkspace.create.everyoneBody')}
             disabled={busy}
             checked={everyone}
-            onChange={() => { setEveryone((v) => !v); changeTeams([]); }}
+            onChange={(on) => { setEveryone(on); changeTeams([]); }}
           />
           {teams.length > 0 && !everyone && (
             <div className="flex flex-col gap-1.5">

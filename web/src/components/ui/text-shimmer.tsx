@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import type React from 'react';
 import { cn } from '@/lib/utils';
 
 interface TextShimmerProps {
@@ -7,7 +7,6 @@ interface TextShimmerProps {
   className?: string;
   /** Seconds per sweep. */
   duration?: number;
-  spread?: number;
 }
 
 /**
@@ -21,12 +20,7 @@ export function TextShimmer({
   as: Component = 'p',
   className,
   duration = 2,
-  spread = 2,
 }: TextShimmerProps) {
-  const dynamicSpread = useMemo(() => {
-    return children.length * spread;
-  }, [children, spread]);
-
   return (
     <Component
       className={cn(
@@ -37,7 +31,7 @@ export function TextShimmer({
         className
       )}
       style={{
-        '--spread': `${dynamicSpread}px`,
+        '--spread': `${children.length * 2}px`,
         '--shimmer-period': `${duration}s`,
         backgroundImage: `var(--bg), linear-gradient(var(--base-color), var(--base-color))`,
       } as React.CSSProperties}

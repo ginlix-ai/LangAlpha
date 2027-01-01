@@ -19,7 +19,7 @@ export function PeopleInput({ id, hint, value, onChange, selected, exclude = [],
   selected: string[];
   exclude?: string[];
   onRemove?: (email: string) => void;
-  onSelect?: (emails: string[]) => void;
+  onSelect: (emails: string[]) => void;
   busy: boolean;
 }) {
   const { t } = useTranslation();
@@ -47,8 +47,7 @@ export function PeopleInput({ id, hint, value, onChange, selected, exclude = [],
     if (matches.length === 8) break;
   }
   const pick = (emails: string[]) => {
-    if (onSelect) onSelect(emails);
-    else onChange(emails[0]);
+    onSelect(emails);
     setOpen(false);
   };
   return (
@@ -63,12 +62,12 @@ export function PeopleInput({ id, hint, value, onChange, selected, exclude = [],
         value={value}
         onChange={(text) => {
           const emails = parseEmails(text);
-          if (onSelect && /[,;\s]$/.test(text) && emails.length && emails.every(validAddress)) pick(emails);
+          if (/[,;\s]$/.test(text) && emails.length && emails.every(validAddress)) pick(emails);
           else onChange(text);
         }}
         onPaste={(e) => {
           const pasted = parseEmails(e.clipboardData.getData('text'));
-          if (!onSelect || pasted.length < 2 || !pasted.every(validAddress)) return;
+          if (pasted.length < 2 || !pasted.every(validAddress)) return;
           const { selectionStart, selectionEnd } = e.currentTarget;
           const before = value.slice(0, selectionStart ?? value.length);
           const after = value.slice(selectionEnd ?? value.length);
@@ -78,8 +77,8 @@ export function PeopleInput({ id, hint, value, onChange, selected, exclude = [],
           e.preventDefault();
           pick(emails);
         }}
-        preferTyped={!!onSelect && validAddress(value)}
-        onEnter={onSelect && validAddress(value) ? () => pick([value.trim()]) : undefined}
+        preferTyped={validAddress(value)}
+        onEnter={validAddress(value) ? () => pick([value.trim()]) : undefined}
         onPick={(email) => pick([email])}
         empty={searching && directory.isSuccess && !directory.isFetching && !validAddress(value) ? t('sharedWorkspace.noMatches') : undefined}
         options={matches.map(({ name, email }) => ({

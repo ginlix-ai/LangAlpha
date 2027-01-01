@@ -12,16 +12,14 @@ const place = () => renderHookWithProviders(() => useAutomationPlace()).result.c
 
 describe('useAutomationPlace', () => {
   it('reads a row naming Home as Chief of Staff', () => {
-    const { label, runsInHome } = place();
+    const { label } = place();
     expect(label({ workspace_id: 'home-1' })).toBe('Chief of Staff');
     expect(label({ workspace_id: 'home-1' }, 'Home')).toBe('Chief of Staff');
-    expect(runsInHome({ workspace_id: 'home-1' })).toBe(true);
   });
 
   it('reads any other row as its workspace, by name when given', () => {
-    const { label, runsInHome } = place();
+    const { label } = place();
     expect(label({ workspace_id: 'ws-nvda' }, 'NVDA deep dive')).toBe('In NVDA deep dive');
     expect(label({ workspace_id: 'ws-nvda' })).toBe('Workspace');
-    expect(runsInHome({ workspace_id: 'ws-nvda' })).toBe(false);
   });
 });

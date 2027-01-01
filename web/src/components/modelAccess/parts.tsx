@@ -1,4 +1,4 @@
-import { Children, useEffect, useId, useRef, useState } from 'react';
+import { Children, useId } from 'react';
 import { AlertTriangle, Check, Copy, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { choiceEdge } from '@/components/ui/choice-edge';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
+import { useCopied } from '@/hooks/useCopied';
 import { ROW_CARD } from './rowCard';
 
 export type AccessStatus = 'connected' | 'needs_reauth' | 'working' | 'unknown';
@@ -111,17 +112,13 @@ export function CopyButton({
   onCopied?: () => void;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const [copied, markCopied] = useCopied(2000);
 
   const copy = async () => {
     try {
       await copyText(text);
-      setCopied(true);
+      markCopied();
       onCopied?.();
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       // The code stays selectable on screen.
     }

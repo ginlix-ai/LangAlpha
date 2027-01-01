@@ -47,7 +47,7 @@ vi.mock('@/hooks/useWorkspaces', () => ({ useWorkspaces: () => ({ data: { worksp
 vi.mock('@/pages/Onboarding/OnboardingHost', () => ({ OnboardingHost: () => null }));
 
 import { OnboardingProvider, useOnboarding } from '@/pages/Onboarding/OnboardingProvider';
-import { ANNOUNCEMENTS, DEPLOYED_INTROS, GETTING_STARTED_TASKS, PAGE_INTROS } from '@/pages/Onboarding/registry';
+import { ANNOUNCEMENTS, deployedIntrosFor, GETTING_STARTED_TASKS, PAGE_INTROS } from '@/pages/Onboarding/registry';
 import { WELCOME } from '@/pages/Onboarding/registry/welcome';
 import { INTRO_VISUALS, playableIntro } from '@/pages/Onboarding/engine/introScenes';
 import { useWelcomeOffer } from '@/pages/Onboarding/welcome/useWelcomeOffer';
@@ -117,10 +117,11 @@ describe('onboarding with no pack', () => {
     expect(introAt('/automations')).toBe('automations');
     expect(introAt('/dashboard')).toBeNull();
     expect(introAt('/market')).toBeNull();
-    const thread = DEPLOYED_INTROS.find((intro) => intro.id === 'thread')!;
+    const deployed = deployedIntrosFor();
+    const thread = deployed.find((intro) => intro.id === 'thread')!;
     expect(thread.steps.map((step) => step.id)).toEqual(['filePanel', 'memory', 'share']);
     expect(INTRO_VISUALS).not.toContain('chartPanel');
-    for (const intro of DEPLOYED_INTROS) expect(playableIntro(intro)).toBe(intro);
+    for (const intro of deployed) expect(playableIntro(intro)).toBe(intro);
   });
 
   it('drops a step whose visual no scene is registered for', () => {

@@ -1,4 +1,3 @@
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -6,51 +5,7 @@ import { httpCatalogServer } from '@/test/factories';
 import { renderHookWithProviders, renderWithProviders } from '@/test/utils';
 import { getHomeWorkspace } from '@/pages/ChatAgent/utils/api/workspaces';
 
-// Inline dropdown, as in BulkScopeMenu.test: jsdom does not drive Radix portals.
-vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => (
-    <div role="menu">{children}</div>
-  ),
-  DropdownMenuItem: ({
-    children,
-    onSelect,
-  }: {
-    children: React.ReactNode;
-    onSelect?: (e?: { preventDefault: () => void }) => void;
-  }) => (
-    <button role="menuitem" onClick={() => onSelect?.({ preventDefault: () => {} })}>
-      {children}
-    </button>
-  ),
-  DropdownMenuCheckboxItem: ({
-    children,
-    checked,
-    onSelect,
-  }: {
-    children: React.ReactNode;
-    checked?: boolean;
-    onSelect?: (e?: { preventDefault: () => void }) => void;
-  }) => (
-    <button
-      role="menuitemcheckbox"
-      aria-checked={checked}
-      onClick={() => onSelect?.({ preventDefault: () => {} })}
-    >
-      {children}
-    </button>
-  ),
-  DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSeparator: () => <hr />,
-  DropdownMenuSub: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="submenu">{children}</div>
-  ),
-  DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubContent: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-}));
+vi.mock('@/components/ui/dropdown-menu', () => import('./inlineDropdownMenu'));
 
 vi.mock('@/hooks/useWorkspaces', () => ({
   useWorkspaces: () => ({ data: { workspaces: [{ workspace_id: 'ws-1', name: 'Research' }] } }),

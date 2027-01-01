@@ -9,6 +9,7 @@ import { WizardStepHeader } from '@/components/ui/wizard';
 import { SetupFooter } from '../SetupFooter';
 import { Loader } from '@/components/ui/loader';
 import { Input } from '@/components/ui/input';
+import { apiErrorDetail, apiErrorDetailMessage, apiErrorStatus } from '@/api/errors';
 import { redeemInvitation } from '@/api/invitations';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
@@ -25,10 +26,6 @@ import { isPlatformMode } from '@/config/hostMode';
 import { useAccount } from '@/hooks/useAccount';
 import { methodAllowed } from '@/lib/accountRules';
 import { OwnAccessNote } from '@/components/organization/OwnAccessNote';
-
-// ---------------------------------------------------------------------------
-// Ways to connect
-// ---------------------------------------------------------------------------
 
 type Method = Exclude<AccessType, 'coding_plan'>;
 
@@ -57,10 +54,6 @@ function MethodMark({ method }: { method: Method }) {
   const Icon = method === 'local' ? Monitor : Key;
   return <Icon aria-hidden="true" className="h-4 w-4 shrink-0" style={{ color: 'var(--color-text-secondary)' }} />;
 }
-
-// ---------------------------------------------------------------------------
-// What is already connected
-// ---------------------------------------------------------------------------
 
 /**
  * One line however many providers are connected, so the choices below never
@@ -153,10 +146,6 @@ function allowedMethods(policy: AccountPolicy | null) {
   return METHODS.filter((m) => methodAllowed(policy, m.id));
 }
 
-// ---------------------------------------------------------------------------
-// MethodStep
-// ---------------------------------------------------------------------------
-
 export default function MethodStep() {
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -197,21 +186,21 @@ export default function MethodStep() {
     setRedeemingInvitation(true);
     setInvitationError(null);
 
-    try {
-      await redeemInvitation(invitationCode.trim());
+    const granted = async () => {
       setLocalRedeemed(true);
       // Bust stale platform tier cache, then refresh user + model access queries
       await getCurrentUser({ refresh_tier: true }).catch(() => {});
       await queryClient.invalidateQueries({ queryKey: queryKeys.user.me() });
       await queryClient.invalidateQueries({ queryKey: queryKeys.platform.models() });
       navigate('/setup/defaults');
+    };
+
+    try {
+      await redeemInvitation(invitationCode.trim());
+      await granted();
     } catch (e: unknown) {
-      const err = e as {
-        response?: { status?: number; data?: { detail?: string | { message?: string; type?: string } } };
-        message?: string;
-      };
-      const status = err?.response?.status;
-      const detail = err?.response?.data?.detail;
+      const status = apiErrorStatus(e);
+      const detail = apiErrorDetail(e);
 
       if (status === 404) {
         setInvitationError(t('setup:invitationErrorInvalid'));
@@ -219,19 +208,11 @@ export default function MethodStep() {
         setInvitationError(t('setup:invitationErrorExpired'));
       } else if (status === 409) {
         // 409 = this user already redeemed the code — they have access.
-        // Treat same as successful redemption: grant local access + navigate.
-        setLocalRedeemed(true);
-        await getCurrentUser({ refresh_tier: true }).catch(() => {});
-        await queryClient.invalidateQueries({ queryKey: queryKeys.user.me() });
-        await queryClient.invalidateQueries({ queryKey: queryKeys.platform.models() });
-        navigate('/setup/defaults');
-        return;
-      } else if (typeof detail === 'string') {
-        setInvitationError(detail);
-      } else if (detail && typeof detail === 'object' && 'message' in detail) {
-        setInvitationError(detail.message || t('setup:invitationErrorGeneric'));
+        await granted();
       } else {
-        setInvitationError(t('setup:invitationErrorGeneric'));
+        setInvitationError(typeof detail === 'string'
+          ? detail
+          : apiErrorDetailMessage(e) ?? t('setup:invitationErrorGeneric'));
       }
     } finally {
       setRedeemingInvitation(false);

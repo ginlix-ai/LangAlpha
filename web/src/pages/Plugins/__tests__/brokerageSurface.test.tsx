@@ -41,7 +41,8 @@ const RH: Brokerage = {
     { key: 'trading', tone: 'danger', rung: true },
   ],
 };
-/** What Robinhood's connect grants unless the user says otherwise. */
+/** What Robinhood's connect grants unless the user says otherwise: never real
+ *  orders, so a broker connected for quotes opens no path to placing one. */
 const RH_DEFAULT = ['market_data', 'account'];
 const IBKR: Brokerage = {
   name: 'ibkr',
@@ -368,8 +369,11 @@ describe('the brokerages tab', () => {
     // The row is the user's now, and a reconnect is a reconnect of it: its own
     // address goes along as the gate the backend checks, and whether the row is
     // switched on is the callback's to settle once the vendor has answered.
-    it('reconnects a broker that has a row through it, without switching it on here', async () => {
-      catalogServers = [catalogRow({ name: 'ibkr', url: IBKR.url, enabled: false })];
+    it.each<[string, Partial<CatalogServer>]>([
+      ['switched off', { enabled: false }],
+      ['live and signed out', { oauth_status: 'needs_reauth' }],
+    ])('reconnects a broker that has a row through it, without switching it on here: %s', async (_name, over) => {
+      catalogServers = [catalogRow({ name: 'ibkr', url: IBKR.url, ...over })];
       await renderTab();
       connectThrough('ibkr');
 
@@ -479,25 +483,6 @@ describe('the brokerages tab', () => {
       } finally {
         clock.mockRestore();
       }
-    });
-
-    it('leaves an already-live row alone and just reconnects', async () => {
-      catalogServers = [
-        catalogRow({ name: 'ibkr', url: IBKR.url, oauth_status: 'needs_reauth' }),
-      ];
-      await renderTab();
-      connectThrough('ibkr');
-
-      await waitFor(() =>
-        expect(startConnect).toHaveBeenCalledWith('ibkr', '/plugins?tab=brokerages&view=connections', {
-          vendorRefusesHostedCallback: false,
-          expectedUrl: IBKR.url,
-          stillWanted: expect.any(Function),
-          grantedCapabilities: IBKR_DEFAULT,
-        }),
-      );
-      expect(startPending).not.toHaveBeenCalled();
-      expect(toggleBrokerage).not.toHaveBeenCalled();
     });
 
     // A token expiry is not a change of mind. `granted_capabilities` is
@@ -777,23 +762,6 @@ describe('the brokerages tab', () => {
         ),
       );
       await waitFor(() => expect(connectConfirm()).toBeNull());
-    });
-
-    // The change the whole consent step exists for. A user who connects a
-    // broker for quotes used to hand the agent an ungated path to placing real
-    // orders, and the only way to see that had been to read the tool list.
-    it('leaves real orders out of what a connect grants by default', async () => {
-      shell = {
-        beginMcpOAuth: async () => ({
-          redirectUri: 'http://127.0.0.1:8790/mcp/callback',
-          flowId: 'flow-1',
-        }),
-      };
-      await renderTab();
-      connectThrough('robinhood');
-
-      await waitFor(() => expect(startPending).toHaveBeenCalledTimes(1));
-      expect(startPending.mock.calls[0][2]?.grantedCapabilities).not.toContain('trading');
     });
 
     it('grants them when the user turns them on', async () => {

@@ -43,39 +43,6 @@ export function DetailOverlay({
   );
 }
 
-/** Section head inside a dialog body: small caps title + count, hairline. */
-export function DetailSection({
-  title,
-  count,
-  children,
-}: {
-  title: string;
-  count?: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="flex flex-col gap-2.5">
-      <div
-        className="flex items-baseline gap-2 pb-1.5"
-        style={{ borderBottom: '1px solid var(--color-border-muted)' }}
-      >
-        <h3
-          className="text-[0.6875rem] font-medium uppercase tracking-wide"
-          style={{ color: 'var(--color-text-tertiary)' }}
-        >
-          {title}
-        </h3>
-        {typeof count === 'number' && (
-          <span className="text-[0.6875rem]" style={{ color: 'var(--color-text-quaternary)' }}>
-            {count}
-          </span>
-        )}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 /** One label/value line in a config section. Values render in mono — they
  *  are commands, URLs and var names, not prose. */
 export function DetailField({

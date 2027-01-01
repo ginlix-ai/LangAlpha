@@ -288,16 +288,13 @@ export function useModelPicker({
 
   return {
     provider,
-    entry,
     metadata,
     manifestMeta,
     loading: !initialized,
     listing: listable && (base.isFetching || refreshing),
-    listOk,
     listFallback,
     fallbackReason: listFallback ? list!.reason ?? null : null,
     listable,
-    isLocal,
     localError: isLocal && local.isError,
     searchFirst,
     query,

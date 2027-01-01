@@ -36,7 +36,6 @@
     "setupSecret": "设置 {{name}}",
     "edit": "编辑",
     "testConnection": "测试连接",
-    "delete": "删除",
     "enableAria": "启用 {{name}}",
     "disableAria": "禁用 {{name}}",
     "actionsAria": "{{name}} 的操作",
@@ -64,7 +63,6 @@
   "modal": {
     "addTitle": "添加连接器",
     "editTitle": "编辑连接器",
-    "close": "关闭",
     "entryLabel": "地址或命令",
     "entryHint": "粘贴 MCP 端点 URL、一条命令（如 npx -y <package>），或来自 Claude Desktop 或 Cursor 的 JSON 配置，其余信息会自动识别。",
     "entryPlaceholder": "https://example.com/mcp  或  npx -y @scope/server",
@@ -197,7 +195,6 @@
   "import": {
     "title": "导入连接器",
     "hint": "粘贴来自 Claude Desktop 或 Cursor 的 mcpServers 配置。配置中直接写出的密钥会保存到“密钥”。",
-    "close": "关闭",
     "found_other": "找到 {{count}} 个连接器",
     "unparseable_other": "（{{count}} 个无法解析）",
     "notJson": "不是有效的 JSON。",

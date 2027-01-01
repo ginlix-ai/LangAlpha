@@ -14,15 +14,6 @@ const SRC = resolve(__dirname, '../..');
 // the styles that set it; styleVariables.test.ts holds their reads to that).
 const DECLARING = [join(SRC, 'styles/tokens.css'), join(SRC, 'styles/cardStyle.css')];
 
-/**
- * `--color-*` names stamped from JS or by a library rather than declared in
- * a stylesheet. Empty today: the other JS-stamped custom properties in the app
- * (`--app-font-scale` from index.html, `--sidebar-width`, Radix's
- * `--radix-*`) are not `--color-*` and so fall outside the scan already.
- */
-const JS_STAMPED = new Set<string>();
-const JS_STAMPED_PREFIXES = ['--radix-'];
-
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.css'];
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -35,10 +26,6 @@ function walk(dir: string, out: string[] = []): string[] {
     }
   }
   return out;
-}
-
-function isAllowlisted(name: string): boolean {
-  return JS_STAMPED.has(name) || JS_STAMPED_PREFIXES.some((p) => name.startsWith(p));
 }
 
 describe('color token references', () => {
@@ -65,7 +52,7 @@ describe('color token references', () => {
         // class takes instead (`bg-(...)`).
         for (const match of line.matchAll(/(?:var)?\((--color-[\w-]+)/g)) {
           const name = match[1];
-          if (declared.has(name) || isAllowlisted(name)) continue;
+          if (declared.has(name)) continue;
           orphans.push(`${relative(SRC, file)}:${i + 1} → ${name}`);
         }
       });

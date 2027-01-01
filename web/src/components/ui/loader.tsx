@@ -1,6 +1,4 @@
 // beui.dev/components/motion/loader — trimmed to the one variant the app uses.
-// The curated pre-cleanup set lives in git history: blob 3feea2e434deede55dd8040572d7b957c83f767a
-// (was loader.reference.tsx).
 
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";

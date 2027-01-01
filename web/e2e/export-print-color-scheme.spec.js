@@ -53,12 +53,6 @@ function printDocument({ pageStyle, modalSheet = '' }) {
     </head><body><h1>Export</h1></body></html>`;
 }
 
-async function colorSchemeInPrint(page, html) {
-  await page.emulateMedia({ media: 'print' });
-  await page.setContent(html);
-  return page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
-}
-
 async function rootStylesInPrint(page, html) {
   await page.emulateMedia({ media: 'print' });
   await page.setContent(html);
@@ -70,15 +64,15 @@ async function rootStylesInPrint(page, html) {
 
 test.describe('PDF export — print color-scheme', () => {
   test('pageStyle forces the light scheme over index.html\'s dark rule', async ({ page }) => {
-    const scheme = await colorSchemeInPrint(page, printDocument({ pageStyle: PRINT_PAGE_STYLE }));
-    expect(scheme).toBe('light');
+    const { colorScheme } = await rootStylesInPrint(page, printDocument({ pageStyle: PRINT_PAGE_STYLE }));
+    expect(colorScheme).toBe('light');
   });
 
   test('negative control: without pageStyle the dark scheme wins', async ({ page }) => {
     // Proves the assertion above discriminates the fix from the bug rather than
     // passing on a document that was never dark to begin with.
-    const scheme = await colorSchemeInPrint(page, printDocument({ pageStyle: '' }));
-    expect(scheme).toBe('dark');
+    const { colorScheme } = await rootStylesInPrint(page, printDocument({ pageStyle: '' }));
+    expect(colorScheme).toBe('dark');
   });
 
   test('holds when the lazy chunk stylesheet never reaches the iframe', async ({ page }) => {
@@ -86,11 +80,11 @@ test.describe('PDF export — print color-scheme', () => {
     // anyway if the fetch fails ("unable to load a resource but will continue").
     // The modal's CSS ships in a lazy chunk under VITE_CDN_BASE, so that miss is
     // reachable in production; index.html's inline dark rule always survives.
-    const withSheet = await colorSchemeInPrint(
+    const { colorScheme: withSheet } = await rootStylesInPrint(
       page,
       printDocument({ pageStyle: PRINT_PAGE_STYLE, modalSheet: read('src/pages/ChatAgent/components/ExportPreviewModal.css') }),
     );
-    const withoutSheet = await colorSchemeInPrint(page, printDocument({ pageStyle: PRINT_PAGE_STYLE }));
+    const { colorScheme: withoutSheet } = await rootStylesInPrint(page, printDocument({ pageStyle: PRINT_PAGE_STYLE }));
     expect(withSheet).toBe('light');
     expect(withoutSheet).toBe('light');
   });

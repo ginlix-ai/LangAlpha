@@ -230,7 +230,6 @@ export function useDriveEditor(
   const change = (draft: string) => dispatch({ type: 'change', draft });
 
   return {
-    state,
     session,
     dirty,
     /** The head the session conflicts with or fell behind, once it has arrived. */

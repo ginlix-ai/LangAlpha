@@ -64,7 +64,6 @@ export function EffortSelect({
   ariaLabel,
   defaultLabel,
   efforts,
-  disabled,
   fill = false,
 }: {
   /** The stored level, '' for none. */
@@ -74,7 +73,6 @@ export function EffortSelect({
   defaultLabel: string;
   /** The levels to offer. */
   efforts: readonly string[];
-  disabled?: boolean;
   fill?: boolean;
 }) {
   const { t } = useTranslation();
@@ -85,7 +83,6 @@ export function EffortSelect({
       ariaLabel={ariaLabel}
       defaultLabel={defaultLabel}
       options={effortOptions(efforts, value).map((lv) => ({ value: lv, label: t(EFFORT_LABELS[lv]) }))}
-      disabled={disabled}
       fill={fill}
     />
   );

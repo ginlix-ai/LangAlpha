@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router';
 import { ContextOverflowPill } from '../ContextOverflowPill';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
@@ -137,10 +137,9 @@ describe('ContextOverflowPill', () => {
   });
 
   it('click navigates to default chat when no chat input is registered', () => {
-    let lastNavigatedState: unknown = null;
+    let state: unknown = null;
     function StateProbe() {
-      const search = window.history.state;
-      lastNavigatedState = search;
+      state = useLocation().state;
       return <div data-testid="probe">probe</div>;
     }
     render(
@@ -159,10 +158,7 @@ describe('ContextOverflowPill', () => {
       fireEvent.click(btn);
     });
     expect(screen.getByTestId('probe')).toBeInTheDocument();
-    // (Not asserting on `lastNavigatedState` — react-router's MemoryRouter
-    // doesn't surface state on window.history. Reaching the /chat route is
-    // sufficient evidence the navigate fired.)
-    expect(lastNavigatedState).toBeDefined();
+    expect(state).toEqual({ widgetSnapshots: [expect.objectContaining({ widget_id: SNAP.widget_id })] });
   });
 
   it('click on visible chat scrolls to it', () => {

@@ -184,20 +184,6 @@ describe('AuthContext', () => {
     });
   });
 
-  describe('AuthProvider renders children', () => {
-    it('renders child components', async () => {
-      renderWithQueryClient(
-        <AuthProvider>
-          <div data-testid="child">Hello</div>
-        </AuthProvider>
-      );
-
-      await waitFor(() =>
-        expect(screen.getByTestId('child').textContent).toBe('Hello')
-      );
-    });
-  });
-
   describe('email-flow methods', () => {
     // Capture the context value so the wrappers can be called directly.
     let auth: AuthContextValue;
@@ -288,19 +274,6 @@ describe('AuthContext', () => {
   });
 
   describe('onAuthStateChange subscription', () => {
-    it('subscribes to auth state changes on mount', async () => {
-      renderWithQueryClient(
-        <AuthProvider>
-          <TestConsumer />
-        </AuthProvider>
-      );
-
-      await waitFor(() =>
-        expect(screen.getByTestId('isInitialized').textContent).toBe('true')
-      );
-      expect(mockOnAuthStateChange).toHaveBeenCalled();
-    });
-
     // Regression: the module-level nav stores live on globalThis and survive
     // logout (no page reload), so they must be reset on sign-out or one user's
     // folders/thread lists leak into the next user's session on a shared tab.

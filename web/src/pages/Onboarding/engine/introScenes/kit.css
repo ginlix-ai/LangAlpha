@@ -18,7 +18,6 @@
   --spacing: 4px;
   --radius: 8px;
   /* skeleton lines */
-  --iv-line: rgba(255, 255, 255, 0.14);
   --iv-line-2: rgba(255, 255, 255, 0.3);
   --iv-mk-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
   --iv-ease: var(--ease-out);
@@ -34,7 +33,6 @@
 }
 
 [data-theme='light'] .intro-scene {
-  --iv-line: rgba(18, 22, 30, 0.12);
   --iv-line-2: rgba(18, 22, 30, 0.3);
   --iv-mk-shadow: 0 10px 28px rgba(18, 22, 30, 0.08);
 }
@@ -48,20 +46,11 @@
   box-shadow: var(--iv-mk-shadow);
 }
 
-/* A card on the page. `--active` is a card in use: focused, or held. */
+/* A card on the page. */
 .intro-region {
   border: 1px solid var(--color-border-muted);
   border-radius: 8px;
   background: var(--color-bg-card);
-}
-
-.intro-region--active {
-  border-color: var(--color-border-strong);
-}
-
-.intro-region--dashed {
-  border-style: dashed;
-  background: transparent;
 }
 
 /* Staggered reveal — set `--rv` per element. */

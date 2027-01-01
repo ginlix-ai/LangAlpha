@@ -160,7 +160,6 @@
   "fileChangingTryAgain": "打开编辑时这个文件正在被改动，请稍后再点一次编辑。",
   "deleteFailed": "删除失败",
   "deletePartialFail": "{{count}} 个文件删除失败",
-  "backToFileList": "返回文件列表",
   "backToAllFiles": "返回全部文件",
   "selectAllVisible": "全选",
   "selectFiles": "选择文件",

@@ -16,7 +16,6 @@ export function FallbackModelsPicker({
   selected,
   onChange,
   models,
-  filterProviders,
   metadata,
   payers,
   skipped,
@@ -24,7 +23,6 @@ export function FallbackModelsPicker({
   selected: string[]
   onChange: (models: string[]) => void
   models: Record<string, ProviderModelsData>
-  filterProviders?: string[]
   /** Optional model metadata: chips and rows print its display_name */
   metadata?: Record<string, ModelMetadataEntry>
   /** Who pays for each model. A fallback only runs on the payer of the turn
@@ -74,7 +72,6 @@ export function FallbackModelsPicker({
     const query = search.toLowerCase()
     const groups: { provider: string; displayName: string; models: string[] }[] = []
     for (const [provider, pd] of Object.entries(models)) {
-      if (filterProviders && !filterProviders.includes(provider)) continue
       const provModels = pd.models ?? []
       const filtered = provModels.filter((m) => modelMatches(m, query, metadata))
       if (filtered.length > 0) {
@@ -86,7 +83,7 @@ export function FallbackModelsPicker({
       }
     }
     return groups
-  }, [models, filterProviders, search, metadata])
+  }, [models, search, metadata])
 
   return (
     <div ref={containerRef} className="flex flex-col gap-1.5">

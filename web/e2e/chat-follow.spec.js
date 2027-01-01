@@ -69,6 +69,7 @@ function view(page) {
 }
 
 const streaming = (page) => page.locator('button[aria-label="Stop"]');
+const transcriptHeight = (page) => viewport(page).evaluate((vp) => vp.scrollHeight);
 
 test.describe('pin on send', () => {
   test.beforeEach(async ({ page }) => {
@@ -395,6 +396,20 @@ function twoSubagentsTurn() {
 /** The open subagent transcript's scroller, found by its text. */
 const SUBAGENT_SCROLLER = `[...document.querySelectorAll('.overflow-auto')].find((el) => el.clientHeight > 0 && el.textContent.includes('Finding 1:'))`;
 
+/** A long reply, six steps, then a fetch in flight until `opened` is released. */
+function stepsThenFetch() {
+  const events = paragraphs(14);
+  for (let i = 0; i < 6; i++) {
+    events.push(sseEvents.toolCalls([{ name: 'Grep', args: { pattern: `term${i}`, path: 'data' }, id: `g${i}` }]));
+    events.push({ ...sseEvents.finishToolCalls(), delayAfter: 120 });
+    events.push({ ...sseEvents.toolCallResult(`g${i}`, 'data/a.csv:1'), delayAfter: 80 });
+  }
+  events.push(sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]));
+  events.push(sseEvents.finishToolCalls());
+  events.push({ ...sseEvents.toolCallResult('w1', 'Fetched'), holdUntil: 'opened' });
+  return events;
+}
+
 test.describe('a count opened at the end of a live turn', () => {
   // Opening a row holds it where the reader clicked and lets what it opened
   // grow downward, so the end can leave the view with no scroll of theirs.
@@ -403,16 +418,7 @@ test.describe('a count opened at the end of a live turn', () => {
     await resetMockServer();
     await openThread(page, { replyScroll: 'follow' });
     await page.setViewportSize({ width: 1280, height: 720 });
-    const events = paragraphs(14);
-    for (let i = 0; i < 6; i++) {
-      events.push(sseEvents.toolCalls([{ name: 'Grep', args: { pattern: `term${i}`, path: 'data' }, id: `g${i}` }]));
-      events.push({ ...sseEvents.finishToolCalls(), delayAfter: 120 });
-      events.push({ ...sseEvents.toolCallResult(`g${i}`, 'data/a.csv:1'), delayAfter: 80 });
-    }
-    events.push(sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]));
-    events.push(sseEvents.finishToolCalls());
-    // In flight until the count is open.
-    events.push({ ...sseEvents.toolCallResult('w1', 'Fetched'), holdUntil: 'opened' });
+    const events = stepsThenFetch();
     for (let i = 0; i < 6; i++) events.push({ ...sseEvents.messageChunk(`${PARA.repeat(3)}\n\n`), delayAfter: 300 });
     // More of the reply once the reader has come back to it.
     for (let i = 0; i < 4; i++) events.push({ ...sseEvents.messageChunk(`${PARA.repeat(3)}\n\n`), delayAfter: 300, ...(i === 0 ? { holdUntil: 'rejoined' } : {}) });
@@ -422,10 +428,7 @@ test.describe('a count opened at the end of a live turn', () => {
     const zone = page.locator('[data-testid="activity-live-zone"]');
     await expect(zone).toContainText('one.example.com', { timeout: 20000 });
     await expect.poll(() => zone.locator(':scope > *').count(), { timeout: 10000 }).toBe(1);
-    const below = () => page.evaluate(() => {
-      const vp = document.querySelector('main [data-transcript-content]').closest('.overflow-auto');
-      return vp.scrollHeight - vp.scrollTop - vp.clientHeight;
-    });
+    const below = async () => (await view(page)).fromBottom;
     const pill = page.locator('.jump-to-latest-pill');
     await expect.poll(below).toBeLessThanOrEqual(AT_END);
     await expect(pill).toHaveAttribute('data-state', 'closed');
@@ -452,10 +455,9 @@ test.describe('a count opened at the end of a live turn', () => {
     await pill.click();
     await expect.poll(below).toBeLessThanOrEqual(AT_END);
     await expect(pill).toHaveAttribute('data-state', 'closed');
-    const height = () => page.evaluate(() => document.querySelector('main [data-transcript-content]').closest('.overflow-auto').scrollHeight);
-    const before = await height();
+    const before = await transcriptHeight(page);
     await releaseSSE('rejoined');
-    await expect.poll(async () => (await height()) - before, { timeout: 15000 }).toBeGreaterThan(300);
+    await expect.poll(async () => (await transcriptHeight(page)) - before, { timeout: 15000 }).toBeGreaterThan(300);
     await expect.poll(below).toBeLessThanOrEqual(NEAR_END);
     await expect(pill).toHaveAttribute('data-state', 'closed');
     await releaseSSE('followed');
@@ -469,25 +471,14 @@ test.describe('a count opened at the end of a live turn', () => {
     await resetMockServer();
     await openThread(page, { replyScroll: 'follow' });
     await page.setViewportSize({ width: 1280, height: 720 });
-    const events = paragraphs(14);
-    for (let i = 0; i < 6; i++) {
-      events.push(sseEvents.toolCalls([{ name: 'Grep', args: { pattern: `term${i}`, path: 'data' }, id: `g${i}` }]));
-      events.push({ ...sseEvents.finishToolCalls(), delayAfter: 120 });
-      events.push({ ...sseEvents.toolCallResult(`g${i}`, 'data/a.csv:1'), delayAfter: 80 });
-    }
-    events.push(sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]));
-    events.push(sseEvents.finishToolCalls());
-    events.push({ ...sseEvents.toolCallResult('w1', 'Fetched'), holdUntil: 'opened' });
+    const events = stepsThenFetch();
     for (let i = 0; i < 6; i++) events.push(sseEvents.messageChunk(`Later ${i}. ${PARA.repeat(3)}\n\n`));
     events.push({ ...sseEvents.finishStop(), holdUntil: 'landed' }, sseEvents.creditUsage());
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 20 });
     await send(page, 'Check margins');
     const zone = page.locator('[data-testid="activity-live-zone"]');
     await expect(zone).toContainText('one.example.com', { timeout: 20000 });
-    const below = () => page.evaluate(() => {
-      const vp = document.querySelector('main [data-transcript-content]').closest('.overflow-auto');
-      return vp.scrollHeight - vp.scrollTop - vp.clientHeight;
-    });
+    const below = async () => (await view(page)).fromBottom;
     const pill = page.locator('.jump-to-latest-pill');
     const count = page.locator('[id^="activity-summary-"]').last();
     await expect.poll(below).toBeLessThanOrEqual(AT_END);
@@ -767,10 +758,9 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     await pill(page).click();
     await expect.poll(async () => (await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
     await expect(pill(page)).toHaveAttribute('data-state', 'closed');
-    const height = () => page.evaluate(() => document.querySelector('main [data-transcript-content]').closest('.overflow-auto').scrollHeight);
-    const before = await height();
+    const before = await transcriptHeight(page);
     await releaseSSE('rejoined');
-    await expect.poll(height).toBeGreaterThan(before + 200);
+    await expect.poll(() => transcriptHeight(page)).toBeGreaterThan(before + 200);
     await expect.poll(async () => (await view(page)).fromBottom).toBeLessThanOrEqual(NEAR_END);
     await expect(pill(page)).toHaveAttribute('data-state', 'closed');
     await releaseSSE('done');

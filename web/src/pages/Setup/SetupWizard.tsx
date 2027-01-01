@@ -108,10 +108,6 @@ function SetupStart() {
   return <Navigate to={target.to} replace />;
 }
 
-// ---------------------------------------------------------------------------
-// SetupWizard
-// ---------------------------------------------------------------------------
-
 export default function SetupWizard() {
   const { t } = useTranslation();
   const location = useLocation();

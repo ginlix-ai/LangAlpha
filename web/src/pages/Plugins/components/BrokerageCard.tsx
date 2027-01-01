@@ -177,7 +177,7 @@ export function BrokerageCard({
   } else if (unconnected) {
     state = (
       <span className="broker-card-state">
-        <StatusDot tone="attn" />
+        <StatusDot />
         {t('plugins:brokerages.sections.signIn')}
       </span>
     );

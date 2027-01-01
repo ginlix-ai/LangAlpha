@@ -4,22 +4,24 @@ import { useOnboardingOrchestrator } from '../engine/useOnboardingOrchestrator';
 
 type Params = Parameters<typeof useOnboardingOrchestrator>[0];
 
-function run(overrides: Partial<Params> = {}) {
-  const showPageIntro = vi.fn();
-  const showWhatsNew = vi.fn();
-  const params: Params = {
+function makeParams(overrides: Partial<Params> = {}): Params {
+  return {
     isLoading: false,
     phase: 'idle',
     pathname: '/chat',
     eligibleIntroId: 'chat',
     hasUnseenWhatsNew: false,
     suppress: false,
-    showPageIntro,
-    showWhatsNew,
+    showPageIntro: vi.fn(),
+    showWhatsNew: vi.fn(),
     ...overrides,
   };
+}
+
+function run(overrides: Partial<Params> = {}) {
+  const params = makeParams(overrides);
   renderHook(() => useOnboardingOrchestrator(params));
-  return { showPageIntro, showWhatsNew };
+  return params;
 }
 
 describe('useOnboardingOrchestrator', () => {
@@ -77,16 +79,7 @@ describe('useOnboardingOrchestrator', () => {
 
   it("shows What's-New only once across re-renders (session guard)", () => {
     const showWhatsNew = vi.fn();
-    const params: Params = {
-      isLoading: false,
-      phase: 'idle',
-      pathname: '/chat',
-      eligibleIntroId: null,
-      hasUnseenWhatsNew: true,
-      suppress: false,
-      showPageIntro: vi.fn(),
-      showWhatsNew,
-    };
+    const params = makeParams({ eligibleIntroId: null, hasUnseenWhatsNew: true, showWhatsNew });
     const { rerender } = renderHook((p: Params) => useOnboardingOrchestrator(p), {
       initialProps: params,
     });
@@ -103,16 +96,7 @@ describe('useOnboardingOrchestrator', () => {
     document.body.appendChild(dialog);
 
     const showPageIntro = vi.fn();
-    const params: Params = {
-      isLoading: false,
-      phase: 'idle',
-      pathname: '/chat',
-      eligibleIntroId: 'chat',
-      hasUnseenWhatsNew: false,
-      suppress: false,
-      showPageIntro,
-      showWhatsNew: vi.fn(),
-    };
+    const params = makeParams({ showPageIntro });
     const { rerender } = renderHook((p: Params) => useOnboardingOrchestrator(p), {
       initialProps: params,
     });

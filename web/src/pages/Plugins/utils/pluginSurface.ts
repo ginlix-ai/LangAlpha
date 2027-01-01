@@ -39,14 +39,6 @@ export function hasLifecycle(plugin: SourceShape): boolean {
   return !isBundled(plugin);
 }
 
-/** The i18n key for how this package got here. */
-export function sourceLabelKey(plugin: SourceShape): string {
-  if (isBundled(plugin)) return 'plugins:card.sourceBundled';
-  return plugin.source_type === 'zip'
-    ? 'plugins:card.sourceZip'
-    : 'plugins:card.sourceRemote';
-}
-
 /**
  * The mark a package draws, and the glyph it falls back to.
  *

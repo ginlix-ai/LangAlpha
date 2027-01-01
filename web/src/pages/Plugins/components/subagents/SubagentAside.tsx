@@ -244,7 +244,7 @@ function PresetMenu({ view, write }: Pick<AsideProps, 'view' | 'write'>) {
               <span className="flex min-w-0 flex-col">
                 <span>{t(preset.label)}</span>
                 <span className="text-[0.6875rem]" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {toolsSummary(t, preset.tools, locale)}
+                  {toolsSummary(t, preset.tools)}
                 </span>
               </span>
               {on && <Check className="ml-auto h-4 w-4" />}
@@ -402,7 +402,7 @@ export function ToolsBlock(props: AsideProps) {
     ? t('plugins:subagents.filesAlwaysOn')
     : sameTools(view.tools, base.tools)
       ? t('plugins:subagents.toolsSameAsBase')
-      : t('plugins:subagents.toolsBaseDiffers', { base: baseSide(t, view, toolsSummary(t, base.tools, locale)) });
+      : t('plugins:subagents.toolsBaseDiffers', { base: baseSide(t, view, toolsSummary(t, base.tools)) });
 
   return (
     <DetailAsideBlock title={t('plugins:subagents.tools')} side={<PresetMenu view={view} write={write} />}>
