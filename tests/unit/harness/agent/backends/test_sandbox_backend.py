@@ -25,6 +25,7 @@ from deepagents.backends.protocol import (
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.core.paths import WorkspaceLayout
 from harness.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.grep_render import GrepLine
 from harness.core.sandbox.search_found import GlobListing, GrepFound
 
 
@@ -407,14 +408,13 @@ class TestAgrep:
     @pytest.mark.asyncio
     async def test_matches_parsed_into_GrepResult(self, sandbox, backend):
         sandbox.agrep_content.return_value = GrepFound([
-            {"path": "/home/workspace/a.py", "line": 5, "text": "hit"},
+            GrepLine("/home/workspace/a.py:5:hit", "/home/workspace/a.py"),
         ])
         result = await backend.agrep("pattern", path="/home/workspace")
         assert isinstance(result, GrepResult)
         assert result.error is None
         assert len(result.matches) == 1
-        assert result.matches[0]["path"] == "/home/workspace/a.py"
-        assert result.matches[0]["line"] == 5
+        assert result.matches[0] == {"path": "/home/workspace/a.py", "line": 5, "text": "hit"}
 
     @pytest.mark.asyncio
     async def test_empty_matches_returns_empty_list(self, sandbox, backend):
@@ -555,27 +555,9 @@ class TestAexecute:
 
 
 class TestPathHelpers:
-    def test_normalize_path_delegates(self, sandbox, backend):
-        sandbox.normalize_path.return_value = "/home/workspace/x"
-        assert backend.normalize_path("x") == "/home/workspace/x"
-        sandbox.normalize_path.assert_called_with("x")
-
-    def test_virtualize_path_delegates(self, sandbox, backend):
-        sandbox.virtualize_path.return_value = "/x"
-        assert backend.virtualize_path("/home/workspace/x") == "/x"
-
     def test_validate_path_delegates(self, sandbox, backend):
         sandbox.validate_path.return_value = False
         assert backend.validate_path("/etc") is False
-
-    def test_filesystem_config_delegates(self, sandbox, backend):
-        assert backend.filesystem_config is sandbox.config.filesystem
-
-    def test_sandbox_id_returns_raw_attribute(self, sandbox, backend):
-        assert backend.sandbox_id == "sbx-abc123"
-
-    def test_skills_manifest_returns_raw(self, sandbox, backend):
-        assert backend.skills_manifest == {"skills": {}}
 
     def test_a_write_resolves_against_the_turns_workspace(self, sandbox, backend):
         """One backend serves a session, so the tier decision cannot be frozen
@@ -584,14 +566,14 @@ class TestPathHelpers:
         sandbox.normalize_path.side_effect = (
             lambda p: f"/home/workspace/proj-a/{p}"
         )
-        assert backend._normalize_path(
+        assert backend.normalize_path(
             f"{WorkspaceLayout.THREADS_DIR}/abcd1234/evicted.md"
         ) == f"/home/workspace/proj-a/{WorkspaceLayout.THREADS_DIR}/abcd1234/evicted.md"
 
     def test_a_pinned_root_keeps_its_own_base(self, sandbox):
         pinned = SandboxBackend(sandbox, "/home/workspace/proj-b")
         sandbox.normalize_path.side_effect = AssertionError
-        assert pinned._normalize_path("out.md") == "/home/workspace/proj-b/out.md"
+        assert pinned.normalize_path("out.md") == "/home/workspace/proj-b/out.md"
 
     @pytest.mark.parametrize(
         "spelling",
@@ -609,7 +591,7 @@ class TestPathHelpers:
         pinned = SandboxBackend(sandbox, "/home/workspace/proj-b")
         sandbox.normalize_path.side_effect = AssertionError
         assert (
-            pinned._normalize_path(spelling)
+            pinned.normalize_path(spelling)
             == "/home/workspace/proj-a/.agents/tools/yf_price.py"
         )
 
