@@ -5,39 +5,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
+import { buildStream } from './streamHarness';
 
-type Processor = Parameters<typeof createStreamEventProcessor>;
-
-function setup() {
-  const rt = {
-    setMessages: vi.fn(),
-    queueMessages: vi.fn(),
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    onBrowserUse: vi.fn(),
-    subagentHistory: { toolCalls: new Map() },
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: null },
-    pendingAnalystBackfillRef: { current: new Map() },
-  };
-  const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn() };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    'a1',
-    refs as Processor[3],
-    () => null,
-  );
-  return { rt, process };
-}
+const setup = () => buildStream({ rt: { onBrowserUse: vi.fn() } });
 
 const call = (id: string, command: string, extra: Record<string, unknown> = {}, agent?: string) => ({
   event: 'tool_calls',

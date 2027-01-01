@@ -8,13 +8,10 @@
  * one that fired changed state on the server. The rows are the fold's
  * (`steeringDelivery.test.ts`); this pins the stream around it.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SteeringDeliveredEntry } from '@/types/sse';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
+import { buildStream, liveBubble } from './streamHarness';
 
 // Neutral placeholder ticker and made-up prices only.
 const NOTICE = {
@@ -36,52 +33,21 @@ const AS_WAKEUP = {
 };
 
 function setup(extra: Array<Record<string, unknown>> = []) {
-  let messages = [
-    { id: 'u0', role: 'user', content: 'watch ACME', turnIndex: 0 },
-    {
-      id: 'a1',
-      role: 'assistant',
-      content: '',
-      isStreaming: true,
-      turnIndex: 0,
-      contentSegments: [],
-      reasoningProcesses: {},
-      toolCallProcesses: { tc1: { isInProgress: true, isComplete: false } },
+  const stream = buildStream({
+    messages: [
+      { id: 'u0', role: 'user', content: 'watch ACME', turnIndex: 0 },
+      liveBubble('a1', { turnIndex: 0, toolCallProcesses: { tc1: { isInProgress: true, isComplete: false } } }),
+      ...extra,
+    ],
+    refs: {
+      contentOrderCounterRef: { current: 4 },
+      currentToolCallIdRef: { current: 'tc1' },
+      steeringAtOrderRef: { current: 7 },
     },
-    ...extra,
-  ] as unknown as ChatMessage[];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    currentMessageRef: { current: 'a1' as string | null },
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    pendingAnalystBackfillRef: { current: new Map() },
-  };
-  const deps = { clearModelStatus: () => {}, refreshMarketWatch: vi.fn(), refreshWakeups: vi.fn() };
-  const refs = {
-    contentOrderCounterRef: { current: 4 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: 'tc1' as string | null },
-    subagentStateRefs: {},
-    steeringAtOrderRef: { current: 7 as number | null },
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    'a1',
-    refs as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
+  });
   const deliver = (entries: SteeringDeliveredEntry[]) =>
-    process({ event: 'steering_delivered', messages: entries } as unknown as SSEEvent);
-  return { rt, deps, refs, process, deliver, read: () => messages as unknown as Array<Record<string, unknown>> };
+    stream.process({ event: 'steering_delivered', messages: entries } as unknown as SSEEvent);
+  return { ...stream, deliver };
 }
 
 describe('live: a price alert the turn took in', () => {

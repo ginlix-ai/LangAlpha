@@ -18,31 +18,7 @@ import { ProjectedSegments } from '../messageList/__tests__/projected';
 // ---------------------------------------------------------------------------
 
 vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
-vi.mock('@/lib/framer', async () => {
-  const React = await vi.importActual<typeof import('react')>('react');
-  const FRAMER_ONLY_PROPS = new Set([
-    'initial', 'animate', 'exit', 'transition', 'variants',
-    'whileHover', 'whileTap', 'whileInView', 'layout', 'layoutId',
-    'onAnimationComplete', 'onAnimationStart',
-  ]);
-  const createEl = React.createElement as (type: unknown, props?: unknown, ...children: unknown[]) => React.ReactElement;
-  const make = (Comp: React.ElementType | string) =>
-    function MotionStub({ children, ...props }: { children?: React.ReactNode } & Record<string, unknown>) {
-      const domProps: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(props)) {
-        if (!FRAMER_ONLY_PROPS.has(k)) domProps[k] = v;
-      }
-      return createEl(Comp, domProps, children);
-    };
-  return {
-    motion: new Proxy({} as Record<string, unknown>, {
-      get: (_target, key: string) => (key === 'create' ? make : make(key)),
-    }),
-    AnimatePresence: ({ children }: { children?: React.ReactNode }) =>
-      React.createElement(React.Fragment, null, children),
-    animate: () => ({ stop: () => {} }),
-  };
-});
+vi.mock('@/lib/framer', async () => (await import('./chatViewHarness')).framerMock());
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({

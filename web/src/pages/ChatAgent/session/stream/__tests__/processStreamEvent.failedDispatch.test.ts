@@ -5,59 +5,27 @@
  * thread the run may have started on. Without either written, the card waits
  * on "Starting…" for a run that never comes.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { AssistantMessage, ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
-
-const BUBBLE = 'a0';
+import { buildStream } from './streamHarness';
 
 function setup() {
-  // What the approve click leaves: approved, its call awaiting a result.
-  let messages: ChatMessage[] = [{
-    id: BUBBLE,
-    role: 'assistant',
-    analystProposals: {
-      'int-1': { status: 'approved', question: 'Job', workspace_name: 'NVDA', tool_call_id: 'call-1' },
-    },
-  } as unknown as ChatMessage];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
   const backfill = new Map([['call-1', 'int-1']]);
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    pendingAnalystBackfillRef: { current: backfill },
-    subagentHistory: { toolCalls: new Map() },
-  };
-  const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn() };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    'a1',
-    refs as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
+  const { process, bubble } = buildStream({
+    // What the approve click leaves: approved, its call awaiting a result.
+    messages: [{
+      id: 'a0',
+      role: 'assistant',
+      analystProposals: {
+        'int-1': { status: 'approved', question: 'Job', workspace_name: 'NVDA', tool_call_id: 'call-1' },
+      },
+    }],
+    rt: { pendingAnalystBackfillRef: { current: backfill } },
+  });
   const raw = (content: string) =>
     process({ event: 'tool_call_result', tool_call_id: 'call-1', content } as SSEEvent);
   const result = (content: Record<string, unknown>) => raw(JSON.stringify(content));
-  const card = () =>
-    ((messages.find((m) => m.id === BUBBLE) as unknown as AssistantMessage)
-      .analystProposals as unknown as Record<string, Record<string, unknown>>)['int-1'];
+  const card = () => (bubble('a0').analystProposals as Record<string, Record<string, unknown>>)['int-1'];
   return { raw, result, card, backfill };
 }
 

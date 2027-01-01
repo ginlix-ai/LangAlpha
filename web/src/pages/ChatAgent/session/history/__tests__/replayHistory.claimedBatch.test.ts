@@ -18,19 +18,8 @@ vi.mock('../../../utils/api', () => ({
 }));
 
 import { loadConversationHistory } from '../replayHistory';
+import { OPENING_TURN, TAIL_INTERRUPT, allCards } from './batchFixtures';
 import { buildRuntime, makeDeps, replayOf } from './replayHarness';
-
-const ARGS = { acc_id: '12345678', code: 'US.AAPL', side: 'BUY', qty: '1' };
-
-const ACTION_REQUESTS = [
-  { name: 'mcp__moomoo__trading_order_place', args: ARGS },
-  { name: 'mcp__moomoo__trading_order_place', args: { ...ARGS, code: 'US.MSFT' } },
-];
-
-const OPENING_TURN = {
-  event: 'user_message',
-  data: { thread_id: 'thread-1', turn_index: 0, content: 'Place both orders' },
-};
 
 /** The live resume: no run_id, so it is still running and its claim is trusted. */
 const LIVE_RESUME = {
@@ -42,19 +31,6 @@ const LIVE_RESUME = {
     metadata: { hitl_interrupt_ids: ['int-1'] },
   },
 };
-
-/** The tip copy: appended once at the end of a checkpoint replay, unplaced. */
-const TAIL_INTERRUPT = {
-  event: 'interrupt',
-  data: { thread_id: 'thread-1', interrupt_id: 'int-1', action_requests: ACTION_REQUESTS },
-};
-
-function allCards(messages: ChatMessage[]) {
-  return Object.fromEntries(
-    (messages.filter((m) => m.role === 'assistant') as unknown as AssistantMessage[])
-      .flatMap((b) => Object.entries(b.toolApprovals || {})),
-  ) as Record<string, { status?: string }>;
-}
 
 function approvalSegments(messages: ChatMessage[]) {
   return (messages.filter((m) => m.role === 'assistant') as unknown as AssistantMessage[])

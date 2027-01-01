@@ -6,12 +6,9 @@
  * opened. The row is keyed on the turn as replay keys it, so a replay and an
  * attach draw one row between them.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
+import { buildStream, liveBubble } from './streamHarness';
 
 // Neutral placeholder ticker and made-up prices only.
 const NOTICE = {
@@ -32,46 +29,17 @@ const AS_WAKEUP = {
 };
 
 function setup(extra: Array<Record<string, unknown>> = []) {
-  let messages = [
-    { id: 'u0', role: 'user', content: 'watch ACME', turnIndex: 0, isHistory: true },
-    { id: 'h0', role: 'assistant', content: 'Watching.', turnIndex: 0, isHistory: true },
-    ...extra,
-    { id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 1, contentSegments: [] },
-  ] as unknown as ChatMessage[];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    setComputerWait: vi.fn(),
-    currentMessageRef: { current: 'a1' as string | null },
-    currentRunIdRef: { current: null as string | null },
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    lastEventIdRef: { current: null },
-    nextSummaryOwedRef: { current: false },
-    threadIdRef: { current: 'thread-1' },
-  };
-  const deps = { refreshClaudeCodePlan: vi.fn(), clearModelStatus: () => {}, refreshMarketWatch: vi.fn(), refreshWakeups: vi.fn(), refreshWorkspaceFolder: null };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    'a1',
-    refs as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
-  const metadata = (extra: Record<string, unknown> = {}) =>
-    process({ event: 'metadata', thread_id: 'thread-1', run_id: 'run-wake', turn_index: 1, ...extra } as SSEEvent);
-  return { process, metadata, deps, read: () => messages as unknown as Array<Record<string, unknown>> };
+  const stream = buildStream({
+    messages: [
+      { id: 'u0', role: 'user', content: 'watch ACME', turnIndex: 0, isHistory: true },
+      { id: 'h0', role: 'assistant', content: 'Watching.', turnIndex: 0, isHistory: true },
+      ...extra,
+      liveBubble('a1', { turnIndex: 1 }),
+    ],
+  });
+  const metadata = (fields: Record<string, unknown> = {}) =>
+    stream.process({ event: 'metadata', thread_id: 'thread-1', run_id: 'run-wake', turn_index: 1, ...fields } as SSEEvent);
+  return { ...stream, metadata };
 }
 
 describe('live: a wake turn attached to its run', () => {

@@ -6,47 +6,13 @@
  * main agent.
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
+import { buildStream } from './streamHarness';
 
 function setup() {
   const setTurnStatus = vi.fn();
-  let messages = [{ id: 'a1', role: 'assistant', content: '', contentSegments: [] }] as unknown as ChatMessage[];
-  const rt = {
-    setMessages: (updater: (prev: ChatMessage[]) => ChatMessage[]) => { messages = updater(messages); },
-    queueMessages: vi.fn(),
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    setTurnStatus,
-    lastEventIdRef: { current: null },
-    currentRunIdRef: { current: null },
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    currentMessageRef: { current: 'a1' },
-    threadId: 'thread-1',
-    threadIdRef: { current: 'thread-1' },
-    pendingAnalystBackfillRef: { current: new Map() },
-  };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    steeringAtOrderRef: { current: null },
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    { clearModelStatus: () => {}, refreshClaudeCode: vi.fn() } as unknown as Processor[1],
-    'a1',
-    refs as unknown as Processor[3],
-    () => null,
-  );
-  const notices = () => (messages[0] as unknown as { contentSegments: Array<Record<string, unknown>> })
-    .contentSegments.filter((s) => s.type === 'notification');
+  const { process, bubble } = buildStream({ rt: { setTurnStatus } });
+  const notices = () => (bubble().contentSegments as Array<Record<string, unknown>>).filter((s) => s.type === 'notification');
   return { process, setTurnStatus, notices };
 }
 

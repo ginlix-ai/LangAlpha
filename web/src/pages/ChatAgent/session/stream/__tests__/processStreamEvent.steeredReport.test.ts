@@ -5,49 +5,21 @@
  * it must not spend the boundary that steer's acceptance set. The rows are
  * the fold's (`steeringDelivery.test.ts`); this pins the stream around it.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { ReportSource } from '@/types/api';
 import type { ChatMessage, UserMessage } from '@/types/chat';
 import type { SteeringDeliveredEntry } from '@/types/sse';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
+import { buildStream } from './streamHarness';
 
 const TASK: ReportSource = { kind: 'task', task_id: 'k3', display_id: 'Task-k3', description: 'Pull filings', failed: false };
 
 function setup(initial: ChatMessage[]) {
-  let messages = initial;
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
   const steeringAtOrderRef = { current: 7 as number | null };
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    currentMessageRef: { current: 'a1' },
-  };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    steeringAtOrderRef,
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    { clearModelStatus: () => {} } as unknown as Processor[1],
-    'a1',
-    refs as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
+  const { process, read } = buildStream({ messages: initial as unknown as Record<string, unknown>[], refs: { steeringAtOrderRef } });
   const deliver = (entries: SteeringDeliveredEntry[]) =>
     process({ event: 'steering_delivered', messages: entries } as unknown as SSEEvent);
-  return { deliver, process, steeringAtOrderRef, messages: () => messages };
+  return { deliver, process, steeringAtOrderRef, messages: read };
 }
 
 const user = (id: string, extra: Partial<UserMessage> = {}): UserMessage => ({

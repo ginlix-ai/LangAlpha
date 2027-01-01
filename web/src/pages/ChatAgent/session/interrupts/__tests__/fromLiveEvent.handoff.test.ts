@@ -4,41 +4,17 @@
  * the live interrupt has to carry both there, or a costly level is approved
  * unseen.
  */
-import { describe, it, expect, vi } from 'vitest';
-import type { AssistantMessage, ChatMessage } from '@/types/chat';
+import { describe, it, expect } from 'vitest';
+import type { AssistantMessage } from '@/types/chat';
 
 import { projectLiveInterrupt } from '../fromLiveEvent';
-import { createAnswerBoard } from '../answerBoard';
-import { createPauseSlot } from '../pauseSlot';
-import type { StreamRuntime } from '../../runtime';
-import type { SSEEvent, StreamProcessorRefs } from '../../types';
-
-const ref = <T,>(current: T) => ({ current });
-
-function build(messages: ChatMessage[]) {
-  let current = messages;
-  const setMessages = ((updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    current = updater(current);
-  }) as StreamRuntime['setMessages'];
-  const rt = {
-    setMessages,
-    pause: createPauseSlot(
-      vi.fn(),
-      createAnswerBoard({ pendingIds: ref(new Set<string>()), sessionEpoch: ref(0), setMessages }),
-    ),
-    currentRunIdRef: ref<string | null>('run-1'),
-    renderedInterruptIdsRef: ref(new Set<string>()),
-  } as unknown as StreamRuntime;
-  const refs = { contentOrderCounterRef: ref(0) } as unknown as StreamProcessorRefs;
-  return { rt, refs, read: () => current };
-}
+import type { SSEEvent } from '../../types';
+import { bubble, buildLive } from './liveInterruptHarness';
 
 describe('a hand-off asking for approval', () => {
   // Stored threads, and a server of the current release, send `ptc_agent`.
   it.each(['delegate_to_analyst', 'ptc_agent'])('reads %s as a hand-off card carrying its model and effort', (type) => {
-    const { rt, refs, read } = build([
-      { id: 'a-1', role: 'assistant', content: '', contentSegments: [] } as unknown as ChatMessage,
-    ]);
+    const { rt, refs, read } = buildLive([bubble('a-1')]);
     const destination = { model: 'deepseek-flash', effort: 'low' };
     const event = {
       type: 'interrupt',

@@ -6,65 +6,21 @@
  * each path was captured, and the turn's bubbles keep that copy, as a reload
  * of the turn shows it.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
-
-const bubble = (id: string, turnIndex: number) => ({
-  id, role: 'assistant', content: '', isStreaming: id === 'live', turnIndex, contentSegments: [],
-  reasoningProcesses: {}, toolCallProcesses: {},
-}) as unknown as ChatMessage;
+import { buildStream, liveBubble } from './streamHarness';
 
 function setup() {
-  let messages: ChatMessage[] = [
-    bubble('earlier', 2),
-    { id: 'ask', role: 'user', content: 'fix the title', turnIndex: 3 } as unknown as ChatMessage,
-    bubble('dropped', 3),
-    bubble('live', 3),
-  ];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    threadId: 'thread-1',
-    setThreadId: vi.fn(),
-    pendingAnalystBackfillRef: { current: new Map() },
-    subagentHistory: { toolCalls: new Map() },
-    setTokenUsage: vi.fn(),
-    setNextSummary: vi.fn(),
-    setComputerWait: vi.fn(),
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    nextSummaryOwedRef: { current: false },
-    t: (k: string) => k,
-  };
-  const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshClaudeCodePlan: vi.fn() };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect: false,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    'live',
-    refs as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
-  const captured = (id: string) =>
-    (messages.find((m) => m.id === id) as unknown as Record<string, unknown>).capturedImages;
-  return { process, captured };
+  const { process, bubble } = buildStream({
+    live: 'live',
+    messages: [
+      liveBubble('earlier', { isStreaming: false, turnIndex: 2 }),
+      { id: 'ask', role: 'user', content: 'fix the title', turnIndex: 3 },
+      liveBubble('dropped', { isStreaming: false, turnIndex: 3 }),
+      liveBubble('live', { turnIndex: 3 }),
+    ],
+  });
+  return { process, captured: (id: string) => bubble(id).capturedImages };
 }
 
 const IMAGES = { 'charts/drop_cn.png': 'https://cdn.example/response-images/t/0e2d/drop_cn.png' };

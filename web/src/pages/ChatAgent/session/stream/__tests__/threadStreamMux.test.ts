@@ -267,33 +267,24 @@ describe('ThreadStreamMux (v2 contract client)', () => {
     mux.detach();
   }, 15000);
 
-  it("task outcome is the latest live run's, even when a predecessor drain closes last", async () => {
+  // The later-started run settles first and its closure is held back while the
+  // predecessor's backlog drains, but its outcome must still win.
+  it.each([
+    { shape: 'a live successor of a draining predecessor', first: 'drain', second: 'replay' },
+    // Post-outage: both runs settled while disconnected, so liveness can't
+    // order them, run start must.
+    { shape: 'two drains, both settled before a reconnect', first: 'drain', second: 'drain' },
+    // A seeded-open predecessor with a large replay backlog, and its successor
+    // announced after it.
+    { shape: 'two live runs', first: 'replay', second: 'replay' },
+  ])("the later-started run's outcome wins when its predecessor closes last: $shape", async ({ first, second }) => {
     const tid = freshThread();
     const { sink, closures } = makeSink();
     const mux = new ThreadStreamMux(tid);
     mux.attach(sink);
     const c = await connected(1);
-    c.push(chanOpen('rA', 'task:t1', 'drain', 1000));
-    c.push(chanOpen('rB', 'task:t1', 'replay', 2000));
-    // Short successor settles first; its closure is suppressed while the
-    // predecessor backlog drains — but its outcome must still win.
-    c.push(chanClose('rB', 'terminal', { outcome: 'cancelled' }));
-    expect(closures).toEqual([]);
-    c.push(chanClose('rA', 'terminal', { outcome: 'completed' }));
-    expect(closures).toEqual([{ taskId: 't1', outcome: 'cancelled' }]);
-    mux.detach();
-  });
-
-  it("start order decides the outcome when every channel is a drain (reconnect after both settled)", async () => {
-    const tid = freshThread();
-    const { sink, closures } = makeSink();
-    const mux = new ThreadStreamMux(tid);
-    mux.attach(sink);
-    const c = await connected(1);
-    // Post-outage shape: both runs settled while disconnected, so both
-    // re-open as drain — liveness can't order them, run start must.
-    c.push(chanOpen('rA', 'task:t1', 'drain', 1000));
-    c.push(chanOpen('rB', 'task:t1', 'drain', 2000));
+    c.push(chanOpen('rA', 'task:t1', first, 1000));
+    c.push(chanOpen('rB', 'task:t1', second, 2000));
     c.push(chanClose('rB', 'terminal', { outcome: 'cancelled' }));
     expect(closures).toEqual([]);
     c.push(chanClose('rA', 'terminal', { outcome: 'completed' }));
@@ -413,25 +404,6 @@ describe('ThreadStreamMux (v2 contract client)', () => {
     await connected(1); // …and the loop reconnects on its own
     m401.detach();
   }, 15000);
-
-  it("a later-started live run's outcome wins even when the predecessor's backlog closes last", async () => {
-    const tid = freshThread();
-    const { sink, closures } = makeSink();
-    const mux = new ThreadStreamMux(tid);
-    mux.attach(sink);
-    const c = await connected(1);
-    // Both channels are LIVE (e.g. a seeded-open predecessor with a large
-    // replay backlog, and its successor announced after it). Batched reads
-    // let the short successor close first; the predecessor's stale outcome
-    // must not overwrite it when its backlog finally drains.
-    c.push(chanOpen('rA', 'task:t1', 'replay', 1000));
-    c.push(chanOpen('rB', 'task:t1', 'replay', 2000));
-    c.push(chanClose('rB', 'terminal', { outcome: 'cancelled' }));
-    expect(closures).toEqual([]); // predecessor still draining
-    c.push(chanClose('rA', 'terminal', { outcome: 'completed' }));
-    expect(closures).toEqual([{ taskId: 't1', outcome: 'cancelled' }]);
-    mux.detach();
-  });
 
   it('thread-scoped resync_required asks the sink to reload; chan-scoped does not', async () => {
     const tid = freshThread();
