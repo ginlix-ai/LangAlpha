@@ -177,10 +177,6 @@ class MemberContextMiddleware(AgentMiddleware):
     def _failed(self) -> str:
         return f"ERROR: reading {self.member.shown_name}'s memory failed. Try again."
 
-    def wrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
-
     async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         mount = self._mount
         if mount is None:
@@ -231,14 +227,6 @@ class MemberContextMiddleware(AgentMiddleware):
             status=getattr(result, "status", "success"),
             additional_kwargs={MEMBER_READ_KEY: read.as_dict()},
         )
-
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
 
     async def awrap_model_call(
         self,

@@ -44,20 +44,6 @@ class CodeValidationMiddleware(AgentMiddleware):
                 )
         return None
 
-    def wrap_tool_call(self, request, handler):
-        tool_name = request.tool_call.get("name", "")
-        if tool_name == "ExecuteCode":
-            args = request.tool_call.get("args", {})
-            code = args.get("code", "")
-            warning = self._check_code(code)
-            if warning:
-                return ToolMessage(
-                    content=warning,
-                    tool_call_id=request.tool_call["id"],
-                    status="error",
-                )
-        return handler(request)
-
     async def awrap_tool_call(self, request, handler):
         tool_name = request.tool_call.get("name", "")
         if tool_name == "ExecuteCode":
