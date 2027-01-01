@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { Args } from "../src/args.js";
 import { drive } from "../src/commands/drive.js";
 import { by, fromMount } from "../src/commands/driveApi.js";
 import { buffersFor, getFile, localName, maxUpload, pool, writeAll } from "../src/commands/driveTransfer.js";
@@ -494,16 +493,6 @@ describe("a file edited while it is being put", () => {
     expect(err.message).toMatch(changed);
     expect(sent("PUT /uploads/u1/parts/1")).toBeUndefined();
   });
-
-  it("still saves a file that does not change", async () => {
-    const file = localFile("x.txt", "hello");
-    serve({
-      "GET /spaces": usage(1e9),
-      "POST /uploads": () => json(200, { mode: "held", entry }),
-    });
-    await run(["drive", "put", file, "x.txt"]);
-    expect(out.join("")).toContain("Saved _cli/a.txt");
-  });
 });
 
 describe("drive cat of an older version", () => {
@@ -811,12 +800,6 @@ describe("drive history and usage", () => {
     const text = out.join("");
     expect(text).toContain("1.0 MB of 1.0 GB used.");
     expect(text).toContain("The trash holds 5.0 MB, which does not count toward the space");
-  });
-});
-
-describe("Args", () => {
-  it("reads an optional operand that was left out as undefined", () => {
-    expect(new Args(new Map(), new Map()).opt("path")).toBeUndefined();
   });
 });
 

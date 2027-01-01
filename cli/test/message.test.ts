@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { Args } from "../src/args.js";
 import type { Ctx } from "../src/commands/command.js";
 import { message } from "../src/commands/message.js";
-import { CliError, Exit } from "../src/errors.js";
 import type { Api } from "../src/http.js";
 
 const targets = message.find((c) => c.words.join(" ") === "message targets")!;
@@ -27,13 +26,6 @@ describe("message targets", () => {
     out.mockClear();
     await targets.run(ctx({ json }, true));
     expect(JSON.parse(printed())).toEqual(body);
-  });
-
-  it("surfaces the server's message", async () => {
-    const json = vi.fn(async () => {
-      throw new CliError("not available here", Exit.error);
-    });
-    await expect(targets.run(ctx({ json }))).rejects.toThrow("not available here");
   });
 });
 

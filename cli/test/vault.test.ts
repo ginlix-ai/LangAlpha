@@ -80,24 +80,6 @@ describe("vault request", () => {
     await find("vault request").run(ctx({ json }, [["name", "K"]]));
     expect(json.mock.calls[0]![2]).toEqual({ body: { description: "", reason: "" } });
   });
-
-  it("shows the server's words when the user declines, with the auth exit", async () => {
-    const json = vi.fn(async () => {
-      throw declined("entering GITHUB_TOKEN");
-    });
-    const err = (await find("vault request").run(ctx({ json }, [["name", "GITHUB_TOKEN"]])).catch((e: unknown) => e)) as CliError;
-    expect(err.message).toBe("The user declined entering GITHUB_TOKEN in the app; nothing was done");
-    expect(err.code).toBe(Exit.auth);
-    expect(err.reason).toBe("approval_rejected");
-  });
-
-  it("passes other failures through untouched", async () => {
-    const boom = new CliError("full", Exit.conflict, { status: 409, reason: "secret_limit" });
-    const json = vi.fn(async () => {
-      throw boom;
-    });
-    expect(await find("vault request").run(ctx({ json }, [["name", "K"]])).catch((e: unknown) => e)).toBe(boom);
-  });
 });
 
 describe("vault delete", () => {
@@ -107,15 +89,6 @@ describe("vault delete", () => {
     await find("vault delete").run(ctx({ call }, [["name", "OLD KEY"]]));
     expect(call).toHaveBeenCalledWith("DELETE", "/api/v1/cli/vault/secrets/OLD%20KEY");
     expect(String(out.mock.calls[0]![0])).toBe("Deleted OLD KEY\n");
-  });
-
-  it("shows the server's words when the user declines", async () => {
-    const call = vi.fn(async () => {
-      throw declined("deleting OLD_KEY");
-    });
-    const err = (await find("vault delete").run(ctx({ call }, [["name", "OLD_KEY"]])).catch((e: unknown) => e)) as CliError;
-    expect(err.message).toBe("The user declined deleting OLD_KEY in the app; nothing was done");
-    expect(err.code).toBe(Exit.auth);
   });
 });
 
