@@ -2,6 +2,7 @@ import React, { type ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryKeys';
 
 // Enable platform auth code path (AuthProvider checks VITE_HOST_MODE)
 // Must be set before the dynamic import below.
@@ -376,6 +377,27 @@ describe('AuthContext', () => {
 
       await waitFor(() => expect(mockAdopt).toHaveBeenCalledWith(session));
       expect(mockPublishSession).not.toHaveBeenCalledWith(session);
+    });
+
+    it('syncs each account that signs in, and drops an answer for the one that left', async () => {
+      const answers: Record<string, (row: object) => void> = {};
+      vi.stubGlobal('fetch', vi.fn((_url: string, init: { headers: { Authorization: string } }) => new Promise((resolve) => {
+        answers[init.headers.Authorization] = (preferences) => resolve({ ok: true, json: async () => ({ preferences }) });
+      })));
+      const queryClient = new QueryClient();
+      render(<QueryClientProvider client={queryClient}><AuthProvider><TestConsumer /></AuthProvider></QueryClientProvider>);
+      await waitFor(() => expect(mockOnAuthStateChange).toHaveBeenCalled());
+      const handler = mockOnAuthStateChange.mock.calls[0][0] as (event: string, session: unknown) => void;
+      const signIn = (id: string) => act(async () => {
+        mockGeneration += 1;
+        handler('SIGNED_IN', { user: { id }, access_token: id });
+      });
+      await signIn('a');
+      await signIn('b');
+      await act(async () => answers['Bearer b']({ of: 'b' }));
+      await act(async () => answers['Bearer a']({ of: 'a' }));
+      expect(queryClient.getQueryData(queryKeys.user.preferences())).toEqual({ of: 'b' });
+      vi.unstubAllGlobals();
     });
 
     it('wipes the cache on sign-out', async () => {
