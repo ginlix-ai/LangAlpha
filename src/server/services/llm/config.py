@@ -9,7 +9,6 @@ is ``user_models``.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from harness.agent.roles import AgentRole
@@ -227,18 +226,11 @@ def deployment_serves_default() -> bool:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class ModelSelection:
-    """Which model this turn runs, and the ``LLMConfig`` field that named it."""
-
-    effective_model: str
-    model_field: str
-
-
 def select_model(
     config, model_pref: dict, slot: str, request_model: str | None
-) -> ModelSelection:
-    """Settle this turn's model and the other slots that follow from it.
+) -> str:
+    """Settle this turn's model, which it returns, and the other slots that
+    follow from it.
 
     Priority is per-request > user preference > deployment default; slot picks
     which config field and preference key that means (see ``_SLOT_MODEL_MAP``).
@@ -319,10 +311,7 @@ def select_model(
     if config.llm.fallback:
         config.llm.fallback = config.llm.fallbacks_for(None)
 
-    return ModelSelection(
-        effective_model=slot_model(config.llm, slot),
-        model_field=model_field,
-    )
+    return slot_model(config.llm, slot)
 
 
 async def gate_models_by_plan(
@@ -506,7 +495,7 @@ async def require_runnable_default(
 
 
 def apply_policy_to_roles(
-    config, model_pref: dict, selection: ModelSelection, slot: str, *, policy: Policy,
+    config, model_pref: dict, effective: str, slot: str, *, policy: Policy,
 ) -> None:
     """Hold every model the turn's config names to the policy, in place.
 
@@ -520,7 +509,6 @@ def apply_policy_to_roles(
     """
     if policy.unrestricted:
         return
-    effective = selection.effective_model
     if rule := policy_refuses(policy, model_pref, effective):
         if rule == MODELS_ALLOWED:
             raise_no_model_allowed(policy, effective)
@@ -857,9 +845,9 @@ async def resolve_llm_config(
                 config, user_id, model_pref, slot, request_model,
                 saved_pref=saved_pref, policy=policy, permits=permits, is_byok=is_byok,
             )
-        selection = select_model(config, model_pref, slot, request_model)
-        apply_policy_to_roles(config, model_pref, selection, slot, policy=policy)
-        if shared and is_claude_code_model(selection.effective_model):
+        effective_model = select_model(config, model_pref, slot, request_model)
+        apply_policy_to_roles(config, model_pref, effective_model, slot, policy=policy)
+        if shared and is_claude_code_model(effective_model):
             # Its session files would be laid out on a member's own computer.
             raise HTTPException(
                 status_code=400,
@@ -867,12 +855,12 @@ async def resolve_llm_config(
                     "type": "claude_code_shared_workspace",
                     "message": "Claude Code is not available in a shared workspace. "
                     "Choose another model.",
-                    "model": selection.effective_model,
+                    "model": effective_model,
                 },
             )
-        if is_claude_code_model(selection.effective_model):
+        if is_claude_code_model(effective_model):
             config.claude_code_admitted = await require_runnable(
-                config, selection.effective_model, user_id=user_id, workspace_id=workspace_id,
+                config, effective_model, user_id=user_id, workspace_id=workspace_id,
                 thread_id=thread_id, where=where,
             )
             config.claude_code = True
@@ -885,13 +873,13 @@ async def resolve_llm_config(
         # a profile beats the account-wide value; reading the account-wide value
         # directly is what applied one compaction threshold to both a 200k-context
         # model and a 1M one.
-        tuning = resolve_tuning(model_pref, selection.effective_model)
-        config.prompt_guidance = user_models.guidance_for(model_pref, selection.effective_model)
+        tuning = resolve_tuning(model_pref, effective_model)
+        config.prompt_guidance = user_models.guidance_for(model_pref, effective_model)
         apply_compaction(
             config,
             tuning,
-            user_models.model_entry(model_pref, selection.effective_model),
-            custom=custom_model(model_pref, selection.effective_model) is not None,
+            user_models.model_entry(model_pref, effective_model),
+            custom=custom_model(model_pref, effective_model) is not None,
         )
         config.prompt_suggestions.context = tuning.suggestion_context
         await gate_capabilities(config, user_id, model_pref, permits)
@@ -922,13 +910,13 @@ async def resolve_llm_config(
     # The saved prefs, not the view: attribution asks whether the refused name
     # is one the user saved, and a dropped role may be that name.
     user_defined = await check_model_available(
-        config, user_id, saved_pref, selection.effective_model,
+        config, user_id, saved_pref, effective_model,
         request_model, is_byok=is_byok, scrub=user_facing,
     )
 
     # Only the agent's build compiles subagents, so only it builds their clients.
     roles = (
-        subagent_roles(turn_roster(config.subagents), model_pref, selection.effective_model, role=role)
+        subagent_roles(turn_roster(config.subagents), model_pref, effective_model, role=role)
         if slot == "primary"
         else []
     )
@@ -939,7 +927,7 @@ async def resolve_llm_config(
     # ladder of the model that will honor it. An unsupported level degrades in
     # ``LLM.__init__``, the one place that sees both the request and the ladder.
     await resolve_clients(
-        config, user_id, selection.effective_model, model_pref, roles,
+        config, user_id, effective_model, model_pref, roles,
         is_byok=is_byok, thread_id=thread_id,
         reasoning_effort=reasoning_effort,
         speed=speed,
@@ -948,15 +936,15 @@ async def resolve_llm_config(
         policy=policy,
     )
     demote_clientless(config)
-    config.runs_on = card_model(model_pref, config.llm_client, selection.effective_model)
+    config.runs_on = card_model(model_pref, config.llm_client, effective_model)
     if slot == "primary":
         config.subagent_models = subagent_models(
-            config, model_pref, selection.effective_model, role=role,
+            config, model_pref, effective_model, role=role,
         )
         config.task_models = TaskModelGate(
             config, user_id=user_id, workspace_id=workspace_id, thread_id=thread_id,
             model_pref=model_pref, permits=permits, is_byok=is_byok,
-            turn_model=selection.effective_model,
+            turn_model=effective_model,
             plan_exempt=plan_exempt_models(base_config.llm, "primary"),
         )
 

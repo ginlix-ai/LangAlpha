@@ -625,7 +625,7 @@ def drop_claude_code_roles(
     row does not build, so there it reads as unset, as a dead name does. The
     view is read-only: the saved pick stays for the turn that can run it.
     """
-    return drop_models(model_pref, keys, lambda name: not is_claude_code_model(name))
+    return drop_models(model_pref, keys, lambda _key, name: not is_claude_code_model(name))
 
 
 

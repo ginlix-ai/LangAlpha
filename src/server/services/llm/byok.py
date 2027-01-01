@@ -103,22 +103,17 @@ async def walk_byok_candidates(
 
     candidates = byok_candidates(provider, mc)
 
-    if _byok_cache is None:
-        # Back-compat path: no request-scoped cache, batch-fetch all candidates.
-        configs = await get_byok_configs_for_providers(user_id, candidates)
-    else:
-        # Tri-state cache: a slug absent from the cache was never prefetched, so
-        # it must be fetched directly — only a recorded ``None`` counts as a
-        # confirmed absence.
-        missing = [c for c in candidates if c not in _byok_cache]
-        if missing:
-            fetched = await get_byok_configs_for_providers(user_id, missing)
-            for slug in missing:
-                _byok_cache[slug] = fetched.get(slug)
-        configs = {c: _byok_cache.get(c) for c in candidates}
+    cache = {} if _byok_cache is None else _byok_cache
+    # A slug absent from the cache was never prefetched, so it must be fetched
+    # directly: only a recorded ``None`` counts as a confirmed absence.
+    missing = [c for c in candidates if c not in cache]
+    if missing:
+        fetched = await get_byok_configs_for_providers(user_id, missing)
+        for slug in missing:
+            cache[slug] = fetched.get(slug)
 
     for candidate in candidates:  # keep the provider → parent → sibling priority
-        byok_config = configs.get(candidate)
+        byok_config = cache.get(candidate)
         if byok_config and (
             any_credential
             or key_fits(provider, candidate, has_base_url=bool(byok_config.get("base_url")), mc=mc)
