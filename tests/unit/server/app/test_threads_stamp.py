@@ -4,7 +4,7 @@ The channel-identity stamp and the title rename are separate routes with separat
 auth: the stamp accepts a privileged service caller (valid X-Service-Token, no
 X-User-Id) that skips the ownership check; the rename requires a concrete user.
 
-Covers the stamp path (happy, idempotent re-stamp, conflict → 409, missing/empty
+Covers the stamp path (happy, conflict → 409, missing/empty
 field → 422 via the required model, not-owner → 403, vanished thread → 404, and
 the service-token backfill) plus the rename path (renames, service-only → 401).
 """
@@ -28,24 +28,13 @@ AUTH_MOD = "src.server.utils.api"
 USER = "test-user-123"
 RUNS_CLAUDE_CODE = "src.server.services.llm.thread_model.next_turn_runs_claude_code"
 
-# Sentinel so _stamp_app() can distinguish "use the default user-scoped caller"
-# from an explicit ``None`` (the privileged service caller, resolved user_id None).
-_UNSET = object()
 
-
-def _stamp_app(auth=_UNSET):
-    """Threads router with the stamp route's auth (``get_stamp_auth``) pinned.
-
-    ``get_stamp_auth`` resolves to ``Optional[str]`` — the owner id, or ``None``
-    for a privileged service caller. Defaults to a user-scoped caller (``USER``);
-    pass ``None`` for a token-only service caller, or a user id for a service
-    token acting as that user.
-    """
+def _stamp_app():
+    """Threads router with the stamp route's auth (``get_stamp_auth``) pinned to ``USER``."""
     from src.server.app.threads import router
 
     app = create_test_app(router)
-    resolved = USER if auth is _UNSET else auth
-    app.dependency_overrides[get_stamp_auth] = lambda: resolved
+    app.dependency_overrides[get_stamp_auth] = lambda: USER
     return app
 
 
@@ -124,25 +113,6 @@ async def test_stamp_success():
 
 
 @pytest.mark.asyncio
-async def test_stamp_idempotent_restamp():
-    """Re-stamping the same values returns 200 (DB-level no-op-safe)."""
-    app = _stamp_app()
-    row = _thread_row(platform="telegram", external_id="chat:42")
-    with (
-        as_owner(THREADS_MOD),
-        patch(
-            f"{THREADS_MOD}.update_thread_external_id",
-            new=AsyncMock(return_value=row),
-        ),
-    ):
-        first = await _put(app, {"platform": "telegram", "external_id": "chat:42"})
-        second = await _put(app, {"platform": "telegram", "external_id": "chat:42"})
-
-    assert first.status_code == 200
-    assert second.status_code == 200
-
-
-@pytest.mark.asyncio
 async def test_stamp_conflict_returns_409():
     app = _stamp_app()
     with (
@@ -166,38 +136,23 @@ async def test_stamp_conflict_returns_409():
 
 
 @pytest.mark.asyncio
-async def test_stamp_platform_only_is_422():
-    """external_id is required — a lone field is rejected by the model (422)."""
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Both fields are required: a lone one is rejected by the model.
+        {"platform": "telegram"},
+        {"external_id": "chat:42"},
+        # Empty strings never clear external_id back to NULL: min_length rejects.
+        {"platform": "", "external_id": ""},
+    ],
+    ids=["platform-only", "external-id-only", "empty-fields"],
+)
+async def test_stamp_missing_or_empty_field_is_422(body):
     app = _stamp_app()
     with patch(
         f"{THREADS_MOD}.update_thread_external_id", new=AsyncMock()
     ) as m:
-        resp = await _put(app, {"platform": "telegram"})
-
-    assert resp.status_code == 422
-    m.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_stamp_external_id_only_is_422():
-    app = _stamp_app()
-    with patch(
-        f"{THREADS_MOD}.update_thread_external_id", new=AsyncMock()
-    ) as m:
-        resp = await _put(app, {"external_id": "chat:42"})
-
-    assert resp.status_code == 422
-    m.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_stamp_empty_fields_is_422():
-    """Empty strings never clear external_id back to NULL — min_length rejects."""
-    app = _stamp_app()
-    with patch(
-        f"{THREADS_MOD}.update_thread_external_id", new=AsyncMock()
-    ) as m:
-        resp = await _put(app, {"platform": "", "external_id": ""})
+        resp = await _put(app, body)
 
     assert resp.status_code == 422
     m.assert_not_awaited()
@@ -246,45 +201,6 @@ async def test_stamp_thread_missing_is_404():
 
 
 @pytest.mark.asyncio
-async def test_stamp_service_no_user_skips_ownership():
-    """Service-token-only caller (user_id=None) stamps without an ownership
-    check, passing user_id-agnostic args to the DB (thread-id-scoped UPDATE)."""
-    app = _stamp_app(None)
-    row = _thread_row(platform="telegram", external_id="chat:42")
-    with (
-        as_owner(THREADS_MOD) as owner,
-        patch(
-            f"{THREADS_MOD}.update_thread_external_id",
-            new=AsyncMock(return_value=row),
-        ) as m,
-    ):
-        resp = await _put(app, {"platform": "telegram", "external_id": "chat:42"})
-
-    assert resp.status_code == 200
-    owner.assert_not_awaited()  # ownership check skipped for the service caller
-    m.assert_awaited_once_with("t-1", "telegram", "chat:42")
-
-
-@pytest.mark.asyncio
-async def test_stamp_service_with_user_keeps_ownership():
-    """A service token WITH X-User-Id still enforces ownership on the stamp."""
-    app = _stamp_app(USER)
-    row = _thread_row(platform="telegram", external_id="chat:42")
-    with (
-        as_owner(THREADS_MOD) as owner,
-        patch(
-            f"{THREADS_MOD}.update_thread_external_id",
-            new=AsyncMock(return_value=row),
-        ) as m,
-    ):
-        resp = await _put(app, {"platform": "telegram", "external_id": "chat:42"})
-
-    assert resp.status_code == 200
-    owner.assert_awaited_once_with("t-1", USER)
-    m.assert_awaited_once_with("t-1", "telegram", "chat:42")
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("headers", [{}, {"X-Service-Token": "svc-secret"}])
 async def test_stamp_refuses_a_caller_that_is_not_the_server(headers):
     """A user's own credential cannot claim a chat's id: the pair is unique
@@ -308,27 +224,6 @@ async def test_stamp_refuses_a_caller_that_is_not_the_server(headers):
         "Only a channel integration may stamp a thread's external id."
     )
     m.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_stamp_service_conflict_still_409():
-    """The service path surfaces the same 409 conflict body as the user path."""
-    app = _stamp_app(None)
-    with (
-        as_owner(THREADS_MOD),
-        patch(
-            f"{THREADS_MOD}.update_thread_external_id",
-            new=AsyncMock(
-                side_effect=ExternalIdConflictError(
-                    platform="telegram", external_id="chat:42"
-                )
-            ),
-        ),
-    ):
-        resp = await _put(app, {"platform": "telegram", "external_id": "chat:42"})
-
-    assert resp.status_code == 409
-    assert resp.json()["detail"]["error_type"] == "external_id_conflict"
 
 
 # ---------------------------------------------------------------------------

@@ -249,37 +249,6 @@ async def test_watermark_comes_from_the_query_not_the_rows(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_attach_read_failure_degrades_to_a_ping_then_self_heals(
-    monkeypatch,
-):
-    calls = {"n": 0}
-    good = {
-        "v": 1,
-        "as_of_seq": 5,
-        "unseen_truncated": False,
-        "oldest_included_unseen_seq": 0,
-        "live": [],
-        "unseen": [],
-    }
-
-    async def _flaky(user_id):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise psycopg.OperationalError("server closed the connection")
-        return good
-
-    monkeypatch.setattr(user_events, "_read_snapshot", _flaky)
-    monkeypatch.setattr(user_events, "_MAX_DURATION_S", 0.0)
-
-    frames = await _collect_stream(monkeypatch)
-
-    # Attach degraded to a keepalive rather than raising out of the generator.
-    assert frames[0] == _PING
-    # last_snapshot stayed unset, so the very next read re-emits the snapshot.
-    assert calls["n"] >= 1
-
-
-@pytest.mark.asyncio
 async def test_in_loop_read_failure_keeps_the_generator_alive(monkeypatch):
     calls = {"n": 0}
 

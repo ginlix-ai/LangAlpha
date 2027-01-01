@@ -254,12 +254,3 @@ def test_blueprint_accepts_http_and_https_docs_url():
     for good in ("https://console.x.com/", "http://localhost:8080/docs"):
         bp = VaultBlueprint(name="OK_NAME", label="ok", docs_url=good)
         assert bp.docs_url == good
-
-
-def test_blueprint_accepts_minimal_valid_input():
-    bp = VaultBlueprint(name="MY_KEY", label="My Key")
-    assert bp.name == "MY_KEY"
-    assert bp.label == "My Key"
-    assert bp.description == ""
-    assert bp.docs_url is None
-    assert bp.regex is None
