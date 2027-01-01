@@ -181,7 +181,6 @@ function removeSeries(chart: IChartApi, e: LayerLwcSeries): void {
   safe(() => chart.removeSeries(e.api));
 }
 
-/** Open a layer pane at `paneIndex`, sized to the share of the chart the layer asked for. */
 /**
  * Size the layer panes together, each to its `height` as a fraction of the
  * chart, against the stretch of the panes they do not own (price, RSI). Sized
