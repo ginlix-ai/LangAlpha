@@ -44,6 +44,13 @@ interface PortfolioEditForm {
   notes: string;
 }
 
+/** The edit form as it opens on a holding. */
+const openedForm = (row: PortfolioRow): PortfolioEditForm => ({
+  quantity: row.quantity != null ? String(row.quantity) : '',
+  averageCost: row.average_cost != null ? String(row.average_cost) : '',
+  notes: row.notes ?? '',
+});
+
 /** What is wrong with a field of the edit form, in words, set when a save is refused. */
 type PortfolioEditErrors = Partial<Record<'quantity' | 'averageCost', string>>;
 
@@ -213,11 +220,7 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
   const openEdit = useCallback((row: PortfolioRow | null) => {
     setEditRow(row);
     if (row) {
-      setEditForm({
-        quantity: row.quantity != null ? String(row.quantity) : '',
-        averageCost: row.average_cost != null ? String(row.average_cost) : '',
-        notes: row.notes ?? '',
-      });
+      setEditForm(openedForm(row));
     }
   }, [setEditForm]);
 
@@ -244,15 +247,16 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
     setEditErrors(errors);
     if (errors.quantity || errors.averageCost) return;
     try {
-      await updatePortfolioHolding(
-        String(editRow.user_portfolio_id),
-        {
-          quantity: q,
-          average_cost: costBlank ? undefined : ac,
-          // Sent even when empty: the server keeps the old notes where the field is missing.
-          notes: editForm.notes.trim(),
-        } as PortfolioHoldingUpdatePayload
-      );
+      // Only what was edited: the server keeps a field left out, so a change
+      // made elsewhere while the form was open stays. Emptied notes are sent.
+      const opened = openedForm(editRow);
+      const notes = editForm.notes.trim();
+      const edits: PortfolioHoldingUpdatePayload = {
+        ...(editForm.quantity !== opened.quantity && { quantity: q }),
+        ...(!costBlank && editForm.averageCost !== opened.averageCost && { average_cost: ac }),
+        ...(notes !== opened.notes.trim() && { notes }),
+      };
+      if (Object.keys(edits).length > 0) await updatePortfolioHolding(String(editRow.user_portfolio_id), edits);
       setEditRow(null);
       queryClient.invalidateQueries({ queryKey: ['portfolioData'] });
     } catch (e: unknown) {

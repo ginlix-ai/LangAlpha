@@ -140,14 +140,28 @@ describe('usePortfolioData', () => {
     const result = await editing({ average_cost: 10, notes: 'old' });
     act(() => result.current.setEditForm({ ...result.current.editForm, notes: '  ' }));
     await act(() => result.current.handleUpdate());
-    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { quantity: 2, average_cost: 10, notes: '' });
+    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { notes: '' });
+  });
+
+  it('sends only what was edited, so a change made elsewhere meanwhile stays', async () => {
+    const result = await editing({ average_cost: '12.34567890123456789', notes: 'old' });
+    act(() => result.current.setEditForm({ ...result.current.editForm, quantity: '3' }));
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { quantity: 3 });
+  });
+
+  it('closes without a request when nothing was edited', async () => {
+    const result = await editing({ average_cost: 10 });
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).not.toHaveBeenCalled();
+    expect(result.current.editRow).toBeNull();
   });
 
   it('saves a holding that has no cost without asking for one', async () => {
     const result = await editing({ average_cost: null });
+    act(() => result.current.setEditForm({ ...result.current.editForm, quantity: '3' }));
     await act(() => result.current.handleUpdate());
-    expect(updatePortfolioHolding).toHaveBeenCalledTimes(1);
-    expect((updatePortfolioHolding as Mock).mock.calls[0][1].average_cost).toBeUndefined();
+    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { quantity: 3 });
     expect(result.current.editRow).toBeNull();
   });
 
