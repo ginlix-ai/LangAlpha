@@ -318,26 +318,15 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
     """A turn that met another caller's start or stop comes back through the
     same acquire, which hands its sync over as the first try would have."""
 
-    async def test_after_another_callers_start_the_acquire_keeps_the_turns_flag(self):
+    @pytest.mark.parametrize(
+        "waited",
+        ["running", "stopped"],
+        ids=["another-callers-start", "retry-after-a-failed-start"],
+    )
+    async def test_the_acquire_after_a_wait_keeps_the_turns_flag(self, waited):
         manager = _make_manager()
         session = _session()
-        manager._wait_for_start_completion = AsyncMock(return_value={"status": "running"})
-        manager._acquire_session = AsyncMock(return_value=session)
-
-        got = await manager._await_in_flight_start(
-            _current_binding(),
-            on_state_observed=None,
-            attempt=0,
-            assets_later=True,
-        )
-
-        assert got is session
-        assert manager._acquire_session.await_args.kwargs["assets_later"] is True
-
-    async def test_after_a_start_that_failed_the_retry_keeps_the_turns_flag(self):
-        manager = _make_manager()
-        session = _session()
-        manager._wait_for_start_completion = AsyncMock(return_value={"status": "stopped"})
+        manager._wait_for_start_completion = AsyncMock(return_value={"status": waited})
         manager._acquire_session = AsyncMock(return_value=session)
 
         got = await manager._await_in_flight_start(

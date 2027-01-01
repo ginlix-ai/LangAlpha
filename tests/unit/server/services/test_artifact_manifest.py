@@ -875,28 +875,16 @@ async def test_entry_that_is_absent_or_hidden_is_missing(reader):
         await _build(reader, ".agents/x.html")
 
 
-class LinkedReader(FakeReader):
-    """A live tree's stat: a link reports the file it resolves to."""
-
-    def __init__(self, files: dict[str, bytes | str], links: dict[str, str]) -> None:
-        super().__init__(files)
-        self.links = links
-
-    async def stat(self, paths: list[str]) -> dict[str, tuple[str, int]]:
-        found = await super().stat(paths)
-        return {p: (self.links.get(p, p), size) for p, (_, size) in found.items()}
-
-
 @pytest.mark.asyncio
 async def test_a_link_to_a_hidden_file_is_as_missing_as_no_file():
     # Listed under its own name, the read would refuse it on what it resolves
     # to, and every status and publish would fail on a file it cannot read.
-    linked = LinkedReader(
+    linked = FakeReader(
         {
             "index.html": '<img src="chart.png"><script src="data.js"></script>',
             "chart.png": b"\x89PNG",
-            "data.js": "x",
-            "report.html": "<p>r</p>",
+            ".agents/data.js": "x",
+            ".agents/report.html": "<p>r</p>",
         },
         {"data.js": ".agents/data.js", "report.html": ".agents/report.html"},
     )
