@@ -476,20 +476,9 @@ async def test_a_shared_turn_reads_its_holders_features_through_its_sender(needs
 
     accounts = {"u": _org(features=("teams", "drive")), "s": _org()}
     with contextlib.ExitStack() as stack:
-        for patched in _holders_org(accounts):
-            stack.enter_context(patched)
-        row = stack.enter_context(patch(
-            "src.server.database.shared_workspaces.shared_of_holder",
-            AsyncMock(return_value=SHARED),
-        ))
-        members = stack.enter_context(patch(
-            "src.server.database.shared_workspaces.list_members",
-            AsyncMock(return_value=[{"user_id": u} for u in accounts]),
-        ))
-        read = stack.enter_context(patch(
-            "src.server.services.account.account_for",
-            AsyncMock(side_effect=lambda user_id: accounts.get(user_id)),
-        ))
+        _, _, row, members, _, read, _ = [
+            stack.enter_context(patched) for patched in _holders_org(accounts)
+        ]
         stack.enter_context(patch.object(
             llm_config, "effective_flags_for_user", AsyncMock(return_value={})
         ))

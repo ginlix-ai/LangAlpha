@@ -14,6 +14,7 @@ deletion on both sides.
 import io
 import zipfile
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -78,12 +79,8 @@ class _Calls(dict):
         return _run
 
 
-@pytest.fixture
-def ctx(monkeypatch):
-    calls = _Calls()
-    for op in ("_pull_up", "_push_down", "_import_new", "_absorb_user_shadow"):
-        monkeypatch.setattr(reconcile, op, calls.recorder(op))
-    pass_ctx = reconcile._Pass(
+def _new_pass(**over):
+    return reconcile._Pass(
         sandbox=object(),
         user_id="u-1",
         workspace_id="ws-1",
@@ -92,7 +89,16 @@ def ctx(monkeypatch):
         ws_rows={},
         user_rows={},
         base="/home/workspace/acme-ab12/.agents/skills",
+        **over,
     )
+
+
+@pytest.fixture
+def ctx(monkeypatch):
+    calls = _Calls()
+    for op in ("_pull_up", "_push_down", "_import_new", "_absorb_user_shadow"):
+        monkeypatch.setattr(reconcile, op, calls.recorder(op))
+    pass_ctx = _new_pass()
     pass_ctx.calls = calls  # type: ignore[attr-defined]
     return pass_ctx
 
@@ -255,7 +261,7 @@ async def test_relinked_name_arbitrates_rather_than_trusting_the_ref(ctx):
 @pytest.mark.asyncio
 async def test_row_deleted_and_tree_clean_removes_the_dir_under_guard(ctx, monkeypatch):
     monkeypatch.setattr(
-        reconcile, "get_user_skill_by_id", _async_return(None)
+        reconcile, "get_user_skill_by_id", AsyncMock(return_value=None)
     )
     ctx.report["demo"] = _rep(entry=_linked_entry())
 
@@ -267,7 +273,7 @@ async def test_row_deleted_and_tree_clean_removes_the_dir_under_guard(ctx, monke
 
 @pytest.mark.asyncio
 async def test_row_deleted_but_tree_edited_survives_as_a_new_row(ctx, monkeypatch):
-    monkeypatch.setattr(reconcile, "get_user_skill_by_id", _async_return(None))
+    monkeypatch.setattr(reconcile, "get_user_skill_by_id", AsyncMock(return_value=None))
     ctx.report["demo"] = _rep(tree_hash="tree-2", entry=_linked_entry())
 
     await reconcile._decide(ctx, "demo")
@@ -278,7 +284,7 @@ async def test_row_deleted_but_tree_edited_survives_as_a_new_row(ctx, monkeypatc
 
 @pytest.mark.asyncio
 async def test_row_deleted_and_tree_unsyncable_is_kept_as_agent_content(ctx, monkeypatch):
-    monkeypatch.setattr(reconcile, "get_user_skill_by_id", _async_return(None))
+    monkeypatch.setattr(reconcile, "get_user_skill_by_id", AsyncMock(return_value=None))
     ctx.report["demo"] = _rep(entry=_linked_entry(), syncable=False)
 
     await reconcile._decide(ctx, "demo")
@@ -290,7 +296,7 @@ async def test_row_deleted_and_tree_unsyncable_is_kept_as_agent_content(ctx, mon
 async def test_row_promoted_to_the_user_tier_only_drops_the_link(ctx, monkeypatch):
     promoted = _row()
     promoted["workspace_id"] = None
-    monkeypatch.setattr(reconcile, "get_user_skill_by_id", _async_return(promoted))
+    monkeypatch.setattr(reconcile, "get_user_skill_by_id", AsyncMock(return_value=promoted))
     ctx.report["demo"] = _rep(entry=_linked_entry())
 
     await reconcile._decide(ctx, "demo")
@@ -368,17 +374,7 @@ async def test_an_unfinished_restore_sends_nothing_to_the_db(monkeypatch, op):
         raise AssertionError("an unfinished restore's tree must not be read")
 
     monkeypatch.setattr(reconcile, "_download_validated", _download)
-    ctx = reconcile._Pass(
-        sandbox=object(),
-        user_id="u-1",
-        workspace_id="ws-1",
-        scope_id="ws-1",
-        report={},
-        ws_rows={},
-        user_rows={},
-        base="/home/workspace/acme-ab12/.agents/skills",
-        restore_incomplete=True,
-    )
+    ctx = _new_pass(restore_incomplete=True)
     args = {"_pull_up": (_row(),), "_import_new": (), "_absorb_user_shadow": (_row(),)}
     kwargs = {"conflict": False} if op == "_pull_up" else {}
 
@@ -497,13 +493,6 @@ async def test_managed_entry_without_a_dir_or_row_is_left_to_the_prune_path(ctx)
     assert ctx.actions == [] and ctx.calls == {}
 
 
-def _async_return(value):
-    async def _run(*args, **kwargs):
-        return value
-
-    return _run
-
-
 class TestFailuresThatDependOnOtherRows:
     """A failure the fingerprint cannot see the remedy for must not suppress.
 
@@ -514,20 +503,8 @@ class TestFailuresThatDependOnOtherRows:
     silently, and no user action clears it.
     """
 
-    @staticmethod
-    def _pass():
-        # Not the shared ``ctx`` fixture: that one stubs ``_pull_up`` itself,
-        # and these two tests call the real transfer functions.
-        return reconcile._Pass(
-            sandbox=object(),
-            user_id="u-1",
-            workspace_id="ws-1",
-            scope_id="ws-1",
-            report={},
-            ws_rows={},
-            user_rows={},
-            base="/home/workspace/acme-ab12/.agents/skills",
-        )
+    # These build their own pass: the shared ``ctx`` fixture stubs ``_pull_up``
+    # itself, and these two tests call the real transfer functions.
 
     @staticmethod
     def _validated():
@@ -548,10 +525,10 @@ class TestFailuresThatDependOnOtherRows:
     @pytest.mark.asyncio
     async def test_the_import_insert_retries(self, monkeypatch):
         monkeypatch.setattr(
-            reconcile, "_store", _async_return((None, b"zip"))
+            reconcile, "_store", AsyncMock(return_value=(None, b"zip"))
         )
         monkeypatch.setattr(
-            reconcile, "drop_archive_if_unused", _async_return(None)
+            reconcile, "drop_archive_if_unused", AsyncMock(return_value=None)
         )
 
         async def _raise(*a, **k):
@@ -561,22 +538,22 @@ class TestFailuresThatDependOnOtherRows:
 
         with pytest.raises(reconcile._SyncFailure) as exc:
             await reconcile._create_linked_row(
-                self._pass(), "demo", self._validated(), "tree-2"
+                _new_pass(), "demo", self._validated(), "tree-2"
             )
         assert exc.value.suppress is False
 
     @pytest.mark.asyncio
     async def test_the_pull_up_write_retries(self, monkeypatch):
         monkeypatch.setattr(
-            reconcile, "_store", _async_return((None, b"zip"))
+            reconcile, "_store", AsyncMock(return_value=(None, b"zip"))
         )
         monkeypatch.setattr(
-            reconcile, "drop_archive_if_unused", _async_return(None)
+            reconcile, "drop_archive_if_unused", AsyncMock(return_value=None)
         )
         monkeypatch.setattr(
             reconcile,
             "_download_validated",
-            _async_return((self._validated(), "tree-2")),
+            AsyncMock(return_value=(self._validated(), "tree-2")),
         )
 
         async def _raise(*a, **k):
@@ -586,7 +563,7 @@ class TestFailuresThatDependOnOtherRows:
 
         with pytest.raises(reconcile._SyncFailure) as exc:
             await reconcile._pull_up(
-                self._pass(), "demo", _row(), conflict=False
+                _new_pass(), "demo", _row(), conflict=False
             )
         assert exc.value.suppress is False
 
@@ -602,10 +579,10 @@ async def test_a_skill_renamed_in_its_folder_is_not_pulled_up(monkeypatch):
     monkeypatch.setattr(
         reconcile.skill_sync,
         "download_tree",
-        _async_return((buf.getvalue(), "tree-2")),
+        AsyncMock(return_value=(buf.getvalue(), "tree-2")),
     )
-    monkeypatch.setattr(reconcile, "_store", _async_return((None, b"zip")))
-    monkeypatch.setattr(reconcile, "drop_archive_if_unused", _async_return(None))
+    monkeypatch.setattr(reconcile, "_store", AsyncMock(return_value=(None, b"zip")))
+    monkeypatch.setattr(reconcile, "drop_archive_if_unused", AsyncMock(return_value=None))
     writes: list[dict] = []
 
     async def _write(*a, **k):
@@ -616,7 +593,7 @@ async def test_a_skill_renamed_in_its_folder_is_not_pulled_up(monkeypatch):
 
     with pytest.raises(reconcile._SyncFailure) as exc:
         await reconcile._pull_up(
-            TestFailuresThatDependOnOtherRows._pass(), "demo", _row(), conflict=False
+            _new_pass(), "demo", _row(), conflict=False
         )
     assert exc.value.suppress is True
     assert writes == []
@@ -677,8 +654,6 @@ def catalog_pass(monkeypatch):
     """One pass over a workspace whose row ``demo`` a catalog skill takes,
     with the link call captured. Set ``state["report"]`` and, to stand in for
     the apply, ``state["results"]``."""
-    from unittest.mock import AsyncMock
-
     from src.server.services.org_catalog.delivery import CatalogDelivery
 
     state: dict = {"report": {}, "results": [], "links": []}

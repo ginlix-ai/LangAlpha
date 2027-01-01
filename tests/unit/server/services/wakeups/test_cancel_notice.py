@@ -73,8 +73,7 @@ def table(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_one_cancel_is_one_row_naming_what_it_was(table):
-    rows = table
-    rows.append(cancelled(FIRST))
+    table.append(cancelled(FIRST))
     [group] = await ThreadCancelNotices(THREAD_ID, "UTC").untold(set())
     assert group.text == (
         f"The user cancelled a wakeup you set: {PULLBACK}."
@@ -85,8 +84,7 @@ async def test_one_cancel_is_one_row_naming_what_it_was(table):
 
 @pytest.mark.asyncio
 async def test_several_cancels_share_one_row_with_a_line_each(table):
-    rows = table
-    rows.extend([cancelled(FIRST), breakdown(SECOND)])
+    table.extend([cancelled(FIRST), breakdown(SECOND)])
     [group] = await ThreadCancelNotices(THREAD_ID, "UTC").untold(set())
     assert group.text == (
         "The user cancelled wakeups you set:\n"
@@ -99,8 +97,7 @@ async def test_several_cancels_share_one_row_with_a_line_each(table):
 
 @pytest.mark.asyncio
 async def test_turning_the_setting_off_has_its_own_row(table):
-    rows = table
-    rows.extend(
+    table.extend(
         [cancelled(FIRST, by="setting_off"), breakdown(SECOND, by="setting_off")]
     )
     [group] = await ThreadCancelNotices(THREAD_ID, "UTC").untold(set())
@@ -115,16 +112,14 @@ async def test_turning_the_setting_off_has_its_own_row(table):
 
 @pytest.mark.asyncio
 async def test_a_user_cancel_and_the_setting_are_told_apart(table):
-    rows = table
-    rows.extend([cancelled(FIRST), breakdown(SECOND, by="setting_off")])
+    table.extend([cancelled(FIRST), breakdown(SECOND, by="setting_off")])
     groups = await ThreadCancelNotices(THREAD_ID, "UTC").untold(set())
     assert [g.cancelled_by for g in groups] == ["user", "setting_off"]
 
 
 @pytest.mark.asyncio
 async def test_a_cancel_the_history_already_names_is_not_told_again(table):
-    rows = table
-    rows.extend([cancelled(FIRST), breakdown(SECOND)])
+    table.extend([cancelled(FIRST), breakdown(SECOND)])
     [group] = await ThreadCancelNotices(THREAD_ID, "UTC").untold({FIRST})
     assert group.wakeup_ids == (SECOND,)
     assert group.text.startswith("The user cancelled a wakeup you set: NVDA breakdown")
@@ -132,8 +127,7 @@ async def test_a_cancel_the_history_already_names_is_not_told_again(table):
 
 @pytest.mark.asyncio
 async def test_nothing_new_gives_no_row(table):
-    rows = table
-    rows.append(cancelled(FIRST))
+    table.append(cancelled(FIRST))
     assert await ThreadCancelNotices(THREAD_ID, "UTC").untold({FIRST}) == ()
 
 
