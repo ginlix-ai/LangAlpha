@@ -24,7 +24,6 @@ from src.packs.finance.database import watchlist as watchlist_db
 from src.server.models.user import normalize_instrument_type, normalize_symbol
 from src.server.pack_api.db import get_db_connection
 from src.server.pack_api.user_data import (
-    EMPTY_VERSION,
     UserDataValidationError,
     check_max_len,
     coerce_decimal,
@@ -116,10 +115,7 @@ def serialize_portfolio(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 "first_purchased_at": first_purchased_iso,
             }
         )
-    return stamp_version({
-        "__version__": EMPTY_VERSION,
-        "holdings": holdings,
-    })
+    return stamp_version({"holdings": holdings})
 
 
 @dataclass
@@ -432,10 +428,7 @@ def serialize_watchlist(
             }
         )
 
-    return stamp_version({
-        "__version__": EMPTY_VERSION,
-        "watchlists": out_watchlists,
-    })
+    return stamp_version({"watchlists": out_watchlists})
 
 
 @dataclass
