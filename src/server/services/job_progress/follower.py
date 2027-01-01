@@ -253,8 +253,6 @@ class Follower:
                 except ComputerBetweenStates as e:
                     logger.info(f"{_LOG} computer {self.computer_id} not followed now: {e}")
                     return False
-                except asyncio.CancelledError:
-                    raise
                 except Exception as e:  # noqa: BLE001 - followed again after a pause
                     failures += 1
                     logger.warning(
@@ -274,11 +272,10 @@ class Follower:
         self._followed = followed
         self.publisher.keep_only(followed)
 
-    def _due(self, followed: Optional[Mapping[str, Followed]] = None) -> Dict[str, Followed]:
+    def _due(self) -> Dict[str, Followed]:
         """The followed jobs old enough to read on the computer."""
         cutoff = time.time() - JOIN_AFTER_S
-        jobs_now = self._followed if followed is None else followed
-        return {c: f for c, f in jobs_now.items() if f.at <= cutoff}
+        return {c: f for c, f in self._followed.items() if f.at <= cutoff}
 
     async def _end(self, ended: Mapping[str, Followed], *, drop: bool = False) -> None:
         """End jobs that no longer run, at once; with ``drop``, every job on
@@ -348,8 +345,6 @@ class Follower:
             async with computer_jobs_runtime(computer) as runtime:
                 if runtime is not None:
                     await self._reap(runtime)
-        except asyncio.CancelledError:
-            raise
         except Exception as e:  # noqa: BLE001 - asked again next time
             logger.debug(f"{_LOG} jobs on {self.computer_id} not reaped: {e}")
 

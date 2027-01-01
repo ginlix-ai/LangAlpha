@@ -411,8 +411,6 @@ class CommandWatcher:
             self._due.clear()
             try:
                 await self.sweep_once(handed_off=handed_off)
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.error(f"{_LOG} pass failed", exc_info=True)
             if not handed_off:
@@ -814,8 +812,6 @@ class CommandWatcher:
                     # rescheduled goes back due now; the rest is fenced out.
                     await self._release(claimed)
                     raise
-        except asyncio.CancelledError:
-            raise
         except Exception as e:  # noqa: BLE001 - its rows go back to the passes
             log = logger.info if _machine_away(e) or isinstance(e, _Gone) else logger.warning
             log(
