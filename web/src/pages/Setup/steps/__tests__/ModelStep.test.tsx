@@ -406,6 +406,29 @@ describe('ModelStep, Claude Code on the cloud computer', () => {
     expect(agree()).toBeVisible();
   });
 
+  it('can replace a saved token through a personal computer already using it', async () => {
+    h.facts = { claudeCodeToken: true };
+    h.setup = { on: true, cli_in_sandbox: true, computers: [{ state: 'signed_in', source: 'saved', own_file: false }] };
+    h.custody = { mode: 'stored', offered: ['stored'] };
+    renderStep();
+    await userEvent.click(screen.getByRole('button', { name: 'Replace token' }));
+    expect(screen.getByRole('button', { name: 'Sign in with Claude' })).toBeVisible();
+    expect(startClaudeCodeSignIn).not.toHaveBeenCalled();
+  });
+
+  it('can recover a rejected saved token through a computer without its own file', () => {
+    h.setup = { on: true, cli_in_sandbox: true, computers: [{ state: 'rejected', source: 'saved', own_file: false }] };
+    renderStep();
+    expect(agree()).toBeVisible();
+  });
+
+  it('requires another computer when a personal computer relays the saved token but has its own unreadable file', () => {
+    h.setup = { on: true, cli_in_sandbox: true, computers: [{ state: 'rejected', source: 'saved', own_file: true, invalid_file: true }] };
+    renderStep();
+    expect(screen.getByRole('button', { name: 'New computer' })).toBeVisible();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
   /** A consent write the test answers when it chooses. */
   const pendingChoice = () => {
     let answer!: { resolve: (v: unknown) => void; reject: (e: unknown) => void };

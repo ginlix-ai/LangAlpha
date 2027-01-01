@@ -130,7 +130,7 @@ function useClaudeCodeStep(flow: Flow): ClaudeCodeStepState {
   // A cloud answer can arrive before the first VM exists. The server also
   // accepts a connected personal computer without its own setup token.
   const needsComputer = setup.cli_in_sandbox
-    && !setup.computers.some((c) => c.state === 'no_token' && !c.own_file)
+    && !setup.computers.some((c) => !c.own_file && (c.state === 'no_token' || c.source === 'saved'))
     && !flow.computers.some((c) => cloudCanCheckToken(c)
       && !setup.too_small?.some((small) => small.computer_id === c.computer_id));
   return { kind: 'open', askConsent: !!custody, needsComputer };
