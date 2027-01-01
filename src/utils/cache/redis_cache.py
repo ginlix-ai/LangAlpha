@@ -10,7 +10,6 @@ import logging
 import os
 from datetime import datetime, date
 from typing import Any, Optional
-from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -142,20 +141,7 @@ class RedisCacheClient:
         self,
         url: Optional[str] = None,
         max_connections: int = 50,
-        socket_timeout: int | None = None,
-        socket_connect_timeout: int | None = None,
-        decode_responses: bool = False,  # We handle JSON encoding manually
     ):
-        """
-        Initialize Redis cache client.
-
-        Args:
-            url: Redis connection URL (redis://host:port/db)
-            max_connections: Maximum connections in pool
-            socket_timeout: Socket timeout in seconds
-            socket_connect_timeout: Socket connect timeout in seconds
-            decode_responses: Whether to decode responses to strings
-        """
         # Load URL from config or environment variables
         self.url = (
             url
@@ -164,8 +150,8 @@ class RedisCacheClient:
         )
         self.max_connections = max_connections
 
-        self.socket_timeout = socket_timeout if socket_timeout is not None else get_redis_socket_timeout()
-        self.socket_connect_timeout = socket_connect_timeout if socket_connect_timeout is not None else get_redis_socket_connect_timeout()
+        self.socket_timeout = get_redis_socket_timeout()
+        self.socket_connect_timeout = get_redis_socket_connect_timeout()
 
         # Check if caching is enabled (config.yaml and env var)
         cache_enabled_env = os.getenv("REDIS_CACHE_ENABLED", "true").lower() in ["true", "1", "yes"]
@@ -174,15 +160,6 @@ class RedisCacheClient:
 
         self.pool: Optional[ConnectionPool] = None
         self.client: Optional[redis.Redis] = None
-
-        # Cache statistics
-        self.stats = {
-            "hits": 0,
-            "misses": 0,
-            "sets": 0,
-            "deletes": 0,
-            "errors": 0,
-        }
 
         if not self.enabled:
             logger.warning("Redis cache is disabled in configuration")
@@ -268,15 +245,7 @@ class RedisCacheClient:
             return False
 
     async def get(self, key: str) -> Optional[Any]:
-        """
-        Get value from cache.
-
-        Args:
-            key: Cache key
-
-        Returns:
-            Cached value (JSON deserialized) or None if not found
-        """
+        """The key's JSON-decoded value; None when absent or Redis cannot answer."""
         if not self.enabled or not self.client:
             return None
 
@@ -284,11 +253,9 @@ class RedisCacheClient:
             value = await self.client.get(key)
 
             if value is None:
-                self.stats["misses"] += 1
                 logger.debug(f"Cache MISS: {key}")
                 return None
 
-            self.stats["hits"] += 1
             logger.debug(f"Cache HIT: {key}")
 
             # Deserialize JSON
@@ -296,11 +263,9 @@ class RedisCacheClient:
 
         except json.JSONDecodeError as e:
             logger.error(f"Failed to deserialize cache value for {key}: {e}")
-            self.stats["errors"] += 1
             return None
         except Exception as e:
             self._log_error(f"Cache get error for {key}", e)
-            self.stats["errors"] += 1
             return None
 
     async def get_strict(self, key: str) -> Optional[Any]:
@@ -348,17 +313,14 @@ class RedisCacheClient:
             else:
                 await self.client.setex(key, ttl if ttl and ttl > 0 else SAFETY_TTL, serialized)
 
-            self.stats["sets"] += 1
             logger.debug(f"Cache SET: {key} (TTL: {ttl}s)")
             return True
 
         except (TypeError, ValueError) as e:
             logger.error(f"Failed to serialize value for {key}: {e}")
-            self.stats["errors"] += 1
             return False
         except Exception as e:
             self._log_error(f"Cache set error for {key}", e)
-            self.stats["errors"] += 1
             return False
 
     async def set_many(self, items: list[tuple[str, Any, Optional[int]]]) -> bool:
@@ -386,15 +348,12 @@ class RedisCacheClient:
                             key, ttl if ttl and ttl > 0 else SAFETY_TTL, serialized
                         )
                 await pipe.execute()
-            self.stats["sets"] += len(items)
             return True
         except (TypeError, ValueError) as e:
             logger.error(f"Failed to serialize values for set_many: {e}")
-            self.stats["errors"] += 1
             return False
         except Exception as e:
             self._log_error(f"Cache set_many error ({len(items)} keys)", e)
-            self.stats["errors"] += 1
             return False
 
     async def set_many_fenced(
@@ -433,14 +392,10 @@ class RedisCacheClient:
             )
         except (TypeError, ValueError) as e:
             logger.error(f"Failed to serialize values for set_many_fenced: {e}")
-            self.stats["errors"] += 1
             return False
         except Exception as e:
             self._log_error(f"Cache set_many_fenced error ({len(items)} keys)", e)
-            self.stats["errors"] += 1
             return False
-        if written:
-            self.stats["sets"] += len(items)
         return bool(written)
 
     async def write_at_counters(
@@ -480,14 +435,10 @@ class RedisCacheClient:
             )
         except (TypeError, ValueError) as e:
             logger.error(f"Failed to serialize values for write_at_counters: {e}")
-            self.stats["errors"] += 1
             return None
         except Exception as e:
             self._log_error(f"Cache write_at_counters error ({len(items)} keys)", e)
-            self.stats["errors"] += 1
             return None
-        if written:
-            self.stats["sets"] += len(items)
         return bool(written)
 
     async def bump(
@@ -538,7 +489,6 @@ class RedisCacheClient:
             values = await self.client.mget(keys)
         except Exception as e:
             self._log_error("Cache mget error", e)
-            self.stats["errors"] += 1
             if strict:
                 raise
             return [None] * len(keys)
@@ -546,15 +496,12 @@ class RedisCacheClient:
         out = []
         for key, value in zip(keys, values):
             if value is None:
-                self.stats["misses"] += 1
                 out.append(None)
                 continue
             try:
                 out.append(json.loads(value))
-                self.stats["hits"] += 1
             except json.JSONDecodeError as e:
                 logger.error(f"Failed to deserialize cache value for {key}: {e}")
-                self.stats["errors"] += 1
                 out.append(None)
         return out
 
@@ -573,7 +520,6 @@ class RedisCacheClient:
 
         try:
             deleted = await self.client.delete(key, *more)
-            self.stats["deletes"] += 1
 
             if deleted:
                 logger.debug(f"Cache DELETE: {key}")
@@ -582,7 +528,6 @@ class RedisCacheClient:
 
         except Exception as e:
             logger.error(f"Cache delete error for {key}: {e}")
-            self.stats["errors"] += 1
             return False
 
     async def delete_pattern(self, pattern: str) -> int:
@@ -608,13 +553,11 @@ class RedisCacheClient:
                 await self.client.delete(key)
                 deleted_count += 1
 
-            self.stats["deletes"] += deleted_count
             logger.debug(f"Cache DELETE pattern '{pattern}': {deleted_count} keys")
             return deleted_count
 
         except Exception as e:
             logger.error(f"Cache delete pattern error for {pattern}: {e}")
-            self.stats["errors"] += 1
             return 0
 
     async def scan_keys(self, pattern: str) -> list[str]:
@@ -633,7 +576,6 @@ class RedisCacheClient:
             return keys
         except Exception as e:
             self._log_error(f"Cache scan error for {pattern}", e)
-            self.stats["errors"] += 1
             return []
 
     async def acquire_lock(self, key: str, token: str, ttl_ms: int) -> bool | None:
@@ -651,7 +593,6 @@ class RedisCacheClient:
             return bool(ok)
         except Exception as e:
             self._log_error(f"Lock acquire error for {key}", e)
-            self.stats["errors"] += 1
             return None
 
     async def release_lock(self, key: str, token: str) -> None:
@@ -663,7 +604,6 @@ class RedisCacheClient:
             await self.client.eval(_RELEASE_LOCK_LUA, 1, key, token)
         except Exception as e:
             self._log_error(f"Lock release error for {key}", e)
-            self.stats["errors"] += 1
 
     async def extend_lock(self, key: str, token: str, ttl_ms: int) -> bool:
         """Push a held lock's expiry out, only while this caller still owns
@@ -676,7 +616,6 @@ class RedisCacheClient:
             return bool(await self.client.eval(_EXTEND_LOCK_LUA, 1, key, token, ttl_ms))
         except Exception as e:
             self._log_error(f"Lock extend error for {key}", e)
-            self.stats["errors"] += 1
             return False
 
     async def claim(self, key: str, value: str | bytes) -> bool:
@@ -691,15 +630,6 @@ class RedisCacheClient:
         return bool(await self.client.eval(_SWAP_LUA, 1, key, old, new))
 
     async def exists(self, key: str) -> bool:
-        """
-        Check if key exists in cache.
-
-        Args:
-            key: Cache key
-
-        Returns:
-            True if key exists, False otherwise
-        """
         if not self.enabled or not self.client:
             return False
 
@@ -710,15 +640,8 @@ class RedisCacheClient:
             return False
 
     async def ttl(self, key: str) -> int:
-        """
-        Get remaining TTL for key.
-
-        Args:
-            key: Cache key
-
-        Returns:
-            TTL in seconds, -1 if no expiry, -2 if key doesn't exist
-        """
+        """Seconds left: -1 with no expiry, -2 for a missing key or no answer from
+        Redis."""
         if not self.enabled or not self.client:
             return -2
 
@@ -796,23 +719,18 @@ class RedisCacheClient:
         reset_epoch = not bare and event_id == 1
         heal_retention = not bare and event_id % _HEAL_INTERVAL == 0
 
-        try:
-            if not (reset_epoch or heal_retention or ttl is not None):
-                await self.client.xadd(stream_key, fields, **append)
-            else:
-                async with self.client.pipeline(transaction=True) as pipe:
-                    if reset_epoch:
-                        pipe.delete(stream_key)
-                    pipe.xadd(stream_key, fields, **append)
-                    if ttl is not None:
-                        pipe.expire(stream_key, ttl)
-                    elif heal_retention:
-                        pipe.persist(stream_key)
-                    await pipe.execute()
-        except Exception:
-            self.stats["errors"] += 1
-            raise
-        self.stats["sets"] += 1
+        if not (reset_epoch or heal_retention or ttl is not None):
+            await self.client.xadd(stream_key, fields, **append)
+        else:
+            async with self.client.pipeline(transaction=True) as pipe:
+                if reset_epoch:
+                    pipe.delete(stream_key)
+                pipe.xadd(stream_key, fields, **append)
+                if ttl is not None:
+                    pipe.expire(stream_key, ttl)
+                elif heal_retention:
+                    pipe.persist(stream_key)
+                await pipe.execute()
 
     async def stream_tail(
         self, stream_key: str
@@ -850,61 +768,6 @@ class RedisCacheClient:
             _as_bytes(fields.get(b"event")),
             _as_bytes(fields.get(b"record")),
         )
-
-    async def clear_all(self) -> bool:
-        """
-        Clear all market-data cache entries.
-
-        Uses targeted pattern deletes instead of FLUSHDB to avoid
-        wiping unrelated Redis data (e.g. event buffers, sessions).
-
-        Returns:
-            True if successful, False otherwise
-        """
-        if not self.enabled or not self.client:
-            return False
-
-        try:
-            total = 0
-            for pattern in ("ohlcv:*", "snapshot:*", "fmp:*", "market:*"):
-                total += await self.delete_pattern(pattern)
-            logger.warning("Cache cleared: %d market-data keys removed", total)
-            return True
-        except Exception as e:
-            logger.error(f"Cache clear error: {e}")
-            return False
-
-    def get_stats(self) -> dict:
-        """
-        Get cache statistics.
-
-        Returns:
-            Dict with hits, misses, sets, deletes, errors, hit_rate
-        """
-        total_requests = self.stats["hits"] + self.stats["misses"]
-        hit_rate = (
-            (self.stats["hits"] / total_requests * 100)
-            if total_requests > 0
-            else 0.0
-        )
-
-        return {
-            **self.stats,
-            "total_requests": total_requests,
-            "hit_rate": round(hit_rate, 2),
-            "enabled": self.enabled,
-        }
-
-    def reset_stats(self) -> None:
-        """Reset cache statistics."""
-        self.stats = {
-            "hits": 0,
-            "misses": 0,
-            "sets": 0,
-            "deletes": 0,
-            "errors": 0,
-        }
-        logger.info("Cache statistics reset")
 
 
 # Global cache client instance
@@ -951,20 +814,3 @@ async def close_cache() -> None:
     if _cache_client:
         await _cache_client.disconnect()
         _cache_client = None
-
-
-@asynccontextmanager
-async def cache_context():
-    """
-    Async context manager for cache lifecycle.
-
-    Usage:
-        async with cache_context():
-            cache = get_cache_client()
-            await cache.set("key", "value", ttl=60)
-    """
-    await init_cache()
-    try:
-        yield get_cache_client()
-    finally:
-        await close_cache()

@@ -12,7 +12,6 @@ from src.utils.cache.redis_cache import RedisCacheClient
 def _make_client() -> RedisCacheClient:
     client = RedisCacheClient.__new__(RedisCacheClient)
     client.enabled = True
-    client.stats = {"hits": 0, "misses": 0, "sets": 0, "deletes": 0, "errors": 0}
     client.client = None
     return client
 
@@ -53,4 +52,3 @@ async def test_scan_keys_swallows_errors():
     cache.client = redis_mock
 
     assert await cache.scan_keys("news:*") == []
-    assert cache.stats["errors"] == 1

@@ -12,7 +12,6 @@ from src.utils.cache.redis_cache import (
     get_cache_client,
     init_cache,
     close_cache,
-    cache_context,
 )
 
 from src.utils.cache.cache_keys import (
@@ -25,7 +24,6 @@ __all__ = [
     "get_cache_client",
     "init_cache",
     "close_cache",
-    "cache_context",
     # Cache keys
     "CacheKeyBuilder",
 ]
