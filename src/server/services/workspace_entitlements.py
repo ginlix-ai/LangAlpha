@@ -434,7 +434,7 @@ class WorkspaceEntitlementsMixin:
         *,
         enabled: bool,
         runtime: Any = None,
-        binding: ComputerBinding | None = None,
+        binding: ComputerBinding,
     ) -> None:
         """Sync a live sandbox's auto-stop interval to the always-on flag.
 
@@ -443,11 +443,7 @@ class WorkspaceEntitlementsMixin:
         reconnect path) to avoid a throwaway provider and an extra round trip.
         No-ops on a runtime that does not auto-stop.
         """
-        settings = (
-            self._provider_settings(binding.kind, binding.provider_config)
-            if binding is not None
-            else self.config.sandbox.settings_for(self.config.sandbox.provider)
-        )
+        settings = self._provider_settings(binding.kind, binding.provider_config)
         minutes = 0 if enabled else settings.auto_stop_interval // 60
 
         if runtime is not None:
