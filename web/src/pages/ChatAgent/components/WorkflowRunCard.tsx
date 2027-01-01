@@ -73,7 +73,7 @@ function WorkflowRunCard({
   const kind = workflowRunCardKind(run?.status ?? status);
   const isRunning = kind === 'running';
 
-  const { children, doneCount, agentCount, duration: totalDuration } = summarizeRun(run);
+  const { children, doneCount, agentCount, duration: totalDuration } = summarizeRun(run, t);
   const hiddenCount = Math.max(0, children.length - MAX_VISIBLE_CHILDREN);
   const visibleChildren = hiddenCount > 0 ? children.slice(-MAX_VISIBLE_CHILDREN) : children;
   const latestLog = isRunning && run?.logs.length ? run.logs[run.logs.length - 1] : null;

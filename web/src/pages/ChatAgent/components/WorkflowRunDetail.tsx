@@ -320,7 +320,7 @@ function WorkflowRunDetail({
     }
   }, [run?.resultPreview]);
 
-  const { children, doneCount, agentCount, duration } = summarizeRun(run);
+  const { children, doneCount, agentCount, duration } = summarizeRun(run, t);
   // The wire carries `error` on cancelled runs too ("Workflow cancelled") — a
   // stop is not a failure, so only a genuinely failed run gets the danger box.
   // Same gate as the inline card's error line.
