@@ -98,11 +98,6 @@ CANCEL_RESULT = {
 DUPLICATE_REF_RESULT = 'API error 409: {"detail":"Reference ID must be unique."}'
 
 
-def test_adapter_for_knows_robinhood():
-    assert RH is not None
-    assert RH.vendor == "robinhood"
-
-
 def test_equity_place_request():
     order = RH.parse_request("place_equity_order", EQUITY_PLACE_ARGS)
 

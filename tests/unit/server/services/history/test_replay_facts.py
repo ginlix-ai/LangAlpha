@@ -12,15 +12,17 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from src.server.services.history.replay.pages import (
     CheckpointReplayUnavailable,
     build_replay_page,
     read_replay_page,
 )
-from src.server.services.history.replay import cold
 from src.server.services.history.replay import facts as replay_facts
+from tests.unit.server.services.history.test_replay_fallback import (
+    _two_turns_second_fails,
+)
 from tests.unit.server.services.history.replay_builders import (
     THREAD,
     TIP,
@@ -29,7 +31,7 @@ from tests.unit.server.services.history.replay_builders import (
     _mock_reader,
     _query,
     _response,
-    _slice_store,
+    _launch,
     _turn,
     build_checkpoint_replay_items,
     thread_rows,
@@ -192,33 +194,6 @@ def test_run_images_resolve_the_runs_text():
     )
 
 
-# ------------------------------------------------------------ through replay
-
-
-def _task_turn():
-    task_artifact = {
-        "task_id": "tsk1",
-        "action": "init",
-        "description": "d",
-        "prompt": "p",
-        "task_run_id": "run-1",
-    }
-    return [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-t"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-t",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
-
-
 def _ledgered(monkeypatch, reader):
     from datetime import datetime, timezone
 
@@ -238,7 +213,7 @@ def _ledgered(monkeypatch, reader):
 
 
 def _task_reader(monkeypatch):
-    turn = _turn(0, _task_turn())
+    turn = _turn(0, _launch(1, "p", run_id="run-1"))
     turn.anchor.tail_checkpoint_id = "tail-0"
     reader = _mock_reader(
         monkeypatch,
@@ -339,31 +314,6 @@ async def test_reasoning_facts_reach_the_projected_close(monkeypatch):
     ] == [2000]
 
 
-# ------------------------------------------------------------ per-turn fallback
-
-
-def _two_turns(monkeypatch):
-    _mock_reader(
-        monkeypatch,
-        ThreadHistory(
-            thread_id=THREAD,
-            turns=[
-                _turn(0, [AIMessage(content="zero", id="ai-0")]),
-                _turn(1, [AIMessage(content="one", id="ai-1")]),
-            ],
-        ),
-    )
-    real = cold.project_turn
-
-    def flaky(inputs, turn_index, turn, response, lane):
-        if turn_index == 1:
-            raise ValueError("a turn this build cannot project")
-        return real(inputs, turn_index, turn, response, lane)
-
-    monkeypatch.setattr(cold, "project_turn", flaky)
-    return [_query(0), _query(1, content="next")], {0: _response(0), 1: _response(1)}
-
-
 def _rows(lines):
     return [
         (
@@ -377,26 +327,8 @@ def _rows(lines):
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_cannot_project_replays_alone_as_its_stub(monkeypatch):
-    queries, responses = _two_turns(monkeypatch)
-    page = await build_replay_page(
-        thread_rows(queries, responses), TIP, turn_fallback=True
-    )
-    assert _rows(page.lines) == [
-        (0, "user_message", "hello"),
-        (0, "message_chunk", "zero"),
-        (1, "user_message", "next"),
-    ]
-    # The stub is never stored as the turn's lines: the next read projects
-    # it again.
-    assert "resp-1" not in _slice_store(monkeypatch).turns or not (
-        _slice_store(monkeypatch).turns["resp-1"].get("lines")
-    )
-
-
-@pytest.mark.asyncio
 async def test_without_turn_fallback_the_failure_reaches_the_caller(monkeypatch):
-    queries, responses = _two_turns(monkeypatch)
+    queries, responses = _two_turns_second_fails(monkeypatch)
     with pytest.raises(ValueError):
         await build_replay_page(thread_rows(queries, responses), TIP)
 

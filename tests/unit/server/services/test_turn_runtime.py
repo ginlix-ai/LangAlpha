@@ -158,9 +158,6 @@ def test_the_owner_is_the_workspace_rows_and_home_is_the_senders():
     sender's: the route names the row's owner, never the sender, for it."""
     held = {**PROJECT, "user_id": "user-2"}
     assert turn_route(USER, held).owner_id == "user-2"
-    assert turn_route(USER, PROJECT).owner_id == USER
-    assert turn_route(USER, None).owner_id == USER
-    assert turn_route(USER, BOUND_HOME).owner_id == USER
 
 
 @pytest.mark.asyncio

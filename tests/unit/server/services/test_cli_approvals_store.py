@@ -6,7 +6,6 @@ here ``get`` answers, since each refusal is decided before anything is written.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -94,7 +93,7 @@ async def test_a_yes_that_does_not_fit_the_request_is_refused(found, approval, w
 
 @pytest.mark.asyncio
 async def test_a_no_needs_no_value_even_for_a_request_for_a_secret(found, monkeypatch):
-    found(replace(_approval()))
+    found(_approval())
     # Past the fit check the store writes to Redis, which is not up here.
     monkeypatch.setattr(store, "get_cache_client", lambda: SimpleNamespace(enabled=False, client=None))
 

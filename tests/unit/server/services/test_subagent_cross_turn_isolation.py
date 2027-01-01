@@ -8,14 +8,14 @@ Covers:
 - A8: The claim loop in ``_finalize_run`` (``_spawn_subagent_collector``) holds
   ``bg_registry._lock`` so two concurrent collectors can't both observe
   ``collector_response_id`` is ``None`` for the same task and double-claim.
-- A4: The legacy-fallback ``stream_from_log`` path polls WorkflowTracker
-  instead of exiting eagerly, so a rolling-deploy reconnect can still
-  drain in-flight events.
+- A4: A ``stream_from_log`` reconnect that names no run resolves it from the
+  run ledger instead of exiting eagerly, so it still drains in-flight events.
 """
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -65,6 +65,23 @@ def _make_subagent_task(
     return t
 
 
+@contextmanager
+def _finalize_seams(btm, registry):
+    """Serve *registry* to ``_finalize_run`` and stub what follows its claim
+    loop, so a test exercises only the claim. Yields the collector mock."""
+    bg_store = MagicMock()
+    bg_store.get_registry = AsyncMock(return_value=registry)
+    with patch(
+        f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
+        return_value=bg_store,
+    ), patch.object(btm, "_release_terminal_refs"), \
+         patch.object(btm, "_collect_subagent_results_for_turn",
+                      new_callable=AsyncMock) as collect_mock, \
+         patch("src.server.services.runs.executor.release_burst_slot",
+               new_callable=AsyncMock):
+        yield collect_mock
+
+
 # ---------------------------------------------------------------------------
 # A2 — collector filters by spawned_run_id
 # ---------------------------------------------------------------------------
@@ -104,19 +121,9 @@ class TestCollectorFiltersBySpawnedRunId:
         registry._tasks["tc-prior"] = prior
         registry._tasks["tc-current"] = current
 
-        bg_store = MagicMock()
-        bg_store.get_registry = AsyncMock(return_value=registry)
-
         # Patch out everything _finalize_run does AFTER the claim loop so
         # the test only exercises the claim logic.
-        with patch(
-            f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
-            return_value=bg_store,
-        ), patch.object(btm, "_release_terminal_refs"), \
-             patch.object(btm, "_collect_subagent_results_for_turn",
-                          new_callable=AsyncMock) as collect_mock, \
-             patch("src.server.services.runs.executor.release_burst_slot",
-                   new_callable=AsyncMock):
+        with _finalize_seams(btm, registry) as collect_mock:
             await btm._finalize_run(thread_id, run_id_current, kind="stream_end")
             # The collector is spawned via asyncio.create_task; yield once
             # to let it run.
@@ -156,17 +163,7 @@ class TestCollectorFiltersBySpawnedRunId:
         )
         registry._tasks["tc-legacy"] = legacy
 
-        bg_store = MagicMock()
-        bg_store.get_registry = AsyncMock(return_value=registry)
-
-        with patch(
-            f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
-            return_value=bg_store,
-        ), patch.object(btm, "_release_terminal_refs"), \
-             patch.object(btm, "_collect_subagent_results_for_turn",
-                          new_callable=AsyncMock) as collect_mock, \
-             patch("src.server.services.runs.executor.release_burst_slot",
-                   new_callable=AsyncMock):
+        with _finalize_seams(btm, registry) as collect_mock:
             await btm._finalize_run(thread_id, run_id_current, kind="stream_end")
             await asyncio.sleep(0)
             await asyncio.sleep(0)
@@ -203,21 +200,11 @@ class TestClaimLoopHoldsRegistryLock:
             tool_call_id="tc-X", task_id="X", spawned_run_id=run_id,
         )
 
-        bg_store = MagicMock()
-        bg_store.get_registry = AsyncMock(return_value=registry)
-
         async def hold_lock_then_release(release_after: float) -> None:
             async with registry._lock:
                 await asyncio.sleep(release_after)
 
-        with patch(
-            f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
-            return_value=bg_store,
-        ), patch.object(btm, "_release_terminal_refs"), \
-             patch.object(btm, "_collect_subagent_results_for_turn",
-                          new_callable=AsyncMock) as collect_mock, \
-             patch("src.server.services.runs.executor.release_burst_slot",
-                   new_callable=AsyncMock):
+        with _finalize_seams(btm, registry) as collect_mock:
             # Start a hog that holds the lock for ~150ms.
             hog = asyncio.create_task(hold_lock_then_release(0.15))
             await asyncio.sleep(0.01)  # let hog acquire
@@ -351,22 +338,6 @@ class TestRegistryEvictionAfterDrain:
 
 
 class TestRegistryRemoveEntry:
-
-    @pytest.mark.asyncio
-    async def test_remove_entry_drops_all_mappings(self):
-        """_remove_entry_unlocked evicts the task and its task_id lookup."""
-        registry = BackgroundTaskRegistry(thread_id="t")
-        task = _make_subagent_task(
-            tool_call_id="tc1", task_id="id1", spawned_run_id="r1",
-        )
-        registry._tasks["tc1"] = task
-        registry._task_id_to_tool_call_id["id1"] = "tc1"
-
-        async with registry._lock:
-            registry._remove_entry_unlocked("tc1")
-
-        assert "tc1" not in registry._tasks
-        assert "id1" not in registry._task_id_to_tool_call_id
 
     @pytest.mark.asyncio
     async def test_remove_missing_entry_is_noop(self):

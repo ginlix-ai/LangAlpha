@@ -7,7 +7,7 @@ not the US grid.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from src.data_client.freshness import measure_bars, measure_quote
@@ -252,9 +252,7 @@ class TestHandRolledClocks:
 def test_a_globex_window_from_today_starts_at_local_midnight():
     """Globex opened Sunday 17:00 Chicago, but a window from Monday starts at
     Monday's midnight, so its first bar is no coverage gap."""
-    from datetime import datetime, timezone
     from unittest.mock import patch
-    from zoneinfo import ZoneInfo
 
     from src.data_client import instrument_clock as ic
 
@@ -268,9 +266,7 @@ def test_a_globex_window_from_today_starts_at_local_midnight():
 
 
 def test_on_sunday_evening_the_globex_window_opens_with_mondays_session():
-    from datetime import datetime, timezone
     from unittest.mock import patch
-    from zoneinfo import ZoneInfo
 
     from src.data_client import instrument_clock as ic
 
@@ -285,8 +281,6 @@ def test_on_sunday_evening_the_globex_window_opens_with_mondays_session():
 def test_the_trade_date_open_is_the_regular_open_of_the_date_in_progress():
     """From 21:00 New York the trade date in progress is tomorrow's, whose open
     is ahead; Globex keeps its local date through its evening."""
-    from zoneinfo import ZoneInfo
-
     aapl = clock_for("AAPL")
 
     def at(*args):

@@ -13,7 +13,6 @@ from src.server.services.policy import ALLOW_ALL, merge
 from tests.conftest import create_test_app
 
 LIMITS = "src.server.dependencies.usage_limits"
-POLICY = "src.server.services.policy"
 
 DENY_ALL_OWN = merge(
     None,

@@ -12,8 +12,8 @@ import pytest
 from src.server.services import headless_browser as hb
 
 
-async def _handler(own=None, gate=None):
-    """The route handler ``gated_context`` installs, from a fake browser."""
+def _fake_browser():
+    """A browser whose ``new_context`` answers the one context it returns."""
     context = MagicMock()
     context.route = AsyncMock()
     context.route_web_socket = AsyncMock()
@@ -21,6 +21,12 @@ async def _handler(own=None, gate=None):
     context.close = AsyncMock()
     browser = MagicMock()
     browser.new_context = AsyncMock(return_value=context)
+    return browser, context
+
+
+async def _handler(own=None, gate=None):
+    """The route handler ``gated_context`` installs, from a fake browser."""
+    browser, context = _fake_browser()
     async with hb.gated_context(browser, gate or MagicMock(answer=AsyncMock()), own=own):
         pass
     context.close.assert_awaited_once()
@@ -74,13 +80,7 @@ def test_a_budget_is_spent_across_calls():
 
 @pytest.mark.asyncio
 async def test_a_render_context_takes_no_downloads_whatever_it_asks():
-    context = MagicMock()
-    context.route = AsyncMock()
-    context.route_web_socket = AsyncMock()
-    context.add_init_script = AsyncMock()
-    context.close = AsyncMock()
-    browser = MagicMock()
-    browser.new_context = AsyncMock(return_value=context)
+    browser, context = _fake_browser()
     async with hb.gated_context(
         browser, MagicMock(), accept_downloads=True, service_workers="allow"
     ):
@@ -93,13 +93,7 @@ async def test_a_render_context_takes_no_downloads_whatever_it_asks():
 @pytest.mark.asyncio
 async def test_a_render_keeps_its_first_window_and_closes_any_other(monkeypatch, caplog):
     monkeypatch.setattr("src.utils.refusals._seen", {})
-    context = MagicMock()
-    context.route = AsyncMock()
-    context.route_web_socket = AsyncMock()
-    context.add_init_script = AsyncMock()
-    context.close = AsyncMock()
-    browser = MagicMock()
-    browser.new_context = AsyncMock(return_value=context)
+    browser, context = _fake_browser()
     first, popup = MagicMock(close=AsyncMock()), MagicMock(close=AsyncMock())
     another = MagicMock(close=AsyncMock())
     with caplog.at_level("WARNING", logger=hb.__name__):
@@ -121,13 +115,7 @@ async def test_a_render_keeps_its_first_window_and_closes_any_other(monkeypatch,
 @pytest.mark.asyncio
 async def test_a_declined_download_is_said_in_the_log(monkeypatch, caplog):
     monkeypatch.setattr("src.utils.refusals._seen", {})
-    context = MagicMock()
-    context.route = AsyncMock()
-    context.route_web_socket = AsyncMock()
-    context.add_init_script = AsyncMock()
-    context.close = AsyncMock()
-    browser = MagicMock()
-    browser.new_context = AsyncMock(return_value=context)
+    browser, context = _fake_browser()
     first = MagicMock(close=AsyncMock())
     with caplog.at_level("WARNING", logger=hb.__name__):
         async with hb.gated_context(browser, MagicMock()):

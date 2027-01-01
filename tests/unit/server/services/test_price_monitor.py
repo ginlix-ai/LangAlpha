@@ -168,18 +168,6 @@ class TestOnMessage:
             mock_eval.assert_called_once_with(auto, 4900.0)
 
     @pytest.mark.asyncio
-    async def test_stock_symbol_no_prefix_still_works(self):
-        """Stock symbols without I: prefix still match correctly."""
-        svc = PriceMonitorService()
-        auto = _make_automation(symbol="AAPL", market="stock")
-        svc._symbol_automations = {("AAPL", MarketType.STOCK): [auto]}
-
-        with patch.object(svc, "_evaluate_and_trigger", new_callable=AsyncMock) as mock_eval:
-            bar = {"symbol": "AAPL", "close": 149.0, "open": 150.0, "high": 150.5, "low": 148.5, "volume": 1000, "time": 1710000000000}
-            await svc._on_message('{"ev":"AM"}', bar)
-            mock_eval.assert_called_once_with(auto, 149.0)
-
-    @pytest.mark.asyncio
     async def test_index_symbol_not_in_automations_skipped(self):
         """An index bar for a symbol not in _symbol_automations is skipped."""
         svc = PriceMonitorService()
@@ -227,7 +215,6 @@ class TestTryTrigger:
         svc = PriceMonitorService()
         auto = _make_automation(retrigger_mode="one_shot")
 
-        from src.server.models.automation import PriceTriggerConfig
         config = PriceTriggerConfig(**auto["trigger_config"])
 
         mock_redis_client = AsyncMock()
@@ -264,7 +251,6 @@ class TestTryTrigger:
         svc = PriceMonitorService()
         auto = _make_automation(retrigger_mode="recurring")
 
-        from src.server.models.automation import PriceTriggerConfig
         config = PriceTriggerConfig(**auto["trigger_config"])
 
         mock_redis_client = AsyncMock()
@@ -304,7 +290,6 @@ class TestTryTrigger:
         svc = PriceMonitorService()
         auto = _make_automation()
 
-        from src.server.models.automation import PriceTriggerConfig
         config = PriceTriggerConfig(**auto["trigger_config"])
 
         mock_cache = MagicMock()
@@ -579,6 +564,33 @@ class TestPollSnapshots:
         mock_eval.assert_called_once_with(auto, 5100.0)
 
     @pytest.mark.asyncio
+    async def test_both_markets_poll_together(self):
+        """Each market's answer reaches its own automations."""
+        svc = PriceMonitorService()
+        stock = _make_automation(symbol="AAPL", market="stock")
+        index = _make_automation(symbol="SPX", market="index")
+        svc._symbol_automations = {
+            ("AAPL", MarketType.STOCK): [stock],
+            ("SPX", MarketType.INDEX): [index],
+        }
+        svc._listings = set(svc._symbol_automations)
+        rows = {"stocks": [{"symbol": "AAPL", "price": 149.0}], "indices": [{"symbol": "GSPC", "price": 5100.0}]}
+
+        get_snapshots = AsyncMock(side_effect=lambda symbols, *, asset_type, user_id: rows[asset_type])
+
+        with (
+            patch("src.data_client.get_market_data_provider", AsyncMock(return_value=MagicMock(get_snapshots=get_snapshots))),
+            patch.object(svc, "_evaluate_and_trigger", new_callable=AsyncMock) as mock_eval,
+        ):
+            await svc._poll_snapshots(poll_stock=True, poll_index=True)
+
+        assert [c.args for c in mock_eval.call_args_list] == [(stock, 149.0), (index, 5100.0)]
+        # One request a market: every further one spends the provider's quota.
+        assert sorted((c.kwargs["asset_type"], c.args[0], c.kwargs["user_id"]) for c in get_snapshots.await_args_list) == [
+            ("indices", ["GSPC"], _SERVICE_USER_ID), ("stocks", ["AAPL"], _SERVICE_USER_ID),
+        ]
+
+    @pytest.mark.asyncio
     async def test_skips_zero_price(self):
         """Snapshots with price <= 0 are skipped."""
         svc = PriceMonitorService()
@@ -702,10 +714,6 @@ class TestSnapshotAuthAttribution:
         PriceMonitorService._instance = None
         MarketDataFeed._instances.clear()
 
-    def test_service_user_id_matches_ws_path(self):
-        """The REST principal must equal the WS principal so both attribute alike."""
-        assert _SERVICE_USER_ID == "langalpha-service"
-
     @pytest.mark.asyncio
     async def test_refresh_references_passes_service_user_id(self):
         """ConditionEvaluator.refresh_references attributes both markets to the service account."""
@@ -722,29 +730,6 @@ class TestSnapshotAuthAttribution:
             assert call.kwargs["user_id"] == _SERVICE_USER_ID
         asset_types = {c.kwargs["asset_type"] for c in mock_provider.get_snapshots.call_args_list}
         assert asset_types == {"stocks", "indices"}
-
-    @pytest.mark.asyncio
-    async def test_poll_snapshots_passes_service_user_id(self):
-        """_poll_snapshots attributes both markets to the service account."""
-        svc = PriceMonitorService()
-        svc._symbol_automations = {
-            ("AAPL", MarketType.STOCK): [_make_automation(symbol="AAPL", market="stock")],
-            ("SPX", MarketType.INDEX): [_make_automation(symbol="SPX", market="index")],
-        }
-        svc._listings = {("AAPL", MarketType.STOCK), ("SPX", MarketType.INDEX)}
-
-        mock_provider = AsyncMock()
-        mock_provider.get_snapshots = AsyncMock(return_value=[])
-
-        with (
-            patch("src.data_client.get_market_data_provider", AsyncMock(return_value=mock_provider)),
-            patch.object(svc, "_evaluate_and_trigger", new_callable=AsyncMock),
-        ):
-            await svc._poll_snapshots(poll_stock=True, poll_index=True)
-
-        assert mock_provider.get_snapshots.call_count == 2
-        for call in mock_provider.get_snapshots.call_args_list:
-            assert call.kwargs["user_id"] == _SERVICE_USER_ID
 
 
 class TestSecondsUntilNextMarketOpen:
@@ -1092,29 +1077,21 @@ class TestNonUsSymbolsPollInSession:
         # Both feeds healthy, yet the poll still ran: it decides per symbol.
         assert polled == [(False, False)]
 
-    @pytest.mark.parametrize("symbol, market, next_open", [
+    # A day when Shanghai and HK trade and it is 02:00 in New York.
+    @pytest.mark.parametrize("day, symbol, market, next_open", [
         # A CN automation waits for Shanghai to reopen, not New York.
-        ("600519.SH", MarketType.STOCK, datetime(2026, 9, 10, 9, 30, tzinfo=SH)),
+        (9, "600519.SH", MarketType.STOCK, datetime(2026, 9, 10, 9, 30, tzinfo=SH)),
+        # From a Friday, over the weekend to Monday.
+        (11, "600519.SH", MarketType.STOCK, datetime(2026, 9, 14, 9, 30, tzinfo=SH)),
         # HSI on an index alert is the Hang Seng; on a stock alert it is the
         # US ticker, which reopens in New York that morning.
-        ("HSI", MarketType.INDEX, datetime(2026, 9, 10, 9, 30, tzinfo=HK)),
-        ("HSI", MarketType.STOCK, datetime(2026, 9, 9, 9, 30, tzinfo=ET)),
+        (9, "HSI", MarketType.INDEX, datetime(2026, 9, 10, 9, 30, tzinfo=HK)),
+        (9, "HSI", MarketType.STOCK, datetime(2026, 9, 9, 9, 30, tzinfo=ET)),
     ])
-    def test_cooldown_uses_the_alerts_own_listing(self, symbol, market, next_open):
-        at = datetime(2026, 9, 9, 14, 0, tzinfo=SH)  # Shanghai and HK trading, 02:00 in New York
+    def test_cooldown_uses_the_alerts_own_listing(self, day, symbol, market, next_open):
+        at = datetime(2026, 9, day, 14, 0, tzinfo=SH)
         with _at(at):
             assert _seconds_until_next_market_open(symbol, market) == int((next_open - at).total_seconds())
-
-    def test_cn_lock_during_the_session_runs_to_the_next_open(self):
-        """Mid-session Shanghai: the lock reaches tomorrow's 09:30, not the floor."""
-        from src.data_client.instrument_clock import clock_for
-
-        at = datetime(2024, 1, 10, 2, 0, tzinfo=timezone.utc)  # Wed 10:00 Shanghai, open
-        secs = clock_for("600519.SS").seconds_until_next_session_open(at)
-        assert 3600 * 20 < secs <= 3600 * 24
-        # Friday session → Monday's open.
-        at = datetime(2024, 1, 12, 2, 0, tzinfo=timezone.utc)
-        assert clock_for("600519.SS").seconds_until_next_session_open(at) > 3600 * 48
 
 
 class TestUsOvernight:

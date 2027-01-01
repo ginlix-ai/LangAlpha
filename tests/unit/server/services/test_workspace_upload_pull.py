@@ -8,6 +8,7 @@ shutdown each leave the row where the next worker can carry on.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -276,10 +277,10 @@ TARGET = "/home/u/Research/data/big.bin"
 INODE = 4242
 
 
+@contextmanager
 def _sandbox_pull(
     placed: dict,
     fetched: dict | None = None,
-    sandbox=None,
     events: list | None = None,
     *,
     found: str = "none",
@@ -288,11 +289,9 @@ def _sandbox_pull(
     """``_pull_once`` up to the sandbox's answers: ``fetched`` to the fetch,
     ``placed`` to the placement, ``found`` to clearing the staging; ``events``
     records each step and the path lock."""
-    from contextlib import asynccontextmanager
 
     events = [] if events is None else events
-    if sandbox is None:
-        sandbox = MagicMock()
+    sandbox = MagicMock()
 
     async def runtime_call(_fn, command, *_args, **_kwargs):
         if command.startswith("rm -f"):
@@ -339,7 +338,7 @@ def _sandbox_pull(
         return {item["path"]: (fetched or {"status": "ok"}) if fetch else placed}
 
     layout = MagicMock(workspace="/home/u/Research")
-    return (
+    with (
         patch.object(
             upload_pull,
             "reached_workspace_on_computer",
@@ -354,7 +353,8 @@ def _sandbox_pull(
         patch.object(upload_pull, "get_signed_url", MagicMock(return_value="https://store.invalid/o")),
         patch.object(upload_pull, "pull_direct", pull),
         patch.object(upload_pull.db, "mark_placing", mark_placing),
-    )
+    ):
+        yield
 
 
 @pytest.mark.asyncio
@@ -369,11 +369,7 @@ def _sandbox_pull(
     ids=["populated-directory", "escapes-root", "other-bytes", "store-503"],
 )
 async def test_a_sandbox_answer_no_retry_can_change_is_refused_at_once(fetched, placed, refused):
-    from contextlib import ExitStack
-
-    with ExitStack() as stack:
-        for p in _sandbox_pull(placed, fetched):
-            stack.enter_context(p)
+    with _sandbox_pull(placed, fetched):
         with pytest.raises(_Refused if refused else RuntimeError):
             await _pull_once(_row(state="pulling", attempts=1), {})
 
@@ -383,12 +379,8 @@ async def test_the_file_is_fetched_without_its_path_lock_and_placed_under_it():
     """The file tools hold the lock from an edit's read to its write, so a
     rename between the two would be written over with the edit's stale bytes;
     the transfer itself outlasts the lock's lease."""
-    from contextlib import ExitStack
-
     events: list = []
-    with ExitStack() as stack:
-        for p in _sandbox_pull({"status": "ok"}, events=events):
-            stack.enter_context(p)
+    with _sandbox_pull({"status": "ok"}, events=events):
         await _pull_once(_row(state="pulling", attempts=1), {})
     assert events == [
         # Every leftover goes before the disk is measured, this upload's own
@@ -406,12 +398,8 @@ async def test_the_file_is_fetched_without_its_path_lock_and_placed_under_it():
 
 @pytest.mark.asyncio
 async def test_a_placement_refused_removes_the_fetched_copy():
-    from contextlib import ExitStack
-
     events: list = []
-    with ExitStack() as stack:
-        for p in _sandbox_pull({"status": "failed", "error": _POPULATED_DIRECTORY}, events=events):
-            stack.enter_context(p)
+    with _sandbox_pull({"status": "failed", "error": _POPULATED_DIRECTORY}, events=events):
         with pytest.raises(_Refused):
             await _pull_once(_row(state="pulling", attempts=1), {})
     assert events[-1] == ("remove", f"rm -f -- /home/u/Research/{STAGED}")
@@ -419,13 +407,9 @@ async def test_a_placement_refused_removes_the_fetched_copy():
 
 @pytest.mark.asyncio
 async def test_a_placement_a_retry_can_rescue_keeps_the_fetched_copy_for_it():
-    from contextlib import ExitStack
-
     events: list = []
     placed = {"status": "failed", "error": "[Errno 5] Input/output error"}
-    with ExitStack() as stack:
-        for p in _sandbox_pull(placed, events=events):
-            stack.enter_context(p)
+    with _sandbox_pull(placed, events=events):
         with pytest.raises(RuntimeError):
             await _pull_once(_row(state="pulling", attempts=1), {})
     assert not [e for e in events if e[0] == "remove"]
@@ -443,13 +427,9 @@ def _gate(*answers: set):
 async def test_a_folder_made_private_during_the_fetch_takes_no_file():
     """A member's upload into a shared thread's folder, whose starter made it
     private while the bytes were on their way: nothing is placed there."""
-    from contextlib import ExitStack
-
     events: list = []
     gate, gate_patch, of = _gate(set(), {"data/big.bin"})
-    with ExitStack() as stack:
-        for p in (*_sandbox_pull({"status": "ok"}, events=events), gate_patch):
-            stack.enter_context(p)
+    with _sandbox_pull({"status": "ok"}, events=events), gate_patch:
         with pytest.raises(_Refused):
             await _pull_once(_row(state="pulling", attempts=1), {})
     assert of.call_args.args[1] == "user-1"
@@ -461,13 +441,9 @@ async def test_a_folder_made_private_during_the_fetch_takes_no_file():
 
 @pytest.mark.asyncio
 async def test_a_folder_private_before_the_pull_fetches_nothing():
-    from contextlib import ExitStack
-
     events: list = []
     _, gate_patch, _ = _gate({"data/big.bin"})
-    with ExitStack() as stack:
-        for p in (*_sandbox_pull({"status": "ok"}, events=events), gate_patch):
-            stack.enter_context(p)
+    with _sandbox_pull({"status": "ok"}, events=events), gate_patch:
         with pytest.raises(_Refused):
             await _pull_once(_row(state="pulling", attempts=1), {})
     assert events == []
@@ -499,13 +475,9 @@ async def test_a_pull_after_one_that_began_placing_goes_by_what_the_folder_holds
 ):
     """The earlier attempt's end was never recorded, and the file it placed
     may have been changed since, so it is never fetched and placed again."""
-    from contextlib import ExitStack
-
     events: list = []
     row = _row(state="pulling", attempts=2, placing_inode=INODE)
-    with ExitStack() as stack:
-        for p in _sandbox_pull({"status": "ok"}, events=events, found=found):
-            stack.enter_context(p)
+    with _sandbox_pull({"status": "ok"}, events=events, found=found):
         if outcome is None:
             await _pull_once(row, {})
         else:
@@ -564,13 +536,9 @@ async def test_only_the_copy_the_attempt_was_placing_counts_as_placed(tmp_path, 
 
 @pytest.mark.asyncio
 async def test_a_pull_whose_claim_is_gone_by_placement_places_nothing_and_records_nothing():
-    from contextlib import ExitStack
-
     events: list = []
     finish, release, finish_patch, release_patch = _pull_db()
-    with ExitStack() as stack:
-        for p in (*_sandbox_pull({"status": "ok"}, events=events, holds_claim=False), finish_patch, release_patch):
-            stack.enter_context(p)
+    with _sandbox_pull({"status": "ok"}, events=events, holds_claim=False), finish_patch, release_patch:
         with pytest.raises(_ClaimLost):
             await _pull_once(_row(state="pulling", attempts=1), {})
         await pull_upload(_row(state="pulling", attempts=1))
@@ -581,19 +549,15 @@ async def test_a_pull_whose_claim_is_gone_by_placement_places_nothing_and_record
 
 @pytest.mark.asyncio
 async def test_a_workspace_stopped_since_the_upload_began_is_not_started_again():
-    from contextlib import ExitStack
-
     from src.server.services.workspace_files import not_running_for_upload
 
     stopped = {"workspace_id": "ws-1", "status": "stopped"}
     acquired = MagicMock()
-    with ExitStack() as stack:
-        for p in _sandbox_pull({"status": "ok"}):
-            stack.enter_context(p)
-        stack.enter_context(
-            patch.object(upload_pull, "reached_workspace_on_computer", AsyncMock(return_value=(stopped, None)))
-        )
-        stack.enter_context(patch.object(upload_pull, "acquire_sandbox_to_change", acquired))
+    with (
+        _sandbox_pull({"status": "ok"}),
+        patch.object(upload_pull, "reached_workspace_on_computer", AsyncMock(return_value=(stopped, None))),
+        patch.object(upload_pull, "acquire_sandbox_to_change", acquired),
+    ):
         with pytest.raises(_Refused) as refused:
             await _pull_once(_row(state="pulling", attempts=1), {})
     assert refused.value.message == not_running_for_upload(stopped).detail
@@ -771,6 +735,24 @@ def test_a_pulled_upload_only_deletes_its_object():
 # --- sweep -----------------------------------------------------------------------
 
 
+@contextmanager
+def _sweep_db(**overrides):
+    """The database a sweep reads, with nothing to do unless ``overrides`` says."""
+    idle = {
+        name: AsyncMock(return_value=[])
+        for name in (
+            "expire_idle",
+            "claim_lapsed",
+            "fail_exhausted_pulls",
+            "claim_waiting_touches",
+            "claim_cleanups",
+        )
+    }
+    idle["prune_cleaned"] = AsyncMock(return_value=0)
+    with patch.multiple(upload_pull.db, **{**idle, **overrides}):
+        yield
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("running", [0, _LOCAL_PULLS_MAX - 1, _LOCAL_PULLS_MAX])
 async def test_the_sweep_takes_over_only_the_pulls_this_worker_has_room_for(running):
@@ -784,12 +766,7 @@ async def test_the_sweep_takes_over_only_the_pulls_this_worker_has_room_for(runn
     with (
         patch.object(upload_pull, "_running_pulls", {f"local-{i}" for i in range(running)}),
         patch.object(upload_pull, "_reserved_slots", 0),
-        patch.object(upload_pull.db, "expire_idle", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_lapsed", claim),
-        patch.object(upload_pull.db, "fail_exhausted_pulls", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_waiting_touches", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_cleanups", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "prune_cleaned", AsyncMock(return_value=0)),
+        _sweep_db(claim_lapsed=claim),
         patch.object(upload_pull, "launch_pull", launch),
     ):
         await sweep_once()
@@ -817,12 +794,7 @@ async def test_a_worker_takes_on_no_more_pulls_than_its_pool_can_spare(monkeypat
     with (
         patch.object(upload_pull, "_running_pulls", set()),
         patch.object(upload_pull, "_reserved_slots", 0),
-        patch.object(upload_pull.db, "expire_idle", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_lapsed", claim),
-        patch.object(upload_pull.db, "fail_exhausted_pulls", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_waiting_touches", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_cleanups", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "prune_cleaned", AsyncMock(return_value=0)),
+        _sweep_db(claim_lapsed=claim),
     ):
         await sweep_once()
 
@@ -846,12 +818,11 @@ async def test_the_sweep_assembles_lapsed_completions_and_cleans_ended_rows():
     with (
         patch.object(upload_pull, "_running_pulls", set()),
         patch.object(upload_pull, "_reserved_slots", 0),
-        patch.object(upload_pull.db, "expire_idle", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_lapsed", claim),
-        patch.object(upload_pull.db, "fail_exhausted_pulls", AsyncMock(return_value=[exhausted])),
-        patch.object(upload_pull.db, "claim_waiting_touches", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_cleanups", AsyncMock(return_value=[ended])),
-        patch.object(upload_pull.db, "prune_cleaned", AsyncMock(return_value=0)),
+        _sweep_db(
+            claim_lapsed=claim,
+            fail_exhausted_pulls=AsyncMock(return_value=[exhausted]),
+            claim_cleanups=AsyncMock(return_value=[ended]),
+        ),
         patch.object(upload_pull, "assemble_and_pull", assemble),
         patch.object(upload_pull, "clean_up", clean),
     ):
@@ -874,12 +845,7 @@ async def test_a_pull_waiting_its_turn_counts_as_use_of_its_computer():
     with (
         patch.object(upload_pull, "_running_pulls", set()),
         patch.object(upload_pull, "_reserved_slots", 0),
-        patch.object(upload_pull.db, "expire_idle", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_lapsed", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "fail_exhausted_pulls", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_waiting_touches", touches),
-        patch.object(upload_pull.db, "claim_cleanups", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "prune_cleaned", AsyncMock(return_value=0)),
+        _sweep_db(claim_waiting_touches=touches),
         patch.object(upload_pull, "schedule_start", lambda key, start: started.setdefault(key, start)),
         patch.object(upload_pull, "count_as_use", count),
     ):
@@ -909,12 +875,7 @@ async def test_a_completion_during_the_sweeps_claim_finds_the_slots_promised():
         _assembled(),
         patch.object(upload_pull, "_running_pulls", {"local-0", "local-1"}),
         patch.object(upload_pull, "_reserved_slots", 0),
-        patch.object(upload_pull.db, "expire_idle", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_lapsed", claim_lapsed),
-        patch.object(upload_pull.db, "fail_exhausted_pulls", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_waiting_touches", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_cleanups", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "prune_cleaned", AsyncMock(return_value=0)),
+        _sweep_db(claim_lapsed=claim_lapsed),
         patch.object(upload_pull.db, "start_pull", start_pull),
         patch.object(upload_pull, "launch_pull", MagicMock()),
     ):
@@ -942,12 +903,7 @@ async def test_one_row_that_raises_does_not_stop_the_sweep():
     with (
         patch.object(upload_pull, "_running_pulls", set()),
         patch.object(upload_pull, "_reserved_slots", 0),
-        patch.object(upload_pull.db, "expire_idle", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_lapsed", claim_lapsed),
-        patch.object(upload_pull.db, "fail_exhausted_pulls", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_waiting_touches", AsyncMock(return_value=[])),
-        patch.object(upload_pull.db, "claim_cleanups", AsyncMock(return_value=ended)),
-        patch.object(upload_pull.db, "prune_cleaned", AsyncMock(return_value=0)),
+        _sweep_db(claim_lapsed=claim_lapsed, claim_cleanups=AsyncMock(return_value=ended)),
         patch.object(upload_pull, "assemble_and_pull", assemble),
         patch.object(upload_pull, "clean_up", clean),
         patch.object(upload_pull, "launch_pull", launch),

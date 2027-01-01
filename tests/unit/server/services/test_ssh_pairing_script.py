@@ -17,6 +17,9 @@ from src.server.services.ssh_pairing import script, state
 from src.server.services import ssh_tunnels
 from tests.unit.server.services.ssh_pairing_fakes import (
     _FAKE_CURL,
+    _TUNNEL_FAKES,
+    _fake_bin,
+    _serve,
     _KEY,
     _pairing,
     _SETTINGS,
@@ -35,22 +38,6 @@ def _report_url(token="abc"):
 _TOKEN = "5d1c0f7e9a2b4c6d8e0f1a2b3c4d5e6f"
 
 
-def _serve(monkeypatch, pairing=None, tunnel_name=_TUNNEL_NAME):
-    """The script's render for *pairing*, its key ours."""
-
-    async def load(token):
-        return pairing if pairing is not None else _pairing(token=token)
-
-    async def key(user_id):
-        return {"public_key": f"{_KEY} langalpha"}
-
-    monkeypatch.setattr(state, "load", load)
-    monkeypatch.setattr(script, "ensure_client_key", key)
-    monkeypatch.setattr(
-        script, "deployment_tunnel_name", AsyncMock(return_value=tunnel_name)
-    )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("login_from", [[], ["203.0.113.7", "198.51.100.0/24"]])
 async def test_the_script_authorizes_the_key_once_and_reports_back(
@@ -64,14 +51,10 @@ async def test_the_script_authorizes_the_key_once_and_reports_back(
     _serve(monkeypatch)
     rendered = await script.render_script(_TOKEN, SSHConfig(login_from=login_from))
 
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in {
+    bin_dir = _fake_bin(tmp_path, {
         "uname": "echo Linux",
         "curl": _FAKE_CURL + 'printf "Connected.\\n200"',
-    }.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
+    })
     env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
     (tmp_path / ".ssh").mkdir()
     (tmp_path / ".ssh" / "authorized_keys").write_text("ssh-rsa OLD")
@@ -106,14 +89,10 @@ async def test_a_rewrite_that_fails_adds_no_second_line_for_the_key(
     _serve(monkeypatch)
     rendered = await script.render_script(_TOKEN, SSHConfig(login_from=[]))
 
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in {
+    bin_dir = _fake_bin(tmp_path, {
         "uname": "echo Linux",
         "curl": _FAKE_CURL + 'printf "Connected.\\n200"',
-    }.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
+    })
     ssh = tmp_path / ".ssh"
     ssh.mkdir()
     keys = ssh / "authorized_keys"
@@ -142,11 +121,7 @@ async def test_a_script_that_stops_tells_the_server_why(tmp_path, monkeypatch):
     _serve(monkeypatch)
     rendered = await script.render_script("abc", _SETTINGS)
 
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in {"uname": "echo Linux", "curl": _FAKE_CURL}.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
+    bin_dir = _fake_bin(tmp_path, {"uname": "echo Linux", "curl": _FAKE_CURL})
     # A file where the folder goes: the script cannot authorize the key.
     (tmp_path / ".ssh").write_text("")
     run = subprocess.run(
@@ -163,42 +138,11 @@ async def test_a_script_that_stops_tells_the_server_why(tmp_path, monkeypatch):
     assert (tmp_path / "curl-config").read_text() == f'url = "{_report_url()}"\n'
 
 
-# Stand-ins for what a tunneled run reaches on a Linux machine, the service
-# managers among them, so nothing here starts, stops or reads a real service.
-# The report answers 202 to send the run off to tunnel, and then 200.
-_TUNNEL_FAKES = {
-    "uname": "echo Linux",
-    "curl": _FAKE_CURL
-    + """
-case $(cat "$HOME/curl-config") in
-  *'/tunnel"'*) printf 'tunnel_id=%s\\ngateway_host=gw.example\\ngateway_port=2022\\n' "$TID"
-    printf 'known_hosts=[gw.example]:2022 ssh-ed25519 AAAAgateway\\n200' ;;
-  *) n=$(( $(cat "$HOME/reports" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/reports"
-    if [ $((n % 2)) = 1 ]; then printf 'tunnel\\nIt connects out.\\n202'; else printf 'Connected.\\n200'; fi ;;
-esac""",
-    "ssh-keyscan": "echo localhost ssh-ed25519 AAAAmachine",
-    "ssh-keygen": """
-y=
-while [ $# -gt 0 ]; do case $1 in -y) y=1 ;; -f) f=$2; shift ;; esac; shift; done
-if [ -n "$y" ]; then echo "ssh-ed25519 AAAA$(cksum < "$f" | cut -d' ' -f1)"
-else echo "key $$" > "$f" && echo "ssh-ed25519 AAAAx" > "$f.pub"; fi""",
-    "ssh": "exit 0",
-    "systemctl": 'echo "$*" >> "$HOME/systemctl.log"',
-    "loginctl": "exit 0",
-    "crontab": "exit 0",
-    "launchctl": 'echo "$*" >> "$HOME/launchctl.log"; exit 1',
-}
-
-
 @pytest.mark.asyncio
 async def test_tunnels_to_two_deployments_live_side_by_side(tmp_path, monkeypatch):
     """One login paired with two deployments keeps a tunnel to each, and
     pairing again with one replaces only its own, keeping its key."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in _TUNNEL_FAKES.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
+    bin_dir = _fake_bin(tmp_path, _TUNNEL_FAKES)
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(script, "tunnels_enabled", lambda: True)
@@ -248,8 +192,6 @@ async def test_tunnels_to_two_deployments_live_side_by_side(tmp_path, monkeypatc
 
 def _tunnel_bin(tmp_path, curl_tail):
     """The tunnel fakes, with *curl_tail* answering a report that is not the tunnel's."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
     fakes = {
         **_TUNNEL_FAKES,
         "curl": _FAKE_CURL
@@ -262,10 +204,7 @@ case $(cat "$HOME/curl-config") in
         + curl_tail
         + "\nesac",
     }
-    for name, body in fakes.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
-    return bin_dir
+    return _fake_bin(tmp_path, fakes)
 
 
 def _tunnel_env(home, bin_dir, who):
@@ -433,8 +372,6 @@ async def test_a_run_paired_through_a_tunnel_beside_it_keeps_that_tunnel(
 async def test_the_tunnel_loop_asks_for_a_post_quantum_key_exchange(
     tmp_path, monkeypatch, knows, passed
 ):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
     fakes = {
         **_TUNNEL_FAKES,
         # Lists what it knows; a connect records its arguments and, as a
@@ -445,9 +382,7 @@ echo "$*" > "$HOME/ssh-args"; rm -rf "$HOME/.langalpha/{_TUNNEL_NAME}"
 """,
         "sleep": "exit 0",
     }
-    for name, body in fakes.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
+    bin_dir = _fake_bin(tmp_path, fakes)
     home = tmp_path / "home"
     home.mkdir()
     env = {
@@ -492,8 +427,6 @@ async def test_the_tunnel_loop_logs_each_try_and_waits_long_only_on_refusals(
     """One refusal is tried again within a minute and only another waits
     minutes; every try's ssh output and exit status is kept in the log,
     which moves aside once it grows past its cap."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
     home = tmp_path / "home"
     home.mkdir()
     d = home / ".langalpha" / _TUNNEL_NAME
@@ -512,9 +445,7 @@ if [ "$(wc -l < "$HOME/pauses" | tr -cd 0-9)" -ge 4 ]; then
   cp "$D/tunnel.log" "$D/tunnel.log.1" "$HOME/" && rm -rf "$D"
 fi""",
     }
-    for name, body in fakes.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
+    bin_dir = _fake_bin(tmp_path, fakes)
     monkeypatch.setattr(script, "tunnels_enabled", lambda: True)
     _serve(monkeypatch)
     env = {
@@ -577,23 +508,8 @@ async def test_the_script_parses(monkeypatch, tunnels):
     assert ("setup.lock" in rendered) is tunnels
 
 
-# Every script as rendered, by sha256, pinned when its parts moved out of
-# Python strings: the parts are reassembled, never rewritten. Changed since:
-# the key line, which carries its options, the URLs, which reach curl as
-# config on its stdin, the host keys asked of the machine's own sshd when no
-# file has them, the tunnel loop's waits, drawn at random, the run each
-# report and stop names, and the tunnel's folder and service, named for the
-# deployment (named ``tunnel``, the tunneled ones render as pinned before),
-# the setup lock, a file the shell creates exclusively, the tunnel key's
-# type and the key exchanges its ssh is told to prefer, the gateway's own,
-# and the key's line, made the only one for the key with its older form at
-# hand, and the tunnel a failed run takes back, judged once it holds the lock,
-# and a line with from= that no line admitting any address replaces, which
-# a rewrite that fails leaves as it is, and a tunnel kept once a report's
-# answer is lost, and a tunnel a later run reuses, marked in use by a run
-# that finds it before it reports, and a run that stops rather than report
-# again on a line changed by hand, and the tunnel loop's log, kept across
-# tries, and its shorter wait after a single refusal.
+# Every script as rendered, by sha256. The parts are reassembled, never
+# rewritten, so a hash moves only with a deliberate change to what a machine runs.
 _RENDERED = {
     ("https://langalpha.example.com", False): (
         "9f9322ab11c7f3cc3b039ba05ba0e6f611c3ce28a6c79f6641ea2b1084d58875"
@@ -647,18 +563,7 @@ async def test_the_tunnel_asks_for_the_gateways_key_exchanges(monkeypatch):
     exchange the gateway adds or drops reaches the script with it."""
     from src.server.ssh_gateway import algorithms
 
-    async def load(token):
-        return _pairing(token=token, base="https://langalpha.example.com")
-
-    async def key(user_id):
-        return {"public_key": f"{_KEY} langalpha"}
-
-    monkeypatch.setattr(state, "load", load)
-    monkeypatch.setattr(script, "ensure_client_key", key)
-    monkeypatch.setattr(script, "tunnels_enabled", lambda: True)
-    monkeypatch.setattr(
-        script, "deployment_tunnel_name", AsyncMock(return_value=_TUNNEL_NAME)
-    )
+    _serve(monkeypatch, _pairing(base="https://langalpha.example.com"), tunnels=True)
 
     rendered = await script.render_script("0123456789abcdef0123456789abcdef", _SETTINGS)
 

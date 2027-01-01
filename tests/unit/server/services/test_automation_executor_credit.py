@@ -167,45 +167,25 @@ class TestCredentialGate:
     """AutomationExecutor passes correct is_byok and credit gate to workflows."""
 
     @pytest.mark.asyncio
-    async def test_byok_only_user_home(self):
-        """BYOK-only user: enforce_credit called with byok=True, workflow gets is_byok=True."""
-        patches = _patch_all(is_byok=True, has_oauth=False)
+    @pytest.mark.parametrize(
+        ("is_byok", "has_oauth", "workspace_id", "gate_byok", "stream_byok"),
+        [
+            (True, False, _HOME, True, True),
+            # The gate counts an OAuth token as own access; is_byok does not,
+            # as there is no BYOK key to try.
+            (False, True, _HOME, True, False),
+            (False, False, _HOME, False, False),
+            (True, False, _WS_ID, True, True),
+        ],
+        ids=["byok-only-home", "oauth-only-home", "no-credential-home", "byok-only-workspace"],
+    )
+    async def test_the_users_credentials_set_the_gate_and_is_byok(
+        self, is_byok, has_oauth, workspace_id, gate_byok, stream_byok
+    ):
+        patches = _patch_all(is_byok=is_byok, has_oauth=has_oauth)
 
         with (
             patches["is_byok_active"] as mock_byok,
-            patches["has_any_oauth"],
-            patches["enforce_credit"] as mock_credit,
-            patches["auto_db"] as mock_adb,
-            patches["settlement_db"],
-            patches["route"],
-            patches["webhook"],
-            patches["settlement_webhook"],
-            patches["get_run"],
-            patch(
-                "src.server.handlers.chat.astream_agent_workflow",
-                side_effect=_empty_async_gen,
-            ) as mock_astream,
-        ):
-            _setup_auto_db(mock_adb)
-
-            executor = AutomationExecutor()
-            automation = _make_automation(workspace_id=_HOME)
-            await executor.execute(automation, _EXEC_ID)
-
-        mock_byok.assert_awaited_once_with(_USER_ID)
-        mock_credit.assert_awaited_once_with(_USER_ID, byok=True)
-
-        _assert_astream_called_with_byok(mock_astream, expected_byok=True)
-
-    @pytest.mark.asyncio
-    async def test_oauth_only_user_home(self):
-        """OAuth-only user: credit gate sees has_cred=True (not mis-gated as a
-        platform user), but the workflow gets is_byok=False — the BYOK ladder is
-        not attempted for a user with no BYOK keys."""
-        patches = _patch_all(is_byok=False, has_oauth=True)
-
-        with (
-            patches["is_byok_active"],
             patches["has_any_oauth"] as mock_oauth,
             patches["enforce_credit"] as mock_credit,
             patches["auto_db"] as mock_adb,
@@ -222,74 +202,13 @@ class TestCredentialGate:
             _setup_auto_db(mock_adb)
 
             executor = AutomationExecutor()
-            automation = _make_automation(workspace_id=_HOME)
+            automation = _make_automation(workspace_id=workspace_id)
             await executor.execute(automation, _EXEC_ID)
 
+        mock_byok.assert_awaited_once_with(_USER_ID)
         mock_oauth.assert_awaited_once_with(_USER_ID, SUBSCRIPTIONS)
-        # Credit gate keys off has_cred (BYOK or OAuth); workflow is_byok keys
-        # off has_byok alone — OAuth-only ⟹ gate byok=True, workflow is_byok=False.
-        mock_credit.assert_awaited_once_with(_USER_ID, byok=True)
-
-        _assert_astream_called_with_byok(mock_astream, expected_byok=False)
-
-    @pytest.mark.asyncio
-    async def test_no_cred_user_home(self):
-        """Neither BYOK nor OAuth: enforce_credit called with byok=False (platform path)."""
-        patches = _patch_all(is_byok=False, has_oauth=False)
-
-        with (
-            patches["is_byok_active"],
-            patches["has_any_oauth"],
-            patches["enforce_credit"] as mock_credit,
-            patches["auto_db"] as mock_adb,
-            patches["settlement_db"],
-            patches["route"],
-            patches["webhook"],
-            patches["settlement_webhook"],
-            patches["get_run"],
-            patch(
-                "src.server.handlers.chat.astream_agent_workflow",
-                side_effect=_empty_async_gen,
-            ) as mock_astream,
-        ):
-            _setup_auto_db(mock_adb)
-
-            executor = AutomationExecutor()
-            automation = _make_automation(workspace_id=_HOME)
-            await executor.execute(automation, _EXEC_ID)
-
-        mock_credit.assert_awaited_once_with(_USER_ID, byok=False)
-
-        _assert_astream_called_with_byok(mock_astream, expected_byok=False)
-
-    @pytest.mark.asyncio
-    async def test_byok_only_user_in_a_workspace(self):
-        """BYOK-only user running an automation in a workspace: workflow gets is_byok=True."""
-        patches = _patch_all(is_byok=True, has_oauth=False)
-
-        with (
-            patches["is_byok_active"],
-            patches["has_any_oauth"],
-            patches["enforce_credit"] as mock_credit,
-            patches["auto_db"] as mock_adb,
-            patches["settlement_db"],
-            patches["route"],
-            patches["webhook"],
-            patches["settlement_webhook"],
-            patches["get_run"],
-            patch(
-                "src.server.handlers.chat.astream_agent_workflow",
-                side_effect=_empty_async_gen,
-            ) as mock_astream,
-        ):
-            _setup_auto_db(mock_adb)
-
-            executor = AutomationExecutor()
-            automation = _make_automation()
-            await executor.execute(automation, _EXEC_ID)
-
-        mock_credit.assert_awaited_once_with(_USER_ID, byok=True)
-        _assert_astream_called_with_byok(mock_astream, expected_byok=True)
+        mock_credit.assert_awaited_once_with(_USER_ID, byok=gate_byok)
+        _assert_astream_called_with_byok(mock_astream, expected_byok=stream_byok)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

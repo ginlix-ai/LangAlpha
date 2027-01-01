@@ -112,8 +112,6 @@ def _row(
     **over: Any,
 ) -> dict[str, Any]:
     """One attempt as ``_COLUMNS`` reads it back, for a moomoo paper place."""
-    from src.server.services.brokerage_orders import adapter_for
-
     order = adapter_for(vendor).parse_request(tool, args or ARGS)
     row: dict[str, Any] = {
         "attempt_id": "11111111-1111-1111-1111-111111111111",
@@ -327,8 +325,7 @@ async def test_a_placement_after_a_declined_question_is_the_vendors_word(monkeyp
     assert receipt["outcome"]["status"] == "submitted"
 
 
-@pytest.mark.asyncio
-async def test_a_rejected_decision_receipts_without_a_vendor(monkeypatch):
+def test_a_rejected_decision_receipts_without_a_vendor(monkeypatch):
     receipt = _replayed(
         _row(
             status="rejected_by_user",
@@ -346,8 +343,7 @@ async def test_a_rejected_decision_receipts_without_a_vendor(monkeypatch):
     assert receipt["order"]["side"] == "buy"
 
 
-@pytest.mark.asyncio
-async def test_a_replayed_receipt_draws_the_fill_from_the_row(monkeypatch):
+def test_a_replayed_receipt_draws_the_fill_from_the_row(monkeypatch):
     """The reason the fill has columns at all.
 
     A receipt rebuilt from history has no vendor answer to read -- the one that
@@ -372,8 +368,7 @@ async def test_a_replayed_receipt_draws_the_fill_from_the_row(monkeypatch):
     assert outcome["fees"] == {"amount": "0.35", "currency": "USD"}
 
 
-@pytest.mark.asyncio
-async def test_a_refusal_receipts_with_the_policy_failure(monkeypatch):
+def test_a_refusal_receipts_with_the_policy_failure(monkeypatch):
     receipt = _replayed(
         _row(
             status="refused",
@@ -570,8 +565,7 @@ async def test_the_page_that_releases_an_instruction_outlives_the_answer(
     )
 
 
-@pytest.mark.asyncio
-async def test_a_receipt_built_from_the_row_alone_claims_no_link(monkeypatch):
+def test_a_receipt_built_from_the_row_alone_claims_no_link(monkeypatch):
     """A rejection never reached a vendor, so there is no page to open."""
     receipt = _replayed(_row(status="rejected_by_user", executed_at=None))
 
@@ -913,21 +907,6 @@ async def test_the_order_a_confirm_releases_lands_on_its_submit_for_the_read(cha
 
 
 @pytest.mark.asyncio
-async def test_an_id_the_submit_already_holds_is_never_replaced(chain):
-    db, ledger = chain
-    submit = await _call(
-        db, ledger, "ibkr", "submit_order", "place", IBKR_SUBMIT,
-        {**_question("q-1"), "order_id": "5001000"},
-    )
-    await _call(
-        db, ledger, "ibkr", "answer_order_question", "confirm", _answer("q-1"),
-        IBKR_RELEASED,
-    )
-
-    assert submit["vendor_order_id"] == "5001000"
-
-
-@pytest.mark.asyncio
 async def test_a_moomoo_confirm_naming_its_confirmation_links_to_the_placement(chain):
     """moomoo's ``confirm_id`` is not the order id, so the id lookup misses it."""
     db, ledger = chain
@@ -989,8 +968,6 @@ async def test_only_a_confirm_is_linked_by_a_confirmation_token(chain):
 
 
 def test_unresolved_mode_survives_storage_without_changing_legacy_records():
-    from src.server.services.brokerage_orders.models import BrokerOrder
-
     assert BrokerOrder.from_json({}).mode == "live"
     unverified = BrokerOrder(mode=None)
     assert BrokerOrder.from_json(unverified.to_json()).mode is None

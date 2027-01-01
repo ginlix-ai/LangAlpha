@@ -276,7 +276,6 @@ async def test_a_draft_sets_only_the_draft_pointer(db, activity):
 
 @pytest.mark.asyncio
 async def test_a_live_publish_sets_live_and_clears_the_draft(db, activity):
-    db.row = _existing()
     db.row = _existing(maintainer=True)
     db.tx = FakeTx(_existing(draft_version=3, maintainer=True), created=False, next_version=4)
 

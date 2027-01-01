@@ -25,6 +25,7 @@ from tests.unit.server.services.mcp_oauth_fakes import (
     client_metadata,
     connection_summary,
 )
+from tests.unit.server.guard_lines import guard_lines
 from tests.unit.server.services.test_mcp_oauth_connect import (
     ISSUER,
     SERVER_NAME,
@@ -44,13 +45,6 @@ phase1 = connect_suite.phase1
 def _fresh_refusal_log(monkeypatch):
     # Refusal lines are written once a minute per key; every test starts clean.
     monkeypatch.setattr("src.utils.refusals._seen", {})
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -118,7 +112,7 @@ class TestRegistrationBinding:
 
         assert result.client_id == "client-fresh"
         send.assert_awaited_once()
-        assert _guard_lines(caplog, "mcp_oauth.credentials_unreadable")
+        assert guard_lines(caplog, "mcp_oauth.credentials_unreadable")
 
     async def test_a_registration_for_another_server_is_not_reused(self, monkeypatch):
         """Same row name, same issuer string, another server: its secret must
@@ -145,7 +139,7 @@ class TestRegistrationBinding:
 
         assert result.client_id == "client-fresh"
         send.assert_awaited_once()
-        [line] = _guard_lines(caplog, "mcp_oauth.registration_not_reused")
+        [line] = guard_lines(caplog, "mcp_oauth.registration_not_reused")
         assert SERVER_NAME in line and field in line
 
     async def test_a_registration_outlives_the_server_closing_registration(
@@ -229,7 +223,7 @@ class TestNoRegistrationForAConnectThatCannotPark:
 
         registered.assert_not_awaited()
         assert redis.states() == {}
-        [line] = _guard_lines(caplog, "mcp_oauth.encryption_key")
+        [line] = guard_lines(caplog, "mcp_oauth.encryption_key")
         assert "BYOK_ENCRYPTION_KEY" in line
 
     async def test_a_refused_authorization_endpoint_refuses_before_registering(
@@ -244,5 +238,5 @@ class TestNoRegistrationForAConnectThatCannotPark:
             await start_connect(USER_ID, SERVER_NAME)
 
         registered.assert_not_awaited()
-        [line] = _guard_lines(caplog, "mcp_oauth.authorize_endpoint")
+        [line] = guard_lines(caplog, "mcp_oauth.authorize_endpoint")
         assert SERVER_NAME in line

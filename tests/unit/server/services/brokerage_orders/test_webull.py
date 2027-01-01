@@ -101,11 +101,6 @@ def stage(tool: str, *orders: dict):
     return WEBULL.parse_request(tool, call(*orders))
 
 
-def test_adapter_for_knows_webull():
-    assert WEBULL is not None
-    assert WEBULL.vendor == "webull"
-
-
 # -- the request ------------------------------------------------------------
 
 

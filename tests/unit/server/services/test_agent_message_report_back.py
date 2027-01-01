@@ -133,8 +133,6 @@ async def test_a_cancel_while_the_run_is_read_keeps_the_watch(world):
     """Cancelled while it reads whether the run took the watch: the read is
     shielded and the watch kept, never rolled back under a run that may
     carry it."""
-    import asyncio
-
     reading, release = asyncio.Event(), asyncio.Event()
 
     async def slow_read(run_id, gen):

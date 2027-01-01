@@ -28,27 +28,6 @@ def _make_session(summary):
 
 
 @pytest.mark.asyncio
-async def test_session_summary_passed_to_build():
-    session = _make_session("CACHED-SUMMARY")
-    config = MagicMock()
-    config.subagents = MagicMock(enabled=[])
-
-    fake_agent = MagicMock()
-    fake_agent.build = MagicMock(return_value="GRAPH")
-
-    with patch(
-        "src.server.services.agent_build.AgentBuilder", return_value=fake_agent
-    ), patch(
-        "src.server.services.agent_build.fetch_user_data_counts",
-        new=AsyncMock(return_value=None),
-    ):
-        await build_agent_graph_with_session(session=session, config=config)
-
-    kwargs = fake_agent.build.call_args.kwargs
-    assert kwargs["tool_summary"] == "CACHED-SUMMARY"
-
-
-@pytest.mark.asyncio
 async def test_two_turns_pass_identical_cached_summary():
     """The cached summary string is identical across consecutive turns: the
     per-turn path reads it, never recomputes it, so the text the baseline froze

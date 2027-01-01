@@ -21,19 +21,17 @@ from unittest.mock import ANY, AsyncMock
 import asyncssh
 import pytest
 
-from harness.core.sandbox.providers.ssh import generate_client_key
 from src.server.contracts import tunnel_health
-from src.server.services.ssh_tunnels import GatewayAddress
 from src.server.ssh_gateway import control, endings
 from src.server.ssh_gateway.endings import Ending
 from src.server.ssh_gateway.login import Login
 from src.server.ssh_gateway.server import Gateway
 from tests.unit.server.ssh_gateway.gateway_fakes import (
-    KEX,
     TUNNEL,
     _Session,
     _TunnelsDb,
-    _serving,
+    _gateway,
+    _login,
     _until,
 )
 
@@ -150,13 +148,6 @@ def health(monkeypatch: pytest.MonkeyPatch) -> _HealthDb:
 
 
 @pytest.fixture
-def machine(tunnels: _TunnelsDb) -> asyncssh.SSHKey:
-    key = generate_client_key("machine")
-    tunnels.tunnel_rows = {TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}}
-    return asyncssh.import_private_key(key.private_key)
-
-
-@pytest.fixture
 def events(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     seen: list[dict] = []
     monkeypatch.setattr(
@@ -206,35 +197,6 @@ class _Machine:
             json.loads(await asyncio.wait_for(self._reader.readline(), 2))
             for _ in range(n)
         ]
-
-
-async def _login(port: int, key: asyncssh.SSHKey) -> asyncssh.SSHClientConnection:
-    return await asyncssh.connect(
-        "127.0.0.1",
-        port,
-        username=TUNNEL,
-        known_hosts=None,
-        client_keys=[key],
-        agent_path=None,
-        config=None,
-        connect_timeout=5,
-    )
-
-
-@asynccontextmanager
-async def _gateway():
-    gateway = Gateway(object())  # type: ignore[arg-type]
-    async with _serving(gateway):
-        acceptor = await gateway._listen(
-            asyncssh.generate_private_key("ssh-ed25519"),
-            GatewayAddress("127.0.0.1", 0),
-            KEX,
-            dialer=False,
-        )
-        try:
-            yield gateway, acceptor.get_port()
-        finally:
-            acceptor.close()
 
 
 async def _forwarding(gateway: Gateway, port: int, key: asyncssh.SSHKey):
@@ -603,26 +565,8 @@ async def test_a_choice_changed_while_settings_are_read_is_sent_last(health):
 
     health.tunnel_keep_awake = tunnel_keep_awake
 
-    class _Session:
-        tunnel_id = TUNNEL
-
-        def __init__(self) -> None:
-            self.sent: list[dict] = []
-
-        def send(self, message: dict) -> bool:
-            self.sent.append(message)
-            return True
-
-    session = _Session()
-    tasks: set[asyncio.Task] = set()
-    controls = control.Controls(
-        login_of=lambda _: None,
-        lock=lambda _: asyncio.Lock(),
-        spawn=lambda coro: tasks.add(asyncio.ensure_future(coro)),
-        lookups=asyncio.Semaphore(4),
-        session_of=lambda _: session,
-        tunnels=lambda: (TUNNEL,),
-    )
+    session = _Told()
+    controls, tasks = _controls(lambda _: session)
     controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": "settings"}))
     await asyncio.wait_for(_until(lambda: started == 1), 2)
     controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": "settings"}))
@@ -1007,14 +951,22 @@ async def test_a_machine_whose_tunnel_was_removed_is_told_before_it_is_closed(
     assert ended["cause"] == Ending.REMOVED
 
 
-async def _second_login(gateway: Gateway, port: int, key: asyncssh.SSHKey, first):
-    """Another login of the tunnel, its forward up and its channel the one
-    the tunnel is now told things on."""
+async def _second_forwarding(
+    gateway: Gateway, port: int, key: asyncssh.SSHKey
+) -> asyncssh.SSHClientConnection:
+    """Another login of the tunnel with its forward up beside the first's."""
     conn = await _login(port, key)
     await conn.create_server(lambda *_: _Session(), "langalpha", 22)
     await asyncio.wait_for(
         _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
     )
+    return conn
+
+
+async def _second_login(gateway: Gateway, port: int, key: asyncssh.SSHKey, first):
+    """Another login of the tunnel, its forward up and its channel the one
+    the tunnel is now told things on."""
+    conn = await _second_forwarding(gateway, port, key)
     writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
     await asyncio.wait_for(
         _until(lambda: _channel(gateway) not in (None, first)), 2
@@ -1031,10 +983,8 @@ async def test_an_older_login_does_not_speak_for_the_machine(tunnels, health, ma
     what the login dials go to said."""
     hello = FROM_HELPER[0]
     async with _gateway() as (gateway, port):
-        conn = await _forwarding(gateway, port, machine)
-        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
-        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
-        older, older_channel = _Machine(conn, writer, reader), _channel(gateway)
+        older = await _first_login(gateway, port, machine)
+        older_channel = _channel(gateway)
         older.say(hello)
         await asyncio.wait_for(_until(lambda: health.written), 2)
 
@@ -1060,15 +1010,8 @@ async def test_dials_back_on_an_older_login_send_its_channel_what_it_missed(
     """A newer login with no channel took the tunnel's kicks and lost them;
     once it drops, the older login dials return to is sent its settings."""
     async with _gateway() as (gateway, port):
-        conn = await _forwarding(gateway, port, machine)
-        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
-        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
-        older = _Machine(conn, writer, reader)
-        newer = await _login(port, machine)
-        await newer.create_server(lambda *_: _Session(), "langalpha", 22)
-        await asyncio.wait_for(
-            _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
-        )
+        older = await _first_login(gateway, port, machine)
+        newer = await _second_forwarding(gateway, port, machine)
         assert _channel(gateway) is None
         health.keep_awake = True
         _kick(gateway, "settings")
@@ -1077,7 +1020,7 @@ async def test_dials_back_on_an_older_login_send_its_channel_what_it_missed(
         newer.close()
 
         assert await older.heard() == [{"type": "settings", "keep_awake": True}]
-        conn.close()
+        older.conn.close()
 
 
 @pytest.mark.needs_host("loopback")
@@ -1090,15 +1033,8 @@ async def test_what_an_older_login_said_meanwhile_is_written_once_dials_return(
     were heard, once the newer login drops and dials come back to it."""
     hello, state = FROM_HELPER[0], FROM_HELPER[2]
     async with _gateway() as (gateway, port):
-        conn = await _forwarding(gateway, port, machine)
-        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
-        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
-        older = _Machine(conn, writer, reader)
-        newer = await _login(port, machine)
-        await newer.create_server(lambda *_: _Session(), "langalpha", 22)
-        await asyncio.wait_for(
-            _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
-        )
+        older = await _first_login(gateway, port, machine)
+        newer = await _second_forwarding(gateway, port, machine)
         older.say(hello, state)
         await asyncio.sleep(0.05)
         assert health.written == []
@@ -1106,7 +1042,7 @@ async def test_what_an_older_login_said_meanwhile_is_written_once_dials_return(
         newer.close()
         await asyncio.wait_for(_until(lambda: health.written), 2)
         await asyncio.sleep(0.05)
-        conn.close()
+        older.conn.close()
 
     assert health.written == [[hello, state]]
 
@@ -1122,21 +1058,14 @@ async def test_a_login_dials_return_to_says_again_what_it_said_before(
     again, though it said them before the newer one came."""
     hello, state = FROM_HELPER[0], FROM_HELPER[2]
     async with _gateway() as (gateway, port):
-        conn = await _forwarding(gateway, port, machine)
-        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
-        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
-        older = _Machine(conn, writer, reader)
+        older = await _first_login(gateway, port, machine)
         older.say(hello, state)
         await asyncio.wait_for(_until(lambda: health.written), 2)
-        newer = await _login(port, machine)
-        await newer.create_server(lambda *_: _Session(), "langalpha", 22)
-        await asyncio.wait_for(
-            _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
-        )
+        newer = await _second_forwarding(gateway, port, machine)
 
         newer.close()
         await asyncio.wait_for(_until(lambda: len(health.written) == 2), 2)
-        conn.close()
+        older.conn.close()
 
     assert health.written == [[hello, state], [hello, state]]
 

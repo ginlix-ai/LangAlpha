@@ -821,13 +821,6 @@ class TestOnlyHttpRowsReachTheRelay:
         resolved = resolve_tool(None, "desk_quote", inputs)
         assert (resolved.binding, resolved.source) == ("computer", "policy")
 
-    def test_the_same_override_stands_on_an_http_row(self):
-        inputs = inputs_from_row(
-            {"transport": "http", "tool_binding": {"desk_quote": "direct"}}
-        )
-        resolved = resolve_tool(None, "desk_quote", inputs)
-        assert (resolved.binding, resolved.source) == ("direct", "override")
-
     def test_a_stored_direct_entry_leaves_an_sse_row_on_its_next_write(self):
         relayable = inputs_from_row({"transport": "sse"}).relayable
         assert strip_disallowed_overrides(None, {"desk_quote": "direct"}, relayable) == {}

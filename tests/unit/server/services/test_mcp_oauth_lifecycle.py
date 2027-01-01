@@ -410,22 +410,6 @@ class TestHotPath:
         assert store.reads == [Secrets.BEARER]
 
     @pytest.mark.asyncio
-    async def test_no_refresh_token_is_decided_without_decrypting_one(
-        self, store, db, token_endpoint
-    ):
-        # The "can this connection refresh?" question is answered by the
-        # column's NOT NULL-ness, so it survives a bearer-only read.
-        store.row = _row(expires_in=120, refresh_token=None)
-
-        token = await ensure_fresh_access_token(CONNECTION_ID)
-
-        # Inside the refresh margin, but with nothing to refresh with: ride the
-        # old token to expiry rather than attempting a doomed refresh.
-        assert token.access_token == "access-old"
-        assert store.reads == [Secrets.BEARER]
-        assert token_endpoint.calls == []
-
-    @pytest.mark.asyncio
     async def test_a_missing_token_type_is_defaulted_here_not_at_the_caller(
         self, store, db, token_endpoint
     ):
@@ -554,6 +538,9 @@ class TestHotPath:
         assert db.lock_attempts == []
         assert token_endpoint.calls == []
         assert store.marks == []
+        # "Can this connection refresh?" is answered by the column's NOT
+        # NULL-ness, so no read decrypts a refresh token.
+        assert store.reads == [Secrets.BEARER]
 
     @pytest.mark.asyncio
     async def test_no_refresh_token_and_expired_needs_reauth(
@@ -1455,13 +1442,14 @@ class TestFailureWritesAreFenced:
         assert store.refused_marks == ["needs_reauth"]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("status_code", [400, 401])
     async def test_an_unmoved_generation_writes_through_the_fence(
-        self, store, db, token_endpoint
+        self, store, db, token_endpoint, status_code
     ):
         # The transitions themselves are pinned by the sections above, which
         # pass unchanged; what is new here is what the write carries.
         store.row = _row(expires_in=120, generation=3)
-        token_endpoint.status_code = 400
+        token_endpoint.status_code = status_code
         token_endpoint.payload = {"error": "invalid_grant"}
 
         with pytest.raises(TokenUnavailable):
@@ -1469,26 +1457,14 @@ class TestFailureWritesAreFenced:
 
         assert store.marks == ["needs_reauth"]
         assert store.refused_marks == []
+        # mark_status is disconnect_server's alone, which writes the terminal
+        # state rather than a refresh outcome.
+        assert store.unfenced_marks == []
         # The generation the outcome was computed from...
         assert store.mark_generations == [3]
         # ...and the connection already holding the refresh lock, like every
         # other write on this path — never a second pool acquire.
         assert store.mark_conns == [db.last_conn]
-
-    @pytest.mark.asyncio
-    async def test_the_refresh_path_never_uses_the_unfenced_writer(
-        self, store, db, token_endpoint
-    ):
-        # mark_status has one legitimate caller left — disconnect_server, which
-        # is writing the terminal state rather than a refresh outcome.
-        store.row = _row(expires_in=120)
-        token_endpoint.status_code = 401
-        token_endpoint.payload = {"error": "invalid_grant"}
-
-        with pytest.raises(TokenUnavailable):
-            await ensure_fresh_access_token(CONNECTION_ID)
-
-        assert store.unfenced_marks == []
 
 
 # ---------------------------------------------------------------------------
@@ -2368,26 +2344,9 @@ class TestDisconnectAtomicity:
             *orders,
             ("purge_both_tiers", True, 1),
         ]
-
-    @finance
-    async def test_the_open_orders_are_refused_in_that_transaction(
-        self, disconnect_db, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "src.server.database.mcp_oauth.get_connection",
-            _connected(_project(_row(), Secrets.NONE)),
-        )
-
-        assert await lifecycle.disconnect_server(USER_ID, SERVER_NAME) is True
-
-        assert disconnect_db.trace == [
-            ("mark_status", True, 1),
-            ("revoke_grants", True, 1),
-            ("refuse_open_orders", True, 1),
-            ("purge_both_tiers", True, 1),
-        ]
-        # An order shown for this login must not leave under the next one.
-        assert disconnect_db.args["refuse_open_orders"] == (USER_ID, SERVER_NAME)
+        if runs("finance"):
+            # An order shown for this login must not leave under the next one.
+            assert disconnect_db.args["refuse_open_orders"] == (USER_ID, SERVER_NAME)
 
     async def test_the_purge_spans_both_snapshot_tiers(
         self, disconnect_db, monkeypatch

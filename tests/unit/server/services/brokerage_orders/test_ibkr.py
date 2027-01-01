@@ -79,11 +79,6 @@ def create_order() -> BrokerOrder:
     return IBKR.parse_request("create_order_instruction", CREATE_ARGS)
 
 
-def test_adapter_for_knows_ibkr():
-    assert IBKR is not None
-    assert IBKR.vendor == "ibkr"
-
-
 # -- the request ------------------------------------------------------------
 
 

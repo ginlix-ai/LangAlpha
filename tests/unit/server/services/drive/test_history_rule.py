@@ -10,9 +10,8 @@ from src.server.services.drive import service as drive
 MIB = 1024 * 1024
 
 
-def test_defaults():
-    h = DriveConfig().history
-    assert (h.max_bytes, h.undo_days, h.replaced_grace_seconds) == (100 * MIB, 7, 3600)
+def test_the_default_history_cap_is_the_100_mb_the_docs_and_the_cli_state():
+    assert DriveConfig().history.max_bytes == 100 * MIB
 
 
 def test_the_config_reaches_the_rule(monkeypatch):

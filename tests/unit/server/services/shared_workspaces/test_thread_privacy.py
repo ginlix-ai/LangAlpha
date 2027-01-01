@@ -65,10 +65,11 @@ def _access(shared: bool = True):
     )
 
 
-async def _set(outcome: str, *, shared_ws: bool = True, to: bool = False):
+async def _set(outcome: str = "done", *, shared_ws: bool = True, to: bool = False, flip=None):
+    flip = flip or AsyncMock(return_value=(outcome, None, None))
     publish = AsyncMock()
     with patch.object(thread_visibility, "turn_access", AsyncMock(return_value=_access(shared_ws))), \
-         patch.object(thread_reach, "set_shared", AsyncMock(return_value=(outcome, None, None))), \
+         patch.object(thread_reach, "set_shared", flip), \
          patch.object(thread_visibility, "publish_user_event", publish):
         try:
             await thread_visibility.set_shared(T, MAYA, to)
@@ -109,22 +110,10 @@ async def test_a_bots_conversation_keeps_who_sees_it(monkeypatch, to):
         AsyncMock(return_value={"bot_id": "b1", "bot_role": "conversation"}),
     )
     flip = AsyncMock()
-    with patch.object(thread_reach, "set_shared", flip):
-        got, detail, publish = await _set_unflipped(to)
+    got, detail, publish = await _set(to=to, flip=flip)
     assert (got, detail["type"]) == (409, thread_visibility.BOT_CONVERSATION)
     flip.assert_not_called()
     publish.assert_not_called()
-
-
-async def _set_unflipped(to: bool):
-    publish = AsyncMock()
-    with patch.object(thread_visibility, "turn_access", AsyncMock(return_value=_access())), \
-         patch.object(thread_visibility, "publish_user_event", publish):
-        try:
-            await thread_visibility.set_shared(T, MAYA, to)
-        except HTTPException as e:
-            return e.status_code, e.detail, publish
-    return 200, None, publish
 
 
 async def test_a_thread_the_caller_does_not_reach_is_refused_before_anything_is_read():

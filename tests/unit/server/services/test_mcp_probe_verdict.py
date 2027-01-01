@@ -53,6 +53,8 @@ def _outcome(**overrides) -> ProbeOutcome:
 @pytest.mark.parametrize(
     ("outcome", "expected"),
     [
+        # ``ok_authed`` is what makes a working key visible in the UI, so it
+        # must not fire for a server that was never asked for one.
         (_outcome(ok=True, auth="none"), "ok"),
         (_outcome(ok=True, auth="credential", sent_credential=True), "ok_authed"),
         (_outcome(auth="credential", http_status=401), "needs_credential"),
@@ -83,12 +85,6 @@ def test_missing_secrets_outrank_everything_else():
         probe_verdict(_outcome(auth="credential", missing_secrets=("API_KEY",)))
         == "missing_secrets"
     )
-
-
-def test_an_open_server_that_answers_is_ok_not_ok_authed():
-    """``ok_authed`` is what makes a working key visible in the UI, so it must
-    not fire for a server that was never asked for one."""
-    assert probe_verdict(_outcome(ok=True, auth="none", sent_credential=False)) == "ok"
 
 
 def test_a_stored_verdict_carries_no_tools():

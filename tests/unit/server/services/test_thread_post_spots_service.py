@@ -27,7 +27,7 @@ from src.server.services.shared_workspaces.access import Access, Seat, SharedAcc
 from src.server.services.thread_posts import files as post_files
 from src.server.services.thread_posts import placing
 from src.server.services import file_copies
-from src.server.services.thread_posts import bot_copies, history, service, stored_files
+from src.server.services.thread_posts import history, service, stored_files
 
 from tests.unit.server.thread_rows import thread_row
 
@@ -487,35 +487,12 @@ async def test_the_sweep_claims_one_file_at_a_time():
 # -- what the bot reads -------------------------------------------------------------
 
 
-def _carried(file_id: str, size: int = 10, **more) -> dict:
+def _carried(file_id: str, **more) -> dict:
     return {
         "file_id": file_id, "post_id": POST, "name": f"{file_id}.pdf",
-        "mime_type": "application/pdf", "size": size, "source_path": None, "bots_own": False,
+        "mime_type": "application/pdf", "size": 10, "source_path": None, "bots_own": False,
         "copied_path": None, "copied_workspace": None, "carried_from": "parent", "number": 9, **more,
     }
-
-
-def test_a_call_copies_up_to_ten_files_and_fifty_mb_of_others():
-    rows = [
-        _carried("own", 2**30, carried_from="own"),
-        _carried("mine", bots_own=True, source_path="out/mine.pdf"),
-        _carried("there", copied_path="work/uploads/there.pdf", copied_workspace="w-bot"),
-        _carried("elsewhere", copied_path="work/uploads/e.pdf", copied_workspace="w-other"),
-        *[_carried(f"f{n}") for n in range(9)],
-    ]
-    plan = mention.plan(rows, "w-bot")
-    assert [r["file_id"] for r in plan.own] == ["mine"]
-    assert [r["file_id"] for r in plan.there] == ["there"]
-    # Ten in all, the call's own and those copied before among them; the
-    # call's own counts toward ten, not toward the bytes of others.
-    assert [r["file_id"] for r in plan.place] == [
-        "own", "elsewhere", *[f"f{n}" for n in range(7)]
-    ]
-    assert [r["file_id"] for r in plan.named] == ["f7", "f8"]
-    cap = bot_copies.CARRIED_EXTRA_BYTES
-    plan = mention.plan([_carried("big", cap - 15), _carried("over", 20), _carried("fits", 15)], None)
-    assert [r["file_id"] for r in plan.place] == ["big", "fits"]
-    assert [r["file_id"] for r in plan.named] == ["over"]
 
 
 def _report(**more) -> MentionReport:

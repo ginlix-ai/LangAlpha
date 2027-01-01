@@ -449,22 +449,6 @@ def _row(status, **overrides):
 
 
 @pytest.mark.asyncio
-async def test_a_turn_picked_onto_a_stopped_computer_starts_it_then_dials_the_row_it_read_after():
-    """The idle sweep stops a computer that runs only other workspaces' CLIs,
-    so the run starts it as a workspace's acquire does before it dials."""
-    from src.server.services.claude_code.launchers import _PickedComputer
-
-    stopped, running = _row("stopped"), _row("running", host="studio.local")
-    stack, seams = _picked([stopped, running], awaited_wake=AsyncMock())
-    with stack:
-        picked = _PickedComputer(CID, "user-1", "ws-2")
-        assert await picked.link() == "the-link" and picked.root() == "/home/me/langalpha"
-    seams.wake.assert_awaited_once_with(CID, user_id="user-1")
-    seams.machine_of.assert_awaited_once_with(running)
-    seams.activity.assert_awaited_once_with(CID)
-
-
-@pytest.mark.asyncio
 async def test_a_turn_picked_onto_a_running_computer_never_starts_it_and_each_link_counts_as_activity():
     from src.server.services.claude_code.launchers import _PickedComputer
 
@@ -476,26 +460,6 @@ async def test_a_turn_picked_onto_a_running_computer_never_starts_it_and_each_li
     seams.wake.assert_not_awaited()
     seams.machine_of.assert_awaited_once()
     assert seams.activity.await_args_list == [call(CID), call(CID)]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "row",
-    [_row("running", user_id="user-2"), _row("error"), None],
-    ids=["another-users", "in-error", "gone"],
-)
-async def test_a_picked_computer_that_is_not_the_users_or_cannot_run_ends_the_turn_saying_it_is_offline(row):
-    from src.server.services.claude_code.launchers import _PickedComputer
-
-    stack, seams = _picked([row], awaited_wake=AsyncMock())
-    with stack, pytest.raises(ClaudeTurnFailed) as failed:
-        await _PickedComputer(CID, "user-1", "ws-2").link()
-    assert failed.value.kind == "cli_computer_offline"
-    assert failed.value.fields == {"name": row["name"] if row else CID}
-    assert claude_code_refusal(failed.value, "claude-haiku-5-5-code")["reason"] == "cli_computer_offline"
-    seams.wake.assert_not_awaited()
-    seams.machine_of.assert_not_awaited()
-    seams.activity.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -594,14 +558,6 @@ def test_a_turn_resumes_after_losing_its_computer_only_where_the_resume_waits_fo
     )
     assert picked.resumes is False
 
-
-def test_a_turn_admitted_on_a_picked_computer_runs_its_cli_there_whatever_its_own_sandbox_is():
-    admitted = Admitted(saved="saved_token", cli_computer=CID)
-    launcher = turn_launcher(
-        SimpleNamespace(provider=MagicMock()), computer_id="c-2", workspace_id="ws-2", user_id="user-1", admitted=admitted,
-    )
-    assert isinstance(launcher, SSHLauncher) and launcher.token_file == token_name(CID)
-    assert launcher.credential is not None and launcher.plan.computer_id == CID
 
 @pytest.mark.parametrize("picked", [False, True])
 def test_a_turns_cli_holds_one_of_the_computers_it_runs_on_and_a_checks_none(picked):

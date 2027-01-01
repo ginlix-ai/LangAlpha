@@ -1137,7 +1137,6 @@ async def test_an_account_a_sibling_worker_is_reading_is_skipped_not_waited_on()
     assert report.skipped == 1
     # The pass itself still ran its SQL-only head, which is what the pass lock
     # is for now, so this is a skipped group rather than a skipped pass.
-    assert report is not None
     assert report.examined == 1
 
 
@@ -1197,8 +1196,6 @@ async def test_a_brokerage_that_never_answers_gives_its_slot_back(caplog):
 
 
 def test_moomoo_paper_history_maps_the_observed_cancelled_state():
-    from src.server.services.brokerage_orders import adapter_for
-
     adapter = adapter_for("moomoo")
     query = StatusQuery(
         "sim_trade_history_order_list", {"acc_id": "acct", "market": 100}
@@ -1232,8 +1229,6 @@ def test_moomoo_paper_history_maps_the_observed_cancelled_state():
 
 
 def test_moomoo_paper_fingerprint_survives_the_round_trip():
-    from src.server.services.brokerage_orders import adapter_for
-
     adapter = adapter_for("moomoo")
     order = adapter.parse_request(
         "sim_trade_input_order",
@@ -1272,8 +1267,6 @@ def test_moomoo_paper_fingerprint_survives_the_round_trip():
 
 
 def test_moomoo_status_read_refuses_a_vendor_error():
-    from src.server.services.brokerage_orders import adapter_for
-
     adapter = adapter_for("moomoo")
     query = StatusQuery("sim_trade_history_order_list", {"acc_id": "acct", "market": 1})
     with pytest.raises(StatusReadError):

@@ -13,6 +13,7 @@ statement as it was.
 
 import pytest
 
+from tests.unit.server.services import test_series_cache_core as core
 from tests.unit.server.services.test_series_cache_core import (
     _DAYS,
     _FakeCache,
@@ -397,18 +398,9 @@ async def test_a_stand_in_omitting_scope_does_not_take_a_venue_pin(_daily_svc, m
     # The pinned head serves one venue's bars and timed out; a stand-in that
     # states no scope is the consolidated tape's, so it neither takes the pin
     # nor outlives the outage.
-    from src.server.services.cache import daily_cache_service as dcs
     from src.server.services.cache._series_cache_core import _STAND_IN_TTL
 
     svc, cache = _daily_svc
-
-    class _Chain:
-        @staticmethod
-        def source_names_for(symbol, capability, **_kw):
-            return ["acme", "fmp"]
-
-    async def _provider():
-        return _Chain()
 
     async def _fetch_from(*_a, **_k):
         raise RuntimeError("acme timeout")
@@ -416,7 +408,7 @@ async def test_a_stand_in_omitting_scope_does_not_take_a_venue_pin(_daily_svc, m
     async def _fetch_chain(*_a, **_k):
         return _fetch([_bar(t, 100.0) for t in _DAYS], "fmp", None)
 
-    monkeypatch.setattr(dcs, "get_market_data_provider", _provider)
+    core.TestRulesetSupersedesPin._route(monkeypatch, svc, "acme", "fmp")
     monkeypatch.setattr(svc, "_fetch_from", _fetch_from)
     monkeypatch.setattr(svc, "_fetch_chain", _fetch_chain)
     venue_pin = {"publisher": "acme", "price_treatment": "split_adjusted", "feed_scope": "venue"}

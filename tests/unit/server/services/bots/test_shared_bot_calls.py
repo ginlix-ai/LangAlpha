@@ -127,12 +127,6 @@ async def test_its_own_workspaces_chat_calls_it_only_while_its_organization_has_
 @pytest.mark.parametrize("allowed", [False, None], ids=["off", "unread"])
 async def test_a_chat_lists_no_workspace_bot_its_organization_may_not_have(_org_has_them, allowed):
     _org_has_them.return_value = allowed
-    assert "b-1" not in {b["bot_id"] for b in await _listed()}
-
-
-@pytest.mark.asyncio
-async def test_with_its_organization_off_a_chat_lists_no_workspace_bot(_org_has_them):
-    _org_has_them.return_value = False
     assert await _listed() == []
 
 

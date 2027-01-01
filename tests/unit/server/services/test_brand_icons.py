@@ -251,30 +251,20 @@ class TestPublishingASourceIsBounded:
     async def test_an_oversized_source_is_not_published(self):
         from src.server.services import brand_icons
 
-        stored: dict = {}
-
-        class _Cache:
-            async def set(self, key, value, ttl=None):
-                stored[key] = value
-
-        with patch.object(brand_icons, "get_cache_client", lambda: _Cache()):
+        cache = _Cache()
+        with patch.object(brand_icons, "get_cache_client", lambda: cache):
             huge = "data:image/png;base64," + "A" * (brand_icons.MAX_ICON_BYTES * 2)
             assert await brand_icons.publish_icon_source(huge) is None
-            assert stored == {}
+            assert cache.entries == {}
 
     @pytest.mark.asyncio
     async def test_an_ordinary_source_still_publishes(self):
         from src.server.services import brand_icons
 
-        stored: dict = {}
-
-        class _Cache:
-            async def set(self, key, value, ttl=None):
-                stored[key] = value
-
-        with patch.object(brand_icons, "get_cache_client", lambda: _Cache()):
+        cache = _Cache()
+        with patch.object(brand_icons, "get_cache_client", lambda: cache):
             handle = await brand_icons.publish_icon_source("https://a.test/i.png")
-            assert handle and len(stored) == 1
+            assert handle and len(cache.entries) == 1
 
 
 class TestAMalformedRedirectIsAMiss:
@@ -356,15 +346,6 @@ class TestASourceThatCannotBeStored:
         assert (
             await brand_icons.publish_icon_source("https://vendor.test/" + chr(0xD800))
             is None
-        )
-
-    @pytest.mark.asyncio
-    async def test_an_ordinary_source_still_publishes(self):
-        from src.server.services import brand_icons
-
-        assert (
-            await brand_icons.publish_icon_source("https://vendor.test/logo.png")
-            is not None
         )
 
 

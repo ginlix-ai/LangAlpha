@@ -254,3 +254,4 @@ def test_blueprint_accepts_http_and_https_docs_url():
     for good in ("https://console.x.com/", "http://localhost:8080/docs"):
         bp = VaultBlueprint(name="OK_NAME", label="ok", docs_url=good)
         assert bp.docs_url == good
+        assert bp.description == ""

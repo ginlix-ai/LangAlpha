@@ -19,15 +19,12 @@ from tests.unit.server.auth.tokens import (
     public_jwk,
     session_token,
 )
+from tests.unit.server.guard_lines import guard_lines
 
 
 @pytest.fixture(autouse=True)
 def _fresh_refusals(monkeypatch):
     monkeypatch.setattr("src.utils.refusals._seen", {})
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.getMessage().startswith(f"[guard:{guard}]")]
 
 
 @pytest.fixture(autouse=True)
@@ -94,7 +91,7 @@ async def test_an_outside_apps_token_is_not_a_session(caplog):
     """The project's OAuth server signs an app's token with the session keys
     and audience; its client_id keeps it off every session route."""
     await _refused(session_token(client_id="third-party-app"))
-    (line,) = _guard_lines(caplog, "auth.outside_app_token")
+    (line,) = guard_lines(caplog, "auth.outside_app_token")
     assert "'third-party-app'" in line and USER_ID in line
 
 
@@ -102,7 +99,7 @@ async def test_an_outside_apps_token_is_not_a_session(caplog):
 @pytest.mark.parametrize("missing", ["exp", "sub"])
 async def test_a_token_without_an_expiry_or_subject_is_refused(missing, caplog):
     await _refused(session_token(**{missing: None}))
-    (line,) = _guard_lines(caplog, "auth.token_claims")
+    (line,) = guard_lines(caplog, "auth.token_claims")
     assert repr(missing) in line
 
 
@@ -126,7 +123,7 @@ async def test_a_header_naming_another_algorithm_is_refused_before_any_key_looku
     with patch.object(jwt_bearer, "_signing_keys", keys):
         await _refused(f"{header.decode()}.{body.decode()}.c2ln")
     keys.get.assert_not_awaited()
-    (line,) = _guard_lines(caplog, "auth.token_algorithm")
+    (line,) = guard_lines(caplog, "auth.token_algorithm")
     assert repr(alg) in line
 
 

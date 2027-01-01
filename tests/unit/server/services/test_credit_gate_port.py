@@ -7,6 +7,7 @@ which is the whole fail-open promise.
 """
 
 import asyncio
+import threading
 
 import pytest
 
@@ -61,10 +62,17 @@ def client(monkeypatch):
 
 @pytest.fixture
 def no_sleep(monkeypatch):
+    """The pauses this test's own thread asks for. A loop an earlier test left
+    on another thread sleeps through the same name, and keeps its real one."""
     slept: list[float] = []
+    real_sleep = asyncio.sleep
+    here = threading.get_ident()
 
-    async def _sleep(delay):
+    async def _sleep(delay, result=None):
+        if threading.get_ident() != here:
+            return await real_sleep(delay, result)
         slept.append(delay)
+        return result
 
     monkeypatch.setattr(asyncio, "sleep", _sleep)
     return slept

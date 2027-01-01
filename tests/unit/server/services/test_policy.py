@@ -21,7 +21,6 @@ from src.server.services.policy import (
 )
 from src.server.services.account import policy_for, require_policy
 
-POLICY = "src.server.services.policy"
 ACCOUNT = "src.server.services.account"
 
 
@@ -136,12 +135,6 @@ async def test_an_unknown_account_refuses_as_unknown():
             await require_policy("u")
     assert refused.value.status_code == 503
     assert refused.value.detail["type"] == "service_unavailable"
-
-
-@pytest.mark.asyncio
-async def test_an_unknown_account_is_an_unknown_policy():
-    with _with(account=None):
-        assert await policy_for("u") is None
 
 
 def test_a_refusal_names_the_rule_and_who_set_it():

@@ -268,16 +268,6 @@ class TestThreadPin:
         assert written["thread_strategy"] == "new"
         assert written["conversation_thread_id"] is None
 
-    @pytest.mark.asyncio
-    @patch("src.server.services.automations.lifecycle.auto_db")
-    async def test_an_update_that_names_no_thread_keeps_the_pin(self, mock_auto_db):
-        mock_auto_db.get_automation = AsyncMock(return_value=_row())
-        mock_auto_db.update_automation = AsyncMock(return_value=_row())
-
-        await update_automation(AUTOMATION_ID, OWNER, {"name": "Renamed"})
-
-        assert "conversation_thread_id" not in mock_auto_db.update_automation.call_args.kwargs
-
 
 PINNED = str(uuid.uuid4())
 

@@ -34,6 +34,7 @@ from src.server.services.runs.executor import (
 )
 from src.server.services.runs.sse_producer import RunSSEProducer
 from src.server.services.runs.teardown import StopTeardown
+from tests.unit.server.services.runs.test_executor import _make_btm
 
 USAGE_SERVICE = "src.server.services.persistence.usage.UsagePersistenceService"
 REGISTRY = "harness.agent.middleware.background_subagent.registry"
@@ -44,19 +45,6 @@ COLLECTION = "src.server.services.runs.subagent_collection"
 TEARDOWN = "src.server.services.runs.teardown"
 
 THREAD, RUN = "thread-stop", "run-stop"
-
-
-def _make_btm() -> LocalRunExecutor:
-    mod = "src.server.services.runs.executor"
-    with patch(f"{mod}.get_max_concurrent_workflows", return_value=10), \
-         patch(f"{mod}.get_workflow_result_ttl", return_value=3600), \
-         patch(f"{mod}.get_abandoned_workflow_timeout", return_value=3600), \
-         patch(f"{mod}.get_cleanup_interval", return_value=60), \
-         patch(f"{mod}.is_intermediate_storage_enabled", return_value=False), \
-         patch(f"{mod}.get_max_stored_messages_per_agent", return_value=1000), \
-         patch(f"{mod}.get_event_storage_backend", return_value="memory"), \
-         patch(f"{mod}.get_redis_ttl_workflow_events", return_value=86400):
-        return LocalRunExecutor()
 
 
 async def _register(registry, name: str, run_id: str = RUN):
@@ -113,7 +101,9 @@ async def _subagents(
     return tasks
 
 
-def _usage_service(billed: list):
+def _usage_service(billed: list, key: str = "msg_type"):
+    """A usage service that appends each bill to ``billed``, ``key`` last."""
+
     def make(**_kwargs):
         svc = MagicMock()
         svc._token_usage = {}
@@ -127,7 +117,7 @@ def _usage_service(billed: list):
                     svc._token_usage["task_id"],
                     svc.records,
                     kwargs["response_id"],
-                    kwargs["msg_type"],
+                    kwargs[key],
                 )
             )
             return True

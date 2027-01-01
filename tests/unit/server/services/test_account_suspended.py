@@ -266,21 +266,26 @@ async def test_an_answer_older_than_its_age_limit_is_read_again():
             assert _mgets(cache) == 3
 
 
+class _Slow(_Auth):
+    """Answers only once ``gate`` is set."""
+
+    def __init__(self, answer):
+        super().__init__(answer)
+        self.gate = asyncio.Event()
+
+    async def post(self, url, json=None, headers=None):
+        await self.gate.wait()
+        return await super().post(url, json=json, headers=headers)
+
+
 @pytest.mark.asyncio
 async def test_concurrent_misses_ask_the_auth_service_once():
     cache = _Cache()
-    gate = asyncio.Event()
-
-    class _Slow(_Auth):
-        async def post(self, url, json=None, headers=None):
-            await gate.wait()
-            return await super().post(url, json=json, headers=headers)
-
     auth = _Slow({"valid": True, "access_tier": 2})
     with _deployment(cache, auth, door=True):
         reads = [asyncio.create_task(account.account_for("u")) for _ in range(5)]
         await asyncio.sleep(0)
-        gate.set()
+        auth.gate.set()
         await asyncio.gather(*reads)
     assert len(auth.requests) == 1
 
@@ -288,13 +293,6 @@ async def test_concurrent_misses_ask_the_auth_service_once():
 @pytest.mark.asyncio
 async def test_cancelling_the_first_reader_leaves_the_shared_ask_for_the_others():
     cache = _Cache()
-    gate = asyncio.Event()
-
-    class _Slow(_Auth):
-        async def post(self, url, json=None, headers=None):
-            await gate.wait()
-            return await super().post(url, json=json, headers=headers)
-
     auth = _Slow({"valid": True, "access_tier": 2, "plan_display_name": "Pro"})
     with _deployment(cache, auth, door=True):
         first = asyncio.create_task(membership.access_tier("u"))
@@ -305,7 +303,7 @@ async def test_cancelling_the_first_reader_leaves_the_shared_ask_for_the_others(
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
-        gate.set()
+        auth.gate.set()
         assert await asyncio.gather(*others) == [2, 2, 2]
     assert len(auth.requests) == 1
 

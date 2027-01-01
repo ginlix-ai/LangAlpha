@@ -76,6 +76,19 @@ def _make_task_info(
     )
 
 
+async def _finalize_with(btm, task_info, coordinator, **kwargs):
+    """Run ``_finalize_run`` for the entry against ``coordinator``."""
+    fin = "src.server.services.runs.finalization"
+    mod = "src.server.services.runs.executor"
+    with patch(f"{fin}.get_token_usage_from_callback", return_value=(None, [])), \
+         patch(f"{fin}.get_tool_usage_from_handler", return_value={}), \
+         patch(f"{fin}.calculate_execution_time", return_value=1.0), \
+         patch(f"{mod}.release_burst_slot", new_callable=AsyncMock), \
+         patch("src.server.services.runs.coordinator.RunCoordinator") as coord_cls:
+        coord_cls.get_instance.return_value = coordinator
+        await btm._finalize_run(task_info.thread_id, task_info.run_id, **kwargs)
+
+
 # ---------------------------------------------------------------------------
 # cancel_stale_workflow — no task
 # ---------------------------------------------------------------------------
@@ -337,10 +350,6 @@ class TestCancelStaleWorkflow:
 
 
 # ---------------------------------------------------------------------------
-# consume_workflow uses closure-captured events
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
 # signal_cancel — run_id targeting (active vs latest, explicit vs implicit)
 # ---------------------------------------------------------------------------
 
@@ -597,15 +606,7 @@ class TestMarkCancelledUserLabeling:
         coordinator = MagicMock()
         coordinator.finalize_run = AsyncMock()
 
-        fin = "src.server.services.runs.finalization"
-        mod = "src.server.services.runs.executor"
-        with patch(f"{fin}.get_token_usage_from_callback", return_value=(None, [])), \
-             patch(f"{fin}.get_tool_usage_from_handler", return_value={}), \
-             patch(f"{fin}.calculate_execution_time", return_value=1.0), \
-             patch(f"{mod}.release_burst_slot", new_callable=AsyncMock), \
-             patch("src.server.services.runs.coordinator.RunCoordinator") as mock_coord_cls:
-            mock_coord_cls.get_instance.return_value = coordinator
-            await btm._finalize_run(task_info.thread_id, task_info.run_id, kind="cancelled")
+        await _finalize_with(btm, task_info, coordinator, kind="cancelled")
 
         coordinator.finalize_run.assert_awaited_once()
         outcome = coordinator.finalize_run.await_args.args[1]
@@ -687,18 +688,7 @@ class TestFailedRunRecordsItsModelCall:
 
         coordinator = MagicMock()
         coordinator.finalize_run = AsyncMock()
-        fin = "src.server.services.runs.finalization"
-        mod = "src.server.services.runs.executor"
-        with patch(f"{fin}.get_token_usage_from_callback", return_value=(None, [])), \
-             patch(f"{fin}.get_tool_usage_from_handler", return_value={}), \
-             patch(f"{fin}.calculate_execution_time", return_value=1.0), \
-             patch(f"{mod}.release_burst_slot", new_callable=AsyncMock), \
-             patch("src.server.services.runs.coordinator.RunCoordinator") as coord_cls:
-            coord_cls.get_instance.return_value = coordinator
-            await btm._finalize_run(
-                task_info.thread_id, task_info.run_id,
-                kind="failed", error=str(exc), exc=exc,
-            )
+        await _finalize_with(btm, task_info, coordinator, kind="failed", error=str(exc), exc=exc)
         return coordinator.finalize_run.await_args.args[1].metadata
 
     @pytest.mark.asyncio
@@ -747,17 +737,7 @@ class TestThrownFinalizeLeavesEntryRunning:
         return run_handle, coordinator
 
     async def _run_finalize(self, btm, task_info, coordinator):
-        fin = "src.server.services.runs.finalization"
-        mod = "src.server.services.runs.executor"
-        with patch(f"{fin}.get_token_usage_from_callback", return_value=(None, [])), \
-             patch(f"{fin}.get_tool_usage_from_handler", return_value={}), \
-             patch(f"{fin}.calculate_execution_time", return_value=1.0), \
-             patch(f"{mod}.release_burst_slot", new_callable=AsyncMock), \
-             patch("src.server.services.runs.coordinator.RunCoordinator") as coord_cls:
-            coord_cls.get_instance.return_value = coordinator
-            await btm._finalize_run(
-                task_info.thread_id, task_info.run_id, kind="stream_end"
-            )
+        await _finalize_with(btm, task_info, coordinator, kind="stream_end")
 
     @pytest.mark.asyncio
     async def test_thrown_cas_keeps_running_status_and_handle(self):
@@ -1025,7 +1005,9 @@ class TestStopPathFlushGating:
     """The except-CancelledError handler flushes the checkpoint and tears down
     subagents ONLY when the cancel was user-initiated (explicit_cancel)."""
 
-    async def _drive_stop(self, btm, *, explicit: bool):
+    async def _drive_stop(
+        self, btm, *, explicit: bool, flush_effect=None, teardown_effect=None
+    ):
         async def fake_workflow():
             for i in range(1000):
                 await asyncio.sleep(0.01)
@@ -1038,10 +1020,12 @@ class TestStopPathFlushGating:
         task_info.explicit_cancel = explicit
         btm.executions[("t-stop", "r-stop")] = task_info
 
-        with patch.object(btm, "_finalize_run", new_callable=AsyncMock), \
+        with patch.object(btm, "_finalize_run", new_callable=AsyncMock) as finalize, \
              patch.object(btm, "append_run_end_event", new_callable=AsyncMock), \
-             patch.object(btm, "_flush_checkpoint", new_callable=AsyncMock) as flush, \
-             patch.object(btm, "_teardown_subagents_on_stop", new_callable=AsyncMock) as teardown:
+             patch.object(btm, "_flush_checkpoint", new_callable=AsyncMock,
+                          side_effect=flush_effect) as flush, \
+             patch.object(btm, "_teardown_subagents_on_stop", new_callable=AsyncMock,
+                          side_effect=teardown_effect) as teardown:
 
             outer = asyncio.create_task(
                 btm._run_workflow(
@@ -1056,12 +1040,12 @@ class TestStopPathFlushGating:
             inner.cancel()
             with suppress(asyncio.CancelledError):
                 await outer
-        return flush, teardown
+        return flush, teardown, finalize
 
     @pytest.mark.asyncio
     async def test_explicit_cancel_flushes_and_tears_down(self):
         btm = _make_btm()
-        flush, teardown = await self._drive_stop(btm, explicit=True)
+        flush, teardown, _ = await self._drive_stop(btm, explicit=True)
         flush.assert_awaited_once_with("t-stop", "r-stop")
         # The teardown fills the result the run already holds, so a finalize
         # that starts before the teardown is done still reads its claim.
@@ -1071,7 +1055,7 @@ class TestStopPathFlushGating:
     @pytest.mark.asyncio
     async def test_system_cancel_does_not_flush_or_teardown(self):
         btm = _make_btm()
-        flush, teardown = await self._drive_stop(btm, explicit=False)
+        flush, teardown, _ = await self._drive_stop(btm, explicit=False)
         flush.assert_not_awaited()
         teardown.assert_not_awaited()
 
@@ -1079,41 +1063,11 @@ class TestStopPathFlushGating:
     async def test_flush_failure_still_marks_cancelled(self):
         """A raising _flush_checkpoint must not prevent the cancellation finalize."""
         btm = _make_btm()
-
-        async def fake_workflow():
-            for i in range(1000):
-                await asyncio.sleep(0.01)
-                yield f"event-{i}"
-
-        cancel_event = asyncio.Event()
-        task_info = _make_task_info(
-            thread_id="t-flushfail", run_id="r-flushfail", status=LocalRunStatus.RUNNING
+        _, _, finalize = await self._drive_stop(
+            btm, explicit=True, flush_effect=RuntimeError("flush boom")
         )
-        task_info.explicit_cancel = True
-        btm.executions[("t-flushfail", "r-flushfail")] = task_info
 
-        with patch.object(btm, "_finalize_run", new_callable=AsyncMock) as finalize, \
-             patch.object(btm, "append_run_end_event", new_callable=AsyncMock), \
-             patch.object(btm, "_flush_checkpoint", new_callable=AsyncMock,
-                          side_effect=RuntimeError("flush boom")), \
-             patch.object(btm, "_teardown_subagents_on_stop", new_callable=AsyncMock):
-
-            outer = asyncio.create_task(
-                btm._run_workflow(
-                    thread_id="t-flushfail",
-                    run_id="r-flushfail",
-                    workflow_generator=fake_workflow(),
-                    cancel_event=cancel_event,
-                )
-            )
-            await asyncio.sleep(0.05)
-            task_info.inner_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await outer
-
-        finalize.assert_awaited_once_with(
-            "t-flushfail", "r-flushfail", kind="cancelled"
-        )
+        finalize.assert_awaited_once_with("t-stop", "r-stop", kind="cancelled")
 
     @pytest.mark.asyncio
     async def test_recancel_during_teardown_still_marks_cancelled(self):
@@ -1123,42 +1077,12 @@ class TestStopPathFlushGating:
         asyncio.shield guarantee persistence/burst-slot release/registry cleanup
         run rather than leaving half-state."""
         btm = _make_btm()
-
-        async def fake_workflow():
-            for i in range(1000):
-                await asyncio.sleep(0.01)
-                yield f"event-{i}"
-
-        cancel_event = asyncio.Event()
-        task_info = _make_task_info(
-            thread_id="t-recancel", run_id="r-recancel", status=LocalRunStatus.RUNNING
+        _, _, finalize = await self._drive_stop(
+            btm, explicit=True, teardown_effect=asyncio.CancelledError()
         )
-        task_info.explicit_cancel = True
-        btm.executions[("t-recancel", "r-recancel")] = task_info
-
-        with patch.object(btm, "_finalize_run", new_callable=AsyncMock) as finalize, \
-             patch.object(btm, "append_run_end_event", new_callable=AsyncMock), \
-             patch.object(btm, "_flush_checkpoint", new_callable=AsyncMock), \
-             patch.object(btm, "_teardown_subagents_on_stop", new_callable=AsyncMock,
-                          side_effect=asyncio.CancelledError()):
-
-            outer = asyncio.create_task(
-                btm._run_workflow(
-                    thread_id="t-recancel",
-                    run_id="r-recancel",
-                    workflow_generator=fake_workflow(),
-                    cancel_event=cancel_event,
-                )
-            )
-            await asyncio.sleep(0.05)
-            task_info.inner_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await outer
 
         # Even though teardown raised CancelledError, persistence still ran.
-        finalize.assert_awaited_once_with(
-            "t-recancel", "r-recancel", kind="cancelled"
-        )
+        finalize.assert_awaited_once_with("t-stop", "r-stop", kind="cancelled")
 
 
 # ---------------------------------------------------------------------------
@@ -2212,10 +2136,6 @@ class TestMutationAdmissionGuard:
 
 
 # ---------------------------------------------------------------------------
-# _clear_report_back_watch — terminal runs clear the report-back watch
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
 # Terminal run_end frame (RUN_END_EVENT_TYPE)
 # ---------------------------------------------------------------------------
 
@@ -2664,22 +2584,6 @@ class TestAppendRunEndEvent:
         assert ("expire", "workflow:stream:t-1:r-1", btm.redis_event_ttl) in calls
 
     @pytest.mark.asyncio
-    async def test_run_end_gate_blocks_duplicate_emitter(self):
-        btm = _make_btm()
-        btm.event_storage_backend = "redis"
-        calls: list = []
-
-        with patch(
-            "src.server.services.runs.stream_writer.get_cache_client",
-            return_value=_sentinel_cache(calls, gate_acquired=False),
-        ):
-            await btm.append_run_end_event("t-1", "r-1", "completed")
-
-        # Gate held by another emitter (owner vs recovery scanner racing
-        # after the same finalize CAS) — no second run_end frame.
-        assert not any(c[0] == "xadd" for c in calls)
-
-    @pytest.mark.asyncio
     async def test_run_end_gate_kept_on_ambiguous_pipeline_failure(self):
         btm = _make_btm()
         btm.event_storage_backend = "redis"
@@ -2935,10 +2839,6 @@ class TestReplayOwnershipRecheck:
 
     @pytest.mark.asyncio
     async def test_records_after_steal_are_dropped(self):
-        from harness.agent.middleware.background_subagent.registry import (
-            BackgroundTask,
-        )
-
         task = BackgroundTask(
             tool_call_id="tc-1",
             task_id="abc123",
@@ -2977,10 +2877,6 @@ class TestReplayOwnershipRecheck:
         recheck passes. The record's own run stamp is the durable fence —
         round-2 records carry round-2's id and must be dropped; unstamped
         (legacy-writer) records and own-round records pass."""
-        from harness.agent.middleware.background_subagent.registry import (
-            BackgroundTask,
-        )
-
         task = BackgroundTask(
             tool_call_id="tc-1",
             task_id="abc123",

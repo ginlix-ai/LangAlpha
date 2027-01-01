@@ -52,20 +52,16 @@ def _common_patches(
     *,
     oauth=None,
     byok=None,
-    classify_source=None,
     platform_client=None,
-    is_byok_active_val=False,
 ):
-    """Bundle the standard patch set. ``classify_source`` is a ModelSource."""
+    """Bundle the standard patch set."""
     from src.server.services.llm.user_models import ModelSource
-
-    src = classify_source if classify_source is not None else ModelSource.SYSTEM
 
     patches = [
         patch(
             f"{USER_MODELS}.classify_model",
             new_callable=AsyncMock,
-            return_value=(src, {}),
+            return_value=(ModelSource.SYSTEM, {}),
         ),
         patch(
             f"{USER_MODELS}.get_custom_provider_config",
@@ -90,7 +86,7 @@ def _common_patches(
         patch(
             "src.server.database.api_keys.is_byok_active",
             new_callable=AsyncMock,
-            return_value=is_byok_active_val,
+            return_value=False,
         ),
         patch(
             "src.server.database.api_keys.get_byok_configs_for_providers",

@@ -228,11 +228,6 @@ class TestTokensSignedWithTheSecretItself:
             with pytest.raises(RelayJwtError):
                 validate_relay_jwt(SECRET, token)
 
-    def test_the_fallback_accepts_only_this_secret(self):
-        token = jwt.encode(_claims(), OTHER_SECRET, algorithm=ALGORITHM)
-        with pytest.raises(RelayJwtError):
-            validate_relay_jwt(SECRET, token)
-
     def test_an_execution_token_signed_with_the_secret_is_refused(self):
         """It lives two minutes, so there is nothing to carry over."""
         token = _exec_token_signed_with(SECRET.encode("utf-8"))

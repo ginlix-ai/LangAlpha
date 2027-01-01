@@ -33,6 +33,9 @@ from src.server.utils.checkpoint_helpers import (
     run_tail_id,
     walk_current_branch_boundaries,
 )
+from tests.unit.server.services.history.reader_graphs import (
+    _ask_then_reply_graph as _graph,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -40,29 +43,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 @pytest_asyncio.fixture(loop_scope="session")
 async def saver(test_db_pool):
     return AsyncPostgresSaver(test_db_pool)  # binds the running loop
-
-
-def _graph(saver, *, asks=True):
-    """``ask`` waits on the user and ``reply`` follows. ``asks=False`` is
-    another agent holding the same node, one that runs without asking."""
-
-    def ask(state):
-        if not asks:
-            return {"messages": [AIMessage(content="refused", id="ai-refused")]}
-        answer = interrupt({"action_requests": [{"description": "go?"}]})
-        return {"messages": [AIMessage(content=f"asked: {answer}", id="ai-asked")]}
-
-    def reply(state):
-        return {"messages": [AIMessage(content="reply", id=f"ai-{len(state['messages'])}")]}
-
-    return (
-        StateGraph(DeltaAgentState)
-        .add_node("ask", ask)
-        .add_node("reply", reply)
-        .add_edge(START, "ask")
-        .add_edge("ask", "reply")
-        .compile(checkpointer=saver)
-    )
 
 
 def _cfg(thread_id, *, run_id=None, checkpoint_id=None):

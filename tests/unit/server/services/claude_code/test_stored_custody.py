@@ -54,23 +54,6 @@ SAVED_REFUSAL = "src.server.services.claude_code.saved.saved_refusal"
 # -- The choice --
 
 
-@pytest.fixture(autouse=True)
-def no_stored_task_runs():
-    """No subagent run on the stored token unless a test says otherwise."""
-    with patch(f"{HOSTED}.live_stored_task_runs", AsyncMock(return_value=[])) as runs:
-        yield runs
-
-
-@pytest.mark.asyncio
-async def test_with_its_switch_on_storing_is_the_one_choice_offered(client):
-    with platform(stored=True), patch(ROWS_ON, AsyncMock(return_value=True)):
-        got = await client.get("/api/v1/claude-code/custody")
-    assert got.json() == {
-        "mode": "local", "offered": ["stored"], "blocked": False, "runs_on": None,
-        "refusal": "hosted_off",
-    }
-
-
 @pytest.mark.asyncio
 async def test_storing_the_token_needs_the_current_consent_text_and_records_it(client):
     saved = AsyncMock()

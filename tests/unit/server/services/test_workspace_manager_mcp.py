@@ -48,6 +48,14 @@ def _stub_sibling_restore_flags():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _fresh_manager():
+    """The manager is a process singleton; no test sees another's."""
+    WorkspaceManager.reset_instance()
+    yield
+    WorkspaceManager.reset_instance()
+
+
 def _make_config():
     config = MagicMock()
     config.to_core_config.return_value = MagicMock()
@@ -180,6 +188,21 @@ def _patch_computer_for_workspace(computer, *, moving=False):
         yield
 
 
+@contextmanager
+def _patch_composite(summary="S", **build):
+    """Stub the composite registry build, whose mock ``build`` configures, and
+    the tool summary read from it. A list of summaries answers call by call."""
+    answer = "side_effect" if isinstance(summary, list) else "return_value"
+    with (
+        patch("harness.core.mcp_registry.build_composite_registry", **build),
+        patch(
+            "harness.agent.prompts.formatter.build_tool_summary_from_registry",
+            **{answer: summary},
+        ),
+    ):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Regression #5 — warm acquire within cooldown issues no workspace query
 # ---------------------------------------------------------------------------
@@ -188,12 +211,6 @@ def _patch_computer_for_workspace(computer, *, moving=False):
 _SPEC = "src.server.services.computer_manager._spec"
 
 class TestWarmCooldownNoQuery:
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace", new_callable=AsyncMock)
     async def test_warm_cooldown_reads_identity_only(self, mock_get_ws):
@@ -284,14 +301,7 @@ class TestWarmCooldownNoQuery:
                 "src.server.services.computer_manager._mcp.sync_egress_relay",
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="NEW",
-            ),
+            _patch_composite("NEW"),
             _patch_identity(workspace),
         ):
             await wm.get_session_for_workspace(ws_id, user_id="user-1")
@@ -307,12 +317,6 @@ class TestWarmSessionOnAMachineThatIsAway:
     """A cached session does not change when its machine goes to sleep, so a
     warm acquire must ask whether the machine's tunnel is up before handing
     it out, and fail as a dial through the gateway would."""
-
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
 
     async def _acquire(self, binding, *, tunnel_down):
         wm = WorkspaceManager.get_instance(config=_make_config())
@@ -394,12 +398,6 @@ class TestWarmSessionOnAMachineThatIsAway:
 
 
 class TestSessionCachesMcp:
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
     @pytest.mark.asyncio
     async def test_apply_session_mcp_skips_when_current(self):
         """Same version + an installed summary ⇒ _apply_session_mcp returns None
@@ -439,14 +437,7 @@ class TestSessionCachesMcp:
                 "src.server.services.computer_manager._mcp.sync_egress_relay",
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="SUMMARY",
-            ),
+            _patch_composite("SUMMARY"),
         ):
             out = await wm._apply_session_mcp(
                 _make_binding("ws-b", "computer-1"), "user-1", session, ws_version=3
@@ -501,14 +492,7 @@ class TestSessionCachesMcp:
                 "src.server.services.computer_manager._mcp.maybe_remint_egress_jwt",
                 new=AsyncMock(),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                side_effect=registries,
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                side_effect=["A", "B"],
-            ),
+            _patch_composite(["A", "B"], side_effect=registries),
         ):
             for workspace_id, version in (
                 ("ws-a", 4),
@@ -546,14 +530,7 @@ class TestSessionCachesMcp:
                 "src.server.services.computer_manager._mcp.sync_egress_relay",
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=composite,
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="SUMMARY",
-            ),
+            _patch_composite("SUMMARY", return_value=composite),
         ):
             out = await wm._apply_session_mcp(
                 _make_binding("ws", "computer-1"), "user-1", session, ws_version=2
@@ -664,14 +641,7 @@ class TestSessionCachesMcp:
                 "src.server.services.computer_manager._mcp.sync_egress_relay",
                 new=AsyncMock(return_value=RelayBind.SUPERSEDED),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=composite,
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="SUMMARY",
-            ),
+            _patch_composite("SUMMARY", return_value=composite),
         ):
             out = await wm._apply_session_mcp(
                 _make_binding("ws", computer_id), "user-1", session, ws_version=2
@@ -712,14 +682,7 @@ class TestSessionCachesMcp:
                 "src.server.services.computer_manager._mcp.sync_egress_relay",
                 new=AsyncMock(return_value=RelayBind.REFUSED),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=composite,
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="SUMMARY",
-            ),
+            _patch_composite("SUMMARY", return_value=composite),
         ):
             out = await wm._apply_session_mcp(
                 _make_binding("ws", "computer-1"), "user-1", session, ws_version=2
@@ -748,14 +711,7 @@ class TestSessionCachesMcp:
                 "src.server.services.computer_manager._mcp.sync_egress_relay",
                 new=AsyncMock(side_effect=RuntimeError("relay down")),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="SUMMARY",
-            ),
+            _patch_composite("SUMMARY"),
         ):
             out = await wm._apply_session_mcp(
                 _make_binding("ws", "computer-1"), "user-1", session, ws_version=2
@@ -782,16 +738,7 @@ class TestSessionCachesMcp:
             captured["reg"] = reg
             return MagicMock(name="new_composite")
 
-        with (
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                side_effect=fake_build,
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="S",
-            ),
-        ):
+        with _patch_composite(side_effect=fake_build):
             await wm._install_session_composite(session, resolved, workspace_id="ws")
 
         assert captured["reg"] is builtin
@@ -838,14 +785,7 @@ class TestSessionCachesMcp:
                 "src.server.database.mcp_tool_schemas.get_user_tool_schemas",
                 new=AsyncMock(return_value=[_row("fresh_host_side")]),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                side_effect=fake_build,
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="S",
-            ),
+            _patch_composite(side_effect=fake_build),
         ):
             await wm._install_session_composite(
                 session, resolved, user_id="user-1", workspace_id="ws"
@@ -899,11 +839,7 @@ class TestSessionCachesMcp:
                 "src.server.database.mcp_tool_schemas.get_user_tool_schemas",
                 new=AsyncMock(return_value=[]),
             ),
-            patch("harness.core.mcp_registry.build_composite_registry", side_effect=fake_build),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="S",
-            ),
+            _patch_composite(side_effect=fake_build),
         ):
             await wm._install_session_composite(
                 session,
@@ -930,12 +866,6 @@ class TestSessionCachesMcp:
 
 
 class TestVersionDeltaBackgroundDiscovery:
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
     @pytest.mark.asyncio
     async def test_kick_discovery_is_background_not_awaited(self):
         """_kick_mcp_discovery schedules a task and returns immediately — the
@@ -1275,13 +1205,7 @@ class TestVersionDeltaBackgroundDiscovery:
                     _row("user_id", nearby, 30, status="error"),
                 ]),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry", return_value=MagicMock()
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="S",
-            ),
+            _patch_composite(),
             patch(
                 "src.server.services.mcp_oauth.discovery.schedule_catalog_discovery"
             ) as scheduled,
@@ -1311,20 +1235,31 @@ class TestVersionDeltaBackgroundDiscovery:
         assert RELIST_AFTER_S < _RESOLVE_AFTER_S
 
     @pytest.mark.asyncio
-    async def test_an_ok_empty_snapshot_settles_discovery(self):
+    @pytest.mark.parametrize(
+        "name, package, status, settled, pending",
+        [
+            ("zerotool", "zero-tool-server", "ok", {"zerotool"}, []),
+            ("flaky", "flaky-server", "error", set(), ["flaky"]),
+        ],
+        ids=["ok-empty-snapshot-settles", "error-snapshot-retries"],
+    )
+    async def test_only_an_ok_snapshot_settles_discovery(
+        self, name, package, status, settled, pending
+    ):
         """A server that legitimately advertises zero tools (or whose tools
         were all sanitized out) has an ok snapshot and must NOT re-probe on
-        every acquire — its untrusted process would otherwise respawn forever."""
+        every acquire, or its untrusted process would respawn forever. An error
+        row is not settlement: the next acquire retries it."""
         from harness.config.core import MCPServerConfig
         from src.server.services.mcp_discovery import mcp_discovery_fingerprint
 
         wm = WorkspaceManager.get_instance(config=_make_config())
         session = _make_session(version=1, summary="old")
         server = MCPServerConfig(
-            name="zerotool",
+            name=name,
             transport="stdio",
             command="npx",
-            args=["-y", "zero-tool-server"],
+            args=["-y", package],
             source="user",
         )
         resolved = resolved_mcp(version=2, inherited=[server])
@@ -1335,74 +1270,20 @@ class TestVersionDeltaBackgroundDiscovery:
                 new=AsyncMock(
                     return_value=[
                         {
-                            "server_name": "zerotool",
-                            "status": "ok",
+                            "server_name": name,
+                            "status": status,
                             "config_hash": mcp_discovery_fingerprint(server),
                             "tools": [],
                         }
                     ]
                 ),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="S",
-            ),
+            _patch_composite(),
         ):
             await wm._install_session_composite(session, resolved, workspace_id="ws")
 
-        assert session.mcp_settled_servers == {"zerotool"}
-        assert wm._servers_needing_discovery(session, resolved) == []
-
-    @pytest.mark.asyncio
-    async def test_an_error_snapshot_still_needs_discovery(self):
-        """Error rows are not settlement — the next acquire retries them."""
-        from harness.config.core import MCPServerConfig
-        from src.server.services.mcp_discovery import mcp_discovery_fingerprint
-
-        wm = WorkspaceManager.get_instance(config=_make_config())
-        session = _make_session(version=1, summary="old")
-        server = MCPServerConfig(
-            name="flaky",
-            transport="stdio",
-            command="npx",
-            args=["-y", "flaky-server"],
-            source="user",
-        )
-        resolved = resolved_mcp(version=2, inherited=[server])
-
-        with (
-            patch(
-                "src.server.database.mcp_tool_schemas.get_tool_schemas",
-                new=AsyncMock(
-                    return_value=[
-                        {
-                            "server_name": "flaky",
-                            "status": "error",
-                            "config_hash": mcp_discovery_fingerprint(server),
-                            "tools": [],
-                        }
-                    ]
-                ),
-            ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="S",
-            ),
-        ):
-            await wm._install_session_composite(session, resolved, workspace_id="ws")
-
-        assert session.mcp_settled_servers == set()
-        assert [s.name for s in wm._servers_needing_discovery(session, resolved)] == [
-            "flaky"
-        ]
+        assert session.mcp_settled_servers == settled
+        assert [s.name for s in wm._servers_needing_discovery(session, resolved)] == pending
 
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace", new_callable=AsyncMock)
@@ -1455,14 +1336,7 @@ class TestVersionDeltaBackgroundDiscovery:
                 "src.server.services.computer_manager._mcp.sync_egress_relay",
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
-            patch(
-                "harness.core.mcp_registry.build_composite_registry",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
-                return_value="NEW",
-            ),
+            _patch_composite("NEW"),
             _patch_identity(workspace),
         ):
             await wm.get_session_for_workspace(ws_id, user_id="user-1")
@@ -1481,12 +1355,6 @@ class TestVersionDeltaBackgroundDiscovery:
 
 
 class TestAppliedVersionAndProactiveApply:
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
     def test_applied_version_none_without_session(self):
         """No warm session ⇒ the config isn't loaded anywhere live ⇒ None."""
         wm = WorkspaceManager.get_instance(config=_make_config())
@@ -1624,12 +1492,6 @@ class TestDiscoveryKickSeesCachedSession:
     the session is cached, the task exits permanently. Both _recover_sandbox
     and _attach_running_session must cache the session BEFORE the kick.
     """
-
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
 
     @pytest.fixture(autouse=True)
     def _no_activity_stamp(self):
@@ -1862,12 +1724,6 @@ class TestDiscoveryKickSeesCachedSession:
 
 
 class TestClearSessionCancelsDiscovery:
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
     @pytest.mark.asyncio
     @cm_patch("SessionManager")
     async def test_clear_session_cancels_pending_discovery(self, mock_session_mgr):
@@ -1953,12 +1809,6 @@ class TestSetComputerSpecDiskGuard:
         with patch(f"{_SPEC}.adopt_before_teardown", AsyncMock()):
             yield
 
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
     @pytest.fixture(autouse=True)
     def _quiet_durable_probes(self):
         """The spec-change activity guard also reads the machine's run ledgers,
@@ -2001,6 +1851,28 @@ class TestSetComputerSpecDiskGuard:
             self.settle = settle
             yield
 
+    @pytest.fixture(autouse=True)
+    def _computer_reads(self):
+        """The rows the guard sizes a computer from, and its tier write."""
+        with (
+            patch(f"{_SPEC}.get_computer", new_callable=AsyncMock) as get_computer,
+            patch(
+                f"{_SPEC}.get_live_workspace_ids_for_computer", new_callable=AsyncMock
+            ) as live_ids,
+            patch(
+                f"{_SPEC}.get_live_project_sizes_for_computer", new_callable=AsyncMock
+            ) as sizes,
+            patch(
+                f"{_SPEC}.db_set_computer_resource_tier", new_callable=AsyncMock
+            ) as set_tier,
+            patch(f"{_SPEC}.SessionManager"),
+        ):
+            self.get_computer = get_computer
+            self.live_ids = live_ids
+            self.sizes = sizes
+            self.set_tier = set_tier
+            yield
+
     def _settled_error(self):
         self.settle.assert_awaited_once()
         error = self.settle.await_args.kwargs.get("error")
@@ -2029,42 +1901,18 @@ class TestSetComputerSpecDiskGuard:
         return session
 
     @pytest.mark.asyncio
-    @patch(
-        "src.server.services.computer_manager._spec.get_live_project_sizes_for_computer",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.get_live_workspace_ids_for_computer",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.db_set_computer_resource_tier",
-        new_callable=AsyncMock,
-    )
-    @patch("src.server.services.computer_manager._spec.SessionManager")
-    @patch(
-        "src.server.services.computer_manager._spec.get_computer",
-        new_callable=AsyncMock,
-    )
-    async def test_running_downgrade_rejected_when_files_exceed_disk(
-        self,
-        mock_get_computer,
-        mock_session_mgr,
-        mock_set_tier,
-        mock_live_ids,
-        mock_sizes,
-    ):
+    async def test_running_downgrade_rejected_when_files_exceed_disk(self):
         wm = WorkspaceManager.get_instance(config=self._config_with_tiers())
         ws_id = str(uuid.uuid4())
         sibling_id = str(uuid.uuid4())
         computer_id = str(uuid.uuid4())
-        mock_get_computer.return_value = _make_computer(computer_id)
+        self.get_computer.return_value = _make_computer(computer_id)
         # Two projects on one disk. Neither overflows the standard tier's ~2 GiB
         # of usable space on its own; together they do. Summing the machine is
         # the point of the guard: checking only the project that asked is how a
         # two-project machine passes a downgrade its combined files cannot fit.
-        mock_live_ids.return_value = [ws_id, sibling_id]
-        mock_sizes.return_value = [5 * 1024**3 // 4] * 2  # 1.25 GiB each
+        self.live_ids.return_value = [ws_id, sibling_id]
+        self.sizes.return_value = [5 * 1024**3 // 4] * 2  # 1.25 GiB each
         self._attach_running_session(wm, computer_id)
         wm._backup_machine_files_to_db = AsyncMock()
         wm._clear_session = AsyncMock()
@@ -2083,7 +1931,7 @@ class TestSetComputerSpecDiskGuard:
 
         # Backed up (for fresh sizes) but the live sandbox is never torn down.
         wm._backup_machine_files_to_db.assert_awaited_once()
-        mock_sizes.assert_awaited_once_with(computer_id, conn=None)
+        self.sizes.assert_awaited_once_with(computer_id, conn=None)
         wm._recover_sandbox.assert_not_awaited()
         wm._clear_session.assert_not_awaited()
         wm._destroy_sandbox.assert_not_awaited()
@@ -2097,44 +1945,20 @@ class TestSetComputerSpecDiskGuard:
             run_end_reason=None,
         )
         # Tier set to target once; the failed settle reverts it in one write.
-        assert [c.args for c in mock_set_tier.await_args_list] == [
+        assert [c.args for c in self.set_tier.await_args_list] == [
             (computer_id, "standard")
         ]
         assert self._settled_error() == "disk_too_small"
 
     @pytest.mark.asyncio
-    @patch(
-        "src.server.services.computer_manager._spec.get_live_project_sizes_for_computer",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.get_live_workspace_ids_for_computer",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.db_set_computer_resource_tier",
-        new_callable=AsyncMock,
-    )
-    @patch("src.server.services.computer_manager._spec.SessionManager")
-    @patch(
-        "src.server.services.computer_manager._spec.get_computer",
-        new_callable=AsyncMock,
-    )
-    async def test_running_downgrade_allowed_when_files_fit(
-        self,
-        mock_get_computer,
-        mock_session_mgr,
-        mock_set_tier,
-        mock_live_ids,
-        mock_sizes,
-    ):
+    async def test_running_downgrade_allowed_when_files_fit(self):
         wm = WorkspaceManager.get_instance(config=self._config_with_tiers())
         ws_id = str(uuid.uuid4())
         sibling_id = str(uuid.uuid4())
         computer_id = str(uuid.uuid4())
-        mock_get_computer.return_value = _make_computer(computer_id)
-        mock_live_ids.return_value = [ws_id, sibling_id]
-        mock_sizes.return_value = [50 * 1024**2] * 2  # 100 MiB together, fits
+        self.get_computer.return_value = _make_computer(computer_id)
+        self.live_ids.return_value = [ws_id, sibling_id]
+        self.sizes.return_value = [50 * 1024**2] * 2  # 100 MiB together, fits
         self._attach_running_session(wm, computer_id)
         wm._backup_machine_files_to_db = AsyncMock()
         wm._clear_session = AsyncMock()
@@ -2148,30 +1972,15 @@ class TestSetComputerSpecDiskGuard:
 
         wm._recover_sandbox.assert_awaited_once()
         # Settled as a success, so the tier stays at the target.
-        assert mock_set_tier.await_args_list[-1].args == (computer_id, "standard")
+        assert self.set_tier.await_args_list[-1].args == (computer_id, "standard")
         assert self._settled_error() is None
 
     @pytest.mark.asyncio
-    @patch(
-        "src.server.services.computer_manager._spec.get_live_project_sizes_for_computer",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.db_set_computer_resource_tier",
-        new_callable=AsyncMock,
-    )
-    @patch("src.server.services.computer_manager._spec.SessionManager")
-    @patch(
-        "src.server.services.computer_manager._spec.get_computer",
-        new_callable=AsyncMock,
-    )
-    async def test_upgrade_skips_disk_guard(
-        self, mock_get_computer, mock_session_mgr, mock_set_tier, mock_sizes
-    ):
+    async def test_upgrade_skips_disk_guard(self):
         wm = WorkspaceManager.get_instance(config=self._config_with_tiers())
         ws_id = str(uuid.uuid4())
         computer_id = str(uuid.uuid4())
-        mock_get_computer.return_value = _make_computer(
+        self.get_computer.return_value = _make_computer(
             computer_id, resource_tier="standard"
         )
         self._attach_running_session(wm, computer_id)
@@ -2185,35 +1994,17 @@ class TestSetComputerSpecDiskGuard:
             computer_id, "max", user_id="user-1", workspace_id=ws_id
         )
 
-        mock_sizes.assert_not_awaited()  # no fit check on an upgrade
+        self.sizes.assert_not_awaited()  # no fit check on an upgrade
         wm._recover_sandbox.assert_awaited_once()
 
     @pytest.mark.asyncio
-    @patch(
-        "src.server.services.computer_manager._spec.get_live_project_sizes_for_computer",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.get_live_workspace_ids_for_computer",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.db_set_computer_resource_tier",
-        new_callable=AsyncMock,
-    )
-    @patch(
-        "src.server.services.computer_manager._spec.get_computer",
-        new_callable=AsyncMock,
-    )
-    async def test_stopped_downgrade_rejected_before_destroy(
-        self, mock_get_computer, mock_set_tier, mock_live_ids, mock_sizes
-    ):
+    async def test_stopped_downgrade_rejected_before_destroy(self):
         wm = WorkspaceManager.get_instance(config=self._config_with_tiers())
         ws_id = str(uuid.uuid4())
         computer_id = str(uuid.uuid4())
-        mock_get_computer.return_value = _make_computer(computer_id, status="stopped")
-        mock_live_ids.return_value = [ws_id]
-        mock_sizes.return_value = [5 * 1024**3]
+        self.get_computer.return_value = _make_computer(computer_id, status="stopped")
+        self.live_ids.return_value = [ws_id]
+        self.sizes.return_value = [5 * 1024**3]
         wm._destroy_sandbox = AsyncMock()
 
         probe = MagicMock(initialize=AsyncMock(), stop=AsyncMock())
@@ -2390,12 +2181,6 @@ class TestAudienceReachesWarmSessions:
     writer makes: the next acquire resolves again and the server's tools are
     gone from what the turn, its wrappers and its docs are built from. An
     answer the source could not give is never kept past the acquire."""
-
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
 
     @staticmethod
     def _tools(session) -> list[str]:
@@ -2591,12 +2376,6 @@ class TestAnUnknownAnswerIsNeverStamped:
     an audience source gave no answer, so a warm computer resolves again at
     the next acquire rather than keeping a set withheld for want of one."""
 
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
     @pytest.mark.asyncio
     async def test_the_background_re_resolve_leaves_it_unstamped(self):
         from tests.unit.server.services.test_resolve_mcp_config import (
@@ -2709,7 +2488,6 @@ class TestTheFallbackViewOfAHolder:
         monkeypatch.setattr(
             runtime, "agent_config", SimpleNamespace(mcp=SimpleNamespace(servers=servers))
         )
-        WorkspaceManager.reset_instance()
         wm = WorkspaceManager.get_instance(config=_make_config())
         session = _make_session()
         session.computer_id = "computer-1"
@@ -2720,7 +2498,6 @@ class TestTheFallbackViewOfAHolder:
         held = wm.tool_view(session, "ws")
         wm._machine("computer-1").owner_id = "user-1"
         person = wm.tool_view(session, "ws")
-        WorkspaceManager.reset_instance()
 
         assert [s.name for s in held.mcp_servers] == ["plain"]
         assert [s.name for s in person.mcp_servers] == ["filled", "plain"]

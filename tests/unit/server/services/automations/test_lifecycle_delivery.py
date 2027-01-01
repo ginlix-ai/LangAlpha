@@ -154,9 +154,7 @@ class TestCheckDelivery:
         assert exc.value.refusals == [(UNLINKED_APP, UNLINKED)]
 
     @pytest.mark.asyncio
-    async def test_without_a_gateway_a_chat_is_refused_and_an_app_is_not(
-        self, no_gateway
-    ):
+    async def test_without_a_gateway_a_chat_is_refused_and_an_app_is_not(self):
         assert await check_delivery(OWNER, ["slack", "slack"]) == ["slack"]
 
         with pytest.raises(DeliveryRefused) as exc:
@@ -174,7 +172,7 @@ class TestTheLimits:
     256 characters, so a save refuses past either first."""
 
     @pytest.mark.asyncio
-    async def test_twenty_entries_save(self, no_gateway):
+    async def test_twenty_entries_save(self):
         methods = [f"app{i}" for i in range(20)]
 
         assert await check_delivery(OWNER, methods) == methods
@@ -217,7 +215,7 @@ class TestTheLimits:
 
     @pytest.mark.asyncio
     @patch(f"{_LIFECYCLE}.auto_db")
-    async def test_a_create_past_the_limit_writes_nothing(self, mock_auto_db, no_gateway):
+    async def test_a_create_past_the_limit_writes_nothing(self, mock_auto_db):
         with pytest.raises(DeliveryRefused):
             await create_automation(OWNER, _create_data([f"app{i}" for i in range(21)]))
 
@@ -225,7 +223,7 @@ class TestTheLimits:
 
     @pytest.mark.asyncio
     @patch(f"{_LIFECYCLE}.auto_db")
-    async def test_an_update_past_the_limit_writes_nothing(self, mock_auto_db, no_gateway):
+    async def test_an_update_past_the_limit_writes_nothing(self, mock_auto_db):
         mock_auto_db.get_automation = AsyncMock(return_value=_row(["slack"]))
 
         with pytest.raises(DeliveryRefused):
@@ -293,9 +291,7 @@ class TestThroughTheLifecycle:
 
     @pytest.mark.asyncio
     @patch(f"{_LIFECYCLE}.auto_db")
-    async def test_an_update_without_a_gateway_refuses_a_new_chat(
-        self, mock_auto_db, no_gateway
-    ):
+    async def test_an_update_without_a_gateway_refuses_a_new_chat(self, mock_auto_db):
         mock_auto_db.get_automation = AsyncMock(return_value=_row(["slack"]))
 
         with pytest.raises(DeliveryRefused):

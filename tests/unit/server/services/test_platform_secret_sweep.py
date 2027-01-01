@@ -3,44 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.platform_secret_rollout import (
-    PlatformSecretRollout,
-    PlatformSecretRolloutSet,
-)
 from src.server.services.platform_secret_sweep import PlatformSecretSweeper
+from tests.unit.server.services.test_platform_secret_rollout import _rollout_set
 
 
-PLACEHOLDER = "dtn_secret_opaque"
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
 
 _SWEEP = "src.server.services.platform_secret_sweep"
 _ROLLOUT = "src.server.services.platform_secret_rollout"
 _MECHANICS = "harness.core.sandbox.platform_secrets"
 _LIVEFS = "src.server.services.livefs.mount"
-
-
-def _rollout_set(
-    generation: int = 1, *, provider: str = "daytona"
-) -> PlatformSecretRolloutSet:
-    rollout = PlatformSecretRollout(
-        secret_key="FMP_API_KEY",
-        provider=provider,
-        secret_name="prod-platform-fmp-api-key",
-        provider_secret_id="secret-id",
-        placeholder_sha256=hashlib.sha256(PLACEHOLDER.encode()).hexdigest(),
-        current_credential_sha256="current",
-        generation=generation,
-    )
-    return PlatformSecretRolloutSet(
-        provider=provider, rollouts=(rollout,), generation=generation
-    )
 
 
 def _sweep_config(*, e2b_key: str = "e2b-key", catalog: bool = True) -> SimpleNamespace:
@@ -187,12 +165,15 @@ async def test_active_turn_defers_the_scrub_to_the_next_cycle():
     provider = MagicMock()
     provider.get = AsyncMock()
     converge = AsyncMock()
+    stamp = AsyncMock()
+    executor = _executor(busy=True)
 
     with (
         patch(f"{_MECHANICS}.converge_sandbox_platform_secrets", converge),
+        patch(f"{_ROLLOUT}.stamp_platform_secret_version", stamp),
         patch(
             "src.server.services.runs.executor.LocalRunExecutor.get_instance",
-            return_value=_executor(busy=True),
+            return_value=executor,
         ),
     ):
         converged = await sweeper._converge_locked(
@@ -200,8 +181,14 @@ async def test_active_turn_defers_the_scrub_to_the_next_cycle():
         )
 
     assert converged is False
+    # The scrub force-stops the sandbox every project on the machine is using,
+    # so the question is about the computer, not one idle project.
+    executor.has_active_tasks_for_computer.assert_awaited_once_with(
+        COMPUTER_ID, workspace_id="ws"
+    )
     provider.get.assert_not_awaited()
     converge.assert_not_awaited()
+    stamp.assert_not_awaited()
     assert sweeper._busy_skips[COMPUTER_ID] == 1
 
 
@@ -307,6 +294,9 @@ async def test_lock_winner_converges_and_releases():
 
     assert converged is True
     locked.assert_awaited_once()
+    assert locked.await_args.args[0] == COMPUTER_ID
+    # The lock is the machine's: two projects on one computer each holding
+    # their own would scrub the same sandbox at the same time.
     assert keys == unlocked == [computer_advisory_key(COMPUTER_ID)]
 
 
@@ -355,68 +345,6 @@ async def test_start_and_stop_lifecycle():
 # ---------------------------------------------------------------------------
 # The sweep converges a sandbox, and the sandbox belongs to a computer
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_the_lock_is_the_machines():
-    """Two projects on one computer each holding their own key would scrub the
-    same sandbox at the same time."""
-    from src.server.database.computer import computer_advisory_key
-
-    sweeper = PlatformSecretSweeper()
-    keys: list[int] = []
-
-    @asynccontextmanager
-    async def _conn_cm():
-        cur = MagicMock()
-        cur.fetchone = AsyncMock(return_value=(True,))
-
-        async def _execute(sql, params=None):
-            if params:
-                keys.append(params[0])
-            return cur
-
-        conn = MagicMock()
-        conn.execute = AsyncMock(side_effect=_execute)
-        yield conn
-
-    locked = AsyncMock(return_value=True)
-    with (
-        patch("src.server.database.pool.get_db_connection", _conn_cm),
-        patch.object(sweeper, "_converge_locked", locked),
-    ):
-        await sweeper._sweep_one(_row(), _rollout_set(), MagicMock())
-
-    assert set(keys) == {computer_advisory_key(COMPUTER_ID)}
-    assert locked.await_args.args[0] == COMPUTER_ID
-
-
-@pytest.mark.asyncio
-async def test_a_busy_sibling_defers_the_scrub():
-    """The scrub force-stops the sandbox, which every project on the machine is
-    using, so one idle project does not settle it."""
-    sweeper = PlatformSecretSweeper()
-    provider = MagicMock()
-    executor = MagicMock()
-    executor.has_active_tasks_for_computer = AsyncMock(return_value=True)
-    stamp = AsyncMock()
-
-    with (
-        patch(
-            "src.server.services.runs.executor.LocalRunExecutor.get_instance",
-            MagicMock(return_value=executor),
-        ),
-        patch(f"{_ROLLOUT}.stamp_platform_secret_version", stamp),
-    ):
-        converged = await sweeper._converge_locked(
-            COMPUTER_ID, "sb", _row(), _rollout_set(), provider
-        )
-
-    assert converged is False
-    executor.has_active_tasks_for_computer.assert_awaited_once_with(
-        COMPUTER_ID, workspace_id="ws"
-    )
-    stamp.assert_not_awaited()
 
 
 @pytest.mark.asyncio

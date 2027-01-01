@@ -379,39 +379,6 @@ async def test_a_failed_read_raises_for_the_settle_to_judge():
         await read_run_answer("thread-1", "run-1")
 
 
-@pytest.mark.asyncio
-async def test_a_turn_the_thread_took_since_does_not_hide_the_runs_answer():
-    """The settle can run after a follow-up turn started on the thread: the
-    run's own turn is still the one read."""
-    from langgraph.checkpoint.memory import InMemorySaver
-    from langgraph.graph import START, StateGraph
-
-    from harness.agent.state import DeltaAgentState
-    from src.server.services.history.reader import CheckpointHistoryReader
-
-    def agent(state):
-        asked = [m for m in state["messages"] if isinstance(m, HumanMessage)][-1]
-        return {"messages": [AIMessage(f"Answer to {asked.content}", id=f"ai-{asked.id}")]}
-
-    saver = InMemorySaver()
-    graph = (
-        StateGraph(DeltaAgentState)
-        .add_node("agent", agent)
-        .add_edge(START, "agent")
-        .compile(checkpointer=saver)
-    )
-    for run, question in (("run-1", "Brief me"), ("run-2", "And bonds?")):
-        await graph.ainvoke(
-            {"messages": [HumanMessage(question, id=run)]},
-            {"configurable": {"thread_id": "thread-1"}, "metadata": {"run_id": run}},
-        )
-
-    with patch(_READER, return_value=CheckpointHistoryReader(saver)):
-        answer = await read_run_answer("thread-1", "run-1")
-
-    assert answer == RunAnswer(text="Answer to Brief me", sent=None)
-
-
 async def _two_runs(monkeypatch):
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import START, StateGraph
@@ -447,6 +414,7 @@ async def test_the_newest_run_reads_its_answer(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_run_a_newer_turn_followed_still_reads_its_own(monkeypatch):
+    """The settle can run after a follow-up turn started on the thread."""
     await _two_runs(monkeypatch)
     assert await read_run_answer("t", "run-0") == RunAnswer(text="**Answer** 1")
 

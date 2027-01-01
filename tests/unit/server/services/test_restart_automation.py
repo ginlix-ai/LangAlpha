@@ -161,7 +161,6 @@ def test_a_retry_of_the_stopped_input_sends_for_its_held_run():
         assert carry.carried_delivery(request, prior) == {"x": 1}
 
 
-_LATEST_ATTEMPT = "src.server.database.runs.lifecycle.get_latest_attempt"
 _ACTIVE = "src.server.database.runs.lifecycle.get_active_run"
 
 
@@ -181,14 +180,14 @@ async def test_a_pinned_thread_waits_for_the_resume_of_its_stopped_turn():
             return_value=runner,
         ),
     ):
-        with patch(_LATEST_ATTEMPT, AsyncMock(return_value=_stopped())):
+        with patch(_LATEST, AsyncMock(return_value=_stopped())):
             assert await automation_executor._thread_busy("thread-1") is True
         late = _stopped(ago=RESTART_RESUME_TTL + timedelta(minutes=1))
-        with patch(_LATEST_ATTEMPT, AsyncMock(return_value=late)):
+        with patch(_LATEST, AsyncMock(return_value=late)):
             assert await automation_executor._thread_busy("thread-1") is False
         declined = _stopped()
         declined["metadata"].pop(RESTART_INTERRUPTED_META)
-        with patch(_LATEST_ATTEMPT, AsyncMock(return_value=declined)):
+        with patch(_LATEST, AsyncMock(return_value=declined)):
             assert await automation_executor._thread_busy("thread-1") is False
 
 

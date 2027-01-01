@@ -64,6 +64,33 @@ class _Seen:
         return all(len(series) == 1 for series in self.by_revision.values())
 
 
+def _record_writes(cache):
+    """Each fenced write as ``(items, counters, written)``."""
+    calls = []
+    fenced = cache.write_at_counters
+
+    async def _recorded(items, *, counters, **kwargs):
+        written = await fenced(items, counters=counters, **kwargs)
+        calls.append((dict((key, value) for key, value, _ in items), counters, written))
+        return written
+
+    cache.write_at_counters = _recorded
+    return calls
+
+
+def _assert_moved_with_series(calls):
+    """The write that moved the generation stored the series and its record
+    for the generation it moved to, in that one call."""
+    moved = [(items, counters) for items, counters, written in calls if written and any(
+        key == _GEN and move for key, _, move in counters
+    )]
+    assert moved
+    for items, counters in moved:
+        expected = next(e for key, e, _ in counters if key == _GEN)
+        assert _KEY in items and _RECORD in items
+        assert items[_KEY]["header"]["revision"] == expected + 1
+
+
 @pytest.mark.asyncio
 async def test_a_rebuild_moves_the_generation_in_the_write_that_stores_it(_daily_svc, monkeypatch):
     # A raw series rebuilds a split-adjusted one. Another worker, refilling
@@ -81,31 +108,14 @@ async def test_a_rebuild_moves_the_generation_in_the_write_that_stores_it(_daily
     async def _other_worker():
         served.append((await _cold_fill(svc, "AAPL"))[2])
 
-    calls = []
-    fenced = cache.write_at_counters
-
-    async def _recorded(items, *, counters, **kwargs):
-        written = await fenced(items, counters=counters, **kwargs)
-        calls.append((dict((key, value) for key, value, _ in items), counters, written))
-        return written
-
-    cache.write_at_counters = _recorded
+    calls = _record_writes(cache)
     cache.before_write = _other_worker
     served.append((await _cold_fill(svc, "AAPL"))[2])
     for envelope in served:
         seen.saw(envelope)
 
     assert seen.one_series_per_revision(), seen.by_revision
-    # The write that moved the generation stored the series and its record
-    # for the generation it moved to, in that one call.
-    moved = [(items, counters) for items, counters, written in calls if written and any(
-        key == _GEN and move for key, _, move in counters
-    )]
-    assert moved
-    for items, counters in moved:
-        expected = next(e for key, e, _ in counters if key == _GEN)
-        assert _KEY in items and _RECORD in items
-        assert items[_KEY]["header"]["revision"] == expected + 1
+    _assert_moved_with_series(calls)
 
 
 @pytest.mark.asyncio
@@ -169,31 +179,14 @@ async def test_two_first_fills_of_an_empty_key_never_share_a_revision(_daily_svc
     async def _other_worker():
         served.append((await _cold_fill(svc, "AAPL"))[2])
 
-    calls = []
-    fenced = cache.write_at_counters
-
-    async def _recorded(items, *, counters, **kwargs):
-        written = await fenced(items, counters=counters, **kwargs)
-        calls.append((dict((key, value) for key, value, _ in items), counters, written))
-        return written
-
-    cache.write_at_counters = _recorded
+    calls = _record_writes(cache)
     cache.before_write = _other_worker
     served.append((await _cold_fill(svc, "AAPL"))[2])
     for envelope in served:
         seen.saw(envelope)
 
     assert seen.one_series_per_revision(), seen.by_revision
-    # The write that moved the generation stored the series and its record
-    # for the generation it moved to, in that one call.
-    moved = [(items, counters) for items, counters, written in calls if written and any(
-        key == _GEN and move for key, _, move in counters
-    )]
-    assert moved
-    for items, counters in moved:
-        expected = next(e for key, e, _ in counters if key == _GEN)
-        assert _KEY in items and _RECORD in items
-        assert items[_KEY]["header"]["revision"] == expected + 1
+    _assert_moved_with_series(calls)
     assert served[-1] == cache.store[_KEY]
 
 

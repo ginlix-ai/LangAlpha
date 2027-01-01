@@ -7,7 +7,6 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, StateGraph
-from langgraph.graph.ui import ui_message_reducer
 
 from harness.agent.state import DeltaAgentState
 from src.server.services.history.reader import CheckpointHistoryReader
@@ -116,13 +115,3 @@ async def test_new_ui_records_attributed_to_their_turn():
     record = history.turns[1].new_ui_records[0]
     assert record["name"] == "model_fallback"
     assert record["props"] == {"from_model": "primary", "to_model": "backup"}
-
-
-async def test_ui_reducer_upsert_and_unknown_remove_guard():
-    a1 = {"type": "ui", "id": "u1", "name": "n", "props": {"v": 1}, "metadata": {}}
-    a2 = {"type": "ui", "id": "u1", "name": "n", "props": {"v": 2}, "metadata": {}}
-    merged = ui_message_reducer([a1], [a2])
-    assert merged == [a2]  # same id upserts, no duplicate
-
-    with pytest.raises(ValueError):
-        ui_message_reducer([a1], [{"type": "remove-ui", "id": "missing"}])

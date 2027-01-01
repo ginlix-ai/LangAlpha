@@ -340,16 +340,11 @@ async def test_a_missing_root_still_withholds_pruning():
 # --- a directory that stopped being one -------------------------------------
 
 
-async def _sync_dir_turned_symlink(incomplete: bool):
-    """``a/`` with a child in the manifest; the sandbox now has symlink ``a``."""
+async def _sync_under_new_symlink(existing: dict, *, incomplete: bool, rows_dropped: int):
+    """A pass over the manifest *existing*, where the sandbox now has symlink ``a``."""
     listing = _scan(
         ScanEntry("a", "symlink", 0, MTIME_NS, 0o777, None, "elsewhere", None)
     )
-    existing = {
-        "a": {"kind": "dir", "file_size": 0, "mtime_ns": MTIME_NS, "permissions": "0755"},
-        "a/child": {"kind": "file", "content_hash": "x", "file_size": 1, "mtime_ns": MTIME_NS},
-        "ab": {"kind": "file", "content_hash": "y", "file_size": 1, "mtime_ns": MTIME_NS},
-    }
     with (
         patch("src.server.services.persistence.backup.scan_workspace", new=AsyncMock(return_value=listing)),
         patch("src.server.services.persistence.backup.get_file_metadata_for_sync", new=AsyncMock(return_value=existing)),
@@ -358,11 +353,21 @@ async def _sync_dir_turned_symlink(incomplete: bool):
         patch("src.server.services.persistence.backup.bulk_upsert_files", new=AsyncMock(return_value=1)),
         patch("src.server.services.persistence.backup.bulk_update_file_stamps", new=AsyncMock()),
         patch("src.server.services.persistence.backup.get_workspace_total_size", new=AsyncMock(return_value=0)),
-        patch("src.server.services.persistence.backup.delete_file_rows", new=AsyncMock(return_value=1)) as rows_deleter,
+        patch("src.server.services.persistence.backup.delete_file_rows", new=AsyncMock(return_value=rows_dropped)) as rows_deleter,
         patch("src.server.services.persistence.backup.delete_removed_files", new=AsyncMock(return_value=1)) as deleter,
     ):
         result = await backup.sync_to_db(WS, _sandbox(), layout=LAYOUT)
     return result, rows_deleter, deleter
+
+
+async def _sync_dir_turned_symlink(incomplete: bool):
+    """``a/`` with a child in the manifest; the sandbox now has symlink ``a``."""
+    existing = {
+        "a": {"kind": "dir", "file_size": 0, "mtime_ns": MTIME_NS, "permissions": "0755"},
+        "a/child": {"kind": "file", "content_hash": "x", "file_size": 1, "mtime_ns": MTIME_NS},
+        "ab": {"kind": "file", "content_hash": "y", "file_size": 1, "mtime_ns": MTIME_NS},
+    }
+    return await _sync_under_new_symlink(existing, incomplete=incomplete, rows_dropped=1)
 
 
 @pytest.mark.asyncio
@@ -388,27 +393,12 @@ async def test_an_unflagged_workspace_counts_both_prunes():
 async def _sync_legacy_child_under_new_symlink():
     """A manifest written before directories had rows: ``a/child`` exists,
     ``a`` has no row, and the sandbox now has symlink ``a``."""
-    listing = _scan(
-        ScanEntry("a", "symlink", 0, MTIME_NS, 0o777, None, "elsewhere", None)
-    )
     existing = {
         "a/child": {"kind": "file", "content_hash": "x", "file_size": 1, "mtime_ns": MTIME_NS},
         "a/sub/deep": {"kind": "file", "content_hash": "y", "file_size": 1, "mtime_ns": MTIME_NS},
         "ab/child": {"kind": "file", "content_hash": "z", "file_size": 1, "mtime_ns": MTIME_NS},
     }
-    with (
-        patch("src.server.services.persistence.backup.scan_workspace", new=AsyncMock(return_value=listing)),
-        patch("src.server.services.persistence.backup.get_file_metadata_for_sync", new=AsyncMock(return_value=existing)),
-        patch("src.server.services.persistence.backup.files_restore_incomplete", new=AsyncMock(return_value=True)),
-        patch("src.server.services.persistence.backup.workspace_owner", new=AsyncMock(return_value="user-prune")),
-        patch("src.server.services.persistence.backup.bulk_upsert_files", new=AsyncMock(return_value=1)),
-        patch("src.server.services.persistence.backup.bulk_update_file_stamps", new=AsyncMock()),
-        patch("src.server.services.persistence.backup.get_workspace_total_size", new=AsyncMock(return_value=0)),
-        patch("src.server.services.persistence.backup.delete_file_rows", new=AsyncMock(return_value=2)) as rows_deleter,
-        patch("src.server.services.persistence.backup.delete_removed_files", new=AsyncMock(return_value=1)) as deleter,
-    ):
-        result = await backup.sync_to_db(WS, _sandbox(), layout=LAYOUT)
-    return result, rows_deleter, deleter
+    return await _sync_under_new_symlink(existing, incomplete=True, rows_dropped=2)
 
 
 @pytest.mark.asyncio

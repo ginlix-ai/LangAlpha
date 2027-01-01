@@ -27,19 +27,23 @@ def _ids(rows) -> list[str]:
     return [r["file_id"] for r in rows]
 
 
-def test_a_call_counts_those_copied_before_toward_its_ten():
+def test_a_call_counts_its_own_and_those_copied_before_toward_its_ten():
     there = [_row(f"t{n}", copied_path=f"work/uploads/t{n}.csv", copied_workspace=WS) for n in range(3)]
+    own = _row("own", carried_from="own")
+    # Named at its own path, so it takes none of the ten.
+    mine = _row("mine", bots_own=True, source_path="out/mine.csv")
     fresh = [_row(f"f{n}") for n in range(12)]
-    got = bot_copies.plan([*there, *fresh], WS)
+    got = bot_copies.plan([own, mine, *there, *fresh], WS)
     assert _ids(got.there) == ["t0", "t1", "t2"]
-    assert _ids(got.place) == [f"f{n}" for n in range(7)]
-    assert _ids(got.named) == [f"f{n}" for n in range(7, 12)]
+    assert _ids(got.place) == ["own", *[f"f{n}" for n in range(6)]]
+    assert _ids(got.named) == [f"f{n}" for n in range(6, 12)]
 
 
 def test_files_past_the_byte_limit_are_named_not_copied():
     cap = bot_copies.CARRIED_EXTRA_BYTES
-    got = bot_copies.plan([_row("big", cap + 1), _row("most", cap - 2), _row("over", 3)], WS)
-    assert _ids(got.place) == ["most"] and _ids(got.named) == ["big", "over"]
+    rows = [_row("big", cap + 1), _row("most", cap - 2), _row("over", 3), _row("fits", 2)]
+    got = bot_copies.plan(rows, WS)
+    assert _ids(got.place) == ["most", "fits"] and _ids(got.named) == ["big", "over"]
     # The call's own files are not counted against the bytes.
     own = bot_copies.plan([_row("big", cap + 1, carried_from="own")], WS)
     assert _ids(own.place) == ["big"] and not own.named

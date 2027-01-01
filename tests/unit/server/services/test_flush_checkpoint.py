@@ -25,6 +25,7 @@ from src.server.services.runs.executor import (
     LocalRunExecution,
     LocalRunStatus,
 )
+from tests.unit.harness.agent.test_aupdate_state_id_stamping import _build_graph
 
 
 def _manager_with_graph(graph, thread_id: str, run_id: str) -> LocalRunExecutor:
@@ -52,18 +53,6 @@ def _the_run_wrote_the_newest_step(run_id: str):
         "src.server.utils.checkpoint_helpers.newest_checkpoint",
         new=AsyncMock(return_value=NewestCheckpoint("newest", run_id)),
     )
-
-
-def _build_graph(saver):
-    builder = StateGraph(DeltaAgentState)
-
-    def noop(_state: DeltaAgentState) -> dict:
-        return {}
-
-    builder.add_node("noop", noop)
-    builder.add_edge(START, "noop")
-    builder.add_edge("noop", END)
-    return builder.compile(checkpointer=saver)
 
 
 @pytest.mark.asyncio

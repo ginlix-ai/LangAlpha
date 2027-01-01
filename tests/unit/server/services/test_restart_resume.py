@@ -213,7 +213,6 @@ async def test_a_turn_the_user_stopped_offers_back_none_of_its_subagents():
     verdict = await _verdict(stopped, tasks=[own, earlier])
     assert not verdict.interrupted
     assert [task.task_id for task in verdict.tasks] == ["abc123"]
-    assert len(verdict.tasks) == 1
 
 
 @pytest.mark.asyncio

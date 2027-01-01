@@ -62,11 +62,6 @@ def _nothing_listed_before(monkeypatch):
     monkeypatch.setattr(mcp_discovery, "get_tool_schemas", AsyncMock(return_value=[]))
 
 
-# ---------------------------------------------------------------------------
-# sanitize_discovered_tools — count cap
-# ---------------------------------------------------------------------------
-
-
 class TestSanitizeCountCap:
     def test_over_count_keeps_exactly_the_cap(self):
         tools = [_tool(f"tool_{i}") for i in range(MAX_TOOLS_PER_SERVER + 5)]
@@ -84,11 +79,6 @@ class TestSanitizeCountCap:
         ]
 
 
-# ---------------------------------------------------------------------------
-# sanitize_discovered_tools — sanitized-name collision
-# ---------------------------------------------------------------------------
-
-
 class TestSanitizeCollision:
     def test_collision_first_wins_second_skipped(self):
         # 'foo-bar' and 'foo.bar' both sanitize to 'foo_bar'.
@@ -103,11 +93,6 @@ class TestSanitizeCollision:
         assert name == "foo.bar"
         assert "foo_bar" in reason
         assert "collides" in reason
-
-
-# ---------------------------------------------------------------------------
-# sanitize_discovered_tools — illegal names
-# ---------------------------------------------------------------------------
 
 
 class TestSanitizeIllegalNames:
@@ -135,11 +120,6 @@ class TestSanitizeIllegalNames:
 
         assert [t["name"] for t in kept] == ["good"]
         assert skipped == [("", "name is not a valid Python identifier")]
-
-
-# ---------------------------------------------------------------------------
-# sanitize_discovered_tools — description sanitization on the kept entry
-# ---------------------------------------------------------------------------
 
 
 class TestSanitizeDescription:
@@ -171,11 +151,6 @@ class TestSanitizeDescription:
     def test_none_description_becomes_empty_string(self):
         kept, _ = sanitize_discovered_tools([_tool("t", description=None)])
         assert kept[0]["description"] == ""
-
-
-# ---------------------------------------------------------------------------
-# sanitize_discovered_tools — malformed schema containers
-# ---------------------------------------------------------------------------
 
 
 class TestSanitizeMalformedSchema:
@@ -217,11 +192,6 @@ class TestSanitizeMalformedSchema:
 
         assert skipped == []
         assert kept[0]["input_schema"] == schema
-
-
-# ---------------------------------------------------------------------------
-# sanitize_discovered_tools — unusable REQUIRED params
-# ---------------------------------------------------------------------------
 
 
 class TestSanitizeRequiredParams:
@@ -276,11 +246,6 @@ class TestSanitizeRequiredParams:
         assert skipped == []
 
 
-# ---------------------------------------------------------------------------
-# sanitize_discovered_tools — total-schema-size cap (skip, not truncate)
-# ---------------------------------------------------------------------------
-
-
 class TestSanitizeSizeCap:
     # NOTE: only ``input_schema`` can drive the size cap. ``description`` is
     # length-capped to DEFAULT_TOOL_TEXT_MAX_LEN (2048) by sanitize_tool_text
@@ -323,11 +288,6 @@ class TestSanitizeSizeCap:
                    for _name, reason in skipped)
 
 
-# ---------------------------------------------------------------------------
-# discover_and_cache — sandbox absent / lacking the discovery driver
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 class TestDiscoverAndCacheNoSandbox:
     async def test_sandbox_none_marks_every_server_pending(self, monkeypatch):
@@ -357,11 +317,6 @@ class TestDiscoverAndCacheNoSandbox:
         assert upsert.await_args.kwargs == {"status": "pending"}
 
 
-# ---------------------------------------------------------------------------
-# discover_and_cache — driver raises ⇒ every server marked error
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 class TestDiscoverAndCacheDriverRaises:
     async def test_driver_exception_marks_every_server_error(self, monkeypatch):
@@ -382,11 +337,6 @@ class TestDiscoverAndCacheDriverRaises:
             assert call.kwargs["status"] == "error"
             # The exception text is propagated into the error field.
             assert "sandbox exploded" in call.kwargs["error"]
-
-
-# ---------------------------------------------------------------------------
-# discover_and_cache — per-server isolation + error-status results
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -595,73 +545,63 @@ class TestDiscoverAndCacheStaleGuard:
         upsert.assert_not_awaited()
 
 
-# ---------------------------------------------------------------------------
-# mcp_discovery_fingerprint — the per-server discovery-cache key
-# ---------------------------------------------------------------------------
-
-
 class TestDiscoveryFingerprint:
     """The fingerprint is what decouples a server's cached schema from the
     workspace config_version, so toggling/editing one server never re-verifies
     another."""
 
-    def _srv(self, **kw):
-        base = dict(name="acme", transport="stdio", command="npx", source="user")
-        base.update(kw)
-        return MCPServerConfig(**base)
-
     def test_stable_across_enabled_toggle(self):
         # Toggling a server off/on must NOT bust its cache — nothing about its
         # tools changed, so it stays connected on re-enable.
-        on = self._srv(enabled=True)
-        off = self._srv(enabled=False)
+        on = _cfg(enabled=True)
+        off = _cfg(enabled=False)
         assert mcp_discovery_fingerprint(on) == mcp_discovery_fingerprint(off)
 
     def test_ignores_prompt_only_fields(self):
         # description / instruction / tool_exposure_mode feed only the prompt,
         # never discovery — editing them must not re-verify.
-        a = self._srv(description="one", instruction="x", tool_exposure_mode="summary")
-        b = self._srv(description="two", instruction="y", tool_exposure_mode="detailed")
+        a = _cfg(description="one", instruction="x", tool_exposure_mode="summary")
+        b = _cfg(description="two", instruction="y", tool_exposure_mode="detailed")
         assert mcp_discovery_fingerprint(a) == mcp_discovery_fingerprint(b)
 
     def test_changes_when_command_changes(self):
-        assert mcp_discovery_fingerprint(self._srv(command="npx")) != mcp_discovery_fingerprint(
-            self._srv(command="uvx")
+        assert mcp_discovery_fingerprint(_cfg(command="npx")) != mcp_discovery_fingerprint(
+            _cfg(command="uvx")
         )
 
     def test_changes_when_args_change(self):
-        assert mcp_discovery_fingerprint(self._srv(args=["a"])) != mcp_discovery_fingerprint(
-            self._srv(args=["b"])
+        assert mcp_discovery_fingerprint(_cfg(args=["a"])) != mcp_discovery_fingerprint(
+            _cfg(args=["b"])
         )
 
     def test_changes_when_literal_env_value_changes(self):
         # A literal (non-vault) env value affects the spawned server's behavior
         # AND the generated client, so editing it MUST re-verify + re-upload
         # (regression: literal MODE=prod -> staging was silently ignored).
-        a = self._srv(env={"MODE": "prod"})
-        b = self._srv(env={"MODE": "staging"})
+        a = _cfg(env={"MODE": "prod"})
+        b = _cfg(env={"MODE": "staging"})
         assert mcp_discovery_fingerprint(a) != mcp_discovery_fingerprint(b)
 
     def test_changes_when_literal_header_value_changes(self):
-        a = self._srv(transport="http", command=None,
+        a = _cfg(transport="http", command=None,
                       url="https://api.example.com/mcp", headers={"X-Mode": "prod"})
-        b = self._srv(transport="http", command=None,
+        b = _cfg(transport="http", command=None,
                       url="https://api.example.com/mcp", headers={"X-Mode": "staging"})
         assert mcp_discovery_fingerprint(a) != mcp_discovery_fingerprint(b)
 
     def test_changes_on_vault_ref_retarget_same_key(self):
         # Pointing a header at a different vault secret changes what discovery
         # may send — must re-verify. Names only; literal values never hashed.
-        a = self._srv(transport="http", command=None,
+        a = _cfg(transport="http", command=None,
                       url="https://api.example.com/mcp", headers={"Auth": "${vault:OLD}"})
-        b = self._srv(transport="http", command=None,
+        b = _cfg(transport="http", command=None,
                       url="https://api.example.com/mcp", headers={"Auth": "${vault:NEW}"})
         assert mcp_discovery_fingerprint(a) != mcp_discovery_fingerprint(b)
 
     def test_changes_on_discovery_uses_secrets_toggle(self):
         assert mcp_discovery_fingerprint(
-            self._srv(discovery_uses_secrets=False)
-        ) != mcp_discovery_fingerprint(self._srv(discovery_uses_secrets=True))
+            _cfg(discovery_uses_secrets=False)
+        ) != mcp_discovery_fingerprint(_cfg(discovery_uses_secrets=True))
 
     def test_ignores_the_resolve_time_oauth_binding(self):
         """The whole user-tier cache rides on this exemption.
@@ -672,8 +612,8 @@ class TestDiscoveryFingerprint:
         snapshot would read as stale forever — permanently 'pending', never any
         tools.
         """
-        bare = self._srv(source="user")
-        bound = self._srv(source="user", oauth_connection_id="conn-1")
+        bare = _cfg(source="user")
+        bound = _cfg(source="user", oauth_connection_id="conn-1")
         assert mcp_discovery_fingerprint(bare) == mcp_discovery_fingerprint(bound)
 
 
@@ -685,11 +625,6 @@ class TestDiscoveryFingerprint:
 class TestToolSnapshotIndex:
     """One acceptance rule for every snapshot consumer: current fingerprint
     only, user tier first for inherited servers."""
-
-    def _srv(self, name="acme", **kw):
-        base = dict(name=name, transport="stdio", command="npx", source="user")
-        base.update(kw)
-        return MCPServerConfig(**base)
 
     def _row(self, server, *, status="ok", tools=(), config_hash=None):
         return {
@@ -704,7 +639,7 @@ class TestToolSnapshotIndex:
         }
 
     def test_hash_gate_rejects_a_stale_snapshot(self):
-        srv = self._srv()
+        srv = _cfg()
         index = ToolSnapshotIndex(
             workspace_rows=[self._row(srv, config_hash="older-config")]
         )
@@ -713,13 +648,13 @@ class TestToolSnapshotIndex:
     def test_error_snapshot_is_returned_but_not_ok(self):
         # The effective list needs the error row (to show why); consumers that
         # serve tools must not get it.
-        srv = self._srv()
+        srv = _cfg()
         index = ToolSnapshotIndex(workspace_rows=[self._row(srv, status="error")])
         assert index.snapshot(srv) is not None
         assert index.ok(srv) is None
 
     def test_inherited_server_prefers_the_user_tier(self):
-        srv = self._srv(source="user")
+        srv = _cfg(source="user")
         index = ToolSnapshotIndex(
             workspace_rows=[self._row(srv, tools=[_tool("stale")])],
             user_rows=[self._row(srv, tools=[_tool("fresh")])],
@@ -730,7 +665,7 @@ class TestToolSnapshotIndex:
         # Every remote row gets a user-tier row from the host-side probe now,
         # so a host probe that failed would otherwise hide the snapshot the
         # sandbox wrote and drop the server from both paths.
-        srv = self._srv(source="user")
+        srv = _cfg(source="user")
         index = ToolSnapshotIndex(
             workspace_rows=[self._row(srv, tools=[_tool("in_sandbox")])],
             user_rows=[self._row(srv, status="error")],
@@ -742,7 +677,7 @@ class TestToolSnapshotIndex:
         # the workspace snapshot under it was taken before the connection
         # existed (the fingerprint is OAuth-exempt, so it still matches).
         # Falling through would bind tools no call can reach.
-        srv = self._srv(source="user", oauth_connection_id="conn-1")
+        srv = _cfg(source="user", oauth_connection_id="conn-1")
         index = ToolSnapshotIndex(
             workspace_rows=[self._row(srv, tools=[_tool("in_sandbox")])],
             user_rows=[self._row(srv, status="error")],
@@ -750,7 +685,7 @@ class TestToolSnapshotIndex:
         assert index.ok(srv) is None
 
     def test_inherited_server_falls_back_when_the_user_tier_has_no_match(self):
-        srv = self._srv(source="user")
+        srv = _cfg(source="user")
         index = ToolSnapshotIndex(
             workspace_rows=[self._row(srv, tools=[_tool("in_sandbox")])],
             user_rows=[self._row(srv, config_hash="older-config")],
@@ -758,7 +693,7 @@ class TestToolSnapshotIndex:
         assert [t["name"] for t in index.ok(srv)["tools"]] == ["in_sandbox"]
 
     def test_a_builtin_never_reads_the_user_tier(self):
-        srv = self._srv(source="builtin")
+        srv = _cfg(source="builtin")
         index = ToolSnapshotIndex(user_rows=[self._row(srv, tools=[_tool("x")])])
         assert index.snapshot(srv) is None
 

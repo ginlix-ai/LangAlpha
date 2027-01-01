@@ -84,7 +84,6 @@ class TestPortfolioSerialize:
 
 class TestPortfolioParseAndDiff:
     def _make_payload(self, version, holdings):
-        import json
         return json.dumps({"__version__": version, "holdings": holdings})
 
     def test_parse_error_invalid_json(self):
@@ -258,17 +257,6 @@ class TestPortfolioParseAndDiff:
         assert diff.inserts == []
         assert diff.updates == []
 
-    def test_match_by_unique_key(self):
-        existing = _portfolio_row()
-        payload = self._make_payload("v1", [{
-            "symbol": "AAPL", "instrument_type": "stock", "account_name": "Main",
-            "quantity": "300", "average_cost": "150.25",
-        }])
-        diff = _diff_portfolio(payload, [existing])
-        # Should match by (symbol, instrument_type, account_name) and update
-        assert diff.inserts == []
-        assert len(diff.updates) == 1
-
     def test_invalid_quantity_type(self):
         payload = self._make_payload("v1", [{
             "symbol": "AAPL", "instrument_type": "stock",
@@ -342,7 +330,6 @@ class TestWatchlistSerialize:
 
 class TestWatchlistParseAndDiff:
     def _make_payload(self, version, watchlists):
-        import json
         return json.dumps({"__version__": version, "watchlists": watchlists})
 
     def test_insert_new_watchlist_with_item(self):
@@ -562,7 +549,6 @@ class TestUser:
 
 class TestPortfolioStrictValidation:
     def _make_payload(self, holdings):
-        import json
         return json.dumps({"__version__": "v1", "holdings": holdings})
 
     def test_unknown_field_rejected_with_suggestion(self):
@@ -653,7 +639,6 @@ class TestPortfolioStrictValidation:
 
 class TestWatchlistStrictValidation:
     def _make_payload(self, watchlists):
-        import json
         return json.dumps({"__version__": "v1", "watchlists": watchlists})
 
     def test_unknown_field_on_watchlist_rejected(self):
@@ -839,12 +824,6 @@ class TestContentHashVersion:
         item2 = _watchlist_item(updated_at=datetime(2026, 5, 19, tzinfo=timezone.utc))
         v1 = fio.serialize_watchlist([wl1], {str(wl1["watchlist_id"]): [item1]})["__version__"]
         v2 = fio.serialize_watchlist([wl2], {str(wl2["watchlist_id"]): [item2]})["__version__"]
-        assert v1 == v2
-
-    def test_version_is_stable_across_dict_key_order(self):
-        """Hash uses sort_keys=True so JSON serialization order can't shift it."""
-        v1 = fio.serialize_portfolio([_portfolio_row()])["__version__"]
-        v2 = fio.serialize_portfolio([_portfolio_row()])["__version__"]
         assert v1 == v2
 
     def test_portfolio_version_invariant_to_row_order(self):

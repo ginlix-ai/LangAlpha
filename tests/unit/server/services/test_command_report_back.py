@@ -1,70 +1,27 @@
 """A background command's notice: the approved wording, who decides it is owed,
 and the two ways it reaches the agent.
 
-The literals below are copied from the approved design page; a change to one
-is a change to prompt surface and needs the same review the page had.
+The approved wording is pinned in ``test_command_notice``.
 """
 
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.server.services.report_back import command as cmd
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S, NotOwed
-
-_ID = "bg-3f9a1c2e7d10"
-_LOG = ".agents/threads/3f9a1c2e/commands/bg-3f9a1c2e7d10.log"
-_T0 = datetime(2026, 10, 24, 14, 0, tzinfo=timezone.utc)
-
-# --- approved on the design page, verbatim --------------------------------
-
-APPROVED_COMPLETED_STEERED = (
-    "<system>\n"
-    "Background command bg-3f9a1c2e7d10 (Run 10-year backtest) completed with exit "
-    "code 0 after 23m while you were working. Output: "
-    ".agents/threads/3f9a1c2e/commands/bg-3f9a1c2e7d10.log\n"
-    "</system>"
+from tests.unit.server.services.test_command_notice import (
+    _ID,
+    _T0,
+    APPROVED_AFTER_TURN_LIMIT,
+    APPROVED_COMPLETED_STEERED,
+    _ran,
+    _row,
 )
-APPROVED_AFTER_TURN_LIMIT = (
-    "<system>\n"
-    "Background command bg-3f9a1c2e7d10 (Run 10-year backtest) FAILED after 1h52m: "
-    "it was stopped an hour after your turn ended, with no wakeup checking on it. "
-    "What it wrote is in .agents/threads/3f9a1c2e/commands/bg-3f9a1c2e7d10.log. If "
-    "the user still needs it, rerun it; it resumes where it stopped only if it saved "
-    "its progress.\n"
-    "</system>"
-)
-
-
-def _row(**over):
-    row = {
-        "command_id": _ID,
-        "conversation_thread_id": "11111111-1111-1111-1111-111111111111",
-        "user_id": "u-1",
-        "workspace_id": "22222222-2222-2222-2222-222222222222",
-        "run_id": None,
-        "tool_call_id": "toolu_1",
-        "tool": "Bash",
-        "description": "Run 10-year backtest",
-        "log_path": _LOG,
-        "status": "completed",
-        "failure_reason": None,
-        "exit_code": 0,
-        "started_at": _T0,
-        "ended_at": _T0 + timedelta(minutes=23, seconds=4),
-        "result_delivered_at": None,
-    }
-    row.update(over)
-    return row
-
-
-def _ran(minutes: int, seconds: int = 0) -> dict:
-    return {"ended_at": _T0 + timedelta(minutes=minutes, seconds=seconds)}
-
 
 # --- verdict -----------------------------------------------------------------
 

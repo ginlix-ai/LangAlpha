@@ -52,13 +52,6 @@ TOKEN = "sk-ant-oat01-" + "t" * 40
 ROW = {"access_token": TOKEN, "updated_at": "saved-at"}
 
 
-@pytest.fixture(autouse=True)
-def no_stored_task_runs():
-    """No subagent run on the stored token unless a test says otherwise."""
-    with patch(f"{HOSTED}.live_stored_task_runs", AsyncMock(return_value=[])) as runs:
-        yield runs
-
-
 def sizer(sandbox):
     """A computer manager that sizes computers as one on ``sandbox`` would."""
     manager = SimpleNamespace(config=SimpleNamespace(to_core_config=lambda: SimpleNamespace(sandbox=sandbox)))
@@ -222,14 +215,6 @@ async def test_a_run_admitted_on_an_own_computer_that_starts_on_a_cloud_one_neve
             await HostedCredential("user-1", None, "c-2").read()
     read.assert_not_awaited()
     assert claude_code_refusal(refused.value, CODE)["reason"] == "choice_changed"
-
-
-@pytest.mark.asyncio
-async def test_with_the_switch_turned_off_since_admission_the_run_is_refused_to_be_sent_again():
-    with platform(stored=False), pytest.raises(ClaudeTurnFailed) as refused:
-        await HostedCredential("user-1", "stored_token", "c-2").read()
-    assert claude_code_refusal(refused.value, CODE)["reason"] == "choice_changed"
-
 
 
 @pytest.mark.asyncio

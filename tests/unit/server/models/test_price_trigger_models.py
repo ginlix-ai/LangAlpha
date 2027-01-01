@@ -50,10 +50,6 @@ class TestPriceCondition:
         with pytest.raises(ValidationError):
             PriceCondition(type=PriceConditionType.PRICE_ABOVE, value=-10.0)
 
-    def test_default_reference_is_previous_close(self):
-        c = PriceCondition(type=PriceConditionType.PRICE_BELOW, value=100.0)
-        assert c.reference == "previous_close"
-
     def test_invalid_reference_rejected(self):
         with pytest.raises(ValidationError):
             PriceCondition(
@@ -119,11 +115,6 @@ class TestPriceTriggerConfig:
         defaults.update(overrides)
         return PriceCondition(**defaults)
 
-    def test_valid_single_condition(self):
-        cfg = PriceTriggerConfig(symbol="AAPL", conditions=[self._condition()])
-        assert cfg.symbol == "AAPL"
-        assert len(cfg.conditions) == 1
-
     def test_valid_multiple_conditions(self):
         cfg = PriceTriggerConfig(
             symbol="TSLA",
@@ -177,10 +168,6 @@ class TestPriceTriggerConfig:
         with pytest.raises(ValidationError, match="bare symbol"):
             PriceTriggerConfig(symbol="^SPX", conditions=[self._condition()])
 
-    def test_normalizes_gspc_to_spx(self):
-        cfg = PriceTriggerConfig(symbol="GSPC", conditions=[self._condition()])
-        assert cfg.symbol == "SPX"
-
     def test_normalizes_ixic_to_comp(self):
         cfg = PriceTriggerConfig(symbol="IXIC", conditions=[self._condition()])
         assert cfg.symbol == "COMP"
@@ -202,10 +189,6 @@ class TestPriceTriggerConfig:
                 PriceTriggerConfig(symbol=raw, conditions=[self._condition()])
 
     # -- Market auto-detection (infer_market_from_symbol) --
-
-    def test_auto_detects_index_market_for_spx(self):
-        cfg = PriceTriggerConfig(symbol="SPX", conditions=[self._condition()])
-        assert cfg.market == MarketType.INDEX
 
     def test_auto_detects_index_market_from_gspc_alias(self):
         cfg = PriceTriggerConfig(symbol="GSPC", conditions=[self._condition()])

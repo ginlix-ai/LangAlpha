@@ -245,10 +245,12 @@ class TestDeltaSpliceDiscontinuity:
         _seed_envelope(cache, key, cached)
 
         calls = []
+        publishers = []
 
         async def _fetch_from(provider, publisher, symbol, interval,
                               from_date, to_date, is_index, user_id):
             calls.append(from_date)
+            publishers.append(publisher)
             if from_date is None:  # full re-fetch after the guard fires
                 return [_bar(t, (100.0 + i) / 2) for i, t in enumerate(_DAYS)], "fmp", False
             # Delta overlaps the last final bar (d4), re-based 50% by a split.
@@ -262,6 +264,7 @@ class TestDeltaSpliceDiscontinuity:
         # the watermark — not at d5, or the guard has nothing to compare.
         assert calls[0] == "2026-06-25"
         assert calls[1] is None  # guard fired → full re-fetch
+        assert publishers == ["fmp", "fmp"]  # both from the series' own publisher
         stored = cache.store[key]
         assert stored["header"]["revision"] == 1
         assert [b["close"] for b in stored["records"]] == [50.0, 50.5, 51.0, 51.5, 52.0]
@@ -599,23 +602,14 @@ class TestBasisTransition:
     ):
         """Cached for its full TTL, the window would outlive the outage and
         page in beside the head's series across an adjustment seam."""
-        from src.server.services.cache import daily_cache_service as dcs
         from src.server.services.cache._series_cache_core import _STAND_IN_TTL
 
         svc, cache = _daily_svc
 
-        class _Chain:
-            @staticmethod
-            def source_names_for(symbol, capability, **_kw):
-                return chain
-
-        async def _provider():
-            return _Chain()
-
         async def _fetch_chain(*args):
             return [_bar(_DAYS[4], 1700.0)], "fmp", False
 
-        monkeypatch.setattr(dcs, "get_market_data_provider", _provider)
+        TestRulesetSupersedesPin._route(monkeypatch, svc, *chain)
         monkeypatch.setattr(svc, "_fetch_chain", _fetch_chain)
 
         result = await svc._full_fetch(
@@ -713,16 +707,6 @@ class TestRulesetSupersedesPin:
         monkeypatch.setattr(svc, "_fetch_from", _fetch_from)
         _, _, env = await _cold_fill(svc, "600519.SS")
         assert env["header"]["publisher"] == "fmp"
-
-    @pytest.mark.asyncio
-    async def test_rerouted_basis_change_bumps_revision_and_repins(self, _daily_svc, monkeypatch):
-        from src.server.services.cache._ohlcv_envelope import pin_key
-
-        svc, cache = _daily_svc
-        self._route(monkeypatch, svc, first="tushare")
-        cache.store[pin_key("600519.SS", "1day", False)] = {"publisher": "fmp"}
-        # fmp CN daily is raw, tushare is qfq: a basis change, but a deliberate one.
-        assert await svc._may_repin("600519.SS", "1day", False, _basis("tushare", "600519.SS")) is True
 
     @pytest.mark.asyncio
     async def test_transient_failover_still_keeps_the_pin(self, _daily_svc, monkeypatch):

@@ -80,9 +80,7 @@ def test_services_do_not_import_handlers():
             if mod == HANDLERS_PREFIX or mod.startswith(HANDLERS_PREFIX + "."):
                 found[(rel, mod)] += 1
 
-    allowed = Counter()
-    for key, count in ALLOWED_VIOLATIONS.items():
-        allowed[key] = count
+    allowed = Counter(ALLOWED_VIOLATIONS)
 
     new = found - allowed
     stale = allowed - found

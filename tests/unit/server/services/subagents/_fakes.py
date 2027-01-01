@@ -131,7 +131,6 @@ class _Conn:
 
     async def execute(self, sql: str, params: Any = None) -> None:
         self.locked = True
-        self.world.locks += 1
         hook, self.world.on_lock = self.world.on_lock, None
         if hook is not None:
             hook()
@@ -146,7 +145,6 @@ class World:
         }
         self.offered: tuple[str, ...] = ("research", "data-prep")
         self.rows: dict[str, dict[str, Any]] = {}
-        self.locks = 0
         # Runs once, as the next writer takes the user's lock.
         self.on_lock: Callable[[], None] | None = None
         # Runs once, as the next writer to take it commits and lets it go.

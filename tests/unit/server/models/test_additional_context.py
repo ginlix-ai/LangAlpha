@@ -182,63 +182,20 @@ class TestSelectionBar:
 
 
 class TestWidgetContextValidation:
-    def test_missing_required_widget_type(self):
+    @pytest.mark.parametrize("missing", ["widget_type", "widget_id", "label", "text"])
+    def test_missing_required_field(self, missing):
+        item = {
+            "type": "widget",
+            "widget_type": "markets.chart",
+            "widget_id": "abc",
+            "label": "NVDA",
+            "text": "<widget-context>...</widget-context>",
+        }
+        del item[missing]
         with pytest.raises(ValidationError):
-            _adapter.validate_python(
-                {
-                    "type": "widget",
-                    "widget_id": "abc",
-                    "label": "NVDA",
-                    "text": "<widget-context>...</widget-context>",
-                }
-            )
+            _adapter.validate_python(item)
 
-    def test_missing_required_widget_id(self):
-        with pytest.raises(ValidationError):
-            _adapter.validate_python(
-                {
-                    "type": "widget",
-                    "widget_type": "markets.chart",
-                    "label": "NVDA",
-                    "text": "<widget-context>...</widget-context>",
-                }
-            )
-
-    def test_missing_required_label(self):
-        with pytest.raises(ValidationError):
-            _adapter.validate_python(
-                {
-                    "type": "widget",
-                    "widget_type": "markets.chart",
-                    "widget_id": "abc",
-                    "text": "<widget-context>...</widget-context>",
-                }
-            )
-
-    def test_missing_required_text(self):
-        with pytest.raises(ValidationError):
-            _adapter.validate_python(
-                {
-                    "type": "widget",
-                    "widget_type": "markets.chart",
-                    "widget_id": "abc",
-                    "label": "NVDA",
-                }
-            )
-
-    def test_data_defaults_to_empty_dict(self):
-        ctx = _adapter.validate_python(
-            {
-                "type": "widget",
-                "widget_type": "x",
-                "widget_id": "x",
-                "label": "x",
-                "text": "<widget-context>x</widget-context>",
-            }
-        )
-        assert ctx.data == {}
-
-    def test_optional_fields_accept_none(self):
+    def test_data_defaults_to_empty_and_optional_fields_take_null(self):
         ctx = _adapter.validate_python(
             {
                 "type": "widget",
@@ -250,28 +207,9 @@ class TestWidgetContextValidation:
                 "description": None,
             }
         )
-        assert ctx.captured_at is None
-        assert ctx.description is None
+        assert ctx.data == {}
+        assert ctx.captured_at is None and ctx.description is None
 
     def test_unknown_type_rejected(self):
         with pytest.raises(ValidationError):
             _adapter.validate_python({"type": "unknown_type"})
-
-
-class TestMixedList:
-    def test_list_of_mixed_context_types(self):
-        items = [
-            {"type": "directive", "content": "x"},
-            {
-                "type": "widget",
-                "widget_type": "watchlist.list",
-                "widget_id": "w1",
-                "label": "L",
-                "text": "<widget-context>w</widget-context>",
-            },
-            {"type": "image", "data": "data:image/jpeg;base64,xxx"},
-        ]
-        parsed = [_adapter.validate_python(i) for i in items]
-        assert isinstance(parsed[0], DirectiveContext)
-        assert isinstance(parsed[1], WidgetContext)
-        assert isinstance(parsed[2], MultimodalContext)

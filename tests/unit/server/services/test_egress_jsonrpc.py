@@ -82,20 +82,6 @@ class TestAccepts:
         )
         assert result.is_notification is False
 
-    def test_tool_name_only_extracted_for_tools_call(self):
-        result = canonicalize_request(
-            _body(
-                {
-                    "jsonrpc": "2.0",
-                    "id": 3,
-                    "method": "resources/read",
-                    "params": {"name": "not-a-tool"},
-                }
-            )
-        )
-        assert result.method == "resources/read"
-        assert result.tool_name is None
-
     def test_method_is_reported_from_the_body(self):
         """The relay's tool policy keys off THIS value, so it must come from
         the parsed body — the module takes no caller-declared method to trust

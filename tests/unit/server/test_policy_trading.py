@@ -41,7 +41,6 @@ from tests.unit.server.services.test_egress_order_gate import (
 
 pytestmark = pytest.mark.asyncio
 
-POLICY = "src.server.services.policy"
 NO_TRADING = merge(None, PolicyLayer.model_validate({"trading": False}))
 #: The rule governs brokerages, which only finance serves.
 finance = pytest.mark.pack("finance")

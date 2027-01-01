@@ -362,6 +362,7 @@ class TestBind:
             conn=_LOCK_CONN,
         )
 
+        session.sandbox.upload_egress_relay_credentials.assert_awaited_once()
         payload = session.sandbox.upload_egress_relay_credentials.await_args.args[0]
         assert payload["grants"] == {"srv_a": "grant-a", "srv_b": "grant-b"}
         assert payload["relay_base_url"] == "https://relay.example.test"
@@ -447,22 +448,6 @@ class TestBind:
 
         payload = session.sandbox.upload_egress_relay_credentials.await_args.args[0]
         assert payload["grants"] == {"alive": "grant-ok"}
-
-    @pytest.mark.asyncio
-    async def test_push_uses_the_same_locked_connection_for_sync_and_union(
-        self, secret, relay_base
-    ):
-        srv = _server("srv", "conn-1")
-        session = _session()
-        sync = _synced({"conn-1": "g-1"})
-        table = _table({"srv": "g-1"})
-        with _db(sync, table):
-            ok = await sync_egress_relay(WS, COMPUTER, USER, session, _resolved(srv))
-
-        assert ok is RelayBind.APPLIED
-        assert sync.await_args.kwargs["conn"] is _LOCK_CONN
-        assert table.await_args.kwargs["conn"] is _LOCK_CONN
-        session.sandbox.upload_egress_relay_credentials.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_failed_publish_leaves_the_binding_unbound(

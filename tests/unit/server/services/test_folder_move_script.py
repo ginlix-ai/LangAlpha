@@ -1045,7 +1045,6 @@ def _run_locked_out(root: Path, **plan) -> dict:
 
 def _run_failing_rename(root: Path, src: str, dst: str, **plan) -> dict:
     """A pass where one rename fails, as a busy mount or a full directory makes it."""
-    args_path = _args(root, **plan)
     fail = (
         "import os\n_rename = os.rename\n"
         "def _failing(a, b):\n"
@@ -1054,11 +1053,7 @@ def _run_failing_rename(root: Path, src: str, dst: str, **plan) -> dict:
         "    return _rename(a, b)\n"
         "os.rename = _failing\n"
     )
-    done = subprocess.run(
-        [sys.executable, "-c", fail + _SCRIPT, str(args_path), str(_SCRIPT_LIMIT_S)],
-        capture_output=True, text=True, check=True, timeout=_SCRIPT_LIMIT_S + 15,
-    )
-    return json.loads(done.stdout.strip().splitlines()[-1])
+    return _run(root, before=fail, **plan)
 
 
 def test_a_staged_row_that_cannot_stage_again_keeps_its_old_folder(root):

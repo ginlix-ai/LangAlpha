@@ -62,18 +62,6 @@ def test_the_web_app_names_the_callback_route_this_app_actually_serves():
     assert named == served.pop()
 
 
-@pytest.mark.parametrize("name", ["MCP_CALLBACK_PATH", "OAUTH_CALLBACK_PATH"])
-def test_both_constants_are_still_readable(name: str):
-    """The pin is textual, so a refactor that hides either end must say so here
-    rather than leave two tests quietly passing against nothing."""
-    source = (
-        REPO_ROOT / "desktop/src/oauth.js"
-        if name == "MCP_CALLBACK_PATH"
-        else REPO_ROOT / "web/src/pages/ChatAgent/utils/api/mcpOauth.ts"
-    )
-    assert _js_const(source, name).startswith("/")
-
-
 def _understood_by_the_web_app() -> set[str]:
     return _js_const_set(
         REPO_ROOT / "web/src/pages/Plugins/connectOutcome.ts",

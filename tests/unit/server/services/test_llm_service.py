@@ -233,31 +233,6 @@ class TestUserIdProvided:
 
 class TestReturnShapes:
     @pytest.mark.asyncio
-    async def test_response_schema_none_returns_string(self):
-        agent_config = _make_agent_config()
-        service = LLMService(agent_config=agent_config)
-
-        with (
-            patch(
-                "src.server.services.llm.service.create_llm",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "src.server.services.llm.service.make_api_call",
-                new_callable=AsyncMock,
-                return_value="free-form reply",
-            ) as mock_call,
-        ):
-            result = await service.complete(
-                user_id=None,
-                user_prompt="hello",
-            )
-
-        assert isinstance(result, str)
-        assert result == "free-form reply"
-        assert mock_call.await_args.kwargs["response_schema"] is None
-
-    @pytest.mark.asyncio
     async def test_response_schema_returns_pydantic_instance(self):
         agent_config = _make_agent_config()
         service = LLMService(agent_config=agent_config)
@@ -311,44 +286,6 @@ class TestReturnShapes:
 
         assert result == payload
         assert mock_call.await_args.kwargs["return_token_usage"] is True
-
-
-# ---------------------------------------------------------------------------
-# request_model override reaches both paths
-# ---------------------------------------------------------------------------
-
-
-class TestRequestModelOverride:
-    @pytest.mark.asyncio
-    async def test_forwarded_to_resolve_llm_config(self):
-        agent_config = _make_agent_config()
-        service = LLMService(agent_config=agent_config)
-
-        resolved_config = SimpleNamespace(
-            llm=SimpleNamespace(background="background-resolved", name="name-resolved"),
-            llm_client=MagicMock(),
-            credential_source=CredentialSource.BYOK,
-        )
-
-        with (
-            patch(
-                "src.server.services.llm.service.resolve_llm_config",
-                new_callable=AsyncMock,
-                return_value=resolved_config,
-            ) as mock_resolve,
-            patch(
-                "src.server.services.llm.service.make_api_call",
-                new_callable=AsyncMock,
-                return_value="ok",
-            ),
-        ):
-            await service.complete(
-                user_id="u1",
-                user_prompt="hi",
-                request_model="custom-model-slug",
-            )
-
-        assert mock_resolve.await_args.kwargs["request_model"] == "custom-model-slug"
 
 
 # ---------------------------------------------------------------------------
@@ -438,31 +375,19 @@ class TestPlatformKeyFallbackSignal:
         assert extra["credential_source"] == str(CredentialSource.NONE)
 
     @pytest.mark.asyncio
-    async def test_byok_suppresses_signal(self):
-        """BYOK → no platform log."""
+    @pytest.mark.parametrize(
+        "source", [CredentialSource.BYOK, CredentialSource.OAUTH], ids=["byok", "oauth"]
+    )
+    async def test_a_users_own_credential_suppresses_signal(self, source):
+        """BYOK and OAuth → no platform log."""
         agent_config = _make_agent_config()
         mock_logger = MagicMock()
         service = LLMService(agent_config=agent_config, logger=mock_logger)
 
         await self._run(
             service,
-            credential_source=CredentialSource.BYOK,
-            llm_client=MagicMock(name="byok_client"),
-        )
-
-        mock_logger.info.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_oauth_suppresses_signal(self):
-        """OAUTH → no platform log."""
-        agent_config = _make_agent_config()
-        mock_logger = MagicMock()
-        service = LLMService(agent_config=agent_config, logger=mock_logger)
-
-        await self._run(
-            service,
-            credential_source=CredentialSource.OAUTH,
-            llm_client=MagicMock(name="oauth_client"),
+            credential_source=source,
+            llm_client=MagicMock(name="user_client"),
         )
 
         mock_logger.info.assert_not_called()

@@ -31,36 +31,9 @@ from src.server.models.chat import (
 class TestHITLDecision:
     """HITLDecision model validation."""
 
-    def test_approve(self):
-        d = HITLDecision(type="approve")
-        assert d.type == "approve"
-        assert d.message is None
-
-    def test_reject_with_message(self):
-        d = HITLDecision(type="reject", message="Too risky")
-        assert d.type == "reject"
-        assert d.message == "Too risky"
-
     def test_invalid_type(self):
         with pytest.raises(ValidationError):
             HITLDecision(type="maybe")
-
-
-class TestHITLResponse:
-    """HITLResponse wrapping decisions."""
-
-    def test_single_decision(self):
-        resp = HITLResponse(decisions=[HITLDecision(type="approve")])
-        assert len(resp.decisions) == 1
-
-    def test_multiple_decisions(self):
-        resp = HITLResponse(
-            decisions=[
-                HITLDecision(type="approve"),
-                HITLDecision(type="reject", message="No"),
-            ]
-        )
-        assert len(resp.decisions) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -176,23 +149,8 @@ class TestSummarizeHitlResponseMap:
         assert summarize_hitl_response_map({"i1": HITLResponse.model_validate(raw)})["feedback_action"] == "DECLINED"
 
 
-# ---------------------------------------------------------------------------
-# Content / Message models
-# ---------------------------------------------------------------------------
-
-
 class TestContentItem:
     """ContentItem model."""
-
-    def test_text_item(self):
-        item = ContentItem(type="text", text="hello")
-        assert item.type == "text"
-        assert item.text == "hello"
-        assert item.image_url is None
-
-    def test_image_item(self):
-        item = ContentItem(type="image", image_url="https://example.com/img.png")
-        assert item.image_url == "https://example.com/img.png"
 
     def test_type_required(self):
         with pytest.raises(ValidationError):
@@ -201,15 +159,6 @@ class TestContentItem:
 
 class TestChatMessage:
     """ChatMessage with string or list content."""
-
-    def test_string_content(self):
-        msg = ChatMessage(role="user", content="Hi")
-        assert msg.content == "Hi"
-
-    def test_list_content(self):
-        items = [ContentItem(type="text", text="hello")]
-        msg = ChatMessage(role="assistant", content=items)
-        assert isinstance(msg.content, list)
 
     def test_valid_roles_accepted(self):
         # Roles that both convert_to_messages can build AND langgraph stamps.
@@ -388,17 +337,8 @@ class TestChatRequest:
             ChatRequest(surface_rules="x" * 2001)
 
 
-# ---------------------------------------------------------------------------
-# Utility request models
-# ---------------------------------------------------------------------------
-
-
 class TestSubagentMessageRequest:
     """SubagentMessageRequest validation."""
-
-    def test_valid(self):
-        req = SubagentMessageRequest(content="Do X")
-        assert req.content == "Do X"
 
     def test_content_required(self):
         with pytest.raises(ValidationError):

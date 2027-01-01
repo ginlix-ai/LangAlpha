@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import psycopg
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from psycopg_pool import PoolTimeout
 
 from src.server.services.history import slices, task_streams
@@ -27,6 +27,7 @@ from tests.unit.server.services.history.replay_builders import (
     THREAD,
     TIP,
     ThreadHistory,
+    _launch,
     _mock_reader,
     _query,
     _response,
@@ -37,31 +38,6 @@ from tests.unit.server.services.history.replay_builders import (
 )
 
 pytestmark = pytest.mark.asyncio
-
-
-def _launch(ordinal, prompt, *, action="init", run_id=None, task_id="tsk1"):
-    artifact = {
-        "task_id": task_id,
-        "action": action,
-        "description": "d",
-        "prompt": prompt,
-    }
-    if run_id:
-        artifact["task_run_id"] = run_id
-    return [
-        AIMessage(
-            content="",
-            id=f"ai-{ordinal}",
-            tool_calls=[{"name": "Task", "args": {}, "id": f"tc-{ordinal}"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id=f"tc-{ordinal}",
-            name="Task",
-            id=f"tm-{ordinal}",
-            additional_kwargs={"task_artifact": artifact},
-        ),
-    ]
 
 
 def _plain(ordinal):

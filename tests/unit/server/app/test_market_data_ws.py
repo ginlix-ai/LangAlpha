@@ -25,7 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 from src.server.app import market_data_ws as mod
 from src.server.auth.jwt_bearer import AuthInfo
 from tests.unit.server.services.fenced_store import FencedStore
-from tests.unit.server.app.test_egress_relay import _guard_lines
+from tests.unit.server.guard_lines import guard_lines
 
 _AM_FRAME = (
     '{"ev":"AM","sym":"AAPL","o":100.0,"h":101.0,"l":99.5,"c":100.5,'
@@ -586,11 +586,11 @@ class TestCapSubscribe:
         monkeypatch.setattr(mod, "_MAX_WS_SYMBOLS", 3)
         out = mod._cap_subscribe({"A", "B"}, ["C", "D", "*"], user_id="u1")
         assert out == ["C"]
-        (line,) = _guard_lines(caplog, "market_data_ws.subscribe_cap")
+        (line,) = guard_lines(caplog, "market_data_ws.subscribe_cap")
         assert "u1" in line and "1 not a symbol" in line and "1 past the cap of 3" in line
         # A user sending more such frames is not logged frame by frame.
         mod._cap_subscribe({"A", "B"}, ["C", "D"], user_id="u1")
-        assert len(_guard_lines(caplog, "market_data_ws.subscribe_cap")) == 1
+        assert len(guard_lines(caplog, "market_data_ws.subscribe_cap")) == 1
 
     def test_already_subscribed_symbols_cost_no_budget(self, monkeypatch):
         monkeypatch.setattr(mod, "_MAX_WS_SYMBOLS", 2)
@@ -710,7 +710,7 @@ class TestConnectionCap:
             assert exc.value.code == status.WS_1013_TRY_AGAIN_LATER
             assert get_instance.call_count == 1
             assert len(redis.zsets[mod.connections_key("u1")]) == 1
-        (line,) = _guard_lines(caplog, "market_data_ws.connection_cap")
+        (line,) = guard_lines(caplog, "market_data_ws.connection_cap")
         assert "user=u1" in line
 
     def test_a_closed_connection_frees_its_slot(self, monkeypatch):
@@ -784,7 +784,7 @@ class TestSessionWatch:
                 ws.receive_json()
         assert exc.value.code == status.WS_1008_POLICY_VIOLATION
         assert admit.await_count == 2
-        (line,) = _guard_lines(caplog, "market_data_ws.account_suspended")
+        (line,) = guard_lines(caplog, "market_data_ws.account_suspended")
         assert "u1" in line
 
     def test_a_failed_account_read_keeps_the_connection(self, monkeypatch, caplog):
@@ -799,7 +799,7 @@ class TestSessionWatch:
             assert ws.receive_json() == {"type": "pong"}
         assert admit.await_count >= 2
         # Once a minute, however many ticks failed.
-        (line,) = _guard_lines(caplog, "market_data_ws.account_check_failed")
+        (line,) = guard_lines(caplog, "market_data_ws.account_check_failed")
         assert "RuntimeError" in line and "auth service down" not in line
 
     def test_the_local_identity_is_never_rechecked(self, monkeypatch):
@@ -897,7 +897,7 @@ class TestControlFrameAgainstTheSession:
         socket = _FakeSocket('{"action": "ping"}')
         await self._run(monkeypatch, socket, handle)
         assert socket.closed == (mod._CLOSE_SESSION_EXPIRED, "Session expired")
-        assert _guard_lines(caplog, "market_data_ws.cleanup_timeout")
+        assert guard_lines(caplog, "market_data_ws.cleanup_timeout")
 
     @pytest.mark.asyncio
     async def test_a_watcher_that_fails_ends_the_connection_loudly(self, monkeypatch, caplog):
@@ -908,5 +908,5 @@ class TestControlFrameAgainstTheSession:
         socket = _FakeSocket('{"action": "ping"}')
         await self._run(monkeypatch, socket)
         assert socket.closed == (1000, "")
-        (line,) = _guard_lines(caplog, "market_data_ws.watch_failed")
+        (line,) = guard_lines(caplog, "market_data_ws.watch_failed")
         assert "u1" in line and "RuntimeError" in line

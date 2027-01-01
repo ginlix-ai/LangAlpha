@@ -96,7 +96,6 @@ class FakeAutomationsDb:
         # Runs as a save with changes locks its rows, as a write that
         # committed after the save read them would have landed.
         self.on_row_lock: Callable[[], None] = lambda: None
-        self.user_timezone: str | None = None
         self._new_ids = iter(new_ids)
 
     def add(self, *rows: dict[str, Any]) -> None:
@@ -149,9 +148,6 @@ class FakeAutomationsDb:
             raise self._taken(user_id, file_name)
         row["file_name"] = file_name
         return True
-
-    async def get_user_timezone(self, user_id: str) -> str | None:
-        return self.user_timezone
 
     async def lock_user_automations(self, user_id: str, *, conn: Any) -> None:
         await automation_db.lock_user_automations(user_id, conn=conn)

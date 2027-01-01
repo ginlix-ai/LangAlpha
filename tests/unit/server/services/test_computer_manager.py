@@ -288,11 +288,6 @@ class _Base:
         ComputerManager.reset_instance()
 
 
-# ---------------------------------------------------------------------------
-# The singleton
-# ---------------------------------------------------------------------------
-
-
 class TestSingleton(_Base):
     """One slot, so the two entry points cannot hand out different managers."""
 
@@ -311,11 +306,6 @@ class TestSingleton(_Base):
     def test_get_instance_requires_config_first_call(self):
         with pytest.raises(ValueError, match="config is required"):
             ComputerManager.get_instance()
-
-
-# ---------------------------------------------------------------------------
-# Minting a computer
-# ---------------------------------------------------------------------------
 
 
 class TestMintingAComputer(_Base):
@@ -613,8 +603,6 @@ class TestMintingAComputer(_Base):
     ):
         """Nothing is built for a user who chose their own machine, or where
         the deployment builds none: they are told to add one."""
-        from src.server.contracts.computer_errors import NeedsComputer
-
         manager = _make_manager()
         manager.config.sandbox.creatable_providers = lambda: kinds
         mock_primary.return_value = None
@@ -698,11 +686,6 @@ class TestMintingAComputer(_Base):
 
         with pytest.raises(RuntimeError, match="no primary computer"):
             await manager.ensure_primary_computer("user-1")
-
-
-# ---------------------------------------------------------------------------
-# Machine keying
-# ---------------------------------------------------------------------------
 
 
 class TestPlanTier(_Base):
@@ -1028,11 +1011,6 @@ class TestMachineKeying(_Base):
         assert manager._machine("comp-1").meta.request_count == 2
 
 
-# ---------------------------------------------------------------------------
-# Resolving the binding
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def no_other_names():
     """An adopted machine reads the user's computer names to number its own."""
@@ -1338,11 +1316,6 @@ class TestResolveBinding(_Base):
         assert manager._live_session_computer("ws-a") == "comp-1"
 
 
-# ---------------------------------------------------------------------------
-# The split-binding window
-# ---------------------------------------------------------------------------
-
-
 class TestSplitBinding(_Base):
     """A bind whose computer half committed and whose workspace shadow wrote no
     rows leaves the two tables naming different sandboxes, one of them already
@@ -1482,11 +1455,6 @@ class TestActivityGate(_Base):
         executor.has_active_tasks_for_computer.assert_awaited_once_with(
             "comp-1", workspace_id=None
         )
-
-
-# ---------------------------------------------------------------------------
-# Tombstoning
-# ---------------------------------------------------------------------------
 
 
 class TestTombstone(_Base):
@@ -2461,11 +2429,6 @@ class TestRemovingAProjectFolder(_Base):
         )
 
 
-# ---------------------------------------------------------------------------
-# Tearing a machine down
-# ---------------------------------------------------------------------------
-
-
 class TestTearingDownAMachine(_Base):
     """What a teardown is allowed to destroy: the machine's own sandbox only.
 
@@ -2477,7 +2440,7 @@ class TestTearingDownAMachine(_Base):
     """
 
     @staticmethod
-    def _tearing_manager(*, provider_ref, session_sandbox_id, computer_id="comp-1"):
+    def _tearing_manager(*, session_sandbox_id, computer_id="comp-1"):
         manager = _make_manager()
         manager._retire_session = AsyncMock()
         manager._detached_sandbox_teardown = AsyncMock()
@@ -2490,9 +2453,7 @@ class TestTearingDownAMachine(_Base):
     @pytest.mark.asyncio
     @patch(f"{_PROVISIONING}.SessionManager.cleanup_session")
     async def test_the_machines_own_handle_is_cleaned_up(self, mock_cleanup):
-        manager = self._tearing_manager(
-            provider_ref="sandbox-abc", session_sandbox_id="sandbox-abc"
-        )
+        manager = self._tearing_manager(session_sandbox_id="sandbox-abc")
 
         await manager._teardown_machine(_make_binding(provider_ref="sandbox-abc"))
 
@@ -2508,9 +2469,7 @@ class TestTearingDownAMachine(_Base):
     ):
         """Cleanup keeps a sandbox no reconnect completed on, so one that failed
         during an outage left the removed machine's sandbox running."""
-        manager = self._tearing_manager(
-            provider_ref="sandbox-abc", session_sandbox_id="sandbox-abc"
-        )
+        manager = self._tearing_manager(session_sandbox_id="sandbox-abc")
         cached = manager._machine("comp-1").session
         mock_cached.return_value = cached
         order = []
@@ -2527,9 +2486,7 @@ class TestTearingDownAMachine(_Base):
     async def test_a_cached_handle_on_another_sandbox_keeps_its_keep(
         self, mock_cleanup, mock_cached
     ):
-        manager = self._tearing_manager(
-            provider_ref="sandbox-abc", session_sandbox_id="sandbox-abc"
-        )
+        manager = self._tearing_manager(session_sandbox_id="sandbox-abc")
         replacement = _make_session()
         replacement.sandbox.sandbox_id = "sandbox-replacement"
         mock_cached.return_value = replacement
@@ -2546,9 +2503,7 @@ class TestTearingDownAMachine(_Base):
     ):
         """A failed first start leaves the computer's folder on its owner's
         machine, under the id the next would take."""
-        manager = self._tearing_manager(
-            provider_ref=None, session_sandbox_id=None, computer_id=COMPUTER_UUID
-        )
+        manager = self._tearing_manager(session_sandbox_id=None, computer_id=COMPUTER_UUID)
 
         await manager._teardown_machine(
             _make_binding(computer_id=COMPUTER_UUID, kind=kind, provider_ref=None)
@@ -2561,9 +2516,7 @@ class TestTearingDownAMachine(_Base):
     @patch(f"{_PROVISIONING}.SessionManager.cleanup_session")
     async def test_a_handle_on_another_sandbox_is_evicted_intact(self, mock_cleanup):
         """Cleaning it up would delete a sandbox this machine never named."""
-        manager = self._tearing_manager(
-            provider_ref="sandbox-own", session_sandbox_id="sandbox-someone-else"
-        )
+        manager = self._tearing_manager(session_sandbox_id="sandbox-someone-else")
 
         await manager._teardown_machine(_make_binding(provider_ref="sandbox-own"))
 
@@ -2580,9 +2533,7 @@ class TestTearingDownAMachine(_Base):
         machine's live sandbox, and the session keyed to the new machine was
         attached to it, so the teardown deleted a sandbox six live projects
         were sharing."""
-        manager = self._tearing_manager(
-            provider_ref=None, session_sandbox_id="sandbox-of-the-old-machine"
-        )
+        manager = self._tearing_manager(session_sandbox_id="sandbox-of-the-old-machine")
 
         await manager._teardown_machine(_make_binding(provider_ref=None))
 
@@ -2594,9 +2545,7 @@ class TestTearingDownAMachine(_Base):
     @patch(f"{_PROVISIONING}.SessionManager.cleanup_session")
     async def test_no_session_here_still_reaches_the_sandbox(self, mock_cleanup):
         """Another worker may hold it, so the delete goes through the provider."""
-        manager = self._tearing_manager(
-            provider_ref="sandbox-own", session_sandbox_id=None
-        )
+        manager = self._tearing_manager(session_sandbox_id=None)
 
         await manager._teardown_machine(_make_binding(provider_ref="sandbox-own"))
 
@@ -2611,9 +2560,7 @@ class TestTearingDownAMachine(_Base):
     async def test_its_previews_end_with_it(self, mock_cleanup, mock_revoke):
         """The regression: only the owner's remove revoked them, so a machine
         the sweep retired kept serving preview links until they expired."""
-        manager = self._tearing_manager(
-            provider_ref="sandbox-own", session_sandbox_id=None
-        )
+        manager = self._tearing_manager(session_sandbox_id=None)
 
         await manager._teardown_machine(_make_binding(provider_ref="sandbox-own"))
 
@@ -2736,11 +2683,6 @@ class TestStoppingASandboxTheProviderAlreadyStopped(_Base):
             )
 
 
-# ---------------------------------------------------------------------------
-# Provider addressing
-# ---------------------------------------------------------------------------
-
-
 class TestProviderAddressing(_Base):
     """A computer row carries the backend it was created on, so one process can
     reach more than one."""
@@ -2856,11 +2798,6 @@ class TestProviderAddressing(_Base):
                 await manager.provider_kind_for_workspace("ws-a")
 
 
-# ---------------------------------------------------------------------------
-# The computer-addressed surface
-# ---------------------------------------------------------------------------
-
-
 class TestComputerSurface(_Base):
     """The contract the computer routes resolve by name."""
 
@@ -2871,11 +2808,6 @@ class TestComputerSurface(_Base):
             method = getattr(ComputerManager, name, None)
             assert method is not None, f"{name} is missing from ComputerManager"
             assert inspect.iscoroutinefunction(method), f"{name} is not async"
-
-    def test_the_facade_resolves_the_whole_surface(self):
-        manager = _make_manager()
-        for name in COMPUTER_SURFACE:
-            assert callable(getattr(manager, name))
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -2904,21 +2836,6 @@ class TestComputerSurface(_Base):
         assert getattr(manager, delegate).await_args.args[0] == "comp-1"
         assert result is row
         assert mock_get_computer.await_count == (1 if rereads else 0)
-
-    @pytest.mark.asyncio
-    async def test_get_session_for_computer_returns_the_session_not_the_row(self):
-        """The session route needs the handle itself, so this one does not
-        re-read the computer."""
-        manager = _make_manager()
-        session = _make_session()
-        manager._start_machine = AsyncMock(return_value=session)
-
-        result = await manager.get_session_for_computer("comp-1", user_id="user-1")
-
-        assert result is session
-        manager._start_machine.assert_awaited_once_with(
-            "comp-1", user_id="user-1", on_state_observed=None
-        )
 
     @pytest.mark.asyncio
     async def test_a_start_another_worker_owns_is_not_a_session(self):
@@ -3314,8 +3231,6 @@ class TestBareMachine(_Base):
     ):
         """An acquire waiting on this stop reverts a claim it finds with no
         heartbeat, and the wait for a sync can outlast its patience."""
-        from contextlib import asynccontextmanager
-
         manager = _make_manager()
         computer = _make_computer(status="running", provider_ref="sandbox-abc")
         mock_lifecycle_get.return_value = computer
@@ -3388,6 +3303,7 @@ class TestBareMachine(_Base):
 
     @pytest.mark.asyncio
     async def test_the_session_route_skips_the_per_folder_restore(self):
+        """The session route needs the handle itself, not the computer row."""
         manager = _make_manager()
         session = _make_session()
         manager._start_machine = AsyncMock(return_value=session)
@@ -3645,11 +3561,6 @@ class TestWorkspaceFacade(_Base):
 
     def test_the_facade_inherits_the_lifecycle(self):
         assert WorkspaceManager.__mro__[1] is ComputerManager
-
-
-# ---------------------------------------------------------------------------
-# Shutdown
-# ---------------------------------------------------------------------------
 
 
 class TestShutdown(_Base):
@@ -4612,7 +4523,6 @@ class TestEveryProjectsFolder(_Base):
 
     @pytest.mark.asyncio
     async def test_a_folder_already_checked_is_not_read_again(self):
-        """A warm acquisition detects files removed after the initial attach."""
         manager = _make_manager()
         session = _make_session()
 

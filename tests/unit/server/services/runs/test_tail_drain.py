@@ -19,6 +19,7 @@ from harness.agent.middleware.background_subagent.registry import (
 )
 from src.server.services.runs.executor import LocalRunExecutor
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
+from tests.unit.middleware.test_subagent_restart_stop import _Ledger, _register
 
 REGISTRY_STORE = (
     "src.server.services.background_registry_store.BackgroundRegistryStore.get_instance"
@@ -27,16 +28,6 @@ REGISTRY_STORE = (
 
 def _guard(*task_ids: str) -> SimpleNamespace:
     return SimpleNamespace(owns_task_ns=lambda task_id: task_id in task_ids)
-
-
-async def _register(registry: BackgroundTaskRegistry, writer):
-    return await registry.register(
-        tool_call_id=f"tc-{id(writer)}",
-        description="d",
-        prompt="p",
-        subagent_type="research",
-        asyncio_task=writer,
-    )
 
 
 @pytest.fixture
@@ -83,19 +74,6 @@ async def test_a_writer_inside_its_clock_finishes_untouched(clocks):
 async def test_a_writer_past_every_clock_settles_as_a_timeout_that_reports_back(
     clocks,
 ):
-    class _Ledger:
-        def __init__(self) -> None:
-            self.statuses: list[str] = []
-            self.failures: list[dict | None] = []
-
-        async def finalize_task_run(self, task_run_id, status, **kwargs):
-            self.statuses.append(status)
-            self.failures.append(kwargs.get("failure"))
-            return {"applied": True, "run": {"status": status}}
-
-        async def append_run_end(self, task_run_id, **kwargs):
-            pass
-
     registry = BackgroundTaskRegistry()
     ledger = registry.run_ledger = _Ledger()
     task = await _register(registry, None)

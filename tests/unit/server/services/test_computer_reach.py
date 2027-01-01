@@ -563,11 +563,10 @@ async def _attach(path, *, computer="Studio Mac", **kw):
     return got[0], uploaded
 
 
-@pytest.mark.asyncio
-async def test_a_machine_of_the_users_own_is_reached_with_its_login_home():
-    mac = _machine(MAC_ROOT, home="/Users/studio")
+async def _reach_mac(mac, rows=SSH_ROWS):
+    """The Studio Mac reached over the roster ``rows``, ``mac`` its machine."""
     with (
-        patch.object(computer_reach, "get_computer_roster", AsyncMock(return_value=SSH_ROWS)),
+        patch.object(computer_reach, "get_computer_roster", AsyncMock(return_value=rows)),
         patch.object(computer_reach, "get_computer", AsyncMock(return_value={"status": "running"})),
         patch.object(computer_reach, "get_computer_folders", AsyncMock(return_value={})),
         patch(
@@ -575,7 +574,13 @@ async def test_a_machine_of_the_users_own_is_reached_with_its_login_home():
             return_value=_manager(mac),
         ),
     ):
-        target = await TurnComputers(USER, HOME_ID, OWN).reach("Studio Mac")
+        return await TurnComputers(USER, HOME_ID, OWN).reach("Studio Mac")
+
+
+@pytest.mark.asyncio
+async def test_a_machine_of_the_users_own_is_reached_with_its_login_home():
+    mac = _machine(MAC_ROOT, home="/Users/studio")
+    target = await _reach_mac(mac)
     assert target.project.machine == MachinePaths(
         home="/Users/studio", denied=("/Users/studio/.config/langalpha",)
     )
@@ -591,16 +596,7 @@ async def test_a_machine_of_the_users_own_is_reached_with_its_login_home():
 )
 async def test_a_machine_that_names_a_config_home_is_reached_with_langalphas_folder_there_denied(config_home, denied):
     mac = _machine(MAC_ROOT, home="/Users/studio", config_home=config_home)
-    with (
-        patch.object(computer_reach, "get_computer_roster", AsyncMock(return_value=SSH_ROWS)),
-        patch.object(computer_reach, "get_computer", AsyncMock(return_value={"status": "running"})),
-        patch.object(computer_reach, "get_computer_folders", AsyncMock(return_value={})),
-        patch(
-            "src.server.services.workspace_manager.WorkspaceManager.get_instance",
-            return_value=_manager(mac),
-        ),
-    ):
-        target = await TurnComputers(USER, HOME_ID, OWN).reach("Studio Mac")
+    target = await _reach_mac(mac)
     assert target.project.machine == MachinePaths(home="/Users/studio", denied=(denied,))
 
 
@@ -611,16 +607,7 @@ async def _reach_kind(kind):
         home="/root",
         files_as_command_user=provider_class(kind).files_as_command_user,
     )
-    with (
-        patch.object(computer_reach, "get_computer_roster", AsyncMock(return_value=rows)),
-        patch.object(computer_reach, "get_computer", AsyncMock(return_value={"status": "running"})),
-        patch.object(computer_reach, "get_computer_folders", AsyncMock(return_value={})),
-        patch(
-            "src.server.services.workspace_manager.WorkspaceManager.get_instance",
-            return_value=_manager(mac),
-        ),
-    ):
-        return await TurnComputers(USER, HOME_ID, OWN).reach("Studio Mac")
+    return await _reach_mac(mac, rows)
 
 
 @pytest.mark.asyncio
@@ -678,16 +665,10 @@ async def test_a_file_on_the_turns_own_computer_goes_from_its_folder():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("kw", "says"),
-    [
-        ({"mac_files": {}}, 'There is no file ~/Documents/budget.pdf on computer "Studio Mac".'),
-    ],
-)
-async def test_a_file_that_cannot_be_copied_says_why(kw, says):
+async def test_a_file_that_cannot_be_copied_says_why():
     with pytest.raises(ComputerUnreachable) as e:
-        await _attach("~/Documents/budget.pdf", **kw)
-    assert says in str(e.value)
+        await _attach("~/Documents/budget.pdf", mac_files={})
+    assert 'There is no file ~/Documents/budget.pdf on computer "Studio Mac".' in str(e.value)
 
 
 _MB = 1024 * 1024

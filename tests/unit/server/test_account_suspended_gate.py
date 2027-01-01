@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, WebSocketException
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from tests.unit.packs.deployment import runs
+from tests.unit.server.test_account_suspended_work import _account as _owner
 from src.server.auth.jwt_bearer import AuthInfo, get_current_auth_info
 from src.server.dependencies.principal import ReadPrincipal, _drive_principal, get_principal
 from src.server.services.account import ACCOUNT_SUSPENDED, Standing
@@ -563,8 +564,6 @@ async def test_with_teams_off_a_request_opens_no_read_scope_and_marks_nothing(do
 
 @pytest.mark.asyncio
 async def test_with_teams_off_admit_caller_touches_no_request_state():
-    from types import SimpleNamespace
-
     from src.server.utils.api import admit_caller
 
     scope: dict = {}
@@ -595,15 +594,6 @@ async def test_with_teams_off_the_gate_costs_nothing():
 
 
 # --- the owner's grants -----------------------------------------------------------
-
-
-def _owner(account, *, door=True):
-    stack = ExitStack()
-    stack.enter_context(patch("src.server.services.membership.teams_door_open", return_value=door))
-    read = stack.enter_context(
-        patch(f"{ACCOUNT}.read_standing", AsyncMock(return_value=Standing(account, account) if door else Standing(None, None)))
-    )
-    return stack, read
 
 
 @pytest.fixture

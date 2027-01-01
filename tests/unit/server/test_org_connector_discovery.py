@@ -31,10 +31,6 @@ WIKI = OrgConnector(
 )
 
 
-class _Write(SimpleNamespace):
-    pass
-
-
 @asynccontextmanager
 async def _conn():
     conn = MagicMock()
@@ -55,7 +51,7 @@ async def _conn():
 def _store():
     """The schema upsert, recording what it was asked to keep."""
     upsert = AsyncMock(
-        return_value=_Write(
+        return_value=SimpleNamespace(
             row={"status": "ok"}, replaced_digest="", replaced_verdict=None,
             connection_status=None,
         )

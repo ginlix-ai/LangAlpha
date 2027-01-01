@@ -739,10 +739,7 @@ async def test_a_tunnel_is_handed_out_for_one_key_per_attempt(
 
 @pytest.mark.asyncio
 async def test_the_owners_retry_stands_over_a_script_that_stopped(redis, monkeypatch):
-    async def nothing():
-        pass
-
-    _dial_meanwhile(monkeypatch, nothing)
+    _dial_meanwhile(monkeypatch, AsyncMock())
     machine = state.ReportedMachine(username="dev", hostname="box", host_keys=[_KEY])
     await _store(machine=machine.model_dump_json(), stopped="Stopped.", **_BOUND)
 
@@ -783,16 +780,13 @@ async def test_a_tunneled_machines_folder_skips_one_its_tunnel_already_has(
     """By tunnel as the create's own check goes: the machine's host key alone
     may have changed since the first computer was made on it."""
 
-    async def nothing():
-        pass
-
     sibling = {
         "kind": "ssh",
         "name": "first",
         "root_dir": "/home/dev/langalpha",
         "provider_config": {"host": "box", "host_key": _OTHER_KEY, "tunnel": _TUNNEL},
     }
-    _dial_meanwhile(monkeypatch, nothing, found=_found())
+    _dial_meanwhile(monkeypatch, AsyncMock(), found=_found())
     monkeypatch.setattr(
         ssh_computers, "get_computers_for_user", AsyncMock(return_value=[sibling])
     )
@@ -1005,11 +999,8 @@ async def test_a_pairing_skips_a_folder_a_computer_of_another_account_marked(
     """Two accounts, or two servers, pairing one Mac: the first's computer
     marked ~/langalpha, which no row of the second's names."""
 
-    async def nothing():
-        pass
-
     marked = {"/home/dev/langalpha": "dd44d9d0ddb144d6b135d767eaecc5b7"}
-    _dial_meanwhile(monkeypatch, nothing, found=_found(root_marks=marked))
+    _dial_meanwhile(monkeypatch, AsyncMock(), found=_found(root_marks=marked))
     monkeypatch.setattr(flow, "set_tunnel_login", AsyncMock())
     await _store()
 
@@ -1110,10 +1101,7 @@ async def test_a_failed_pairing_logs_why_and_by_which_path(redis, monkeypatch, c
     """The reason otherwise lapses with the pairing in Redis. The line names
     no account or machine."""
 
-    async def nothing():
-        pass
-
-    _dial_meanwhile(monkeypatch, nothing)
+    _dial_meanwhile(monkeypatch, AsyncMock())
     await _store()
     caplog.set_level("INFO", logger=state.logger.name)
 

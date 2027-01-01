@@ -167,8 +167,6 @@ async def test_a_hold_committed_as_admission_is_cancelled_is_freed():
     """A cancellation between the hold's commit and the call reaching the
     route left a hold nothing owned, swept later at its estimate for a call
     never sent."""
-    import asyncio
-
     from src.server.services.egress import metering
 
     async def _reserve(**kwargs):
@@ -1525,7 +1523,6 @@ async def test_a_hold_of_a_call_still_inside_its_limit_is_not_swept():
     assert seen == [metering.STALE_HOLD_S, metering.STALE_HOLD_S]
 
     cursor = _Cursor([(False,)])
-    cursor.fetchone = AsyncMock(return_value=(False,))
     probe = MagicMock()
     probe.execute = AsyncMock(return_value=cursor)
     with patch.object(metered_vendor_calls, "get_db_connection", lambda: _connection(probe)):

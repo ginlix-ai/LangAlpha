@@ -11,6 +11,7 @@ from src.server.services.brokerage_orders.models import BrokerOrder
 from src.server.services.wakeups import placed
 from src.tools.wakeups import orders as order_wakeups
 from src.tools.wakeups.wording import PLACED_WATCH
+from tests.unit.server.services.wakeups.rows import order_attempt
 
 THREAD = "11111111-1111-1111-1111-111111111111"
 # Tue 2026-10-20 09:57 EDT.
@@ -18,30 +19,8 @@ NOW = datetime(2026, 10, 20, 13, 57, tzinfo=timezone.utc)
 
 
 def _attempt(**over):
-    order = BrokerOrder(
-        vendor="moomoo",
-        account_ref="acct_test",
-        asset_class="equity",
-        instrument={"kind": "equity", "symbol": "NVDA", "venue": "NASDAQ"},
-        side="buy",
-        qty=100,
-        order_type="limit",
-        limit_price=200,
-    )
-    return {
-        "attempt_id": "22222222-2222-2222-2222-222222222222",
-        "vendor": "moomoo",
-        "mode": "paper",
-        "action": "place",
-        "status": "submitted",
-        "vendor_order_id": "7712045",
-        "filled_qty": None,
-        "avg_fill_price": None,
-        "failure": None,
-        "order_json": order.to_json(),
-        "route": {},
-        **over,
-    }
+    unfilled = {"mode": "paper", "filled_qty": None, "avg_fill_price": None, "failure": None}
+    return order_attempt(**{**unfilled, **over})
 
 
 @pytest.fixture

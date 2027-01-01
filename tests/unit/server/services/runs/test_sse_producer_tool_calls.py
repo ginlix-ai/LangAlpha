@@ -27,6 +27,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from src.server.services.runs.sse_producer import RunSSEProducer
+from tests.unit.server.services.runs.test_sse_producer_anthropic_tool_chunks import _commit
 
 
 @tool
@@ -321,13 +322,6 @@ async def _emit(producer, *chunks):
         async for frame in producer._process_message_chunk(chunk, "agent", {"langgraph_node": "model"}):
             frames.append(frame)
     return frames
-
-
-def _commit(producer, msg_id, *calls):
-    message = AIMessage(content="", id=msg_id, tool_calls=[
-        {"name": name, "args": args, "id": call_id, "type": "tool_call"} for name, call_id, args in calls
-    ])
-    return producer._committed_calls({"model": {"messages": [message]}})
 
 
 @pytest.mark.asyncio

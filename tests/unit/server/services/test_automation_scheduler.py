@@ -64,43 +64,12 @@ class TestSingleton:
         AutomationScheduler._instance = None
 
     @patch("src.server.services.automation_scheduler.AutomationExecutor")
-    def test_get_instance_creates_singleton(self, mock_executor_cls):
-        mock_executor_cls.get_instance.return_value = MagicMock()
-        instance = AutomationScheduler.get_instance()
-        assert instance is not None
-        assert isinstance(instance, AutomationScheduler)
-
-    @patch("src.server.services.automation_scheduler.AutomationExecutor")
     def test_get_instance_returns_same_instance(self, mock_executor_cls):
         mock_executor_cls.get_instance.return_value = MagicMock()
         first = AutomationScheduler.get_instance()
         second = AutomationScheduler.get_instance()
+        assert isinstance(first, AutomationScheduler) and first.server_id
         assert first is second
-
-
-# ---------------------------------------------------------------------------
-# Init
-# ---------------------------------------------------------------------------
-
-class TestInit:
-    """Test AutomationScheduler initialization."""
-
-    def teardown_method(self):
-        AutomationScheduler._instance = None
-
-    @patch("src.server.services.automation_scheduler.AutomationExecutor")
-    def test_init_sets_server_id(self, mock_executor_cls):
-        mock_executor_cls.get_instance.return_value = MagicMock()
-        scheduler = AutomationScheduler()
-        assert scheduler.server_id is not None
-        assert len(scheduler.server_id) > 0
-
-    @patch("src.server.services.automation_scheduler.AutomationExecutor")
-    def test_init_empty_running_tasks(self, mock_executor_cls):
-        mock_executor_cls.get_instance.return_value = MagicMock()
-        scheduler = AutomationScheduler()
-        assert len(scheduler._running_tasks) == 0
-        assert scheduler._poll_task is None
 
 
 # ---------------------------------------------------------------------------

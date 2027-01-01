@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -14,15 +13,7 @@ import pytest
 from harness.config import plugins as bundle_reader
 from src.server.services.plugins import bundled
 from src.server.services.plugins.bundled import list_bundled, server_icon_source
-
-
-def _write(root: Path, name: str, *, manifest: dict, mcp: dict | None = None) -> Path:
-    bundle = root / name
-    bundle.mkdir(parents=True)
-    (bundle / "plugin.json").write_text(json.dumps(manifest))
-    if mcp is not None:
-        (bundle / "mcp.json").write_text(json.dumps(mcp))
-    return bundle
+from tests.unit.config.test_bundled_plugins import _write
 
 
 def _write_skill(bundle: Path, name: str) -> None:
@@ -371,17 +362,12 @@ class TestAnUnreadableBundleCannotSilentlyReEnableItself:
     transient OSError.
     """
 
-    def _owners(self, bundles_dir):
-        from src.server.services.plugins.bundled import component_owners
-
-        return component_owners()
-
     def test_a_healthy_bundle_answers_for_its_own_components(self, bundles_dir):
         _write(
             bundles_dir, "market", manifest=_manifest("market"),
             mcp={"mcpServers": {"price": {"type": "stdio", "command": "uv"}}},
         )
-        servers, _ = self._owners(bundles_dir).owned_by({"market"})
+        servers, _ = bundled.component_owners().owned_by({"market"})
         assert servers == frozenset({"price"})
 
     @pytest.mark.parametrize("broken", ["mcp.json", "plugin.json"])
@@ -396,14 +382,14 @@ class TestAnUnreadableBundleCannotSilentlyReEnableItself:
         )
         (bundle / broken).write_text("{ not json")
         with pytest.raises(BundleOwnershipUnavailable):
-            self._owners(bundles_dir).owned_by({"market"})
+            bundled.component_owners().owned_by({"market"})
 
     def test_a_missing_mcp_json_is_not_a_read_failure(self, bundles_dir):
         # The ordinary skills-only bundle. Absent is an answer; unreadable is
         # not, and conflating them is what this whole class is about.
         bundle = _write(bundles_dir, "research", manifest=_manifest("research"))
         _write_skill(bundle, "valuation")
-        _, skills = self._owners(bundles_dir).owned_by({"research"})
+        _, skills = bundled.component_owners().owned_by({"research"})
         assert skills == frozenset({"valuation"})
 
     def test_one_broken_bundle_does_not_block_a_disable_on_another(
@@ -418,7 +404,7 @@ class TestAnUnreadableBundleCannotSilentlyReEnableItself:
             bundles_dir, "market", manifest=_manifest("market"),
             mcp={"mcpServers": {"price": {"type": "stdio", "command": "uv"}}},
         )
-        servers, _ = self._owners(bundles_dir).owned_by({"market"})
+        servers, _ = bundled.component_owners().owned_by({"market"})
         assert servers == frozenset({"price"})
 
     def test_a_bundle_with_no_name_at_all_blocks_nothing(self, bundles_dir):
@@ -429,7 +415,7 @@ class TestAnUnreadableBundleCannotSilentlyReEnableItself:
             bundles_dir, "market", manifest=_manifest("market"),
             mcp={"mcpServers": {"price": {"type": "stdio", "command": "uv"}}},
         )
-        servers, _ = self._owners(bundles_dir).owned_by({"market"})
+        servers, _ = bundled.component_owners().owned_by({"market"})
         assert servers == frozenset({"price"})
 
 
@@ -496,6 +482,18 @@ class TestASkillDirectoryThatWillNotOpen:
     that bundle subtract nothing and hand the skills back switched on.
     """
 
+    def _block_market_skills(self, bundles_dir, monkeypatch):
+        """Make listing ``market/skills`` fail as an unreadable folder does."""
+        blocked = bundles_dir / "market" / "skills"
+        real_iterdir = Path.iterdir
+
+        def _iterdir(self):
+            if self == blocked:
+                raise PermissionError(13, "Permission denied")
+            return real_iterdir(self)
+
+        monkeypatch.setattr(Path, "iterdir", _iterdir)
+
     def test_one_unreadable_directory_does_not_take_down_the_read(
         self, bundles_dir, monkeypatch
     ):
@@ -506,15 +504,7 @@ class TestASkillDirectoryThatWillNotOpen:
         _write(bundles_dir, "research", manifest=_manifest("research"))
         _write_skill(bundles_dir / "research", "deep-dive")
 
-        blocked = bundles_dir / "market" / "skills"
-        real_iterdir = Path.iterdir
-
-        def _iterdir(self):
-            if self == blocked:
-                raise PermissionError(13, "Permission denied")
-            return real_iterdir(self)
-
-        monkeypatch.setattr(Path, "iterdir", _iterdir)
+        self._block_market_skills(bundles_dir, monkeypatch)
         owners = component_owners()
 
         assert owners.skills == {"deep-dive": "research"}
@@ -531,15 +521,7 @@ class TestASkillDirectoryThatWillNotOpen:
         _write(bundles_dir, "market", manifest=_manifest("market"))
         _write_skill(bundles_dir / "market", "price-check")
 
-        blocked = bundles_dir / "market" / "skills"
-        real_iterdir = Path.iterdir
-
-        def _iterdir(self):
-            if self == blocked:
-                raise PermissionError(13, "Permission denied")
-            return real_iterdir(self)
-
-        monkeypatch.setattr(Path, "iterdir", _iterdir)
+        self._block_market_skills(bundles_dir, monkeypatch)
 
         with pytest.raises(BundleOwnershipUnavailable):
             component_owners().owned_by({"market"})
@@ -560,8 +542,6 @@ class TestAComponentLinkAlwaysLandsSomewhere:
     async def test_a_skill_the_listing_does_not_carry_is_not_advertised(
         self, bundles_dir
     ):
-        from src.server.services.plugins.bundled import list_bundled
-
         _write(bundles_dir, "alt", manifest=_manifest("alt"))
         _write_skill(bundles_dir / "alt", "pdf")
         _write_skill(bundles_dir / "alt", "not-in-the-registry")

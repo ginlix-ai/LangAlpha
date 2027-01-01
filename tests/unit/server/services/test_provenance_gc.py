@@ -134,28 +134,11 @@ class TestLoopSweeps:
         assert len(calls) >= 2
 
     @pytest.mark.asyncio
-    async def test_sweeps_on_start_not_after_a_full_interval(self, monkeypatch):
-        # Regression: the loop must sweep on start, not wait a full interval first
-        # — else a process restarting faster than the interval never sweeps. A huge
-        # interval means this would time out if the sweep waited for it.
-        swept = asyncio.Event()
-
-        async def fake_sweep(grace_days):
-            swept.set()
-            return 0
-
-        monkeypatch.setattr(f"{MOD}.sweep_orphan_bodies", fake_sweep)
-        svc = ProvenanceGCService(interval_seconds=3600)
-        try:
-            await svc.start()
-            await asyncio.wait_for(swept.wait(), timeout=2.0)
-        finally:
-            await svc.stop()
-
-    @pytest.mark.asyncio
     async def test_stop_during_sleep_exits_without_further_sweeping(self, monkeypatch):
         # Sweep runs once on start, then the loop parks in the long interval sleep;
-        # stop() must exit that sleep without triggering a second sweep.
+        # stop() must exit that sleep without triggering a second sweep. The first
+        # must not wait out the interval: a process restarting faster than it
+        # would never sweep.
         swept = []
         first = asyncio.Event()
 

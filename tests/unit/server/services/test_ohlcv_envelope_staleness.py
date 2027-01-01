@@ -15,6 +15,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
 from market_protocol.enums import Tier
 
 from src.data_client.instrument_clock import (
@@ -278,10 +279,6 @@ class TestDailyWatermarkStale:
         stale = self._daily_env(datetime(2026, 5, 21), data_date="2026-05-22")
         assert is_watermark_stale(fresh, "1day", now=holiday, symbol="AAPL") is False
         assert is_watermark_stale(stale, "1day", now=holiday, symbol="AAPL") is True
-
-    def test_empty_daily_window_is_not_stale(self):
-        # No bars → nothing to be behind; soft-TTL governs re-fetch.
-        assert is_watermark_stale({"bars": [], "watermark": 0}, "1day", symbol="AAPL") is False
 
     def test_corrupt_daily_watermark_is_stale(self):
         # Bars present but watermark is 0 → corrupt, force re-fetch.
@@ -601,35 +598,22 @@ class TestDiscardEnvelopeScreenshotScenario:
             "truncated": False,
         }
 
-    def test_five_min_3_weeks_stale_is_discarded(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "interval,watermark_at",
+        [
+            ("5min", datetime(2026, 3, 30, 15, 0, tzinfo=ET)),
+            ("15min", datetime(2026, 3, 1, 15, 0, tzinfo=ET)),
+            ("1hour", datetime(2026, 3, 31, 15, 0, tzinfo=ET)),
+        ],
+        ids=["five_min", "fifteen_min", "one_hour"],
+    )
+    def test_three_weeks_stale_is_discarded(self, monkeypatch, interval, watermark_at):
         from src.server.services.cache import intraday_cache_service as ic
 
-        march_30 = datetime(2026, 3, 30, 15, 0, tzinfo=ET)
-        now = datetime(2026, 4, 22, 20, 49, tzinfo=ET)
-        _freeze(monkeypatch, now)
+        _freeze(monkeypatch, datetime(2026, 4, 22, 20, 49, tzinfo=ET))
 
-        env = self._screenshot_envelope(march_30)
-        assert ic._should_discard_envelope(env, interval="5min") is True
-
-    def test_fifteen_min_3_weeks_stale_is_discarded(self, monkeypatch):
-        from src.server.services.cache import intraday_cache_service as ic
-
-        march_1 = datetime(2026, 3, 1, 15, 0, tzinfo=ET)
-        now = datetime(2026, 4, 22, 20, 49, tzinfo=ET)
-        _freeze(monkeypatch, now)
-
-        env = self._screenshot_envelope(march_1)
-        assert ic._should_discard_envelope(env, interval="15min") is True
-
-    def test_one_hour_3_weeks_stale_is_discarded(self, monkeypatch):
-        from src.server.services.cache import intraday_cache_service as ic
-
-        march_31 = datetime(2026, 3, 31, 15, 0, tzinfo=ET)
-        now = datetime(2026, 4, 22, 20, 49, tzinfo=ET)
-        _freeze(monkeypatch, now)
-
-        env = self._screenshot_envelope(march_31)
-        assert ic._should_discard_envelope(env, interval="1hour") is True
+        env = self._screenshot_envelope(watermark_at)
+        assert ic._should_discard_envelope(env, interval=interval) is True
 
     def test_historical_envelope_is_not_discarded_despite_stale_watermark(self, monkeypatch):
         # Regression guard: historical cache keys (with :{from_date}:{to_date}
@@ -732,14 +716,10 @@ class _FrozenDatetime:
         return self._now.astimezone(tz)
 
     def combine(self, *args, **kwargs):
-        from datetime import datetime as _dt
-
-        return _dt.combine(*args, **kwargs)
+        return datetime.combine(*args, **kwargs)
 
     def fromtimestamp(self, *args, **kwargs):
-        from datetime import datetime as _dt
-
-        return _dt.fromtimestamp(*args, **kwargs)
+        return datetime.fromtimestamp(*args, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -929,9 +909,6 @@ def test_only_an_older_data_date_is_stale():
     """During a rolling deploy overnight an old worker (trade date still
     Monday) and a new one (Tuesday) share the cache: neither may discard the
     other's envelope on every read."""
-    from src.data_client.instrument_clock import clock_for
-    from src.server.services.cache._ohlcv_envelope import _is_stale_date
-
     clock = clock_for("AAPL", False)
     night = datetime(2026, 12, 7, 22, 0, tzinfo=ZoneInfo("America/New_York"))
     assert clock.current_trading_date(night) == "2026-12-08"

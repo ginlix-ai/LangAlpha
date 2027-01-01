@@ -270,7 +270,6 @@ class TestRunSettles:
         with pytest.raises(asyncio.CancelledError):
             await task
 
-        assert ("settle", "c-1", "interrupted") in events
         assert events.count(("settle", "c-1", "interrupted")) == 1
 
     async def test_a_busy_machine_lock_settles_busy(self, manager, run_env):

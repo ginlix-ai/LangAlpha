@@ -38,18 +38,12 @@ from src.server.services.persistence._rows import (
 from src.server.services.persistence.sync_result import SyncResult, UnsavedFile
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME, ScanEntry, ScanResult
 from tests.unit.server.services._no_db import NoDbConn
+from tests.unit.server.services._persistence_fakes import (  # noqa: F401
+    _capped,
+    _rows,
+    _transfer_mode_from_provider,
+)
 from tests.unit.sandbox_call_fakes import with_call_helpers
-
-
-@pytest.fixture(autouse=True)
-def _transfer_mode_from_provider():
-    """The mode is read from the environment at import; pin it so a developer's
-    .env cannot reroute these through the other path."""
-    with (
-        patch("src.utils.storage.BLOB_TRANSFER_MODE", "auto"),
-        patch("src.utils.storage.STORAGE_PROVIDER", "s3"),
-    ):
-        yield
 
 
 @pytest.fixture(autouse=True)
@@ -106,18 +100,6 @@ def _sandbox(provider="daytona"):
     return sb
 
 
-def _capped(sb):
-    """A capped read: the plain read, refused past the cap it is given."""
-
-    async def read(path, cap):
-        data = await sb.adownload_file_bytes(path)
-        if data is not None and len(data) > cap(data):
-            raise FileOverCap(cap(data))
-        return data
-
-    return read
-
-
 CLOCK = datetime(2026, 9, 3, 12, 0, 0, tzinfo=timezone.utc)
 
 
@@ -153,14 +135,6 @@ def db():
             "registered": registered, "register": register, "presign": presign,
             "push": push, "store": store, "scan": scan,
         }
-
-
-def _rows(db):
-    return {
-        r["file_path"]: r
-        for call in db["upsert"].await_args_list
-        for r in call.args[1]
-    }
 
 
 # --- timestamps ------------------------------------------------------------

@@ -20,8 +20,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import replace
-from datetime import datetime, timezone
-from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime, timedelta, timezone
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
@@ -116,12 +116,6 @@ def _patch_statements(*, computer_row, workspace_row):
     )
 
 
-@contextmanager
-def _patch_stop_status(status):
-    with patch(f"{_MACHINES}.update_computer_status", status):
-        yield status
-
-
 class TestBindingThroughTheMachine(_Base):
     @pytest.mark.asyncio
     async def test_a_project_on_a_computer_binds_the_computer(self):
@@ -194,8 +188,11 @@ class TestBindingThroughTheMachine(_Base):
 
 
 class TestClaimingTheStart(_Base):
+    # A machine backfilled at 'creating' is startable, and a caller that saw it
+    # there must not CAS from 'stopped' and lose every time.
     @pytest.mark.asyncio
-    async def test_a_project_on_a_computer_claims_the_computer(self):
+    @pytest.mark.parametrize("from_status", ["stopped", "creating"])
+    async def test_a_project_on_a_computer_claims_the_computer(self, from_status):
         manager = self._manager()
         ws_id = str(uuid.uuid4())
         row = _workspace(ws_id, status="starting")
@@ -208,33 +205,13 @@ class TestClaimingTheStart(_Base):
         )
         with claim as machine_claim, read:
             claimed_binding, claimed = await manager._claim_machine_for_start(
-                _binding(ws_id), from_status="stopped"
+                _binding(ws_id), from_status=from_status
             )
 
-        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="stopped", guard=None)
+        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status=from_status, guard=None)
         assert claimed is row
         # The binding carries the claim the machine's row was given.
         assert claimed_binding.start_claim == "claim-1"
-
-    @pytest.mark.asyncio
-    async def test_the_claim_fences_on_the_state_the_caller_saw(self):
-        """A machine backfilled at 'creating' is startable, and a caller that
-        saw it there must not CAS from 'stopped' and lose every time."""
-        manager = self._manager()
-        ws_id = str(uuid.uuid4())
-        _bind, claim, read = _patch_statements(
-            computer_row={
-                **_computer(shadowed=[ws_id], status="starting"),
-                "start_claim_id": "claim-1",
-            },
-            workspace_row=_workspace(ws_id, status="starting"),
-        )
-        with claim as machine_claim, read:
-            await manager._claim_machine_for_start(
-                _binding(ws_id), from_status="creating"
-            )
-
-        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="creating", guard=None)
 
     @pytest.mark.asyncio
     async def test_a_lost_claim_reads_nothing_back(self):
@@ -466,7 +443,7 @@ class TestStoppingAMachineWithWorkOnIt(_Base):
                 f"{_LIFECYCLE}.get_computer",
                 AsyncMock(return_value=_computer(shadowed=[ws_id])),
             ),
-            _patch_stop_status(status),
+            patch(f"{_MACHINES}.update_computer_status", status),
             gate,
         ):
             with pytest.raises(RuntimeError, match="still has work running"):
@@ -514,7 +491,7 @@ class TestStopEntersThroughTheMachine(_Base):
                 f"{_MACHINES}.get_computer",
                 AsyncMock(return_value=_computer(shadowed=[ws_id])),
             ),
-            _patch_stop_status(status),
+            patch(f"{_MACHINES}.update_computer_status", status),
         ):
             await manager._stop_machine(COMPUTER_ID, workspace_id=ws_id)
 
@@ -578,7 +555,7 @@ class TestStopEntersThroughTheMachine(_Base):
         with (
             patch(f"{_LIFECYCLE}.get_computer", machine),
             patch(f"{_MACHINES}.get_computer", machine),
-            _patch_stop_status(status),
+            patch(f"{_MACHINES}.update_computer_status", status),
         ):
             await manager._stop_machine(COMPUTER_ID, unchanged_since=read_at)
 
@@ -614,8 +591,6 @@ class TestStopDeadline(_Base):
         answered, holding the machine lock, until a deploy restarted the
         process. Bounded, it fails into the reconcile, which leaves the machine
         as its provider has it, and never runs the provider stop."""
-        import asyncio
-
         manager = self._manager()
 
         async def _never(*_a, **_kw):
@@ -878,8 +853,6 @@ class TestStopOwnershipFence(_Base):
         holds the heartbeat corrects; Redis down leaves it to the stamp fence
         and the claim's age, since the read that saw no heartbeat may have come
         just before a real stopper set its own."""
-        from datetime import timedelta
-
         from src.server.services.computer_manager import _lifecycle
 
         if age_s == "past":
@@ -912,8 +885,6 @@ class TestStopOwnershipFence(_Base):
         """Past the hold the heartbeat lapses and a peer may correct and a
         start mint tokens, so a correction still running then must already
         have been stopped rather than go on to revoke them."""
-        from datetime import timedelta
-
         manager = self._manager()
         reached: list[str] = []
 
@@ -973,8 +944,6 @@ class TestStopOwnershipFence(_Base):
         holds its row for its whole deadline and grace, a backup included: one
         minutes into its backup is still live, and only one past that bound is
         taken for abandoned."""
-        from datetime import datetime, timedelta, timezone
-
         from src.server.services.computer_manager import _lifecycle
 
         age = {
@@ -1013,8 +982,6 @@ class TestStopOwnershipFence(_Base):
         ],
     )
     async def test_an_errored_sandbox_settles_an_abandoned_stop(self, state, settles):
-        from harness.core.sandbox.runtime import RuntimeState
-
         manager = self._manager()
         manager._settle_machine_stop = AsyncMock()
         runtime = SimpleNamespace(get_state=AsyncMock(return_value=RuntimeState(state)))
@@ -1044,8 +1011,6 @@ class TestStopOwnershipFence(_Base):
         """A peer corrects the abandoned stop, the machine runs again on the
         same sandbox and a new stop claims it, all while this correction holds
         its probe. The new stop is not this correction's to settle or revoke."""
-        from datetime import timedelta
-
         manager = self._manager()
         manager._revoke_computer_tokens = AsyncMock()
         manager._revoke_livefs = AsyncMock()
@@ -1346,7 +1311,7 @@ class TestStopMirrorsEveryProjectOnTheMachine(_Base):
             ),
             patch(f"{_LIFECYCLE}.get_computer", AsyncMock(return_value=computer)),
             patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=computer)),
-            _patch_stop_status(status),
+            patch(f"{_MACHINES}.update_computer_status", status),
         )
 
     def _stoppable(self, manager, backup):

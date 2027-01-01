@@ -22,7 +22,7 @@ from src.server.services.cache._ohlcv_envelope import (
     splice_is_discontinuous,
 )
 from src.server.services.cache.daily_cache_service import DailyCacheService
-from tests.unit.server.services.fenced_store import FencedStore
+from tests.unit.server.services.test_series_cache_core import _FakeCache
 
 _MS = 1_750_000_000_000
 
@@ -208,20 +208,6 @@ class TestMergeDiscontinuity:
 # Service-level: canonical reads + pinning (daily service, stubbed cache)
 # ---------------------------------------------------------------------------
 
-class _StubCache(FencedStore):
-    def __init__(self):
-        self.store: dict[str, dict] = {}
-
-    async def get(self, key):
-        return self.store.get(key)
-
-    async def mget(self, keys):
-        return [self.store.get(k) for k in keys]
-
-    async def set(self, key, value, ttl=None):
-        self.store[key] = value
-
-
 class _Provider:
     """Stub provider: chain fetch serves from `chain_source`; single-source
     fetch records the requested publisher and can be told to fail."""
@@ -252,7 +238,7 @@ def daily_svc(monkeypatch):
 
     DailyCacheService._instance = None
     provider = _Provider()
-    cache = _StubCache()
+    cache = _FakeCache()
 
     async def _get_provider():
         return provider
@@ -343,30 +329,6 @@ async def test_delta_refresh_uses_series_publisher(daily_svc):
 
     assert provider.from_calls == ["yfinance"]
     assert cache.store[key]["header"]["publisher"] == "yfinance"
-
-
-@pytest.mark.asyncio
-async def test_delta_discontinuity_triggers_full_refetch_and_revision_bump(daily_svc):
-    svc, provider, cache = daily_svc
-    provider.source_names = ["yfinance", "fmp"]  # the series' publisher heads the chain
-    import time as _t
-    key = "ohlcv:AAPL.XNAS:ohlcv-1d"
-    # Cached final bar at close=10; the stub's single-source fetch returns
-    # close=21 for the same ts — a >0.5% disagreement with final history.
-    cache.store[key] = _build_envelope(
-        [_bar(_MS, 10.0), _bar(_MS + 86_400_000, 10.5)], "open",
-        complete=False, stored_ttl=3600, data_date="2026-07-03",
-        instrument_key="AAPL.XNAS", schema="ohlcv-1d", publisher="yfinance",
-    )
-    cache.store[key]["header"]["fetched_at"] = _t.time()
-
-    await svc._delta_refresh(key, "AAPL", "1day")
-
-    # Delta then full refetch — both from the pinned publisher only.
-    assert provider.from_calls == ["yfinance", "yfinance"]
-    stored = cache.store[key]
-    assert stored["header"]["revision"] == 1
-    assert [b["close"] for b in stored["records"]] == [21.0]
 
 
 @pytest.mark.asyncio

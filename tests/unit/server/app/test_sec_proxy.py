@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from src.server.app import sec_proxy
 from src.server.app.sec_proxy import _with_filing_scrollbars
-from tests.unit.server.app.test_egress_relay import _guard_lines
+from tests.unit.server.guard_lines import guard_lines
 
 _FILING = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000010/a.htm"
 
@@ -74,7 +74,7 @@ def test_a_url_off_the_sec_hosts_is_refused_and_logged_by_host(monkeypatch, requ
         asyncio.run(sec_proxy.proxy_sec_document(url="https://internal.example/a?key=secret"))
     assert refused.value.status_code == 400
     assert requests == []
-    (line,) = _guard_lines(caplog, "sec_proxy.destination")
+    (line,) = guard_lines(caplog, "sec_proxy.destination")
     assert "internal.example" in line and "secret" not in line
 
 
@@ -140,7 +140,7 @@ def test_a_redirect_off_the_sec_hosts_is_refused_and_never_fetched(monkeypatch, 
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
     assert [request.url.host for request in sent] == ["www.sec.gov"]
-    (line,) = _guard_lines(caplog, "sec_proxy.redirect")
+    (line,) = guard_lines(caplog, "sec_proxy.redirect")
     assert "meta-data" not in line and "/Archives" not in line
 
 
@@ -169,7 +169,7 @@ def test_a_redirect_loop_on_sec_hosts_gives_up(monkeypatch, caplog):
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
     assert len(sent) == sec_proxy._MAX_REDIRECTS + 1
-    assert _guard_lines(caplog, "sec_proxy.redirect")
+    assert guard_lines(caplog, "sec_proxy.redirect")
 
 
 def _answering(monkeypatch, response: httpx.Response) -> None:
@@ -205,7 +205,7 @@ def test_anything_but_html_or_text_is_handed_over_as_a_download(monkeypatch, ups
     assert response.headers["content-type"] == "application/octet-stream"
     assert response.headers["content-disposition"] == "attachment"
     assert "sandbox" in response.headers["content-security-policy"]
-    (line,) = _guard_lines(caplog, "sec_proxy.download_only")
+    (line,) = guard_lines(caplog, "sec_proxy.download_only")
     assert upstream in line
 
 
@@ -217,7 +217,7 @@ def test_a_document_declaring_more_than_the_cap_is_refused_unread(monkeypatch, c
     with pytest.raises(HTTPException) as refused:
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
-    (line,) = _guard_lines(caplog, "sec_proxy.document_size")
+    (line,) = guard_lines(caplog, "sec_proxy.document_size")
     assert "www.sec.gov" in line
 
 
@@ -246,7 +246,7 @@ def test_an_encoding_the_proxy_does_not_read_is_refused(monkeypatch, caplog):
     with pytest.raises(HTTPException) as refused:
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
-    (line,) = _guard_lines(caplog, "sec_proxy.encoding")
+    (line,) = guard_lines(caplog, "sec_proxy.encoding")
     assert "'br'" in line
 
 
@@ -361,7 +361,7 @@ def test_a_fetch_that_cannot_get_a_slot_in_time_answers_503(monkeypatch, caplog)
         asyncio.run(run())
     assert busy.value.status_code == 503
     assert busy.value.headers["Retry-After"] == "5"
-    (line,) = _guard_lines(caplog, "sec_proxy.busy")
+    (line,) = guard_lines(caplog, "sec_proxy.busy")
     assert "/api/v1/sec-proxy/document" in line
 
 
