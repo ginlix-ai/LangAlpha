@@ -1247,8 +1247,7 @@ class LocalRunExecutor:
         """Resolve the run's outcome in-band and drive the single finalize CAS.
 
         Interrupted-vs-completed comes from the streaming handler's durability
-        barrier (the timeout-prone ``aget_state`` probe survives only as a
-        no-handler fallback), and the terminal write is
+        barrier, and the terminal write is
         ``RunCoordinator.finalize_run``: one CAS transaction carrying usage
         rows with it, so a persist failure can no longer be swallowed into a
         zombie-ACTIVE turn.
@@ -1263,7 +1262,6 @@ class LocalRunExecutor:
             restart = task_info.restart
             exc = exc or task_info.lost_computer
             completion_callback = task_info.completion_callback
-            graph = task_info.graph
             stop = task_info.stop_teardown
 
         handle = metadata.get("run_handle")
@@ -1278,9 +1276,7 @@ class LocalRunExecutor:
             interrupt_reason,
             pause_message,
             error,
-        ) = await finalization.classify_outcome(
-            kind, handler=handler, graph=graph, thread_id=thread_id, error=error
-        )
+        ) = await finalization.classify_outcome(kind, handler=handler, error=error)
         # The stop drain's events the finalize records, copied: a teardown a
         # second cancel left draining still appends after the CAS, and the
         # lanes it adds then are archived once their writers settle instead.

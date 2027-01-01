@@ -84,11 +84,11 @@ def _paused_on(*requests):
     return ((), "updates", {"__interrupt__": (_payload(*requests),)})
 
 
-async def _outcome(handler, kind="stream_end", *, graph=None, stop_events=None):
+async def _outcome(handler, kind="stream_end", *, stop_events=None):
     """The outcome the executor's finalize would write for ``handler``'s run
     ending as ``kind``."""
     status, phase, interrupt_reason, pause_message, error = await classify_outcome(
-        kind, handler=handler, graph=graph, thread_id=_KEY[0], error=None
+        kind, handler=handler, error=None
     )
     return await assemble_finalize_artifacts(
         _KEY,
@@ -106,8 +106,8 @@ async def _outcome(handler, kind="stream_end", *, graph=None, stop_events=None):
     )
 
 
-async def _persist_metadata(handler, kind="stream_end", *, graph=None):
-    return (await _outcome(handler, kind, graph=graph)).metadata
+async def _persist_metadata(handler, kind="stream_end"):
+    return (await _outcome(handler, kind)).metadata
 
 
 # ─── The finalize stamps the pause's words ────────────────────────────
@@ -151,30 +151,6 @@ async def test_nothing_is_stamped_unless_a_credit_pause_settles(
     persist_metadata = await _persist_metadata(handler, kind)
 
     assert "credit_pause_message" not in persist_metadata
-
-
-class _PausedGraph:
-    """A graph whose checkpoint is paused on ``requests``, for the
-    handler-less finalize's state probe."""
-
-    def __init__(self, *requests):
-        task = SimpleNamespace(interrupts=(_payload(*requests),))
-        self._snapshot = SimpleNamespace(next=("tools",), tasks=(task,))
-
-    async def aget_state(self, _config):
-        return self._snapshot
-
-
-@pytest.mark.asyncio
-async def test_a_handler_less_credit_pause_stamps_its_denial():
-    # The state probe classifies the pause from the same interrupts the
-    # producer would have buffered, so it stamps the same words.
-    metadata = await _persist_metadata(None, graph=_PausedGraph(_credit_pause()))
-    assert metadata["credit_pause_message"] == _DENIAL
-
-    metadata = await _persist_metadata(None, graph=_PausedGraph(_question()))
-    assert "credit_pause_message" not in metadata
-    assert "credit_pause_message" not in await _persist_metadata(None)
 
 
 # ─── Recovery stamps a pause it settles ───────────────────────────────

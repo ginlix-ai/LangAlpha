@@ -318,8 +318,7 @@ class RunSSEProducer:
         # __interrupt__ events are buffered, not emitted inline: the SSE is
         # exposed only after the graph iterator is exhausted AND the pending
         # interrupt is verified durable in the checkpoint. These fields are
-        # also the in-band outcome signal the finalizer classifies from
-        # (aget_state polling is demoted to a no-handler fallback).
+        # also the in-band outcome signal the finalizer classifies from.
         self._pending_interrupts: list[dict] = []
         self.saw_interrupt: bool = False
         # None until the barrier runs; then True (durable, SSE exposed) or
