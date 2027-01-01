@@ -116,9 +116,7 @@ class CallDate(NamedTuple):
 class FMPClient:
     """Async client for Financial Modeling Prep's stable API."""
 
-    BASE_URL = "https://financialmodelingprep.com/api"
     STABLE_BASE = "https://financialmodelingprep.com/stable"
-    DEFAULT_VERSION = "stable"
 
     def __init__(
         self,
@@ -179,14 +177,6 @@ class FMPClient:
     async def __aexit__(self, *args):
         await self.close()
 
-    def _build_url(self, endpoint: str, version: Optional[str] = None) -> str:
-        version = version or self.DEFAULT_VERSION
-        if not endpoint.startswith("/"):
-            endpoint = f"/{endpoint}"
-        if version == "stable":
-            return f"{self.STABLE_BASE}{endpoint}"
-        return f"{self.BASE_URL}/{version}{endpoint}"
-
     def _is_cache_valid(self, cache_key: str) -> bool:
         if cache_key not in self._cache_timestamps:
             return False
@@ -197,7 +187,6 @@ class FMPClient:
         self,
         endpoint: str,
         params: Optional[Dict[str, Any]] = None,
-        version: Optional[str] = None,
         use_cache: bool = True,
     ) -> Union[Dict, List]:
         params = _vendor_symbol_params(params or {})
@@ -208,7 +197,7 @@ class FMPClient:
             self._cache.move_to_end(cache_key)
             return self._cache[cache_key]
 
-        url = self._build_url(endpoint, version)
+        url = f"{self.STABLE_BASE}/{endpoint}"
         self._in_flight += 1
         try:
             return await self._request(url, params, cache_key, use_cache)
@@ -268,22 +257,12 @@ class FMPClient:
         except httpx.RequestError:
             raise FMPRequestError("FMP API request failed")
 
-    # =====================================================================
-    # Financial Statements
-    # =====================================================================
-
     async def get_income_statement(
         self, symbol: str, period: str = "annual", limit: int = 5
     ) -> List[Dict]:
         return await self._make_request(
             "income-statement",
             params={"symbol": symbol, "period": period, "limit": limit},
-        )
-
-    async def get_income_statement_ttm(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "income-statement-ttm",
-            params={"symbol": symbol, "limit": 1},
         )
 
     async def get_balance_sheet(
@@ -294,12 +273,6 @@ class FMPClient:
             params={"symbol": symbol, "period": period, "limit": limit},
         )
 
-    async def get_balance_sheet_ttm(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "balance-sheet-statement-ttm",
-            params={"symbol": symbol, "limit": 1},
-        )
-
     async def get_cash_flow(
         self, symbol: str, period: str = "annual", limit: int = 5
     ) -> List[Dict]:
@@ -307,16 +280,6 @@ class FMPClient:
             "cash-flow-statement",
             params={"symbol": symbol, "period": period, "limit": limit},
         )
-
-    async def get_cash_flow_ttm(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "cash-flow-statement-ttm",
-            params={"symbol": symbol, "limit": 1},
-        )
-
-    # =====================================================================
-    # Key Metrics & Ratios
-    # =====================================================================
 
     async def get_key_metrics(
         self, symbol: str, period: str = "annual", limit: int = 5
@@ -342,10 +305,6 @@ class FMPClient:
     async def get_ratios_ttm(self, symbol: str) -> List[Dict]:
         return await self._make_request("ratios-ttm", params={"symbol": symbol})
 
-    # =====================================================================
-    # Growth Metrics
-    # =====================================================================
-
     async def get_financial_growth(
         self, symbol: str, period: str = "annual", limit: int = 5
     ) -> List[Dict]:
@@ -362,110 +321,8 @@ class FMPClient:
             params={"symbol": symbol, "period": period, "limit": limit},
         )
 
-    async def get_balance_sheet_growth(
-        self, symbol: str, period: str = "annual", limit: int = 5
-    ) -> List[Dict]:
-        return await self._make_request(
-            "balance-sheet-statement-growth",
-            params={"symbol": symbol, "period": period, "limit": limit},
-        )
-
-    async def get_cash_flow_growth(
-        self, symbol: str, period: str = "annual", limit: int = 5
-    ) -> List[Dict]:
-        return await self._make_request(
-            "cash-flow-statement-growth",
-            params={"symbol": symbol, "period": period, "limit": limit},
-        )
-
-    # =====================================================================
-    # Valuation
-    # =====================================================================
-
-    async def get_custom_dcf(
-        self,
-        symbol: str,
-        revenue_growth_pct: float,
-        ebitda_pct: float,
-        depreciation_and_amortization_pct: float,
-        cash_and_short_term_investments_pct: float,
-        receivables_pct: float,
-        inventories_pct: float,
-        payable_pct: float,
-        ebit_pct: float,
-        capital_expenditure_pct: float,
-        operating_cash_flow_pct: float,
-        selling_general_and_administrative_expenses_pct: float,
-        tax_rate: float,
-        long_term_growth_rate: float,
-        cost_of_debt: float,
-        cost_of_equity: float,
-        market_risk_premium: float,
-        beta: float,
-        risk_free_rate: float,
-    ) -> List[Dict]:
-        """Run a custom DCF with user-defined assumptions."""
-        params = {
-            "symbol": symbol,
-            "revenueGrowthPct": revenue_growth_pct,
-            "ebitdaPct": ebitda_pct,
-            "depreciationAndAmortizationPct": depreciation_and_amortization_pct,
-            "cashAndShortTermInvestmentsPct": cash_and_short_term_investments_pct,
-            "receivablesPct": receivables_pct,
-            "inventoriesPct": inventories_pct,
-            "payablePct": payable_pct,
-            "ebitPct": ebit_pct,
-            "capitalExpenditurePct": capital_expenditure_pct,
-            "operatingCashFlowPct": operating_cash_flow_pct,
-            "sellingGeneralAndAdministrativeExpensesPct": selling_general_and_administrative_expenses_pct,
-            "taxRate": tax_rate,
-            "longTermGrowthRate": long_term_growth_rate,
-            "costOfDebt": cost_of_debt,
-            "costOfEquity": cost_of_equity,
-            "marketRiskPremium": market_risk_premium,
-            "beta": beta,
-            "riskFreeRate": risk_free_rate,
-        }
-        return await self._make_request(
-            "custom-discounted-cash-flow", params=params, use_cache=False
-        )
-
-    # =====================================================================
-    # Company Information
-    # =====================================================================
-
     async def get_profile(self, symbol: str) -> List[Dict]:
         return await self._make_request("profile", params={"symbol": symbol})
-
-    async def get_market_cap(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "market-capitalization", params={"symbol": symbol}
-        )
-
-    async def get_historical_market_cap(
-        self, symbol: str, limit: int = 100
-    ) -> List[Dict]:
-        return await self._make_request(
-            "historical-market-capitalization",
-            params={"symbol": symbol, "limit": limit},
-        )
-
-    async def get_stock_peers(self, symbol: str) -> List[str]:
-        """Return peer ticker symbols.
-
-        Stable returns a flat array of peer company objects
-        (``[{symbol, companyName, price, marketCap}, ...]``), unlike v4's
-        ``[{symbol, peersList: [...]}]``. We extract the ``symbol`` of each
-        peer to preserve the original ``List[str]`` contract.
-        """
-        response = await self._make_request("stock-peers", params={"symbol": symbol})
-        if not isinstance(response, list):
-            return []
-        return [row["symbol"] for row in response if isinstance(row, dict) and "symbol" in row]
-
-    # =====================================================================
-    # Ownership & Capital Structure
-    # =====================================================================
 
     async def get_insider_trades(self, symbol: str, limit: int = 100) -> List[Dict]:
         return await self._make_request(
@@ -498,43 +355,12 @@ class FMPClient:
     async def get_key_executives(self, symbol: str) -> List[Dict]:
         return await self._make_request("key-executives", params={"symbol": symbol})
 
-    # =====================================================================
-    # Analyst Data
-    # =====================================================================
-
     async def get_analyst_estimates(
         self, symbol: str, period: str = "annual", limit: int = 5
     ) -> List[Dict]:
         return await self._make_request(
             "analyst-estimates",
             params={"symbol": symbol, "period": period, "limit": limit},
-        )
-
-    async def get_price_target(self, symbol: str) -> List[Dict]:
-        """Analyst price target summary.
-
-        Legacy v4 ``price-target`` returned per-analyst news-style entries;
-        the stable API consolidated this into ``price-target-summary``, so
-        this delegates to :meth:`get_price_target_summary` for the same shape.
-        """
-        return await self.get_price_target_summary(symbol)
-
-    async def get_price_target_summary(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "price-target-summary", params={"symbol": symbol}
-        )
-
-    async def get_rating(self, symbol: str) -> List[Dict]:
-        """Stock rating snapshot.
-
-        Stable replaces v3's ``rating`` with ``ratings-snapshot``; this
-        delegates to :meth:`get_ratings_snapshot` so the two stay in sync.
-        """
-        return await self.get_ratings_snapshot(symbol)
-
-    async def get_ratings_snapshot(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "ratings-snapshot", params={"symbol": symbol}
         )
 
     async def get_price_target_consensus(self, symbol: str) -> List[Dict]:
@@ -614,19 +440,6 @@ class FMPClient:
         rows = list(data or [])
         return rows[:limit] if limit else rows
 
-    # =====================================================================
-    # Financial Scores
-    # =====================================================================
-
-    async def get_financial_score(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "financial-scores", params={"symbol": symbol}
-        )
-
-    # =====================================================================
-    # Revenue Segmentation
-    # =====================================================================
-
     async def get_revenue_product_segmentation(
         self, symbol: str, period: str = "annual", structure: str = "flat"
     ) -> List[Dict]:
@@ -643,18 +456,9 @@ class FMPClient:
             params={"symbol": symbol, "period": period, "structure": structure},
         )
 
-    # =====================================================================
-    # Real-Time Quotes
-    # =====================================================================
-
     async def get_quote(self, symbol: str) -> List[Dict]:
         return await self._make_request(
             "quote", params={"symbol": symbol}, use_cache=False
-        )
-
-    async def get_aftermarket_quote(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "aftermarket-quote", params={"symbol": symbol}, use_cache=False
         )
 
     async def get_stock_price_change(self, symbol: str) -> List[Dict]:
@@ -662,47 +466,10 @@ class FMPClient:
             "stock-price-change", params={"symbol": symbol}
         )
 
-    # =====================================================================
-    # Batch Operations
-    # =====================================================================
-
-    async def get_batch_profiles(self, symbols: List[str]) -> List[Dict]:
-        """Profiles for multiple symbols.
-
-        Stable does not support CSV-batch on ``/profile``; we fan out one
-        request per symbol in parallel.
-        """
-        results = await asyncio.gather(
-            *(self.get_profile(s) for s in symbols),
-            return_exceptions=True,
-        )
-        flat: List[Dict] = []
-        for r in results:
-            if isinstance(r, Exception):
-                continue
-            if isinstance(r, list):
-                flat.extend(r)
-        return flat
-
     async def get_batch_quotes(self, symbols: List[str]) -> List[Dict]:
         return await self._make_request(
             "batch-quote", params={"symbols": ",".join(symbols)}
         )
-
-    async def get_batch_market_cap(self, symbols: List[str]) -> List[Dict]:
-        return await self._make_request(
-            "market-capitalization-batch", params={"symbols": ",".join(symbols)}
-        )
-
-    # =====================================================================
-    # News & Press Releases
-    # =====================================================================
-
-    async def get_fmp_articles(self, limit: int = 10, page: int = 0) -> List[Dict]:
-        result = await self._make_request(
-            "fmp-articles", params={"limit": limit, "page": page}
-        )
-        return result[:limit] if isinstance(result, list) else result
 
     async def get_general_news(self, limit: int = 10, page: int = 0) -> List[Dict]:
         result = await self._make_request(
@@ -730,70 +497,9 @@ class FMPClient:
         result = await self._make_request("news/stock", params=params)
         return result[:limit] if isinstance(result, list) else result
 
-    async def get_press_releases(
-        self, symbol: str, limit: int = 10, page: int = 0
-    ) -> List[Dict]:
-        result = await self._make_request(
-            "news/press-releases",
-            params={"symbols": symbol, "limit": limit, "page": page},
-        )
-        return result[:limit] if isinstance(result, list) else result
-
-    # =====================================================================
-    # Hot lists
-    # =====================================================================
-
-    async def get_biggest_losers(self, limit: int = 50) -> List[Dict]:
-        result = await self._make_request("biggest-losers")
-        return result[:limit] if isinstance(result, list) else result
-
-    async def get_most_actives(self, limit: int = 50) -> List[Dict]:
-        result = await self._make_request("most-actives")
-        return result[:limit] if isinstance(result, list) else result
-
-    async def get_biggest_gainers(self, limit: int = 50) -> List[Dict]:
-        result = await self._make_request("biggest-gainers")
-        return result[:limit] if isinstance(result, list) else result
-
-    # =====================================================================
-    # Company Screener
-    # =====================================================================
-
     async def get_company_screener(self, **filters) -> List[Dict]:
         params = {k: v for k, v in filters.items() if v is not None}
         return await self._make_request("company-screener", params=params)
-
-    # =====================================================================
-    # Technical Indicators
-    # =====================================================================
-
-    async def get_sma(
-        self,
-        symbol: str,
-        period_length: int,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
-        timeframe: str = "1day",
-    ) -> List[Dict]:
-        if from_date is None:
-            from_date = (_today_utc() - timedelta(days=500)).isoformat()
-        elif isinstance(from_date, date):
-            from_date = from_date.isoformat()
-        if to_date is None:
-            to_date = _today_utc().isoformat()
-        elif isinstance(to_date, date):
-            to_date = to_date.isoformat()
-
-        return await self._make_request(
-            "technical-indicators/sma",
-            params={
-                "symbol": symbol,
-                "periodLength": period_length,
-                "timeframe": timeframe,
-                "from": from_date,
-                "to": to_date,
-            },
-        )
 
     async def get_technical_indicator(
         self,
@@ -806,12 +512,8 @@ class FMPClient:
     ) -> List[Dict]:
         if from_date is None:
             from_date = (_today_utc() - timedelta(days=500)).isoformat()
-        elif isinstance(from_date, date):
-            from_date = from_date.isoformat()
         if to_date is None:
             to_date = _today_utc().isoformat()
-        elif isinstance(to_date, date):
-            to_date = to_date.isoformat()
 
         return await self._make_request(
             f"technical-indicators/{indicator}",
@@ -824,10 +526,6 @@ class FMPClient:
             },
         )
 
-    # =====================================================================
-    # Historical Price Data
-    # =====================================================================
-
     async def get_stock_price(
         self,
         symbol: str,
@@ -837,14 +535,10 @@ class FMPClient:
         if from_date is None:
             end = _today_utc()
             if to_date:
-                end = min(end, date.fromisoformat(str(to_date)[:10]))
+                end = min(end, date.fromisoformat(to_date[:10]))
             from_date = (end - timedelta(days=500)).isoformat()
-        elif isinstance(from_date, date):
-            from_date = from_date.isoformat()
         if to_date is None:
             to_date = _today_utc().isoformat()
-        elif isinstance(to_date, date):
-            to_date = to_date.isoformat()
 
         rows = await self._make_request(
             "historical-price-eod/full",
@@ -926,10 +620,6 @@ class FMPClient:
     ) -> List[Dict]:
         return await self.get_intraday_chart(symbol, interval, from_date, to_date)
 
-    # =====================================================================
-    # Stock Search
-    # =====================================================================
-
     async def search_stocks(self, query: str, limit: int = 50) -> List[Dict]:
         """Search across symbols AND company names, up to *limit* from each.
 
@@ -970,10 +660,6 @@ class FMPClient:
         if failure is not None:
             raise PartialSearch(rows) if rows else failure
         return rows
-
-    # =====================================================================
-    # Macro & Economic Data
-    # =====================================================================
 
     async def get_economic_indicators(
         self, name: str, limit: int = 50, *, from_date: str | None = None, to_date: str | None = None
