@@ -29,6 +29,7 @@ from src.server.services.egress.execution_token import (
 from src.server.services.egress.relay import open_upstream, prepare_relay
 from src.server.services.egress.relay_jwt import RelayClaims
 from src.server.services.mcp_oauth.lifecycle import AccessToken
+from tests.unit.server.app.test_egress_relay import _guard_lines
 
 #: The order gate is finance's, and with no finance a brokerage's host is refused.
 pytestmark = pytest.mark.pack("finance")
@@ -38,12 +39,6 @@ pytestmark = pytest.mark.pack("finance")
 def _fresh_refusal_log(monkeypatch):
     monkeypatch.setattr("src.utils.refusals._seen", {})
 
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 SECRET = "unit-test-relay-secret-0000000000"
 OTHER_SECRET = "unit-test-relay-secret-1111111111"

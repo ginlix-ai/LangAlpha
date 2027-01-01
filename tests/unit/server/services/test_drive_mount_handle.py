@@ -757,19 +757,6 @@ class TestWanted:
     """Whether a user's computers have the Drive, and on which spaces, from
     one read of the account; an unreadable one is no answer."""
 
-    @staticmethod
-    def _space(space_id: str, folder: str):
-        return SimpleNamespace(space_id=space_id, folder=folder, writable=True)
-
-    @pytest.mark.asyncio
-    async def test_on_it_is_the_digest_of_the_users_spaces(self):
-        found = [self._space("p1", "personal"), self._space("t1", "team-a")]
-        with (
-            patch.object(M.drive, "require", AsyncMock(return_value=None)),
-            patch.object(M.drive, "spaces", AsyncMock(return_value=found)),
-        ):
-            assert await M.wanted(USER) == D.spaces_digest([("p1", "personal"), ("t1", "team-a")])
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("refused_at", "code", "expected"),

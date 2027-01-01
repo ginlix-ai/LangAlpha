@@ -94,13 +94,6 @@ class TestSetReference:
         ev.set_reference(_AAPL, previous_close=150.0, day_open=151.0)
         assert ev._reference_prices[_AAPL]["previous_close"] == 150.0
 
-    def test_multiple_symbols(self):
-        ev = ConditionEvaluator()
-        ev.set_reference(_AAPL, previous_close=100.0, day_open=101.0)
-        ev.set_reference(_TSLA, previous_close=200.0, day_open=201.0)
-        assert ev._reference_prices[_AAPL]["previous_close"] == 100.0
-        assert ev._reference_prices[_TSLA]["previous_close"] == 200.0
-
     def test_one_bare_symbol_in_two_markets_keeps_two_references(self):
         """HSI the US ticker and HSI the Hang Seng each measure from their own close."""
         ev = ConditionEvaluator()

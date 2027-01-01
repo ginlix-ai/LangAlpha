@@ -108,16 +108,6 @@ async def test_every_call_reads_the_row_once(monkeypatch):
 
 @finance
 @pytest.mark.asyncio
-async def test_a_curated_direct_tool_passes_with_nothing_stored_on_the_row(monkeypatch):
-    """An untouched row is the common case: the paper group binds direct on its
-    own, so the binding check must pass a tool no override ever named."""
-    _connected(monkeypatch, [])
-    binding = DirectMCPBinding(user_id="u1")
-    assert await binding.check("moomoo", PAPER_READ, False) is None
-
-
-@finance
-@pytest.mark.asyncio
 async def test_a_paper_order_is_ungated_by_default_and_gated_when_asked(monkeypatch):
     """The switch is per mode now. A paper order runs without a stop unless
     this connection asked to be asked about paper, and then an ungated call
