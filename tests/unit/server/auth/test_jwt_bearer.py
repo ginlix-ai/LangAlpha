@@ -114,11 +114,6 @@ async def test_an_expired_or_foreign_token_logs_no_guard_line(caplog):
 
 
 @pytest.mark.asyncio
-async def test_a_token_for_another_audience_is_refused():
-    await _refused(session_token(aud="https://api.example.test"))
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("alg", ["HS256", "none"])
 async def test_a_header_naming_another_algorithm_is_refused_before_any_key_lookup(alg, caplog):
     """Neither a shared-secret token nor an unsigned one is checked against

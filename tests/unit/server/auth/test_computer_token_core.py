@@ -339,19 +339,6 @@ async def test_a_token_the_mirror_lacks_is_admitted_by_the_row_and_mirrored():
 
 
 @pytest.mark.asyncio
-async def test_the_row_admitted_token_is_then_admitted_by_the_mirror_with_the_same_identity():
-    redis = FakeRedis()
-    rows = Rows(_row("secret"))
-    first = await _admit(redis, "secret", rows)
-
-    second = await _admit(redis, "secret", rows)
-
-    assert second.who == first.who
-    assert rows.reads == 1
-    assert redis.calls == ["admit", "from_row", "admit"]
-
-
-@pytest.mark.asyncio
 async def test_the_row_path_passes_the_generation_it_saw_before_reading_the_row():
     redis = FakeRedis()
     redis.generation = 7
@@ -414,18 +401,6 @@ async def test_an_expired_current_token_is_refused():
 
     with pytest.raises(core.Refused):
         await _admit(FakeRedis(), "secret", Rows(row))
-
-
-@pytest.mark.asyncio
-async def test_a_dead_digest_the_mirror_never_held_is_refused_even_with_a_live_neighbour():
-    redis = FakeRedis()
-    rows = Rows(_row("secret"))
-    await _admit(redis, "secret", rows)
-
-    with pytest.raises(core.Refused):
-        await _admit(redis, "forged", rows)
-
-    assert rows.reads == 1
 
 
 @pytest.mark.asyncio

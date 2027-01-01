@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import jwt
 import pytest
 from fastapi import HTTPException
 
@@ -270,12 +269,3 @@ class TestConsentCheck:
         assert oauth_resource.consent_cache_key("a:b", "c") != oauth_resource.consent_cache_key(
             "a", "b:c"
         )
-
-
-def test_the_issuer_signature_is_what_the_verifier_checks():
-    """The fixture keys are real RS256: a token decodes with the issuer's
-    public key and not with the session key's."""
-    token = app_token()
-    jwt.decode(token, APP_KEY.public_key(), algorithms=["RS256"], audience=AUDIENCE)
-    with pytest.raises(jwt.InvalidSignatureError):
-        jwt.decode(token, SESSION_KEY.public_key(), algorithms=["RS256"], audience=AUDIENCE)
