@@ -325,7 +325,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                 artifact: event.artifact,
                 status: event.status,
               },
-              pairState,
               setMessages: setMessagesCompat,
             });
             return;

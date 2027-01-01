@@ -862,7 +862,6 @@ export function useChatMessages(
     renderedInterruptIdsRef,
     pendingAnalystBackfillRef,
     historyLoadingRef,
-    historyLoadedKeyRef,
     historyHasUnresolvedInterruptRef,
     unresolvedHistoryInterruptRef,
     lastRenderedTurnIndexRef,

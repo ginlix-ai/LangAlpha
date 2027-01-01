@@ -15,7 +15,6 @@ import { threadOpening, threadReplayed } from '@/lib/threadOpenTiming';
 import type { AssistantMessage } from '@/types/chat';
 import type { ForkDividerEvent } from '@/types/api';
 import { replayThreadHistory } from '../../utils/api';
-import { setStoredThreadId } from '../../hooks/utils/threadStorage';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 import {
@@ -35,13 +34,13 @@ import {
   handleHistorySteeringDelivered,
   handleHistoryTaskArtifactStatus,
   handleHistoryError,
-  isSubagentHistoryEvent,
 } from './historyHandlers';
 import type {
   SSEEvent, HistoryInterruptInfo, SubagentHistoryData, PairState,
 } from '../types';
 import { foldTaskArtifact } from '../subagents/taskArtifactHistory';
 import { taskRunFromWire } from '../subagents/taskRuns';
+import { isTaskAgentId } from '../../utils/agentId';
 import { createApprovalEvidence, recordApprovalEvidence } from '../interrupts/claims';
 import { projectHistoryInterrupt } from '../interrupts/fromHistoryEvent';
 import type { HistoryRuntime } from '../runtime';
@@ -133,7 +132,7 @@ export async function loadConversationHistory(
     rt.setMessageError(null);
 
     // Reset history-tracking state so a re-replay (e.g. after a failed
-    // reconnect → rt.setReloadTrigger increment) starts from a clean slate.
+    // reconnect → setReloadTrigger increment) starts from a clean slate.
     // Without this, the bubble-creation handlers in historyEventHandlers
     // would re-insert bubbles atop the prior load's bubbles. With the
     // newly deterministic bubble ids (`history-{role}-{pairIndex}`), the
@@ -164,8 +163,8 @@ export async function loadConversationHistory(
     const assistantMessagesByPair = new Map<number, string>(); // Map<turn_index, assistantMessageId>
     const pairStateByPair = new Map<number, PairState>(); // Map<turn_index, { contentOrderCounter, reasoningId, toolCallId }>
 
-    // Track the currently active pair for artifacts (which don't have turn_index)
-    // This ensures artifacts get the correct chronological order
+    // The pair the replay is in, for a frame with no turn_index of its own (an
+    // interrupt at the thread's tip)
     let currentActivePairIndex: number | null = null;
     let currentActivePairState: PairState | null | undefined = null;
 
@@ -284,7 +283,7 @@ export async function loadConversationHistory(
       }
 
       // Check if this is a subagent event - filter it out from main chat view
-      const isSubagent = isSubagentHistoryEvent(event as Record<string, unknown>);
+      const isSubagent = isTaskAgentId(event.agent);
 
       // Update current active pair when we see an event with turn_index
       if (hasPairIndex) {
@@ -430,26 +429,18 @@ export async function loadConversationHistory(
       // Handle subagent events - store them separately, don't process in main chat
       if (isSubagent) {
         // With task:{task_id} format, the agent field IS the task key
-        const taskId = event.agent;
+        const taskId = event.agent as string;
 
-        if (taskId) {
-          // Initialize subagent history storage if needed
-          if (!subagentHistoryByTaskId.has(taskId)) {
-            subagentHistoryByTaskId.set(taskId, {
-              messages: [],
-              events: [],
-            });
-          }
-
-          const subagentHistory = subagentHistoryByTaskId.get(taskId)!;
-          // Store the event for later processing
-          subagentHistory.events.push(event);
-        } else {
-          console.warn('[History] Subagent event without agent field:', {
-            eventType,
-            agent: event.agent,
+        // Initialize subagent history storage if needed
+        if (!subagentHistoryByTaskId.has(taskId)) {
+          subagentHistoryByTaskId.set(taskId, {
+            messages: [],
+            events: [],
           });
         }
+
+        // Store the event for later processing
+        subagentHistoryByTaskId.get(taskId)!.events.push(event);
 
         // Don't process subagent events in main chat view
         return;
@@ -586,92 +577,41 @@ export async function loadConversationHistory(
       if (eventType === 'artifact') {
         const artifactType = event.artifact_type;
         const steps = readPlanSteps(artifactType, event.payload);
-        if (steps) {
-          // Artifacts in history replay have turn_index - use it!
-          if (hasPairIndex) {
-            const pairIndex = event.turn_index!;
-            // Update active pair tracking
-            currentActivePairIndex = pairIndex;
-            currentActivePairState = pairStateByPair.get(pairIndex);
+        if (steps && hasPairIndex) {
+          const pairIndex = event.turn_index!;
+          // Update active pair tracking
+          currentActivePairIndex = pairIndex;
+          currentActivePairState = pairStateByPair.get(pairIndex);
 
-            const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
-            const pairState = pairStateByPair.get(pairIndex);
+          const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
+          const pairState = pairStateByPair.get(pairIndex);
 
-            if (!currentAssistantMessageId || !pairState) {
-              console.warn('[History] Received artifact for unknown turn_index:', pairIndex);
-              return;
-            }
-
-            applyPlanSnapshot(setMessagesForHandlers, currentAssistantMessageId, steps, eventOrder(event, () => ++pairState.contentOrderCounter));
-          } else {
-            // Fallback: artifacts without turn_index (shouldn't happen in history, but handle gracefully)
-            console.warn('[History] Artifact without turn_index, using active pair fallback');
-            let targetAssistantMessageId = null;
-            let targetPairState = null;
-
-            if (currentActivePairIndex !== null && currentActivePairState) {
-              targetAssistantMessageId = assistantMessagesByPair.get(currentActivePairIndex);
-              targetPairState = currentActivePairState;
-            } else if (assistantMessagesByPair.size > 0) {
-              const pairIndices = Array.from(assistantMessagesByPair.keys()).sort((a, b) => b - a);
-              const lastPairIndex = pairIndices[0];
-              targetAssistantMessageId = assistantMessagesByPair.get(lastPairIndex);
-              targetPairState = pairStateByPair.get(lastPairIndex);
-            }
-
-            if (targetAssistantMessageId && targetPairState) {
-              const pair = targetPairState;
-              applyPlanSnapshot(setMessagesForHandlers, targetAssistantMessageId, steps, eventOrder(event, () => ++pair.contentOrderCounter));
-            }
+          if (!currentAssistantMessageId || !pairState) {
+            console.warn('[History] Received artifact for unknown turn_index:', pairIndex);
+            return;
           }
+
+          applyPlanSnapshot(setMessagesForHandlers, currentAssistantMessageId, steps, eventOrder(event, () => ++pairState.contentOrderCounter));
         }
-        if (artifactType === 'html_widget') {
+        if (artifactType === 'html_widget' && hasPairIndex) {
           const payload = (event.payload || {}) as unknown as HtmlWidgetData;
+          const pairIndex = event.turn_index!;
+          currentActivePairIndex = pairIndex;
+          currentActivePairState = pairStateByPair.get(pairIndex);
 
-          if (hasPairIndex) {
-            const pairIndex = event.turn_index!;
-            currentActivePairIndex = pairIndex;
-            currentActivePairState = pairStateByPair.get(pairIndex);
+          const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
+          const pairState = pairStateByPair.get(pairIndex);
 
-            const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
-            const pairState = pairStateByPair.get(pairIndex);
-
-            if (currentAssistantMessageId && pairState) {
-              handleHistoryHtmlWidget({
-                assistantMessageId: currentAssistantMessageId,
-                artifactType: artifactType as string,
-                artifactId: event.artifact_id as string,
-                payload: payload as HtmlWidgetData | null,
-                pairState,
-                setMessages: setMessagesForHandlers,
-                eventId: event._eventId as number | undefined,
-              });
-            }
-          } else {
-            let targetAssistantMessageId = null;
-            let targetPairState = null;
-
-            if (currentActivePairIndex !== null && currentActivePairState) {
-              targetAssistantMessageId = assistantMessagesByPair.get(currentActivePairIndex);
-              targetPairState = currentActivePairState;
-            } else if (assistantMessagesByPair.size > 0) {
-              const pairIndices = Array.from(assistantMessagesByPair.keys()).sort((a, b) => b - a);
-              const lastPairIndex = pairIndices[0];
-              targetAssistantMessageId = assistantMessagesByPair.get(lastPairIndex);
-              targetPairState = pairStateByPair.get(lastPairIndex);
-            }
-
-            if (targetAssistantMessageId && targetPairState) {
-              handleHistoryHtmlWidget({
-                assistantMessageId: targetAssistantMessageId,
-                artifactType: artifactType as string,
-                artifactId: event.artifact_id as string,
-                payload: payload as HtmlWidgetData | null,
-                pairState: targetPairState,
-                setMessages: setMessagesForHandlers,
-                eventId: event._eventId as number | undefined,
-              });
-            }
+          if (currentAssistantMessageId && pairState) {
+            handleHistoryHtmlWidget({
+              assistantMessageId: currentAssistantMessageId,
+              artifactType: artifactType as string,
+              artifactId: event.artifact_id as string,
+              payload: payload as HtmlWidgetData | null,
+              pairState,
+              setMessages: setMessagesForHandlers,
+              eventId: event._eventId as number | undefined,
+            });
           }
         }
         if (artifactType === 'task') {
@@ -803,7 +743,6 @@ export async function loadConversationHistory(
         applyHistoryToolResult({
           event,
           assistantMessageId: currentAssistantMessageId,
-          pairState,
           pending: pendingHistoryInterrupts,
           setMessages: rt.setMessages,
         });
@@ -816,24 +755,6 @@ export async function loadConversationHistory(
           currentActivePairIndex, assistantMessagesByPair, pairStateByPair, pendingHistoryInterrupts, evidence,
         });
         return;
-      }
-
-      // Handle replay_done event (final event)
-      if (eventType === 'replay_done') {
-        if (event.thread_id && event.thread_id !== rt.threadId && event.thread_id !== '__default__') {
-          rt.setThreadId(event.thread_id);
-          setStoredThreadId(rt.workspaceId, event.thread_id);
-        }
-      } else if (eventType === 'credit_usage') {
-        // credit_usage indicates the end of one conversation pair — no-op boundary marker
-      } else if (!eventType) {
-        // Fallback: Handle events without event type
-        if (event.thread_id && !hasRole && !contentType) {
-          if (event.thread_id !== rt.threadId && event.thread_id !== '__default__') {
-            rt.setThreadId(event.thread_id);
-            setStoredThreadId(rt.workspaceId, event.thread_id);
-          }
-        }
       }
     };
       const result = await replayThreadHistory(threadIdToUse, onEvent, {
@@ -935,12 +856,9 @@ export async function loadConversationHistory(
   } catch (error: unknown) {
     if (olderPage) throw error;
     console.error('[History] Error loading conversation history:', error);
-    // Only show error if it's not a 404 (404 is expected for new threads).
-    // 404 still counts as a successful "no prior history" load — caller can
-    // safely mark the idempotency key.
-    const errMsg = (error as Error).message || '';
-    const isNotFound = errMsg.includes('404');
-    if (errMsg && !isNotFound) {
+    // A brand-new thread's 404 never gets here: the replay above takes it as a
+    // load with no history.
+    if ((error as Error).message) {
       // A dropped link surfaces here as the browser's own string — "Failed to
       // fetch", "Load failed" — which we then render in red as if the request
       // were rejected. It was not: the turn is usually still running and the
@@ -954,8 +872,8 @@ export async function loadConversationHistory(
     }
     // Set with the flag below, so the render that ends the load says whether
     // the transcript it left is the thread or what a failure stripped.
-    rt.setHistoryLoadFailed(!isNotFound);
-    reveal(isNotFound);
-    return isNotFound;
+    rt.setHistoryLoadFailed(true);
+    reveal(false);
+    return false;
   }
 }

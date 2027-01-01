@@ -16,8 +16,7 @@
  * - Ports carry the data plane (state, setters, refs, render-current props).
  *   Cross-lane orchestration callbacks (insertNotification, attachSubagentMux,
  *   releaseStreamOwnership, …) join a port only when the carve that settles
- *   their post-move signature lands; RecoveryRuntime joins with the
- *   recovery/ownership seam.
+ *   their post-move signature lands.
  *
  * Freshness classes (every field is exactly one; keep the labels current):
  * - stable:         identity fixed for the hook's lifetime — setState setters
@@ -84,8 +83,7 @@ export interface SubagentRuntime {
 
 /**
  * History lane (carve B): loadConversationHistory replay. Owns the replay
- * guards (historyLoadingRef / historyLoadedKeyRef move together with the
- * StrictMode guard) and the replay-scoped cursors.
+ * guard (historyLoadingRef) and the replay-scoped cursors.
  */
 export interface HistoryRuntime {
   // render-current
@@ -96,7 +94,6 @@ export interface HistoryRuntime {
   setMessages: SetMessages;
   setIsLoadingHistory: React.Dispatch<React.SetStateAction<boolean>>;
   setHistoryLoadFailed: React.Dispatch<React.SetStateAction<boolean>>;
-  setIsCompacting: (value: string | false) => void;
   setMessageError: React.Dispatch<React.SetStateAction<string | StructuredError | null>>;
   setFallbackSuggestion: React.Dispatch<React.SetStateAction<FallbackSuggestion | null>>;
   setThreadModels: React.Dispatch<React.SetStateAction<string[]>>;
@@ -104,12 +101,9 @@ export interface HistoryRuntime {
   /** Where a fork's borrowed turns end, as the replay of the page holding
    *  the line said; null on a page without it. */
   setForkDivider: React.Dispatch<React.SetStateAction<ForkDividerEvent | null>>;
-  setReloadTrigger: React.Dispatch<React.SetStateAction<number>>;
-  setThreadId: React.Dispatch<React.SetStateAction<string>>;
   // stable containers, ref-current reads — owned by this lane
   historyLoadingRef: Ref<boolean>;
   replayedRunIdsRef: Ref<string[]>;
-  historyLoadedKeyRef: Ref<string | null>;
   historyHasUnresolvedInterruptRef: Ref<boolean>;
   unresolvedHistoryInterruptRef: Ref<HistoryInterruptInfo[]>;
   lastRenderedTurnIndexRef: Ref<number | null>;

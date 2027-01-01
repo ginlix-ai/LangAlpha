@@ -7,7 +7,6 @@
  */
 
 export {
-  isSubagentHistoryEvent,
   handleHistoryUserMessage,
   handleHistoryReasoningSignal,
   handleHistoryReasoningContent,
