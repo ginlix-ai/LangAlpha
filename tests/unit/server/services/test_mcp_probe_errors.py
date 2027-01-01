@@ -158,7 +158,7 @@ def test_scrub_leaves_values_too_short_to_be_a_key_alone() -> None:
 
 @pytest.mark.asyncio
 async def test_probe_remote_server_scrubs_an_echoed_credential(monkeypatch) -> None:
-    async def _probe(url, headers, *, credential, timeout_s, secrets):
+    async def _probe(url, headers, **_):
         # The shape of a server that quotes the header it refused.
         return ProbeOutcome(
             ok=False,
@@ -414,3 +414,39 @@ async def test_a_retry_that_runs_out_of_budget_reports_how_the_first_try_failed(
     assert len(calls) == 2
     assert outcome.ok is False
     assert outcome.error == f"discovery failed: {_describe(first, 'https://mcp.example.com/mcp')}"
+
+
+@pytest.mark.asyncio
+async def test_a_bounded_probe_reports_how_the_first_try_failed(monkeypatch) -> None:
+    """The ceiling around the probe shares its budget, and must not cut it off
+    before it can say why the first dial failed."""
+    import asyncio
+
+    first = httpx2.ConnectError("connection refused")
+    _preflight_sequence(monkeypatch, first, lambda: asyncio.sleep(10))
+
+    outcome = await mcp_probe.bounded_probe("https://mcp.example.com/mcp", {}, timeout_s=0.2)
+
+    assert outcome.error == f"discovery failed: {_describe(first, 'https://mcp.example.com/mcp')}"
+
+
+@pytest.mark.asyncio
+async def test_the_wait_for_a_slot_comes_out_of_the_probes_budget(monkeypatch) -> None:
+    import asyncio
+
+    gate = asyncio.Semaphore(0)
+    monkeypatch.setattr(mcp_probe, "_gate", gate)
+    deadlines: list[float] = []
+
+    async def probed(_url, _headers, *, deadline, **_):
+        deadlines.append(deadline)
+        return _ANSWERED
+
+    monkeypatch.setattr(mcp_probe, "probe_remote_server", probed)
+    asked = asyncio.get_running_loop().time()
+    probe = asyncio.create_task(mcp_probe.bounded_probe("https://mcp.example.com/mcp", timeout_s=30))
+    await asyncio.sleep(0.2)
+    gate.release()
+
+    assert await probe is _ANSWERED
+    assert deadlines == [pytest.approx(asked + 30, abs=0.15)]

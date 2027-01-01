@@ -324,7 +324,7 @@ async def test_background_discovery_shares_the_process_wide_probe_ceiling(
     dialled: list[str] = []
     release = asyncio.Event()
 
-    async def _probe(url, headers=None, *, timeout_s, credential=None, vault_values=()):
+    async def _probe(url, headers=None, **_):
         dialled.append(url)
         await release.wait()
         return mcp_probe.ProbeOutcome(ok=True, auth="none")
@@ -360,7 +360,7 @@ async def test_background_discovery_cannot_fill_the_ceiling(monkeypatch):
     dialled: list[str] = []
     release = asyncio.Event()
 
-    async def _probe(url, headers=None, *, timeout_s, credential=None, vault_values=()):
+    async def _probe(url, headers=None, **_):
         dialled.append(url)
         await release.wait()
         return mcp_probe.ProbeOutcome(ok=True, auth="none")
