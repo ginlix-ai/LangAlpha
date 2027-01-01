@@ -196,6 +196,9 @@ class DataTokenSweeper(JitteredSweeper):
         await self._settle_revocations()
         written = 0
         for _ in range(SWEEP_MAX_PAGES):
+            # A claimed row waits out its retry, so a stopping pass takes none.
+            if self._stop_event.is_set():
+                break
             rows = await db.claim_due(
                 refresh_below=data_tokens.REFRESH_BELOW,
                 retry_after=RETRY_AFTER,
@@ -225,6 +228,8 @@ class DataTokenSweeper(JitteredSweeper):
         from src.server.services import data_tokens
 
         for _ in range(SWEEP_MAX_PAGES):
+            if self._stop_event.is_set():
+                return
             owed = await db.claim_revocations(
                 retry_after=REVOKE_RETRY_AFTER, limit=SWEEP_BATCH_LIMIT
             )
