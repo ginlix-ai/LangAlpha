@@ -58,7 +58,7 @@ def _agentmd_kwargs(monkeypatch, stack) -> dict:
         return real(name, **kwargs)
 
     monkeypatch.setattr(baseline, "render_template", spy)
-    stack.baseline._render_block(
+    stack.baseline._render_sections(
         BaselineEpoch(agent_md=FileEntry(path="/agent.md"), stored=True)
     )
     return seen

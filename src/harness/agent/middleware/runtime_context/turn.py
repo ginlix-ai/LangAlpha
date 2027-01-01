@@ -59,7 +59,6 @@ from harness.agent.middleware.runtime_context.durable import (
     rows_in_view,
 )
 from harness.agent.middleware.runtime_context.state import STATE_BASELINE, state_get
-# BUILT_IN_SURFACES is also read from here by callers outside this package.
 from harness.agent.middleware.runtime_context.surface import (
     BUILT_IN_SURFACES,
     Surface,

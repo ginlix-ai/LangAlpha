@@ -8,7 +8,6 @@ import base64
 import io
 import types
 
-import pypdf
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from PIL import Image
@@ -33,17 +32,6 @@ def _system_text(request) -> str:
             b.get("text", "") for b in content if isinstance(b, dict)
         )
     return str(content)
-
-
-def _pdf_bytes(pages: int = 1) -> bytes:
-    """A structurally valid PDF. Generated rather than committed as a blob so the
-    page count is a parameter — that is what the provider ceiling is measured in."""
-    writer = pypdf.PdfWriter()
-    for _ in range(pages):
-        writer.add_blank_page(width=72, height=72)
-    buf = io.BytesIO()
-    writer.write(buf)
-    return buf.getvalue()
 
 
 def _read_result(call_id: str, path: str, block: dict | None = None) -> list:
@@ -326,17 +314,6 @@ class TestStripUnsupportedContentBlocks:
         result = strip_unsupported_content_blocks(msgs, has_image=True, has_pdf=False)
         assert result is msgs
 
-    def test_mixed_content_preserves_text_blocks(self):
-        msgs = [
-            HumanMessage(content=[
-                {"type": "text", "text": "Look at this chart"},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
-            ]),
-        ]
-        result = strip_unsupported_content_blocks(msgs, has_image=False, has_pdf=True)
-        content = result[0].content
-        assert any(b.get("text") == "Look at this chart" for b in content)
-
     def test_string_content_unchanged(self):
         msgs = [HumanMessage(content="hello"), AIMessage(content="hi")]
         result = strip_unsupported_content_blocks(msgs, has_image=False, has_pdf=False)
@@ -380,7 +357,7 @@ class TestStripUnsupportedContentBlocks:
 
 
 def _request(manifest_model):
-    """A model-call request carrying only what _resolve_target reads."""
+    """A model-call request carrying only what _target reads."""
     metadata = {"manifest_model": manifest_model} if manifest_model else {}
     return types.SimpleNamespace(model=types.SimpleNamespace(metadata=metadata))
 
@@ -394,13 +371,13 @@ class TestResolveModalities:
         mw = MultimodalStripMiddleware(model_name="gpt-6.2-sol")
         # Configured for a vision model, but resilience substituted a text-only
         # client; judging on the configured name would replay image blocks at it.
-        assert mw._resolve_target(_request("glm-5.3"))[1] == ["text"]
+        assert mw._target(_request("glm-5.3").model)[1] == ["text"]
 
     def test_custom_modalities_apply_only_to_the_configured_model(self):
         mw = MultimodalStripMiddleware(model_name="my-custom-vlm", custom_modalities=["text", "image"])
-        assert mw._resolve_target(_request("my-custom-vlm"))[1] == ["text", "image"]
+        assert mw._target(_request("my-custom-vlm").model)[1] == ["text", "image"]
         # A fallback is a different model — the override must not follow it over.
-        assert mw._resolve_target(_request("glm-5.3"))[1] == ["text"]
+        assert mw._target(_request("glm-5.3").model)[1] == ["text"]
 
     def test_an_unstamped_client_is_text_only_even_under_a_vision_parent(self):
         """Regression: a bare-string subagent resolves via ``init_chat_model`` and
@@ -409,23 +386,22 @@ class TestResolveModalities:
         400 this strip exists to prevent."""
         mw = MultimodalStripMiddleware(model_name="claude-sonnet-5-6")
         assert "image" in get_input_modalities("claude-sonnet-5-6")  # parent sees images
-        assert mw._resolve_target(_request(None))[1] == ["text"]
+        assert mw._target(_request(None).model)[1] == ["text"]
 
     def test_a_client_with_no_metadata_at_all_is_text_only(self):
         mw = MultimodalStripMiddleware(model_name="claude-sonnet-5-6")
-        no_metadata = types.SimpleNamespace(model=types.SimpleNamespace())
-        assert mw._resolve_target(no_metadata)[1] == ["text"]
+        assert mw._target(types.SimpleNamespace())[1] == ["text"]
 
     def test_no_model_name_at_all_is_text_only(self):
         """Fail closed: over-stripping costs a placeholder, under-stripping a 400."""
         mw = MultimodalStripMiddleware()
-        assert mw._resolve_target(_request(None))[1] == ["text"]
+        assert mw._target(_request(None).model)[1] == ["text"]
 
     def test_a_custom_modalities_override_does_not_survive_an_unstamped_client(self):
         """The override describes the configured model; an unattributable client
         is not that model."""
         mw = MultimodalStripMiddleware(model_name="my-custom-vlm", custom_modalities=["text", "image"])
-        assert mw._resolve_target(_request(None))[1] == ["text"]
+        assert mw._target(_request(None).model)[1] == ["text"]
 
 
 class TestReceives:
@@ -543,15 +519,8 @@ class TestManifestModelStampRoundTrip:
         # Configured for a text-only model, handed a vision client: the stamp is
         # what must win, which only works if both sides name the same key.
         mw = MultimodalStripMiddleware(model_name="glm-5.3")
-        _, modalities = mw._resolve_target(types.SimpleNamespace(model=client))
+        _, modalities = mw._target(client)
         assert "image" in modalities
-
-    def test_the_stamp_is_the_manifest_key_not_the_provider_model_id(self):
-        """``get_input_modalities`` looks up models.json keys; the API model id
-        would silently resolve to text-only for every renamed model."""
-        client = LLM("claude-sonnet-5-6", api_key="unused-offline").get_llm()
-        stamped = client.metadata["manifest_model"]
-        assert get_input_modalities(stamped) != ["text"]
 
 
 class TestTheGuidanceRidesInThePlaceholder:

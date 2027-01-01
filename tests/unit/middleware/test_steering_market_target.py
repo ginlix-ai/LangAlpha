@@ -21,7 +21,6 @@ from harness.agent.middleware.background_subagent.orchestrator import (
 from harness.agent.middleware.steering import SteeredReport, SteeringMiddleware
 from harness.agent.transcript.classify import (
     MARKET_TARGET_TRIGGER,
-    STEERING_TRIGGER,
     is_steering_trigger,
 )
 from src.server.services.report_back.steer import SteeredReportInbox
@@ -202,7 +201,7 @@ async def test_the_users_steering_keeps_the_users_trigger_beside_an_alert():
     assert await _reinvoke(orch, steers=["user"], alert=True) is True
 
     (msg,) = orch.agent.aupdate_state.call_args[0][1]["messages"]
-    assert msg.content == STEERING_TRIGGER
+    assert msg.content == "User sent additional instructions."
 
 
 @pytest.mark.asyncio

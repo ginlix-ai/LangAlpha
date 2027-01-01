@@ -69,13 +69,6 @@ def _consume(task: asyncio.Task[None]) -> None:
         logger.warning("[PROVENANCE] background body write failed", exc_info=True)
 
 
-def _reap(tasks: set[asyncio.Task[None]]) -> None:
-    for task in tuple(tasks):
-        if task.done():
-            tasks.discard(task)
-            _consume(task)
-
-
 def _on_done(tasks: set[asyncio.Task[None]], task: asyncio.Task[None]) -> None:
     tasks.discard(task)
     _consume(task)
@@ -95,7 +88,6 @@ async def schedule_body_write(
     saturated, waits for one in-flight write to drain before scheduling — the only
     inline wait on the common path.
     """
-    _reap(tasks)
     while len(tasks) >= max_tasks:
         done, _ = await asyncio.wait(
             tasks,
@@ -129,7 +121,6 @@ async def drain_body_writes(tasks: set[asyncio.Task[None]]) -> None:
     stop) mid-transaction. Writes scheduled after entry stay tracked for the next
     drain.
     """
-    _reap(tasks)
     pending = tuple(tasks)
     if not pending:
         return
@@ -148,5 +139,3 @@ async def drain_body_writes(tasks: set[asyncio.Task[None]]) -> None:
             BODY_WRITE_WAIT_TIMEOUT,
             len(pending),
         )
-    finally:
-        _reap(tasks)

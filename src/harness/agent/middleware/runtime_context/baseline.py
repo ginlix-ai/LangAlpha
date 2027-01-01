@@ -599,14 +599,6 @@ class BaselineContextMiddleware(AgentMiddleware):
 
     # -- rendering ----------------------------------------------------------
 
-    def _render_block(self, epoch: BaselineEpoch) -> str:
-        """The whole baseline block, in its fixed order.
-
-        Reads the frozen epoch and nothing else, which is what makes the block
-        byte-identical for the life of that epoch.
-        """
-        return block_of(self._render_sections(epoch))
-
     def _render_sections(self, epoch: BaselineEpoch) -> dict[str, str]:
         """Each section of the block, in its fixed order, keyed by what it states.
 

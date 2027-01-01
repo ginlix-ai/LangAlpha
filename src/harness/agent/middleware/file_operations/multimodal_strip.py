@@ -379,16 +379,6 @@ class MultimodalStripMiddleware(AgentMiddleware):
             custom_modalities=config.input_modalities,
         )
 
-    def _resolve_target(self, request: Any) -> tuple[str | None, list[str]]:
-        """Name and modalities of the model this request will actually reach.
-
-        Read off ``request.model`` rather than the configured name so a
-        resilience fallback — or a subagent running its own model — is judged on
-        the client in hand. The name comes back too because the PDF page ceiling
-        is per-model and has to be looked up against the same target.
-        """
-        return self._target(request.model)
-
     def _target(self, model: Any) -> tuple[str | None, list[str]]:
         metadata = getattr(model, "metadata", None)
         stamped = metadata.get("manifest_model") if isinstance(metadata, dict) else None
@@ -438,7 +428,7 @@ class MultimodalStripMiddleware(AgentMiddleware):
         # only arises where injection succeeded, which is a model that can see it.
         messages = order_tool_results_first(request.messages)
 
-        stamped, modalities = self._resolve_target(request)
+        stamped, modalities = self._target(request.model)
         has_image = "image" in modalities
         has_pdf = "pdf" in modalities
         # Looked up even for a fully multimodal target: a model that accepts PDFs

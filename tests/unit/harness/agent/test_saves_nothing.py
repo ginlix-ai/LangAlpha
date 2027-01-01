@@ -105,11 +105,9 @@ async def test_an_oversized_result_is_cut_to_its_start_and_written_nowhere():
 @pytest.mark.parametrize(
     ("answer", "error"),
     [
-        (None, "backend returned None"),
         ([SimpleNamespace(error=None)], None),
         # One answer per file: a refusal in the list is not a save.
         ([SimpleNamespace(error=None), SimpleNamespace(error="no space")], "no space"),
-        (SimpleNamespace(error="gone"), "gone"),
     ],
 )
 def test_an_image_the_backend_refused_is_not_taken_as_saved(answer, error):

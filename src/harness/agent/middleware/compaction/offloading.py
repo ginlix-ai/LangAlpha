@@ -242,10 +242,6 @@ def get_thread_id(thread_id: str | None = None) -> str:
     return f"session_{uuid.uuid4().hex[:8]}"
 
 
-# =============================================================================
-# Base64 content offloading
-# =============================================================================
-
 # Mime type → file extension mapping
 MIME_TO_EXT: dict[str, str] = {
     "image/png": "png",
@@ -301,12 +297,9 @@ def extract_base64_info(block: dict) -> tuple[str, str, str] | None:
     return None
 
 
-def _upload_error(result: Any) -> str | None:
+def _upload_error(result: list[Any]) -> str | None:
     """Why ``aupload_files`` (one answer per file) did not save, or None."""
-    if result is None:
-        return "backend returned None"
-    answers = result if isinstance(result, list) else [result]
-    return next((str(e) for a in answers if (e := getattr(a, "error", None))), None)
+    return next((str(e) for a in result if (e := getattr(a, "error", None))), None)
 
 
 async def aoffload_base64_content(
@@ -374,35 +367,13 @@ async def aoffload_base64_content(
 
                 error_msg = _upload_error(upload_result)
                 if error_msg is not None:
-                    logger.warning(
-                        "Failed to offload base64 block %d of message %s: %s",
-                        idx,
-                        msg_id,
-                        error_msg,
-                    )
-                    # Fall back to simple placeholder
-                    if "pdf" in label:
-                        new_blocks.append({"type": "text", "text": f"[PDF: {label}]"})
-                    else:
-                        new_blocks.append({"type": "text", "text": "[Image]"})
-                    msg_changed = True
-                    continue
+                    raise RuntimeError(error_msg)
 
                 # Success — replace with file path reference
-                if ext == "pdf":
-                    new_blocks.append(
-                        {
-                            "type": "text",
-                            "text": f"[PDF saved to {path} — use Read to view]",
-                        }
-                    )
-                else:
-                    new_blocks.append(
-                        {
-                            "type": "text",
-                            "text": f"[Image saved to {path} — use Read to view]",
-                        }
-                    )
+                kind = "PDF" if ext == "pdf" else "Image"
+                new_blocks.append(
+                    {"type": "text", "text": f"[{kind} saved to {path} — use Read to view]"}
+                )
                 msg_changed = True
                 logger.debug(
                     "Offloaded base64 block %d of message %s to %s", idx, msg_id, path

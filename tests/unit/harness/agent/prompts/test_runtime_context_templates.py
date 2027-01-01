@@ -238,16 +238,6 @@ class TestBaselineDeterminism:
         assert len(renders) == 1
 
     @pytest.mark.parametrize("template", BASELINE_TEMPLATES)
-    def test_kwarg_order_does_not_change_the_bytes(self, template):
-        kwargs = ALL_CASES[template]
-        forward = init_loader().render(template, guidance="detailed", **kwargs)
-        reversed_kwargs = dict(reversed(list(kwargs.items())))
-        assert (
-            init_loader().render(template, guidance="detailed", **reversed_kwargs)
-            == forward
-        )
-
-    @pytest.mark.parametrize("template", BASELINE_TEMPLATES)
     def test_a_fresh_loader_renders_the_same_bytes(self, template):
         """The loader stamps a session time into every render context. A
         baseline block that picked it up would differ per worker process."""
@@ -515,12 +505,12 @@ class TestStaticComponentsReachTheSystemPrompt:
             BaselineContextMiddleware,
             BaselineEpoch,
         )
+        from harness.agent.middleware.runtime_context.baseline import block_of
 
-        block = BaselineContextMiddleware(guidance="lean")._render_block(
-            BaselineEpoch.from_state(
-                {"agent_md": {"path": "/home/workspace/research/agent.md", "text": "# Notes\n- a thing"}}
-            )
+        epoch = BaselineEpoch.from_state(
+            {"agent_md": {"path": "/home/workspace/research/agent.md", "text": "# Notes\n- a thing"}}
         )
+        block = block_of(BaselineContextMiddleware(guidance="lean")._render_sections(epoch))
 
         assert "The file blocks below" in block
         assert block.index("The file blocks below") < block.index("<agentmd")

@@ -65,18 +65,9 @@ class RequestScopedStoreCache:
         self._cache[ck] = item
         return item
 
-    def invalidate(
-        self,
-        namespace: tuple[str, ...],
-        key: str | None = None,
-    ) -> None:
-        """Drop one entry, or every entry under ``namespace`` when ``key`` is None."""
-        if key is None:
-            stale = [ck for ck in self._cache if ck[0] == namespace]
-            for ck in stale:
-                self._cache.pop(ck, None)
-        else:
-            self._cache.pop((namespace, key), None)
+    def invalidate(self, namespace: tuple[str, ...], key: str) -> None:
+        """Drop one entry."""
+        self._cache.pop((namespace, key), None)
 
     def __len__(self) -> int:
         return len(self._cache)
