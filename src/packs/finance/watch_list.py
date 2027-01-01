@@ -38,9 +38,6 @@ def clean_symbols(symbols: list[str] | str | None) -> list[str]:
 
     out: list[str] = []
     for s in symbols or []:
-        # Skip None, dicts, lists; coerce str/int.
-        if s is None or isinstance(s, (dict, list)):
-            continue
         if isinstance(s, (str, int)):
             sym = display_spelling(str(s))
             if sym and _SYMBOL_RE.fullmatch(sym) and sym not in out:

@@ -1,5 +1,5 @@
 # pyright: ignore
-"""Stock screener (FMP) with snake_case -> camelCase parameter mapping."""
+"""Stock screener (FMP)."""
 
 from typing import Optional, Dict, Any, Tuple
 from datetime import datetime, timezone
@@ -25,24 +25,6 @@ _FMP_SECTORS = {
     "consumer discretionary": "Consumer Cyclical",
     "consumer staples": "Consumer Defensive",
     "materials": "Basic Materials",
-}
-
-
-# Mapping from snake_case parameter names to FMP camelCase API params
-_SCREENER_PARAM_MAP = {
-    "market_cap_more_than": "marketCapMoreThan",
-    "market_cap_lower_than": "marketCapLowerThan",
-    "price_more_than": "priceMoreThan",
-    "price_lower_than": "priceLowerThan",
-    "volume_more_than": "volumeMoreThan",
-    "volume_lower_than": "volumeLowerThan",
-    "beta_more_than": "betaMoreThan",
-    "beta_lower_than": "betaLowerThan",
-    "dividend_more_than": "dividendMoreThan",
-    "dividend_lower_than": "dividendLowerThan",
-    "is_etf": "isEtf",
-    "is_fund": "isFund",
-    "is_actively_trading": "isActivelyTrading",
 }
 
 
@@ -123,27 +105,22 @@ async def fetch_stock_screener(
         provider = await get_financial_data_provider()
         financial = provider.financial
 
-        # Build API params with camelCase conversion
-        local_params = {
-            "market_cap_more_than": market_cap_more_than,
-            "market_cap_lower_than": market_cap_lower_than,
-            "price_more_than": price_more_than,
-            "price_lower_than": price_lower_than,
-            "volume_more_than": volume_more_than,
-            "volume_lower_than": volume_lower_than,
-            "beta_more_than": beta_more_than,
-            "beta_lower_than": beta_lower_than,
-            "dividend_more_than": dividend_more_than,
-            "dividend_lower_than": dividend_lower_than,
-            "is_etf": is_etf,
-            "is_fund": is_fund,
-            "is_actively_trading": is_actively_trading,
+        api_params = {
+            "marketCapMoreThan": market_cap_more_than,
+            "marketCapLowerThan": market_cap_lower_than,
+            "priceMoreThan": price_more_than,
+            "priceLowerThan": price_lower_than,
+            "volumeMoreThan": volume_more_than,
+            "volumeLowerThan": volume_lower_than,
+            "betaMoreThan": beta_more_than,
+            "betaLowerThan": beta_lower_than,
+            "dividendMoreThan": dividend_more_than,
+            "dividendLowerThan": dividend_lower_than,
+            "isEtf": is_etf,
+            "isFund": is_fund,
+            "isActivelyTrading": is_actively_trading,
         }
-        api_params = {}
-        for snake_key, value in local_params.items():
-            if value is not None:
-                camel_key = _SCREENER_PARAM_MAP.get(snake_key, snake_key)
-                api_params[camel_key] = value
+        api_params = {k: v for k, v in api_params.items() if v is not None}
 
         # String params pass through directly
         if sector:
