@@ -129,6 +129,15 @@ describe('a post file tab', () => {
     expect(api.getPostFileContent).not.toHaveBeenCalled();
   });
 
+  it('says so when the download offered in place of the file fails', async () => {
+    api.getPostFileLink.mockRejectedValue(notFound());
+    show(tab(file('big.md', 'text/markdown', 40 * 1024 * 1024)));
+    const inBar = screen.getByTestId('post-file-bar');
+    const offered = screen.getAllByRole('button', { name: /Download/ }).filter((b) => !inBar.contains(b));
+    fireEvent.click(offered[0]);
+    await waitFor(() => expect(toast).toHaveBeenCalledExactlyOnceWith({ variant: 'destructive', title: "Couldn't open big.md. Try again." }));
+  });
+
   it('saves to the workspace, says where it went, and opens it from there', async () => {
     api.savePostFile.mockResolvedValue({ path: 'brief (1).md' });
     const h = host();
