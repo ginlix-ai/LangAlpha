@@ -674,6 +674,10 @@ async def _upsert_org_grants(
     }
 
 
+def _keyed(kind: str, granted: dict[str, str]) -> dict[tuple[str, str], str]:
+    return {(kind, subject): grant_id for subject, grant_id in granted.items()}
+
+
 async def sync_egress_grants(
     *,
     user_id: str,
@@ -774,48 +778,42 @@ async def sync_egress_grants(
                 if r.kind == GRANT_KIND_OAUTH_MCP and r.connection_id
             ]
             if connection_ids:
-                granted |= {
-                    (GRANT_KIND_OAUTH_MCP, subject): grant_id
-                    for subject, grant_id in (
-                        await _upsert_oauth_grants(
-                            cur,
-                            user_id=user_id,
-                            workspace_id=workspace_id,
-                            computer_id=computer_id,
-                            connection_ids=connection_ids,
-                        )
-                    ).items()
-                }
+                granted |= _keyed(
+                    GRANT_KIND_OAUTH_MCP,
+                    await _upsert_oauth_grants(
+                        cur,
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        computer_id=computer_id,
+                        connection_ids=connection_ids,
+                    ),
+                )
             server_names = [
                 r.server_name for r in refs if r.kind == GRANT_KIND_HEADER_MCP
             ]
             if server_names:
-                granted |= {
-                    (GRANT_KIND_HEADER_MCP, subject): grant_id
-                    for subject, grant_id in (
-                        await _upsert_header_grants(
-                            cur,
-                            user_id=user_id,
-                            workspace_id=workspace_id,
-                            computer_id=computer_id,
-                            server_names=server_names,
-                        )
-                    ).items()
-                }
+                granted |= _keyed(
+                    GRANT_KIND_HEADER_MCP,
+                    await _upsert_header_grants(
+                        cur,
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        computer_id=computer_id,
+                        server_names=server_names,
+                    ),
+                )
             org_refs = [r for r in refs if isinstance(r, OrgGrantRef)]
             if org_refs:
-                granted |= {
-                    (GRANT_KIND_ORG_MCP, subject): grant_id
-                    for subject, grant_id in (
-                        await _upsert_org_grants(
-                            cur,
-                            user_id=user_id,
-                            workspace_id=workspace_id,
-                            computer_id=computer_id,
-                            refs=org_refs,
-                        )
-                    ).items()
-                }
+                granted |= _keyed(
+                    GRANT_KIND_ORG_MCP,
+                    await _upsert_org_grants(
+                        cur,
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        computer_id=computer_id,
+                        refs=org_refs,
+                    ),
+                )
 
             platform_refs = [
                 r
@@ -823,18 +821,16 @@ async def sync_egress_grants(
                 if r.kind == GRANT_KIND_PLATFORM_MCP and r.destination_url
             ]
             if platform_refs:
-                granted |= {
-                    (GRANT_KIND_PLATFORM_MCP, subject): grant_id
-                    for subject, grant_id in (
-                        await _upsert_platform_grants(
-                            cur,
-                            user_id=user_id,
-                            workspace_id=workspace_id,
-                            computer_id=computer_id,
-                            refs=platform_refs,
-                        )
-                    ).items()
-                }
+                granted |= _keyed(
+                    GRANT_KIND_PLATFORM_MCP,
+                    await _upsert_platform_grants(
+                        cur,
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        computer_id=computer_id,
+                        refs=platform_refs,
+                    ),
+                )
 
             # This project's claims become exactly the granted set. A row is
             # shared by every project on the machine that resolved its
