@@ -29,12 +29,6 @@ def _has_risk_preference(prefs: dict | None) -> bool:
     risk = prefs.get("risk_preference") or {}
     if not isinstance(risk, dict):
         return False
-    # Accept risk_tolerance, tolerance, or any non-empty value
-    for key in ("risk_tolerance", "tolerance"):
-        val = risk.get(key)
-        if val and isinstance(val, str) and val.strip():
-            return True
-    # Fallback: any truthy value in risk_preference
     for v in risk.values():
         if v and isinstance(v, str) and v.strip():
             return True

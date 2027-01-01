@@ -163,10 +163,6 @@ class FeedSubscription:
         self._subscribed_symbols: set[str] = set()
 
     @property
-    def consumer_id(self) -> str:
-        return self._consumer_id
-
-    @property
     def subscribed_symbols(self) -> set[str]:
         return self._subscribed_symbols.copy()
 
@@ -356,24 +352,20 @@ class MarketDataFeed:
     # ─── Upstream WS Communication ──────────────────────────────────
 
     async def _send_subscribe(self, symbols: list[str]) -> None:
-        if not self._ws or not self.is_connected:
-            return
-        try:
-            msg = json.dumps({"action": "subscribe", "symbols": symbols})
-            await self._ws.send(msg)
-            logger.debug("[Feed] Upstream subscribe: %s", symbols)
-        except Exception as e:
-            logger.warning("[Feed] Failed to send subscribe: %s", e)
+        await self._send("subscribe", symbols)
 
     async def _send_unsubscribe(self, symbols: list[str]) -> None:
+        await self._send("unsubscribe", symbols)
+
+    async def _send(self, action: str, symbols: list[str]) -> None:
         if not self._ws or not self.is_connected:
             return
         try:
-            msg = json.dumps({"action": "unsubscribe", "symbols": symbols})
+            msg = json.dumps({"action": action, "symbols": symbols})
             await self._ws.send(msg)
-            logger.debug("[Feed] Upstream unsubscribe: %s", symbols)
+            logger.debug("[Feed] Upstream %s: %s", action, symbols)
         except Exception as e:
-            logger.warning("[Feed] Failed to send unsubscribe: %s", e)
+            logger.warning("[Feed] Failed to send %s: %s", action, e)
 
     # ─── Connection Loop ────────────────────────────────────────────
 

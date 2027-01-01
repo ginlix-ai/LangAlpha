@@ -156,7 +156,6 @@ def _env(env: Env):
             "src.server.services.features.user_feature_enabled",
             new=AsyncMock(return_value=env.feature_on),
         ),
-        patch(f"{CONV}.get_thread_auth_meta", new=AsyncMock(return_value={"user_id": "u-1"})),
         patch(f"{OUTBOX}.extend_job_lease", new=AsyncMock(return_value=True)),
         patch(f"{PARKING}.defer_claimed_job", new=env.defer),
         patch(f"{PARKING}.release_deferred_notifications", new=env.release),

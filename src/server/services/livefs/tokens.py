@@ -23,7 +23,6 @@ limited.
 
 from __future__ import annotations
 
-import logging
 import dataclasses
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -31,8 +30,6 @@ from datetime import UTC, datetime, timedelta
 from src.server.auth import computer_token_core as core
 from src.server.database import livefs_tokens as db
 from src.server.services.livefs import cache
-
-logger = logging.getLogger(__name__)
 
 PREFIX = "lfs1"
 # Rewrite once less than this is left. It has to outlast the longest command

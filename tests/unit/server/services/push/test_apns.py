@@ -43,7 +43,7 @@ class Clock:
 
 def _client(key, handler, clock=None):
     config = ApnsConfig(
-        key_id="KEY123", team_id="TEAM456", private_key=key[0], bundle_ids=("app.x",)
+        key_id="KEY123", team_id="TEAM456", private_key=key[0]
     )
     return ApnsClient(
         config, transport=httpx.MockTransport(handler), clock=clock or Clock()

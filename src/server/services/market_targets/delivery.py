@@ -210,14 +210,7 @@ async def execute_market_target(job: dict) -> None:
             f"{_LOG} Workspace of thread {thread_id} is deleted; dropping {subject}"
         )
         return
-    user_id = payload.get("user_id") or target.get("user_id")
-    if not user_id:
-        meta = await conv_db.get_thread_auth_meta(thread_id)
-        user_id = (meta or {}).get("user_id")
-    if not user_id:
-        logger.warning(f"{_LOG} No owner for thread {thread_id}; dropping {subject}")
-        return
-    user_id = str(user_id)
+    user_id = str(payload.get("user_id") or target["user_id"])
     # Read at delivery, not at arming: the owner may have turned the feature
     # off since, and the wake is a turn they would pay for.
     if not await user_feature_enabled(user_id, "market_watch"):
