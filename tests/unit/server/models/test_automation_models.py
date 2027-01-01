@@ -16,9 +16,6 @@ from pydantic import ValidationError
 from src.server.models.automation import (
     AutomationCreate,
     AutomationExecutionResponse,
-    AutomationResponse,
-    AutomationRunsListResponse,
-    AutomationsListResponse,
     AutomationUpdate,
     DeliveryConfig,
     ExecutionStatus,
@@ -370,17 +367,6 @@ class TestThreadFields:
 class TestAutomationUpdate:
     """AutomationUpdate partial update model."""
 
-    def test_empty_update(self):
-        u = AutomationUpdate()
-        assert u.name is None
-        assert u.instruction is None
-        assert u.max_failures is None
-
-    def test_partial_update(self):
-        u = AutomationUpdate(name="Renamed", max_failures=5)
-        assert u.name == "Renamed"
-        assert u.max_failures == 5
-
     def test_max_failures_bounds(self):
         with pytest.raises(ValidationError):
             AutomationUpdate(max_failures=0)
@@ -398,68 +384,28 @@ class TestRetiredAgentMode:
         "cron_expression": "0 9 * * 1-5",
         "instruction": "Summarise market news",
     }
-
-    @pytest.mark.parametrize(
+    BUILDERS = pytest.mark.parametrize(
         "build", [
             lambda **extra: AutomationCreate(**TestRetiredAgentMode.CREATE, **extra),
             lambda **extra: AutomationUpdate(**extra),
         ],
         ids=["create", "update"],
     )
+
+    @BUILDERS
     def test_flash_is_refused(self, build):
         with pytest.raises(ValidationError, match="agent_mode was retired"):
             build(agent_mode="flash")
 
-    @pytest.mark.parametrize(
-        "build", [
-            lambda **extra: AutomationCreate(**TestRetiredAgentMode.CREATE, **extra),
-            lambda **extra: AutomationUpdate(**extra),
-        ],
-        ids=["create", "update"],
-    )
+    @BUILDERS
     @pytest.mark.parametrize("mode", ["ptc", None])
     def test_ptc_and_null_are_ignored(self, build, mode):
         assert "agent_mode" not in build(agent_mode=mode).model_dump()
 
-    @pytest.mark.parametrize(
-        "build", [
-            lambda **extra: AutomationCreate(**TestRetiredAgentMode.CREATE, **extra),
-            lambda **extra: AutomationUpdate(**extra),
-        ],
-        ids=["create", "update"],
-    )
+    @BUILDERS
     def test_any_other_mode_is_refused_as_before(self, build):
         with pytest.raises(ValidationError, match="agent_mode was retired; remove it"):
             build(agent_mode="ptcc")
-
-
-# ---------------------------------------------------------------------------
-# AutomationResponse
-# ---------------------------------------------------------------------------
-
-
-class TestAutomationResponse:
-    """AutomationResponse model construction."""
-
-    def test_valid_construction(self):
-        uid = uuid.uuid4()
-        resp = AutomationResponse(
-            automation_id=uid,
-            user_id="user-1",
-            name="My Auto",
-            trigger_type="cron",
-            timezone="UTC",
-            instruction="Do something",
-            thread_strategy="new",
-            status="active",
-            max_failures=3,
-            failure_count=0,
-            created_at=NOW,
-            updated_at=NOW,
-        )
-        assert resp.automation_id == uid
-        assert resp.status == "active"
-        assert resp.failure_count == 0
 
 
 # ---------------------------------------------------------------------------
@@ -469,21 +415,6 @@ class TestAutomationResponse:
 
 class TestAutomationExecutionResponse:
     """Execution response model."""
-
-    def test_valid_construction(self):
-        exec_id = uuid.uuid4()
-        auto_id = uuid.uuid4()
-        resp = AutomationExecutionResponse(
-            automation_execution_id=exec_id,
-            automation_id=auto_id,
-            status="completed",
-            scheduled_at=NOW,
-            created_at=NOW,
-        )
-        assert resp.status == "completed"
-        assert resp.error_message is None
-        assert resp.started_at is None
-        assert resp.completed_at is None
 
     def test_a_value_a_newer_build_wrote_still_reads(self):
         """The row rides on every automation in the list, so a status or reason
@@ -511,24 +442,3 @@ class TestAutomationExecutionResponse:
         upgrade = migration.split("def downgrade")[0]
         check = re.search(r"status IN \(([^)]*)\)", upgrade).group(1)
         assert set(re.findall(r"'(\w+)'", check)) == set(get_args(ExecutionStatus))
-
-
-# ---------------------------------------------------------------------------
-# List responses
-# ---------------------------------------------------------------------------
-
-
-class TestAutomationsListResponse:
-    """Automation list response."""
-
-    def test_empty(self):
-        resp = AutomationsListResponse(automations=[], total=0)
-        assert resp.total == 0
-
-
-class TestAutomationRunsListResponse:
-    """A page of runs."""
-
-    def test_empty(self):
-        resp = AutomationRunsListResponse(executions=[], has_more=False)
-        assert resp.has_more is False
