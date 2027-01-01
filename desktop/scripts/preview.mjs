@@ -32,6 +32,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
 
 const require = createRequire(import.meta.url)
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -75,12 +76,7 @@ const shouldBuild = !argv.includes('--no-build')
 function webEnv() {
   if (!webEnvFile) return {}
   const text = fs.readFileSync(path.resolve(webEnvFile), 'utf8')
-  const vars = {}
-  for (const line of text.split('\n')) {
-    const match = line.match(/^\s*(VITE_[A-Z0-9_]+)\s*=\s*(.*)$/)
-    if (match) vars[match[1]] = match[2].trim().replace(/^["']|["']$/g, '')
-  }
-  return vars
+  return Object.fromEntries(Object.entries(parseEnv(text)).filter(([name]) => name.startsWith('VITE_')))
 }
 
 /** The worktree's own stack, which is the honest default even when it is down. */
@@ -174,7 +170,7 @@ server.on('upgrade', (req, socket, head) => {
   out.on('upgrade', (up, upSocket, upHead) => {
     socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(up.headers)
       .map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`)
-    if (upHead?.length) socket.unshift(upHead)
+    if (upHead?.length) socket.write(upHead)
     upSocket.pipe(socket).pipe(upSocket)
   })
   // A backend that answers a WebSocket handshake with an ordinary response
