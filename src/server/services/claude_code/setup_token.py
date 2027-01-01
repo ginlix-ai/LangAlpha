@@ -194,6 +194,9 @@ async def _remote_request(target: ExchangeTarget, body: dict) -> httpx.Response:
     from harness.agent.claude_code.machine_token import STREAM_BOOT, exchange_command
 
     command = exchange_command(_EXCHANGE, TOKEN_URL, ssh_id=target.ssh_id)
+    # Some providers lose the exit status even when stdout arrives intact.
+    # Have the shell frame failures too, including a missing interpreter.
+    command = f"({command}) || echo langalpha-grant $?"
     sent = False
     try:
         async with asyncio.timeout(MINT_S), target.link.cli_hold(5) as hold:
@@ -210,9 +213,13 @@ async def _remote_request(target: ExchangeTarget, body: dict) -> httpx.Response:
                     # A login shell can print a banner before the frame.
                     _, marker, frame = out.partition(b"langalpha-grant ")
                     if marker and b"\n" in frame:
-                        return _grant_response(frame.partition(b"\n")[0])
-                await process.wait_closed()
-                exit_code = process.exit_status
+                        reply = frame.partition(b"\n")[0]
+                        if reply.isdigit():
+                            exit_code = int(reply)
+                            break
+                        return _grant_response(reply)
+                else:
+                    raise ExchangeIncomplete("No complete exchange frame")
             finally:
                 process.close()
     except Exception as exc:
@@ -234,8 +241,14 @@ async def _token_request(body: dict, *, target: ExchangeTarget | None) -> dict:
     if target is not None:
         resp = await _remote_request(target, body)
     elif local_execution():
-        async with asyncio.timeout(MINT_S), httpx.AsyncClient(timeout=MINT_S) as client:
-            resp = await client.post(TOKEN_URL, json=body)
+        try:
+            async with asyncio.timeout(MINT_S), httpx.AsyncClient(timeout=15) as client:
+                resp = await client.post(TOKEN_URL, json=body)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError):
+            raise
+        except (httpx.TransportError, TimeoutError):
+            # Claude may have accepted the code before the response was lost.
+            raise ExchangeIncomplete("Claude sign-in ended without a reply") from None
     else:
         raise httpx.TransportError("Claude sign-in needs a computer")
     if resp.is_error:
@@ -390,18 +403,6 @@ class PendingSignIn:
                 retryable=False,
             )
         return code
-
-    async def pending(self, raw: str) -> tuple[str, str, str, str] | None:
-        """Validate a paste before preparing a computer and again under the
-        save lock. A completed sign-in needs neither a computer nor a grant."""
-        await self.require_ready()
-        try:
-            stored, verifier, state = await self.read()
-        except OAuthRefusal:
-            if await self.saved(raw):
-                return None
-            raise
-        return stored, verifier, state, self.code(raw, state)
 
     async def claim(self, raw: str) -> bool:
         """End the sign-in ``read`` returned; False when a newer one replaced it."""

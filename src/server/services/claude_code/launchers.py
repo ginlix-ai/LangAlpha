@@ -116,6 +116,7 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
         cid = str(computer["computer_id"])
         personal = is_own_computer(computer)
         async with AsyncExitStack() as attempt:
+            machine = None
             try:
                 if personal:
                     if tunnels is None:
@@ -125,27 +126,27 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                     if tier_refusal(computer):
                         continue
                     machine = await _sandbox_machine(computer, attempt)
-            except Exception as exc:
-                logger.info("[claude_code] cannot reach computer_id=%s for check: %s", cid, type(exc).__name__)
-                continue
-            if machine is None:
-                continue
-            launcher = SSHLauncher(
-                machine, identity=user_id, token_file=None, install=install, dial_wait_s=0,
-                slot_wait_s=BACKGROUND_CLI_SLOT_WAIT_S,
-            )
-            try:
+                if machine is None:
+                    continue
+                launcher = SSHLauncher(
+                    machine, identity=user_id, token_file=None, install=install, dial_wait_s=0,
+                    slot_wait_s=BACKGROUND_CLI_SLOT_WAIT_S,
+                )
                 link = await launcher.ready()
                 # A code works once. Secure capacity for the check before
                 # spending it. The launcher must not take a second slot.
                 await attempt.enter_async_context(computer_cli_slot(cid, BACKGROUND_CLI_SLOT_WAIT_S))
                 if personal and not await attempt.enter_async_context(relay_allowed(cast(Link, link), cid)):
                     continue
-            except SlotWaitTimeout:
+            except (SlotWaitTimeout, OAuthRefusal) as exc:
+                # Either SSH login probe can race a status check on this computer.
+                if isinstance(exc, OAuthRefusal) and exc.error["code"] != "check_in_progress":
+                    raise
                 full = True
                 continue
             except Exception as exc:
-                setup_failed = True
+                if machine is not None:
+                    setup_failed = True
                 logger.info("[claude_code] cannot prepare computer_id=%s for check: %s", cid, type(exc).__name__)
                 continue
             await stack.enter_async_context(attempt.pop_all())

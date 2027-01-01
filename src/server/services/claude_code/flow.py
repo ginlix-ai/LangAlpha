@@ -193,6 +193,23 @@ def _minted_rejected() -> OAuthRefusal:
     )
 
 
+async def _pending(flow: PendingSignIn, raw: str, *, save_lock: str | None = None) -> tuple[str, str, str, str] | None:
+    """Check the code before discovery and again under the save lock.
+    A concurrent save claims the code before checking the token. Read its
+    lock before its completion marker so a duplicate never sees a gap."""
+    await flow.require_ready()
+    try:
+        stored, verifier, state = await flow.read()
+    except OAuthRefusal:
+        saving = save_lock is not None and await flow.cache.client.get(save_lock)
+        if await flow.saved(raw):
+            return None
+        if saving:
+            raise busy() from None
+        raise
+    return stored, verifier, state, flow.code(raw, state)
+
+
 async def _mint(home: TokenHome, raw: str, target: setup_token.ExchangeTarget | None) -> tuple[setup_token.SetupToken, str] | None:
     """Exchange the code pasted for ``flow`` for a setup token, and the
     sign-in's state; None when a paste just ahead of this one already saved
@@ -205,12 +222,20 @@ async def _mint(home: TokenHome, raw: str, target: setup_token.ExchangeTarget | 
     ends it.
     """
     flow, who = home.sign_in, home.who
-    pending = await flow.pending(raw)
+    pending = await _pending(flow, raw)
     if pending is None:
         return None
     stored, verifier, state, code = pending
     try:
         minted = await setup_token.mint(code, state, verifier, target=target)
+    except asyncio.CancelledError:
+        # Cancellation during exchange can interrupt an accepted response.
+        # Only retire this attempt, even if another sign-in has started.
+        try:
+            await asyncio.shield(flow.claim(stored))
+        except Exception:
+            logger.warning("[claude_code] could not retire cancelled sign-in for %s", who)
+        raise
     except setup_token.ExchangeRuntimeError:
         raise OAuthRefusal(
             503, "exchange_runtime", "This computer needs Python and HTTPX for sign-in. You can paste a setup token instead.",
@@ -280,7 +305,7 @@ async def finish_sign_in[S: BaseModel](home: TokenHome[S], raw: str) -> S:
     The home is readied before the code is spent, so a machine that is off
     leaves the sign-in standing for another try.
     """
-    if await home.sign_in.pending(raw) is None:
+    if await _pending(home.sign_in, raw, save_lock=home.lock) is None:
         return await home.current()
     async with (
         home.ready() as target,

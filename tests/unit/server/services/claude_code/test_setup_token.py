@@ -8,6 +8,7 @@ from email.utils import format_datetime
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 
 from src.server.services.claude_code import setup_token
@@ -74,7 +75,6 @@ def test_retry_after_accepts_http_dates_and_waits_without_a_usable_header():
 async def test_a_cache_outage_preserves_the_providers_delay_and_blocks_new_attempts():
     from unittest.mock import MagicMock
 
-    import httpx
     from redis.exceptions import ConnectionError as RedisConnectionError
 
     from src.server.services.oauth_signin import OAuthRefusal
@@ -90,3 +90,20 @@ async def test_a_cache_outage_preserves_the_providers_delay_and_blocks_new_attem
             await pending.start()
         assert unavailable.value.error["code"] == "redis_unavailable"
         cache.client.set.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "expected"), [
+    (httpx.ConnectError, httpx.ConnectError),
+    (httpx.ConnectTimeout, httpx.ConnectTimeout),
+    (httpx.ReadTimeout, setup_token.ExchangeIncomplete),
+    (httpx.RemoteProtocolError, setup_token.ExchangeIncomplete),
+])
+async def test_local_sign_in_distinguishes_connection_failure_from_a_lost_reply(failure, expected):
+    with (
+        patch.object(setup_token, "local_execution", return_value=True),
+        patch.object(httpx.AsyncClient, "post", side_effect=failure("failed")) as post,
+        pytest.raises(expected),
+    ):
+        await setup_token.mint("code", "state", "verifier", target=None)
+    post.assert_awaited_once()

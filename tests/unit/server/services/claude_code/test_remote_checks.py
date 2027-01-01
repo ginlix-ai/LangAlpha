@@ -21,7 +21,7 @@ from src.llms.claude_code import ClaudeTurnFailed
 from src.server.services.claude_code import checks, flow, launchers, machine as machines, saved, setup_token
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.oauth_signin import OAuthRefusal
-from tests.unit.harness.agent.claude_code.local_link import local_link
+from tests.unit.harness.agent.claude_code.local_link import LocalProcess, local_link
 from tests.unit.harness.agent.claude_code.local_sandbox import LocalSandboxRuntime
 
 from .fakes import Cache, serving
@@ -230,6 +230,35 @@ async def test_an_own_computer_with_a_separate_sign_in_is_skipped(hosted, monkey
     assert machines.machine_of.await_count == 2
 
 
+@pytest.mark.parametrize("during_install", [False, True])
+async def test_a_busy_ssh_login_is_retryable_at_either_probe(hosted, monkeypatch, tmp_path, during_install):
+    cid = str(uuid.uuid4())
+    hosted.computers.append(dict(kind="ssh", status="running", computer_id=cid, provider_ref="ref"))
+    machine = Machine(AsyncMock(return_value=local_link(HOME=str(tmp_path))), lambda: str(tmp_path))
+    monkeypatch.setattr(machines, "machine_of", AsyncMock(return_value=machine))
+    monkeypatch.setattr(launchers, "tunnels_for", AsyncMock(return_value={}))
+    monkeypatch.setattr(setup_token, "mint", AsyncMock())
+    home = saved.SavedHome("user")
+    await home.sign_in.start()
+    before = await home.sign_in.read()
+    lock = machines.change_lock(cid)
+
+    async def start_status_check(*args, **kwargs):
+        home.sign_in.cache.locks[lock] = "background"
+        return "/cli"
+
+    if during_install:
+        cli_install.ensure_cli.side_effect = start_status_check
+    else:
+        await start_status_check()
+    with pytest.raises(OAuthRefusal) as exc:
+        await flow.finish_sign_in(home, "code#" + before[2])
+    assert exc.value.error["code"] == "check_busy" and exc.value.error["retryable"]
+    assert await home.sign_in.read() == before and home.sign_in.cache.locks[lock] == "background"
+    assert not hosted.slots
+    setup_token.mint.assert_not_awaited()
+
+
 @pytest.mark.enable_socket
 async def test_a_real_cli_checks_the_candidate_in_the_vm_and_keeps_no_token(hosted, monkeypatch, tmp_path):
     from harness.agent.claude_code.runtime import token_works
@@ -405,7 +434,8 @@ async def test_an_unconfigured_provider_does_not_hide_a_usable_computer(hosted, 
 
 
 @pytest.mark.parametrize("missing", ["python", "httpx"])
-async def test_a_missing_runtime_is_diagnosed_without_spending_the_code(hosted, tmp_path, missing, caplog):
+async def test_a_missing_runtime_is_diagnosed_without_spending_the_code(hosted, tmp_path, missing, caplog, monkeypatch):
+    monkeypatch.setattr(LocalProcess, "exit_status", property(lambda self: None))
     link = local_link(HOME=str(tmp_path))
     if missing == "httpx":
         folder = tmp_path / ".langalpha/computers/ref"
@@ -437,6 +467,49 @@ async def test_only_a_failure_before_sending_preserves_the_code(hosted, monkeypa
         await flow.finish_sign_in(home, "code#" + before[2])
     assert (exc.value.error["code"], exc.value.error["retryable"]) == (code, retryable)
     assert (await home.sign_in.cache.get(home.sign_in.key) is not None) == retryable
+    setup_token.mint.assert_awaited_once()
+
+
+async def test_duplicate_during_validation_waits_for_the_saved_marker(hosted, monkeypatch):
+    hosted.computers.append(hosted.cloud)
+    home = saved.SavedHome("user")
+    await flow.start_sign_in(home)
+    raw = "code#" + (await home.sign_in.read())[2]
+    validating, resume = asyncio.Event(), asyncio.Event()
+
+    async def validate(*args, **kwargs):
+        validating.set()
+        await resume.wait()
+        return "saved"
+
+    monkeypatch.setattr(setup_token, "mint", AsyncMock(return_value=SimpleNamespace(**GRANT, email=None, expires_at=None)))
+    monkeypatch.setattr(flow, "_save", validate)
+    monkeypatch.setattr(home, "current", AsyncMock(return_value="saved"))
+    async with asyncio.timeout(5):
+        first = asyncio.create_task(flow.finish_sign_in(home, raw))
+        await validating.wait()
+        try:
+            with pytest.raises(OAuthRefusal) as busy:
+                await flow.finish_sign_in(home, raw)
+            assert busy.value.status_code == 409 and busy.value.error["retryable"]
+        finally:
+            resume.set()
+        assert await first == await flow.finish_sign_in(home, raw) == "saved"
+    setup_token.mint.assert_awaited_once()
+    launchers.get_computers_for_user.assert_awaited_once()
+
+
+async def test_cancelled_exchange_cannot_send_the_same_code_again(hosted, monkeypatch):
+    hosted.computers.append(hosted.cloud)
+    home = saved.SavedHome("user")
+    await flow.start_sign_in(home)
+    raw = "code#" + (await home.sign_in.read())[2]
+    monkeypatch.setattr(setup_token, "mint", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await flow.finish_sign_in(home, raw)
+    with pytest.raises(OAuthRefusal) as ended:
+        await flow.finish_sign_in(home, raw)
+    assert ended.value.error["code"] == "no_pending_flow"
     setup_token.mint.assert_awaited_once()
 
 
