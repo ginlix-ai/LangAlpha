@@ -63,7 +63,6 @@ class TestBuildCompactionEvent:
             raw_messages=raw,
             preserved_messages=preserved,
             summary_message=_summary(),
-            file_path=None,
         )
         assert event["anchor_message_id"] == "3"
         assert event["cutoff_index"] == 3
@@ -77,25 +76,10 @@ class TestBuildCompactionEvent:
             raw_messages=raw,
             preserved_messages=[],
             summary_message=_summary(),
-            file_path=None,
         )
         assert event["anchor_message_id"] is None
         assert event["cutoff_index"] == len(raw) == 6
-
-    def test_empty_preserved_chained_does_not_resurrect_summarized_messages(self):
-        """The chained arithmetic this replaces returned ``prev + cutoff - 1``,
-        which assumed the effective tail was a 1:1 suffix of the raw list. Any
-        filtering breaks that, and the drift reconstructs messages the previous
-        pass had already summarized."""
-        raw = _conversation()
-        event = build_compaction_event(
-            raw_messages=raw,
-            preserved_messages=[],
-            summary_message=_summary(),
-            file_path=None,
-        )
-        assert event["cutoff_index"] == len(raw)
-        # The whole point: reconstruction yields the summary and nothing else.
+        # Reconstruction yields the summary and no message it already covers.
         assert get_effective_messages(raw, event) == [event["summary_message"]]
 
 
@@ -110,7 +94,6 @@ class TestGetEffectiveMessages:
             raw_messages=raw,
             preserved_messages=raw[3:],
             summary_message=_summary(),
-            file_path=None,
         )
         result = get_effective_messages(raw, event)
         assert result[0] is event["summary_message"]
@@ -122,7 +105,6 @@ class TestGetEffectiveMessages:
             raw_messages=raw,
             preserved_messages=raw[3:],
             summary_message=_summary(),
-            file_path=None,
         )
         # Perturb: insert a message before the cutoff, shifting the tail right.
         drifted = list(raw)
@@ -138,7 +120,6 @@ class TestGetEffectiveMessages:
         legacy: CompactionEvent = {
             "cutoff_index": 2,  # points at ToolMessage T2
             "summary_message": _summary(),
-            "file_path": None,
         }
         result = get_effective_messages(raw, legacy)
         assert result[0] is legacy["summary_message"]
@@ -151,34 +132,12 @@ class TestGetEffectiveMessages:
         event: CompactionEvent = {
             "cutoff_index": 2,  # ToolMessage
             "summary_message": _summary(),
-            "file_path": None,
             "anchor_message_id": "missing",
         }
         result = get_effective_messages(raw, event)
         # Anchor unresolvable -> positional fallback -> still strips the orphan.
         assert not isinstance(result[1], ToolMessage)
         assert [m.id for m in result[1:]] == ["3", "4", "5"]
-
-    def test_reconstruction_never_starts_with_tool_message(self):
-        """Exact brick reproduction: summary + leading orphaned tool_result."""
-        raw = [
-            HumanMessage(content="q0", id="0"),
-            AIMessage(content="a1", id="1"),
-            ToolMessage(content="orphan", id="2", tool_call_id="tc2"),
-            HumanMessage(content="q3", id="3"),
-        ]
-        # Drifted positional cutoff onto the ToolMessage with a stale/absent anchor.
-        event: CompactionEvent = {
-            "cutoff_index": 2,
-            "summary_message": _summary(),
-            "file_path": None,
-            "anchor_message_id": None,
-        }
-        result = get_effective_messages(raw, event)
-        assert len(result) >= 1
-        assert not any(
-            isinstance(m, ToolMessage) for m in result[1:2]
-        ), "reconstruction must not start with an orphaned tool_result"
 
     def test_orphan_strip_matches_dict_shaped_tool_result(self):
         """Backstop is format-agnostic: a dict-shaped tool result is stripped too.
@@ -195,52 +154,11 @@ class TestGetEffectiveMessages:
         legacy: CompactionEvent = {
             "cutoff_index": 0,  # lands on the dict-shaped tool result
             "summary_message": _summary(),
-            "file_path": None,
         }
         result = get_effective_messages(raw, legacy)
         assert result[0] is legacy["summary_message"]
         # The leading dict-shaped tool result must be stripped, not passed through.
         assert result[1:] == [raw[1], raw[2]]
-
-    def test_orphan_strip_covers_injected_tool_pair(self):
-        """Cutoff landing inside a tool-call/tool-result pair strips the orphan.
-
-        When a compaction cutoff falls between an AIMessage(tool_calls=[...])
-        and its matching ToolMessage, the reconstructed tail must not start
-        with the orphaned ToolMessage (Anthropic 400: tool_result with no
-        tool_use).
-        """
-        raw = [
-            HumanMessage(content="q0", id="0"),
-            AIMessage(content="a1", id="1"),
-            AIMessage(
-                content="",
-                id="2",
-                tool_calls=[
-                    {
-                        "name": "web_search",
-                        "args": {"query": "NVDA"},
-                        "id": "call_abc",
-                    }
-                ],
-            ),
-            ToolMessage(
-                content="NVDA  $233.45",
-                id="3",
-                tool_call_id="call_abc",
-                name="web_search",
-            ),
-        ]
-        event: CompactionEvent = {
-            "cutoff_index": 3,  # between the pair, on the ToolMessage
-            "summary_message": _summary(),
-            "file_path": None,
-            "anchor_message_id": None,
-        }
-        result = get_effective_messages(raw, event)
-        assert result[0] is event["summary_message"]
-        # The orphaned tool-result ToolMessage must be stripped.
-        assert not any(isinstance(m, ToolMessage) for m in result[1:2])
 
     def test_anchor_resolves_after_left_shift_removal(self):
         """A removed pre-cutoff message left-shifts the tail; anchor still finds it."""
@@ -249,7 +167,6 @@ class TestGetEffectiveMessages:
             raw_messages=raw,
             preserved_messages=raw[3:],
             summary_message=_summary(),
-            file_path=None,
         )
         # Remove a pre-cutoff message: anchor "3" now sits at index 2, not 3.
         drifted = [m for m in raw if m.id != "1"]

@@ -239,7 +239,6 @@ async def test_task_namespace_transcript():
     summarization_event = {
         "cutoff_index": 1,
         "summary_message": summary_message,
-        "file_path": None,
     }
     task_ui = {
         "type": "ui",
@@ -663,7 +662,6 @@ async def test_summarization_event_attributed_to_its_turn():
             update["_summarization_event"] = {
                 "cutoff_index": 1,
                 "summary_message": summary_message,
-                "file_path": None,
             }
             update["_offloaded_tool_call_ids"] = {"tc-1", "tc-2"}
         return update

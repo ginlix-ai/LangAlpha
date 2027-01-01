@@ -93,7 +93,7 @@ def _compaction(preserved=None):
     from harness.agent.middleware.compaction import Compaction
     from harness.agent.middleware.compaction.summarize import Summary
 
-    event = {"cutoff_index": 1, "summary_message": HumanMessage("ok", id="s"), "file_path": None}
+    event = {"cutoff_index": 1, "summary_message": HumanMessage("ok", id="s")}
     return Compaction(event, Summary("ok", "model", []), 2, preserved or [])
 
 

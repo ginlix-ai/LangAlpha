@@ -50,10 +50,6 @@ from harness.agent.middleware.compaction.types import (
 )
 
 
-# =============================================================================
-# Token counting
-# =============================================================================
-
 # Lazy-loaded tiktoken encoder
 _tiktoken_encoder: tiktoken.Encoding | None = None
 
@@ -173,10 +169,6 @@ def _sent_texts(messages: Iterable[MessageLikeRepresentation]) -> Iterator[str]:
 
         yield text
 
-
-# =============================================================================
-# Attachment estimates
-# =============================================================================
 
 #: What one PDF page is counted at where the target's own charge is not known
 #: (``get_pdf_page_tokens``). Anthropic documents 1,500 to 3,000 text tokens a
@@ -380,27 +372,10 @@ def _read_size(data: str) -> tuple[int, int] | None:
     return None
 
 
-# =============================================================================
-# Base64 stripping (sync — no backend needed)
-# =============================================================================
-
 # Regex for data URIs embedded in plain text / strings
 _DATA_URI_RE = re.compile(
     r"data:[a-zA-Z0-9_.+-]+/[a-zA-Z0-9_.+-]+;base64,[A-Za-z0-9+/=]{100,}"
 )
-
-
-def _carries_base64(block: dict) -> bool:
-    """True if an attachment block holds its bytes inline.
-
-    Two shapes, one question: the langchain v1 ``base64`` key, and the
-    Anthropic-native ``source`` object. Asked in one place because the answer
-    used to be spelled differently for images and for files.
-    """
-    if "base64" in block:
-        return True
-    source = block.get("source") or {}
-    return isinstance(source, dict) and source.get("type") == "base64"
 
 
 def strip_base64_from_content(content: str | list) -> str | list:
@@ -450,7 +425,7 @@ def strip_base64_from_content(content: str | list) -> str | list:
                 continue
 
         # PDF upload with inline base64, under either name for the block.
-        elif block_type in FILE_BLOCK_TYPES and _carries_base64(block):
+        elif block_type in FILE_BLOCK_TYPES and _inline_base64(block) is not None:
             fname = block.get("filename", "file")
             new_blocks.append({"type": "text", "text": f"[PDF: {fname}]"})
             changed = True
@@ -458,7 +433,7 @@ def strip_base64_from_content(content: str | list) -> str | list:
 
         # Anthropic native image block
         elif block_type == "image":
-            if _carries_base64(block):
+            if _inline_base64(block) is not None:
                 new_blocks.append({"type": "text", "text": "[Image]"})
                 changed = True
                 continue
@@ -498,11 +473,6 @@ def strip_base64_from_messages(messages: list[AnyMessage]) -> list[AnyMessage]:
     return result if changed else messages
 
 
-# =============================================================================
-# Truncation utilities
-# =============================================================================
-
-
 def truncate_tool_call(
     tool_call: dict[str, Any], max_length: int, marker: str
 ) -> dict[str, Any]:
@@ -539,11 +509,6 @@ def oversized_arg_calls(
             for value in (call.get("args") or {}).values()
         )
     }
-
-
-# =============================================================================
-# Stale Read results
-# =============================================================================
 
 
 def call_failed(result: ToolMessage) -> bool:
@@ -610,12 +575,6 @@ def read_offload_marker(file_path: str) -> str:
     return f"... [this tool call's read result was offloaded from {file_path} — use Read to access when needed]"
 
 
-# =============================================================================
-# Shared compaction helpers (used by both middleware and manual triggers)
-# =============================================================================
-
-
-
 def _tool_result_call_id(message: Any) -> str | None:
     """The call a tool result answers, in either typed or dict shape.
 
@@ -624,10 +583,7 @@ def _tool_result_call_id(message: Any) -> str | None:
     the wrong namespace and dropped an id-less result the caller promises to
     keep.
     """
-    if isinstance(message, dict):
-        call_id = message.get("tool_call_id")
-        return call_id if isinstance(call_id, str) else None
-    call_id = getattr(message, "tool_call_id", None)
+    call_id = message_field(message, "tool_call_id")
     return call_id if isinstance(call_id, str) else None
 
 
@@ -893,7 +849,6 @@ def build_compaction_event(
     raw_messages: list[AnyMessage],
     preserved_messages: list[AnyMessage],
     summary_message: HumanMessage,
-    file_path: str | None,
 ) -> CompactionEvent:
     """Construct a ``CompactionEvent`` carrying both a positional cutoff and an id anchor.
 
@@ -928,7 +883,6 @@ def build_compaction_event(
     return CompactionEvent(
         cutoff_index=cutoff_index,
         summary_message=summary_message,
-        file_path=file_path,
         anchor_message_id=anchor_message_id,
     )
 

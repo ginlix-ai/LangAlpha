@@ -186,7 +186,6 @@ def _compaction_event(anchor: str, cutoff: int = 12) -> dict:
         "cutoff_index": cutoff,
         "anchor_message_id": anchor,
         "summary_message": summary,
-        "file_path": None,
     }
 
 

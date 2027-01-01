@@ -113,14 +113,13 @@ async def test_summary_points_at_transcript_only_when_readable(monkeypatch, outc
         sent.append(req.messages)
         return ModelResponse(result=[AIMessage("done")])
 
-    update = (await mw.awrap_model_call(_request(mw), handler)).command.update
+    await mw.awrap_model_call(_request(mw), handler)
 
     # Compaction goes ahead either way; only the pointer depends on the save.
     summary = sent[0][0].content
     assert summary.startswith(f"{CONTEXT_SUMMARY_PREFIX}the summary")
     landed = outcome is True and linked
     assert (TRANSCRIPT.directory in summary) is landed
-    assert (update["_summarization_event"]["file_path"] is not None) is landed
     # Turn files are cited only where the pointer will be: a citation the
     # agent cannot open is a dead end like the pointer.
     assert (requests[0] is not None) is landed
@@ -139,7 +138,8 @@ async def test_a_compaction_timeout_under_the_save_limit_bounds_the_save(monkeyp
 
     result = await asyncio.wait_for(mw.awrap_model_call(_request(mw), handler), timeout=5)
 
-    assert result.command.update["_summarization_event"]["file_path"] is None
+    summary = result.command.update["_summarization_event"]["summary_message"].content
+    assert TRANSCRIPT.directory not in summary
 
 
 class _History:
