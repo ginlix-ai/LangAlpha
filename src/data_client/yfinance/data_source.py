@@ -7,8 +7,11 @@ and FMP are unavailable (e.g. OSS / self-hosted deployments).
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import math
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -36,7 +39,21 @@ from .yahoo import yahoo_quotes, yahoo_symbol, yahoo_ticker
 
 logger = logging.getLogger(__name__)
 
+# A quote refresh is one Yahoo call per symbol, so a long watchlist would fill
+# the event loop's default pool, which also resolves DNS and runs every
+# ``asyncio.to_thread``. This one is the same size (cores + 4, at most 32), so
+# refreshes send Yahoo no more calls at once than they did there.
+_quote_pool = ThreadPoolExecutor(thread_name_prefix="yahoo-quotes")
+
 _ET = ZoneInfo("America/New_York")
+
+
+async def _on_quote_pool(fn: Callable[..., Any], *args: Any) -> Any:
+    """``asyncio.to_thread`` on the quotes' own pool: the call keeps the
+    caller's context, which its log lines take the trace id from. A coroutine
+    as that is, so calls gathered together join the pool in their order."""
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(_quote_pool, context.run, fn, *args)
 
 
 def normalize_series(rows: list[dict], *, ref: InstrumentRef, schema: str) -> Series:
@@ -233,7 +250,7 @@ def _print_time_ms(t: Any) -> int | None:
 async def _pre_market_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     if not symbols or get_calendar("XNYS").phase_at(datetime.now(_ET)) is not MarketPhase.PRE:
         return {}
-    return await asyncio.to_thread(yahoo_quotes, list(dict.fromkeys(symbols)))
+    return await _on_quote_pool(yahoo_quotes, list(dict.fromkeys(symbols)))
 
 
 def _pre_market_snapshot(
@@ -482,7 +499,7 @@ class YFinanceDataSource:
         ]
         quotes, *results = await asyncio.gather(
             _pre_market_quotes(eligible),
-            *(asyncio.to_thread(_fetch_single_snapshot, api, ref) for _, api, ref in prepared),
+            *(_on_quote_pool(_fetch_single_snapshot, api, ref) for _, api, ref in prepared),
         )
         now = datetime.now(_ET)
         # gather preserves order, so results[i] maps back to prepared[i]. Restore
