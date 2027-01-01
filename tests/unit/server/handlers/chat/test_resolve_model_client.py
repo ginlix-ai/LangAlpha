@@ -11,15 +11,12 @@ import pytest
 
 from harness.config.agent import CredentialSource
 
-HANDLER = "src.server.services.llm.config"
 USER_MODELS = "src.server.services.llm.user_models"
 CLIENTS = "src.server.services.llm.clients"
 
 
 def _patch_classify(source):
     """Patch classify_model to return (source, {})."""
-    from src.server.services.llm.user_models import ModelSource  # noqa: F401
-
     return patch(
         f"{USER_MODELS}.classify_model",
         new_callable=AsyncMock,
@@ -73,6 +70,7 @@ async def test_byok_present_returns_byok():
 
     assert result.client is byok_client
     assert result.credential_source == CredentialSource.BYOK
+    assert result.model_source == ModelSource.SYSTEM
 
 
 @pytest.mark.asyncio
@@ -220,32 +218,6 @@ async def test_platform_fallback_not_built_for_custom():
     assert result.client is None
     assert result.credential_source == CredentialSource.NONE
     mock_create.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_byok_on_system_model_is_orthogonal():
-    """A BYOK user on a SYSTEM-catalog model: model_source=SYSTEM, cred=BYOK."""
-    from src.server.services.llm.clients import resolve_model_client
-    from src.server.services.llm.user_models import ModelSource
-
-    byok_client = MagicMock(name="byok-client")
-    with (
-        _patch_classify(ModelSource.SYSTEM),
-        patch(
-            f"{CLIENTS}.resolve_oauth_llm_client",
-            new_callable=AsyncMock,
-            return_value=None,
-        ),
-        patch(
-            f"{CLIENTS}.resolve_byok_llm_client",
-            new_callable=AsyncMock,
-            return_value=byok_client,
-        ),
-    ):
-        result = await resolve_model_client("u", "m", is_byok=True)
-
-    assert result.model_source == ModelSource.SYSTEM
-    assert result.credential_source == CredentialSource.BYOK
 
 
 @pytest.mark.asyncio

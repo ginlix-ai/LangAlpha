@@ -21,7 +21,6 @@ from harness.config.agent import (
     LLMConfig,
 )
 
-HANDLER = "src.server.services.llm.config"
 USER_MODELS = "src.server.services.llm.user_models"
 CLIENTS = "src.server.services.llm.clients"
 
@@ -46,9 +45,7 @@ class _FakeClient:
         self.metadata: dict | None = None
 
     def model_copy(self):
-        c = _FakeClient(self.label)
-        c._copied_from = self
-        return c
+        return _FakeClient(self.label)
 
 
 def _common_patches(
@@ -201,19 +198,6 @@ async def test_a_role_with_no_model_of_its_own_runs_a_fast_turn_at_standard_spee
     assert cfg.client_for_role("subagent:desk", fallback_to_main=True).model == standard
 
 
-@pytest.mark.asyncio
-async def test_byok_on_system_model_is_byok_source():
-    """Orthogonality: BYOK key on a SYSTEM-catalog model → cred=BYOK."""
-    from src.server.services.llm.config import resolve_llm_config
-    from src.server.services.llm.user_models import ModelSource
-
-    byok_client = _FakeClient("byok")
-    with _entered(_common_patches(byok=byok_client, classify_source=ModelSource.SYSTEM)):
-        cfg = await resolve_llm_config(_make_config(), "u", "main-model", True)
-
-    assert cfg.credential_source == CredentialSource.BYOK
-
-
 # ---------------------------------------------------------------------------
 # materialization gate (Codex #2 regression)
 # ---------------------------------------------------------------------------
@@ -303,21 +287,13 @@ async def test_system_user_leaves_role_keys_absent():
 async def test_is_byok_none_self_resolves():
     from src.server.services.llm.config import resolve_llm_config
 
-    is_byok_active = AsyncMock(return_value=False)
-    byok = AsyncMock(return_value=None)
     with (
+        _entered(_common_patches()),
         patch(
-            f"{USER_MODELS}.classify_model",
+            "src.server.database.api_keys.is_byok_active",
             new_callable=AsyncMock,
-            return_value=(__import__(USER_MODELS, fromlist=["ModelSource"]).ModelSource.SYSTEM, {}),
-        ),
-        patch(f"{USER_MODELS}.get_custom_provider_config", new_callable=AsyncMock, return_value=None),
-        patch(f"{USER_MODELS}.get_model_preference", new_callable=AsyncMock, return_value={}),
-        patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-        patch(f"{CLIENTS}.resolve_byok_llm_client", byok),
-        patch("src.server.database.api_keys.is_byok_active", is_byok_active),
-        patch("src.server.database.api_keys.get_byok_configs_for_providers", new_callable=AsyncMock, return_value={}),
-        patch("src.llms.llm.create_llm", return_value=None),
+            return_value=False,
+        ) as is_byok_active,
     ):
         cfg = await resolve_llm_config(_make_config(), "u", "main-model", None)
 
