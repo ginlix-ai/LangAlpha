@@ -41,6 +41,7 @@ from src.utils.cache.redis_cache import get_cache_client, is_pool_exhaustion
 from src.utils.cache import stream_pool
 
 from src.server.services.report_back.handoff.core import watch_wakes
+from .run_stream_reader import _entry_id_key
 from .xread_tuning import (
     XREAD_ERROR_BACKOFF_S,
     XREAD_EXHAUSTION_BACKOFF_S,
@@ -463,13 +464,7 @@ async def _resolve_lane(
 
 def _entry_after(entry_id: bytes | str, cursor: str) -> bool:
     """True when entry_id > cursor (Redis major-minor numeric order)."""
-    a = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
-    try:
-        am, _, an = a.partition("-")
-        cm, _, cn = cursor.partition("-")
-        return (int(am), int(an or 0)) > (int(cm), int(cn or 0))
-    except ValueError:
-        return False
+    return _entry_id_key(entry_id) > _entry_id_key(cursor)
 
 
 async def stream_thread_mux_v2(
@@ -891,8 +886,6 @@ async def stream_thread_mux_v2(
             except asyncio.TimeoutError:
                 result = None
                 xread_failures = 0
-            except (asyncio.CancelledError, GeneratorExit):
-                raise
             except Exception as exc:
                 # A read that lost the race for a reader slot is not a dead
                 # socket. Tearing the SSE down here sends the viewer straight
@@ -1080,8 +1073,6 @@ async def stream_thread_mux_v2(
                         await out_q.put(("timeout", None))
                         return
                     await out_q.put(("frame", frame))
-            except (asyncio.CancelledError, GeneratorExit):
-                raise
             except Exception:
                 logger.warning(
                     "[mux2] watch pump failed for %s", thread_id, exc_info=True

@@ -155,7 +155,6 @@ def classify_error(e: Exception) -> dict:
         or "connection" in str(e).lower()
         or "network" in str(e).lower()
         or "unreachable" in str(e).lower()
-        or "connection refused" in str(e).lower()
     )
 
     # API errors (transient server errors, rate limits, etc.)
@@ -199,10 +198,8 @@ def classify_error(e: Exception) -> dict:
             error_type = "connection_error"
         elif is_timeout:
             error_type = "timeout_error"
-        elif is_api_error:
-            error_type = "api_error"
         else:
-            error_type = "transient_error"
+            error_type = "api_error"
     else:
         error_type = None
 
@@ -402,9 +399,7 @@ async def handle_workflow_error(
                 exc_info=True,
             )
             return False
-        if (result.run or {}).get("status") != "cancelled":
-            return False
-        return True
+        return (result.run or {}).get("status") == "cancelled"
 
     # A refusal before this request's START committed may be its own first
     # copy, admitted on another worker after this copy's duplicate probe and
@@ -459,8 +454,6 @@ async def handle_workflow_error(
             await RunCoordinator.get_instance().fail_open_run(
                 run_handle, "admission conflict after START", status="cancelled"
             )
-        # The guard above already proved e.detail is a dict whose "code" is in
-        # ADMISSION_CONFLICT_CODES (truthy), so no re-checking is needed here.
         detail = e.detail
         error_payload = {
             "thread_id": thread_id,
@@ -717,8 +710,6 @@ async def handle_workflow_error(
 
     classification = classify_error(_classified(e))
     is_recoverable = classification["is_recoverable"]
-    # A START that committed left this run as the thread's latest attempt,
-    # which the client names on its next edit; a refused one left nothing.
     error_type = classification["error_type"]
 
     if is_recoverable:

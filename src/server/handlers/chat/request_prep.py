@@ -70,10 +70,6 @@ if TYPE_CHECKING:
     from src.server.services.agent_profiles import TurnScope
     from src.server.services.runs.coordinator import ForkSpec
 
-# ---------------------------------------------------------------------------
-# Module-level constants
-# ---------------------------------------------------------------------------
-
 # Hard-coded logger name for backward-compat with existing log routing.
 logger = logging.getLogger("src.server.handlers.chat_handler")
 
@@ -94,11 +90,6 @@ class HandOffSteered:
 
     run_id: str
     steer_id: str
-
-
-# ---------------------------------------------------------------------------
-# Private helpers (moved as-is from original chat_handler.py)
-# ---------------------------------------------------------------------------
 
 
 def _append_to_last_user_message(messages: list[dict], text: str) -> None:
@@ -198,18 +189,11 @@ def _resolve_fork(
     return query_type, fork
 
 
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class PreparedHitl:
     """A HITL resume turn's stored answer: how it is filed, and what it says.
 
-    ``metadata`` is ready to merge into the turn's query metadata, so the two
-    run handlers file an answer the same way rather than each re-packing the
-    same keys.
+    ``metadata`` is ready to merge into the turn's query metadata.
     """
 
     feedback_action: str

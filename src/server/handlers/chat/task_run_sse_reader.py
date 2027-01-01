@@ -81,15 +81,10 @@ async def _resolve_task_run_id(thread_id: str, task_id: str) -> Optional[str]:
 
                 meta = await read_task_meta(thread_id, task_id)
                 if meta is not None:
-                    meta_run = meta.get("task_run_id") or ""
-                    if meta_run:
-                        return meta_run
-                    return None
+                    return meta.get("task_run_id") or None
                 if local is not None:
                     return None
 
-                if loop.time() >= deadline:
-                    return None
                 await asyncio.sleep(_STARTUP_POLL)
     except TimeoutError:
         return None
@@ -195,8 +190,6 @@ async def stream_task_run_sse(
                     return
                 terminal_seen = True
             continue
-        except (asyncio.CancelledError, GeneratorExit):
-            raise
         except Exception as exc:
             logger.warning(
                 "[task_run_sse] XREAD failed on %s: %s", stream_key, exc
