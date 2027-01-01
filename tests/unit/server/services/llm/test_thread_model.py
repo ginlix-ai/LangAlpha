@@ -8,22 +8,16 @@ longer resolves is cleared and the default runs, a named one is left for the
 resolver to refuse).
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from src.server.services.llm import thread_model
+from tests.unit.server.services.llm.test_stale_pref_scrub_guard import _catalog
 
 _MOD = "src.server.services.llm.thread_model"
 SYSTEM = {"default_model": "sys-main", "background_model": "sys-background"}
-
-
-def _catalog(names):
-    mc = MagicMock()
-    mc.llm_config = {n: {"model_id": n} for n in names}
-    mc.get_model_config.side_effect = lambda n: mc.llm_config.get(n)
-    return mc
 
 
 # ---------------------------------------------------------------------------

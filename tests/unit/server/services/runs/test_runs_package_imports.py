@@ -7,15 +7,6 @@ import sys
 
 
 class TestPackageImports:
-    def test_import_package(self):
-        mod = importlib.import_module("src.server.services.runs")
-        assert mod is not None
-
-    def test_import_admission(self):
-        import src.server.services.runs.admission as mod
-
-        assert hasattr(mod, "RunScope")
-
     def test_runscope_contract(self):
         from src.server.services.runs.admission import RunScope
 
