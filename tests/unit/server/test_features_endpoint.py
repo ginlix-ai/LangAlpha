@@ -467,12 +467,6 @@ class TestOrganizationTier:
 
 
 class TestRequires:
-    @staticmethod
-    def _member(**features):
-        from src.server.services.account_contract import Account, Org
-
-        return Account(org=Org(id="org-1", name="Acme"), features={"teams": True, **features})
-
     @pytest.fixture
     def child(self, monkeypatch, installing):
         """A grant feature that requires ``teams``, on in the deployment."""
@@ -494,7 +488,7 @@ class TestRequires:
         from src.server.services.account_contract import NO_ORG
         from src.server.services.features import effective_flags_for_user
 
-        cases = ((self._member(child=True), True), (NO_ORG, False), (None, False))
+        cases = ((TestOrganizationTier._member(child=True), True), (NO_ORG, False), (None, False))
         for account, expected in cases:
             with patch(
                 "src.server.services.account.account_for",

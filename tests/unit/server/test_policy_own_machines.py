@@ -23,7 +23,6 @@ from tests.unit.server.services.test_computer_manager import (
     _make_session,
 )
 
-POLICY = "src.server.services.policy"
 NO_OWN = merge(None, PolicyLayer.model_validate({"own_machines": False}))
 MESSAGE = (
     "Your own machines cannot be used: your organization does not allow work "

@@ -31,7 +31,6 @@ from tests.unit.server.app.test_share_link_resolution import (
 
 pytestmark = pytest.mark.asyncio
 
-POLICY = "src.server.services.policy"
 ACCESS = "src.server.app.share_access"
 ARTIFACT = "11111111-2222-4333-8444-555555555555"
 

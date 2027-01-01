@@ -403,28 +403,9 @@ async def test_a_shared_grant_needs_no_connection_and_no_own_connector_rule():
 
 
 async def _prepare(grant, connectors, connection=None):
-    from contextlib import ExitStack
-
-    from src.server.services.egress import relay
-
-    claims = SimpleNamespace(user_id=USER_ID, caller=None, workspace_id="ws")
-    with ExitStack() as stack:
-        stack.enter_context(
-            patch.object(relay, "fetch_grant_for_relay", AsyncMock(return_value=grant))
-        )
-        stack.enter_context(patch.object(relay, "_grant_is_reachable", return_value=True))
-        stack.enter_context(
-            patch.object(
-                relay, "pin_public_url", AsyncMock(return_value=_pinned(grant["destination_url"]))
-            )
-        )
-        stack.enter_context(_listed(connectors))
-        stack.enter_context(
-            patch(f"{CRED}.get_connection_by_id", AsyncMock(return_value=connection))
-        )
-        for p in _AuthService().patches():
-            stack.enter_context(p)
-        return await relay.prepare_relay("g", claims=claims, raw_body=_body())
+    pin = AsyncMock(return_value=_pinned(grant["destination_url"]))
+    with patch(f"{CRED}.get_connection_by_id", AsyncMock(return_value=connection)):
+        return await _prepared_with(grant, connectors, _AuthService(), pin)
 
 
 @pytest.mark.asyncio
