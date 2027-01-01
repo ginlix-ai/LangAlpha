@@ -58,23 +58,11 @@ describe('AddWidgetDialog', () => {
   });
 
   it('disables singleton widgets that are already on the dashboard', () => {
-    // Find a singleton widget by checking the registry.
-    // (Conversation, Watchlist, MarketsOverview are typical singletons.)
     renderDialog({
       existingWidgets: [
         { id: 'existing-1', type: 'agent.conversation', config: {} },
       ],
     });
-    // Cards rendered as `<button>`s — the disabled one for agent.conversation
-    // should have disabled=true. We can find by the "on dashboard" suffix
-    // text shown in the meta line.
-    // (If agent.conversation isn't a singleton in this build, the assertion
-    // is informational; skip silently rather than fail.)
-    const onDashboardLabels = screen.queryAllByText(/on dashboard/i);
-    if (onDashboardLabels.length > 0) {
-      // Walk up to the button parent and assert disabled.
-      const card = onDashboardLabels[0].closest('button');
-      expect(card?.disabled).toBe(true);
-    }
+    expect(screen.getByText(/on dashboard/i).closest('button')).toBeDisabled();
   });
 });

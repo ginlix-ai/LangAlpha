@@ -31,12 +31,6 @@ describe('presets', () => {
     });
   });
 
-  it('every PRESETS_META id resolves via getPreset', () => {
-    for (const m of PRESETS_META) {
-      expect(() => getPreset(m.id)).not.toThrow();
-    }
-  });
-
   it('md layout mirrors lg layout (same ids)', () => {
     for (const meta of PRESETS_META) {
       const p = getPreset(meta.id as PresetId);

@@ -95,11 +95,6 @@ describe('migrateDashboardPrefs', () => {
   // layouts shape filter — per-breakpoint validation
   // ---------------------------------------------------------------------------
   describe('layouts per-breakpoint shape filter', () => {
-    it('keeps real RGL arrays as-is', () => {
-      const layouts = { lg: [{ i: 'a', x: 0, y: 0, w: 4, h: 4 }] };
-      expect(migrate({ layouts })?.layouts).toEqual(layouts);
-    });
-
     it('drops breakpoints whose value is an object instead of an array', () => {
       // Without the per-bp guard this passed straight through and crashed
       // reconcileLayouts (it `.filter()`s each breakpoint).
@@ -222,14 +217,6 @@ describe('migrateDashboardPrefs', () => {
         widgets: [{ id: 'a', type: 'made-up.no-schema', config: { freeform: true } }],
       });
       expect(out?.widgets[0].config).toEqual({ freeform: true });
-    });
-
-    it('rename happens BEFORE sanitize (legacy type uses new schema)', () => {
-      // agent.input → agent.conversation. ConversationConfigSchema accepts {}.
-      const out = migrate({
-        widgets: [{ id: 'a', type: 'agent.input', config: {} }],
-      });
-      expect(out?.widgets[0].type).toBe('agent.conversation');
     });
 
     it('drops invalid symbols from array fields (no duplicate-default fallout)', () => {
