@@ -64,6 +64,7 @@ from src.server.services.persistence.transfer import (
     SYNC_MARKER_NAME,
     transfer_mode,
     INPROCESS_MAX_INFLIGHT_BYTES,
+    PACK_CUTOFF,
     PACK_MAX_BYTES,
     ByteBudget,
     all_unreachable,
@@ -740,30 +741,47 @@ async def _restore_relay(
                 logger.warning(f"Failed to restore {row['file_path']}: {e}")
                 return (row, None)
 
+    async def _stage_run(run: list[dict]) -> dict[str, Any] | None:
+        async with budget.hold(sum(int(r["file_size"]) for r in run)):
+            try:
+                return await _stage_inline_run(user_id, workspace_id, sandbox, run, layout)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to restore {len(run)} small file(s) for workspace "
+                    f"{workspace_id}: {e}"
+                )
+                return None
+
     # Packed rows travel as whole chunks, one at a time, and are sliced
-    # in the sandbox; see _relayed_pack_items.
+    # in the sandbox; see _relayed_pack_items. Small rows that carry their
+    # own bytes are packed here for the same trip: an upload apiece costs a
+    # call or two per file, whatever its size.
     packs: dict[str, list[dict[str, Any]]] = {}
     plain: list[dict[str, Any]] = []
+    small: list[dict[str, Any]] = []
     for r in rows:
-        if r.get("pack_sha256") and not _has_inline_bytes(r):
+        if _has_inline_bytes(r):
+            size = r.get("file_size")
+            fits = size is not None and int(size) <= PACK_CUTOFF
+            (small if fits else plain).append(r)
+        elif r.get("pack_sha256"):
             packs.setdefault(r["pack_sha256"], []).append(r)
         else:
             plain.append(r)
 
     items: list[dict[str, Any]] = []
+    runs = _inline_runs(small)
+    for run, item in zip(runs, await asyncio.gather(*(_stage_run(r) for r in runs))):
+        if item is None:
+            result["errors"] += len(run)
+        else:
+            items.append(item)
     for row, staged in await asyncio.gather(*(_stage(r) for r in plain)):
         if staged is None:
             result["errors"] += 1
             continue
         name, digest, n = staged
-        if digest != row.get("content_hash"):
-            # The row's own digest no longer decides placement, so a row that
-            # cannot reproduce it would otherwise pass through unremarked.
-            logger.warning(
-                f"Row for {row['file_path']} in workspace {workspace_id} "
-                f"stores bytes that do not reproduce its own content_hash; "
-                f"restoring the bytes the row stores"
-            )
+        _note_other_digest(workspace_id, row, digest)
         item = _pull_item(row, url=None)
         item.update({"file": name, "sha256": digest, "size": n})
         items.append(item)
@@ -804,6 +822,72 @@ async def _restore_relay(
                 f"Could not stamp {path} for workspace {workspace_id}: "
                 f"{r.get('status')} {r.get('error')}"
             )
+
+
+def _note_other_digest(workspace_id: str, row: dict[str, Any], digest: str) -> None:
+    """Say when a row's bytes are not the ones it describes. Its own digest does
+    not decide placement here, so it would otherwise pass through unremarked."""
+    if digest != row.get("content_hash"):
+        logger.warning(
+            f"Row for {row['file_path']} in workspace {workspace_id} "
+            f"stores bytes that do not reproduce its own content_hash; "
+            f"restoring the bytes the row stores"
+        )
+
+
+def _inline_runs(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Small rows in runs of at most ``PACK_MAX_BYTES``, in the order given."""
+    runs: list[list[dict[str, Any]]] = []
+    weight = 0
+    for row in rows:
+        size = int(row["file_size"])
+        if not runs or weight + size > PACK_MAX_BYTES:
+            runs.append([])
+            weight = 0
+        runs[-1].append(row)
+        weight += size
+    return runs
+
+
+async def _stage_inline_run(
+    user_id: str,
+    workspace_id: str,
+    sandbox: Any,
+    run: list[dict[str, Any]],
+    layout: WorkspaceLayout,
+) -> dict[str, Any] | None:
+    """Upload a run of small rows as one chunk; returns the pack item that slices it.
+
+    As in ``_stage_relayed_file``, each digest and length describes the bytes
+    sent, not what the row says of them.
+    """
+    chunk = bytearray()
+    members: list[dict[str, Any]] = []
+    for row in run:
+        content = await resolve_file_bytes(row, user_id=user_id)
+        digest = hashlib.sha256(content).hexdigest()
+        _note_other_digest(workspace_id, row, digest)
+        members.append(
+            {
+                **_pack_member_item(row),
+                "offset": len(chunk),
+                "size": len(content),
+                "sha256": digest,
+            }
+        )
+        chunk += content
+    data = bytes(chunk)
+    del chunk
+    staged = _staging_name()
+    if not await sandbox.aupload_file_bytes(layout.join(staged), data):
+        return None
+    return {
+        "kind": "pack",
+        "file": staged,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
+        "members": members,
+    }
 
 
 def _staging_name() -> str:
