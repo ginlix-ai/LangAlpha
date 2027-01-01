@@ -56,3 +56,15 @@ it('asks nothing with no sign-in', async () => {
   expect(result.current.usage.fetchStatus).toBe('idle');
   expect(oauth.getSubscriptionUsage).not.toHaveBeenCalled();
 });
+
+it('reads local Codex usage and clears it when the same machine uses official sign-in', async () => {
+  const local = { ...signedIn('a'), computer_id: 'vm', relay_method: 'codex' };
+  oauth.getOAuthStatus.mockReset().mockResolvedValue(local);
+  oauth.getSubscriptionUsage.mockReset().mockResolvedValue(reading);
+  const { result, queryClient } = renderHookWithProviders(() => useSubscriptionUsage('codex-oauth'));
+  await waitFor(() => expect(result.current.data).toEqual(reading));
+  oauth.getOAuthStatus.mockResolvedValue({ ...local, relay_method: 'official' });
+  await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.oauth.status('codex'), exact: true }));
+  await waitFor(() => expect(result.current.data).toBeNull());
+  expect(oauth.getSubscriptionUsage).toHaveBeenCalledTimes(1);
+});

@@ -209,6 +209,7 @@ async def test_disconnecting_ends_a_pending_sign_in_before_the_tokens(key, flow_
     cache.client.delete = AsyncMock(side_effect=lambda k: order.append(("flow", k)))
     with (
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
+        patch.object(oauth_app, "get_oauth_connection", AsyncMock(return_value=None)),
         patch.object(oauth_app, "delete_oauth_tokens", AsyncMock(side_effect=lambda *_, **__: order.append(("tokens",)))),
         patch.object(oauth_app, "connection_changed", AsyncMock()),
     ):
@@ -232,6 +233,7 @@ async def test_a_disconnect_waits_for_a_save_already_writing():
     with (
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
         patch.object(oauth_app, "store_tokens", AsyncMock(side_effect=store)),
+        patch.object(oauth_app, "get_oauth_connection", AsyncMock(return_value=None)),
         patch.object(oauth_app, "delete_oauth_tokens", AsyncMock(side_effect=lambda *_, **__: order.append("deleted"))),
         patch.object(oauth_app, "connection_changed", AsyncMock()),
     ):

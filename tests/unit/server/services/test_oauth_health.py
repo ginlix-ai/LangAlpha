@@ -355,6 +355,9 @@ def test_status_disconnected():
     assert _status(None) == {
         "connected": False,
         "state": "disconnected",
+        "relay_enabled": False,
+        "relay_method": None,
+        "computer_id": None,
         "account_id": None,
         "email": None,
         "plan_type": None,
@@ -413,7 +416,7 @@ async def test_flagged_connection_refuses_the_turn_with_a_reconnect(provider):
         ),
     ):
         with pytest.raises(HTTPException) as raised:
-            await resolve_oauth_llm_client("u1", "some-model")
+            await resolve_oauth_llm_client("u1", "some-model", model_pref={})
 
     exc = raised.value
     assert exc.status_code == 400
@@ -439,7 +442,7 @@ async def test_unrenewable_token_is_a_retryable_refusal():
         ),
     ):
         with pytest.raises(HTTPException) as raised:
-            await resolve_oauth_llm_client("u1", "some-model")
+            await resolve_oauth_llm_client("u1", "some-model", model_pref={})
     assert raised.value.status_code == 503
     assert raised.value.detail["type"] == "oauth_refresh_unavailable"
 
