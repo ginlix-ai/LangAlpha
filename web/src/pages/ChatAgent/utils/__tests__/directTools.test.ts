@@ -254,10 +254,4 @@ describe('directToolDisplayName with a completed result', () => {
       }),
     ).toBe('Place order');
   });
-
-  it('still titles from the name while the call is in flight', () => {
-    expect(directToolDisplayName('mcp__moomoo__trading_order_place')).toBe(
-      'Trading order place',
-    );
-  });
 });

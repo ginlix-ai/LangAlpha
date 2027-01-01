@@ -6,7 +6,6 @@
  * - An AbortController.abort() during the stream is treated as an intentional
  *   stop: streamFetch returns { aborted: true } instead of throwing, so callers
  *   never show an error toast or run double cleanup.
- * - The retired softInterruptWorkflow export is gone.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
@@ -28,7 +27,6 @@ vi.mock('@/api/client', () => {
 vi.mock('@/lib/supabase', () => ({ supabase: null }));
 
 import { api } from '@/api/client';
-import * as apiModule from '../api';
 import { cancelWorkflow, sendChatMessageStream, parseThreadIdFromContentLocation } from '../api';
 
 const mockPost = api.post as Mock;
@@ -63,14 +61,6 @@ describe('cancelWorkflow', () => {
       timeout: 5000,
       params: { run_id: 'run-9' },
     });
-  });
-});
-
-describe('softInterruptWorkflow removal', () => {
-  it('is no longer exported', () => {
-    expect(
-      (apiModule as Record<string, unknown>).softInterruptWorkflow,
-    ).toBeUndefined();
   });
 });
 

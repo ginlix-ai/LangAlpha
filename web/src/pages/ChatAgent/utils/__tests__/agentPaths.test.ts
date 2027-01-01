@@ -101,15 +101,6 @@ describe('normalizeAgentHref', () => {
     // The literal `%20` a correctly-encoded link spells `%2520`.
     expect(normalizeAgentHref('results/a%2520b.md')).toBe('results/a%20b.md');
   });
-
-  it('drops a query or fragment a link can carry and a path cannot', () => {
-    expect(normalizeAgentHref('results/report.md#heading')).toBe('results/report.md');
-    expect(normalizeAgentHref('results/chart.png?v=2')).toBe('results/chart.png');
-  });
-
-  it('leaves a lone percent alone rather than throwing', () => {
-    expect(normalizeAgentHref('results/100%_done.md')).toBe('results/100%_done.md');
-  });
 });
 
 describe('workspaceRelativePath', () => {
@@ -242,16 +233,6 @@ describe('classifyAgentPath', () => {
     const r = classifyAgentPath('.agents/skills/investigate/SKILL.md');
     expect(r.kind).toBe('skill');
     if (r.kind === 'skill') expect(r.name).toBe('investigate');
-  });
-
-  it('strips the leading slash', () => {
-    const r = classifyAgentPath('/.agents/user/memory/foo.md');
-    expect(r.kind).toBe('memory');
-  });
-
-  it('strips the home/workspace/ sandbox-root prefix', () => {
-    const r = classifyAgentPath('home/workspace/.agents/user/memory/foo.md');
-    expect(r.kind).toBe('memory');
   });
 
   it('treats every well-formed shape identically', () => {

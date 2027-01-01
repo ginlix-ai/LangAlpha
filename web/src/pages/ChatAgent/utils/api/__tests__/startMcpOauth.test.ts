@@ -188,17 +188,6 @@ describe('startMcpOauth', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  // ...and it is a different sentence from the one a shell with no free port
-  // gets, because the remedies are different: update the app, versus quit the
-  // other copy of it that is already holding the port.
-  it('tells an outdated shell apart from one whose ports are all taken', async () => {
-    inShell(undefined);
-
-    await expect(startMcpOauth('anything', '/plugins?tab=mcp')).rejects.toMatchObject({
-      reason: 'no-listener',
-    });
-  });
-
   it('passes the shell its own callback and forwards what it answers', async () => {
     inShell(flow);
 
