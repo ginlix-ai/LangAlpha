@@ -2,17 +2,17 @@ import { useState } from 'react';
 import { Check, Copy, Eye, EyeOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 
 export function CopyBox({ text, label, sensitive }: { text: string; label: string; sensitive?: boolean }) {
   const { t } = useTranslation();
   const [revealed, setRevealed] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopied();
   const copy = async () => {
     try {
       await copyText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      markCopied();
     } catch {
       // Clipboard can be blocked; the text stays selectable in the box.
     }
