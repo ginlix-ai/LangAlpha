@@ -4,7 +4,9 @@ the child answers, the child's bounds, and how a version's text is read."""
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import io
+import os
 import sys
 import zipfile
 import pytest
@@ -259,26 +261,54 @@ async def test_a_killed_child_whose_wait_never_ends_does_not_hold_the_slot(monke
 
     class Stuck:
         returncode = None
-        killed = False
+        pid = 4_194_305  # past the most Linux gives out
 
         async def communicate(self, data):
             await asyncio.Event().wait()
 
-        def kill(self):
-            self.killed = True
-
         async def wait(self):
             await asyncio.Event().wait()
 
-    proc = Stuck()
+    proc, killed = Stuck(), []
 
     async def spawn(*args, **kwargs):
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append(pid))
     monkeypatch.setattr(document_text, "_REAP_WAIT_S", 0.05)
     result = await asyncio.wait_for(_read("pdf", b"x", deadline=0.05), 2)
-    assert result == ("failed", None, False) and proc.killed
+    assert result == ("failed", None, False) and killed == [proc.pid]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["deadline", "cancelled"])
+async def test_no_fork_outlives_a_stopped_read(monkeypatch, tmp_path, how):
+    """PDFium reads in a fork of the child, which macOS would leave running."""
+    held = tmp_path / "held"
+    forks = (
+        "import fcntl, os, time\n"
+        "if os.fork() == 0:\n"
+        f"    f = open({str(held)!r}, 'w')\n"
+        "    fcntl.flock(f, fcntl.LOCK_EX)\n"
+        "    print('locked', file=f, flush=True)\n"
+        "time.sleep(20)\n"
+    )
+    monkeypatch.setattr(document_text, "_CHILD", _script(tmp_path, forks))
+    reading = asyncio.create_task(_read("pdf", b"x", deadline=2.0 if how == "deadline" else 20))
+    async with asyncio.timeout(10):
+        while not (held.exists() and held.read_text()):
+            await asyncio.sleep(0.02)
+        if how == "cancelled":
+            reading.cancel()
+        await asyncio.wait([reading])
+        with held.open() as f:
+            while True:  # its lock goes with it
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    await asyncio.sleep(0.02)
 
 
 @pytest.mark.asyncio

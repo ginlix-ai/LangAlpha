@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import socket
+import sys
+
 import pytest
 
 from src.utils.document_text import child
@@ -67,3 +71,36 @@ def test_a_damaged_file_is_still_read():
     """Its table of objects points nowhere."""
     data = text_pdf("x" * 60).replace(b"startxref\n", b"startxref\n9")
     assert "x" * 60 in child.pdf_text(data, 1 << 20)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="no such filter elsewhere")
+@pytest.mark.parametrize(
+    "act",
+    [
+        lambda: open(f"/proc/{os.getppid()}/environ").read(),
+        lambda: open(os.devnull, "w"),
+        socket.socket,
+        os.fork,
+        lambda: os.kill(os.getppid(), 0),
+        lambda: os.execv(sys.executable, ["python", "-V"]),
+        lambda: os.write(1, b"ok 0\n"),
+    ],
+    ids=["read a file", "write a file", "network", "fork", "signal", "run a program", "answer"],
+)
+def test_a_pdf_that_took_over_pdfium_could_reach_nothing(act):
+    with pytest.raises(RuntimeError, match="PermissionError|Bad file descriptor"):
+        child._apart(lambda content, cap: act() and "", b"", 1)
+
+
+def test_a_pdf_that_kills_pdfium_is_read_by_the_other_reader(monkeypatch):
+    monkeypatch.setattr(child, "_pdfium_read", lambda content, cap: os.abort())
+    assert "x" * 60 in child.pdf_text(text_pdf("x" * 60), 1 << 20)
+
+
+def test_running_out_of_room_in_the_fork_is_too_large(monkeypatch):
+    def full(content, cap):
+        raise MemoryError
+
+    monkeypatch.setattr(child, "_pdfium_read", full)
+    with pytest.raises(child.TooLarge):
+        child.pdf_text(text_pdf("x" * 60), 1 << 20)

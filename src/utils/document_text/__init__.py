@@ -5,8 +5,10 @@ never the worker."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
+import signal
 import sys
 from pathlib import Path
 from typing import Literal
@@ -39,6 +41,12 @@ def _child_env() -> dict[str, str]:
     return env
 
 
+def _kill(proc: asyncio.subprocess.Process) -> None:
+    """The child and the fork PDFium reads in, which outlives it on macOS."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
 async def read_document(
     kind: Kind, data: bytes, *, text_cap: int, deadline: float
 ) -> tuple[Status, str | None, bool]:
@@ -56,11 +64,12 @@ async def read_document(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
         env=_child_env(),
+        start_new_session=True,
     )
     try:
         out, _ = await asyncio.wait_for(proc.communicate(data), deadline)
     except TimeoutError:
-        proc.kill()
+        _kill(proc)
         try:
             await asyncio.wait_for(proc.wait(), _REAP_WAIT_S)
         except TimeoutError:
@@ -70,7 +79,7 @@ async def read_document(
     except BaseException:
         # Cancelled: no child outlives the task that started it.
         if proc.returncode is None:
-            proc.kill()
+            _kill(proc)
         raise
     head, _, body = out.partition(b"\n")
     said, _, cut = head.decode("ascii", "replace").partition(" ")

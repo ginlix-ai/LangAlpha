@@ -409,6 +409,15 @@ class TestPdfExtract:
         assert result.markdown == "--- Page 1 ---\n\nNet income 23.3 8.2%"
 
     @pytest.mark.asyncio
+    async def test_a_pdf_cut_at_the_cap_says_so(self, monkeypatch):
+        monkeypatch.setattr("src.tools.web.inhouse.extractors.pdf._TEXT_CAP_BYTES", 40)
+        self._serving(lambda request: self._pdf(text_pdf("Net income " * 20)))
+        result = await self.extractor.extract("https://example.com/report.pdf")
+
+        assert result.markdown.startswith("--- Page 1 ---\n\nNet income")
+        assert "download the file" in result.markdown
+
+    @pytest.mark.asyncio
     async def test_an_unreadable_pdf_is_none(self):
         self._serving(lambda request: self._pdf(b"%PDF-fake"))
         assert await self.extractor.extract("https://example.com/report.pdf") is None

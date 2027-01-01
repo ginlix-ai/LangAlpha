@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 
 _MAX_PDF_SIZE = 20 * 1024 * 1024  # 20 MB
 _TEXT_CAP_BYTES = 4 * 1024 * 1024
+_CUT_NOTICE = (
+    "\n\n[The PDF's text goes on past this point. Only its first 4 MB is here. "
+    "For the rest, download the file and read the later pages with code.]"
+)
 #: Under the 60 s a whole crawl is given.
 _READ_DEADLINE_S = 30.0
 #: PDFs read at once on this worker, each in a process of its own.
@@ -98,10 +102,13 @@ class PdfExtractor(ContentExtractor):
         """Read in a child, never on a thread here: parsing a long report holds
         the interpreter every request on this worker shares."""
         async with _reading():
-            _, text, _ = await read_document(
+            status, text, truncated = await read_document(
                 "pdf", content, text_cap=_TEXT_CAP_BYTES, deadline=_READ_DEADLINE_S
             )
-        return text if text and text.strip() else None
+        if not text or not text.strip():
+            logger.info("PDF gave no text: %s", status)
+            return None
+        return text + _CUT_NOTICE if truncated else text
 
     @staticmethod
     def _title_from_url(url: str) -> str:

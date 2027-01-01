@@ -8,6 +8,9 @@ address space (Linux; macOS does not enforce ``RLIMIT_AS``, so there only
 the parent's wall-clock kill bounds it), caps the text it returns, and
 the parent kills it at its deadline.
 
+PDFium is native code, where a bug can run what a file says, so it reads in
+a fork of the child that may only compute and answer (``_apart``).
+
 Protocol: ``python -P child.py <kind> <memory bytes> <text cap>``
 with the file's bytes on stdin. Stdout is one status line,
 ``<status> <truncated 0|1>``, then the text as UTF-8. Stdlib only at import,
@@ -19,10 +22,14 @@ from __future__ import annotations
 
 import ctypes
 import io
+import os
+import platform
 import re
+import signal
+import struct
 import sys
 import zipfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Literal
 from xml.etree import ElementTree
 from xml.parsers import expat
@@ -304,7 +311,97 @@ def _page_text(lines: list[_Line]) -> str:
     return joined.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
+#: The system calls PDFium's fork may make, as (x86-64, arm64) numbers: memory,
+#: time, and reading and writing what is already open. No file, network,
+#: process or signal to another.
+_ALLOWED_CALLS = {
+    "read": (0, 63), "write": (1, 64), "close": (3, 57), "fstat": (5, 80),
+    "lseek": (8, 62), "mmap": (9, 222), "mprotect": (10, 226), "munmap": (11, 215),
+    "brk": (12, 214), "rt_sigaction": (13, 134), "rt_sigprocmask": (14, 135),
+    "rt_sigreturn": (15, 139), "sched_yield": (24, 124), "mremap": (25, 216),
+    "madvise": (28, 233), "getpid": (39, 172), "exit": (60, 93), "gettid": (186, 178),
+    "futex": (202, 98), "clock_gettime": (228, 113), "exit_group": (231, 94),
+    "getrandom": (318, 278),
+}  # fmt: skip
+#: ``AUDIT_ARCH_*`` of each, by its column above.
+_ARCHES = {"x86_64": (0, 0xC000003E), "aarch64": (1, 0xC00000B7)}
+
+
+def _confine() -> None:
+    """Refuse this process every other system call, for good. Raises on a
+    Linux that can't, where pypdf reads instead. macOS has no such filter."""
+    if sys.platform != "linux":
+        return
+    column, arch = _ARCHES[platform.machine()]
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    rest = (ctypes.c_ulong(0), ctypes.c_ulong(0))
+
+    def prctl(option: int, arg: int, filter_: object = None) -> None:
+        if libc.prctl(option, ctypes.c_ulong(arg), filter_, *rest) != 0:
+            raise OSError(ctypes.get_errno(), "prctl")
+
+    prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG: the parent kills only the child
+    numbers = [both[column] for both in _ALLOWED_CALLS.values()]
+    load, equal, answer = 0x20, 0x15, 0x06  # BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_RET|K
+    steps = [
+        (load, 0, 0, 4),  # seccomp_data.arch
+        (equal, 1, 0, arch),
+        (answer, 0, 0, 0x80000000),  # SECCOMP_RET_KILL_PROCESS
+        (load, 0, 0, 0),  # seccomp_data.nr
+        *((equal, len(numbers) - i, 0, number) for i, number in enumerate(numbers)),
+        (answer, 0, 0, 0x00050001),  # SECCOMP_RET_ERRNO, EPERM
+        (answer, 0, 0, 0x7FFF0000),  # SECCOMP_RET_ALLOW
+    ]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *s) for s in steps))
+    program = ctypes.create_string_buffer(
+        struct.pack("HxxxxxxP", len(steps), ctypes.addressof(code))
+    )
+    prctl(38, 1)  # PR_SET_NO_NEW_PRIVS
+    prctl(22, 2, program)  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+
+
+def _apart(read: Callable[[bytes, int], str], content: bytes, cap: int) -> str:
+    """``read`` in a confined fork. One that dies raises here, and the next
+    reader has its turn."""
+    receive, send = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(receive)
+            os.closerange(0, 3)  # stdout is the worker's, which reads it uncapped
+            try:
+                _confine()
+                answer = b"=" + read(content, cap).encode("utf-8", "surrogatepass")
+            except (MemoryError, TooLarge) as e:
+                answer = b">" + str(e).encode("utf-8", "replace")
+            except Exception as e:  # noqa: BLE001 - said to the parent, which raises it
+                answer = b"!" + repr(e).encode("utf-8", "replace")
+            with open(send, "wb") as out:
+                out.write(answer)
+        finally:
+            os._exit(0)
+    os.close(send)
+    with open(receive, "rb") as answers:
+        answer = answers.read()
+    os.waitpid(pid, 0)
+    if answer[:1] == b"=":
+        return answer[1:].decode("utf-8", "surrogatepass")
+    said = answer[1:].decode("utf-8", "replace")
+    if answer[:1] == b">":
+        raise TooLarge(said or "the file is past what PDFium may hold")
+    raise RuntimeError(said or "PDFium died")
+
+
 def _pdfium_extract(content: bytes, cap: int) -> str:
+    import pypdfium2
+    import pypdfium2.raw  # noqa: F401 - the fork can open no file to import it
+
+    "".encode("utf-16-le").decode("utf-16-le")  # nor this codec
+    return _apart(_pdfium_read, content, cap)
+
+
+def _pdfium_read(content: bytes, cap: int) -> str:
     import pypdfium2
 
     def texts(pdf: Any) -> Iterator[str]:
