@@ -195,7 +195,7 @@ async def test_vm_save_and_validation_share_the_connection_and_recheck_consent(h
     assert not hosted.attached
 
 
-async def test_background_check_uses_installed_cli_and_refuses_a_replaced_row(hosted, monkeypatch):
+async def test_explicit_check_refuses_a_replaced_row(hosted, monkeypatch):
     hosted.computers.append(hosted.cloud)
     row = {"access_token": "old", "updated_at": 1}
     current = AsyncMock(return_value=row)
@@ -211,8 +211,10 @@ async def test_background_check_uses_installed_cli_and_refuses_a_replaced_row(ho
 
     monkeypatch.setattr(saved, "run_check", run)
     monkeypatch.setattr(saved, "check_would_bill", AsyncMock(return_value=False))
-    assert await saved.check_token("user", row, "key", AsyncMock(return_value=True), plan=AsyncMock()) == "works"
-    assert cli_install.ensure_cli.await_args.kwargs["install"] is False
+    home = saved.SavedHome("user")
+    async with home.ready():
+        assert await saved.check_token("user", row, "key", AsyncMock(return_value=True), plan=AsyncMock(), home=home) == "works"
+    assert cli_install.ensure_cli.await_args.kwargs["install"] is True
 
 
 async def test_an_own_computer_with_a_separate_sign_in_is_skipped(hosted, monkeypatch, tmp_path):
@@ -281,24 +283,23 @@ async def test_a_real_cli_checks_the_candidate_in_the_vm_and_keeps_no_token(host
     assert not any(TOKEN.encode() in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
 
 
-async def test_a_vm_without_a_cli_does_not_hide_one_ready_for_a_background_check(hosted):
+async def test_a_failed_cli_setup_does_not_hide_another_vm_for_an_explicit_check(hosted):
     hosted.computers.extend([hosted.cloud, {**hosted.cloud, "computer_id": "other"}])
     cli_install.ensure_cli.side_effect = [cli_install.CliMissing(), "/cli"]
     home = saved.SavedHome("user")
-    async with home.ready(background=True):
+    async with home.ready():
         assert hosted.attached == ["vm"]
         assert hosted.slots == ["other"]
         assert home.remote.slot_wait_s == launchers.BACKGROUND_CLI_SLOT_WAIT_S
     assert not hosted.attached
-    assert [call.kwargs["install"] for call in cli_install.ensure_cli.await_args_list] == [False, False]
+    assert [call.kwargs["install"] for call in cli_install.ensure_cli.await_args_list] == [True, True]
 
 
 async def test_offline_status_preserves_a_prior_refusal_and_never_checks_on_the_worker(hosted, monkeypatch):
     row = {"access_token": "old", "updated_at": 1, "needs_reauth_at": 2}
     monkeypatch.setattr(saved, "run_check", AsyncMock())
     monkeypatch.setattr(saved, "check_would_bill", AsyncMock(return_value=False))
-    assert await saved.check_token("user", row, saved.token_check_key("old"), AsyncMock()) == "unknown"
-    assert await saved.token_state("user", row) == "rejected"
+    assert await saved.token_state(row) == "rejected"
     saved.run_check.assert_not_awaited()
 
 
@@ -338,21 +339,15 @@ async def test_a_busy_computer_is_passed_over_before_the_code_is_spent(hosted, m
     assert not hosted.slots
 
 
-async def test_discovery_timeout_is_cached_before_the_background_hold_ends(hosted, monkeypatch):
+async def test_concurrent_status_reads_never_select_a_vm_or_start_a_check(hosted, monkeypatch):
     hosted.computers.append(hosted.cloud)
-    monkeypatch.setattr(saved, "MACHINE_IO_S", 0.05)
-    monkeypatch.setattr(saved, "check_would_bill", AsyncMock(return_value=False))
     monkeypatch.setattr(saved, "run_check", AsyncMock())
-
-    async def slow():
-        await asyncio.sleep(10)
-
-    hosted.runtime.refresh_state.side_effect = slow
     row = {"access_token": "old", "updated_at": 1}
-    assert await saved.token_state("user", row) == "checking"
-    await asyncio.wait_for(asyncio.gather(*checks._checks), 2)
-    assert await saved.token_state("user", row) == "unverified"
-    hosted.runtime.refresh_state.assert_awaited_once()
+    states = await asyncio.gather(*(saved.token_state(row) for _ in range(4)))
+    await asyncio.gather(*checks._checks)
+    assert states == ["unverified"] * 4
+    hosted.runtime.refresh_state.assert_not_awaited()
+    cli_install.ensure_cli.assert_not_awaited()
     saved.run_check.assert_not_awaited()
 
 

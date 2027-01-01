@@ -48,9 +48,9 @@ def _switches(*, runs=True, rows=True, opted_in=True):
         yield
 
 
-async def _status(client, *, token="tok", answer=True, runs=True, rows=True, opted_in=True, cache=None, settle=True):
-    """One read, and the check it starts run to its end unless ``settle`` is False."""
-    check = AsyncMock(side_effect=answer) if isinstance(answer, Exception) else AsyncMock(return_value=answer)
+async def _status(client, *, token="tok", runs=True, rows=True, opted_in=True, cache=None):
+    """Drain background work too so a deferred CLI request cannot escape the assertion."""
+    check = AsyncMock()
     with (
         serving(cache if cache is not None else _Cache()),
         _switches(runs=runs, rows=rows, opted_in=opted_in),
@@ -59,8 +59,7 @@ async def _status(client, *, token="tok", answer=True, runs=True, rows=True, opt
         patch("harness.agent.claude_code.runtime.token_works", check),
     ):
         response = await client.get("/api/v1/claude-code/status")
-        if settle:
-            await asyncio.gather(*checks._checks)
+        await asyncio.gather(*checks._checks)
     assert response.status_code == 200
     return response.json(), check
 
@@ -88,36 +87,22 @@ async def test_without_a_token_it_needs_one_and_nothing_runs(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("answer", "state"), [(True, "signed_in"), (False, "rejected")])
-async def test_a_read_never_waits_on_the_check_and_a_later_read_has_its_answer(client, answer, state):
+@pytest.mark.parametrize(("answer", "state"), [
+    (None, "unverified"), (True, "signed_in"), (False, "rejected"), ("unknown", "unverified"),
+])
+async def test_status_reads_only_the_last_answer_even_after_it_expires(client, answer, state):
     cache = _Cache()
-    first, check = await _status(client, answer=answer, cache=cache)
-    assert first == {"state": "checking", "email": None, "expires_at": None, "saved": True, "enabled": True, "plan": None, "check_in": None, "check_bills": False}
-    check.assert_awaited_once()
-    later, again = await _status(client, answer=answer, cache=cache)
-    assert later == {"state": state, "email": None, "expires_at": None, "saved": True, "enabled": True, "plan": None, "check_in": None, "check_bills": False}
+    key = token_check_key("tok")
+    if answer is not None:
+        cache.values[key] = answer
+    body, check = await _status(client, cache=cache)
+    assert body == {"state": state, "email": None, "expires_at": None, "saved": True, "enabled": True, "plan": None, "check_in": None, "check_bills": False}
+    check.assert_not_awaited()
+    await cache.delete(key)
+    later, again = await _status(client, cache=cache)
+    assert later["state"] == "unverified" and later["saved"]
     again.assert_not_awaited()
-    assert set(cache.ttls.values()) == {checks.TOKEN_CHECK_TTL_S} and not cache.locks
-    assert set(cache.values.values()) == {answer}, "kept as a worker from before the words reads it"
-
-
-@pytest.mark.asyncio
-async def test_a_check_that_could_not_tell_reads_as_unverified_and_is_kept_briefly(client):
-    cache = _Cache()
-    await _status(client, answer=TimeoutError(), cache=cache)
-    later, again = await _status(client, answer=TimeoutError(), cache=cache)
-    assert later == {"state": "unverified", "email": None, "expires_at": None, "saved": True, "enabled": True, "plan": None, "check_in": None, "check_bills": False}
-    again.assert_not_awaited()
-    assert set(cache.ttls.values()) == {checks.SHORT_TTL_S} and set(cache.values.values()) == {"unknown"}
-
-
-@pytest.mark.asyncio
-async def test_reads_during_a_check_start_no_other(client):
-    cache = _Cache()
-    _, first = await _status(client, cache=cache, settle=False)
-    _, second = await _status(client, cache=cache, settle=False)
-    await asyncio.gather(*checks._checks)
-    assert first.await_count + second.await_count == 1
+    assert not cache.lock_ttls and not cache.values
 
 
 def _policy_installed(tmp_path, monkeypatch) -> None:
@@ -140,18 +125,18 @@ async def test_where_a_policy_is_installed_on_the_backend_it_reads_so_and_checks
 
 @pytest.mark.asyncio
 async def test_without_redis_a_read_spends_nothing_on_the_plan(client):
-    body, check = await _status(client, answer=True, cache=_Cache(redis=False))
+    body, check = await _status(client, cache=_Cache(redis=False))
     assert body == {"state": "unverified", "email": None, "expires_at": None, "saved": True, "enabled": True, "plan": None, "check_in": None, "check_bills": False}
     check.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_new_token_is_checked_at_once_and_no_key_holds_a_token(client):
+async def test_a_different_token_does_not_inherit_a_verdict_or_trigger_a_check(client):
     cache = _Cache()
-    await _status(client, token="tok-1", cache=cache)
-    body, check = await _status(client, token="tok-2", answer=False, cache=cache)
-    assert body == {"state": "checking", "email": None, "expires_at": None, "saved": True, "enabled": True, "plan": None, "check_in": None, "check_bills": False}
-    check.assert_awaited_once()
+    cache.values[token_check_key("tok-1")] = False
+    body, check = await _status(client, token="tok-2", cache=cache)
+    assert body["state"] == "unverified"
+    check.assert_not_awaited()
     assert not any(token in key for key in cache.values for token in ("tok-1", "tok-2"))
 
 

@@ -14,7 +14,7 @@ from src.server.database.claude_code_hosted import Custody
 from src.server.models.claude_code import (
     ClaudeCodeChiefOfStaff, ClaudeCodeComputer, ClaudeCodeCustody, ClaudeCodeStatus,
 )
-from src.server.services.claude_code import checks
+from src.server.services.claude_code import checks, machine
 from src.server.services.claude_code.hosted import Hosted, OnCloud, OnOwn, Refused
 from src.server.services.claude_code.setup_state import chief_of_staff, setup_state, summary
 from tests.unit.server.app.test_claude_code_computers import USER, _computer, world  # noqa: F401
@@ -254,25 +254,25 @@ async def test_before_opting_in_a_computer_a_recent_dial_could_not_reach_reads_o
 
 
 @pytest.mark.asyncio
-async def test_once_on_an_own_computer_is_checked_and_reads_connected_when_claude_serves_its_token(world):  # noqa: F811
+async def test_a_discovered_token_reads_connected_without_a_claude_request(world):  # noqa: F811
     world.machine.token = "sk-ant-oat01-mine"
     first = await _setup(world)
     assert (first.on, first.state) == (True, "checking")
-    assert (await _setup(world)).state == "connected"
+    answer = await _setup(world)
+    assert (answer.state, answer.computers[0].state) == ("connected", "unverified")
+    assert world.machine.calls == ["state"]
 
 
 @pytest.mark.asyncio
 async def test_once_on_a_computer_the_idle_sweep_stopped_reads_as_its_token_last_worked_and_is_not_checked(world):  # noqa: F811
     """A turn there starts it, so it is not offline; a check would dial a
     machine nobody started, so none runs while it is stopped."""
-    world.machine.token = "sk-ant-oat01-mine"
-    await _setup(world)
+    await machine.keep_answer(world.computer["computer_id"], machine.MachineAnswer("works"))
     assert (await _setup(world)).state == "connected"
-    checks = world.machine.calls.count("check")
     world.computer = _computer("stopped")
     answer = await _setup(world)
     assert (answer.state, answer.computers[0].state) == ("connected", "signed_in")
-    assert world.machine.calls.count("check") == checks
+    assert not world.machine.calls
 
 
 @pytest.mark.asyncio
@@ -280,8 +280,7 @@ async def test_once_on_a_computer_the_idle_sweep_stopped_reads_as_its_token_last
 async def test_once_on_a_computer_this_server_is_starting_or_stopping_reads_as_its_token_last_worked(world, status):  # noqa: F811
     """A turn waits the start or stop out and runs there, so the computer
     and the Chief of Staff's placement on it are not offline meanwhile."""
-    world.machine.token = "sk-ant-oat01-mine"
-    await _setup(world)
+    await machine.keep_answer(world.computer["computer_id"], machine.MachineAnswer("works"))
     assert (await _setup(world)).state == "connected"
     world.computer = _computer(status)
     answer = await _setup(world)
@@ -290,8 +289,7 @@ async def test_once_on_a_computer_this_server_is_starting_or_stopping_reads_as_i
 
 @pytest.mark.asyncio
 async def test_once_on_a_computer_that_went_out_of_reach_reads_offline_though_its_token_last_worked(world):  # noqa: F811
-    world.machine.token = "sk-ant-oat01-mine"
-    await _setup(world)
+    await machine.keep_answer(world.computer["computer_id"], machine.MachineAnswer("works"))
     assert (await _setup(world)).state == "connected"
     world.tunnel_live = False
     answer = await _setup(world)

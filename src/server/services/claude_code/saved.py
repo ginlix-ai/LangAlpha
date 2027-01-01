@@ -43,7 +43,6 @@ from .checks import (
     Check,
     Held,
     check_would_bill,
-    in_background,
     keep_check,
     read_check,
     run_check,
@@ -152,7 +151,7 @@ async def refuse(user_id: str, digest: str, saved_at: datetime) -> None:
 
 async def check_token(
     user_id: str, row: dict, key: str, held: Held, *, answered: Callable[[], None] = lambda: None,
-    skipped: Callable[[], None] = lambda: None, plan: UserPlan | None = None, home: SavedHome | None = None,
+    skipped: Callable[[], None] = lambda: None, plan: UserPlan | None = None, home: SavedHome,
 ) -> Check:
     """Ask Anthropic, keep the answer by the token's hash, and return it. A refusal is
     flagged on the row too, and a token served clears a flag a refusal
@@ -173,10 +172,8 @@ async def check_token(
         return answer
     plan = plan or UserPlan(user_id, token_digest=digest)
     try:
-        target = home or SavedHome(user_id)
-        async with target.ready(background=True) if home is None else nullcontext():
-            works = await run_check(target.launcher(row["access_token"], plan, held, row))
-            answered()
+        works = await run_check(home.launcher(row["access_token"], plan, held, row))
+        answered()
         await plan.written()
     except Exception as e:
         if not isinstance(e, OAuthRefusal):
@@ -204,30 +201,13 @@ def _expired(row: dict) -> bool:
     return expires_at is not None and expires_at <= datetime.now(timezone.utc)
 
 
-async def token_state(user_id: str, row: dict) -> State:
-    """The saved token's state: refused, with no check, once it expired,
-    else its kept answer. On a miss one worker starts the check, and reads
-    answer checking until it lands; a token flagged as refused is checked
-    again so, as Settings is read, the one way back from a refusal that was
-    not the token's."""
-    if _expired(row):
+async def token_state(row: dict) -> State:
+    """Read the last verdict without spending a request on the user's plan.
+    Expiry and a refusal recorded by a turn outlive the cached check."""
+    if needs_new(row):
         return "rejected"
-    token = row["access_token"]
-    key = token_check_key(token)
-    if (answer := await read_check(key)) is not None:
-        if answer == "unknown" and row.get("needs_reauth_at") is not None:
-            return "rejected"
-        return CHECKED[answer]
-    # Allow discovery to time out and cache its answer before the hold
-    # expires, even when a slow dial is followed by a full-length check.
-    budget = CHECK_S + CHECK_CLEANUP_S + (0 if local_execution() else MACHINE_IO_S)
-    started = await in_background(check_lock(token), budget, lambda held: check_token(user_id, row, key, held))
-    if started is not None:
-        return "checking"
-    # With no Redis to keep an answer, a check here would spend a request on
-    # the user's plan at every read; the token was checked when saved, and a
-    # refusal since is on its row.
-    return "rejected" if row.get("needs_reauth_at") is not None else "unverified"
+    answer = await read_check(token_check_key(row["access_token"]))
+    return CHECKED[answer or "unknown"]
 
 
 def _status(row: dict, state: State) -> ClaudeCodeStatus:
@@ -236,10 +216,10 @@ def _status(row: dict, state: State) -> ClaudeCodeStatus:
     )
 
 
-async def _current(user_id: str, row: dict | None) -> ClaudeCodeStatus:
+async def _current(row: dict | None) -> ClaudeCodeStatus:
     if row is None:
         return ClaudeCodeStatus(state="no_token", enabled=True)
-    return _status(row, await token_state(user_id, row))
+    return _status(row, await token_state(row))
 
 
 async def status(user_id: str) -> ClaudeCodeStatus:
@@ -251,7 +231,7 @@ async def status(user_id: str) -> ClaudeCodeStatus:
     if local_execution() and await local_managed():
         saved = await get_oauth_connection(user_id, CLAUDE_CODE_PROVIDER) is not None
         return ClaudeCodeStatus(state="policy_blocked", saved=saved, enabled=True)
-    current, plans = await asyncio.gather(_current(user_id, await stored_row(user_id)), plan_views(user_id, [SAVED]))
+    current, plans = await asyncio.gather(_current(await stored_row(user_id)), plan_views(user_id, [SAVED]))
     return _with_plan(current, plans)
 
 
@@ -265,7 +245,7 @@ async def check_now(user_id: str) -> None:
     """Check now on the saved token, where this server runs turns on it
     (``check_now``): under the hold its saves and removals take, so the
     token checked is the one saved and its hold the one taken, then under
-    its own check's, so it never runs beside the check a read starts.
+    the token's own lock, shared across accounts using the same token.
     A check billed to usage credits is refused before its hold."""
     require(await rows_on(user_id) and await saved_token_runs(user_id))
     home = SavedHome(user_id)
@@ -274,7 +254,9 @@ async def check_now(user_id: str) -> None:
         await home._ready_local()
     async with changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S, unavailable=CHECK_UNAVAILABLE):
         row = await stored_row(user_id)
-        if row is None or not await usable(row):
+        # An explicit check can clear a mistaken refusal. Turns still
+        # require usable(), and no check can revive an expired token.
+        if row is None or _expired(row):
             raise not_checkable("Add a setup token that works first.")
         if await check_would_bill(user_id, SAVED):
             raise limit_held()
@@ -334,22 +316,20 @@ class SavedHome:
             fetch_worker_cli()
 
     @asynccontextmanager
-    async def ready(self, *, install: bool = True, background: bool = False) -> AsyncIterator[ExchangeTarget | None]:
+    async def ready(self, *, install: bool = True) -> AsyncIterator[ExchangeTarget | None]:
         """An explicit save or check can install the CLI before taking a hold.
         A read never installs it. A removal needs no computer at all."""
         if not install:
             yield None
             return
         if local_execution():
-            if not background:
-                await self._ready_local()
+            await self._ready_local()
             yield None
             return
         from .launchers import saved_check_launcher
 
         async with AsyncExitStack() as stack:
-            async with asyncio.timeout(MACHINE_IO_S if background else None):
-                launcher, target = await saved_check_launcher(self.user_id, stack, install=not background)
+            launcher, target = await saved_check_launcher(self.user_id, stack)
             if not await saved_token_runs(self.user_id):
                 raise OAuthRefusal(409, "unavailable", STORE_ENDED, retryable=False)
             self.remote = launcher
@@ -423,7 +403,7 @@ class SavedHome:
         return _with_plan(_status({"email": email, "expires_at": expires_at}, "signed_in"), await plan_views(self.user_id, [SAVED]))
 
     async def current(self) -> ClaudeCodeStatus:
-        current, plans = await asyncio.gather(_current(self.user_id, await stored_row(self.user_id)), plan_views(self.user_id, [SAVED]))
+        current, plans = await asyncio.gather(_current(await stored_row(self.user_id)), plan_views(self.user_id, [SAVED]))
         return _with_plan(current, plans)
 
     async def remove(self, *, held: Held) -> None:

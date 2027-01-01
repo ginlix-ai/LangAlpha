@@ -96,7 +96,7 @@ async def _sandbox_machine(computer: dict, stack: AsyncExitStack) -> Machine[San
     return Machine(connect, lambda: root)
 
 
-async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: bool) -> tuple[SSHLauncher, ExchangeTarget]:
+async def saved_check_launcher(user_id: str, stack: AsyncExitStack) -> tuple[SSHLauncher, ExchangeTarget]:
     """Find a ready computer before spending a code or handing over a
     token. After that point there is no retry on another computer."""
     from src.server.services.computer_manager import attach_only
@@ -122,7 +122,7 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                 if personal:
                     if tunnels is None:
                         tunnels = await tunnels_for(user_id, own) or {}
-                    machine = await relay_machine(computer, tunnels, background=not install)
+                    machine = await relay_machine(computer, tunnels)
                 else:
                     if tier_refusal(computer):
                         continue
@@ -134,7 +134,7 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                 if machine is None:
                     continue
                 launcher = SSHLauncher(
-                    machine, identity=user_id, token_file=None, install=install, dial_wait_s=0,
+                    machine, identity=user_id, token_file=None, dial_wait_s=0,
                     slot_wait_s=BACKGROUND_CLI_SLOT_WAIT_S,
                 )
                 link = await launcher.ready()

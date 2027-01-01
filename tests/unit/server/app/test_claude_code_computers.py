@@ -19,9 +19,9 @@ import structlog
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
-from harness.agent.claude_code.cli_install import CliMissing, CliUnsupported
+from harness.agent.claude_code.cli_install import CliUnsupported
 from harness.agent.claude_code.machine_token import MachineState
-from harness.agent.claude_code.ssh_launcher import START_TIMEOUT_S, SSHLauncher
+from harness.agent.claude_code.ssh_launcher import START_TIMEOUT_S
 from harness.core.sandbox.providers._ssh_transport import Machine
 from harness.core.sandbox.providers.ssh import musl_unsupported
 from harness.core.sandbox.runtime import SandboxTransientError
@@ -212,9 +212,10 @@ def _kept(cache):
     return MachineAnswer(**raw) if raw else None
 
 
-def _entry(state, source=None, email=None, expires_at=None, own_file=None, clis=4):
+def _entry(state, source=None, email=None, expires_at=None, own_file=None, clis=4, invalid_file=False):
     return {
         "computer_id": CID, "name": "Studio Mac", "kind": "helper", "state": state, "source": source,
+        "invalid_file": invalid_file,
         "own_file": source == "machine" if own_file is None else own_file, "email": email, "expires_at": expires_at,
         "plan": None, "check_in": None, "check_bills": False, "clis": clis,
         "clis_automatic": 4, "clis_chosen": False,
@@ -299,14 +300,15 @@ async def test_a_computer_asleep_reads_as_it_last_answered(client, world):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("answer", "state"), [(True, "signed_in"), (False, "rejected"), (TimeoutError(), "unverified")])
-async def test_an_awake_computer_is_checked_once_in_the_background(client, world, answer, state):
-    world.machine.token, world.machine.answer = "sk-ant-oat01-mine", answer
+@pytest.mark.parametrize(("previous", "state"), [(None, "unverified"), ("works", "signed_in"), ("refused", "rejected")])
+async def test_a_listing_only_inspects_the_file_and_preserves_known_verdicts(client, world, previous, state):
+    world.machine.token = "sk-ant-oat01-mine"
+    if previous:
+        world.cache.values[answer_key(CID)] = {"file": previous, "checked_at": 1}
     assert await _read(client) == _entry("checking")
-    assert world.machine.calls == ["state", "check"]
     assert await _read(client) == _entry(state, "machine")
-    assert world.machine.calls == ["state", "check"], "a kept answer is read, not checked again"
-    assert not world.cache.locks
+    assert world.machine.calls == ["state"]
+    assert not world.machine.checked and not world.cache.locks
 
 
 @pytest.mark.asyncio
@@ -317,13 +319,12 @@ async def test_a_listing_dials_with_the_computers_full_row_not_the_rosters(clien
 
 
 @pytest.mark.asyncio
-async def test_a_status_check_never_installs_the_cli_and_one_missing_reads_unverified(client, world):
-    world.machine.token, world.machine.answer = "sk-ant-oat01-mine", CliMissing("not installed yet")
+async def test_listing_a_relayed_token_with_no_cached_check_spends_no_request(client, world):
+    world.backend, world.saved = True, "sk-ant-oat01-saved"
     assert await _read(client) == _entry("checking")
-    assert await _read(client) == _entry("unverified", "machine")
-    [launcher] = world.machine.checked
-    assert isinstance(launcher, SSHLauncher) and launcher.install is False
-    assert "install" not in world.machine.calls and _kept(world.cache).file == "unknown"
+    assert await _read(client) == _entry("unverified", "saved")
+    assert world.machine.calls == ["state"]
+    assert not world.machine.checked
 
 
 @pytest.mark.asyncio
@@ -333,18 +334,18 @@ async def test_a_status_checks_hold_outlives_its_work_which_is_stopped_at_its_bu
     world.cache.values.clear()
     held = []
 
-    async def slow(launcher, model):
+    async def slow(link, computer_id):
         held.append(dict(world.cache.lock_ttls))
         await asyncio.sleep(60)
 
-    monkeypatch.setattr(machines, "STATUS_CHECK_S", 0.05)
-    with patch("harness.agent.claude_code.runtime.token_works", new=slow):
+    monkeypatch.setattr(machines, "LOOK_S", 0.05)
+    with patch(f"{TOKENS}.machine_state", new=slow):
         assert await _read(client) == _entry("checking")
     assert held == [{change_lock(CID): (0.05 + checks.MARGIN_S) * 1000}]
     assert _kept(world.cache) is None and not world.cache.locks
-    assert machines.STATUS_CHECK_S >= 0.05
+    assert machines.LOOK_S == 0.05
     monkeypatch.undo()
-    assert machines.STATUS_CHECK_S == 2 * machines.MACHINE_IO_S + checks.CHECK_S + checks.CHECK_CLEANUP_S
+    assert machines.LOOK_S == 2 * machines.MACHINE_IO_S
 
 
 @pytest.mark.asyncio
@@ -382,7 +383,9 @@ async def test_a_file_the_machine_refuses_beside_the_relayed_token_is_still_name
     world.backend, world.saved, world.machine.invalid = True, "sk-ant-oat01-saved", True
     world.cache.values[token_check_key("sk-ant-oat01-saved")] = "works"
     assert await _read(client) == _entry("checking")
-    assert await _read(client) == _entry("signed_in", "saved", own_file=True)
+    assert await _read(client) == _entry("signed_in", "saved", own_file=True, invalid_file=True)
+    world.saved = None
+    assert await _read(client) == _entry("rejected", "machine", invalid_file=True)
 
 
 @pytest.mark.asyncio
@@ -424,14 +427,47 @@ async def test_a_token_left_where_perl_is_missing_is_offered_for_removal_and_nev
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("previous", [None, "works", "unknown"])
+async def test_an_inspection_during_a_turn_cannot_hide_its_later_refusal(client, world, previous):
+    world.machine.token = "sk-ant-oat01-mine"
+    if previous:
+        world.cache.values[answer_key(CID)] = {"file": previous, "checked_at": 1}
+    turn = machines.ComputerToken(USER, CID)
+    assert await _read(client) == _entry("checking")
+    assert _kept(world.cache).fresh
+    await turn.file_refused()
+    assert await _read(client) == _entry("rejected", "machine")
+    assert world.machine.calls == ["state"]
+
+
+@pytest.mark.asyncio
+async def test_an_inspection_queued_before_a_turns_refusal_cannot_clear_it(world):
+    world.machine.token = "sk-ant-oat01-mine"
+    last = await machines.keep_answer(CID, MachineAnswer("works"))
+    await machines.ComputerToken(USER, CID).file_refused()
+    await machines.check_then_keep(USER, CID, last, AsyncMock(return_value=True))
+    assert _kept(world.cache).file == "refused"
+    assert world.machine.calls == ["state"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_error_does_not_clear_a_known_refusal(client, world):
+    world.cache.values[answer_key(CID)] = {"file": "refused", "checked_at": 1}
+    world.machine.fail["state"] = RuntimeError("file state unavailable")
+    assert await _read(client) == _entry("checking")
+    assert await _read(client) == _entry("rejected", "machine")
+    assert world.machine.calls == ["state"]
+
+
+@pytest.mark.asyncio
 async def test_a_turns_refusal_while_a_status_check_runs_is_not_overwritten_by_the_check(client, world):
     world.machine.token = "sk-ant-oat01-mine"
 
-    async def refused_meanwhile(launcher, model):
+    async def refused_meanwhile(link, computer_id):
         await machines.ComputerToken(USER, CID).file_refused()
-        return True
+        return await world.machine.state(link, computer_id)
 
-    with patch("harness.agent.claude_code.runtime.token_works", new=refused_meanwhile):
+    with patch(f"{TOKENS}.machine_state", new=refused_meanwhile):
         assert await _read(client) == _entry("checking")
     assert _kept(world.cache).file == "refused"
     assert await _read(client) == _entry("rejected", "machine")

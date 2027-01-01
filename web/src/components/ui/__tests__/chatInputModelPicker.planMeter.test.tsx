@@ -118,6 +118,7 @@ describe('the picker\'s plan meter', () => {
   it('shows the Check now icon beside the meter where the composer gave it a credential', () => {
     const dialog = open({ selectedModel: 'claude-opus-code' });
     expect(within(meterOf(dialog) as HTMLElement).getByRole('button', { name: 'Check now' })).toBeInTheDocument();
+    expect(checkClaudeCodePlan).not.toHaveBeenCalled();
   });
 
   it('shows the meter alone where it has no credential', () => {

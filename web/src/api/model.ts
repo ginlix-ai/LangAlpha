@@ -33,9 +33,11 @@ export async function getAvailableModels(): Promise<ModelsResponse> {
 
 /** Where this user's saved setup token stands. `off`: this server does not
  *  run turns on a saved token (their flag is off, or the deployment runs
- *  Claude Code only on the user's own computers). `checking`: a saved token Anthropic has not answered for
- *  yet. `unverified`: the check could not reach Anthropic, which a later read
- *  tries again; a turn runs meanwhile. `rejected`: Anthropic refused it.
+ *  Claude Code only on the user's own computers). `checking` covers a file
+ *  inspection on a computer or a saved token check on older servers.
+ *  `unverified` allows turns without a recent verdict. Reading status never
+ *  starts a model request. `rejected` includes refused or expired tokens
+ *  and unreadable files on a computer.
  *  `policy_blocked`: an organization's Claude Code policy is installed where
  *  it would run, so Claude Code does not run there, whatever the token. */
 export type ClaudeCodeState = 'off' | 'no_token' | 'checking' | 'unverified' | 'signed_in' | 'rejected' | 'policy_blocked';
@@ -146,6 +148,7 @@ export interface ClaudeCodeComputer {
   /** Whether its own token file is on the computer, one it refuses
    *  included, which can be removed while it runs on the saved token. */
   own_file?: boolean;
+  invalid_file?: boolean;
   email: string | null;
   expires_at: string | null;
   /** The plan of the token its turns use: the saved token's on `saved`.

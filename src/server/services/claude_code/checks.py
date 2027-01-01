@@ -1,11 +1,6 @@
-"""Whether Claude serves a token, kept so a read never waits on Anthropic.
-
-A check is one minimal turn on the user's plan (``runtime.token_works``), so
-its answer is kept in Redis, and a read that finds none starts one in the
-background on one worker (``in_background``) while every read answers
-checking until it lands. The answer is one of three words wherever the token
-is kept: ``works``, ``refused``, or ``unknown`` when Anthropic could not be
-reached to tell.
+"""Only sign-in, saving a token and Check now spend a Claude request.
+Status reads use cached verdicts and can inspect a personal computer's
+token file in the background without running the CLI.
 """
 
 from __future__ import annotations
@@ -34,9 +29,7 @@ Check = Literal["works", "refused", "unknown"]
 CHECKED: dict[str, Literal["signed_in", "rejected", "unverified"]] = {
     "works": "signed_in", "refused": "rejected", "unknown": "unverified",
 }
-#: How long an answer that Claude served or refused the token stands. A turn
-#: Anthropic refuses the token on records that at once, so this bounds only a
-#: token revoked while no turn runs on it.
+#: How long a successful or refused check stays fresh in Redis.
 TOKEN_CHECK_TTL_S = 3600
 #: How long any other answer stands: one that could not tell, or one finding
 #: no usable token on a machine, where one may be placed by hand.
@@ -148,8 +141,7 @@ async def in_background(
 ) -> bool | None:
     """Start ``work`` on this worker unless another holds ``lock``: True when
     it started here, False when another's is running, None with no Redis to
-    keep its answer, where a check at every read would spend a request on
-    the plan each time.
+    keep its answer.
 
     ``work`` runs for at most ``budget_s``, inside a hold lasting
     ``MARGIN_S`` longer, so the hold always outlives it; it is handed whether

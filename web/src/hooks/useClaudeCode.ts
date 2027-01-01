@@ -126,11 +126,8 @@ function useClaudeCodeFlag() {
  * setup token saved in Settings (`runsHere`), and what that token is doing.
  *
  * The flag gates the read, so a status cached while opted in reads as `off`
- * once the user opts out. The server answers at once and checks a token it
- * has no answer for meanwhile (`checking`), so the status is read again until
- * the answer lands. One it could not check (`unverified`) waits for the next
- * ordinary read, since each recheck spends a request on the user's plan. A
- * token that works is read again as it expires.
+ * once the user opts out. Reading a saved token never runs a Claude request.
+ * Keep polling a pending check from older servers and re-read on expiry.
  */
 export function useClaudeCodeStatus({ whenOff = false, enabled: wanted = true }: ReadOptions = {}) {
   const { flagged, featuresLoading, featuresUnread, retryFeatures } = useClaudeCodeFlag();
