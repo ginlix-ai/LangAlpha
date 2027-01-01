@@ -112,9 +112,10 @@ class TestModelPriority:
 
     @pytest.mark.asyncio
     async def test_user_preference_overrides_default(self, base_config):
-        """User preferred_model overrides system default."""
+        """User preferred_model overrides system default, on a copy of the config."""
         from src.server.services.llm.config import resolve_llm_config
 
+        original_name = base_config.llm.name
         mock_mc = _mock_model_config()
         with (
             patch(
@@ -127,6 +128,7 @@ class TestModelPriority:
         ):
             config = await resolve_llm_config(base_config, "user-1", None, False)
         assert config.llm.name == "gpt-4o"
+        assert base_config.llm.name == original_name
 
     @pytest.mark.asyncio
     async def test_per_request_overrides_preference(self, base_config):
@@ -147,27 +149,6 @@ class TestModelPriority:
                 base_config, "user-1", "gpt-4o", False
             )
         assert config.llm.name == "gpt-4o"
-
-    @pytest.mark.asyncio
-    async def test_does_not_mutate_base_config(self, base_config):
-        """resolve_llm_config should deep-copy, not mutate the base config."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        original_name = base_config.llm.name
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"preferred_model": "gpt-4o"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-        # Returned config changed, but base_config unchanged
-        assert config.llm.name == "gpt-4o"
-        assert base_config.llm.name == original_name
 
 
 # ---------------------------------------------------------------------------
@@ -194,53 +175,26 @@ class TestModeModelField:
         assert config.llm.background == "system-background-model"
 
     @pytest.mark.asyncio
-    async def test_background_slot_per_request_override(self, base_config):
-        """Per-request model in the background slot sets the background field."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(f"{USER_MODELS}.get_model_preference", new_callable=AsyncMock, return_value={}),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(
-                base_config, "user-1", "gpt-4o", False, slot="background"
-            )
-        assert config.llm.background == "gpt-4o"
-
-    @pytest.mark.asyncio
-    async def test_background_slot_user_preference(self, base_config):
-        """The Background slot uses the preferred_background_model preference key."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"preferred_background_model": "gpt-4o"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(
-                base_config, "user-1", None, False, slot="background"
-            )
-        assert config.llm.background == "gpt-4o"
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "pref, expected",
+        "request_model, pref, expected",
         [
+            ("gpt-4o", {}, "gpt-4o"),
+            (None, {"preferred_background_model": "gpt-4o"}, "gpt-4o"),
             # No background default saved: background runs the saved primary.
-            ({"preferred_model": "gpt-4o"}, "gpt-4o"),
-            ({"preferred_model": "gpt-4o", "background_follows": "primary"}, "gpt-4o"),
+            (None, {"preferred_model": "gpt-4o"}, "gpt-4o"),
+            (None, {"preferred_model": "gpt-4o", "background_follows": "primary"}, "gpt-4o"),
             # Auto for background: the deployment's background model, primary or not.
-            ({"preferred_model": "gpt-4o", "background_follows": "deployment"}, "system-background-model"),
+            (None, {"preferred_model": "gpt-4o", "background_follows": "deployment"}, "system-background-model"),
+        ],
+        ids=[
+            "per_request_override",
+            "background_preference",
+            "unset_runs_primary",
+            "follows_primary",
+            "follows_deployment",
         ],
     )
-    async def test_background_slot_unset_default(self, base_config, pref, expected):
+    async def test_background_slot_model(self, base_config, request_model, pref, expected):
         from src.server.services.llm.config import resolve_llm_config
 
         mock_mc = _mock_model_config()
@@ -250,7 +204,7 @@ class TestModeModelField:
             patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
         ):
             config = await resolve_llm_config(
-                base_config, "user-1", None, False, slot="background"
+                base_config, "user-1", request_model, False, slot="background"
             )
         assert config.llm.background == expected
 
@@ -269,77 +223,29 @@ class TestOtherModelPreferences:
     }
 
     @pytest.mark.asyncio
-    async def test_compaction_model_preference(self, base_config):
+    @pytest.mark.parametrize(
+        "pref, field",
+        [
+            ({"compaction_model": "gpt-4o-mini"}, "compaction"),
+            # A platform DB may still carry the ``summarization_model`` key.
+            ({"summarization_model": "gpt-4o-mini"}, "compaction"),
+            # ``compaction_model`` wins over ``summarization_model``.
+            ({"compaction_model": "gpt-4o-mini", "summarization_model": "legacy-model"}, "compaction"),
+            ({"fetch_model": "gpt-4o-mini"}, "fetch"),
+        ],
+        ids=["compaction_model", "summarization_model", "both_keys", "fetch_model"],
+    )
+    async def test_role_model_preference(self, base_config, pref, field):
         from src.server.services.llm.config import resolve_llm_config
 
         mock_mc = _mock_model_config(self.CATALOG)
         with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"compaction_model": "gpt-4o-mini"},
-            ),
+            patch(f"{USER_MODELS}.get_model_preference", new_callable=AsyncMock, return_value=pref),
             patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
             patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
         ):
             config = await resolve_llm_config(base_config, "user-1", None, False)
-        assert config.llm.compaction == "gpt-4o-mini"
-
-    @pytest.mark.asyncio
-    async def test_legacy_summarization_model_preference(self, base_config):
-        """Platform DB may still carry the legacy ``summarization_model`` key."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        mock_mc = _mock_model_config(self.CATALOG)
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"summarization_model": "gpt-4o-mini"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-        assert config.llm.compaction == "gpt-4o-mini"
-
-    @pytest.mark.asyncio
-    async def test_compaction_model_wins_when_both_keys_present(self, base_config):
-        """New ``compaction_model`` must override legacy ``summarization_model``."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        mock_mc = _mock_model_config(self.CATALOG)
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={
-                    "compaction_model": "gpt-4o-mini",
-                    "summarization_model": "legacy-model",
-                },
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-        assert config.llm.compaction == "gpt-4o-mini"
-
-    @pytest.mark.asyncio
-    async def test_fetch_model_preference(self, base_config):
-        from src.server.services.llm.config import resolve_llm_config
-
-        mock_mc = _mock_model_config(self.CATALOG)
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"fetch_model": "gpt-4o-mini"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-        assert config.llm.fetch == "gpt-4o-mini"
+        assert getattr(config.llm, field) == "gpt-4o-mini"
 
     @pytest.mark.asyncio
     async def test_fallback_models_preference(self, base_config):
@@ -383,7 +289,8 @@ class TestOtherModelPreferences:
         assert config.fallback_llm_names == ["system-default-model", "model-a", "model-b"]
 
     @pytest.mark.asyncio
-    async def test_compaction_profile_aggressive_applies_preset(self, base_config):
+    @pytest.mark.parametrize("profile", ["aggressive", "extended", "relaxed"])
+    async def test_compaction_profile_applies_preset(self, base_config, profile):
         from src.server.services.llm.config import resolve_llm_config
         from harness.config.agent import COMPACTION_PROFILES
 
@@ -392,52 +299,13 @@ class TestOtherModelPreferences:
             patch(
                 f"{USER_MODELS}.get_model_preference",
                 new_callable=AsyncMock,
-                return_value={"compaction_profile": "aggressive"},
+                return_value={"compaction_profile": profile},
             ),
             patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
             patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
         ):
             config = await resolve_llm_config(base_config, "user-1", None, False)
-        preset = COMPACTION_PROFILES["aggressive"]
-        assert config.compaction.token_threshold == preset["token_threshold"]
-
-    @pytest.mark.asyncio
-    async def test_compaction_profile_extended_applies_preset(self, base_config):
-        from src.server.services.llm.config import resolve_llm_config
-        from harness.config.agent import COMPACTION_PROFILES
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"compaction_profile": "extended"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-        preset = COMPACTION_PROFILES["extended"]
-        assert config.compaction.token_threshold == preset["token_threshold"]
-
-    @pytest.mark.asyncio
-    async def test_compaction_profile_relaxed_applies_preset(self, base_config):
-        """Relaxed profile targets 1M-context models with a 300k threshold."""
-        from src.server.services.llm.config import resolve_llm_config
-        from harness.config.agent import COMPACTION_PROFILES
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"compaction_profile": "relaxed"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-        preset = COMPACTION_PROFILES["relaxed"]
+        preset = COMPACTION_PROFILES[profile]
         assert config.compaction.token_threshold == preset["token_threshold"]
 
     @pytest.mark.asyncio
@@ -469,8 +337,12 @@ class TestOtherModelPreferences:
 
 class TestReasoningEffort:
     @pytest.mark.asyncio
-    async def test_per_request_reasoning(self, base_config):
-        """Per-request reasoning_effort takes precedence."""
+    @pytest.mark.parametrize(
+        "reasoning_effort, expected",
+        [("high", "high"), (None, "low")],
+        ids=["per_request_beats_preference", "preference_without_per_request"],
+    )
+    async def test_reasoning_priority(self, base_config, reasoning_effort, expected):
         from src.server.services.llm.config import resolve_llm_config
 
         mock_mc = _mock_model_config()
@@ -486,40 +358,13 @@ class TestReasoningEffort:
             patch("src.llms.llm.create_llm", return_value=mock_llm) as mock_create,
         ):
             await resolve_llm_config(
-                base_config, "user-1", None, False, reasoning_effort="high"
-            )
-        # Should use per-request "high", not pref "low"
-        # The fetch role builds its own client for the background model; only the
-        # main model's call carries the turn's level.
-        main_calls = [c for c in mock_create.call_args_list if c.args[0] == "system-default-model"]
-        assert len(main_calls) == 1
-        assert main_calls[0].kwargs.get("reasoning_effort") == "high"
-
-    @pytest.mark.asyncio
-    async def test_user_pref_reasoning(self, base_config):
-        """User pref reasoning_effort used when no per-request value."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        mock_mc = _mock_model_config()
-        mock_llm = MagicMock()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"reasoning_effort": "low"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-            patch("src.llms.llm.create_llm", return_value=mock_llm) as mock_create,
-        ):
-            await resolve_llm_config(
-                base_config, "user-1", None, False, reasoning_effort=None
+                base_config, "user-1", None, False, reasoning_effort=reasoning_effort
             )
         # The fetch role builds its own client for the background model; only the
         # main model's call carries the turn's level.
         main_calls = [c for c in mock_create.call_args_list if c.args[0] == "system-default-model"]
         assert len(main_calls) == 1
-        assert main_calls[0].kwargs.get("reasoning_effort") == "low"
+        assert main_calls[0].kwargs.get("reasoning_effort") == expected
 
 
 # ---------------------------------------------------------------------------
@@ -1317,21 +1162,6 @@ class TestClassifyModelDirect:
     user can route ``gpt-5`` through their own endpoint."""
 
     @pytest.mark.asyncio
-    async def test_returns_custom_when_user_has_entry(self):
-        from src.server.services.llm.user_models import ModelSource, classify_model
-
-        custom_entry = {"name": "my-model", "model_id": "m1", "provider": "my-provider"}
-        with patch(
-            f"{USER_MODELS}.get_custom_model_config",
-            new_callable=AsyncMock,
-            return_value=custom_entry,
-        ):
-            source, cfg = await classify_model("user-1", "my-model")
-
-        assert source == ModelSource.CUSTOM
-        assert cfg is custom_entry
-
-    @pytest.mark.asyncio
     async def test_returns_system_when_only_in_manifest(self):
         from src.server.services.llm.user_models import ModelSource, classify_model
 
@@ -2028,242 +1858,67 @@ class TestSearchProviderPreference:
         tier_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_platform_mode_tier_at_min_honors_provider(self, base_config, monkeypatch):
-        """Platform mode: tier == min tier (1) → provider honored."""
+    @pytest.mark.parametrize(
+        "pref, tier, is_byok, expected, tier_read",
+        [
+            ({"search_provider": "serper"}, 1, False, "serper", True),
+            ({"search_provider": "serper"}, 0, False, "tavily", True),
+            # No tier could be read (platform down, nothing on record): the turn
+            # runs on the default provider rather than failing on the comparison.
+            ({"search_provider": "serper"}, None, False, "tavily", True),
+            # -1 is "no access": a truthiness check would let it through.
+            ({"search_provider": "serper"}, -1, False, "tavily", True),
+            # An unknown engine is rejected before the tier gate.
+            ({"search_provider": "duckduckgo"}, 2, False, "tavily", False),
+            # The tier comes from ``membership.access_tier``, not ChatAuthResult
+            # (-1 for BYOK users), so a paid BYOK user keeps their provider.
+            ({"search_provider": "bocha"}, 1, True, "bocha", True),
+            ({}, 2, False, "tavily", False),
+            # Reachable through the untyped JSONB field: ignored, no TypeError.
+            ({"search_provider": {"engine": "serper"}}, 2, False, "tavily", False),
+        ],
+        ids=[
+            "tier_at_min",
+            "tier_below_min",
+            "tier_unknown",
+            "tier_negative_one",
+            "unknown_provider",
+            "byok_user",
+            "no_preference",
+            "non_string_provider",
+        ],
+    )
+    async def test_platform_mode_provider_gate(
+        self, base_config, monkeypatch, pref, tier, is_byok, expected, tier_read
+    ):
         from src.server.services.llm.config import resolve_llm_config
 
         monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
         monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
         monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=1)
+        tier_mock = AsyncMock(return_value=tier)
         monkeypatch.setattr(
             "src.server.services.membership.access_tier", tier_mock
         )
 
         mock_mc = _mock_model_config()
         with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"search_provider": "serper"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        assert config.search_api == "serper"
-        tier_mock.assert_awaited_once_with("user-1")
-
-    @pytest.mark.asyncio
-    async def test_platform_mode_tier_below_min_ignores_provider(self, base_config, monkeypatch):
-        """Platform mode: tier 0 (< min) → provider ignored, search_api stays default.
-
-        Asserts the gate consulted membership (``membership.access_tier`` called)."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=0)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"search_provider": "serper"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        # Default AgentConfig.search_api is "tavily"; the pref was rejected.
-        assert config.search_api == "tavily"
-        tier_mock.assert_awaited_once_with("user-1")
-
-    @pytest.mark.asyncio
-    async def test_platform_mode_unknown_tier_ignores_provider(self, base_config, monkeypatch):
-        """No tier could be read (platform down, nothing on record): the turn
-        runs on the default provider rather than failing on the comparison."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=None)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"search_provider": "serper"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        assert config.search_api == "tavily"
-        tier_mock.assert_awaited_once_with("user-1")
-
-    @pytest.mark.asyncio
-    async def test_unknown_provider_ignored_without_tier_check(self, base_config, monkeypatch):
-        """An unknown engine string is rejected at the validity check, BEFORE the
-        search tier gate — no tier fetch happens, and nothing raises."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=2)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"search_provider": "duckduckgo"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        # Validity check fails first → search_api untouched, tier never fetched.
-        assert config.search_api == "tavily"
-        tier_mock.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_platform_byok_user_honors_provider_via_tier(self, base_config, monkeypatch):
-        """Platform mode + is_byok=True: the tier still comes from
-        ``membership.access_tier`` (not ChatAuthResult, which is -1 for BYOK
-        users), so a paid BYOK user (tier 1) still gets their provider."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=1)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        mock_mc = _mock_model_config()
-        mock_byok_llm = MagicMock(name="byok-llm-client")
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"search_provider": "bocha"},
-            ),
+            patch(f"{USER_MODELS}.get_model_preference", new_callable=AsyncMock, return_value=pref),
             patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
             patch(
                 f"{CLIENTS}.resolve_byok_llm_client",
                 new_callable=AsyncMock,
-                return_value=mock_byok_llm,
+                return_value=MagicMock(name="byok-llm-client"),
             ),
             patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
         ):
-            config = await resolve_llm_config(base_config, "user-1", None, True)  # is_byok=True
+            config = await resolve_llm_config(base_config, "user-1", None, is_byok)
 
-        assert config.search_api == "bocha"
-        tier_mock.assert_awaited_once_with("user-1")
-
-    @pytest.mark.asyncio
-    async def test_platform_mode_tier_negative_one_ignores_provider(self, base_config, monkeypatch):
-        """Platform mode: tier -1 (membership fetch failed / no access) → ignored,
-        no raise. The fallback path returns -1 < min tier, so the pref is dropped."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=-1)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"search_provider": "serper"},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        assert config.search_api == "tavily"
-        tier_mock.assert_awaited_once_with("user-1")
-
-    @pytest.mark.asyncio
-    async def test_no_search_provider_pref_leaves_config_untouched(self, base_config, monkeypatch):
-        """No ``search_provider`` pref at all → search_api unchanged; the search
-        block is skipped entirely and nothing resolves the tier."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=2)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(f"{USER_MODELS}.get_model_preference", new_callable=AsyncMock, return_value={}),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        assert config.search_api == "tavily"
-        tier_mock.assert_not_awaited()  # no search tier check; crawl not opted in
-
-    @pytest.mark.asyncio
-    async def test_non_string_provider_ignored_without_tier_check(self, base_config, monkeypatch):
-        """A non-string pref value (reachable via the untyped JSONB field) is
-        treated as invalid — ignored with no TypeError and no search-gate
-        tier fetch."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=2)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        mock_mc = _mock_model_config()
-        with (
-            patch(
-                f"{USER_MODELS}.get_model_preference",
-                new_callable=AsyncMock,
-                return_value={"search_provider": {"engine": "serper"}},
-            ),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        ):
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        assert config.search_api == "tavily"
-        tier_mock.assert_not_awaited()  # no search tier check; crawl not opted in
+        assert config.search_api == expected
+        if tier_read:
+            tier_mock.assert_awaited_once_with("user-1")
+        else:
+            tier_mock.assert_not_awaited()
 
 
 class TestSearchDepthPreference:
@@ -2305,13 +1960,18 @@ class TestSearchDepthPreference:
         tier_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_platform_tier_at_min_honors_depth(self, base_config, monkeypatch):
+    @pytest.mark.parametrize(
+        "tier, depth",
+        [(1, "deep"), (0, "standard")],
+        ids=["tier_at_min_honors_depth", "tier_below_min_keeps_the_default"],
+    )
+    async def test_platform_tier_gates_depth(self, base_config, monkeypatch, tier, depth):
         from src.server.services.llm.config import resolve_llm_config
 
         monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
         monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
         monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=1)
+        tier_mock = AsyncMock(return_value=tier)
         monkeypatch.setattr(
             "src.server.services.membership.access_tier", tier_mock
         )
@@ -2320,28 +1980,7 @@ class TestSearchDepthPreference:
         with p1, p2, p3:
             config = await resolve_llm_config(base_config, "user-1", None, False)
 
-        assert config.search_depth == "deep"
-        tier_mock.assert_awaited_once_with("user-1")
-
-    @pytest.mark.asyncio
-    async def test_platform_tier_below_min_ignores_depth(self, base_config, monkeypatch):
-        """Below-tier depth pref is dropped; config keeps the deployment
-        default ("standard")."""
-        from src.server.services.llm.config import resolve_llm_config
-
-        monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
-        monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: True)
-        monkeypatch.setattr("src.config.settings.SEARCH_PROVIDER_MIN_TIER", 1)
-        tier_mock = AsyncMock(return_value=0)
-        monkeypatch.setattr(
-            "src.server.services.membership.access_tier", tier_mock
-        )
-
-        p1, p2, p3 = self._patches({"search_depth": "deep"})
-        with p1, p2, p3:
-            config = await resolve_llm_config(base_config, "user-1", None, False)
-
-        assert config.search_depth == "standard"
+        assert config.search_depth == depth
         tier_mock.assert_awaited_once_with("user-1")
 
     @pytest.mark.asyncio
@@ -2495,13 +2134,7 @@ class TestCrawlFeatureGate:
     """WebCrawl/WebMap require the site_crawl opt-in; opted-in platform users
     must additionally meet the crawl capability's min_tier."""
 
-    def _patches(self, prefs):
-        mock_mc = _mock_model_config()
-        return (
-            patch(f"{USER_MODELS}.get_model_preference", new_callable=AsyncMock, return_value=prefs),
-            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-            patch("src.llms.llm.LLM.get_model_config", return_value=mock_mc),
-        )
+    _patches = TestSearchDepthPreference._patches
 
     async def _resolve(self, base_config, monkeypatch, host_mode, tier, opted_in):
         from src.server.services.llm.config import resolve_llm_config

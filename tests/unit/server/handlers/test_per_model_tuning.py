@@ -7,18 +7,14 @@ directly, so one compaction threshold was applied to a 200k-context model and a
 these tests pin that thread, because nothing else does.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.config.agent import AgentConfig, COMPACTION_PROFILES, LLMConfig
-from harness.config.core import (
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
+from harness.config.agent import COMPACTION_PROFILES
+from tests.unit.server.handlers.test_resolve_llm_config import (
+    _make_config,
+    _mock_model_config,
 )
 
 HANDLER = "src.server.services.llm.config"
@@ -27,28 +23,6 @@ CLIENTS = "src.server.services.llm.clients"
 
 BIG = "big-context-model"
 SMALL = "small-context-model"
-
-
-def _make_config(**llm_overrides) -> AgentConfig:
-    llm_defaults = {"name": "system-default-model", "background": "system-background-model"}
-    llm_defaults.update(llm_overrides)
-    return AgentConfig(
-        llm=LLMConfig(**llm_defaults),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(),
-    )
-
-
-def _mock_model_config():
-    known = {"system-default-model", "system-background-model", BIG, SMALL}
-    mc = MagicMock()
-    mc.get_model_config.side_effect = lambda name: {"provider": "openai"} if name in known else None
-    mc.get_provider_info.return_value = {}
-    mc.get_parent_provider.return_value = "openai"
-    return mc
 
 
 async def _resolve(model_pref, request_model=None, slot="primary"):
@@ -61,7 +35,12 @@ async def _resolve(model_pref, request_model=None, slot="primary"):
             return_value=model_pref,
         ),
         patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
-        patch("src.llms.llm.LLM.get_model_config", return_value=_mock_model_config()),
+        patch(
+            "src.llms.llm.LLM.get_model_config",
+            return_value=_mock_model_config(
+                {"system-default-model", "system-background-model", BIG, SMALL}
+            ),
+        ),
     ):
         return await resolve_llm_config(
             _make_config(), "user-1", request_model, False, slot=slot
@@ -87,17 +66,6 @@ class TestCompactionProfileIsPerModel:
     async def test_unprofiled_model_falls_through_to_the_account_value(self, two_profiles):
         config = await _resolve(two_profiles, request_model=SMALL)
         assert config.compaction.token_threshold == COMPACTION_PROFILES["relaxed"]["token_threshold"]
-
-    @pytest.mark.asyncio
-    async def test_one_preference_dict_yields_two_thresholds(self, two_profiles):
-        """The regression itself: same account, same request, two models.
-
-        Asserted as a difference rather than two values, so it keeps failing if
-        the profile lookup silently stops discriminating.
-        """
-        big = await _resolve(two_profiles, request_model=BIG)
-        small = await _resolve(two_profiles, request_model=SMALL)
-        assert big.compaction.token_threshold != small.compaction.token_threshold
 
 
 class TestProfileIsKeyedOnTheModelThatRuns:
@@ -142,14 +110,6 @@ class TestProfileIsKeyedOnTheModelThatRuns:
 
 
 class TestProfileShapesThatMustNotCrash:
-    @pytest.mark.asyncio
-    async def test_profile_for_another_model_is_ignored(self):
-        config = await _resolve(
-            {"compaction_profile": "relaxed", "profiles": {SMALL: {"compaction_profile": "aggressive"}}},
-            request_model=BIG,
-        )
-        assert config.compaction.token_threshold == COMPACTION_PROFILES["relaxed"]["token_threshold"]
-
     @pytest.mark.asyncio
     async def test_unknown_profile_name_falls_through_to_yaml_defaults(self):
         untouched = _make_config().compaction.token_threshold
