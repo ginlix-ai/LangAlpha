@@ -20,8 +20,6 @@ export interface ModelSelectorProps {
   onChange: (model: string) => void
   /** Available models grouped by provider */
   models: Record<string, ProviderModelsData>
-  /** Optional: limit to specific providers (filter the models map) */
-  filterProviders?: string[]
   /** Placeholder text when nothing selected */
   placeholder?: string
   /** An option beside the placeholder that names a choice rather than a model */
@@ -51,7 +49,6 @@ export function ModelSelector({
   value,
   onChange,
   models,
-  filterProviders,
   placeholder,
   autoOption,
   required = false,
@@ -68,39 +65,28 @@ export function ModelSelector({
   const id = useId()
   const name = nameOf ?? ((m: string) => modelLabel(m, metadata))
 
-  const filteredModels = useMemo(() => {
-    if (!filterProviders || filterProviders.length === 0) return models
-    const result: Record<string, ProviderModelsData> = {}
-    for (const provider of filterProviders) {
-      if (models[provider]) {
-        result[provider] = models[provider]
-      }
-    }
-    return result
-  }, [models, filterProviders])
-
   const hasModels = useMemo(
     () =>
-      Object.values(filteredModels).some(
+      Object.values(models).some(
         (pd) => pd.models && pd.models.length > 0,
       ),
-    [filteredModels],
+    [models],
   )
 
   const groups = useMemo(() => {
-    const keys = [...new Set([...Object.keys(filteredModels), ...Object.keys(disabledModels ?? {})])]
+    const keys = [...new Set([...Object.keys(models), ...Object.keys(disabledModels ?? {})])]
     return keys.map((provider) => ({
       provider,
       display:
-        filteredModels[provider]?.display_name ??
+        models[provider]?.display_name ??
         disabledModels?.[provider]?.display_name ??
         provider.charAt(0).toUpperCase() + provider.slice(1),
-      models: filteredModels[provider]?.models ?? [],
+      models: models[provider]?.models ?? [],
       locked: (disabledModels?.[provider]?.models ?? []).filter(
-        (m) => !(filteredModels[provider]?.models ?? []).includes(m),
+        (m) => !(models[provider]?.models ?? []).includes(m),
       ),
     }))
-  }, [filteredModels, disabledModels])
+  }, [models, disabledModels])
 
   const listed =
     !value ||

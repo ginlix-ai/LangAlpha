@@ -8,19 +8,14 @@ import {
   type ListBoxProps as AriaListBoxProps,
   type PopoverProps as AriaPopoverProps,
   Select as AriaSelect,
-  type SelectProps as AriaSelectProps,
   SelectValue as AriaSelectValue,
   type SelectValueProps as AriaSelectValueProps,
-  type ValidationResult as AriaValidationResult,
   composeRenderProps,
-  Text,
 } from "react-aria-components"
 
 import { cn } from "@/lib/utils"
 
-import { FieldError, Label } from "@/components/ui/field"
 import {
-  ListBoxCollection,
   ListBoxHeader,
   ListBoxItem,
   ListBoxSection,
@@ -34,8 +29,6 @@ const SelectItem = ListBoxItem
 const SelectHeader = ListBoxHeader
 
 const SelectSection = ListBoxSection
-
-const SelectCollection = ListBoxCollection
 
 const SelectValue = <T extends object>({
   className,
@@ -107,48 +100,6 @@ const SelectListBox = <T extends object>({
   />
 )
 
-interface JollySelectProps<T extends object>
-  extends Omit<AriaSelectProps<T>, "children"> {
-  label?: string
-  description?: string
-  errorMessage?: string | ((validation: AriaValidationResult) => string)
-  items?: Iterable<T>
-  children: React.ReactNode | ((item: T) => React.ReactNode)
-}
-
-function JollySelect<T extends object>({
-  label,
-  description,
-  errorMessage,
-  children,
-  className,
-  items,
-  ...props
-}: JollySelectProps<T>) {
-  return (
-    <Select
-      className={composeRenderProps(className, (className) =>
-        cn("group flex flex-col gap-2", className)
-      )}
-      {...props}
-    >
-      <Label>{label}</Label>
-      <SelectTrigger>
-        <SelectValue />
-      </SelectTrigger>
-      {description && (
-        <Text className="text-sm text-muted-foreground" slot="description">
-          {description}
-        </Text>
-      )}
-      <FieldError>{errorMessage}</FieldError>
-      <SelectPopover>
-        <SelectListBox items={items}>{children}</SelectListBox>
-      </SelectPopover>
-    </Select>
-  )
-}
-
 export {
   Select,
   SelectValue,
@@ -158,7 +109,4 @@ export {
   SelectHeader,
   SelectListBox,
   SelectSection,
-  SelectCollection,
-  JollySelect,
 }
-export type { JollySelectProps }

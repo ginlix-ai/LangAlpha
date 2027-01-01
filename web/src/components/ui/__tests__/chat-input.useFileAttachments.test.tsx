@@ -54,10 +54,11 @@ import {
   deleteAttachment,
   sendAttachmentContent,
 } from '@/pages/ChatAgent/utils/api/attachments';
+import { RESTAGE_AFTER_MS } from '@/pages/ChatAgent/utils/attachmentUpload';
 import ChatInput, { type ChatInputHandle } from '../chat-input';
 import { MAX_FILES } from '../chat-input.helpers';
 import type { ReadyAttachment } from '../chat-input.types';
-import { RESTAGE_AFTER_MS, useFileAttachments } from '../chat-input.useFileAttachments';
+import { useFileAttachments } from '../chat-input.useFileAttachments';
 
 const begin = beginAttachment as Mock;
 const relay = sendAttachmentContent as Mock;

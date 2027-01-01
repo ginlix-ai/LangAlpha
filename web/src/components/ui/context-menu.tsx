@@ -10,8 +10,6 @@ const ContextMenu = ContextMenuPrimitive.Root
 
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger
 
-const ContextMenuGroup = ContextMenuPrimitive.Group
-
 function ContextMenuContent({
   ref,
   className,
@@ -80,5 +78,4 @@ export {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
-  ContextMenuGroup,
 }

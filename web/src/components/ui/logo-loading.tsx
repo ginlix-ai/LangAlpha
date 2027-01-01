@@ -1,22 +1,18 @@
-import React from 'react';
 import { LogoMarkSvg } from '@/components/brand/LangAlphaMark';
 
 interface LogoLoadingProps {
   size?: number;
   color?: string;
-  className?: string;
-  style?: React.CSSProperties;
 }
 
-function LogoLoading({ size = 60, color = 'currentColor', className = '', style = {} }: LogoLoadingProps) {
+function LogoLoading({ size = 60, color = 'currentColor' }: LogoLoadingProps) {
   return (
     <div
-      className={`logo-loading-wrap ${className}`}
+      className="logo-loading-wrap"
       style={{
         width: size,
         height: size,
         display: 'inline-block',
-        ...style
       }}
     >
       <LogoMarkSvg

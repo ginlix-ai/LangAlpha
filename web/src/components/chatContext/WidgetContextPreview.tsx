@@ -205,5 +205,3 @@ export function WidgetContextPreview({
     </Dialog>
   );
 }
-
-export default WidgetContextPreview;

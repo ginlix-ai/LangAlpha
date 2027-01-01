@@ -53,7 +53,8 @@ export const NAV_ITEMS: NavItem[] = mergeSlot(
   (item) => item.key,
 );
 
-// Settings only appears in the mobile tab bar (desktop reaches it via AccountMenu).
+// Listed apart because only some surfaces show it: the mobile tab bar and the
+// desktop top bar do, the sidebar reaches Settings through its account menu.
 export const SETTINGS_ITEM: NavItem = {
   key: '/settings',
   icon: Settings,

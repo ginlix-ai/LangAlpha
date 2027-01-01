@@ -2,12 +2,9 @@
 
 import { Check } from "lucide-react"
 import {
-  Collection as AriaCollection,
   Header as AriaHeader,
-  ListBox as AriaListBox,
   ListBoxItem as AriaListBoxItem,
   type ListBoxItemProps as AriaListBoxItemProps,
-  type ListBoxProps as AriaListBoxProps,
   ListBoxSection as AriaListBoxSection,
   composeRenderProps,
 } from "react-aria-components"
@@ -15,28 +12,6 @@ import {
 import { cn } from "@/lib/utils"
 
 const ListBoxSection = AriaListBoxSection
-
-const ListBoxCollection = AriaCollection
-
-function ListBox<T extends object>({
-  className,
-  ...props
-}: AriaListBoxProps<T>) {
-  return (
-    <AriaListBox
-      data-slot="listbox"
-      className={composeRenderProps(className, (className) =>
-        cn(
-          className,
-          "group overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-hidden",
-          /* Empty */
-          "data-empty:p-6 data-empty:text-center data-empty:text-sm"
-        )
-      )}
-      {...props}
-    />
-  )
-}
 
 const ListBoxItem = <T extends object>({
   className,
@@ -99,9 +74,7 @@ function ListBoxHeader({
 }
 
 export {
-  ListBox,
   ListBoxItem,
   ListBoxHeader,
   ListBoxSection,
-  ListBoxCollection,
 }

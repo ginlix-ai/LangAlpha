@@ -17,5 +17,3 @@ export function SkeletonBar({ className, style }: { className?: string; style?: 
     />
   );
 }
-
-export default SkeletonBar;

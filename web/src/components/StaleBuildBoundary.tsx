@@ -142,5 +142,3 @@ export class StaleBuildBoundary extends React.Component<Props, State> {
     return this.props.children;
   }
 }
-
-export default StaleBuildBoundary;

@@ -184,5 +184,3 @@ export function WidgetContextDeck({
     </div>
   );
 }
-
-export default WidgetContextDeck;

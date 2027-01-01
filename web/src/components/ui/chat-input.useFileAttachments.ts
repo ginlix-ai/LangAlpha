@@ -16,9 +16,6 @@ import { MAX_FILES } from './chat-input.helpers';
 
 const newId = () => Math.random().toString(36).slice(2, 11);
 
-// A tile still waiting stages its file again before the server lets it go, unseen.
-export { RESTAGE_AFTER_MS };
-
 /** Attachment handling for the chat composer: each file uploads the moment it
  * is added, and a send names the uploaded ones by id. Also drag & drop and
  * paste capture. A `disabled` composer takes no files, however they come: its

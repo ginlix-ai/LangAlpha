@@ -22,7 +22,6 @@ export interface ApiKeyInputProps {
     provider: string,
     apiKey: string,
   ) => Promise<TestResult>
-  testDisabled?: boolean
   /** A key the endpoint may do without (a local server): blank is no error. */
   optional?: boolean
   /** For the key field, so a visible label outside can name it. */
@@ -40,7 +39,6 @@ export function ApiKeyInput({
   onBaseUrlChange,
   showBaseUrl = false,
   onTest,
-  testDisabled = false,
   optional = false,
   id,
 }: ApiKeyInputProps) {
@@ -64,7 +62,7 @@ export function ApiKeyInput({
   }, [])
 
   const handleTest = useCallback(async () => {
-    if (!onTest || testDisabled || !value) return
+    if (!onTest || !value) return
     const tested = subject
     setTest({ subject: tested, state: "loading", result: null })
     let result: TestResult
@@ -76,7 +74,7 @@ export function ApiKeyInput({
     setTest((prev) => (prev && prev.subject === tested
       ? { subject: tested, state: result.success ? "success" : "error", result }
       : prev))
-  }, [onTest, testDisabled, value, subject, provider, t])
+  }, [onTest, value, subject, provider, t])
 
   const credits = testState === "success" ? testResult?.credits : undefined
 
@@ -127,9 +125,8 @@ export function ApiKeyInput({
           <Button
             type="button"
             variant="outline"
-            disabled={testDisabled || testState === "loading" || !value}
+            disabled={testState === "loading" || !value}
             onClick={handleTest}
-            title={testDisabled ? t("setup:testUnavailable") : undefined}
             className="shrink-0 self-start sm:self-auto px-3"
           >
             {testState === "loading" && (

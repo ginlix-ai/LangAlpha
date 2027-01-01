@@ -117,7 +117,6 @@
   "keyAccepted": "Key accepted",
   "modelsFound_one": "{{count}} model found",
   "modelsFound_other": "{{count}} models found",
-  "testUnavailable": "Test not available for this provider",
   "testFailed": "Test request failed",
   "modalityText": "Text",
   "modalityImage": "Image",

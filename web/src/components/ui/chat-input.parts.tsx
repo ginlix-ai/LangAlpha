@@ -532,7 +532,7 @@ export function SlashCommandList({
  * `WidgetContextDeck` component (in `components/chatContext/`).
  * The shared component owns card geometry, fanning, outside-click collapse,
  * and the preview modal; we supply the live-deck-only chrome (eyebrow row
- * with clear button, per-card remove `×`, fan-hint chevron) via render
+ * with clear button, per-card remove `×`, the fan hint) via render
  * slots so the visual + behavioral contract stays identical to the
  * chat-view inline deck.
  */

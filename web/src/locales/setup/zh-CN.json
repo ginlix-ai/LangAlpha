@@ -116,7 +116,6 @@
   "hideKey": "隐藏 API 密钥",
   "keyAccepted": "密钥有效",
   "modelsFound_other": "找到 {{count}} 个模型",
-  "testUnavailable": "此提供商不支持测试",
   "testFailed": "测试请求失败",
   "modalityText": "文本",
   "modalityImage": "图片",

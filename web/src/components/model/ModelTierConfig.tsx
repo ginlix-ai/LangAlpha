@@ -19,8 +19,6 @@ export interface ModelTierConfigProps {
   /** The models the Background slot offers: a model that runs a conversation
    *  only (Claude Code) is not one. */
   backgroundModels: Record<string, ProviderModelsData>
-  /** Limit models to these providers (configured in Step 1) */
-  filterProviders?: string[]
   /** Current primary model selection */
   primaryModel: string
   onPrimaryModelChange: (model: string) => void
@@ -49,7 +47,6 @@ export interface ModelTierConfigProps {
 export function ModelTierConfig({
   models,
   backgroundModels,
-  filterProviders,
   primaryModel,
   onPrimaryModelChange,
   backgroundModel,
@@ -157,7 +154,6 @@ export function ModelTierConfig({
         value={primaryModel}
         onChange={onPrimaryModelChange}
         models={models}
-        filterProviders={filterProviders}
         placeholder={primaryAuto ?? copy.default.placeholder}
         required={!primaryAuto}
         payers={payers}
@@ -171,7 +167,6 @@ export function ModelTierConfig({
         value={backgroundModel}
         onChange={onBackgroundModelChange}
         models={backgroundModels}
-        filterProviders={filterProviders}
         placeholder={auto && followsPrimary
           ? copy.backgroundSameAsDefault
           : (auto && backgroundAuto) || copy.background.placeholder}
