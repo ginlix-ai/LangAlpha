@@ -9,44 +9,17 @@ all of it and leaves the link as it was, and the upgrade again.
 
 from __future__ import annotations
 
-import tempfile
 import uuid
-from pathlib import Path
 
 import psycopg
 import pytest
-import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _uri,
-)
+from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
+from tests.integration.test_141_shared_workspaces_migration import _tables, scratch  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-SCRATCH_DB = "langalpha_migration_126"
 KEYS = ("member_share_grant", "artifact_member_grant")
-
-
-@pytest_asyncio.fixture
-async def scratch():
-    admin = _uri("postgres")
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            yield _uri(SCRATCH_DB)
-    finally:
-        await _recreate(create=False)
 
 
 async def _columns(c, table: str) -> set[str]:
@@ -59,13 +32,6 @@ async def _columns(c, table: str) -> set[str]:
     return {r[0] for r in rows}
 
 
-async def _tables(c) -> set[str]:
-    rows = await (
-        await c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-    ).fetchall()
-    return {r[0] for r in rows}
-
-
 async def _keys(c) -> set[str]:
     rows = await (
         await c.execute("SELECT name FROM server_keys WHERE name = ANY(%s)", (list(KEYS),))
@@ -73,7 +39,7 @@ async def _keys(c) -> set[str]:
     return {r[0] for r in rows}
 
 
-async def test_138_to_140_up_down_up(scratch):
+async def test_138_to_140_up_down_up(scratch):  # noqa: F811
     await _alembic(scratch, "upgrade", "137")
     ws, thread, artifact = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:

@@ -8,16 +8,20 @@ beside the first, downgrades (the documented rollback) and upgrades again.
 
 from __future__ import annotations
 
-import asyncio
 import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse, urlunparse
 
 import psycopg
 import pytest
 import pytest_asyncio
+
+from tests.integration.test_063_shanghai_spelling_migration import _execute, _fetch
+from tests.integration.test_117_legacy_annotations_to_layers_migration import (
+    _alembic,
+    _uri,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -31,41 +35,6 @@ DAYTONA_COMPUTER = str(uuid.uuid4())
 E2B_COMPUTER = str(uuid.uuid4())
 # The highest version anywhere: a workspace shadow stamped by an earlier build.
 SHADOW_VERSION = 15
-
-
-def _uri(dbname: str) -> str:
-    from tests.integration.conftest import _build_db_uri
-
-    parts = urlparse(_build_db_uri())
-    return urlunparse(parts._replace(path=f"/{dbname}"))
-
-
-async def _alembic(uri: str, action: str, revision: str) -> None:
-    """Threaded, as the suite's upgrade helper is: a migration calls
-    ``asyncio.run`` internally."""
-    from alembic import command
-    from alembic.config import Config
-
-    root = Path(__file__).resolve().parent.parent.parent
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.set_main_option(
-        "sqlalchemy.url", uri.replace("postgresql://", "postgresql+psycopg://", 1)
-    )
-    run = {"upgrade": command.upgrade, "downgrade": command.downgrade}[action]
-    await asyncio.to_thread(run, cfg, revision)
-
-
-async def _execute(uri: str, statements: list[tuple[str, tuple]]) -> None:
-    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
-        for sql, params in statements:
-            await conn.execute(sql, params)
-
-
-async def _fetch(uri: str, sql: str, params: tuple = ()) -> list[tuple]:
-    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
-        cur = await conn.execute(sql, params)
-        return await cur.fetchall()
 
 
 def _rollout(secret_key: str, provider: str, generation: int) -> tuple[str, tuple]:

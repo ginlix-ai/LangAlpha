@@ -10,16 +10,18 @@ the fake carries data back.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime
-from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import urlparse, urlunparse
 
 import psycopg
 import pytest
 import pytest_asyncio
+
+from tests.integration.test_117_legacy_annotations_to_layers_migration import (
+    _alembic,
+    _uri,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -48,30 +50,6 @@ class RoundTrip(NamedTuple):
     after_downgrade: dict[str, tuple[dict, datetime]]
     after_reupgrade: dict[str, tuple[dict, dict]]
     column: tuple[str, str]
-
-
-def _uri(dbname: str) -> str:
-    """The suite's own TEST_DB_* connection, pointed at another database."""
-    from tests.integration.conftest import _build_db_uri
-
-    parts = urlparse(_build_db_uri())
-    return urlunparse(parts._replace(path=f"/{dbname}"))
-
-
-async def _alembic(uri: str, action: str, revision: str) -> None:
-    """Run alembic to ``revision``. Threaded for the same reason the suite's
-    upgrade helper is: a migration calls ``asyncio.run`` internally."""
-    from alembic import command
-    from alembic.config import Config
-
-    root = Path(__file__).resolve().parent.parent.parent
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.set_main_option(
-        "sqlalchemy.url", uri.replace("postgresql://", "postgresql+psycopg://", 1)
-    )
-    run = command.upgrade if action == "upgrade" else command.downgrade
-    await asyncio.to_thread(run, cfg, revision)
 
 
 async def _rows(uri: str, columns: str) -> dict[str, Any]:

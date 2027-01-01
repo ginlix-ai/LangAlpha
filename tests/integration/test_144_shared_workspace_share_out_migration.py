@@ -15,17 +15,9 @@ import pytest
 
 from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
 from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.test_143_shared_workspace_everyone_since_migration import _columns
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-
-async def _columns(c) -> set[str]:
-    rows = await (
-        await c.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'shared_workspaces'"
-        )
-    ).fetchall()
-    return {r[0] for r in rows}
 
 
 async def test_144_up_down_up(scratch):  # noqa: F811

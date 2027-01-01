@@ -16,23 +16,17 @@ waited for the item's lock while a maintainer was removed.
 from __future__ import annotations
 
 import asyncio
-import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import psycopg
 import pytest
-import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _uri,
-)
+from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
+from tests.integration.test_141_shared_workspaces_migration import _tables, scratch  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-SCRATCH_DB = "langalpha_migration_174"
 CATALOG_TABLES = {
     "org_catalog_items",
     "org_catalog_versions",
@@ -41,34 +35,6 @@ CATALOG_TABLES = {
     "org_catalog_events",
 }
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
-
-
-@pytest_asyncio.fixture
-async def scratch():
-    admin = _uri("postgres")
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            yield _uri(SCRATCH_DB)
-    finally:
-        await _recreate(create=False)
-
-
-async def _tables(c) -> set[str]:
-    rows = await (
-        await c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-    ).fetchall()
-    return {r[0] for r in rows}
 
 
 async def _seed(c) -> None:
@@ -184,7 +150,7 @@ async def _check_library_guarded(c) -> None:
     assert deleted.rowcount == 1
 
 
-async def test_174_move_down_and_up_again(scratch):
+async def test_174_move_down_and_up_again(scratch):  # noqa: F811
     await _alembic(scratch, "upgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await _seed(c)
@@ -266,7 +232,7 @@ async def _seed_reach(c) -> dict[str, str]:
     return ids
 
 
-async def test_174_tables_answer_the_catalogs_reads_and_writes(scratch, monkeypatch):
+async def test_174_tables_answer_the_catalogs_reads_and_writes(scratch, monkeypatch):  # noqa: F811
     from src.server.database import org_catalog as db
 
     await _alembic(scratch, "upgrade", "174")
@@ -331,7 +297,7 @@ async def test_174_tables_answer_the_catalogs_reads_and_writes(scratch, monkeypa
             assert tx is None
 
 
-async def test_a_draft_and_its_description_stay_with_whoever_may_maintain_the_item(scratch, monkeypatch):
+async def test_a_draft_and_its_description_stay_with_whoever_may_maintain_the_item(scratch, monkeypatch):  # noqa: F811
     """A draft reaches its publisher only while they maintain the item or
     admin the organization, and a version never live lends its description
     to no one else."""
@@ -375,7 +341,7 @@ async def test_a_draft_and_its_description_stay_with_whoever_may_maintain_the_it
         assert listed["down"]["description"] == "v1"
 
 
-async def test_a_write_that_waited_for_the_lock_sees_a_maintainer_removed_meanwhile(scratch, monkeypatch):
+async def test_a_write_that_waited_for_the_lock_sees_a_maintainer_removed_meanwhile(scratch, monkeypatch):  # noqa: F811
     """Under READ COMMITTED a statement that waited for a row lock reads
     other tables as they were before the wait; the item's lock and the
     writer's standing are read in two statements so the removal counts."""
