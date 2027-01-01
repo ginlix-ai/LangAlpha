@@ -16,12 +16,22 @@ interface UseSwipeToDismissReturn {
   dragY: MotionValue<number>;
 }
 
+/** Whether `content`, or a scroller inside it that holds `target`, is scrolled down. */
+function isScrolled(content: HTMLElement, target: EventTarget | null): boolean {
+  if (content.scrollTop > 0) return true;
+  for (let el = target instanceof Element ? target : null; el && el !== content; el = el.parentElement) {
+    if (el.scrollTop > 0) return true;
+  }
+  return false;
+}
+
 /**
  * Shared swipe-to-dismiss gesture hook.
  *
  * Uses native browser scrolling for smooth iOS performance.
  * Only takes over touch handling when transitioning to drag-to-dismiss:
- * - When content is at scrollTop=0 and user pulls down → drag mode
+ * - When content, and any scroller inside it under the finger, is at
+ *   scrollTop=0 and user pulls down → drag mode
  * - When touch starts on the drag handle → immediate drag mode
  * - Dismisses when velocity > 300px/s or offset > 120px
  * - Springs back on cancel
@@ -95,7 +105,7 @@ export function useSwipeToDismiss({
       if (mode === 'idle') {
         const totalDelta = y - startY;
         if (Math.abs(totalDelta) < 5) return;
-        if (el.scrollTop <= 0 && totalDelta > 0) {
+        if (totalDelta > 0 && !isScrolled(el, e.target)) {
           mode = 'drag';
           startY = y;
         } else {
@@ -116,7 +126,7 @@ export function useSwipeToDismiss({
         }
       } else if (mode === 'scroll') {
         // Browser handles scroll natively — check for transition to drag
-        if (el.scrollTop <= 0 && dy > 0) {
+        if (dy > 0 && !isScrolled(el, e.target)) {
           mode = 'drag';
           startY = y;
           e.preventDefault();
