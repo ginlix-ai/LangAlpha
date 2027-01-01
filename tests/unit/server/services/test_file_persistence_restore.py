@@ -19,7 +19,7 @@ import asyncio
 import base64
 import json
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -809,24 +809,6 @@ async def test_a_transfer_that_raises_leaves_the_workspace_flagged(
 
 
 @pytest.mark.asyncio
-async def test_a_lock_wait_that_times_out_still_flags_the_workspace(restore_flag):
-    """The lock wait is the one step before the flag is raised. Both restore
-    paths end ``WorkspaceSyncBusy`` in a warning, so without the flag the sandbox
-    starts as an empty mirror of a full manifest and the next sync prunes it."""
-
-    @asynccontextmanager
-    async def _busy(_workspace_id, *, conn=None):
-        raise WorkspaceSyncBusy("held")
-        yield  # pragma: no cover
-
-    with patch("src.server.services.persistence.restore.workspace_sync_lock", _busy):
-        with pytest.raises(WorkspaceSyncBusy):
-            await restore.restore_to_sandbox("ws-1", _mock_sandbox(), layout=LAYOUT)
-
-    assert [c.args for c in restore_flag.await_args_list] == [("ws-1", True)]
-
-
-@pytest.mark.asyncio
 @patch("src.server.services.persistence.restore.get_files_for_workspace", new_callable=AsyncMock)
 async def test_maybe_restore_counts_structural_rows_as_files_to_restore(mock_get):
     """A workspace of directories and symlinks is not an empty one. Reading it as
@@ -915,7 +897,9 @@ async def test_the_flag_is_raised_before_the_lock_is_requested(restore_flag):
     """A worker whose wait times out must not flag a restore another worker
     completed meanwhile. The holder clears the flag as its last write before
     releasing the lock, so a flag written before the wait began is always the
-    older of the two; one written after the timeout could be the newer."""
+    older of the two; one written after the timeout could be the newer. It has
+    to be raised at all: both restore paths end ``WorkspaceSyncBusy`` in a
+    warning, and an unflagged empty mirror gets pruned by the next sync."""
     order: list[str] = []
     restore_flag.side_effect = lambda *a, **k: order.append(f"flag={a[1]}") or True
 
@@ -982,6 +966,7 @@ async def test_a_flag_left_standing_beside_a_marker_is_cleared(restore_flag, fla
     the flag beside it is stale."""
     flag_state.return_value = True
     sandbox = _mock_sandbox()
+    sandbox.sandbox_id = "sb-bound"
     sandbox.adownload_file_bytes = AsyncMock(return_value=b"2026")
 
     with patch.object(restore, "restore_to_sandbox", new_callable=AsyncMock) as restore_fn:
@@ -989,6 +974,7 @@ async def test_a_flag_left_standing_beside_a_marker_is_cleared(restore_flag, fla
 
     restore_fn.assert_not_awaited()
     assert [c.args for c in restore_flag.await_args_list] == [("ws-1", False)]
+    assert restore_flag.await_args.kwargs["sandbox_id"] == "sb-bound"
 
 
 @pytest.mark.asyncio
@@ -1084,18 +1070,6 @@ async def test_a_reconcile_on_a_bound_sandbox_expects_the_row_to_name_it(mock_ge
     raised = restore_flag.await_args_list[0]
     assert raised.args == ("ws-1", True)
     assert raised.kwargs["sandbox_id"] == "sb-bound"
-
-
-@pytest.mark.asyncio
-async def test_a_stale_flag_beside_a_marker_is_cleared_for_that_sandbox(restore_flag, flag_state):
-    flag_state.return_value = True
-    sandbox = _mock_sandbox()
-    sandbox.sandbox_id = "sb-bound"
-    sandbox.adownload_file_bytes = AsyncMock(return_value=b"2026")
-
-    await restore.maybe_restore("ws-1", sandbox, layout=LAYOUT)
-
-    assert restore_flag.await_args.kwargs["sandbox_id"] == "sb-bound"
 
 
 @pytest.mark.asyncio
@@ -1578,6 +1552,34 @@ def _listed(*paths: str) -> str:
     return base64.b64encode("".join(f"{p}\0" for p in paths).encode()).decode() + "\n"
 
 
+@contextmanager
+def _deferred_rows(rows):
+    """Serves ``rows`` to a deferred pass, under a lock that is always free."""
+
+    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
+        if paths is None:
+            return [r for r in rows if r["file_path"].startswith(under + "/")]
+        return [r for r in rows if r["file_path"] in paths]
+
+    @asynccontextmanager
+    async def lock(_workspace_id, *, wait):
+        yield "conn"
+
+    with (
+        patch.object(restore, "get_files_for_workspace", get_files),
+        patch.object(restore, "workspace_sync_lock", lock),
+    ):
+        yield
+
+
+def _ledger_writes(sandbox) -> list[bytes]:
+    """The body of each ledger part the pass uploaded."""
+    return [
+        c.args[1] for c in sandbox.aupload_file_bytes.await_args_list
+        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
+    ]
+
+
 @pytest.mark.asyncio
 async def test_a_deferred_batch_sends_only_what_is_still_missing_under_its_lock():
     """Two workers' bring-ups can restore the same folder at once, and a row
@@ -1643,19 +1645,9 @@ async def test_a_file_an_earlier_batch_placed_is_never_sent_again():
     sandbox = _mock_sandbox()
     sandbox.runtime.exec = AsyncMock(side_effect=probe)
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     transfer = AsyncMock(return_value={"restored": 1, "errors": 0})
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(restore, "_transfer_rows", transfer),
         patch(
             "src.server.database.conversation.get_workspace_thread_prefixes",
@@ -1670,11 +1662,7 @@ async def test_a_file_an_earlier_batch_placed_is_never_sent_again():
     assert [r["file_path"] for r in sent] == [f"{base}/new.md"]
     assert result["skipped"] == 1
     assert LAYOUT.join(DEFERRED_LEDGER) in commands[1]
-    ledger_writes = [
-        c.args for c in sandbox.aupload_file_bytes.await_args_list
-        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
-    ]
-    assert [body for _path, body in ledger_writes] == [f"{base}/gone.md\0{base}/new.md\0".encode()]
+    assert _ledger_writes(sandbox) == [f"{base}/gone.md\0{base}/new.md\0".encode()]
 
 
 @pytest.mark.asyncio
@@ -1702,11 +1690,7 @@ async def test_a_retry_lists_only_what_the_ledger_does_not_hold():
 
     transfer.assert_not_awaited()
     assert result["skipped"] == 2 and result["done"]
-    ledger_writes = [
-        c.args[1] for c in sandbox.aupload_file_bytes.await_args_list
-        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
-    ]
-    assert ledger_writes == [f"{base}/new.md\0".encode()]
+    assert _ledger_writes(sandbox) == [f"{base}/new.md\0".encode()]
 
 
 @pytest.mark.asyncio
@@ -1724,19 +1708,9 @@ async def test_a_name_holding_a_newline_never_passes_for_another_path():
         side_effect=lambda _cmd: MagicMock(stdout=next(probes), exit_code=0)
     )
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     transfer = AsyncMock(return_value={"restored": 1, "errors": 0})
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(restore, "_transfer_rows", transfer),
         patch(
             "src.server.database.conversation.get_workspace_thread_prefixes",
@@ -1758,19 +1732,9 @@ async def test_a_batch_reads_the_threads_on_the_session_holding_its_lock():
     sandbox = _mock_sandbox()
     sandbox.runtime.exec = AsyncMock(return_value=MagicMock(stdout="", exit_code=0))
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     prefixes = AsyncMock(return_value=_kept({"abcd1234"}))
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(
             restore, "_transfer_rows", AsyncMock(return_value={"restored": 1, "errors": 0})
         ),
@@ -1790,19 +1754,9 @@ async def test_the_deferred_pass_never_sends_a_note():
     sandbox = _mock_sandbox()
     sandbox.runtime.exec = AsyncMock(return_value=MagicMock(stdout="", exit_code=0))
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     transfer = AsyncMock(return_value={"restored": 1, "errors": 0})
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(restore, "_transfer_rows", transfer),
         patch(
             "src.server.database.conversation.get_workspace_thread_prefixes",
@@ -1836,18 +1790,8 @@ async def test_a_pass_that_does_not_finish_lists_what_it_found_in_place():
         side_effect=lambda _cmd: MagicMock(stdout=next(probes), exit_code=0)
     )
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(
             restore, "_transfer_rows", AsyncMock(return_value={"restored": 0, "errors": 1})
         ),
@@ -1861,11 +1805,7 @@ async def test_a_pass_that_does_not_finish_lists_what_it_found_in_place():
         )
 
     assert result["errors"] == 1 and not result["done"]
-    ledger_writes = [
-        c.args[1] for c in sandbox.aupload_file_bytes.await_args_list
-        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
-    ]
-    assert ledger_writes == [f"{base}/early.md\0".encode(), f"{base}/late.md\0".encode()]
+    assert _ledger_writes(sandbox) == [f"{base}/early.md\0".encode(), f"{base}/late.md\0".encode()]
 
 
 @pytest.mark.asyncio
@@ -1881,23 +1821,13 @@ async def test_the_dirs_the_first_batch_made_are_stamped_after_the_last(no_runti
     sandbox = _mock_sandbox()
     sandbox.runtime.exec = AsyncMock(return_value=MagicMock(stdout="", exit_code=0))
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
     async def transfer(_workspace_id, _sandbox, batch, *, made, **_kw):
         made.update(r["file_path"] for r in batch if r.get("kind") == "dir")
         return {"restored": len(batch), "errors": 0}
 
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     with (
         patch.object(restore, "DEFERRED_BATCH_ROWS", 1),
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(restore, "_transfer_rows", AsyncMock(side_effect=transfer)),
         patch(
             "src.server.database.conversation.get_workspace_thread_prefixes",
@@ -1928,18 +1858,8 @@ async def test_a_batch_with_errors_lists_only_what_landed():
         side_effect=lambda _cmd: MagicMock(stdout=next(probes), exit_code=0)
     )
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(
             restore, "_transfer_rows", AsyncMock(return_value={"restored": 1, "errors": 1})
         ),
@@ -1953,11 +1873,7 @@ async def test_a_batch_with_errors_lists_only_what_landed():
         )
 
     assert result["errors"] == 1 and not result["done"]
-    ledger_writes = [
-        c.args[1] for c in sandbox.aupload_file_bytes.await_args_list
-        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
-    ]
-    assert ledger_writes == [f"{base}/a.md\0".encode()]
+    assert _ledger_writes(sandbox) == [f"{base}/a.md\0".encode()]
 
 
 @pytest.mark.asyncio
@@ -1973,22 +1889,12 @@ async def test_a_batch_whose_look_after_errors_fails_still_lists_what_it_placed(
         side_effect=lambda _cmd: MagicMock(**dict(zip(("stdout", "exit_code"), next(probes))))
     )
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
     async def transfer(_workspace_id, _sandbox, _rows, *, placed, **_kw):
         placed.add(f"{base}/a.md")
         return {"restored": 1, "errors": 1}
 
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(restore, "_transfer_rows", AsyncMock(side_effect=transfer)),
         patch(
             "src.server.database.conversation.get_workspace_thread_prefixes",
@@ -2000,11 +1906,7 @@ async def test_a_batch_whose_look_after_errors_fails_still_lists_what_it_placed(
         )
 
     assert result["errors"] == 1 and not result["done"]
-    ledger_writes = [
-        c.args[1] for c in sandbox.aupload_file_bytes.await_args_list
-        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
-    ]
-    assert ledger_writes == [f"{base}/a.md\0".encode()]
+    assert _ledger_writes(sandbox) == [f"{base}/a.md\0".encode()]
 
 
 @pytest.mark.asyncio
@@ -2017,22 +1919,12 @@ async def test_a_batch_with_errors_lists_what_was_placed_and_deleted_since():
     sandbox = _mock_sandbox()
     sandbox.runtime.exec = AsyncMock(return_value=MagicMock(stdout="", exit_code=0))
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     async def transfer(*_args, placed, **_kw):
         placed.add(f"{base}/a.md")
         return {"restored": 1, "errors": 1}
 
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(restore, "_transfer_rows", transfer),
         patch(
             "src.server.database.conversation.get_workspace_thread_prefixes",
@@ -2041,11 +1933,7 @@ async def test_a_batch_with_errors_lists_what_was_placed_and_deleted_since():
     ):
         await restore.restore_deferred("ws-1", sandbox, layout=LAYOUT, kept=_kept({"abcd1234"}))
 
-    ledger_writes = [
-        c.args[1] for c in sandbox.aupload_file_bytes.await_args_list
-        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
-    ]
-    assert ledger_writes == [f"{base}/a.md\0".encode()]
+    assert _ledger_writes(sandbox) == [f"{base}/a.md\0".encode()]
 
 
 @pytest.mark.asyncio
@@ -2060,19 +1948,9 @@ async def test_a_transfer_that_dies_partway_lists_what_landed_and_the_pass_goes_
         side_effect=lambda _cmd: MagicMock(stdout=next(probes), exit_code=0)
     )
 
-    async def get_files(_workspace_id, *, paths=None, under=None, **_kw):
-        if paths is None:
-            return [r for r in rows if r["file_path"].startswith(under + "/")]
-        return [r for r in rows if r["file_path"] in paths]
-
-    @asynccontextmanager
-    async def lock(_workspace_id, *, wait):
-        yield "conn"
-
     died = AsyncMock(side_effect=TransferRuntimeError("pull exited -1 without a result"))
     with (
-        patch.object(restore, "get_files_for_workspace", get_files),
-        patch.object(restore, "workspace_sync_lock", lock),
+        _deferred_rows(rows),
         patch.object(restore, "_transfer_rows", died),
         patch(
             "src.server.database.conversation.get_workspace_thread_prefixes",
@@ -2084,11 +1962,7 @@ async def test_a_transfer_that_dies_partway_lists_what_landed_and_the_pass_goes_
         )
 
     assert result == {"restored": 0, "errors": 2, "skipped": 0, "done": False}
-    ledger_writes = [
-        c.args[1] for c in sandbox.aupload_file_bytes.await_args_list
-        if c.args[0].startswith(LAYOUT.join(DEFERRED_LEDGER) + "/")
-    ]
-    assert ledger_writes == [f"{base}/a.md\0".encode()]
+    assert _ledger_writes(sandbox) == [f"{base}/a.md\0".encode()]
 
 
 @pytest.mark.asyncio
