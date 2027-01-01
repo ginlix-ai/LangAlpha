@@ -31,6 +31,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "src.server.pack_api.connectors",  # a family of connector the pack governs
     "src.server.pack_api.db",  # connections, locks and safe parameters
     "src.server.pack_api.feed",  # the pack's own events on a user's feed
+    "src.server.pack_api.files",  # copies of a user's files the pack keeps beside its rows
     "src.server.pack_api.home_fold",  # the pack's tables when a former Home folds into Home
     "src.server.pack_api.http",  # what a pack's routes depend on
     "src.server.pack_api.mcp",  # a workspace's resolved MCP state

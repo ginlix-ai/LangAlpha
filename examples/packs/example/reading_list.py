@@ -146,6 +146,23 @@ async def list_items(user_id: str) -> list[ReadingItem]:
     return sorted(items, key=lambda item: item.added_at, reverse=True)
 
 
+async def row(user_id: str, item_id: str) -> dict[str, Any] | None:
+    """An item as it is stored, with what ``_item`` leaves out."""
+    found = await _bounded(_store().aget(namespace(user_id), item_id))
+    return found.value if found is not None else None
+
+
+async def set_note(user_id: str, item_id: str, note: dict[str, Any]) -> bool:
+    """Keep ``note``, which names a file's copy (``notes.py``), on the item;
+    whether there still was one. Like ``add_item``, it reads and then writes:
+    a delete that lands in between is undone."""
+    value = await row(user_id, item_id)
+    if value is None:
+        return False
+    await _bounded(_store().aput(namespace(user_id), item_id, {**value, "note": note}))
+    return True
+
+
 async def delete_item(user_id: str, item_id: str) -> bool:
     """Whether there was such an item to delete."""
     store = _store()

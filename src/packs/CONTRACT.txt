@@ -58,6 +58,7 @@ src.packs.ServerPart.wakeup_handlers: field Callable[[], Mapping[str, WakeupKind
 src.packs.ServerPart.wakeup_kinds: field tuple[str, ...] = ()
 src.packs.TurnIds: dataclass frozen
 src.packs.TurnIds.run_id: required field #4 str
+src.packs.TurnIds.runs_in: field #6 str | None = None
 src.packs.TurnIds.thread_id: required field #3 str
 src.packs.TurnIds.turn_index: required field #5 int
 src.packs.TurnIds.user_id: required field #1 str | None
@@ -382,6 +383,22 @@ src.server.pack_api.db.strip_pg_nul_str: def (value: str | None) -> str | None
 src.server.pack_api.db.try_session_lock: async context manager def (key: str | int) -> AsyncIterator[bool]
 src.server.pack_api.feed: module
 src.server.pack_api.feed.publish_pack_event: async def (user_id: str, pack: str, name: str, /, **fields: Any) -> None
+src.server.pack_api.files: module
+src.server.pack_api.files.DriveNow: dataclass frozen
+src.server.pack_api.files.DriveNow.path: required field #1 Optional[str]
+src.server.pack_api.files.DriveNow.seq: required field #2 Optional[int]
+src.server.pack_api.files.FileCopy: dataclass frozen
+src.server.pack_api.files.FileCopy.drive: field #3 Optional[DriveVersion] = None
+src.server.pack_api.files.FileCopy.file: required field #1 ReadFile
+src.server.pack_api.files.FileCopy.shared: required field #2 bool
+src.server.pack_api.files.NotRead: exception
+src.server.pack_api.files.StoreUnreachable: exception
+src.server.pack_api.files.copies_for: async def (user_id: str, workspace_id: str, paths: Sequence[str], *, each_max: int, total_max: int) -> list[FileCopy]
+src.server.pack_api.files.drive_now: async def (user_id: str, space_id: str, entry_id: str) -> Optional[DriveNow]
+src.server.pack_api.files.keep_file: async def (pack: str, user_id: str, content: bytes, mime_type: str) -> str
+src.server.pack_api.files.keeps_files: def () -> bool
+src.server.pack_api.files.kept_file: async def (pack: str, user_id: str, sha256: str, *, name: str, mime_type: str, download: bool) -> Response
+src.server.pack_api.files.still_reaches: async def (user_id: str, *, space_id: Optional[str] = None, workspace_id: Optional[str] = None) -> bool
 src.server.pack_api.home_fold: module
 src.server.pack_api.home_fold.PackFold: dataclass frozen
 src.server.pack_api.home_fold.PackFold.moves: field #1 Mapping[str, str] = ...

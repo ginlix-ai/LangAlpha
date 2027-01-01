@@ -213,6 +213,15 @@ async def set_mark(
     return await tx.entry(entry.entry_id)
 
 
+async def keep_head(tx: Tx, entry: Entry) -> None:
+    """Keep a memo's versions so far as they stand (``kept_through_seq``)."""
+    await tx.cur.execute(
+        "UPDATE drive_memos SET kept_through_seq = GREATEST(kept_through_seq, %s)"
+        " WHERE entry_id = %s",
+        (entry.head_seq, entry.entry_id),
+    )
+
+
 async def changed(tx: Tx, entry: Entry) -> None:
     """A change a client shows on the entry (its mark, a version's why, a
     clear) with its content as it was: it moves in the feed, and its

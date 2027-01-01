@@ -21,9 +21,10 @@ if TYPE_CHECKING:
 
 
 def _http() -> HttpPart:
+    from src.packs.example.notes import router as notes
     from src.packs.example.routes import router
 
-    return HttpPart(routers=(router,))
+    return HttpPart(routers=(router, notes))
 
 
 def _user_data() -> UserData:

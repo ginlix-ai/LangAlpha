@@ -1123,6 +1123,7 @@ async def astream_agent_workflow(
                         thread_id=thread_id,
                         run_id=run_id,
                         turn_index=run_handle.turn_index,
+                        runs_in=home.moved_off,
                     )
                 ),
                 turn_context=turn_context,

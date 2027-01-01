@@ -1,13 +1,11 @@
 """Files the server itself puts on a group chat's posts: a copy of a shared
 workspace's file a member comments on, and a bot's deliverables.
 
-Each is read from its workspace by the rules the file routes serve by: a
-path folded into the folder and judged where it lands (no escape, no file
-always hidden, no virtual file, no private thread's folder), its text
-through the redaction of saved secrets a download applies, since everyone
-in the chat opens it. A workspace's copy reads the computer when this
-worker holds it warm, else the stored copy, so it works with the computer
-off; a bot's reads its own live computer, whose turn is running.
+Each is read from its workspace by the rules the file routes serve by
+(``file_copies``), its text redacted, since everyone in the chat opens it. A
+workspace's copy reads the computer when this worker holds it warm, else the
+stored copy, so it works with the computer off; a bot's reads its own live
+computer, whose turn is running.
 
 The bytes are stored before the post's transaction (:func:`store`): an
 object in the store, or with no object storage the bytes the post's row
@@ -21,31 +19,20 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-import posixpath
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from src.server.agent_files.routes import route_for
 from src.server.database import thread_post_files as files_db
 from src.server.database.blob_keys import attachment_key
 from src.server.database.thread_posts import NewFile
-from src.server.models.chat_attachment import declared_type, served_type
-from src.server.services.artifacts.reader import NotInStoredCopy, ReadMode, snapshot_reader
-from src.server.services.persistence.transfer import held_bytes_budget
-from src.server.services.served_paths import is_always_hidden_path, is_text_content_type, is_utf8
+from src.server.models.chat_attachment import served_type
+from src.server.services.artifacts.reader import ReadMode
+from src.server.services.file_copies import NotRead, ReadFile, read_workspace
 from src.server.services.store_multipart import STORE_UNREACHABLE, StoreUnreachable
-from src.server.services.thread_folders import ThreadFolderGate
-from src.server.services.workspace_file_containment import (
-    FileTooLargeToServe,
-    contained_relative_path,
-)
 from src.server.services.workspace_files import reached_workspace_on_computer
-from src.server.utils.secret_redactor import get_redactor, get_vault_secrets_for_redaction
-from src.utils.mime import resolve_content_type
 from src.utils.storage import delete_object, get_bytes, is_storage_enabled, upload_bytes
 
 logger = logging.getLogger(__name__)
@@ -59,106 +46,6 @@ BOT_FILE_MAX_BYTES = 20 * _MB
 BOT_FILES_MAX_BYTES = 50 * _MB
 
 
-@dataclass(frozen=True)
-class ReadFile:
-    #: The path in the workspace's folder, as the file routes give it.
-    path: str
-    name: str
-    mime_type: str
-    content: bytes
-
-
-#: Why a file could not be read: not there (or not one to serve), past its
-#: limit, or the workspace's files could not be read now.
-Unread = Literal["missing", "too_large", "unavailable"]
-
-
-class NotRead(Exception):
-    """The file at ``path`` (as asked) may not go, for ``why``."""
-
-    def __init__(self, path: str, why: Unread, size: int = 0) -> None:
-        super().__init__(path, why)
-        self.path = path
-        self.why: Unread = why
-        self.size = size
-
-
-async def _redacted(content: bytes, name: str, owner_id: str) -> bytes:
-    """The bytes as a download of the file gives them."""
-    if is_text_content_type(resolve_content_type(name)) or is_utf8(content):
-        secrets = await get_vault_secrets_for_redaction(owner_id)
-        return get_redactor().redact_bytes(content, vault_secrets=secrets)
-    return content
-
-
-async def _read(
-    workspace: dict[str, Any],
-    caller: str,
-    paths: Sequence[str],
-    mode: ReadMode,
-    *,
-    each_max: int,
-    total_max: Optional[int] = None,
-) -> list[ReadFile]:
-    """``paths`` read from the workspace's folder for ``caller``, all of
-    them or :class:`NotRead` for the first that may not go."""
-    gate = ThreadFolderGate.of(workspace, caller)
-    async with snapshot_reader(workspace, caller, mode) as reader:
-        asked: list[tuple[str, Optional[str]]] = [
-            (p, contained_relative_path(p, reader.work_dir, reader.previous_dirs)) for p in paths
-        ]
-        named = [a for _, a in asked if a and not _refused(a)]
-        hidden = await gate.hidden(named)
-        try:
-            found = await reader.files.stat([a for a in named if a not in hidden])
-        except NotInStoredCopy as e:
-            raise NotRead(e.path, "missing") from None
-        landed = [client for client, _ in found.values()]
-        hidden |= await gate.hidden(landed)
-        total = 0
-        for path, a in asked:
-            hit = found.get(a) if a else None
-            if hit is None or _refused(hit[0]) or hit[0] in hidden:
-                raise NotRead(path, "missing")
-            size = hit[1]
-            total += size
-            if size > each_max:
-                raise NotRead(path, "too_large", size)
-            if total_max is not None and total > total_max:
-                raise NotRead(path, "too_large", total)
-        async with held_bytes_budget().hold(total):
-            out = []
-            for path, a in asked:
-                assert a is not None
-                try:
-                    content = await reader.files.read(a)
-                except FileTooLargeToServe as e:
-                    raise NotRead(path, "too_large", e.size) from None
-                except NotInStoredCopy:
-                    content = None
-                if content is None:
-                    raise NotRead(path, "missing")
-                if len(content) > each_max:
-                    raise NotRead(path, "too_large", len(content))
-                client = found[a][0]
-                name = posixpath.basename(client) or "file"
-                out.append(
-                    ReadFile(
-                        path=client,
-                        name=name,
-                        mime_type=declared_type(resolve_content_type(name), name),
-                        content=await _redacted(content, name, str(workspace["user_id"])),
-                    )
-                )
-    return out
-
-
-def _refused(path: str) -> bool:
-    """A path no file route serves: always hidden, or a virtual file whose
-    rows are its owner's alone."""
-    return is_always_hidden_path(path) or route_for(path) is not None
-
-
 async def workspace_copy(caller: str, workspace_id: str, path: str) -> ReadFile:
     """The file at ``path`` in a shared workspace's folder the caller
     reaches, for a message to carry a copy of: 404 ``workspace_file_not_found``
@@ -166,7 +53,7 @@ async def workspace_copy(caller: str, workspace_id: str, path: str) -> ReadFile:
     the files cannot be read now."""
     workspace, _ = await reached_workspace_on_computer(workspace_id, caller)
     try:
-        (found,) = await _read(
+        (found,) = await read_workspace(
             workspace, caller, [path], ReadMode.WARM_OR_STORED, each_max=COPY_MAX_BYTES
         )
     except NotRead as e:
@@ -197,7 +84,7 @@ async def bot_files(owner_id: str, workspace_id: str, paths: Sequence[str]) -> l
     that may not go, ``unavailable`` when the computer cannot be read."""
     try:
         workspace, _ = await reached_workspace_on_computer(workspace_id, owner_id)
-        return await _read(
+        return await read_workspace(
             workspace, owner_id, paths, ReadMode.OWNER,
             each_max=BOT_FILE_MAX_BYTES, total_max=BOT_FILES_MAX_BYTES,
         )

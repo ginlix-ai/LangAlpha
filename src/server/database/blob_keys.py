@@ -24,6 +24,12 @@ UPLOAD_KEY_PREFIX = "uploads/"
 # the object is the copy the thread's history shows.
 ATTACHMENT_KEY_PREFIX = "attachments/"
 
+# Where a pack keeps the files its own rows name, for as long as those rows
+# are kept. Under ``blobs/`` so the rule that keeps that prefix off the public
+# URL base covers these too. No sweep deletes them: each one goes by
+# ``workspace_file_blobs``, which has no row for them.
+PACK_FILE_KEY_PREFIX = f"{BLOB_KEY_PREFIX}pack-files/"
+
 # One blob backs files with different names and MIME types, so any per-file
 # content type would be write-order-dependent and wrong for some referrer.
 # Serving derives Content-Type from the file's extension instead.
@@ -86,6 +92,15 @@ def blob_key(user_id: str, sha256: str) -> str:
         msg = f"Refusing to build a blob key for a non-digest: {sha256!r}"
         raise BlobError(msg)
     return f"{BLOB_KEY_PREFIX}{user_id}/{sha256}"
+
+
+def pack_file_key(pack: str, user_id: str, sha256: str) -> str:
+    """Return the object key of a file ``pack`` keeps for one user: the same
+    bytes are the same object, however many of its rows name them."""
+    if not pack.isidentifier():
+        msg = f"Refusing to build a pack file key for a malformed pack: {pack!r}"
+        raise BlobError(msg)
+    return f"{PACK_FILE_KEY_PREFIX}{pack}/{blob_key(user_id, sha256).removeprefix(BLOB_KEY_PREFIX)}"
 
 
 def upload_key(user_id: str, upload_id: str) -> str:
