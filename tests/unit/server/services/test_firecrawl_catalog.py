@@ -115,11 +115,6 @@ def test_a_per_record_capability_keeps_its_declared_count():
     assert (cap.records_option, cap.records_default) == ("limit", 2)
 
 
-# ---------------------------------------------------------------------------
-# Second review
-# ---------------------------------------------------------------------------
-
-
 def test_a_long_or_junk_run_list_is_refused_before_any_lookup():
     """Thousands of runs naming made-up providers each cost two catalog
     requests and a DNS lookup on the relay's shared client, at once."""

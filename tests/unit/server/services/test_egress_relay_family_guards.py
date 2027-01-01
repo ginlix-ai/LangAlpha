@@ -40,6 +40,15 @@ CLAIMS = RelayClaims(
 )
 
 
+def _frame(method: str, params: dict | None = None, *, notification: bool = False) -> bytes:
+    frame: dict = {"jsonrpc": "2.0", "method": method}
+    if not notification:
+        frame["id"] = 9
+    if params is not None:
+        frame["params"] = params
+    return json.dumps(frame).encode()
+
+
 class _Dialled(Exception):
     """The frame passed every check and the relay went to dial the vendor."""
 
@@ -72,15 +81,6 @@ def _grant() -> dict:
         "grant_status": "active",
         "connection_status": "connected",
     }
-
-
-def _frame(method: str, params: dict | None = None, *, notification: bool = False) -> bytes:
-    frame: dict = {"jsonrpc": "2.0", "method": method}
-    if not notification:
-        frame["id"] = 9
-    if params is not None:
-        frame["params"] = params
-    return json.dumps(frame).encode()
 
 
 def _call(arguments: dict, tool: str = GOVERNED_TOOL) -> bytes:
