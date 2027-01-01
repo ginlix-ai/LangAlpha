@@ -1192,7 +1192,6 @@ class LoggingConfig(BaseModel):
     """Logging configuration with sensible defaults."""
 
     level: str = "INFO"
-    file: str = "logs/agent.log"
 
 
 class FilesystemConfig(BaseModel):
@@ -1726,10 +1725,8 @@ async def docker_reachable(timeout: float = 1.5) -> bool:
     """A real ping of the daemon, the same socket lookup the provider uses."""
     import asyncio
 
-    try:
-        import aiodocker
-    except ImportError:
-        return False
+    import aiodocker
+
     client = None
     try:
         async with asyncio.timeout(timeout):

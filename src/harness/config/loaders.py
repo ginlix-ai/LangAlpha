@@ -454,7 +454,6 @@ mcp:
 # -------
 logging:
   level: "INFO"
-  file: "logs/agent.log"
 
 # Filesystem
 # ----------

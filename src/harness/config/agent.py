@@ -591,8 +591,6 @@ class AgentConfig(BaseModel):
     # If False (default), return immediately and show status of running tasks
     background_auto_wait: bool = False
 
-    # Note: deep-agent automatically enables middlewares (TodoList, Compaction, etc.)
-
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     @property
@@ -858,10 +856,7 @@ class AgentConfig(BaseModel):
         )
 
         # Create Logging config
-        logging_config = LoggingConfig(
-            level=kwargs.pop("log_level", "INFO"),
-            file=kwargs.pop("log_file", "logs/agent.log"),
-        )
+        logging_config = LoggingConfig(level=kwargs.pop("log_level", "INFO"))
 
         # Create Filesystem config — allowed/denied dirs derive from working_directory
         _fs_defaults = FilesystemConfig()
