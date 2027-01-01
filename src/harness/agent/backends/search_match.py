@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable
 from functools import lru_cache
 from pathlib import Path
 
-from harness.core.paths import AGENT_HISTORY_DIRS, ALWAYS_HIDDEN_DIR_NAMES
+from harness.core.paths import AGENT_HISTORY_DIRS, ALWAYS_HIDDEN_DIR_NAMES, lexical_path
 from harness.core.sandbox.glob_runtime import agent_glob_pattern
 
 # What ``aglob_files`` hands the disk glob for the agent's own Glob, which
@@ -41,19 +41,6 @@ class RgRefused(ValueError):
 
 def _bytes(text: str) -> bytes:
     return text.encode("utf-8", "surrogatepass")
-
-
-def _lexical(path: str) -> str:
-    """The absolute ``path`` with ``.``, ``..`` and doubled ``/`` resolved
-    by name, as the kernel resolves them where no link is on the way."""
-    names: list[str] = []
-    for name in path.split("/"):
-        if name == "..":
-            if names:
-                names.pop()
-        elif name not in ("", "."):
-            names.append(name)
-    return "/" + "/".join(names)
 
 
 def _under(path: str, directory: str) -> bool:
@@ -586,10 +573,6 @@ class _GlobSet:
         )
 
 
-def _rg_tokens(glob: str) -> list[tuple]:
-    return _RgParser(glob).parse()
-
-
 # The whitespace Rust's `trim_end` drops, which a `--glob` loses at its end:
 # Unicode's White_Space, which unlike `str.isspace` leaves out \x1c-\x1f.
 _RUST_SPACE = (
@@ -635,7 +618,7 @@ class _RgOverride:
             line = f"**/{line}"
         if line.endswith("/**"):
             line += "/*"
-        tokens = _rg_tokens(line)
+        tokens = _RgParser(line).parse()
         # One automaton serves both the match and ``may_match_below``, so the
         # steps one takes the other finds taken.
         self._nfa = _rg_nfa(tokens)
@@ -677,7 +660,7 @@ def _rg_type(name: str) -> _GlobSet:
         globs = list(types[name])
     else:
         raise RgRefused(f"unrecognized file type: {name}")
-    return _GlobSet(_rg_tokens(glob) for glob in globs)
+    return _GlobSet(_RgParser(glob).parse() for glob in globs)
 
 
 def _rg_file_name(path: bytes) -> bytes | None:
@@ -886,43 +869,6 @@ def _settle(segments: tuple[str, ...], states: Iterable[int]) -> set[int]:
     return out
 
 
-def _step(
-    segments: tuple[str, ...],
-    tokens: tuple[tuple[tuple, ...] | None, ...],
-    states: set[int],
-    name: str,
-    *,
-    is_file: bool,
-) -> tuple[set[int], bool]:
-    """The states after the walk takes ``name``, and whether, a file, it is
-    one the walk yields. A trailing ``**`` yields whatever it reaches; a
-    ``**`` before more segments, or a segment before more, takes only a
-    directory; ``..`` is never followed. ``tokens`` holds each wildcard
-    segment cut, and None for one matched by name."""
-    last = len(segments) - 1
-    nxt: set[int] = set()
-    found = False
-    for state in states:
-        if state > last:
-            continue
-        segment = segments[state]
-        if segment == "**":
-            if state == last:
-                found = found or is_file
-                if not is_file:
-                    nxt.add(state)
-            elif not is_file:
-                nxt.add(state)
-        elif segment not in ("", ".", "..") and (
-            name == segment if tokens[state] is None else _fn_match(tokens[state], name)
-        ):
-            if state == last:
-                found = found or is_file
-            elif not is_file:
-                nxt.add(state + 1)
-    return _settle(segments, nxt), found
-
-
 class DiskGlob:
     """Glob's ``pattern`` from ``search_path``, as ``glob_runtime.find``
     reads it, for files at paths no disk holds.
@@ -933,13 +879,7 @@ class DiskGlob:
     folders and the history folders a wildcard reaches.
     """
 
-    def __init__(
-        self,
-        pattern: str,
-        search_path: str,
-        excluded_dirs: Iterable[str] = GLOB_EXCLUDED_DIRS,
-        history_children: dict[str, list[str]] = GLOB_HISTORY_CHILDREN,
-    ) -> None:
+    def __init__(self, pattern: str, search_path: str) -> None:
         pattern = agent_glob_pattern(pattern)
         self.absolute = pattern.startswith("/")
         # A `..` steps back out of whatever the name before it is on disk: a
@@ -947,10 +887,6 @@ class DiskGlob:
         # glob can tell, so a pattern with one finds nothing here.
         self.climbs = ".." in pattern.split("/")
         self._search_path = search_path
-        self._excluded = frozenset(excluded_dirs)
-        self._history = {
-            parent: frozenset(names) for parent, names in history_children.items()
-        }
         literal = [] if self.absolute else [search_path.rstrip("/")]
         for segment in pattern.split("/")[:-1]:
             if _magic(segment):
@@ -971,15 +907,18 @@ class DiskGlob:
         if first is None:
             # The file is named outright, and a trailing `/` or `.` names
             # a directory.
-            self._exact = _lexical(full) if segments[-1] not in ("", ".", "..") else ""
+            self._exact = (
+                lexical_path(full) if segments[-1] not in ("", ".", "..") else ""
+            )
             return
         head = "/".join(segments[:first]) + "/" if first else ""
-        self._root = _lexical(head.rstrip("/") or head)
+        self._root = lexical_path(head.rstrip("/") or head)
         self._segments = tuple(
             [seg for seg in segments[first:-1] if seg] + segments[-1:]
         )
-        # Cut once here rather than at each name, since a long segment
-        # takes as long to cut as the pattern is.
+        # Each wildcard segment cut, None for one matched by name. Cut once
+        # here rather than at each name, since a long segment takes as long to
+        # cut as the pattern is.
         self._tokens = tuple(
             _fn_tokens(seg) if seg != "**" and _magic(seg) else None
             for seg in self._segments
@@ -988,7 +927,30 @@ class DiskGlob:
     def _step(
         self, states: set[int], name: str, *, is_file: bool
     ) -> tuple[set[int], bool]:
-        return _step(self._segments, self._tokens, states, name, is_file=is_file)
+        """The states after the walk takes ``name``, and whether, a file, it
+        is one the walk yields. A trailing ``**`` yields whatever it reaches;
+        a ``**`` before more segments, or a segment before more, takes only a
+        directory; ``..`` is never followed."""
+        last = len(self._segments) - 1
+        nxt: set[int] = set()
+        found = False
+        for state in states:
+            if state > last:
+                continue
+            segment, tokens = self._segments[state], self._tokens[state]
+            if segment == "**":
+                if state == last:
+                    found = found or is_file
+                if not is_file:
+                    nxt.add(state)
+            elif segment not in ("", ".", "..") and (
+                name == segment if tokens is None else _fn_match(tokens, name)
+            ):
+                if state == last:
+                    found = found or is_file
+                elif not is_file:
+                    nxt.add(state + 1)
+        return _settle(self._segments, nxt), found
 
     def _below(self, path: str) -> list[str] | None:
         if not _under(path, self._root):
@@ -997,18 +959,15 @@ class DiskGlob:
 
     def _kept(self, path: str) -> bool:
         inner = posixpath.relpath(path, self._search_path).split("/")[:-1]
-        if self._excluded.intersection(inner):
+        if not set(inner).isdisjoint(GLOB_EXCLUDED_DIRS):
             return False
-        if self._history:
-            rel_dir = posixpath.relpath(posixpath.dirname(path), self._history_root)
-            below = [] if rel_dir == "." else rel_dir.split("/")
-            parents = [posixpath.basename(self._history_root), *below[:-1]]
-            if any(
-                name in self._history.get(parent, ())
-                for parent, name in zip(parents, below)
-            ):
-                return False
-        return True
+        rel_dir = posixpath.relpath(posixpath.dirname(path), self._history_root)
+        below = [] if rel_dir == "." else rel_dir.split("/")
+        parents = [posixpath.basename(self._history_root), *below[:-1]]
+        return not any(
+            name in GLOB_HISTORY_CHILDREN.get(parent, ())
+            for parent, name in zip(parents, below)
+        )
 
     def finds(self, path: str) -> bool:
         """Whether the glob lists a file at ``path``, every name above it

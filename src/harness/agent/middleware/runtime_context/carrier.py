@@ -91,10 +91,8 @@ def resolve_carrier(model: Any) -> CarrierShape:
     and also whenever resolution itself fails: a row is context, and a
     carrier fault is never worth failing a turn for.
     """
-    try:
-        from src.llms.operator_channel import resolve_operator_channel
-    except ImportError:
-        return "reminder"
+    from src.llms.operator_channel import resolve_operator_channel
+
     try:
         channel = resolve_operator_channel(model)
     except Exception:  # noqa: BLE001 - a carrier fault must never break a turn
@@ -113,14 +111,11 @@ def operator_window(shape: CarrierShape) -> Iterator[None]:
 
     The system shape needs the Anthropic client to keep a tagged message at
     its position, which it does only while the operator channel's ContextVar
-    is raised; the caller wraps the one call it composed. Every other shape,
-    and a build without the operator channel module, is a plain pass-through.
+    is raised; the caller wraps the one call it composed. Every other shape
+    is a plain pass-through.
     """
-    try:
-        from src.llms.operator_channel import operator_request
-    except ImportError:
-        yield
-        return
+    from src.llms.operator_channel import operator_request
+
     with operator_request(shape):
         yield
 

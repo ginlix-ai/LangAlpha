@@ -610,19 +610,19 @@ def build_summary_request(
     from src.llms.api_call import create_messages
 
     history = render_history(messages, turns, shared=shared)
-    user_prompt = f"{_COMPACTION_USER_NUDGE}\n\n<messages>\n{history}\n</messages>"
+    index = ""
     if turns is not None:
         last = turns.last(messages)
         if last is not None:
-            index = "\n".join(turns.index(last))
-            user_prompt = (
-                f"{_COMPACTION_USER_NUDGE}\n\n<transcript_index>\n{index}\n"
-                f"</transcript_index>\n\n<messages>\n{history}\n</messages>"
-            )
+            lines = "\n".join(turns.index(last))
+            index = f"<transcript_index>\n{lines}\n</transcript_index>\n\n"
         unit = turns.target.unit
         summary_prompt += _CITATION_INSTRUCTIONS.format(
             example=segment_file(unit, 7), unit=unit
         )
+    user_prompt = (
+        f"{_COMPACTION_USER_NUDGE}\n\n{index}<messages>\n{history}\n</messages>"
+    )
     return create_messages(system_prompt=summary_prompt, user_prompt=user_prompt)
 
 

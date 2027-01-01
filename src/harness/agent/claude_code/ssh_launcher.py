@@ -683,10 +683,7 @@ class SSHTransport(Transport):
         if self._process is not None:
             await self._send(detach.EOF_LINE)
 
-    def read_messages(self) -> AsyncIterator[dict[str, Any]]:
-        return self._read_messages()
-
-    async def _read_messages(self) -> AsyncIterator[dict[str, Any]]:
+    async def read_messages(self) -> AsyncIterator[dict[str, Any]]:
         """The SDK's framing (``_LineFramer``, ``_parse_stdout_line``) over the CLI's
         stdout, across every channel it is attached on."""
         if self._process is None:

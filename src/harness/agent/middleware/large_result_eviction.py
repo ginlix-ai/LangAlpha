@@ -7,7 +7,6 @@ when they exceed a token threshold, preventing context window overflow.
 from collections.abc import Awaitable, Callable
 
 from langchain.agents.middleware.types import AgentMiddleware
-from langchain.tools import ToolRuntime
 from langchain.tools.tool_node import ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
@@ -143,14 +142,6 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
         eviction_dir: str = WorkspaceLayout.LARGE_TOOL_RESULTS_DIR,
         saves: bool = True,
     ) -> None:
-        """Initialize the large result eviction middleware.
-
-        Args:
-            backend: Backend for file storage.
-            tool_token_limit_before_evict: Token limit before evicting results.
-            eviction_dir: Directory path for evicted tool results.
-            saves: Whether the full result may be written.
-        """
         self._saves = saves
         self.backend = backend
         self._tool_token_limit_before_evict = tool_token_limit_before_evict
@@ -239,18 +230,16 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
         # silently reset to its default. `status` is the one field a consumer
         # cannot recover from the replacement text: a failure whose result was
         # too large would land as a success.
-        kwargs = dict(
+        return ToolMessage(
             content=text,
             tool_call_id=message.tool_call_id,
             name=message.name,
             status=message.status,
+            artifact=message.artifact,
         )
-        if hasattr(message, 'artifact') and message.artifact is not None:
-            kwargs['artifact'] = message.artifact
-        return ToolMessage(**kwargs)
 
     async def _aintercept_large_tool_result(
-        self, tool_result: ToolMessage | Command, runtime: ToolRuntime
+        self, tool_result: ToolMessage | Command
     ) -> ToolMessage | Command:
         """Swap oversized results for pointers, in a bare message or inside a Command."""
         if isinstance(tool_result, ToolMessage):
@@ -269,17 +258,7 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
                 processed_messages.append(
                     await self._aprocess_large_message(message)
                 )
-            return Command(
-                update={
-                    **update,
-                    "messages": processed_messages,
-                    # Copied, and defaulted in when the tool sent no files key —
-                    # eviction contributes nothing here (the write is the
-                    # backend's own business), but a Command that arrived
-                    # without `files` has always left with an empty one.
-                    "files": dict(update.get("files", {})),
-                }
-            )
+            return Command(update={**update, "messages": processed_messages})
         raise AssertionError(
             f"Unreachable code in _aintercept_large_tool_result: tool_result type {type(tool_result)}"
         )
@@ -305,4 +284,4 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
             return await handler(request)
 
         tool_result = await handler(request)
-        return await self._aintercept_large_tool_result(tool_result, request.runtime)
+        return await self._aintercept_large_tool_result(tool_result)
