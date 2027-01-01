@@ -125,6 +125,7 @@ _REFUSAL_MAX = 16
 #                        relay_bound?, relay_timeout?, auth?, save_results?,
 #                        concurrent_calls?}},
 #    "result_body_max_bytes": int, "result_body_trace_budget_bytes": int}
+# ``env_keys`` is read only by _tool_reconcile.py, which compares it.
 # Each entry is normalized ONCE into a frozen _ServerCfg, so nothing downstream
 # re-derives trust or re-reads an untyped key. These names are seeded by the
 # _apply_config_dict({}) call below (standalone lint/unit-test import), then
@@ -191,7 +192,6 @@ class _ServerCfg:
     command: str
     args: tuple
     env: dict
-    env_keys: tuple
     url: str
     headers: dict
     discovery_uses_secrets: bool
@@ -229,7 +229,6 @@ def _normalize(name: str, entry: dict) -> _ServerCfg:
         command=entry.get("command") or "",
         args=tuple(entry.get("args") or ()),
         env=dict(entry.get("env") or {}),
-        env_keys=tuple(entry.get("env_keys") or ()),
         url=entry.get("url") or "",
         headers=dict(entry.get("headers") or {}),
         discovery_uses_secrets=bool(entry.get("discovery_uses_secrets")),
@@ -434,9 +433,6 @@ def _build_proc_env(cfg, *, discovery=False):
     """
     if not cfg.untrusted:
         proc_env = os.environ.copy()
-        for key in cfg.env_keys:
-            if key in os.environ:
-                proc_env[key] = os.environ[key]
     else:
         proc_env = {}
         for _k in ("PATH", "HOME", "LANG", "LC_ALL", *_CA_ENV):
@@ -1122,6 +1118,13 @@ def _legacy_request(method: str, params: dict) -> dict:
     }
 
 
+def _request_for(proto: dict, method: str, params: dict) -> dict:
+    """A request in the era negotiated with the server."""
+    if proto["mode"] == "modern":
+        return _modern_request(method, params, proto["version"])
+    return _legacy_request(method, params)
+
+
 def _legacy_init_request() -> dict:
     """The pre-2026 initialize both transports send — one spelling of the offer."""
     return _legacy_request(
@@ -1749,10 +1752,7 @@ def _ask_stdio(
                 )
 
             params = {"name": tool_name, "arguments": arguments}
-            if proto["mode"] == "modern":
-                request = _modern_request("tools/call", params, proto["version"])
-            else:
-                request = _legacy_request("tools/call", params)
+            request = _request_for(proto, "tools/call", params)
 
             if limit == 1:
                 _send_message(server_name, proc, request)
@@ -2663,14 +2663,7 @@ def _http_tools_send(
 
     params = {"name": tool_name, "arguments": arguments}
 
-    def _build(p: dict) -> dict:
-        return (
-            _modern_request("tools/call", params, p["version"])
-            if p["mode"] == "modern"
-            else _legacy_request("tools/call", params)
-        )
-
-    request = _build(proto)
+    request = _request_for(proto, "tools/call", params)
     headers = _mcp_headers("tools/call", tool_name, proto, _headers)
 
     # Each attempt streams the reply under a size cap + a deadline of its
@@ -2719,7 +2712,7 @@ def _http_tools_send(
                     session_reinited = True
                     _PROTO.pop(server_name, None)
                     proto = _ensure_http_server(server_name)
-                    request = _build(proto)
+                    request = _request_for(proto, "tools/call", params)
                     headers = _mcp_headers("tools/call", tool_name, proto, _headers)
                     continue
                 response.raise_for_status()
@@ -2763,10 +2756,6 @@ _supervisor_start_lock = threading.Lock()
 # Set once per interpreter when the daemon is unreachable and unstartable, so a
 # computer without one pays the probe once rather than per call.
 _supervisor_unavailable = False
-
-
-def _internal_join(*parts: str) -> str:
-    return "/".join((_INTERNAL_ROOT, *(p.strip("/") for p in parts if p)))
 
 
 def _workspace_view() -> dict | None:
@@ -3036,7 +3025,7 @@ def _start_supervisor(path: str) -> bool:
         env = {k: v for k, v in os.environ.items() if k not in _CALLER_ONLY_ENV}
         existing = env.get("PYTHONPATH") or ""
         env["PYTHONPATH"] = src_root + (":" + existing if existing else "")
-        log_path = _internal_join(_SUPERVISOR_LOG_REL)
+        log_path = f"{_INTERNAL_ROOT}/{_SUPERVISOR_LOG_REL}"
         try:
             os.makedirs(os.path.dirname(log_path), exist_ok=True)
             log = open(log_path, "ab")  # noqa: SIM115 - handed to the child
@@ -3415,11 +3404,7 @@ def _list_all_tools(server_name: str, proto: dict, exchange: Any) -> list:
     size = 0
     params: dict = {}
     for _ in range(_LIST_MAX_PAGES):
-        if proto["mode"] == "modern":
-            req = _modern_request("tools/list", params, proto["version"])
-        else:
-            req = _legacy_request("tools/list", params)
-        reply = exchange(req, deadline)
+        reply = exchange(_request_for(proto, "tools/list", params), deadline)
         if "error" in reply:
             raise RuntimeError(f"tools/list error: {reply['error']}")
         result = reply.get("result")

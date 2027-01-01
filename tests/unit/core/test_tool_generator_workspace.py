@@ -14,14 +14,7 @@ import pytest
 from harness.config.core import MCPServerConfig
 from harness.core.mcp_sanitize import VAULT_REF_RE
 from harness.core.tool_generator import ToolFunctionGenerator
-
-
-def _exec_client(code: str) -> dict:
-    """Compile + exec generated client source, returning its namespace."""
-    ast.parse(code)  # must be valid Python
-    ns: dict = {}
-    exec(compile(code, "gen_mcp_client", "exec"), ns)  # noqa: S102 - testing generated code
-    return ns
+from tests.unit.core.test_tool_generator_relay import _exec_client
 
 
 def _write_vault(tmp_path, secrets: dict) -> str:
@@ -80,7 +73,6 @@ class TestBuiltinConfigMinimal:
         code = gen.generate_mcp_client_code(servers)
         # Builtin env resolution still reads os.environ.
         assert "os.environ.copy()" in code
-        assert "for key in cfg.env_keys:" in code
 
 
 class TestTrustFailsClosed:
@@ -530,11 +522,6 @@ class TestUserToolTextSanitized:
         gen = ToolFunctionGenerator()
         module = gen.generate_tool_module("srv", [tool])
         assert "A plain builtin description." in module
-
-
-def _has_call(node) -> bool:
-    """True if the AST subtree contains any function/attribute Call."""
-    return any(isinstance(n, ast.Call) for n in ast.walk(node))
 
 
 class TestToolNameInjection:
