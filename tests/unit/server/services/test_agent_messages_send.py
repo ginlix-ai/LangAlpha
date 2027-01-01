@@ -42,7 +42,7 @@ def db():
         patch.object(svc.db, "enqueue_agent_message", AsyncMock(return_value="written")) as enq,
         patch.object(svc, "_count_pair", AsyncMock(return_value=("k", 1))),
         patch.object(svc, "_uncount", AsyncMock()) as uncount,
-        patch.object(svc, "_nudge"),
+        patch.object(svc, "nudge"),
         patch.object(svc, "is_home_id", lambda user, ws: False),
     ):
         yield enq, uncount

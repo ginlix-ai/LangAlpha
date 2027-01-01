@@ -33,7 +33,6 @@ from contextvars import ContextVar
 from enum import StrEnum
 from typing import Any, Literal
 from urllib.parse import urlsplit
-from uuid import UUID
 
 from starlette.types import Scope
 
@@ -42,6 +41,7 @@ from src.server.services import account as accounts
 from src.server.services import membership
 from src.server.services.policy import Policy, PolicyDenied
 from src.server.utils.api import caller_of
+from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -280,17 +280,6 @@ def _id(value: Any) -> str | None:
     return None if value is None else str(value)
 
 
-def _uuid(value: Any) -> str | None:
-    """A workspace or thread id for its UUID column; anything else is left
-    out rather than failing the whole row."""
-    if value is None:
-        return None
-    try:
-        return str(UUID(str(value)))
-    except ValueError:
-        return None
-
-
 def once_key(*parts: Any) -> str:
     """The Redis key that claims one row per window for ``parts``."""
     digest = hashlib.sha256(json.dumps([str(p) for p in parts]).encode()).hexdigest()
@@ -410,8 +399,9 @@ def record(
             "outcome": outcome,
             "resource_kind": kind,
             "resource_id": _id(rid),
-            "workspace_id": _uuid(workspace_id),
-            "thread_id": _uuid(thread_id),
+            # Not a UUID: left out rather than failing the whole row.
+            "workspace_id": normalize_uuid(workspace_id),
+            "thread_id": normalize_uuid(thread_id),
             "detail": kept,
             **_from_request(user_id),
         }
@@ -532,6 +522,6 @@ def _path_ids() -> dict[str, str]:
     ids: dict[str, str] = {}
     for name, value in params.items():
         if isinstance(name, str) and name.endswith("_id") and not _SECRET_KEY.search(name):
-            if (found := _uuid(value)) is not None:
+            if (found := normalize_uuid(value)) is not None:
                 ids[name] = found
     return ids

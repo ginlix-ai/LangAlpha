@@ -30,6 +30,7 @@ from src.server.database import pool
 from src.server.database.conversation import create_thread
 from src.server.database.conversation.threads_write import BotConversation
 from src.server.database.home_workspace import is_reserved_row
+from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace import (
     HomeWorkspaceTaken,
     get_or_create_home_workspace,
@@ -404,15 +405,9 @@ async def update_bot(user_id: str, bot_id: str, body: BotUpdateIn) -> dict[str, 
             updated_at=conversation["updated_at"],
             shared_org=await _audience_org(user_id, str(conversation["workspace_id"])),
         )
-    if "name" in changes and _is_holder(user_id):
+    if "name" in changes and is_holder(user_id):
         await _publish_private_titles(bot_id, changes["name"])
     return row
-
-
-def _is_holder(user_id: str) -> bool:
-    from src.server.database.shared_workspaces import is_holder
-
-    return is_holder(user_id)
 
 
 async def _publish_private_titles(bot_id: str, title: str) -> None:
@@ -447,7 +442,6 @@ async def _audience_org(owner_id: str, workspace_id: str) -> str | None:
     organization whose channel carries its conversations' events, as every
     thread of the workspace's; None for a person's bot, whose events go to
     them alone, and when it cannot be read, since a publish is best effort."""
-    from src.server.database.shared_workspaces import is_holder
     from src.server.services.shared_workspaces.access import shared_org_of
 
     if not is_holder(owner_id):

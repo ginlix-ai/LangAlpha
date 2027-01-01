@@ -329,7 +329,7 @@ async def _workspace_bots(workspace_id: str, caller: str) -> list[dict[str, Any]
     ``home_workspace``, ``callable`` and ``unavailable``: those living in it,
     which anyone who reaches a chat of it may call, then those of the other
     shared workspaces the caller reaches, each callable here only while
-    ``shared_calls.verdict`` lets it be (greyed with its reason otherwise,
+    ``shared_calls.held_verdict`` lets it be (greyed with its reason otherwise,
     ``outside_calls_off`` by default).
     None while the deployment or the workspace's organization has workspace
     bots off or that cannot be read, as the bot list leaves them out in an

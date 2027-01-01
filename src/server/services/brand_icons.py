@@ -172,6 +172,17 @@ def _pixels(data: bytes, content_type: str) -> int | None:
     return None
 
 
+def _mark(data: bytes) -> BrandIcon | None:
+    """``data`` as a mark, if it is an image big enough to be worth drawing."""
+    content_type = _sniff(data)
+    if content_type is None:
+        return None
+    pixels = _pixels(data, content_type)
+    if pixels is not None and pixels < MIN_PIXELS:
+        return None
+    return BrandIcon(content=data, content_type=content_type)
+
+
 def inline_icon(data: bytes) -> str | None:
     """``data`` as a ``data:`` URI this module will resolve, if it is a mark.
 
@@ -181,13 +192,10 @@ def inline_icon(data: bytes) -> str | None:
     """
     if len(data) > MAX_INLINE_ICON_BYTES:
         return None
-    content_type = _sniff(data)
-    if content_type is None:
+    mark = _mark(data)
+    if mark is None:
         return None
-    pixels = _pixels(data, content_type)
-    if pixels is not None and pixels < MIN_PIXELS:
-        return None
-    return f"data:{content_type};base64,{base64.b64encode(data).decode('ascii')}"
+    return f"data:{mark.content_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 def _declared_icons(html: str, base_url: str) -> list[str]:
@@ -268,14 +276,7 @@ async def _fetch_icon(url: str) -> BrandIcon | None:
     got = await _get(url, max_bytes=MAX_ICON_BYTES)
     if got is None:
         return None
-    data = got[0].content
-    content_type = _sniff(data)
-    if content_type is None:
-        return None
-    pixels = _pixels(data, content_type)
-    if pixels is not None and pixels < MIN_PIXELS:
-        return None
-    return BrandIcon(content=data, content_type=content_type)
+    return _mark(got[0].content)
 
 
 async def _from_site(host: str) -> BrandIcon | None:
@@ -457,13 +458,7 @@ def _from_data_uri(source: str) -> BrandIcon | None:
         data = base64.b64decode(payload, validate=True)
     except (ValueError, TypeError):
         return None
-    content_type = _sniff(data)
-    if content_type is None:
-        return None
-    pixels = _pixels(data, content_type)
-    if pixels is not None and pixels < MIN_PIXELS:
-        return None
-    return BrandIcon(content=data, content_type=content_type)
+    return _mark(data)
 
 
 async def _icon_at_url(url: str) -> BrandIcon | None:

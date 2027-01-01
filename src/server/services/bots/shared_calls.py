@@ -4,7 +4,7 @@ A workspace bot (``bots.user_id`` a shared workspace's holder) has no seats:
 it lives in its workspace and may be called in every group chat there by
 anyone who reaches that chat, whether or not the workspace lets members'
 own bots in. A call from another workspace's chat is let in only while all
-of these hold, each read again at every check (:func:`verdict`):
+of these hold, each read again at every check (:func:`held_verdict`):
 
 - the caller reaches the bot's workspace as well as the chat;
 - the bot's workspace lets its bots answer other workspaces' calls
@@ -34,7 +34,7 @@ from typing import Any, Literal, Optional
 from src.server.contracts.group_chat import is_group_chat
 from src.server.database import shared_workspaces as shared_db
 from src.server.database.conversation import get_thread_auth_meta
-from src.server.database.shared_workspaces import SharedRow, is_holder
+from src.server.database.shared_workspaces import SharedRow
 from src.server.models.bot import BotUnavailable
 from src.server.services import account
 from src.server.services.shared_workspaces import access
@@ -74,14 +74,6 @@ async def _org_has_them(home: access.SharedAccess) -> bool:
     return allowed
 
 
-def is_workspace_bot(bot: Optional[Mapping[str, Any]]) -> bool:
-    """Whether a ``bots`` row (``user_id``) or a ``callees`` row
-    (``holder_id``) is a workspace bot's."""
-    if not bot:
-        return False
-    return is_holder(bot.get("holder_id") or bot.get("user_id"))
-
-
 def _holder(bot: Mapping[str, Any]) -> str:
     return str(bot.get("holder_id") or bot.get("user_id"))
 
@@ -96,7 +88,7 @@ async def kept_from(shared: access.SharedAccess) -> bool:
 
 
 async def verdict_from(home: access.SharedAccess, chat: access.SharedAccess) -> Verdict:
-    """:func:`verdict` once the caller's access to the bot's workspace
+    """The verdict once the caller's access to the bot's workspace
     (``home``) and to the chat's (``chat``) are known."""
     if chat.workspace_id == home.workspace_id:
         return "callable"
@@ -107,22 +99,17 @@ async def verdict_from(home: access.SharedAccess, chat: access.SharedAccess) -> 
     return "kept_inside" if await kept_from(home) else "callable"
 
 
-async def verdict(bot: Mapping[str, Any], chat: access.SharedAccess) -> Verdict:
-    """Whether the caller of ``chat`` (their access to a group chat's
-    workspace) may call the workspace bot ``bot`` there now, which its
-    organization must have on (:func:`org_allows`). Raises ``AccountUnknown``
-    while the caller's account, or whether the organization has them on,
-    cannot be read."""
-    return (await held_verdict(bot, chat))[0]
-
-
 async def held_verdict(
     bot: Mapping[str, Any], chat: access.SharedAccess
 ) -> tuple[Verdict, dict[str, int]]:
-    """:func:`verdict`, with the access revision of each workspace it was
-    read at for a call from another workspace's chat (the bot's and the
-    chat's), which a post holds to its commit (``thread_posts.Member``);
-    none for a chat of the bot's own."""
+    """Whether the caller of ``chat`` (their access to a group chat's
+    workspace) may call the workspace bot ``bot`` there now, which its
+    organization must have on (:func:`org_allows`), with the access revision
+    of each workspace it was read at for a call from another workspace's chat
+    (the bot's and the chat's), which a post holds to its commit
+    (``thread_posts.Member``); none for a chat of the bot's own. Raises
+    ``AccountUnknown`` while the caller's account, or whether the
+    organization has them on, cannot be read."""
     own = chat.workspace_id == str(bot.get("workspace_id"))
     if own and not await _org_has_them(chat):
         return "not_for_you", {}

@@ -251,7 +251,7 @@ def _nudge() -> None:
 
 
 def _refuse_unavailable(said: str, shared: access.SharedAccess) -> None:
-    """Refuse a call to a workspace bot :func:`shared_calls.verdict` does not
+    """Refuse a call to a workspace bot :func:`shared_calls.held_verdict` does not
     let the caller make here."""
     if said == "callable":
         return
@@ -286,7 +286,7 @@ async def _others_called(
     A bot that is gone is read as the caller's, which the write refuses.
     A workspace bot needs neither, only the deployment's ``workspace_bots``
     (404 otherwise): one of this workspace may always be called here, and
-    one of another only while ``shared_calls.verdict`` lets it be (403
+    one of another only while ``shared_calls.held_verdict`` lets it be (403
     ``bot_not_for_you``, ``member_bots_off`` or ``bot_unavailable`` with its
     reason; an account that cannot be read now is the 503 every route
     answers). The write checks the workspace again under its locks, holding the access

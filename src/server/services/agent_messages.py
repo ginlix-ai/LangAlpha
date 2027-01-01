@@ -42,6 +42,7 @@ from typing import Any, Literal, Mapping, Optional
 from harness.agent.wire import TurnOrigin
 from src.server.database import agent_messages as db
 from src.server.database.home_workspace import is_home_id
+from src.server.ports.outbox import nudge
 from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -400,7 +401,7 @@ async def send(
         if (replay := await _sent_already(user_id, message_id)) is not None:
             return replay
         return SendResult(target_thread_id, None, message_id, **read)
-    _nudge()
+    nudge()
     logger.info(
         f"[AGENT_MESSAGE] {sender_thread_id} -> {target_thread_id} message {message_id} "
         f"({count}/{PAIR_LIMIT} since the user wrote"
@@ -548,14 +549,3 @@ async def last_step_messages(thread_id: str) -> set[str]:
                 if (message_id := message_id_for(message.id, None, call.get("id"), sender=sender))
             }
     return set()
-
-
-def _nudge() -> None:
-    """Wake this worker's drainer for the job just written; any worker's
-    poll finds it anyway."""
-    try:
-        from src.server.ports.outbox import nudge
-
-        nudge()
-    except Exception:
-        logger.debug("[AGENT_MESSAGE] Nudging the outbox drainer failed", exc_info=True)
