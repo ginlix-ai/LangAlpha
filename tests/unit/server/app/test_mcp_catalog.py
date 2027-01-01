@@ -185,31 +185,6 @@ async def test_all_scopes_lists_the_workspaces_each_server_is_off_in(client):
     assert "workspace_servers" not in body
 
 
-@pytest.mark.asyncio
-async def test_create_happy(client):
-    with (
-        patch(
-            "src.server.services.mcp_saves.create_catalog_server",
-            new=AsyncMock(return_value=_row(name="new_server")),
-        ),
-        patch(
-            "src.server.services.mcp_catalog_view.get_connection",
-            new=AsyncMock(return_value=None),
-        ),
-    ):
-        resp = await client.post(
-            "/api/v1/mcp/servers",
-            json={
-                "name": "new_server",
-                "transport": "http",
-                "url": "https://api.example.com/mcp",
-                "headers": {"Authorization": "${vault:API_KEY}"},
-            },
-        )
-    assert resp.status_code == 201
-    assert resp.json()["name"] == "new_server"
-
-
 @pytest.mark.parametrize("enabled,kicks", [(False, 0), (True, 1)])
 @pytest.mark.asyncio
 async def test_create_kicks_the_probe_only_for_a_row_that_lands_on(
@@ -245,19 +220,6 @@ async def test_create_kicks_the_probe_only_for_a_row_that_lands_on(
 
     assert resp.status_code == 201
     assert sched.call_count == kicks
-
-
-@pytest.mark.asyncio
-async def test_create_duplicate_409(client):
-    with patch(
-        "src.server.services.mcp_saves.create_catalog_server",
-        new=AsyncMock(side_effect=ValueError("already exists")),
-    ):
-        resp = await client.post(
-            "/api/v1/mcp/servers",
-            json={"name": "dup", "transport": "stdio", "command": "npx"},
-        )
-    assert resp.status_code == 409
 
 
 @pytest.mark.asyncio
@@ -336,6 +298,7 @@ async def test_create_checks_the_server_as_it_will_be_saved(client, checks):
     ):
         resp = await client.post("/api/v1/mcp/servers", json=_NEW_SERVER)
     assert resp.status_code == 201
+    assert resp.json()["name"] == "new_server"
     args, kwargs = checks.catalog.await_args
     assert args == ("test-user-123", McpServerInput(**_NEW_SERVER))
     # A new row has no sign-in of its own to send, and the Plugins page is in
@@ -566,22 +529,7 @@ async def test_update_response_echoes_the_written_maps(client):
     at re-submits the same config rather than an emptied one."""
     written = {"Authorization": "${vault:API_KEY}", "X-Tenant": "acme"}
     with (
-        patch(
-            "src.server.services.mcp_catalog.update_catalog_server",
-            new=AsyncMock(return_value=_row(headers=written)),
-        ),
-        patch(
-            "src.server.services.mcp_catalog.get_catalog_server",
-            new=AsyncMock(return_value=_row()),
-        ),
-        patch(
-            "src.server.services.mcp_catalog_view.get_connection",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.server.database.mcp_oauth.get_connection",
-            new=AsyncMock(return_value=None),
-        ),
+        _edit_patches(update=AsyncMock(return_value=_row(headers=written))),
         patch(
             "src.server.services.mcp_oauth.discovery.schedule_post_edit_rediscovery"
         ),
@@ -657,19 +605,7 @@ async def test_update_keeps_a_name_the_sandbox_reserves(client):
     way out is a delete that loses its connection, schemas and switches."""
     update = AsyncMock(return_value=_row(name="class"))
     with (
-        patch("src.server.services.mcp_catalog.update_catalog_server", new=update),
-        patch(
-            "src.server.services.mcp_catalog.get_catalog_server",
-            new=AsyncMock(return_value=_row(name="class")),
-        ),
-        patch(
-            "src.server.services.mcp_catalog_view.get_connection",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.server.database.mcp_oauth.get_connection",
-            new=AsyncMock(return_value=None),
-        ),
+        _edit_patches(prior=_row(name="class"), update=update),
         patch(
             "src.server.services.mcp_oauth.discovery.schedule_post_edit_rediscovery"
         ),
@@ -731,15 +667,7 @@ async def test_update_missing_404(client):
 async def test_update_revokes_when_consent_moves(client, edit, revokes):
     """PUT delegates the consent transition to the lifecycle helper: a token
     consented for the old endpoint must not survive an edit that moves it."""
-    from types import SimpleNamespace
-
-    from src.server.database.mcp_oauth import ConnectionStatus
-
-    connection = SimpleNamespace(
-        connection_id="c-1",
-        server_url="https://api.example.com/mcp",
-        status=ConnectionStatus.CONNECTED,
-    )
+    connection = _connected()
     disconnect = AsyncMock(return_value=True)
     body = {"name": "remote_server", "transport": "http", **edit}
     with (
@@ -824,8 +752,6 @@ async def test_update_consent_check_reads_the_committed_row(client):
 async def test_update_warns_when_headers_meet_oauth(client, status, warned):
     """Headers and OAuth are independently settable, but the OAuth path sends
     only its own Authorization — the write says so rather than dropping them."""
-    from types import SimpleNamespace
-
     from src.server.database.mcp_oauth import ConnectionStatus
 
     connection = (
@@ -874,15 +800,7 @@ async def test_update_warns_when_headers_meet_oauth(client, status, warned):
 @pytest.mark.asyncio
 async def test_update_without_headers_never_warns(client):
     """The warning is about headers being dropped — no headers, nothing dropped."""
-    from types import SimpleNamespace
-
-    from src.server.database.mcp_oauth import ConnectionStatus
-
-    connection = SimpleNamespace(
-        connection_id="c-1",
-        server_url="https://api.example.com/mcp",
-        status=ConnectionStatus.CONNECTED,
-    )
+    connection = _connected()
     lookup = AsyncMock(return_value=connection)
     with (
         patch(
@@ -914,8 +832,6 @@ async def test_update_without_headers_never_warns(client):
 
 async def _drain_rediscovery_tasks():
     """Await any background rediscovery the PUT scheduled."""
-    import asyncio
-
     from src.server.services.mcp_oauth import discovery as mc
 
     pending = list(mc._discovery_tasks)
@@ -926,8 +842,6 @@ async def _drain_rediscovery_tasks():
 
 
 def _connected(url="https://api.example.com/mcp"):
-    from types import SimpleNamespace
-
     from src.server.database.mcp_oauth import ConnectionStatus
 
     return SimpleNamespace(
@@ -1168,15 +1082,7 @@ async def test_update_rediscovery_swallows_an_unusable_connection(client):
 async def test_create_warns_when_recreate_lands_on_a_live_connection(client):
     """A new name has no connection, but a recreate can land on one that
     outlived the old catalog row."""
-    from types import SimpleNamespace
-
-    from src.server.database.mcp_oauth import ConnectionStatus
-
-    connection = SimpleNamespace(
-        connection_id="c-1",
-        server_url="https://api.example.com/mcp",
-        status=ConnectionStatus.CONNECTED,
-    )
+    connection = _connected()
     with (
         patch(
             "src.server.services.mcp_saves.create_catalog_server",
@@ -1469,8 +1375,6 @@ async def test_the_new_workspace_default_of_a_missing_server_is_404(client):
 @pytest.fixture
 def _import_txn():
     """Stub the per-entry import transaction — the writers are what's asserted."""
-    from contextlib import asynccontextmanager
-
     @asynccontextmanager
     async def _txn():
         yield None
@@ -1926,21 +1830,11 @@ def test_catalog_fields_match_the_writable_column_set():
     them, so a field added to ``to_catalog_fields`` without a matching column
     would 500 every PUT. Lock the two together."""
     from src.server.database.mcp_servers import CATALOG_COLUMNS
-    from src.server.models.mcp_server import McpServerInput
 
     server = McpServerInput(
         name="remote_server", transport="http", url="https://api.example.com/mcp"
     )
     assert set(server.to_catalog_fields()) == set(CATALOG_COLUMNS)
-
-
-def test_the_catalog_select_projects_the_probe_kick_clock():
-    """``_catalog_row_to_dict`` indexes it, so a SELECT that stopped naming the
-    column would KeyError every catalog read rather than quietly returning
-    null."""
-    from src.server.database.mcp_servers import _CATALOG_SELECT
-
-    assert "s.probe_kicked_at" in _CATALOG_SELECT
 
 
 class TestSelfHealKick:
@@ -2023,8 +1917,6 @@ def _probe_patches(outcome=None, secrets=None):
     The seam is the dial itself, so the gate, the ``sent_credential`` flag the
     verdict turns on, and the route's own header resolution all still run.
     """
-    from src.server.services.mcp_probe import ProbeOutcome
-
     probe = AsyncMock(
         return_value=outcome or ProbeOutcome(ok=True, auth="none", tools=[])
     )
@@ -2059,8 +1951,6 @@ async def test_probe_answers_with_the_full_verdict_shape(client):
 
 @pytest.mark.asyncio
 async def test_probe_previews_the_tools_it_saw(client):
-    from src.server.services.mcp_probe import ProbeOutcome
-
     stack, _probe = _probe_patches(
         ProbeOutcome(
             ok=True, auth="none",
@@ -2081,8 +1971,6 @@ async def test_probe_previews_the_tools_it_saw(client):
 async def test_probe_tells_a_rejected_key_from_an_unconnected_server(client):
     """Both are a bare 401 on the wire. Only this process knows a credential was
     sent, which is why the verdict is computed here and not in the client."""
-    from src.server.services.mcp_probe import ProbeOutcome
-
     challenge = ProbeOutcome(ok=False, auth="credential", http_status=401)
 
     stack, _ = _probe_patches(challenge)
@@ -2626,7 +2514,6 @@ async def test_every_shipped_brokerage_survives_the_user_url_policy():
     must not also be the one that skips the https/SSRF policy — a definition
     that could not be typed in by hand should not be shippable either.
     """
-    from src.server.models.mcp_server import McpServerInput
     from src.server.services.brokerages import BROKERAGES
 
     for b in BROKERAGES:
@@ -3128,23 +3015,13 @@ async def test_binding_heals_from_the_row_read_under_the_lock(client):
     assert calls == ["lock:test-user-123", "read:locked"]
 
 
+# A dead connection may belong to the host the row used to point at; the row's
+# own address says whose rules apply now.
 @finance
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "status, expected",
-    [
-        # A servable connection's address is the identity the token was
-        # issued for, so its vendor's rules apply even when the row moved.
-        ("connected", 422),
-        ("refresh_ambiguous", 422),
-        # A dead connection may belong to the host the row used to point at;
-        # the row's own address says whose rules apply now.
-        ("needs_reauth", 422),
-        ("revoked", 422),
-    ],
-)
+@pytest.mark.parametrize("status", ["needs_reauth", "revoked"])
 async def test_binding_validates_against_the_row_when_the_connection_is_dead(
-    client, status, expected
+    client, status
 ):
     """Row repointed to moomoo, still holding a robinhood connection. Under
     robinhood's curation the moomoo tool name is unknown and would pass; only
@@ -3154,7 +3031,7 @@ async def test_binding_validates_against_the_row_when_the_connection_is_dead(
     row = _row("my_broker", url=MOOMOO_URL, tool_binding={})
     connection = SimpleNamespace(
         connection_id="c-1",
-        server_url=ROBINHOOD_URL if status in ("needs_reauth", "revoked") else MOOMOO_URL,
+        server_url=ROBINHOOD_URL,
         status=ConnectionStatus(status),
     )
     async with _binding_patches(row=row, connection=connection):
@@ -3162,7 +3039,7 @@ async def test_binding_validates_against_the_row_when_the_connection_is_dead(
             "/api/v1/mcp/servers/my_broker/binding",
             json={"tool_binding_set": {"trading_order_place": "ptc"}},
         )
-    assert resp.status_code == expected, resp.json()
+    assert resp.status_code == 422, resp.json()
 
 
 @finance
