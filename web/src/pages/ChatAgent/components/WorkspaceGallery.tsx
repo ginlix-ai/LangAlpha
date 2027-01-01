@@ -194,7 +194,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
   // A duplicate lands at the top, so the gallery shows the top.
   const wsActions = useWorkspaceActions({
     currentWorkspaceId,
-    onAfterMutate: (op) => { if (op === 'duplicate') scrollToTop(); },
+    onAfterDuplicate: scrollToTop,
   });
 
   const rows = (wsData?.workspaces ?? []) as WorkspaceRecord[];

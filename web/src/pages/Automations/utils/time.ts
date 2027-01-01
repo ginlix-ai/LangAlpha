@@ -23,7 +23,8 @@ function zonedFormatter(opts: Intl.DateTimeFormatOptions) {
 
 const dateTimeShort = zonedFormatter({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const weekdayShort = zonedFormatter({ weekday: 'short' });
-const zonedClock = zonedFormatter({ hour: 'numeric', minute: '2-digit' });
+/** The clock in a zone, or on this device's clock without one. */
+export const zonedClock = zonedFormatter({ hour: 'numeric', minute: '2-digit' });
 // Composed, not one Intl pattern: with a weekday, Chinese switches to a
 // two-digit hour ("周五07:00") where every other time here reads "7:00".
 const weekdayClock = (d: Date, locale: string, timeZone?: string) =>

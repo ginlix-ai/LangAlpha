@@ -1155,7 +1155,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     }
   }, [currentThreadId, threadId, setIsCompacting, forThread, isCompacting, isLoading, t, planReader, queryClient]);
 
-  // Show sidebar at the start of each backend response (streaming)
   // Auto-refresh workspace files when agent finishes (isLoading transitions true→false)
   const prevLoadingRef = useRef(false);
   useEffect(() => {
@@ -1544,9 +1543,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const handleAddPanelContext = usePanelContext(handleAddContext, { otherId: filePanelWorkspaceId, folders: chatFolders });
 
   const msgAreaRef = useRef<HTMLDivElement>(null);
-  // Collapse avatars when the messages column is too narrow to comfortably
-  // accommodate them (mobile, side panels, etc.). 640px matches the visual
-  // breakpoint where avatar gutters start crowding the message bubble.
 
   const scrollThreadToTop = useCallback(() => {
     if (activeAgentId === 'main') toTop();
@@ -1807,6 +1803,41 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       </div>
     );
   }
+
+  // One panel, laid out as a mobile sheet or beside the chat.
+  const filePanelProps = {
+    workspaceId: panelWorkspaceId,
+    threadId: panelThreadId,
+    chatKey: panelChatKey,
+    isActive,
+    onClose: () => { setRightPanelType(null); popPanelHistory(); },
+    onLeaveGuardChange: handleFilesLeaveGuardChange,
+    onActiveTabKindChange: handleActiveTabKindChange,
+    target: panelTarget,
+    onTargetHandled: handleTargetHandled,
+    onTargetMemoryHandled: handleTargetMemoryHandled,
+    onOpenPage: handleOpenPage,
+    onOpenSubagentTask: handleOpenSubagentTask,
+    transcript,
+    onOpenFile: handleOpenFileFromChat,
+    getRecentWritePaths,
+    files: workspaceFiles,
+    filesTruncated,
+    filesLoading,
+    filesError,
+    onRefreshFiles: refreshFiles,
+    onFileArtifact: handleFileArtifact,
+    onAddContext: activeAgentId === 'main' && !readOnly ? handleAddPanelContext : null,
+    agentName,
+    showSystemFiles,
+    onToggleSystemFiles: () => {
+      setShowSystemFiles((v) => {
+        localStorage.setItem('filePanel.showSystemFiles', String(!v));
+        return !v;
+      });
+    },
+    ...panelOrigin,
+  } satisfies React.ComponentProps<typeof FilePanel>;
 
   return (
     <PackChatProviders composer={chatInputRef} sendContext={sendContext}>
@@ -2411,40 +2442,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               <Suspense fallback={null}>
                 <PanelOnceLoaded>
                 <WorkspaceProvider workspaceId={panelWorkspaceId} downloadFile={null} folders={panelFolders}>
-                <FilePanel
-                  workspaceId={panelWorkspaceId}
-                  threadId={panelThreadId}
-                  chatKey={panelChatKey}
-                  isActive={isActive}
-                  onClose={() => { setRightPanelType(null); popPanelHistory(); }}
-                  onLeaveGuardChange={handleFilesLeaveGuardChange}
-                  onActiveTabKindChange={handleActiveTabKindChange}
-                  target={panelTarget}
-                  onTargetHandled={handleTargetHandled}
-                  onTargetMemoryHandled={handleTargetMemoryHandled}
-                  onOpenPage={handleOpenPage}
-                  onOpenSubagentTask={handleOpenSubagentTask}
-                  transcript={transcript}
-                  onOpenFile={handleOpenFileFromChat}
-                  getRecentWritePaths={getRecentWritePaths}
-                  files={workspaceFiles}
-                  filesTruncated={filesTruncated}
-                  filesLoading={filesLoading}
-                  filesError={filesError}
-                  onRefreshFiles={refreshFiles}
-                  onFileArtifact={handleFileArtifact}
-                  onAddContext={activeAgentId === 'main' && !readOnly ? handleAddPanelContext : null}
-                  agentName={agentName}
-                  showSystemFiles={showSystemFiles}
-                  onToggleSystemFiles={() => {
-                    setShowSystemFiles((v) => {
-                      localStorage.setItem('filePanel.showSystemFiles', String(!v));
-                      return !v;
-                    });
-                  }}
-                  {...panelOrigin}
-                  browserView={browserViewFor(panelWorkspaceId)}
-                />
+                <FilePanel {...filePanelProps} browserView={browserViewFor(panelWorkspaceId)} />
                 </WorkspaceProvider>
                 </PanelOnceLoaded>
               </Suspense>
@@ -2488,40 +2486,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     <PanelOnceLoaded loading={<PanelLoadingStrip onClose={() => { setRightPanelType(null); popPanelHistory(); }} />}>
                     <WorkspaceProvider workspaceId={panelWorkspaceId} downloadFile={null} folders={panelFolders}>
                     <FilePanel
-                      workspaceId={panelWorkspaceId}
-                      threadId={panelThreadId}
-                      chatKey={panelChatKey}
-                      isActive={isActive}
-                      onClose={() => { setRightPanelType(null); popPanelHistory(); }}
+                      {...filePanelProps}
                       expanded={panelExpanded}
                       onToggleExpanded={handleTogglePanelExpanded}
                       panelToggle
-                      onLeaveGuardChange={handleFilesLeaveGuardChange}
-                      onActiveTabKindChange={handleActiveTabKindChange}
-                      target={panelTarget}
-                      onTargetHandled={handleTargetHandled}
-                      onTargetMemoryHandled={handleTargetMemoryHandled}
-                      onOpenPage={handleOpenPage}
-                      onOpenSubagentTask={handleOpenSubagentTask}
-                      transcript={transcript}
-                      onOpenFile={handleOpenFileFromChat}
-                      getRecentWritePaths={getRecentWritePaths}
-                      files={workspaceFiles}
-                      filesTruncated={filesTruncated}
-                      filesLoading={filesLoading}
-                      filesError={filesError}
-                      onRefreshFiles={refreshFiles}
-                      onFileArtifact={handleFileArtifact}
-                      onAddContext={activeAgentId === 'main' && !readOnly ? handleAddPanelContext : null}
-                      agentName={agentName}
-                      showSystemFiles={showSystemFiles}
-                      onToggleSystemFiles={() => {
-                        setShowSystemFiles((v) => {
-                          localStorage.setItem('filePanel.showSystemFiles', String(!v));
-                          return !v;
-                        });
-                      }}
-                      {...panelOrigin}
                       browserView={browserViewFor(panelWorkspaceId)}
                     />
                     </WorkspaceProvider>

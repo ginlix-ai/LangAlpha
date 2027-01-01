@@ -8,11 +8,11 @@
  * Pure: the caller hands in `t`, the locale, the time and the zone.
  */
 import type { TFunction } from 'i18next';
-import { createDateFormatter, relativeTime } from '@/lib/format';
+import { relativeTime } from '@/lib/format';
 import { currentTimezoneName, deviceTimezone } from '@/lib/deviceTimezone';
 import { epochMs } from '@/lib/elapsed';
 import { cronToHuman } from '../../Automations/utils/cron';
-import { formatDateTimeShort, formatUpcoming } from '../../Automations/utils/time';
+import { formatDateTimeShort, formatUpcoming, zonedClock } from '../../Automations/utils/time';
 import type { TriggerFields, Wakeup } from '@/types/wakeups';
 import type { WakeupChipNote, WakeupListLine } from '@/packs/slots/wakeups';
 import { wakeupKind } from '../utils/wakeupKinds';
@@ -46,19 +46,7 @@ function intlZone(zone: string | null | undefined): string | undefined {
   return undefined;
 }
 
-const clockByZone = new Map<string, (d: Date, locale: string) => string>();
 const dayByZone = new Map<string, Intl.DateTimeFormat>();
-
-/** The clock in `zone`, or on this device's clock without one. */
-export function zonedClock(d: Date, locale: string, zone: string | undefined): string {
-  const key = zone ?? '';
-  let format = clockByZone.get(key);
-  if (!format) {
-    format = createDateFormatter(zone ? { hour: 'numeric', minute: '2-digit', timeZone: zone } : { hour: 'numeric', minute: '2-digit' });
-    clockByZone.set(key, format);
-  }
-  return format(d, locale);
-}
 
 /** Whether two moments fall on one day in `zone`, or on this device's
  *  calendar without one: the one "today reads as the clock alone" rule. */

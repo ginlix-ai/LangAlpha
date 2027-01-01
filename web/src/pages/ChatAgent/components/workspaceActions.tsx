@@ -135,13 +135,10 @@ export interface WorkspaceActions {
   dialogs: React.ReactNode;
 }
 
-/** Which flow just succeeded, so a host reacts to only the ones it cares about. */
-export type WorkspaceMutationOp = 'duplicate';
-
 export interface UseWorkspaceActionsOptions {
   currentWorkspaceId?: string | null;
-  /** After a successful CRUD flow. The gallery scrolls to its top on 'duplicate' (the copy lands there). */
-  onAfterMutate?: (op: WorkspaceMutationOp) => void;
+  /** After a duplicate. The gallery scrolls to its top, where the copy lands. */
+  onAfterDuplicate?: () => void;
 }
 
 /**
@@ -152,7 +149,7 @@ export interface UseWorkspaceActionsOptions {
  */
 export function useWorkspaceActions({
   currentWorkspaceId,
-  onAfterMutate,
+  onAfterDuplicate,
 }: UseWorkspaceActionsOptions): WorkspaceActions {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -182,7 +179,7 @@ export function useWorkspaceActions({
       queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.quota() });
       setDuplicateTarget(null);
       toast({ title: t('workspace.duplicated', 'Workspace duplicated') });
-      onAfterMutate?.('duplicate');
+      onAfterDuplicate?.();
     } catch (err) {
       console.error('Error duplicating workspace:', err);
       toast({

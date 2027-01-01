@@ -167,20 +167,11 @@ export default function MemoryPanel({
 
   // If the agent later writes a new entry, the not-found banner for an old
   // missing key should clear so it doesn't lie about the current list state.
-  // Keying on `entries.length` would miss the case where the user deletes
-  // the missing entry and the agent writes the previously-missing key in
-  // the same refetch (net length unchanged) — a stable signature of the
-  // entry keys catches every membership mutation.
-  const entriesSig = useMemo(
-    () => list.entries.map((e) => e.key).join('|'),
-    [list.entries],
-  );
   useEffect(() => {
     if (notFoundKey && list.entries.some((e) => e.key === notFoundKey)) {
       setNotFoundKey(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entriesSig, notFoundKey]);
+  }, [list.entries, notFoundKey]);
 
   const rootLabel = `${tier === 'user' ? MEMORY_USER_DIR : MEMORY_WORKSPACE_DIR}/`;
 
