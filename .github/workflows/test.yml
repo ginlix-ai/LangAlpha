@@ -124,6 +124,14 @@ jobs:
       # No -v: under xdist it interleaves four workers' lines. -rfE lists
       # failures and errors at the end, and the JUnit file has every result.
       - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit.xml
+      # The sample pack, whose root is not one the suites search.
+      # Here, not in backend-unit-no-packs, so every PR runs it: its tests call
+      # server code that the `packs` filter does not list.
+      - run: uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
+        if: ${{ !cancelled() }}
+        env:
+          LANGALPHA_TEST_PACK_ROOTS: examples/packs
+          LANGALPHA_TEST_PACKS: example
       # The backend half of `make lint`. Its banned imports are the ones that
       # load a module a second time under another name.
       - run: uv run ruff check src/ libs/market-protocol/ libs/chartkit/ libs/edgar-engine/
@@ -164,12 +172,6 @@ jobs:
       - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
         env:
           LANGALPHA_TEST_PACKS: ""
-      # The sample pack, whose root is not one the suites search.
-      - run: uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
-        if: ${{ !cancelled() }}
-        env:
-          LANGALPHA_TEST_PACK_ROOTS: examples/packs
-          LANGALPHA_TEST_PACKS: example
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
