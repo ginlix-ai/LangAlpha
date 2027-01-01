@@ -135,23 +135,11 @@ class BackgroundExecutionConfig(BaseModel):
 class RedisTTLConfig(BaseModel):
     """Redis TTL settings for various cache types."""
 
-    results_list: int = Field(default=300, description="Results list cache TTL (5 minutes)")
-    result_detail: int = Field(default=900, description="Result detail cache TTL (15 minutes)")
-    metadata: int = Field(default=900, description="Metadata tags/tickers cache TTL (15 minutes)")
-    metadata_summary: int = Field(
-        default=600, description="Metadata summary cache TTL (10 minutes)"
-    )
     workflow_events: int = Field(
         default=86400, description="Workflow event buffer TTL (24 hours)"
     )
     ohlcv: Dict[str, int] = Field(
         default_factory=dict, description="Per-interval OHLCV cache TTLs"
-    )
-    workflow_status: int = Field(
-        default=3600, description="TTL for completed/cancelled workflow status keys (1 hour)"
-    )
-    cancel_flag: int = Field(
-        default=300, description="TTL for workflow cancel flag (5 minutes)"
     )
     market_watch: int = Field(default=21600, description="Market watch list TTL in seconds")
 
@@ -758,24 +746,15 @@ class InfrastructureConfig(BaseModel):
 
     prompt: PromptConfig = Field(default_factory=PromptConfig)
 
-    # Application Settings
-    debug: bool = Field(default=False, description="Debug mode flag")
     workflow_timeout: int = Field(default=21600, description="Workflow timeout in seconds")
     sse_keepalive_interval: float = Field(
         default=15.0, description="SSE keepalive interval in seconds"
     )
 
     # Feature Flags
-    result_log_db_enabled: bool = Field(
-        default=True, description="Enable result logging to database"
-    )
-    redis_warm_on_startup: bool = Field(
-        default=True, description="Enable Redis cache warming on startup"
-    )
     brokerage_marks_warm_on_startup: bool = Field(
         default=False, description="Fetch the built-in brokerages' logos on startup"
     )
-    langsmith_tracing: bool = Field(default=False, description="Enable LangSmith tracing")
     langsmith_full_payloads: bool = Field(
         default=False,
         description="Trace middleware inputs and graph nodes' messages to LangSmith",

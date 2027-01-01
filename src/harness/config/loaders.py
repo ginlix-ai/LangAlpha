@@ -449,8 +449,6 @@ mcp:
   #   args: ["-y", "tavily-mcp@latest"]
   #   env:
   #     TAVILY_API_KEY: "${TAVILY_API_KEY}"
-  tool_discovery_enabled: true
-  lazy_load: true
 
 # Logging
 # -------

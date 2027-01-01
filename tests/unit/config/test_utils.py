@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from harness.config.core import DaytonaConfig
+from harness.config.core import ConfigRefused, DaytonaConfig
 from harness.config.utils import (
     create_filesystem_config,
     create_logging_config,
@@ -210,11 +210,7 @@ class TestCreateDaytonaConfig:
 
 class TestCreateMcpConfig:
     def test_empty_servers(self):
-        data = {"servers": [], "tool_discovery_enabled": True}
-        cfg = create_mcp_config(data)
-        assert cfg.servers == []
-        assert cfg.tool_discovery_enabled is True
-        assert cfg.lazy_load is True
+        assert create_mcp_config({"servers": []}).servers == []
 
     def test_with_servers(self):
         data = {
@@ -222,22 +218,20 @@ class TestCreateMcpConfig:
                 {"name": "test", "command": "node", "args": ["server.js"]},
                 {"name": "other", "command": "python", "description": "Other server"},
             ],
-            "tool_discovery_enabled": False,
-            "lazy_load": False,
             "tool_exposure_mode": "detailed",
         }
         cfg = create_mcp_config(data)
         assert len(cfg.servers) == 2
         assert cfg.servers[0].name == "test"
         assert cfg.servers[1].description == "Other server"
-        assert cfg.tool_discovery_enabled is False
-        assert cfg.lazy_load is False
         assert cfg.tool_exposure_mode == "detailed"
 
-    def test_missing_required_field(self):
-        data = {"servers": []}
-        with pytest.raises(ValueError, match="tool_discovery_enabled"):
-            create_mcp_config(data)
+    def test_settings_of_an_older_release_still_load(self):
+        """Installed configs carry them, and an unknown key stops the start."""
+        older = {"tool_discovery_enabled": True, "lazy_load": True, "cache_duration": 300}
+        assert create_mcp_config({"servers": [], **older}).servers == []
+        with pytest.raises(ConfigRefused, match="mcp.lazy_loading"):
+            create_mcp_config({"servers": [], "lazy_loading": True})
 
 
 # ---------------------------------------------------------------------------

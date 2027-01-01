@@ -103,10 +103,6 @@ def channel_gateway_configured() -> bool:
 # =============================================================================
 
 
-def get_debug_mode() -> bool:
-    return get_infrastructure_config().debug
-
-
 def get_workflow_timeout() -> int:
     """Workflow timeout in seconds."""
     return get_infrastructure_config().workflow_timeout
@@ -151,20 +147,8 @@ def get_news_data_providers() -> list[dict]:
     return [p.model_dump() for p in providers]
 
 
-def is_result_log_db_enabled() -> bool:
-    return get_infrastructure_config().result_log_db_enabled
-
-
-def is_redis_warm_on_startup_enabled() -> bool:
-    return get_infrastructure_config().redis_warm_on_startup
-
-
 def is_brokerage_marks_warm_on_startup_enabled() -> bool:
     return get_infrastructure_config().brokerage_marks_warm_on_startup
-
-
-def is_langsmith_tracing_enabled() -> bool:
-    return get_infrastructure_config().langsmith_tracing
 
 
 def is_langsmith_full_payloads_enabled() -> bool:
@@ -400,30 +384,6 @@ def get_recovery_scan_interval() -> float:
 
 def get_redis_socket_connect_timeout() -> int:
     return get_infrastructure_config().redis.socket_connect_timeout
-
-
-def get_redis_ttl_results_list() -> int:
-    return get_infrastructure_config().redis.ttl.results_list
-
-
-def get_redis_ttl_result_detail() -> int:
-    return get_infrastructure_config().redis.ttl.result_detail
-
-
-def get_redis_ttl_metadata() -> int:
-    return get_infrastructure_config().redis.ttl.metadata
-
-
-def get_redis_ttl_metadata_summary() -> int:
-    return get_infrastructure_config().redis.ttl.metadata_summary
-
-
-def get_redis_ttl_workflow_status() -> int:
-    return get_infrastructure_config().redis.ttl.workflow_status
-
-
-def get_redis_ttl_cancel_flag() -> int:
-    return get_infrastructure_config().redis.ttl.cancel_flag
 
 
 def get_market_watch_min_interval() -> int:
