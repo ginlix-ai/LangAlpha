@@ -1,5 +1,6 @@
 """Shared market-data keywords and backward-compatible spellings."""
 
+import asyncio
 from typing import Any
 
 from mcp_servers._bootstrap import MCPServer
@@ -98,8 +99,26 @@ class MarketDataServer(MCPServer):
         return await super().call_tool(name, arguments, *args, **kwargs)
 
 
+# A vendor counts calls by the minute, so a refused call is asked again for just
+# over one, which leaves room in the client's 120 s for a call.
+_LIMIT_MAX_WAIT_S = 75.0
+_LIMIT_PAUSES_S = (2.0, 4.0, 8.0, 16.0, 30.0)
+
+
+def _rate_limited(result: Any) -> bool:
+    return isinstance(result, dict) and result.get("error") == "rate_limited"
+
+
 class NormalizedMarketServer(MarketDataServer):
-    """Apply a single data contract to LangAlpha's four market-data servers."""
+    """Apply a single data contract to LangAlpha's four market-data servers.
+
+    Calls overlap (``concurrent_calls`` in the bundle's ``plugin.json``), so a
+    wide fetch can reach a vendor's rate limit that calls made in turn stayed
+    under. A call refused then waits the limit out here and is asked again, one
+    such call at a time, so the fetch gets every answer it got before. Calls
+    made in turn are refused as they come. A tool here must only read, since it
+    may run again.
+    """
 
     compact_note = (
         "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. "
@@ -109,6 +128,62 @@ class NormalizedMarketServer(MarketDataServer):
         "For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds "
         "is set. Otherwise retry only that item once without sleeping. Report missing items."
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # One mark for each call here now, set once another call was here too.
+        self._here: set[asyncio.Event] = set()
+        self._asking_again = asyncio.Lock()
+        # When a refused call last got through, so the next need not pause.
+        self._got_through = float("-inf")
+        # A whole wait was not enough, as with a spent daily quota or far more
+        # calls than the vendor takes: until then, a refusal is returned at once.
+        self._stands_until = float("-inf")
+
+    async def _within_limit(self, call):
+        overlapped = asyncio.Event()
+        self._here.add(overlapped)
+        if len(self._here) > 1:
+            for each in self._here:
+                each.set()
+        try:
+            result = await call()
+            if overlapped.is_set() and _rate_limited(result):
+                result = await self._ask_again(call, result)
+            return result
+        finally:
+            self._here.discard(overlapped)
+
+    async def _ask_again(self, call, refusal):
+        """The call's answer, or its last refusal once ``_LIMIT_MAX_WAIT_S`` is up."""
+        clock = asyncio.get_running_loop().time
+        refused_at = clock()
+        give_up = refused_at + _LIMIT_MAX_WAIT_S
+        try:
+            async with asyncio.timeout_at(give_up) as bound, self._asking_again:
+                for pause in _LIMIT_PAUSES_S:
+                    if clock() < self._stands_until:
+                        return refusal
+                    if self._got_through >= refused_at:
+                        pause = 0.0
+                    # Its own hint holds even so: a server can have two vendors.
+                    until = refused_at + (refusal.get("retry_after_seconds") or 0)
+                    pause = max(pause, until - clock())
+                    if clock() + pause > give_up:
+                        break
+                    if pause > 0:
+                        await asyncio.sleep(pause)
+                    result = await call()
+                    if not _rate_limited(result):
+                        self._got_through = clock()
+                        return result
+                    refusal, refused_at = result, clock()
+        except TimeoutError:
+            if not bound.expired():
+                raise
+        if self._got_through < refused_at:
+            self._stands_until = clock() + _LIMIT_MAX_WAIT_S
+        return refusal
 
     def tool(self, *args, **kwargs):
         import inspect
@@ -121,7 +196,9 @@ class NormalizedMarketServer(MarketDataServer):
         def publish(fn):
             @wraps(fn)
             async def normalized(*args, **kwargs):
-                return market_output(fn.__name__, await fn(*args, **kwargs))
+                return market_output(
+                    fn.__name__, await self._within_limit(lambda: fn(*args, **kwargs))
+                )
 
             # Resolve forward references in the provider's module for both SDKs.
             normalized.__signature__ = inspect.signature(fn, eval_str=True)

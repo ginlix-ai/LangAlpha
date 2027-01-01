@@ -40,7 +40,8 @@ DEFAULT_DRAIN_TIMEOUT_S = 30.0
 #: Ceiling on concurrently dispatched calls. Per-server queues are admitted
 #: before this slot is taken.
 MAX_INFLIGHT = 32
-#: Calls waiting behind one shared stdio server. The active call is separate.
+#: Calls waiting behind one shared stdio server, for each call it answers at
+#: once. The active calls are separate.
 MAX_SERVER_WAITERS = 8
 _QUEUE_POLL_S = 0.05
 _REAP_TICK_S = 5.0
@@ -92,8 +93,9 @@ class ServerBackend:
         """Credential files read by a server, or None when unknowable."""
         return None
 
-    def serializes_calls(self, server: str) -> bool:
-        return True
+    def call_limit(self, server: str) -> int | None:
+        """Calls the server may be sent at once, or None for no limit."""
+        return 1
 
     def config_version(self) -> int:
         return 0
@@ -148,8 +150,8 @@ class ClientBackend(ServerBackend):
         dependencies = self._c.server_secret_dependencies(server)
         return None if dependencies is None else set(dependencies)
 
-    def serializes_calls(self, server: str) -> bool:
-        return self._c.serializes_calls(server)
+    def call_limit(self, server: str) -> int | None:
+        return self._c.call_limit(server)
 
     def config_version(self) -> int:
         return int(getattr(self._c, "_CONFIG_VERSION", 0) or 0)
@@ -179,11 +181,12 @@ class _ServerStat:
 
 
 class _ServerQueue:
-    __slots__ = ("guard", "lock", "waiters")
+    __slots__ = ("guard", "limit", "turns", "waiters")
 
-    def __init__(self) -> None:
+    def __init__(self, limit: int) -> None:
         self.guard = threading.Lock()
-        self.lock = threading.Lock()
+        self.limit = limit
+        self.turns = threading.Semaphore(limit)
         self.waiters = 0
 
 
@@ -218,12 +221,18 @@ class Supervisor:
         self._log = log or _stderr_log
         self._stats: dict[str, _ServerStat] = {}
         self._stats_lock = threading.Lock()
+        self._drop_done = threading.Condition(self._stats_lock)
         self._inflight: dict[int, tuple[float, _Conn]] = {}
+        #: Calls waiting for their turn, told so like those running: a client
+        #: that hears nothing takes the daemon for dead and runs its own server.
+        self._queued: dict[int, tuple[float, _Conn]] = {}
         self._inflight_lock = threading.Lock()
         self._inflight_slots = threading.Semaphore(max_inflight)
         self._secret_stamp = backend.secret_fingerprint()
         self._secret_lock = threading.Lock()
-        self._pending_secret_drops: set[str] = set()
+        # Servers to be dropped as soon as no call is on them, guarded by
+        # ``_stats_lock``.
+        self._drops: set[str] = set()
         self._unknown_dependency_logged: set[str] = set()
         self._server_queues: dict[str, _ServerQueue] = {}
         self._server_queues_lock = threading.Lock()
@@ -383,7 +392,7 @@ class Supervisor:
     ) -> None:
         started = time.time()
         deadline = arrived + self.call_timeout_s
-        server_lock: threading.Lock | None = None
+        server_queue: _ServerQueue | None = None
         slot_acquired = False
         dispatched = False
         server = str(request.get("server") or "")
@@ -417,7 +426,9 @@ class Supervisor:
                 )
                 return
 
-            server_lock, refusal = self._acquire_server_turn(
+            with self._inflight_lock:
+                self._queued[request_id] = (started, conn)
+            server_queue, refusal = self._acquire_server_turn(
                 conn, request_id, server, arrived, deadline
             )
             if refusal is not None:
@@ -469,17 +480,24 @@ class Supervisor:
                     return
                 dispatched = True
                 with self._inflight_lock:
+                    self._queued.pop(request_id, None)
                     self._inflight[request_id] = (started, conn)
             # Claimed before the call, not after it: a reply is what records a
             # call, and a tool that takes longer than the idle window would
             # otherwise be reaped out from under itself.
-            self._claim(server)
+            if not self._claim(server, deadline if server_queue is not None else None):
+                self._log_rejection(request_id, server, "restart_timeout")
+                text = f"{server}.{tool} was not run: its server is still restarting"
+                frame = p.error_frame(request_id, p.ERR_TRANSPORT, text)
+                frame["reason"] = "not_sent"
+                conn.send(frame)
+                return
             try:
                 reply = self.backend.call(
                     server,
                     tool,
                     args,
-                    timeout=remaining,
+                    timeout=max(0.0, deadline - time.monotonic()),
                     call_id=str(request.get("call_id") or ""),
                 )
             except Exception as exc:  # noqa: BLE001 - one bad server is not fatal
@@ -505,19 +523,20 @@ class Supervisor:
                 )
             )
         finally:
-            if dispatched:
-                with self._inflight_lock:
+            with self._inflight_lock:
+                self._queued.pop(request_id, None)
+                if dispatched:
                     self._inflight.pop(request_id, None)
             if slot_acquired:
                 self._inflight_slots.release()
-            if server_lock is not None:
-                server_lock.release()
+            if server_queue is not None:
+                server_queue.turns.release()
 
     def _queue_for(self, server: str) -> _ServerQueue:
         with self._server_queues_lock:
             queue_state = self._server_queues.get(server)
             if queue_state is None:
-                queue_state = _ServerQueue()
+                queue_state = _ServerQueue(self.backend.call_limit(server) or 1)
                 self._server_queues[server] = queue_state
             return queue_state
 
@@ -528,8 +547,8 @@ class Supervisor:
         server: str,
         arrived: float,
         deadline: float,
-    ) -> tuple[threading.Lock | None, tuple[str, str] | None]:
-        if not self.backend.serializes_calls(server):
+    ) -> tuple[_ServerQueue | None, tuple[str, str] | None]:
+        if self.backend.call_limit(server) is None:
             self._log(
                 f"event=queue_arrival server={server} request_id={request_id} depth=0"
             )
@@ -540,14 +559,14 @@ class Supervisor:
 
         queue_state = self._queue_for(server)
         with queue_state.guard:
-            acquired = queue_state.lock.acquire(blocking=False)
+            acquired = queue_state.turns.acquire(blocking=False)
             depth = queue_state.waiters
             self._log(
                 f"event=queue_arrival server={server} request_id={request_id} "
                 f"depth={depth}"
             )
             if not acquired:
-                if queue_state.waiters >= self.max_server_waiters:
+                if queue_state.waiters >= self.max_server_waiters * queue_state.limit:
                     self._log_lock_wait(request_id, server, arrived)
                     self._log_rejection(request_id, server, "server_busy")
                     return None, (
@@ -558,7 +577,7 @@ class Supervisor:
 
         if acquired:
             self._log_lock_wait(request_id, server, arrived)
-            return queue_state.lock, None
+            return queue_state, None
 
         try:
             while True:
@@ -581,9 +600,9 @@ class Supervisor:
                         "queue_timeout",
                         f"MCP server {server} queue wait exhausted the call deadline",
                     )
-                if queue_state.lock.acquire(timeout=min(_QUEUE_POLL_S, remaining)):
+                if queue_state.turns.acquire(timeout=min(_QUEUE_POLL_S, remaining)):
                     self._log_lock_wait(request_id, server, arrived)
-                    return queue_state.lock, None
+                    return queue_state, None
         finally:
             with queue_state.guard:
                 queue_state.waiters -= 1
@@ -791,28 +810,32 @@ class Supervisor:
                 with self._stats_lock:
                     stat = self._stats.get(name)
                     active = stat.inflight if stat is not None else 0
-                    if active:
-                        self._pending_secret_drops.add(name)
+                    if name in self._drops:
+                        continue  # Whoever marked it drops it; twice would end its successor.
+                    self._drops.add(name)
                 action = "defer" if active else "drop"
                 self._log(
                     f"event=server_drop server={name} reason=secret_rotation "
                     f"action={action} files={files}"
                 )
                 if not active:
-                    try:
-                        self.backend.drop(name)
-                    except Exception as exc:  # noqa: BLE001 - rotation is best effort
-                        self._log(
-                            f"event=server_drop_failed server={name} "
-                            f"reason=secret_rotation error={exc}"
-                        )
+                    self._drop_for_secrets(name)
 
     # -- background --------------------------------------------------------
-    def _claim(self, server: str) -> None:
+    def _claim(self, server: str, wait_until: float | None) -> bool:
+        """Count a call onto ``server``. With ``wait_until``, a stdio server
+        about to be dropped is let go first, a call sent to it now being lost
+        with it; False when that took too long."""
         with self._stats_lock:
+            if wait_until is not None and not self._drop_done.wait_for(
+                lambda: server not in self._drops,
+                timeout=max(0.0, wait_until - time.monotonic()),
+            ):
+                return False
             stat = self._stats.setdefault(server, _ServerStat())
             stat.inflight += 1
             stat.last_used = time.time()
+            return True
 
     def _release(self, server: str) -> None:
         drop = False
@@ -821,21 +844,28 @@ class Supervisor:
             if stat is not None:
                 stat.inflight = max(0, stat.inflight - 1)
                 stat.last_used = time.time()
-                if not stat.inflight and server in self._pending_secret_drops:
-                    self._pending_secret_drops.remove(server)
-                    drop = True
+                drop = not stat.inflight and server in self._drops
         if drop:
             self._log(
                 f"event=server_drop server={server} reason=secret_rotation "
                 "action=drop_after_inflight"
             )
-            try:
-                self.backend.drop(server)
-            except Exception as exc:  # noqa: BLE001 - rotation is best effort
-                self._log(
-                    f"event=server_drop_failed server={server} "
-                    f"reason=secret_rotation error={exc}"
-                )
+            self._drop_for_secrets(server)
+
+    def _drop_for_secrets(self, server: str) -> None:
+        try:
+            self.backend.drop(server)
+        except Exception as exc:  # noqa: BLE001 - rotation is best effort
+            self._log(
+                f"event=server_drop_failed server={server} "
+                f"reason=secret_rotation error={exc}"
+            )
+        self._dropped(server)
+
+    def _dropped(self, server: str) -> None:
+        with self._stats_lock:
+            self._drops.discard(server)
+            self._drop_done.notify_all()
 
     def _reaper(self) -> None:
         while not self._stop.wait(_REAP_TICK_S):
@@ -849,22 +879,24 @@ class Supervisor:
                         # been asked for yet, so it is not idle either.
                         self._stats[name] = _ServerStat()
                         continue
-                    if stat.inflight:
+                    if stat.inflight or name in self._drops:
                         continue
                     if now - stat.last_used > self.idle_window_s:
                         idle.append(name)
+                        self._drops.add(name)
             for name in idle:
                 self._log(f"idle reap: {name}")
                 try:
                     self.backend.drop(name)
                 except Exception as exc:  # noqa: BLE001 - reaping is best effort
                     self._log(f"reap failed {name}: {exc}")
+                self._dropped(name)
 
     def _heartbeats(self) -> None:
         while not self._stop.wait(self.heartbeat_s):
             now = time.time()
             with self._inflight_lock:
-                outstanding = list(self._inflight.items())
+                outstanding = [*self._queued.items(), *self._inflight.items()]
             for request_id, (started, conn) in outstanding:
                 conn.send(p.heartbeat_frame(request_id, (now - started) * 1000.0))
 

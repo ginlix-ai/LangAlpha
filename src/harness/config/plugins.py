@@ -86,6 +86,7 @@ class ServerMeta(BaseModel):
     identity_headers: dict[str, str] = Field(default_factory=dict)
     save_results: bool = False
     listed_together: bool = False
+    concurrent_calls: int = Field(default=1, ge=1, le=16)
     # Bundles only: the tool word whose switch takes the server off a turn
     # with the word's tools (``server_tool_words``).
     tool_word: str | None = None
@@ -365,6 +366,7 @@ def _server(
         "identity_headers": dict(meta.identity_headers),
         "save_results": meta.save_results,
         "listed_together": meta.listed_together,
+        "concurrent_calls": meta.concurrent_calls,
     }
     if transport == "stdio":
         return MCPServerConfig(

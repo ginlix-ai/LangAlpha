@@ -391,6 +391,13 @@ async def _compute_sandbox_manifest(
     )
     if saving:
         source_versions["builtin_save_results"] = ",".join(saving)
+    overlapping = sorted(
+        f"{s.name}={s.concurrent_calls}"
+        for s in sandbox._builtin_servers()
+        if s.enabled and s.concurrent_calls > 1
+    )
+    if overlapping:
+        source_versions["builtin_concurrent_calls"] = ",".join(overlapping)
     tm_version = _hash_dict(source_versions)
     modules["tool_modules"] = {
         "version": tm_version,

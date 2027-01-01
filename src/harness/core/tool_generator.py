@@ -632,6 +632,9 @@ except ImportError:
             # Only trusted config may make the client keep replies on disk.
             if server.save_results and not untrusted:
                 entry["save_results"] = True
+            # Nor let its server be sent a second call before it answers one.
+            if server.concurrent_calls > 1 and not untrusted:
+                entry["concurrent_calls"] = server.concurrent_calls
             servers[server.name] = entry
 
         return {
@@ -835,6 +838,7 @@ _EMISSION_PROBE_SERVERS = [
         command="uv",
         args=["run", "python", "mcp_servers/probe_server.py"],
         env={"PROBE_API_KEY": "${PROBE_API_KEY}"},
+        concurrent_calls=2,
     ),
     MCPServerConfig(
         name="probe_data",

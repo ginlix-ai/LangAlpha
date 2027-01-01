@@ -910,6 +910,12 @@ class MCPServerConfig(BaseModel):
     # others that say so (``harness.core.mcp_shared_listing``). Only for a
     # bundle's own script, which lists there what it lists alone.
     listed_together: bool = False
+    # How many calls the computer's client lets this stdio server answer at
+    # once. One by default, since a server may keep state between calls or
+    # block on each. Only for a trusted server, and only one whose tools are
+    # async: the client ignores it on a user or organization one. An http
+    # server's calls always overlap.
+    concurrent_calls: int = Field(default=1, ge=1, le=16)
 
     @property
     def relay_bound(self) -> bool:

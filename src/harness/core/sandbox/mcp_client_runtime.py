@@ -37,6 +37,7 @@ import httpx
 # Global registry of MCP server processes (for stdio)
 _server_processes: dict[str, subprocess.Popen] = {}
 _server_locks: dict[str, threading.RLock] = {}
+_call_turns: dict[tuple[str, int], threading.Semaphore] = {}
 _locks_guard = threading.Lock()
 _message_id_counter = 0
 _message_id_lock = threading.Lock()
@@ -121,7 +122,8 @@ _REFUSAL_MAX = 16
 #   {"working_dir": str,
 #    "servers": {name: {transport, untrusted, command?, args?, url?, env?,
 #                        env_keys?, headers?, discovery_uses_secrets?,
-#                        relay_bound?, relay_timeout?, auth?, save_results?}},
+#                        relay_bound?, relay_timeout?, auth?, save_results?,
+#                        concurrent_calls?}},
 #    "result_body_max_bytes": int, "result_body_trace_budget_bytes": int}
 # Each entry is normalized ONCE into a frozen _ServerCfg, so nothing downstream
 # re-derives trust or re-reads an untyped key. These names are seeded by the
@@ -207,6 +209,8 @@ class _ServerCfg:
     call_budget: float
     #: Keep a copy of each successful reply (``_save_result``).
     save_results: bool
+    #: Calls a stdio server may be answering at once.
+    concurrent_calls: int
 
 
 def _normalize(name: str, entry: dict) -> _ServerCfg:
@@ -243,6 +247,7 @@ def _normalize(name: str, entry: dict) -> _ServerCfg:
         call_budget=_call_budget(entry.get("relay_timeout"), relay_bound),
         # Trusted config only, as the host emits it; fails closed like trust.
         save_results=entry.get("save_results") is True and not untrusted,
+        concurrent_calls=1 if untrusted else int(entry.get("concurrent_calls") or 1),
     )
 
 
@@ -1085,6 +1090,12 @@ def _get_server_lock(server_name: str) -> threading.RLock:
     return lock
 
 
+def _get_call_turns(server_name: str, limit: int) -> threading.Semaphore:
+    """What holds the calls open on a server to its limit where no daemon admits them."""
+    with _locks_guard:
+        return _call_turns.setdefault((server_name, limit), threading.Semaphore(limit))
+
+
 def _modern_request(method: str, params: dict, version: str) -> dict:
     """Build a 2026-07-28 request: _meta must carry protocolVersion AND
     clientCapabilities on EVERY request or the server rejects it."""
@@ -1157,8 +1168,12 @@ def _kill_server(server_name: str, proc: subprocess.Popen) -> None:
         proc.stdin.close()
     except (OSError, ValueError):
         pass
-    _server_processes.pop(server_name, None)
-    _PROTO.pop(server_name, None)
+    # An overlapped server's reader can report a death after the next call has
+    # already started the replacement.
+    with _locks_guard:
+        if _server_processes.get(server_name) is proc:
+            _server_processes.pop(server_name, None)
+            _PROTO.pop(server_name, None)
 
 
 def _request_unread(proc: subprocess.Popen) -> bool:
@@ -1387,6 +1402,16 @@ def _spawn_mcp_process(server_name: str, discovery: bool = False) -> subprocess.
         # bounds the partially-assembled line too); readline still returns the
         # moment a newline lands, so small replies keep their latency.
         buf: list[str] = []
+
+        def give(item):
+            # To the calls waiting on it, once the server answers several at once.
+            with lock:
+                replies = p.mcp_replies
+                if replies is None:
+                    q.put(item)
+                    return
+            replies.feed(item)
+
         try:
             while True:
                 piece = p.stdout.readline(_STDIO_CHUNK_CHARS)
@@ -1396,22 +1421,23 @@ def _spawn_mcp_process(server_name: str, discovery: bool = False) -> subprocess.
                     pending[0] += len(piece)
                     over = pending[0] > _REPLY_MAX_BYTES
                 if over:
-                    q.put(_STDIO_OVERSIZE)
+                    give(_STDIO_OVERSIZE)
                     return
                 buf.append(piece)
                 if piece.endswith("\n"):
-                    q.put("".join(buf))
+                    give("".join(buf))
                     buf = []
         except (OSError, ValueError):
             pass
         if buf:
-            q.put("".join(buf))  # final unterminated line, as iteration yielded
-        q.put(None)  # EOF sentinel
+            give("".join(buf))  # final unterminated line, as iteration yielded
+        give(None)  # EOF sentinel
 
-    threading.Thread(target=_pump, daemon=True).start()
     proc.mcp_stdout_queue = out_queue
     proc.mcp_budget_lock = budget_lock
     proc.mcp_outstanding = outstanding
+    proc.mcp_replies = None
+    threading.Thread(target=_pump, daemon=True).start()
 
     return proc
 
@@ -1535,9 +1561,139 @@ def _ensure_stdio_server(server_name: str, discovery: bool = False) -> tuple:
             _kill_server(server_name, proc)
         proc = _spawn_mcp_process(server_name, discovery=discovery)
         proc, proto = _negotiate_stdio(server_name, proc, discovery=discovery)
-        _server_processes[server_name] = proc
-        _PROTO[server_name] = proto
+        with _locks_guard:
+            _server_processes[server_name] = proc
+            _PROTO[server_name] = proto
         return proc, proto
+
+
+class _Replies:
+    """The replies of a server that answers several calls at once, each handed
+    to the call that sent its id. The stdout pump feeds it from the first call
+    on, the handshake being over."""
+
+    def __init__(self, server_name: str, proc: subprocess.Popen) -> None:
+        self._name = server_name
+        self._proc = proc
+        self._guard = threading.Lock()
+        self._waiting: dict[int, queue.Queue] = {}
+        self._ended: Exception | None = None
+        #: When a reply last came, or a call first waited for one.
+        self._quiet_since = 0.0
+        with proc.mcp_budget_lock:
+            early = proc.mcp_stdout_queue
+            leftover = [early.get_nowait() for _ in range(early.qsize())]
+            proc.mcp_replies = self
+        for item in leftover:
+            self.feed(item)
+
+    def expect(self, want_id: int) -> queue.Queue | None:
+        """Where the reply will land, taken before the request is written. None
+        when this server has ended, so the call needs another one."""
+        with self._guard:
+            if self._ended is not None:
+                return None
+            if not self._waiting:
+                self._quiet_since = time.monotonic()
+            slot = self._waiting[want_id] = queue.Queue(1)
+            return slot
+
+    def not_sent(self, want_id: int) -> None:
+        with self._guard:
+            self._waiting.pop(want_id, None)
+
+    def take(self, want_id: int, slot: queue.Queue, sent: float, deadline: float) -> dict:
+        try:
+            reply = slot.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            reply = self._give_up(want_id, slot, sent, deadline)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def _give_up(self, want_id: int, slot: queue.Queue, sent: float, deadline: float):
+        now = time.monotonic()
+        error = RuntimeError(
+            f"MCP server {self._name} timed out after {max(0.0, deadline - sent):.0f}s"
+        )
+        with self._guard:
+            if self._waiting.pop(want_id, None) is None:
+                return slot.get()  # It came just now.
+            # A server that answered nobody since this call was sent is stuck,
+            # so the next call gets a new one. Calls sent with more time than
+            # this one had are still owed theirs, up to a whole call's worth.
+            stuck = self._quiet_since <= sent and (
+                not self._waiting or now - self._quiet_since >= _CALL_TIMEOUT
+            )
+            if stuck:  # Marked at once, so no call joins it now.
+                self._ended = self._ended or error
+        if stuck:
+            self._end(error)
+        else:
+            print(f"ERROR: {error}", file=sys.stderr)  # noqa: T201
+            self._cancel(want_id)
+        return error
+
+    def _cancel(self, want_id: int) -> None:
+        """Have the server drop a call nobody waits for, so that it is never
+        working on more than the limit."""
+        lock = _get_server_lock(self._name)
+        # A server that isn't reading would block the write.
+        if _request_unread(self._proc) or not lock.acquire(timeout=1.0):
+            return
+        note = {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": want_id, "reason": "timed out"},
+        }
+        try:
+            self._proc.stdin.write(json.dumps(note) + "\n")
+            self._proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+        finally:
+            lock.release()
+
+    def feed(self, line) -> None:
+        if isinstance(line, str):
+            with self._proc.mcp_budget_lock:
+                self._proc.mcp_outstanding[0] -= len(line)
+        if line is _STDIO_OVERSIZE:
+            return self._end(
+                _ReplyError(
+                    f"MCP server {self._name}: a reply exceeded {_REPLY_MAX_BYTES} bytes",
+                    "reply_too_large",
+                )
+            )
+        if line is None:
+            _kill_server(self._name, self._proc)
+            error_msg = f"MCP server {self._name} closed connection"
+            return self._end(RuntimeError(error_msg + _crash_cause(self._proc)))
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            error_msg = f"Invalid JSON from MCP server {self._name}: {line[:200]!r}"
+            return self._end(RuntimeError(error_msg))
+        # Notifications, and requests, which a server of ours never sends.
+        if not isinstance(message, dict) or "id" not in message or "method" in message:
+            return
+        with self._guard:
+            self._quiet_since = time.monotonic()
+            slot = self._waiting.pop(message["id"], None)
+        if slot is not None:
+            slot.put(message)
+
+    def _end(self, error: Exception) -> None:
+        """Stop the server and fail every call still waiting on it."""
+        with self._guard:
+            self._ended = self._ended or error
+            if self._ended is not error:
+                return
+            waiting, self._waiting = self._waiting, {}
+        print(f"ERROR: {error}", file=sys.stderr)  # noqa: T201
+        _kill_server(self._name, self._proc)
+        for slot in waiting.values():
+            slot.put(error)
 
 
 def _stdio_reply(
@@ -1555,6 +1711,27 @@ def _stdio_reply(
     # Queue wait and request/reply share one clock. The daemon normally owns
     # the outer queue, while this also keeps the in-process fallback bounded.
     deadline = time.monotonic() + max(0.0, timeout)
+    limit = _server_cfg(server_name).concurrent_calls
+    # Waited for before the lock, which the calls already open need.
+    turns = _get_call_turns(server_name, limit)
+    if not turns.acquire(timeout=max(0.0, deadline - time.monotonic())):
+        raise RuntimeError(
+            f"MCP server {server_name} call expired waiting for its queue "
+            "[queue_timeout]"
+        )
+    try:
+        return _ask_stdio(server_name, tool_name, arguments, limit, deadline)
+    finally:
+        turns.release()
+
+
+def _ask_stdio(
+    server_name: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    limit: int,
+    deadline: float,
+) -> dict:
     lock = _get_server_lock(server_name)
     if not lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
         raise RuntimeError(
@@ -1562,24 +1739,40 @@ def _stdio_reply(
             "[queue_timeout]"
         )
     try:
-        proc, proto = _ensure_stdio_server(server_name)
+        while True:
+            proc, proto = _ensure_stdio_server(server_name)
 
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError(
-                f"MCP server {server_name} call expired before dispatch [queue_timeout]"
-            )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"MCP server {server_name} call expired before dispatch [queue_timeout]"
+                )
 
-        params = {"name": tool_name, "arguments": arguments}
-        if proto["mode"] == "modern":
-            request = _modern_request("tools/call", params, proto["version"])
-        else:
-            request = _legacy_request("tools/call", params)
+            params = {"name": tool_name, "arguments": arguments}
+            if proto["mode"] == "modern":
+                request = _modern_request("tools/call", params, proto["version"])
+            else:
+                request = _legacy_request("tools/call", params)
 
-        _send_message(server_name, proc, request)
-        return _read_reply(server_name, proc, request["id"], remaining)
+            if limit == 1:
+                _send_message(server_name, proc, request)
+                return _read_reply(server_name, proc, request["id"], remaining)
+
+            # Only starting the server and writing the request take turns.
+            replies = proc.mcp_replies or _Replies(server_name, proc)
+            slot = replies.expect(request["id"])
+            if slot is not None:
+                break
+            _kill_server(server_name, proc)
+        sent = time.monotonic()
+        try:
+            _send_message(server_name, proc, request)
+        except BaseException:
+            replies.not_sent(request["id"])
+            raise
     finally:
         lock.release()
+    return replies.take(request["id"], slot, sent, deadline)
 
 
 def _call_mcp_tool_stdio(
@@ -2686,8 +2879,10 @@ def raw_tool_reply(
     return _stdio_reply(server_name, tool_name, arguments, timeout=timeout)
 
 
-def serializes_calls(server_name: str) -> bool:
-    return _server_cfg(server_name).transport == "stdio"
+def call_limit(server_name: str) -> int | None:
+    """Calls the server may be sent at once, or None when nothing limits them."""
+    cfg = _server_cfg(server_name)
+    return cfg.concurrent_calls if cfg.transport == "stdio" else None
 
 
 def running_servers() -> list[str]:

@@ -387,6 +387,7 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         if fields.keys() & {"command", "args", "env"}:
             # Its bundle vouched for what it launches, not for this.
             kept["listed_together"] = False
+            kept["concurrent_calls"] = 1
         mcp_servers[position] = _refused_unless_valid(
             base.name, MCPServerConfig, {**kept, **fields}
         )
