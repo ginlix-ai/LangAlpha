@@ -55,15 +55,23 @@ from src.server.services.webhook_client import WebhookClient
 logger = logging.getLogger(__name__)
 
 
-async def take_over_firing(execution_id: str, run_id: str) -> None:
-    """Point the firing of a turn a restart stopped at the turn that took it
-    over (``carry.carried_firing``), so the live run opens from the firing
-    and a sweep settles it by this run, not the stopped one."""
-    await exec_db.transition_execution(
-        execution_id,
-        from_statuses=("running",),
-        to="running",
-        conversation_response_id=run_id,
+async def link_run(execution_id: str, run_id: str) -> bool:
+    """Point a firing at its run: the one it started, or the one that took
+    over a turn a restart stopped (``carry.carried_firing``). False once the
+    firing is no longer running.
+
+    The one writer of the link. The run's finalize settles the firing either
+    way; the link lets the live run be opened from the firing, and lets the
+    sweep settle the firing by that run should its finalize job never run.
+    """
+    return (
+        await exec_db.transition_execution(
+            execution_id,
+            from_statuses=("running",),
+            to="running",
+            conversation_response_id=run_id,
+        )
+        is not None
     )
 
 

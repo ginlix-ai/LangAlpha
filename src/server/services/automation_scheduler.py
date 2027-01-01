@@ -67,7 +67,8 @@ class AutomationScheduler:
             f"[SCHEDULER] Starting AutomationScheduler "
             f"(server_id={self._server_id}, poll_interval={POLL_INTERVAL}s)"
         )
-        self._shutdown_event.clear()
+        # Fresh, as an event belongs to the loop that first waited on it.
+        self._shutdown_event = asyncio.Event()
         self._context = contextvars.copy_context()
         self._executor.resume_waiting()
         self._poll_task = asyncio.create_task(
@@ -124,11 +125,10 @@ class AutomationScheduler:
             except Exception as e:
                 logger.error(f"[SCHEDULER] Poll error: {e}", exc_info=True)
 
-            # Sleep in small increments to respond quickly to shutdown
-            for _ in range(POLL_INTERVAL * 2):
-                if self._shutdown_event.is_set():
-                    return
-                await asyncio.sleep(0.5)
+            try:
+                await asyncio.wait_for(self._shutdown_event.wait(), POLL_INTERVAL)
+            except TimeoutError:
+                pass
 
     async def _sweep(self) -> None:
         await self._sweep_abandoned_firings()
@@ -282,13 +282,7 @@ class AutomationScheduler:
 
         now_local = datetime.now(tz)
         cron = croniter(cron_expression, now_local)
-        next_local = cron.get_next(datetime)
-
-        # Ensure timezone-aware and convert to UTC
-        if next_local.tzinfo is None:
-            next_local = next_local.replace(tzinfo=tz)
-
-        return next_local.astimezone(ZoneInfo("UTC"))
+        return cron.get_next(datetime).astimezone(ZoneInfo("UTC"))
 
     @staticmethod
     def calculate_first_run(
