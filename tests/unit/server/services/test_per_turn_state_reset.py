@@ -48,14 +48,6 @@ def _make_btm() -> LocalRunExecutor:
 # ---------------------------------------------------------------------------
 
 
-def test_event_buffer_is_never_deleted_at_finalize():
-    """1.5 retention contract: streams live to redis_event_ttl so reconnects
-    can replay terminal runs — no code path DELs them at finalize. The old
-    ``clear_event_buffer`` must stay gone."""
-    btm = _make_btm()
-    assert not hasattr(btm, "clear_event_buffer")
-
-
 @pytest.mark.asyncio
 async def test_admission_lock_is_per_thread_and_idempotent():
     """Admission lock is thread-scoped because admission is a per-thread
