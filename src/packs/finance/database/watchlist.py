@@ -9,7 +9,6 @@ import logging
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
@@ -33,16 +32,6 @@ async def create_watchlist(
 ) -> Dict[str, Any]:
     """
     Create a new watchlist.
-
-    Args:
-        user_id: User ID
-        name: Watchlist name
-        description: Watchlist description
-        is_default: Whether this is the default watchlist
-        display_order: Display order for sorting
-
-    Returns:
-        Created watchlist dict
 
     Raises:
         ValueError: If watchlist with same name already exists
@@ -89,12 +78,6 @@ async def create_watchlist(
 async def get_user_watchlists(user_id: str) -> List[Dict[str, Any]]:
     """
     Get all watchlists for a user.
-
-    Args:
-        user_id: User ID
-
-    Returns:
-        List of watchlist dicts
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -117,13 +100,6 @@ async def get_watchlist(
 ) -> Optional[Dict[str, Any]]:
     """
     Get a single watchlist by ID.
-
-    Args:
-        watchlist_id: Watchlist ID
-        user_id: User ID (for ownership verification)
-
-    Returns:
-        Watchlist dict or None if not found
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -150,16 +126,6 @@ async def update_watchlist(
     Update a watchlist.
 
     Only updates fields that are provided (not None).
-
-    Args:
-        watchlist_id: Watchlist ID
-        user_id: User ID (for ownership verification)
-        name: New name
-        description: New description
-        display_order: New display order
-
-    Returns:
-        Updated watchlist dict or None if not found
 
     Raises:
         ValueError: If new name conflicts with existing watchlist
@@ -208,13 +174,6 @@ async def update_watchlist(
 async def delete_watchlist(watchlist_id: str, user_id: str) -> bool:
     """
     Delete a watchlist (items are cascade deleted).
-
-    Args:
-        watchlist_id: Watchlist ID
-        user_id: User ID (for ownership verification)
-
-    Returns:
-        True if watchlist was deleted, False if not found
     """
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor() as cur:
@@ -233,12 +192,6 @@ async def delete_watchlist(watchlist_id: str, user_id: str) -> bool:
 async def get_or_create_default_watchlist(user_id: str) -> Dict[str, Any]:
     """
     Get the user's default watchlist, creating one if it doesn't exist.
-
-    Args:
-        user_id: User ID
-
-    Returns:
-        Default watchlist dict
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -287,12 +240,6 @@ async def get_all_user_watchlist_items(user_id: str) -> Dict[str, List[Dict[str,
     Get all watchlist items for a user, grouped by watchlist_id.
 
     Single query replaces N per-watchlist queries.
-
-    Args:
-        user_id: User ID
-
-    Returns:
-        Dict mapping watchlist_id to list of item dicts
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -322,13 +269,6 @@ async def get_watchlist_items(
 ) -> List[Dict[str, Any]]:
     """
     Get all items in a watchlist.
-
-    Args:
-        watchlist_id: Watchlist ID
-        user_id: User ID (for ownership verification)
-
-    Returns:
-        List of watchlist item dicts
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -354,13 +294,6 @@ async def get_watchlist_item(
 ) -> Optional[Dict[str, Any]]:
     """
     Get a single watchlist item by ID.
-
-    Args:
-        watchlist_item_id: Watchlist item ID
-        user_id: User ID (for ownership verification)
-
-    Returns:
-        Watchlist item dict or None if not found
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -391,20 +324,6 @@ async def create_watchlist_item(
     """
     Create a new watchlist item.
 
-    Args:
-        user_id: User ID
-        watchlist_id: Parent watchlist ID
-        symbol: Instrument symbol
-        instrument_type: Type of instrument (stock, etf, etc.)
-        exchange: Exchange name
-        name: Full instrument name
-        notes: User notes
-        alert_settings: Alert configuration
-        metadata: Additional metadata
-
-    Returns:
-        Created watchlist item dict
-
     Raises:
         ValueError: If item already exists in watchlist (same symbol + instrument_type)
         ValueError: If watchlist doesn't exist or doesn't belong to user
@@ -417,53 +336,46 @@ async def create_watchlist_item(
             await lock_user_profile(cur, user_id)
             # Verify watchlist exists and belongs to user
             await cur.execute("""
-                SELECT watchlist_id FROM watchlists
-                WHERE watchlist_id = %s AND user_id = %s
-            """, (watchlist_id, user_id))
+                SELECT EXISTS (
+                    SELECT 1 FROM watchlist_items i
+                    WHERE i.watchlist_id = w.watchlist_id
+                      AND i.symbol = %s AND i.instrument_type = %s
+                ) AS has_item
+                FROM watchlists w
+                WHERE w.watchlist_id = %s AND w.user_id = %s
+            """, (symbol, instrument_type, watchlist_id, user_id))
 
             watchlist = await cur.fetchone()
             if not watchlist:
                 raise ValueError("Watchlist not found")
+            duplicate = ValueError(
+                f"Item already exists in watchlist for {symbol} ({instrument_type})"
+            )
+            if watchlist["has_item"]:
+                raise duplicate
 
-            # Check for existing item with same symbol + instrument_type in this watchlist
             await cur.execute("""
-                SELECT watchlist_item_id FROM watchlist_items
-                WHERE watchlist_id = %s AND symbol = %s AND instrument_type = %s
-            """, (watchlist_id, symbol, instrument_type))
-
-            existing = await cur.fetchone()
-            if existing:
-                raise ValueError(
-                    f"Item already exists in watchlist for {symbol} ({instrument_type})"
-                )
-
-            # Insert new watchlist item. The SELECT above is not a lock, so two
-            # concurrent adds can both pass it; the unique index is the
-            # arbiter and its violation is the same "already exists" answer.
-            try:
-                await cur.execute("""
                 INSERT INTO watchlist_items (
                     watchlist_item_id, watchlist_id, user_id, symbol, instrument_type,
                     exchange, name, notes, alert_settings, metadata,
                     created_at, updated_at
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                ON CONFLICT (watchlist_id, symbol, instrument_type) DO NOTHING
                 RETURNING
                     watchlist_item_id, watchlist_id, user_id, symbol, instrument_type,
                     exchange, name, notes, alert_settings, metadata,
                     created_at, updated_at
-                """, (
-                    watchlist_item_id, watchlist_id, user_id, symbol, instrument_type,
-                    exchange, name, notes,
-                    Json(alert_settings or {}),
-                    Json(metadata or {}),
-                ))
-            except UniqueViolation:
-                raise ValueError(
-                    f"Item already exists in watchlist for {symbol} ({instrument_type})"
-                ) from None
+            """, (
+                watchlist_item_id, watchlist_id, user_id, symbol, instrument_type,
+                exchange, name, notes,
+                Json(alert_settings or {}),
+                Json(metadata or {}),
+            ))
 
             result = await cur.fetchone()
+            if result is None:
+                raise duplicate
             logger.info(
                 f"[watchlist_db] create_watchlist_item user_id={user_id} "
                 f"watchlist_id={watchlist_id} symbol={symbol}"
@@ -483,17 +395,6 @@ async def update_watchlist_item(
     Update a watchlist item.
 
     Only updates fields that are provided (not None).
-
-    Args:
-        watchlist_item_id: Watchlist item ID
-        user_id: User ID (for ownership verification)
-        name: New name
-        notes: New notes
-        alert_settings: New alert settings
-        metadata: New metadata
-
-    Returns:
-        Updated watchlist item dict or None if not found
     """
     builder = UpdateQueryBuilder()
     builder.add_field("name", name)
@@ -531,13 +432,6 @@ async def update_watchlist_item(
 async def delete_watchlist_item(watchlist_item_id: str, user_id: str) -> bool:
     """
     Delete a watchlist item.
-
-    Args:
-        watchlist_item_id: Watchlist item ID
-        user_id: User ID (for ownership verification)
-
-    Returns:
-        True if item was deleted, False if not found
     """
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor() as cur:

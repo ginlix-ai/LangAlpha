@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 
 import pytest
@@ -167,13 +168,47 @@ class TestWatchlistItems:
             instrument_type="stock",
         )
 
+        # Refused as a duplicate before its notes, which Postgres cannot store.
         with pytest.raises(ValueError, match="already exists"):
             await create_watchlist_item(
                 user_id=seed_user["user_id"],
                 watchlist_id=wl_id,
                 symbol="MSFT",
                 instrument_type="stock",
+                notes="a\x00b",
             )
+
+    async def test_adds_at_once_store_one_item(
+        self, seed_user, patched_get_db_connection
+    ):
+        from src.packs.finance.database.watchlist import (
+            create_watchlist,
+            create_watchlist_item,
+            get_watchlist_items,
+        )
+
+        wl = await create_watchlist(user_id=seed_user["user_id"], name="At Once")
+        wl_id = str(wl["watchlist_id"])
+
+        results = await asyncio.gather(
+            *(
+                create_watchlist_item(
+                    user_id=seed_user["user_id"],
+                    watchlist_id=wl_id,
+                    symbol="AAPL",
+                    instrument_type="stock",
+                )
+                for _ in range(4)
+            ),
+            return_exceptions=True,
+        )
+
+        added = [r for r in results if isinstance(r, dict)]
+        refused = [r for r in results if isinstance(r, ValueError)]
+        assert (len(added), len(refused)) == (1, 3)
+        assert all("already exists" in str(r) for r in refused)
+        stored = await get_watchlist_items(wl_id, seed_user["user_id"])
+        assert [i["watchlist_item_id"] for i in stored] == [added[0]["watchlist_item_id"]]
 
     async def test_delete_watchlist_item(
         self, seed_user, patched_get_db_connection
