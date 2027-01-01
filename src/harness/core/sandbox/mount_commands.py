@@ -68,7 +68,7 @@ def _command(layout: SandboxLayout, action: str, *args: str, private: str | None
     )
 
 
-async def _ship_code(sandbox: Sandbox) -> bool:
+async def ship_code(sandbox: Sandbox) -> bool:
     """Put the daemon's files where ``boot`` checks them, saying whether they
     landed. The asset sync ships the same files with the other internal
     packages; this is for a command that ran before it got to them."""
@@ -155,7 +155,7 @@ async def run(
     the daemon's own files and asks once more, so a mount never depends on
     that sync having got there first."""
     outcome = await _ask(sandbox, action, args, config, private=private, timeout_s=timeout_s)
-    if outcome.error == MountError.STALE_CODE and await _ship_code(sandbox):
+    if outcome.error == MountError.STALE_CODE and await ship_code(sandbox):
         outcome = await _ask(sandbox, action, args, config, private=private, timeout_s=timeout_s)
     return outcome
 

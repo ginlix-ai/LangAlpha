@@ -28,7 +28,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from harness.core.paths import SandboxLayout
-from harness.core.sandbox import livefs_mount
+from harness.core.sandbox import drive_mount, livefs_mount
 from harness.core.sandbox.livefs_mount import CallContext
 from harness.core.sandbox.livefs_runtime import lifecycle, protocol
 from harness.core.sandbox.livefs_runtime.protocol import CONFIG_ENV, MountError
@@ -351,6 +351,28 @@ async def test_a_ship_that_failed_answers_stale_code_without_asking_again():
 
     assert outcome.error == MountError.STALE_CODE
     assert len(sandbox.commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_commands_drive_saves_settle_after_another_release_replaced_the_code():
+    """Another worker's release can ship its own daemon files while a command
+    runs. The refusal took no notices, so the save it reports is not lost."""
+    notice = {"path": "a.md", "error": "unsaved"}
+    sandbox = _Shipping(STALE, {"ok": True, "notices": [notice]})
+
+    assert await drive_mount.settle(sandbox, "call-1") == [notice]
+    assert len(sandbox.commands) == 2 and len(sandbox.uploads) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_take_that_lost_its_answer_is_not_asked_again():
+    sandbox = _Shipping()
+    sandbox.runtime.exec_as_root = AsyncMock(
+        return_value=SimpleNamespace(stdout="", stderr="killed")
+    )
+
+    assert await drive_mount.settle(sandbox, "call-1") is None
+    assert sandbox.runtime.exec_as_root.await_count == 1 and sandbox.uploads == []
 
 
 @pytest.mark.asyncio

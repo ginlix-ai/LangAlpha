@@ -560,7 +560,7 @@ class DriveMount:
         taken = await drive_mount.settle(self.sandbox, call_id)
         if taken:
             await drive_notices.file(self.computer_id, self.sandbox.layout.root, taken)
-        return True
+        return taken is not None
 
     async def after(
         self,
