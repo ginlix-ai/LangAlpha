@@ -100,14 +100,7 @@ function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMes
       if (batch.current.timer) clearTimeout(batch.current.timer);
       batch.current.flush = () => {
         const { args, reads, msgId } = batch.current;
-        let text;
-        if (args > 0 && reads > 0) {
-          text = t('chatView:chat.offloadedNotification', { args, reads });
-        } else if (reads > 0) {
-          text = t('chatView:chat.offloadedReadsNotification', { count: reads });
-        } else if (args > 0) {
-          text = t('chatView:chat.offloadedArgsNotification', { count: args });
-        }
+        const text = offloadText(args, reads, t);
 
         if (text) {
           if (msgId) {
@@ -124,6 +117,30 @@ function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMes
     }
     return;
   }
+}
+
+/** What an offload cleared, as its notice says it; undefined when nothing was. */
+function offloadText(args: number, reads: number, t: ContextWindowCallbacks['t']): string | undefined {
+  if (args > 0 && reads > 0) return t('chatView:chat.offloadedNotification', { args, reads });
+  if (reads > 0) return t('chatView:chat.offloadedReadsNotification', { count: reads });
+  if (args > 0) return t('chatView:chat.offloadedArgsNotification', { count: args });
+  return undefined;
+}
+
+/** The notice a task's transcript gets for its own finished compaction or
+ *  offload, live or replayed; null for an event that leaves none. */
+function taskContextNotice(event: SSEEvent, t: ContextWindowCallbacks['t']): { text: string; detail?: string } | null {
+  if (event.signal !== 'complete') return null;
+  if (event.action === 'summarize') {
+    return {
+      text: t('chatView:chat.compactedNotification', { from: event.original_message_count }),
+      detail: (event.summary_text as string | undefined) || undefined,
+    };
+  }
+  const text = event.action === 'offload'
+    ? offloadText(event.offloaded_args || 0, event.offloaded_reads || 0, t)
+    : undefined;
+  return text ? { text } : null;
 }
 
 /** Add a notification segment to the end of assistant message `msgId`. */
@@ -148,4 +165,4 @@ function flushOffloadBatch(batch: ContextWindowCallbacks['offloadBatch']): void 
 }
 
 
-export { handleContextWindowEvent, flushOffloadBatch };
+export { handleContextWindowEvent, taskContextNotice, flushOffloadBatch };

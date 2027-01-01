@@ -74,7 +74,6 @@ describe('reconnect stamps are read on arrival', () => {
     handleToolCalls({
       assistantMessageId: 'a',
       toolCalls: [{ id: 't1', name: 'bash', args: {} }],
-      finishReason: undefined,
       refs,
       setMessages,
     });
@@ -86,7 +85,7 @@ describe('reconnect stamps are read on arrival', () => {
   it('a live tool call gets a real timestamp', () => {
     const refs = { ...reconnectRefs(), isReconnect: false };
     const { setMessages, apply } = deferredSetMessages([{ id: 'a', role: 'assistant', contentSegments: [] } as MessageRecord]);
-    handleToolCalls({ assistantMessageId: 'a', toolCalls: [{ id: 't1', name: 'bash', args: {} }], finishReason: undefined, refs, setMessages });
+    handleToolCalls({ assistantMessageId: 'a', toolCalls: [{ id: 't1', name: 'bash', args: {} }], refs, setMessages });
     const [msg] = apply();
     expect((msg.toolCallProcesses as Record<string, Record<string, unknown>>).t1._createdAt as number).toBeGreaterThan(1);
   });
@@ -96,7 +95,7 @@ describe('fallback orders are taken on arrival', () => {
   it('a tool call without an event id sorts before text that arrived after it', () => {
     const refs = { ...reconnectRefs(), isReconnect: false };
     const { setMessages, apply } = deferredSetMessages([{ id: 'a', role: 'assistant', contentSegments: [] } as MessageRecord]);
-    handleToolCalls({ assistantMessageId: 'a', toolCalls: [{ id: 't1', name: 'bash', args: {} }], finishReason: undefined, refs, setMessages });
+    handleToolCalls({ assistantMessageId: 'a', toolCalls: [{ id: 't1', name: 'bash', args: {} }], refs, setMessages });
     handleTextContent({ assistantMessageId: 'a', content: 'after', finishReason: undefined, refs, setMessages });
     const [msg] = apply();
     const order = (type: string) => (msg.contentSegments as { type: string; order: number }[]).find((s) => s.type === type)!.order;

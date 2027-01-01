@@ -6,22 +6,6 @@
  * snapshots that id and, on the subsequent `steering_delivered` event,
  * filters the assistant message's content segments to keep only those
  * whose `order <= boundary`.
- *
- * Pure helpers extracted from `useChatMessages.ts` so the boundary read,
- * the destructive-filter guard and the filter itself can be
- * regression-tested without mounting the hook:
- *
- *   • `computeSteeringBoundary` — read `_eventId` (numeric or coerced
- *     numeric string), fall back to the local counter when absent.
- *   • `shouldSkipSteeringRollback` — true when a non-positive, NaN, or
- *     null boundary would wipe every segment if applied. Real segment
- *     orders are always positive integers, so any other boundary is a
- *     "no rollback" signal.
- *   • `keepSegmentsThrough`, the filter.
- *
- * The first two are called from the primary stream's `steering_delivered`
- * handler AND the secondary stream's `steering_accepted` handler. Keeping
- * them pure means the two call sites cannot drift.
  */
 import type { ContentSegment } from '@/types/chat';
 import { splitTextAt } from './textChunks';

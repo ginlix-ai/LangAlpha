@@ -18,6 +18,7 @@ import {
   returnedTaskInstruction,
   type DeliveredInstruction,
 } from './liveEventHandlers';
+import { taskContextNotice } from '../../hooks/utils/contextWindowEvent';
 import { countToolCalls } from './subagentMetrics';
 import { countDeferredCalls, splitDeferred } from './deferredRuns';
 import { createSubagentHistoryStore } from './historyStore';
@@ -187,33 +188,18 @@ export function projectSubagentHistory(
         }
       } else if (eventType === 'context_window') {
         // Embed notification as content segment in the assistant message
-        const action = event.action;
-        if (action === 'token_usage') {
+        if (event.action === 'token_usage') {
           tempTokenUsage = accumulateTokenUsage(tempTokenUsage, extractTokenUsageDelta(event));
         } else {
-          let text;
-          let detail: string | undefined;
-          if (action === 'summarize' && event.signal === 'complete') {
-            text = rt.t('chatView:chat.compactedNotification', { from: event.original_message_count });
-            detail = (event.summary_text as string | undefined) || undefined;
-          } else if (action === 'offload' && event.signal === 'complete') {
-            const args = event.offloaded_args || 0;
-            const reads = event.offloaded_reads || 0;
-            if (args > 0 && reads > 0) text = rt.t('chatView:chat.offloadedNotification', { args, reads });
-            else if (reads > 0) text = rt.t('chatView:chat.offloadedReadsNotification', { count: reads });
-            else if (args > 0) text = rt.t('chatView:chat.offloadedArgsNotification', { count: args });
-          }
-          if (text) {
+          const notice = taskContextNotice(event, rt.t);
+          if (notice) {
             const taskRefsLocal = tempSubagentStateRefs[taskId];
             const order = ++taskRefsLocal.contentOrderCounterRef.current;
             // Find the last assistant message and append notification segment
             const msgIdx = taskRefsLocal.messages.findLastIndex((m) => m.role === 'assistant');
             if (msgIdx !== -1) {
-              const taskMsg = taskRefsLocal.messages[msgIdx];
-              if (taskMsg.role === 'assistant') {
-                const aMsg = taskMsg as AssistantMessage;
-                taskRefsLocal.messages[msgIdx] = { ...aMsg, contentSegments: [...(aMsg.contentSegments || []), { type: 'notification' as const, content: text, order, detail }] };
-              }
+              const aMsg = taskRefsLocal.messages[msgIdx] as unknown as AssistantMessage;
+              taskRefsLocal.messages[msgIdx] = { ...aMsg, contentSegments: [...(aMsg.contentSegments || []), { type: 'notification' as const, content: notice.text, order, detail: notice.detail }] };
             }
           }
         }
@@ -253,31 +239,29 @@ export function projectSubagentHistory(
       return m;
     });
 
-    // Get task metadata from stored history
-    const taskMetadata = subagentHistoryByTaskId.get(taskId);
     // A child-only replay omits the run that originally named its owner.
-    const ownerTaskId = taskMetadata?.ownerTaskId ?? rt.subagentHistory.get().entries[taskId]?.ownerTaskId;
+    const ownerTaskId = subagentHistory.ownerTaskId ?? rt.subagentHistory.get().entries[taskId]?.ownerTaskId;
 
     // Stored so it can be used when the user explicitly opens the subagent
     // card from the main chat view. We do NOT create the floating card here.
     projected[taskId] = {
       taskId,
-      description: taskMetadata?.description || '',
-      prompt: taskMetadata?.prompt || taskMetadata?.description || '',
-      type: workflowRun ? WORKFLOW_TASK_TYPE : taskMetadata?.type || DEFAULT_SUBAGENT_TYPE,
+      description: subagentHistory.description || '',
+      prompt: subagentHistory.prompt || subagentHistory.description || '',
+      type: workflowRun ? WORKFLOW_TASK_TYPE : subagentHistory.type || DEFAULT_SUBAGENT_TYPE,
       messages: finalMessages,
       // Prefer the backend-stamped real status. Absent metadata must
       // NOT read as settled — closure is positive-only, so fall back
       // to 'running' and let /status reconciliation settle it.
-      status: taskMetadata?.status || 'running',
-      error: taskMetadata?.error,
-      errorType: taskMetadata?.errorType,
+      status: subagentHistory.status || 'running',
+      error: subagentHistory.error,
+      errorType: subagentHistory.errorType,
       toolCalls: countToolCalls(finalMessages) + countDeferredCalls(deferred),
       tokenUsage: tempTokenUsage,
       ...(deferred.length ? { deferred } : {}),
       currentTool: '',
-      projectedRunStartedMs: taskMetadata?.projectedRunStartedMs,
-      lastActivityMs: taskMetadata?.lastActivityMs,
+      projectedRunStartedMs: subagentHistory.projectedRunStartedMs,
+      lastActivityMs: subagentHistory.lastActivityMs,
       ...(workflowRun ? { workflowRun } : {}),
       ...(ownerTaskId ? { ownerTaskId } : {}),
     };

@@ -30,13 +30,14 @@ import type { HtmlWidgetData } from '../../hooks/utils/types';
 import {
   ZERO_USAGE, extractTokenUsageDelta, accumulateTokenUsage,
 } from '../../utils/tokenUsage';
+import { markSteeredResumeCards } from '../history/resumeSettlement';
 import { computeSteeringBoundary, keepSegmentsThrough, shouldSkipSteeringRollback } from './steeringRollback';
 import { foldSteeringDelivery, steeringDeliveredEntries, withContinuation } from './steeringDelivery';
 import {
   buildModelFallbackSegment, appendNotificationSegmentOnce,
   isWorkspaceChangingToolSuccess, mapToolCallIdToAgentId,
 } from '../../hooks/utils/messageFinalizers';
-import { handleContextWindowEvent } from '../../hooks/utils/contextWindowEvent';
+import { handleContextWindowEvent, taskContextNotice } from '../../hooks/utils/contextWindowEvent';
 import { withServerTotals } from '../tokenUsage';
 import { BUSY_REPLY_KEYS, isBusyCode } from '../../hooks/utils/forkRefusal';
 import {
@@ -625,21 +626,9 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         // token_usage is handled and returned above; this branch is now
         // for summarize / offload / future actions only.
         if (taskId) {
-          const action = event.action;
-          let text;
-          let detail: string | undefined;
-          if (action === 'summarize' && event.signal === 'complete') {
-            text = rt.t('chatView:chat.compactedNotification', { from: event.original_message_count });
-            detail = (event.summary_text as string | undefined) || undefined;
-          } else if (action === 'offload' && event.signal === 'complete') {
-            const args = event.offloaded_args || 0;
-            const reads = event.offloaded_reads || 0;
-            if (args > 0 && reads > 0) text = rt.t('chatView:chat.offloadedNotification', { args, reads });
-            else if (reads > 0) text = rt.t('chatView:chat.offloadedReadsNotification', { count: reads });
-            else if (args > 0) text = rt.t('chatView:chat.offloadedArgsNotification', { count: args });
-          }
-          if (text) {
-            appendTaskNotification(taskId, text, detail);
+          const notice = taskContextNotice(event, rt.t);
+          if (notice) {
+            appendTaskNotification(taskId, notice.text, notice.detail);
           }
         }
         return;
@@ -1165,20 +1154,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
             rt.updateSubagentCard(agentId, { steeringMessage: prompt || payload.description });
           }
           // Update inline card to show "Updated" instead of "Resumed"
-          rt.setMessages(prev => prev.map(msg => {
-            if (msg.role !== 'assistant') return msg;
-            const aMsg = msg as AssistantMessage;
-            if (!aMsg.subagentTasks) return msg;
-            let changed = false;
-            const newTasks = { ...aMsg.subagentTasks };
-            for (const [tcId, task] of Object.entries(newTasks)) {
-              if (task.resumeTargetId === agentId && task.action === 'resume') {
-                newTasks[tcId] = { ...task, action: 'update' };
-                changed = true;
-              }
-            }
-            return changed ? { ...aMsg, subagentTasks: newTasks } : msg;
-          }));
+          rt.setMessages((prev) => markSteeredResumeCards(prev, new Set([agentId])));
         }
       }
       return;
@@ -1188,7 +1164,6 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       handleToolCalls({
         assistantMessageId,
         toolCalls: (event.tool_calls || []) as unknown as Record<string, unknown>[],
-        finishReason: event.finish_reason,
         earlyEnd: event.early_end,
         refs,
         setMessages: setMessagesForHandlers,

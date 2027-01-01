@@ -37,7 +37,7 @@ function stream() {
     chunk: (args: string, extra: Record<string, unknown> = {}) =>
       handleToolCallChunks({ assistantMessageId: 'a1', chunks: [{ index: 0, args, ...extra }], setMessages }),
     land: (id: string, name = 'ShowWidget') => handleToolCalls({
-      assistantMessageId: 'a1', toolCalls: [{ id, name, args: JSON.parse(ARGS) }], finishReason: 'tool_calls', refs, setMessages,
+      assistantMessageId: 'a1', toolCalls: [{ id, name, args: JSON.parse(ARGS) }], refs, setMessages,
     }),
     artifact: (id: string) => handleHtmlWidget({
       assistantMessageId: 'a1', artifactType: 'html_widget', artifactId: id,

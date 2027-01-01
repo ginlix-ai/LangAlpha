@@ -8,6 +8,7 @@
 import type { AssistantMessage } from '@/types/chat';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
 import { interruptCardType, setCardStatus } from './buckets';
+import { secretaryActionCard, startQuestionCard, userQuestionCard, workspaceCard } from './requestCards';
 import { handoffCard } from './handoffCard';
 import { buildCreditPauseState } from './creditPauseCard';
 import { isToolApprovalInterrupt, toolApprovalCards } from './toolApprovalCard';
@@ -57,14 +58,7 @@ export function projectLiveInterrupt(
         contentSegments: appendCardSegment(msg.contentSegments, { type: 'user_question', questionId, order }),
         userQuestions: {
           ...(msg.userQuestions || {}),
-          [questionId]: {
-            question: questionData.question,
-            options: questionData.options || [],
-            allow_multiple: questionData.allow_multiple || false,
-            interruptId: event.interrupt_id,
-            status: 'pending',
-            answer: null,
-          },
+          [questionId]: userQuestionCard(questionData, event.interrupt_id),
         },
         isStreaming: false,
       }; })
@@ -88,12 +82,7 @@ export function projectLiveInterrupt(
         contentSegments: appendCardSegment(msg.contentSegments, { type: 'create_workspace', proposalId, order }),
         workspaceProposals: {
           ...(msg.workspaceProposals || {}),
-          [proposalId]: {
-            workspace_name: proposalData.workspace_name,
-            workspace_description: proposalData.workspace_description,
-            interruptId: event.interrupt_id,
-            status: 'pending',
-          },
+          [proposalId]: workspaceCard(proposalData, event.interrupt_id),
         },
         isStreaming: false,
       }; })
@@ -117,12 +106,7 @@ export function projectLiveInterrupt(
         contentSegments: appendCardSegment(msg.contentSegments, { type: 'start_question', proposalId, order }),
         questionProposals: {
           ...(msg.questionProposals || {}),
-          [proposalId]: {
-            workspace_id: proposalData.workspace_id,
-            question: proposalData.question,
-            interruptId: event.interrupt_id,
-            status: 'pending',
-          },
+          [proposalId]: startQuestionCard(proposalData, event.interrupt_id),
         },
         isStreaming: false,
       }; })
@@ -171,14 +155,7 @@ export function projectLiveInterrupt(
         contentSegments: appendCardSegment(msg.contentSegments, { type: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread', proposalId, order }),
         secretaryActionProposals: {
           ...(msg.secretaryActionProposals || {}),
-          [proposalId]: {
-            actionType: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread',
-            workspace_id: proposalData.workspace_id,
-            workspace_name: proposalData.workspace_name,
-            thread_id: proposalData.thread_id,
-            interruptId: event.interrupt_id,
-            status: 'pending',
-          },
+          [proposalId]: secretaryActionCard(actionType, proposalData, event.interrupt_id),
         },
         isStreaming: false,
       }; })

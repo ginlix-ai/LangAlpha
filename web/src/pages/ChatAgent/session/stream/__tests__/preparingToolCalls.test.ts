@@ -39,7 +39,7 @@ function mainStream() {
   } as StreamRefs;
   return {
     chunks: (...chunks: ReturnType<typeof chunk>[]) => handleToolCallChunks({ assistantMessageId: 'a1', chunks, setMessages }),
-    land: (id: string) => handleToolCalls({ assistantMessageId: 'a1', toolCalls: [call(id)], finishReason: 'tool_calls', refs, setMessages }),
+    land: (id: string) => handleToolCalls({ assistantMessageId: 'a1', toolCalls: [call(id)], refs, setMessages }),
     finish: (finishReason: string) => handleTextContent({ assistantMessageId: 'a1', content: '', finishReason, refs, setMessages }),
     end: (settle: (msg: MessageRecord) => MessageRecord) => setMessages((prev) => prev.map(settle)),
     list: () => messages,

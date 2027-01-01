@@ -101,10 +101,6 @@ function entryAfter(a: string, b: string): boolean {
   return (aMin || 0) > (bMin || 0);
 }
 
-function taskIdFromLane(lane: string): string | null {
-  return taskIdFromAgentId(lane) || null;
-}
-
 export class ThreadStreamMux {
   private runs = new Map<string, RunChannel>();
   private sink: ThreadMuxSink | null = null;
@@ -186,7 +182,7 @@ export class ThreadStreamMux {
     const ids = new Set<string>();
     for (const chan of this.runs.values()) {
       if (chan.closed) continue;
-      const taskId = taskIdFromLane(chan.lane);
+      const taskId = taskIdFromAgentId(chan.lane);
       if (taskId) ids.add(taskId);
     }
     return ids;
@@ -358,7 +354,7 @@ export class ThreadStreamMux {
       chan.cursor = entryId;
       return; // foreground POST owns the main lane
     }
-    const taskId = taskIdFromLane(chan.lane);
+    const taskId = taskIdFromAgentId(chan.lane);
     if (!taskId) {
       chan.cursor = entryId;
       return;
@@ -424,7 +420,7 @@ export class ThreadStreamMux {
       if (typeof data.started === 'number') chan.startedAt = data.started;
       this.beginReplay(chan);
       if (chan.startedAt) this.reportRun(chan, { startedAtMs: chan.startedAt });
-      const taskId = taskIdFromLane(chan.lane);
+      const taskId = taskIdFromAgentId(chan.lane);
       if (taskId && !chan.drain) {
         try {
           this.sink?.onTaskRunOpened(taskId);
@@ -491,7 +487,7 @@ export class ThreadStreamMux {
         chan.closed = true;
         if (typeof data.outcome === 'string') chan.outcome = data.outcome;
         if (typeof data.finished === 'number') chan.finishedAt = data.finished;
-        const taskId = taskIdFromLane(chan.lane);
+        const taskId = taskIdFromAgentId(chan.lane);
         if (!taskId) {
           if (chan.lane !== 'main') return;
           try {
@@ -544,7 +540,7 @@ export class ThreadStreamMux {
   /** File what the server declared of a task run with the sink, keyed by
    * the run: a predecessor's frames can only ever describe the predecessor. */
   private reportRun(chan: RunChannel, facts: TaskRunFacts): void {
-    const taskId = taskIdFromLane(chan.lane);
+    const taskId = taskIdFromAgentId(chan.lane);
     if (!taskId) return;
     try {
       this.sink?.onTaskRun?.(taskId, chan.runId, facts);

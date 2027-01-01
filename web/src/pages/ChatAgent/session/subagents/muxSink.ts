@@ -20,11 +20,6 @@ import { isTaskAgentId, taskIdFromAgentId } from '../../utils/agentId';
 import type { SSEEvent } from '../types';
 import type { SubagentRuntime } from '../runtime';
 
-/**
- * Helper to get taskId from event.
- * Routes subagent events to the correct task based on agent ID mapping.
- * Defined at hook level so it can be shared between handleSendMessage and reconnectToStream.
- */
 export function getTaskIdFromEvent(event: SSEEvent): string | null {
   // With task:{task_id} format, the task ID is embedded in the agent field.
   // e.g., agent = "task:pkyRHQ" → taskId = "task:pkyRHQ"

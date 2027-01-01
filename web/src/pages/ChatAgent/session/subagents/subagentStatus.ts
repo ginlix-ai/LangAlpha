@@ -159,9 +159,7 @@ export function deriveSubagentStatus(agent: {
   messages?: unknown[];
 }): SubagentDisplayStatus {
   const status = agent.status;
-  if (status === 'completed' || status === 'cancelled' || status === 'error') {
-    return status;
-  }
+  if (isTerminalStatus(status)) return status;
   if (status === 'active' || status === 'running') return 'active';
   // Explicit 'initializing' and missing/legacy status share the same rule:
   // promote to 'active' once any content has streamed, else hold 'initializing'.

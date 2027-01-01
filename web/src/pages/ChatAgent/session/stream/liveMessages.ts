@@ -1,4 +1,5 @@
 import { useEffect, useState, type SetStateAction } from 'react';
+import { createValueStore } from '@/lib/valueStore';
 import { createFrameQueue } from './frameQueue';
 
 /**
@@ -31,33 +32,22 @@ export interface LiveTranscript<T> extends LiveMessages<T> {
 }
 
 export function createLiveTranscript<T extends readonly unknown[]>(initial: T, commit: (value: T) => void): LiveTranscript<T> {
-  let value = initial;
-  const listeners = new Set<() => void>();
-  const publish = (next: T) => {
-    if (Object.is(next, value)) return;
-    value = next;
-    for (const listener of [...listeners]) listener();
-  };
-  const chunks = createFrameQueue<T>((update) => publish(update(value)));
+  const store = createValueStore(initial);
+  const chunks = createFrameQueue<T>((update) => store.set(update(store.get())));
   return {
-    get: () => value,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    get: store.get,
+    subscribe: store.subscribe,
     queue: chunks.queue,
     flush: chunks.flush,
     dispose: chunks.cancel,
     write: (next) => {
       if (typeof next === 'function') {
         chunks.flush();
-        next = next(value);
+        next = next(store.get());
       } else {
         chunks.cancel();
       }
-      publish(next);
+      store.set(next);
       commit(next);
     },
   };

@@ -15,6 +15,7 @@
  * and the token that refuses the landing of a page a reload, a thread switch
  * or a fork overtook.
  */
+import { createEmitter } from '@/lib/emitter';
 import { scrollMemory } from '@/lib/scrollMemory';
 import type { HistoryCarry, LoadedHistoryPage, OlderHistoryPage } from './olderPages';
 import {
@@ -96,14 +97,14 @@ export function createHistoryWindow() {
   let token = 0;
   let inflight: AbortController | null = null;
   let shown: HistoryWindowSnapshot = Object.freeze({ status: 'end', aligned: false, hasAhead: false });
-  const listeners = new Set<() => void>();
+  const emitter = createEmitter();
 
   const publish = () => {
     const status = held && (base === 'idle' || base === 'failed') ? 'held' : base;
     const hasAhead = ahead !== null;
     if (status === shown.status && aligned === shown.aligned && hasAhead === shown.hasAhead) return;
     shown = Object.freeze({ status, aligned, hasAhead });
-    for (const listener of listeners) listener();
+    emitter.emit();
   };
   // Stops the page in flight and refuses its landing, and drops a page held
   // ahead, which was replayed against the transcript this overtakes.
@@ -115,12 +116,7 @@ export function createHistoryWindow() {
   };
 
   return {
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: emitter.subscribe,
     snapshot: (): HistoryWindowSnapshot => shown,
 
     /** The page for the newest load of `tid`: what fills this screen, or for a

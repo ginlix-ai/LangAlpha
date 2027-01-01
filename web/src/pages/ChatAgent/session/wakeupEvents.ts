@@ -12,13 +12,9 @@ import type { DeliveredNotice } from '@/types/sse';
 import type { WakeNotice, Wakeup } from '@/types/wakeups';
 import { createWakeupMessage } from '../hooks/utils/messageHelpers';
 import { legacyTargetReader, packNoticeFields } from '../utils/wakeupKinds';
-import { quietArg, wakeupArgListed } from './wakeupArgs';
+import { isRecord, quietArg, wakeupArgListed } from './wakeupArgs';
 
 export const SCHEDULE_WAKEUP = 'schedule_wakeup';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function asNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;

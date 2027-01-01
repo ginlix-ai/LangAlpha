@@ -6,7 +6,6 @@ import {
   createWorkflowRunState,
   deriveChildIdentity,
   isWorkflowRunTerminal,
-  resolveWorkflowRun,
   workflowRunDisplayStatus,
   type WorkflowRunState,
 } from '../workflowRunState';
@@ -173,16 +172,6 @@ describe('workflowRunDisplayStatus', () => {
     expect(workflowRunDisplayStatus('completed')).toBe('completed');
     expect(workflowRunDisplayStatus('failed')).toBe('error');
     expect(workflowRunDisplayStatus('cancelled')).toBe('cancelled');
-  });
-});
-
-describe('resolveWorkflowRun', () => {
-  it('prefers the live card state and falls back to history', () => {
-    const live = createWorkflowRunState({ name: 'live' });
-    const hist = createWorkflowRunState({ name: 'hist' });
-    expect(resolveWorkflowRun(live, hist)).toBe(live);
-    expect(resolveWorkflowRun(undefined, hist)).toBe(hist);
-    expect(resolveWorkflowRun(undefined, undefined)).toBeUndefined();
   });
 });
 

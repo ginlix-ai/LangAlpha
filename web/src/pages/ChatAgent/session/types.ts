@@ -10,7 +10,7 @@ import type { ActionRequest, ToolCallData } from '@/types/sse';
 import type { ReportSource, Speed } from '@/types/api';
 import type { SubagentTokenUsage } from '../utils/tokenUsage';
 import type { DecisionTarget } from './interrupts/toolApprovalCard';
-import type { StreamRefs, UpdateSubagentCard } from './streamRefs';
+import type { StreamRefs, TaskRefs, UpdateSubagentCard } from './streamRefs';
 import type { RetryNotice } from './stream/autoRetry';
 import type { NextSummary, ThreadTokenTotals } from '../utils/api/messages';
 import type { TokenUsage } from './tokenUsage';
@@ -305,18 +305,6 @@ interface SubagentHistoryEntry {
   /** Owning workflow run's agent id, present only for a workflow child —
    *  such tasks are hidden from the sidebar and reached via the run's card. */
   ownerTaskId?: string;
-}
-
-/** Per-task ref state used by stream handlers.
- *  messages is Record<string, unknown>[] to match the handler module's MessageRecord type. */
-interface TaskRefs {
-  contentOrderCounterRef: { current: number };
-  currentReasoningIdRef: { current: string | null };
-  currentToolCallIdRef: { current: string | null };
-  messages: Record<string, unknown>[];
-  runIndex: number;
-  /** Live accumulator for a workflow run task's workflow_lifecycle reducer. */
-  workflowRun?: import('./subagents/workflowRunState').WorkflowRunState;
 }
 
 /** History interrupt info stored during replay. */
