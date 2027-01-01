@@ -199,12 +199,26 @@ async def test_a_worker_on_the_previous_pin_keeps_its_copy(env):
 
 
 @pytest.mark.needs_host("loopback")
-async def test_without_curl_a_remote_install_never_downloads_on_the_worker(env, monkeypatch):
+async def test_without_a_downloader_a_remote_install_never_downloads_on_the_worker(env, monkeypatch):
     pin = env.publish("1.0.0", V1)
     monkeypatch.setattr(cli_install, "backend_copy", lambda *a, **kw: pytest.fail("worker download"))
-    with pytest.raises(CliInstallError, match="no curl"):
-        await env.ensure(pin, env.link(env.without("curl")))
+    with pytest.raises(CliInstallError, match="no curl or wget"):
+        await env.ensure(pin, env.link(env.without("curl", "wget")))
     assert env.downloads() == 0 and not LocalSftp.sent
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.skipif(shutil.which("wget") is None, reason="needs wget")
+async def test_wget_alone_installs_only_a_verified_release_on_the_computer(env, monkeypatch):
+    pin = env.publish("1.0.0", V1)
+    monkeypatch.setattr(cli_install, "backend_copy", lambda *a, **kw: pytest.fail("worker download"))
+    link = env.link(env.without("curl"))
+    env.publish("1.0.0", V2)
+    with pytest.raises(CliInstallError, match="pinned SHA-256"):
+        await env.ensure(pin, link)
+    env.publish("1.0.0", V1)
+    assert Path(await env.ensure(pin, link)).read_bytes() == V1
+    assert not LocalSftp.sent
 
 
 @pytest.mark.needs_host("loopback")
