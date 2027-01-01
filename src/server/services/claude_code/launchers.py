@@ -12,7 +12,7 @@ import asyncio
 import logging
 from contextlib import AsyncExitStack
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from harness.agent.claude_code.launcher import Credential, Launcher, LocalLauncher
 from harness.agent.claude_code.machine_token import token_name
@@ -29,13 +29,13 @@ from src.server.models.computer import ComputerStatus
 from src.server.services.oauth_signin import OAuthRefusal
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.ssh_computer_info import tunnels_for
-from src.server.services.ssh_computers import is_own_computer
+from src.server.services.ssh_computers import is_own_computer, machine_id
 
 from .checks import Held
 from .cli_slots import computer_cli_slot
 from .flow import MACHINE_IO_S
 from .hosted import OnOwn, Refused, cli_placement, cloud_runs_in, local_execution, runs_off_computer, saved_token_runs, tier_refusal
-from .machine import RUNS_CLI, ComputerToken, relay_machine
+from .machine import RUNS_CLI, ComputerToken, relay_allowed, relay_machine
 from .plan import UserPlan
 from .saved import refusal_stamp, refuse, stored_row
 from .setup_token import ExchangeTarget
@@ -103,23 +103,27 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
     stack.enter_context(attach_only())
     computers = await get_computers_for_user(user_id)
     candidates = []
-    if cloud_runs_in() == "sandbox":
+    cloud = cloud_runs_in() == "sandbox"
+    if cloud:
         candidates.extend(
             c for c in computers if c["kind"] in RECREATABLE_KINDS and c["status"] == ComputerStatus.RUNNING
-            and c.get("provider_ref") and not tier_refusal(c)
+            and c.get("provider_ref")
         )
     own = [c for c in computers if is_own_computer(c)]
     tunnels = None
     setup_failed = full = False
     for computer in [*candidates, *own]:
         cid = str(computer["computer_id"])
+        personal = is_own_computer(computer)
         async with AsyncExitStack() as attempt:
             try:
-                if is_own_computer(computer):
+                if personal:
                     if tunnels is None:
                         tunnels = await tunnels_for(user_id, own) or {}
                     machine = await relay_machine(computer, tunnels, background=not install)
                 else:
+                    if tier_refusal(computer):
+                        continue
                     machine = await _sandbox_machine(computer, attempt)
             except Exception as exc:
                 logger.info("[claude_code] cannot reach computer_id=%s for check: %s", cid, type(exc).__name__)
@@ -135,6 +139,8 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                 # A code works once. Secure capacity for the check before
                 # spending it. The launcher must not take a second slot.
                 await attempt.enter_async_context(computer_cli_slot(cid, BACKGROUND_CLI_SLOT_WAIT_S))
+                if personal and not await attempt.enter_async_context(relay_allowed(cast(Link, link), cid)):
+                    continue
             except SlotWaitTimeout:
                 full = True
                 continue
@@ -143,8 +149,8 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
                 logger.info("[claude_code] cannot prepare computer_id=%s for check: %s", cid, type(exc).__name__)
                 continue
             await stack.enter_async_context(attempt.pop_all())
-            ssh_id = computer["provider_ref"] if is_own_computer(computer) else None
-            return launcher, ExchangeTarget(link, ssh_id)
+            ssh_id = machine_id(computer) if personal else None
+            return launcher, ExchangeTarget(link, ssh_id, cid)
     if full:
         raise OAuthRefusal(
             503, "check_busy", "All available computers are busy with Claude Code. Try again shortly.", retryable=True,
@@ -152,6 +158,11 @@ async def saved_check_launcher(user_id: str, stack: AsyncExitStack, *, install: 
     if setup_failed:
         raise OAuthRefusal(
             503, "cli_unavailable", "Claude Code could not be set up on this computer. Try again.", retryable=True,
+        )
+    if not cloud:
+        raise OAuthRefusal(
+            503, "no_own_check_computer", "Connect a computer of your own without a separate setup token, then try again.",
+            retryable=True,
         )
     raise OAuthRefusal(
         503, "no_check_computer",

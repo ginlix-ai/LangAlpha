@@ -36,7 +36,7 @@ from src.utils.cache.redis_cache import get_cache_client
 
 from . import setup_token
 from .checks import CHECK_CLEANUP_S, CHECK_S, MARGIN_S, Held, holds, require_works
-from .setup_token import PendingSignIn
+from .setup_token import MINT_S, PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Launcher
@@ -48,8 +48,6 @@ logger = logging.getLogger(__name__)
 TOKEN_LIFETIME = timedelta(days=365)
 #: How long a finished sign-in still answers a second paste of its code.
 SAVED_MARKER_TTL_S = 120
-#: The whole code exchange, which httpx bounds only per phase.
-MINT_S = 30
 #: The longest a dial, a write to or a removal from a machine may take, and a
 #: removal of the saved token.
 MACHINE_IO_S = 30
@@ -207,18 +205,23 @@ async def _mint(home: TokenHome, raw: str, target: setup_token.ExchangeTarget | 
     ends it.
     """
     flow, who = home.sign_in, home.who
+    pending = await flow.pending(raw)
+    if pending is None:
+        return None
+    stored, verifier, state, code = pending
     try:
-        stored, verifier, state = await flow.read()
-    except OAuthRefusal:
-        if await flow.saved(raw):
-            return None
-        raise
-    code = flow.code(raw, state)
-    # Another exchange can have been limited while this one readied its computer.
-    await flow.require_ready()
-    try:
-        async with asyncio.timeout(MINT_S):
-            minted = await setup_token.mint(code, state, verifier, target=target)
+        minted = await setup_token.mint(code, state, verifier, target=target)
+    except setup_token.ExchangeRuntimeError:
+        raise OAuthRefusal(
+            503, "exchange_runtime", "This computer needs Python and HTTPX for sign-in. You can paste a setup token instead.",
+            retryable=True,
+        ) from None
+    except setup_token.ExchangeIncomplete:
+        await flow.claim(stored)
+        raise OAuthRefusal(
+            503, "exchange_incomplete", "The connection dropped and Claude may have used the code. Sign in again.",
+            retryable=False,
+        ) from None
     except setup_token.UnexpectedGrant:
         await flow.claim(stored)
         logger.error(f"[claude_code] sign-in got an unexpected grant for {who}")
@@ -277,7 +280,8 @@ async def finish_sign_in[S: BaseModel](home: TokenHome[S], raw: str) -> S:
     The home is readied before the code is spent, so a machine that is off
     leaves the sign-in standing for another try.
     """
-    await home.sign_in.require_ready()
+    if await home.sign_in.pending(raw) is None:
+        return await home.current()
     async with (
         home.ready() as target,
         changing(home.lock, hold_s=MINT_S + CHECK_S + CHECK_CLEANUP_S + home.place_s) as held,

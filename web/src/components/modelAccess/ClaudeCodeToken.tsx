@@ -14,6 +14,7 @@ import { apiErrorStatus } from '@/api/errors';
 import { readOAuthError } from '@/api/oauth';
 import { useClaudeCodeComputers, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { CLAUDE_CODE, CLAUDE_CODE_CONNECTION, CLAUDE_CODE_DOCS, CLAUDE_CODE_UNRUNNABLE } from '@/lib/claudeCode';
+import { checkComputerErrorKey } from '@/lib/claudeCodePlan';
 import { cn } from '@/lib/utils';
 import { countdown } from './countdown';
 import { ProviderTitle } from './KeyProviderPicker';
@@ -37,7 +38,7 @@ const WORDED = {
   ]),
   'models:modelAccess.claudeCode.signIn': new Set([
     'unavailable', 'redis_unavailable', 'code_missing', 'invalid_callback_input', 'state_mismatch', 'no_pending_flow',
-    'code_rejected', 'check_unavailable', 'check_unavailable_spent', 'token_rejected', 'unexpected_grant', 'check_in_progress',
+    'exchange_runtime', 'exchange_incomplete', 'code_rejected', 'check_unavailable', 'check_unavailable_spent', 'token_rejected', 'unexpected_grant', 'check_in_progress',
     'computer_not_found', 'cli_unavailable', 'needs_perl', 'computer_unsupported', 'write_failed_spent',
   ]),
 };
@@ -54,8 +55,8 @@ const refusalOf = (err: unknown): Refusal => {
 };
 
 function say(t: (key: string) => string, scope: keyof typeof WORDED, r: Refusal): string {
-  if (r.code === 'check_busy') return t('models:modelAccess.claudeCode.checkBusy');
-  if (r.code === 'no_check_computer') return t('models:modelAccess.claudeCode.noCheckComputer');
+  const computerError = checkComputerErrorKey(r.code);
+  if (computerError) return t(computerError);
   if (r.code === 'policy_blocked') return t('models:modelAccess.claudeCode.computer.policyBlocked');
   const worded = WORDED[scope];
   const code = !r.retryable && worded.has(`${r.code}_spent`) ? `${r.code}_spent` : r.code;

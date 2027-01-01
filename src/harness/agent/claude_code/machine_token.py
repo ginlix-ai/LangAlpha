@@ -123,7 +123,7 @@ def exchange_command(script: str, url: str, *, ssh_id: str | None) -> str:
     if ssh_id is None:
         return f"exec python3 {args} 2>/dev/null"
     select = f'D="$HOME/{COMPUTERS}/"{shlex.quote(ssh_id)}\n{RUNS_ON_SH}'
-    command = select + f'[ -n "$r" ] && exec "$r/venv/bin/python" {args}'
+    command = select + f'[ -n "$r" ] || exit 127; exec "$r/venv/bin/python" {args}'
     return f"exec bash --noprofile --norc -c {word(command)} 2>/dev/null"
 
 

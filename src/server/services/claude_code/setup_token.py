@@ -13,6 +13,7 @@ It asks for inference alone, on the CLI's authorize host, for a year.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
+from redis.exceptions import RedisError
 
 from src.llms.claude_code import is_token_text
 from src.server.services.claude_code.hosted import local_execution
@@ -48,6 +50,8 @@ LIFETIME_S = 31_536_000
 MIN_LIFETIME_S = 360 * 86_400
 #: How long a sign-in waits for its code.
 SIGN_IN_TTL_S = 600
+#: Includes opening the channel and starting Python on a remote computer.
+MINT_S = 30
 TOKEN_MAX_CHARS = 1024
 
 
@@ -129,64 +133,100 @@ class ExchangeTarget:
 
     link: ShellLink
     ssh_id: str | None = None
+    computer_id: str | None = None
 
 
-# Read one line because some providers cannot close stdin. Send only the
-# status and cooldown on refusal. A provider error may quote the request.
+class ExchangeIncomplete(httpx.TransportError):
+    """The computer may have spent the code, but no complete answer arrived."""
+
+
+class ExchangeRuntimeError(httpx.TransportError):
+    """The computer lacks the interpreter or HTTPX. No request was made."""
+
+
+# One line in each direction. An error body can quote the request, so
+# only the status and cooldown leave the computer on refusal. A full line
+# is authoritative even if the provider loses the process exit status.
 _EXCHANGE = """
 import asyncio, json, signal, sys
-import httpx
+try:
+    import httpx
+except ImportError:
+    sys.exit(78)
 
 async def exchange():
     body = json.loads(sys.stdin.buffer.readline())
-    async with httpx.AsyncClient(timeout=25) as client:
+    async with httpx.AsyncClient(timeout=15) as client:
         async with client.stream("POST", sys.argv[1], json=body) as response:
             status = response.status_code
             retry = response.headers.get("Retry-After") if status == 429 else None
-            print("langalpha-grant", json.dumps([status, retry]), flush=True)
+            grant = None
             if response.is_success:
+                data = bytearray()
                 async for chunk in response.aiter_bytes():
-                    sys.stdout.buffer.write(chunk)
+                    data.extend(chunk)
+                    if len(data) > 65536:
+                        sys.exit(1)
+                grant = json.loads(data)
+                if isinstance(grant, dict):
+                    grant.pop("refresh_token", None)
+            print("langalpha-grant", json.dumps([status, retry, grant]), flush=True)
 
-signal.alarm(25)
-asyncio.run(exchange())
+signal.alarm(20)
+try:
+    asyncio.run(exchange())
+except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError):
+    sys.exit(75)
 """
 
 
+def _grant_response(frame: bytearray) -> httpx.Response:
+    status, retry, grant = json.loads(frame)
+    if not isinstance(status, int) or not 200 <= status < 600:
+        raise ValueError
+    headers = {"Retry-After": retry} if status == 429 and isinstance(retry, str) and retry.isascii() else {}
+    content = json.dumps(grant).encode() if status < 300 else b""
+    return httpx.Response(status, headers=headers, content=content, request=httpx.Request("POST", TOKEN_URL))
+
+
 async def _remote_request(target: ExchangeTarget, body: dict) -> httpx.Response:
-    """Exchange once on the check's machine. Only stdin carries the code and verifier."""
+    """Exchange once. Only stdin carries the code and verifier."""
     from harness.agent.claude_code.machine_token import STREAM_BOOT, exchange_command
 
     command = exchange_command(_EXCHANGE, TOKEN_URL, ssh_id=target.ssh_id)
+    sent = False
     try:
-        async with target.link.cli_hold(5) as hold:
+        async with asyncio.timeout(MINT_S), target.link.cli_hold(5) as hold:
             process = await hold.start(STREAM_BOOT)
             try:
                 process.stdin.write(command.encode() + b"\n" + json.dumps(body).encode() + b"\n")
+                sent = True
                 await process.stdin.drain()
                 out = bytearray()
                 while chunk := await process.stdout.read(16384):
                     out.extend(chunk)
                     if len(out) > 65536:
                         raise ValueError
+                    # A login shell can print a banner before the frame.
+                    _, marker, frame = out.partition(b"langalpha-grant ")
+                    if marker and b"\n" in frame:
+                        return _grant_response(frame.partition(b"\n")[0])
                 await process.wait_closed()
-                if process.exit_status != 0 or process.exit_signal is not None:
-                    raise OSError
+                exit_code = process.exit_status
             finally:
                 process.close()
-        # Ignore the login shell's banner.
-        _, marker, frame = bytes(out).partition(b"langalpha-grant ")
-        meta, separator, reply = frame.partition(b"\n")
-        if not marker or not separator:
-            raise ValueError
-        status, retry = json.loads(meta)
-        if not isinstance(status, int) or not 200 <= status < 600:
-            raise ValueError
-        headers = {"Retry-After": retry} if status == 429 and isinstance(retry, str) else {}
-        return httpx.Response(status, headers=headers, content=reply, request=httpx.Request("POST", TOKEN_URL))
-    except Exception:
+    except Exception as exc:
         # A transport exception can include the input or the reply.
-        raise httpx.TransportError("Claude sign-in on the computer failed") from None
+        logger.warning("[claude_code] exchange on computer_id=%s failed: %s", target.computer_id, type(exc).__name__)
+        failure = ExchangeIncomplete if sent else httpx.TransportError
+        raise failure("Claude sign-in on the computer failed") from None
+    reason = {75: "connect", 78: "httpx", 126: "python", 127: "python"}.get(exit_code, "incomplete")
+    logger.warning("[claude_code] exchange on computer_id=%s failed: %s", target.computer_id, reason)
+    if exit_code in (126, 127, 78):
+        raise ExchangeRuntimeError("Python or HTTPX unavailable")
+    if exit_code == 75:
+        raise httpx.ConnectError("Claude could not be reached")
+    raise ExchangeIncomplete("Claude sign-in ended without a reply")
 
 
 async def _token_request(body: dict, *, target: ExchangeTarget | None) -> dict:
@@ -194,7 +234,7 @@ async def _token_request(body: dict, *, target: ExchangeTarget | None) -> dict:
     if target is not None:
         resp = await _remote_request(target, body)
     elif local_execution():
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with asyncio.timeout(MINT_S), httpx.AsyncClient(timeout=MINT_S) as client:
             resp = await client.post(TOKEN_URL, json=body)
     else:
         raise httpx.TransportError("Claude sign-in needs a computer")
@@ -292,13 +332,20 @@ class PendingSignIn:
 
     async def require_ready(self) -> None:
         """A new sign-in cannot shorten the wait or extend the old code's life."""
-        remaining = await self.cache.client.pttl(self.cooldown)
+        try:
+            remaining = await self.cache.client.pttl(self.cooldown)
+        except RedisError:
+            raise OAuthRefusal(
+                503, "redis_unavailable", "Signing in is unavailable right now. Try again shortly.", retryable=True,
+            ) from None
         if remaining > 0:
             raise _rate_limited(math.ceil(remaining / 1000))
 
     async def rate_limited(self, response: httpx.Response) -> OAuthRefusal:
         seconds = _retry_seconds(response.headers.get("Retry-After"))
-        await self.cache.client.set(self.cooldown, "1", ex=seconds)
+        # A failed write must not hide the provider's cooldown from the client.
+        if not await self.cache.set(self.cooldown, 1, ttl=seconds):
+            logger.warning("[claude_code] could not save the sign-in cooldown")
         return _rate_limited(seconds)
 
     @staticmethod
@@ -343,6 +390,18 @@ class PendingSignIn:
                 retryable=False,
             )
         return code
+
+    async def pending(self, raw: str) -> tuple[str, str, str, str] | None:
+        """Validate a paste before preparing a computer and again under the
+        save lock. A completed sign-in needs neither a computer nor a grant."""
+        await self.require_ready()
+        try:
+            stored, verifier, state = await self.read()
+        except OAuthRefusal:
+            if await self.saved(raw):
+                return None
+            raise
+        return stored, verifier, state, self.code(raw, state)
 
     async def claim(self, raw: str) -> bool:
         """End the sign-in ``read`` returned; False when a newer one replaced it."""

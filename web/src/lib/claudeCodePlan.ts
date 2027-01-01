@@ -12,6 +12,14 @@ type Translate = (key: string, opts?: Record<string, unknown>) => string;
  *  usage credits. */
 export type PlanOut = 'stop' | 'credits';
 
+/** Sign-in, pasted tokens and usage checks all need the same computer. */
+export function checkComputerErrorKey(code?: string): string | null {
+  if (code === 'check_busy') return 'models:modelAccess.claudeCode.checkBusy';
+  if (code === 'no_check_computer') return 'models:modelAccess.claudeCode.noCheckComputer';
+  if (code === 'no_own_check_computer') return 'models:modelAccess.claudeCode.noOwnCheckComputer';
+  return null;
+}
+
 export const PLAN_OUT_KEY = 'claude_code_plan_out';
 
 /** The user's choice read from `other_preference`: anything but usage

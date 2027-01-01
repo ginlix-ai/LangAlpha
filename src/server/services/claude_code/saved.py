@@ -269,7 +269,10 @@ async def check_now(user_id: str) -> None:
     A check billed to usage credits is refused before its hold."""
     require(await rows_on(user_id) and await saved_token_runs(user_id))
     home = SavedHome(user_id)
-    async with home.ready(), changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S, unavailable=CHECK_UNAVAILABLE):
+    local = local_execution()
+    if local:
+        await home._ready_local()
+    async with changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S, unavailable=CHECK_UNAVAILABLE):
         row = await stored_row(user_id)
         if row is None or not await usable(row):
             raise not_checkable("Add a setup token that works first.")
@@ -287,7 +290,9 @@ async def check_now(user_id: str) -> None:
                 spent.append(True)
 
             try:
-                async with asyncio.timeout(CHECK_S + CHECK_CLEANUP_S):
+                # A refused check must not dial a computer or install the CLI.
+                # Bound setup as well as the run by the lifetime of the locks.
+                async with asyncio.timeout(CHECK_S + CHECK_CLEANUP_S), nullcontext() if local else home.ready():
                     answer = await check_token(
                         user_id, row, token_check_key(token), held, answered=answered, skipped=lambda: skips.append(True), plan=plan, home=home,
                     )

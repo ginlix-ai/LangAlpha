@@ -68,3 +68,25 @@ def test_retry_after_accepts_http_dates_and_waits_without_a_usable_header():
     assert 179 <= setup_token._retry_seconds(later) <= 180
     for header in (None, "not a date", "-1", "0", "9" * 100):
         assert setup_token._retry_seconds(header) == 60
+
+
+@pytest.mark.asyncio
+async def test_a_cache_outage_preserves_the_providers_delay_and_blocks_new_attempts():
+    from unittest.mock import MagicMock
+
+    import httpx
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from src.server.services.oauth_signin import OAuthRefusal
+
+    cache = MagicMock()
+    cache.set = AsyncMock(return_value=False)
+    cache.client.pttl = AsyncMock(side_effect=RedisConnectionError())
+    with patch.object(setup_token, "require_cache", return_value=cache):
+        pending = setup_token.PendingSignIn("flow")
+        refusal = await pending.rate_limited(httpx.Response(429, headers={"Retry-After": "125"}))
+        assert refusal.status_code == 429 and refusal.headers["Retry-After"] == "125"
+        with pytest.raises(OAuthRefusal) as unavailable:
+            await pending.start()
+        assert unavailable.value.error["code"] == "redis_unavailable"
+        cache.client.set.assert_not_called()

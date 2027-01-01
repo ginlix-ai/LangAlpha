@@ -7,7 +7,7 @@ import { readOAuthError } from '@/api/oauth';
 import { useToast } from '@/components/ui/use-toast';
 import { updateComputers } from '@/hooks/useClaudeCode';
 import { useNow } from '@/hooks/useNow';
-import { credentialKey, planCredentialOf } from '@/lib/claudeCodePlan';
+import { checkComputerErrorKey, credentialKey, planCredentialOf } from '@/lib/claudeCodePlan';
 import { queryKeys } from '@/lib/queryKeys';
 
 /** A credential Check now can read, and until when a check made in the last
@@ -58,8 +58,8 @@ const heldFor = (err: unknown): number | null => {
 const failure = (t: TFunction, err: unknown): string | null => {
   if ([409, 429].includes(apiErrorStatus(err) ?? 0)) return null;
   const refusal = readOAuthError(err);
-  if (refusal?.code === 'check_busy') return t('models:modelAccess.claudeCode.checkBusy');
-  if (refusal?.code === 'no_check_computer') return t('models:modelAccess.claudeCode.noCheckComputer');
+  const computerError = checkComputerErrorKey(refusal?.code);
+  if (computerError) return t(computerError);
   if (refusal?.code === 'computer_unreachable') return t('models:claudeCodePlan.check.computerUnreached');
   if (refusal?.code === 'plan_unsaved') return t('models:claudeCodePlan.check.unsaved');
   if (refusal && refusal.code !== 'check_unavailable' && refusal.message) return refusal.message;

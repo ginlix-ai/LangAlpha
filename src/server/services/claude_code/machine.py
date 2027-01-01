@@ -43,7 +43,7 @@ from src.server.database.claude_code_plan import computer_credential, plan_crede
 from src.server.database.computer import get_computer, get_computer_roster, set_computer_setting
 from src.server.models.claude_code import ClaudeCodeComputer, ClaudeCodeComputers, ComputerState, Source, State
 from src.server.models.computer import ComputerStatus as Lifecycle
-from src.server.services.ssh_computers import is_own_computer
+from src.server.services.ssh_computers import is_own_computer, machine_id
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.utils.cache.redis_cache import get_cache_client
@@ -54,7 +54,7 @@ from .flow import MACHINE_IO_S, POLICY_BLOCKED, busy, changing, require, rows_on
 from .hosted import CLIS_KEY, automatic_clis, chosen_clis, own_clis, saved_token_runs
 from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
 from .saved import refusal_stamp, refuse, stored_row, token_hash, token_state, usable
-from .setup_token import ExchangeTarget, PendingSignIn
+from .setup_token import MINT_S, ExchangeTarget, PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Credential
@@ -468,15 +468,23 @@ async def relay_machine(
     with a separate login, an invalid file or a managed policy."""
     if not (_awake if background else _reachable)(computer, tunnels):
         return None
-    from harness.agent.claude_code.machine_token import machine_state
-
-    cid = str(computer["computer_id"])
     async with asyncio.timeout(MACHINE_IO_S):
         machine = await machine_of(computer)
-        # The probe also sweeps stale staged files, just as check_machine does.
-        async with changing(change_lock(cid), hold_s=MACHINE_IO_S):
-            state = await machine_state(await machine.link(), cid)
-        return machine if state.file == "none" else None
+        async with relay_allowed(await machine.link(), str(computer["computer_id"])) as allowed:
+            return machine if allowed else None
+
+
+@asynccontextmanager
+async def relay_allowed(link: Link, computer_id: str) -> AsyncIterator[bool]:
+    """Skip signed-in computers before installing. Check again after the
+    install and keep the file from being replaced during exchange and use."""
+    from harness.agent.claude_code.machine_token import machine_state
+
+    budget = MACHINE_IO_S + MINT_S + CHECK_S + CHECK_CLEANUP_S
+    async with changing(change_lock(computer_id), hold_s=budget):
+        async with asyncio.timeout(MACHINE_IO_S):
+            state = await machine_state(link, computer_id)
+        yield state.file == "none"
 
 
 async def pick_cli_computer(user_id: str, *, conn=None) -> tuple[dict | None, str | None]:
@@ -778,7 +786,7 @@ class MachineHome:
                 503, "cli_unavailable", "Claude Code could not be set up on this computer. Try again.", retryable=True,
             ) from None
 
-        yield ExchangeTarget(link, self.computer["provider_ref"])
+        yield ExchangeTarget(link, machine_id(self.computer), self.computer_id)
 
     @asynccontextmanager
     async def placed(self, token: str, *, held: Held, retryable: bool) -> AsyncIterator[SSHLauncher]:
