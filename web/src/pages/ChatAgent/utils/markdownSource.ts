@@ -1,6 +1,9 @@
 import { normalizeFileRefs } from './normalizeFileRefs';
 import { mapOutsideCode, mapOutsideMultilineCode } from './markdownSegments';
 
+// A pipe between cells. An escaped one (an odd run of backslashes before it) is cell text.
+const CELL_PIPE_RE = /(?<=(?<!\\)(?:\\\\)*)\|/;
+
 /**
  * Fix malformed GFM tables so remark-gfm can parse them.
  *
@@ -23,10 +26,10 @@ function fixMarkdownTables(content: string): string {
     const line = lines[i];
     const trimmed = line.trim();
 
-    // Detect a potential table header: must have at least 2 pipes and look like "| ... | ... |"
-    if (trimmed.startsWith('|') && trimmed.endsWith('|') && (trimmed.match(/\|/g) || []).length >= 3) {
-      const headerCols = trimmed.split('|').slice(1, -1); // cells between outer pipes
-      const colCount = headerCols.length;
+    // Detect a potential table header: must look like "| ... | ... |"
+    const header = trimmed.startsWith('|') && trimmed.endsWith('|') ? trimmed.split(CELL_PIPE_RE) : [];
+    if (header.length >= 4 && header[header.length - 1] === '') {
+      const colCount = header.length - 2; // cells between outer pipes
 
       // Check if next line is a separator (pipes + dashes/colons/spaces only)
       if (i + 1 < lines.length && /^\|[\s\-:|]+\|$/.test(lines[i + 1].trim())) {
@@ -49,10 +52,10 @@ function fixMarkdownTables(content: string): string {
           const row = lines[i].trim();
           if (!row.startsWith('|')) break; // end of table
 
-          const cells = row.split('|');
+          const cells = row.split(CELL_PIPE_RE);
           // Split gives ['', cell1, cell2, ..., ''] for "|a|b|"
           // Handle malformed rows that don't end with |
-          const hasTrailingPipe = row.endsWith('|');
+          const hasTrailingPipe = cells[cells.length - 1] === '';
           const inner = hasTrailingPipe ? cells.slice(1, -1) : cells.slice(1);
 
           if (inner.length === colCount) {
