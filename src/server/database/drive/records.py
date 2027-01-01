@@ -53,10 +53,10 @@ EXPIRED_SQL = (
 )
 
 
-#: A space's counts (migration 150's ``COUNTERS``): ``live`` bytes a live
-#: file's version holds (the only ones the allowance counts; content a
-#: deleted entry holds too is live), ``trash`` bytes only deleted entries
-#: hold, ``released`` copies awaiting their free, and every entry row.
+#: A space's counts (migration 150's ``COUNTERS``): ``live`` bytes a version
+#: of a file ``COUNTED_SQL`` takes holds (the only ones the allowance counts;
+#: content a deleted entry holds too is live), ``trash`` bytes only deleted
+#: entries hold, ``released`` copies awaiting their free, and every entry row.
 LIVE_SQL = "held_bytes - released_bytes - gone_bytes"
 #: Whether the entry ``e`` counts its versions' bytes as live (migration
 #: 167's counters): live, or withdrawn from a knowledge base entry, whose

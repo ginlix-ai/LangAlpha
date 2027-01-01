@@ -273,7 +273,7 @@ def rebuild_archive(raw: Path, out: Path, chosen: Listing) -> Moved:
                 continue
             seen.add(name)
             if member.issym():
-                if _link_as_listed(member, chosen[name]):
+                if _as_listed(member, chosen[name]):
                     link = tarfile.TarInfo(name)
                     link.type, link.linkname = tarfile.SYMTYPE, member.linkname
                     link.mtime = member.mtime
@@ -306,23 +306,13 @@ def rebuild_archive(raw: Path, out: Path, chosen: Listing) -> Moved:
 
 
 def _as_listed(member: tarfile.TarInfo, listed: Tuple[int, str]) -> bool:
-    """Whether ``member`` is the file the listing saw. The listing's mtime is
+    """Whether ``member`` is the file or link the listing saw. A link's size
+    is the length of its target, as ``find`` gives it. The listing's mtime is
     fractional and a tar header's may be whole seconds, so seconds compare."""
     size, mtime = listed
     try:
-        return member.size == size and int(member.mtime) == int(float(mtime))
-    except ValueError:
-        return False
-
-
-def _link_as_listed(member: tarfile.TarInfo, listed: Tuple[int, str]) -> bool:
-    """Whether link ``member`` is the one the listing saw, by the length of
-    its target, which ``find`` gives as a link's size, and its mtime."""
-    size, mtime = listed
-    try:
-        return len(member.linkname.encode()) == size and int(member.mtime) == int(
-            float(mtime)
-        )
+        held = len(member.linkname.encode()) if member.issym() else member.size
+        return held == size and int(member.mtime) == int(float(mtime))
     except ValueError:
         return False
 

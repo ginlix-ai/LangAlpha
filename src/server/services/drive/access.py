@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
-from typing import Any, Literal
+from typing import Literal
 
 from src.server.database import shared_workspaces as shared_rows
 from src.server.database.drive import spaces as rows
@@ -45,12 +45,6 @@ KNOWN_KINDS = ("personal", "org", "team", "kb_org", "kb_team")
 #: Which of the spaces a listing names: the files spaces (what every Drive
 #: surface listed before knowledge bases), the knowledge bases, or both.
 Listing = Literal["files", "knowledge", "all"]
-
-
-def _for(purpose: SpacePurpose) -> dict[str, Any]:
-    """The row readers' ``purpose`` argument, left out for ``files``, whose
-    default it is."""
-    return {} if purpose == "files" else {"purpose": purpose}
 
 
 def is_folder_name(name: str) -> bool:
@@ -144,13 +138,13 @@ async def _team_spaces(
     teams = _by_name(member)
     stored = {
         s.team_id: s
-        for s in await rows.team_spaces(member.org.id, [t.id for t in teams], **_for(purpose))
+        for s in await rows.team_spaces(member.org.id, [t.id for t in teams], purpose=purpose)
     }
     made = []
     for t in teams:
         space = stored.get(t.id)
         if space is None or (t.name and space.name != t.name):
-            space = await rows.team_space(member.org.id, t.id, t.name, **_for(purpose))
+            space = await rows.team_space(member.org.id, t.id, t.name, purpose=purpose)
         made.append(space)
     return [s for s in (reached(m, user_id, member) for m in made) if s is not None]
 
@@ -167,7 +161,7 @@ async def _team_row(
     # name can give it.
     for t in _by_name(member):
         if folder in rows.team_folders(t.name, t.id, purpose):
-            made = await rows.team_space(member.org.id, t.id, t.name, **_for(purpose))
+            made = await rows.team_space(member.org.id, t.id, t.name, purpose=purpose)
             if made.folder == folder:
                 return made
     return None

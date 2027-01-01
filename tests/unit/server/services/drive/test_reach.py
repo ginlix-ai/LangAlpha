@@ -130,7 +130,7 @@ async def test_a_folder_no_row_holds_yet_is_made_from_the_account():
         patch(MEMBER_OF, AsyncMock(return_value=_member(teams=("t2", "t1")))),
     ):
         assert await drive.reach(USER, "team-alpha") == ALPHA
-    made.assert_awaited_once_with("o1", "t1", "Alpha")
+    made.assert_awaited_once_with("o1", "t1", "Alpha", purpose="files")
 
 
 @pytest.mark.asyncio
@@ -209,7 +209,7 @@ async def test_spaces_list_personal_then_the_organization_then_teams_by_name():
         None,
     )
 
-    async def team_space(org_id, team_id, name):
+    async def team_space(org_id, team_id, name, purpose):
         return {"t1": ALPHA, "t2": BETA}[team_id]
 
     with (
@@ -242,7 +242,7 @@ async def test_a_listing_makes_only_the_team_rows_it_lacks_in_name_order():
     )
     made = []
 
-    async def team_space(org_id, team_id, name):
+    async def team_space(org_id, team_id, name, purpose):
         made.append(team_id)
         return {"t1": ALPHA, "t3": gamma}[team_id]
 
@@ -257,7 +257,7 @@ async def test_a_listing_makes_only_the_team_rows_it_lacks_in_name_order():
         listed = await drive.spaces(USER)
     assert listed[2:] == [ALPHA, BETA, gamma]
     assert made == ["t1", "t3"]  # Beta's row stands as read
-    read.assert_awaited_once_with("o1", ["t1", "t2", "t3"])
+    read.assert_awaited_once_with("o1", ["t1", "t2", "t3"], purpose="files")
 
 
 @pytest.mark.asyncio
