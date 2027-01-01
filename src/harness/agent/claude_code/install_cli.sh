@@ -69,13 +69,16 @@ if command -v curl >/dev/null 2>&1; then
   # the first two minutes, and curl never holds the lock's descriptor, so a
   # channel cut never leaves it holding the lock.
   left=$((run_s - SECONDS - 150)); [ "$left" -gt 60 ] || left=60
-  if curl -q -fsS --retry 2 --retry-max-time 120 --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
-    --max-time "$left" -o "$t" "$r/$v/$p/claude" 9>&-; then
+  if error=$(curl -q -fsS --retry 2 --retry-max-time 120 --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
+    --max-time "$left" -o "$t" "$r/$v/$p/claude" 9>&- 2>&1); then
     if good "$t"; then place "$t" && finish; unplaced "$t"; fi
     echo "The download of Claude Code does not match its pinned SHA-256." >&2
+  else
+    host=${r#*://}
+    echo "$error Check that this computer can reach ${host%%/*} to download Claude Code." >&2
   fi
   rm -f -- "$t"
 else
-  echo "This computer has no curl." >&2
+  echo "This computer has no curl. Install curl to download Claude Code." >&2
 fi
 exit 66

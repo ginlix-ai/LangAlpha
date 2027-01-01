@@ -208,6 +208,16 @@ async def test_without_curl_a_remote_install_never_downloads_on_the_worker(env, 
 
 
 @pytest.mark.needs_host("loopback")
+async def test_a_failed_download_names_the_release_host_and_keeps_the_curl_error(env):
+    pin = env.publish("1.0.0", V1)
+    env.url += "/missing"
+    with pytest.raises(CliInstallError, match=r"404.*can reach 127[.]0[.]0[.]1:") as failed:
+        await env.ensure(pin)
+    assert "/missing" not in str(failed.value)
+    assert env.downloads() == 1 and not LocalSftp.sent
+
+
+@pytest.mark.needs_host("loopback")
 async def test_a_download_that_does_not_match_is_never_installed(env):
     env.publish("1.0.0", V1)
     wrong = CliPin("1.0.0", {name: PlatformPin(hashlib.sha256(b"other").hexdigest(), len(V1)) for name in PLATFORMS})
