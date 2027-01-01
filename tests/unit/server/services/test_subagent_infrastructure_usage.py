@@ -33,6 +33,16 @@ def _make_task(task_id: str = "task01", **kwargs) -> BackgroundTask:
     return BackgroundTask(**defaults)
 
 
+def _fake_service(token_usage=None) -> MagicMock:
+    """The usage service, recording what it is asked to bill and persist."""
+    service = MagicMock()
+    service.track_llm_usage = AsyncMock()
+    service.record_tool_usage_batch = MagicMock()
+    service.persist_usage = AsyncMock()
+    service._token_usage = token_usage
+    return service
+
+
 @pytest.mark.asyncio
 async def test_persists_infra_usage_with_empty_per_call_records():
     """A task with only tool_usage (no token records) is still persisted, and
@@ -43,11 +53,7 @@ async def test_persists_infra_usage_with_empty_per_call_records():
         collector_response_id="resp-1",
     )
 
-    fake_service = MagicMock()
-    fake_service.track_llm_usage = AsyncMock()
-    fake_service.record_tool_usage_batch = MagicMock()
-    fake_service.persist_usage = AsyncMock()
-    fake_service._token_usage = None
+    fake_service = _fake_service()
 
     with patch(f"{USAGE_MODULE}.UsagePersistenceService", return_value=fake_service):
         await persist_subagent_usage(
@@ -109,11 +115,7 @@ async def test_no_tool_batch_when_tool_usage_empty():
         collector_response_id="resp-1",
     )
 
-    fake_service = MagicMock()
-    fake_service.track_llm_usage = AsyncMock()
-    fake_service.record_tool_usage_batch = MagicMock()
-    fake_service.persist_usage = AsyncMock()
-    fake_service._token_usage = {"by_model": {}}
+    fake_service = _fake_service(token_usage={"by_model": {}})
 
     with patch(f"{USAGE_MODULE}.UsagePersistenceService", return_value=fake_service):
         await persist_subagent_usage(
@@ -133,9 +135,7 @@ async def test_task_with_no_records_and_no_tool_usage_skipped():
     """A task with neither token records nor tool usage produces no row."""
     task = _make_task(per_call_records=[], tool_usage={}, collector_response_id="resp-1")
 
-    fake_service = MagicMock()
-    fake_service.track_llm_usage = AsyncMock()
-    fake_service.persist_usage = AsyncMock()
+    fake_service = _fake_service()
 
     with patch(f"{USAGE_MODULE}.UsagePersistenceService", return_value=fake_service):
         await persist_subagent_usage(
@@ -187,11 +187,7 @@ def _make_registry():
 
 
 async def _persist_with_registry(registry, task, response_id="resp-1"):
-    fake_service = MagicMock()
-    fake_service.track_llm_usage = AsyncMock()
-    fake_service.record_tool_usage_batch = MagicMock()
-    fake_service.persist_usage = AsyncMock()
-    fake_service._token_usage = None
+    fake_service = _fake_service()
 
     with patch(f"{USAGE_MODULE}.UsagePersistenceService", return_value=fake_service), \
          patch(
@@ -286,11 +282,7 @@ async def test_no_registry_fallback_gates_on_ownership():
         collector_response_id="resp-2",
     )
 
-    fake_service = MagicMock()
-    fake_service.track_llm_usage = AsyncMock()
-    fake_service.record_tool_usage_batch = MagicMock()
-    fake_service.persist_usage = AsyncMock()
-    fake_service._token_usage = None
+    fake_service = _fake_service()
 
     with patch(f"{USAGE_MODULE}.UsagePersistenceService", return_value=fake_service):
         await persist_subagent_usage(
