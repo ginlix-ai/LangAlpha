@@ -171,6 +171,8 @@ async def copy_cut_writes(
 ) -> None:
     """Copy the cut's own writes, which a turn stopped there resumes from,
     with the launches on ``messages`` pointed at the task runs' copies."""
+    from src.server.utils.checkpoint_helpers import get_checkpointer
+
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
@@ -198,7 +200,8 @@ async def copy_cut_writes(
             """,
             {"dst": target_thread_id, "cp": checkpoint_id, "ids": list(run_map)},
         )
-        serde = _serde()
+        # The app saver's own serde, so a rewritten value reads back as written.
+        serde = get_checkpointer().serde
         for w in await cur.fetchall():
             if (blob := _remapped_blob(serde, w["type"], w["blob"], run_map)) is not None:
                 await cur.execute(
@@ -209,13 +212,6 @@ async def copy_cut_writes(
                     """,
                     (*blob, target_thread_id, checkpoint_id, w["task_id"], w["idx"]),
                 )
-
-
-def _serde() -> Any:
-    """The app saver's own serde, so a rewritten value reads back as written."""
-    from src.server.utils.checkpoint_helpers import get_checkpointer
-
-    return get_checkpointer().serde
 
 
 def _remapped_blob(

@@ -258,11 +258,3 @@ async def get_db_connection(conn=None):
                         f"Error during connection state cleanup: {cleanup_error}",
                         exc_info=True,
                     )
-
-
-# ==================== Legacy Conversation History Operations ====================
-# NOTE: conversation_history table has been removed. Use workspaces table instead.
-# These functions are kept as stubs for backward compatibility during migration.
-
-
-# ==================== Thread Operations ====================

@@ -346,7 +346,6 @@ class TestSchemaCache:
         knows more than the answer does: a rotated secret purges it, and an
         edit or a newer list replaces it."""
         from src.server.database.mcp_tool_schemas import (
-            delete_tool_schemas,
             get_tool_schemas,
             upsert_tool_schemas,
         )
@@ -382,7 +381,10 @@ class TestSchemaCache:
         assert moved["version_bumped"]
         assert await _version(wid) == before + 1
 
-        await delete_tool_schemas(wid, "acme")
+        async with patched_get_db_connection() as conn:
+            await conn.execute(
+                "DELETE FROM workspace_mcp_tool_schemas WHERE workspace_id = %s", (wid,)
+            )
         late["replaces"] = moved
         assert await upsert_tool_schemas(wid, "acme", "h", **late) is None
         await upsert_tool_schemas(wid, "acme", "edited", status="ok", tools=tools)
@@ -536,7 +538,7 @@ class TestSchemaCache:
         assert len(rows) == 1 and rows[0]["config_hash"] == "hash-new"
         assert await _schema_raw_count(wid, "acme") == 1
 
-    async def test_delete_tool_schemas_and_standalone_bump(
+    async def test_purge_one_server_and_standalone_bump(
         self, seed_workspace, patched_get_db_connection
     ):
         """Vault-mutation invalidation primitives: purge one server's snapshots
@@ -546,7 +548,7 @@ class TestSchemaCache:
             bump_user_workspaces_mcp_version,
         )
         from src.server.database.mcp_tool_schemas import (
-            delete_tool_schemas,
+            delete_user_and_workspace_tool_schemas_and_bump,
             upsert_tool_schemas,
         )
 
@@ -554,10 +556,11 @@ class TestSchemaCache:
         await upsert_tool_schemas(wid, "acme", "hash-1", status="ok")
         await upsert_tool_schemas(wid, "beta", "hash-b", status="ok")
 
-        assert await delete_tool_schemas(wid, "acme") == 1
+        user_id = seed_workspace["user_id"]
+        await delete_user_and_workspace_tool_schemas_and_bump(user_id, ["acme"])
         assert await _schema_raw_count(wid, "acme") == 0
         assert await _schema_raw_count(wid, "beta") == 1
 
         v0 = await _version(wid)
-        assert await bump_user_workspaces_mcp_version(seed_workspace["user_id"]) == 1
+        assert await bump_user_workspaces_mcp_version(user_id) == 1
         assert await _version(wid) == v0 + 1

@@ -2326,12 +2326,8 @@ def disconnect_db(monkeypatch) -> FakeDisconnectDb:
         "src.server.services.mcp_descriptions.jobs.own_description_scope",
         AsyncMock(return_value=[]),
     )
-    # Patched only so a regression to either narrower write shows up in the
-    # trace rather than as a stray database call.
-    monkeypatch.setattr(
-        "src.server.database.mcp_tool_schemas.delete_user_tool_schemas",
-        fake.write("purge_user_tier_only"),
-    )
+    # Patched only so a regression to the narrower write shows up in the trace
+    # rather than as a stray database call.
     monkeypatch.setattr(
         "src.server.database.mcp_config_version.bump_user_workspaces_mcp_version",
         fake.write("bump_versions"),

@@ -53,20 +53,10 @@ EXPIRED_SQL = (
 )
 
 
-#: A space's bytes by what keeps them. ``live``: content any live entry's
-#: versions reference, or a file withdrawn from a knowledge base entry
-#: (``COUNTED_SQL``), which the allowance counts. ``trash``: content only
-#: trashed entries reference, which it does not. Content both reference is
-#: counted once, as live. ``released``: replaced copies no version keeps,
-#: waiting to be freed (``released_at``; a row is released exactly while no
-#: version references it), counted in neither. Worked out from the deleted
-#: side (``live`` is all content less what only deleted entries hold and
-#: what is released), each lookup an index probe (each ``LATERAL ... OFFSET
-#: 0``, which the planner keeps as one), so its cost follows the trash, not
-#: the space: it runs under the space's lock on every save.
 #: A space's counts (migration 150's ``COUNTERS``): ``live`` bytes a live
-#: file's version holds, ``trash`` bytes only deleted entries hold,
-#: ``released`` copies awaiting their free, and every entry row.
+#: file's version holds (the only ones the allowance counts; content a
+#: deleted entry holds too is live), ``trash`` bytes only deleted entries
+#: hold, ``released`` copies awaiting their free, and every entry row.
 LIVE_SQL = "held_bytes - released_bytes - gone_bytes"
 #: Whether the entry ``e`` counts its versions' bytes as live (migration
 #: 167's counters): live, or withdrawn from a knowledge base entry, whose

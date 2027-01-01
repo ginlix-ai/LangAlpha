@@ -456,17 +456,22 @@ async def test_the_source_is_told_changed_when_it_differs(space):  # noqa: F811
     kb = await _kb()
     await save_text(space, "g/a.md", "a")
     first, row = await _publish(space, kb, "g")
-    differs = (kb.space_id, first.root.entry_id, space.space_id, row["source_entry_id"])
-    assert await publications.source_differs(*differs) is False
+    root = first.root.entry_id
+
+    async def differs() -> bool | None:
+        source = (root, space.space_id, row["source_entry_id"])
+        return (await publications.sources_differ(kb.space_id, [source])).get(root)
+
+    assert await differs() is False
     await save_text(space, "g/a.md", "a2")
-    assert await publications.source_differs(*differs) is True
-    await _publish(space, kb, "g", root=first.root.entry_id)
-    assert await publications.source_differs(*differs) is False
+    assert await differs() is True
+    await _publish(space, kb, "g", root=root)
+    assert await differs() is False
     await save_text(space, "g/new.md", "n")
-    assert await publications.source_differs(*differs) is True
+    assert await differs() is True
     async with writes.locked(space.space_id, LIMITS) as tx:
         await trash.trash(tx, "g", person_of(space), None, False)
-    assert await publications.source_differs(*differs) is None
+    assert await differs() is None
 
 
 # --- the service ---------------------------------------------------------------------

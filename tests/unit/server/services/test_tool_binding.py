@@ -572,6 +572,7 @@ def test_the_catalog_read_hands_the_code_its_own_words(binding, preset):
             "command", "url", "args", "env", "headers", "description",
             "instruction", "tool_exposure_mode", "discovery_uses_secrets",
             "enabled", "enabled_in_new_workspaces", "probe_kicked_at",
+            "order_approval",
         )
     }
     raw.update(

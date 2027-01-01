@@ -203,7 +203,7 @@ async def test_a_row_waits_out_the_settle_horizon_so_one_committed_late_is_not_s
 
 @pytest.mark.parametrize(
     "cursor", ["%%%", "bm90LWEtY3Vyc29y", activity_events.encode_cursor(
-        {"occurred_at": datetime(2026, 11, 1), "event_id": UUID(int=1)}
+        datetime(2026, 11, 1), UUID(int=1)
     )],
     ids=["not-base64", "no-separator", "naive-time"],
 )
