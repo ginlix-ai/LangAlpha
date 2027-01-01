@@ -43,6 +43,7 @@ from langchain.agents.middleware.types import (
 from langchain_core.messages import SystemMessage
 from langgraph.types import Command
 
+from harness.agent.backends.langgraph_store import content_from_value
 from harness.agent.middleware.utils import append_to_system_message, run_ids
 from harness.agent.middleware.provider_cache import (
     breakpoint_marker,
@@ -597,7 +598,7 @@ class BaselineContextMiddleware(AgentMiddleware):
         if item is None:
             return read
         value = getattr(item, "value", None)
-        read.text = _content_from_value(value)
+        read.text = content_from_value(value)
         # The store value has no writer field, so the closest thing to a writer
         # is when it was last written. See the module note in changes.py.
         if isinstance(value, dict) and isinstance(value.get("modified_at"), str):
@@ -940,15 +941,3 @@ async def _read_sandbox_text(session: Any, location: str | None) -> str | None:
     if location is None:
         return None
     return await session.sandbox.aread_file_text(location)
-
-
-def _content_from_value(value: Any) -> str | None:
-    if not isinstance(value, dict):
-        return None
-    raw = value.get("content")
-    if isinstance(raw, str):
-        return raw
-    # Legacy v1 stored lines as list[str].
-    if isinstance(raw, list):
-        return "\n".join(raw)
-    return None

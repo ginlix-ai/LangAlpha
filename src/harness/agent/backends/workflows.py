@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -23,6 +22,7 @@ from harness.agent.backends.langgraph_store import (
     ReadOnlyStoreError,
     StoreBackend,
     StoreContentTooLargeError,
+    build_stored_value,  # noqa: F401 - the REST surface saves the row the mount would
 )
 from harness.agent.backends.results import EditTextResult
 from harness.agent.backends.sandbox import SandboxBackend
@@ -75,25 +75,6 @@ def workflow_name_from_key(key: str) -> str | None:
         return None
     name = key[: -len(WORKFLOW_SUFFIX)]
     return name if WORKFLOW_NAME_RE.fullmatch(name) else None
-
-
-def build_workflow_value(content: str, existing: Any) -> dict[str, Any]:
-    """The stored envelope for a script, preserving an existing ``created_at``.
-
-    Matches what ``StoreBackend`` writes through the agent mount so the two
-    doors into this tier — the mount and the REST surface — leave identical
-    rows behind.
-    """
-    now = datetime.now(UTC).isoformat()
-    created_at = now
-    if isinstance(existing, dict) and isinstance(existing.get("created_at"), str):
-        created_at = existing["created_at"]
-    return {
-        "content": content,
-        "encoding": "utf-8",
-        "created_at": created_at,
-        "modified_at": now,
-    }
 
 
 def workflow_script_from_value(value: Any) -> str:

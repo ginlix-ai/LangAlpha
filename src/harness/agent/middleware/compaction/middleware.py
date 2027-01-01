@@ -70,7 +70,7 @@ from src.llms.provider_compaction import (
 )
 
 from harness.agent.state import ensure_message_ids
-from harness.agent.middleware.utils import run_ids, unstreamed
+from harness.agent.middleware.utils import max_input_tokens, run_ids, unstreamed
 from harness.agent.middleware.model_resilience import FALLBACK_KEY
 from harness.agent.middleware.compaction.between_turns import (
     Ask,
@@ -104,7 +104,6 @@ from harness.agent.middleware.compaction.measure import (
     sent_ahead,
     stamp_context_growth,
 )
-from harness.agent.middleware.compaction.model import max_input_tokens
 from harness.agent.middleware.compaction.parts import ahead_parts
 from harness.agent.middleware.runtime_context.baseline import block_of
 from harness.agent.middleware.runtime_context.state import answering_from_rebuild

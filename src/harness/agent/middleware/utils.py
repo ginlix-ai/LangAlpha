@@ -33,6 +33,13 @@ def run_ids() -> tuple[str | None, str]:
     return current.get("thread_id"), next((s for s in segments if s.startswith("task:")), "main")
 
 
+def max_input_tokens(model: Any) -> int | None:
+    """The input window ``model``'s profile declares, or None without one."""
+    profile = getattr(model, "profile", None)
+    limit = profile.get("max_input_tokens") if isinstance(profile, Mapping) else None
+    return limit if isinstance(limit, int) and limit > 0 else None
+
+
 def nostream(config: RunnableConfig) -> RunnableConfig:
     """``config`` with the tag that keeps what runs under it off the
     ``messages`` stream; the callbacks that bill and trace it still see it."""

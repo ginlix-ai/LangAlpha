@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from harness.agent.backends.workflows import (
     WORKFLOW_NAME_RE,
     MalformedWorkflowError,
-    build_workflow_value,
+    build_stored_value,
     workflow_key,
     workflow_name_from_key,
     workflow_namespace,
@@ -204,7 +204,7 @@ async def put_workflow(
     async with write_lock(store, namespace):
         existing_item = await aget(store, namespace, key)
         existing = existing_item.value if existing_item else None
-        await aput(store, namespace, key, build_workflow_value(body.content, existing))
+        await aput(store, namespace, key, build_stored_value(body.content, existing))
     return WorkflowReadResponse(
         name=name,
         description=meta.description,

@@ -36,6 +36,37 @@ _STORE_OP_TIMEOUT_S = 2.0
 NamespaceFactory = Callable[[], tuple[str, ...]]
 
 
+def build_stored_value(content: str, existing: Any) -> dict[str, Any]:
+    """The envelope a text is stored in, preserving an existing ``created_at``.
+
+    The workflow REST surface saves through it too, so a script leaves the
+    same row behind whichever door it came in by.
+    """
+    now = datetime.now(UTC).isoformat()
+    created_at = now
+    if isinstance(existing, dict) and isinstance(existing.get("created_at"), str):
+        created_at = existing["created_at"]
+    return {
+        "content": content,
+        "encoding": "utf-8",
+        "created_at": created_at,
+        "modified_at": now,
+    }
+
+
+def content_from_value(value: Any) -> str | None:
+    """The text in a stored envelope, or None when it holds none."""
+    if not isinstance(value, dict):
+        return None
+    raw = value.get("content")
+    if isinstance(raw, str):
+        return raw
+    # Legacy v1 stored lines as list[str].
+    if isinstance(raw, list):
+        return "\n".join(raw)
+    return None
+
+
 class InvalidStoreKeyError(ValueError):
     """Raised for malformed store keys."""
 
@@ -283,39 +314,6 @@ class StoreBackend:
         validate_store_key(key)
         return key
 
-    @staticmethod
-    def _now_iso() -> str:
-        return datetime.now(UTC).isoformat()
-
-    def _build_value(
-        self,
-        *,
-        content: str,
-        existing: Any,
-    ) -> dict[str, Any]:
-        now = self._now_iso()
-        created_at = now
-        if isinstance(existing, dict) and isinstance(existing.get("created_at"), str):
-            created_at = existing["created_at"]
-        return {
-            "content": content,
-            "encoding": "utf-8",
-            "created_at": created_at,
-            "modified_at": now,
-        }
-
-    @staticmethod
-    def _content_from_value(value: Any) -> str | None:
-        if not isinstance(value, dict):
-            return None
-        raw = value.get("content")
-        if isinstance(raw, str):
-            return raw
-        # Legacy v1 stored lines as list[str].
-        if isinstance(raw, list):
-            return "\n".join(raw)
-        return None
-
     async def aread_text(self, file_path: str) -> str | None:
         try:
             key = self._path_to_key(file_path)
@@ -336,7 +334,7 @@ class StoreBackend:
             return None
         if item is None:
             return None
-        return self._content_from_value(item.value)
+        return content_from_value(item.value)
 
     async def aread_range(
         self, file_path: str, offset: int = 0, limit: int = 2000
@@ -400,16 +398,16 @@ class StoreBackend:
                 existing_value = existing_item.value if existing_item else None
                 if check is not None:
                     check(
-                        self._content_from_value(existing_value)
+                        content_from_value(existing_value)
                         if existing_item
                         else base_content
                     )
                 elif guard is not None:
                     # A writer with a check of its own names the version it
                     # goes over (the file mount), which is this and more.
-                    current = self._content_from_value(existing_value) or ""
+                    current = content_from_value(existing_value) or ""
                     guard.check(file_path.rsplit("/", 1)[-1], current, content)
-                value = self._build_value(content=content, existing=existing_value)
+                value = build_stored_value(content=content, existing=existing_value)
                 try:
                     await asyncio.wait_for(
                         self._store.aput(namespace, key, value),
@@ -490,7 +488,7 @@ class StoreBackend:
                         return {"success": False, "error": f"File not found: {file_path}"}
                     content: str | None = base_content
                 else:
-                    content = self._content_from_value(item.value)
+                    content = content_from_value(item.value)
                 if content is None:
                     return {
                         "success": False,
@@ -525,7 +523,7 @@ class StoreBackend:
                 # unless the file is a shipped default, whose Edit makes the
                 # user's own copy.
                 if item is None or new_content != content:
-                    value = self._build_value(
+                    value = build_stored_value(
                         content=new_content, existing=item.value if item else None
                     )
                     try:
@@ -659,7 +657,7 @@ class StoreBackend:
                 self._store.aget(namespace, key), timeout=_STORE_OP_TIMEOUT_S
             )
             if check is not None:
-                check(self._content_from_value(item.value) if item else None)
+                check(content_from_value(item.value) if item else None)
             if item is None:
                 return False
             await asyncio.wait_for(
@@ -689,7 +687,7 @@ class StoreBackend:
             key = str(item.key)
             if subtree and key != subtree and not key.startswith(subtree + "/"):
                 continue
-            content = self._content_from_value(item.value)
+            content = content_from_value(item.value)
             if content is not None:
                 out[self._absolute(key)] = content
         return out
@@ -698,13 +696,10 @@ class StoreBackend:
         self, pattern: str, path: str = ".", *, strict: bool = False
     ) -> list[str]:
         normalized_path = self.normalize_path(path)
-        try:
-            subtree = ""
-            if normalized_path.startswith(self._root_prefix):
-                subtree = normalized_path[len(self._root_prefix):]
-            elif normalized_path.rstrip("/") != self._root_prefix.rstrip("/"):
-                return []
-        except Exception:
+        subtree = ""
+        if normalized_path.startswith(self._root_prefix):
+            subtree = normalized_path[len(self._root_prefix):]
+        elif normalized_path.rstrip("/") != self._root_prefix.rstrip("/"):
             return []
 
         items = await self._all_items(strict=strict)
@@ -759,7 +754,7 @@ class StoreBackend:
                 key.rsplit("/", 1)[-1], glob
             ):
                 continue
-            content = self._content_from_value(item.value)
+            content = content_from_value(item.value)
             if content is not None:
                 texts.append((self._absolute(key), content))
         return grep_texts(

@@ -153,7 +153,7 @@ def refused_message(
     *,
     receipt: Mapping[str, Any] | None = None,
 ) -> ToolMessage:
-    """A call the vendor never saw, shaped like the result it stands in for.
+    """A call refused or failed, shaped like the result it stands in for.
 
     ``reason`` is the whole text. A refusal is the one result whose identity
     cannot be recovered from the alias the model called, so it carries the
@@ -236,14 +236,8 @@ class DirectMcpPolicyMiddleware(AgentMiddleware):
             # relay timeout would then be the one result rendered without the
             # vendor's own names. Convert here instead, in the shape that
             # middleware would have used, and let it pass the message through.
-            return stamp_result(  # type: ignore[return-value]
-                ToolMessage(
-                    content=format_tool_error(e, request.tool_call.get("name")),
-                    tool_call_id=request.tool_call["id"],
-                    name=request.tool_call.get("name"),
-                    status="error",
-                ),
-                stamp,
+            return refused_message(
+                request.tool_call, format_tool_error(e, request.tool_call.get("name")), stamp
             )
         return stamp_result(result, stamp)
 
