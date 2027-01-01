@@ -50,15 +50,21 @@ def _make_service() -> NewsRefreshService:
     return svc
 
 
+def _wire_cache(svc, *, lock=True, held=None) -> AsyncMock:
+    """Gives ``svc`` a cache that answers the poll lock with ``lock`` and holds ``held``."""
+    cache = AsyncMock()
+    cache.acquire_lock = AsyncMock(return_value=lock)
+    cache.get = AsyncMock(return_value=held)
+    cache.set = AsyncMock()
+    svc._cache = cache
+    return cache
+
+
 class TestRefreshFeed:
     @pytest.mark.asyncio
     async def test_leader_fetches_merges_writes(self, monkeypatch):
         svc = _make_service()
-        cache = AsyncMock()
-        cache.acquire_lock = AsyncMock(return_value=True)  # we win the lock
-        cache.get = AsyncMock(return_value={"results": [_article("old", 7)]})
-        cache.set = AsyncMock()
-        svc._cache = cache
+        cache = _wire_cache(svc, held={"results": [_article("old", 7)]})
 
         source = AsyncMock()
         source.get_news = AsyncMock(
@@ -85,11 +91,7 @@ class TestRefreshFeed:
     async def test_full_buffer_sets_continuation_cursor(self, monkeypatch):
         """Cursor-capable provider + full buffer → cursor at the served-page boundary."""
         svc = _make_service()
-        cache = AsyncMock()
-        cache.acquire_lock = AsyncMock(return_value=True)
-        cache.get = AsyncMock(return_value=None)  # cold start
-        cache.set = AsyncMock()
-        svc._cache = cache
+        cache = _wire_cache(svc)  # cold start
 
         fetched = [_article(f"s{i}", i) for i in range(3)]
         source = AsyncMock()
@@ -113,11 +115,7 @@ class TestRefreshFeed:
         """provider=None resolves to the chain (FMP/yfinance), which can't honor a
         cursor — so the buffer is served without one even when full."""
         svc = _make_service()
-        cache = AsyncMock()
-        cache.acquire_lock = AsyncMock(return_value=True)
-        cache.get = AsyncMock(return_value=None)
-        cache.set = AsyncMock()
-        svc._cache = cache
+        cache = _wire_cache(svc)
 
         fetched = [_article(f"s{i}", i) for i in range(3)]
         source = AsyncMock()
@@ -136,11 +134,7 @@ class TestRefreshFeed:
         is the served-page boundary id, not the oldest buffered id."""
         svc = _make_service()
         svc._max_items = 5
-        cache = AsyncMock()
-        cache.acquire_lock = AsyncMock(return_value=True)
-        cache.get = AsyncMock(return_value=None)
-        cache.set = AsyncMock()
-        svc._cache = cache
+        cache = _wire_cache(svc)
 
         fetched = [_article(f"s{i}", i) for i in range(5)]  # hours 0..4
         source = AsyncMock()
@@ -162,11 +156,7 @@ class TestRefreshFeed:
         rejected and the provider chain silently falls back (news.fallback).
         """
         svc = _make_service()
-        cache = AsyncMock()
-        cache.acquire_lock = AsyncMock(return_value=True)
-        cache.get = AsyncMock(return_value=None)
-        cache.set = AsyncMock()
-        svc._cache = cache
+        _wire_cache(svc)
 
         source = AsyncMock()
         source.get_news = AsyncMock(return_value={"results": []})
@@ -182,11 +172,7 @@ class TestRefreshFeed:
     async def test_skips_when_not_leader(self, monkeypatch, lock_result):
         """False (another worker holds it) or None (Redis down) → skip, no fetch."""
         svc = _make_service()
-        cache = AsyncMock()
-        cache.acquire_lock = AsyncMock(return_value=lock_result)
-        cache.get = AsyncMock()
-        cache.set = AsyncMock()
-        svc._cache = cache
+        cache = _wire_cache(svc, lock=lock_result)
 
         resolve = AsyncMock()
         monkeypatch.setattr(svc, "_resolve_source", resolve)

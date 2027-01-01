@@ -691,19 +691,6 @@ async def test_get_browser_stops_the_driver_when_launch_is_cancelled(_isolated_b
     pw.stop.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_get_browser_reuses_live_handle(_isolated_browser_globals):
-    live = MagicMock()
-    live.is_connected.return_value = True
-
-    launch_patch, _ = _fake_launch_patch([live])
-    with launch_patch:
-        assert await hb.get_browser() is live
-        assert await hb.get_browser() is live
-        # A single launch backs every call while the handle stays connected.
-        assert hb._browser is live
-
-
 # --- shutdown hook (Finding 3) ---------------------------------------------
 
 

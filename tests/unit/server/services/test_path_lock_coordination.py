@@ -131,7 +131,6 @@ async def test_stop_heartbeat_is_refreshed_and_released_with_its_token(monkeypat
     async with coord.computer_stop_heartbeat("comp-1", max_hold_s=60, cache=cache):
         await cache.client.renewed.wait()
 
-    assert cache.client.renewed.is_set()
     (set_args, set_kwargs) = cache.client.set_calls[0]
     assert set_args[0] == "computer:stop:comp-1"
     assert set_kwargs == {"ex": coord.STOP_HEARTBEAT_TTL_S}
