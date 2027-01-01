@@ -72,11 +72,11 @@ class TestExpectedLatestDailyDate:
         assert expected_latest_daily_date(holiday) == "2026-05-22"
 
 
-class TestNextPhaseChange:
-    @staticmethod
-    def _ms(dt: datetime) -> int:
-        return int(dt.timestamp() * 1000)
+def _ms(dt: datetime) -> int:
+    return int(dt.timestamp() * 1000)
 
+
+class TestNextPhaseChange:
     def test_walks_the_session_boundaries(self):
         # (now, next boundary) across every phase of one trading day.
         cases = [
@@ -86,26 +86,22 @@ class TestNextPhaseChange:
             (datetime(2026, 7, 2, 17, 0, tzinfo=ET), datetime(2026, 7, 2, 20, 0, tzinfo=ET)),
         ]
         for now, expected in cases:
-            assert next_phase_change_ms(now) == self._ms(expected), now.isoformat()
+            assert next_phase_change_ms(now) == _ms(expected), now.isoformat()
 
     def test_boundary_instant_advances_to_the_next_edge(self):
         # Exactly at 16:00 the phase is already post — next change is 20:00.
         at_close = datetime(2026, 7, 2, 16, 0, tzinfo=ET)
-        assert next_phase_change_ms(at_close) == self._ms(datetime(2026, 7, 2, 20, 0, tzinfo=ET))
+        assert next_phase_change_ms(at_close) == _ms(datetime(2026, 7, 2, 20, 0, tzinfo=ET))
 
     def test_skips_holiday_and_weekend(self):
         # Post-close Thu 2026-07-02; Fri is the observed July 4th holiday →
         # next boundary is Monday's 04:00 pre-open.
         after_hours = datetime(2026, 7, 2, 21, 0, tzinfo=ET)
-        assert next_phase_change_ms(after_hours) == self._ms(datetime(2026, 7, 6, 4, 0, tzinfo=ET))
+        assert next_phase_change_ms(after_hours) == _ms(datetime(2026, 7, 6, 4, 0, tzinfo=ET))
 
 
 class TestOvernightSession:
     """US equities trade 21:00 to 04:00 from the session of 2026-12-07."""
-
-    @staticmethod
-    def _ms(dt: datetime) -> int:
-        return int(dt.timestamp() * 1000)
 
     def test_every_protocol_phase_has_a_legacy_string(self):
         from market_protocol.enums import MarketPhase
@@ -134,7 +130,7 @@ class TestOvernightSession:
 
     def test_the_night_adds_the_21_00_edge(self):
         dark = datetime(2026, 12, 7, 20, 30, tzinfo=ET)
-        assert next_phase_change_ms(dark) == self._ms(datetime(2026, 12, 7, 21, 0, tzinfo=ET))
+        assert next_phase_change_ms(dark) == _ms(datetime(2026, 12, 7, 21, 0, tzinfo=ET))
         night = datetime(2026, 12, 7, 22, 0, tzinfo=ET)
-        assert next_phase_change_ms(night) == self._ms(datetime(2026, 12, 8, 4, 0, tzinfo=ET))
+        assert next_phase_change_ms(night) == _ms(datetime(2026, 12, 8, 4, 0, tzinfo=ET))
         assert expected_latest_daily_date(night) == "2026-12-07"

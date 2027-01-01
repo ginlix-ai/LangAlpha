@@ -18,30 +18,14 @@ from src.packs.finance.database.order_reconciliation import (
     fail_undispatched_attempts,
     list_stale_attempts,
 )
+from tests.unit.packs.finance.database.ledger_conn import LedgerConn
 
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 
 
-class _Conn:
-    def __init__(self) -> None:
-        self.sql = ""
-        self.params: tuple = ()
-
-    @asynccontextmanager
-    async def cursor(self, **_kwargs):
-        yield self
-
-    async def execute(self, sql, params=None):
-        self.sql = " ".join(sql.split())
-        self.params = tuple(params or ())
-
-    async def fetchall(self):
-        return [{"attempt_id": UUID(ATTEMPT), "status": "submitted"}]
-
-
-@pytest.mark.asyncio
-async def test_an_attempt_whose_event_no_tool_lists_is_never_picked():
-    conn = _Conn()
+@pytest.fixture
+def conn():
+    conn = LedgerConn({"attempt_id": UUID(ATTEMPT), "status": "submitted"})
 
     @asynccontextmanager
     async def _connection():
@@ -50,12 +34,17 @@ async def test_an_attempt_whose_event_no_tool_lists_is_never_picked():
     with patch(
         "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
-        rows = await list_stale_attempts(
-            submitting_grace_seconds=120,
-            open_after_seconds=60,
-            resweep_after_seconds=48,
-            limit=50,
-        )
+        yield conn
+
+
+@pytest.mark.asyncio
+async def test_an_attempt_whose_event_no_tool_lists_is_never_picked(conn):
+    rows = await list_stale_attempts(
+        submitting_grace_seconds=120,
+        open_after_seconds=60,
+        resweep_after_seconds=48,
+        limit=50,
+    )
 
     # A string id, which is what the pass carries through to the write.
     assert [row["attempt_id"] for row in rows] == [ATTEMPT]
@@ -71,28 +60,19 @@ async def test_an_attempt_whose_event_no_tool_lists_is_never_picked():
 
 
 @pytest.mark.asyncio
-async def test_a_row_read_within_the_poll_interval_is_not_taken_again():
+async def test_a_row_read_within_the_poll_interval_is_not_taken_again(conn):
     """Gated on the last read, not the last write.
 
     A read that settles nothing writes only ``swept_at``, so a gate on
     ``updated_at`` alone never closed on such a row and every pass of every
     worker read it again.
     """
-    conn = _Conn()
-
-    @asynccontextmanager
-    async def _connection():
-        yield conn
-
-    with patch(
-        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
-    ):
-        await list_stale_attempts(
-            submitting_grace_seconds=120,
-            open_after_seconds=45,
-            resweep_after_seconds=36,
-            limit=50,
-        )
+    await list_stale_attempts(
+        submitting_grace_seconds=120,
+        open_after_seconds=45,
+        resweep_after_seconds=36,
+        limit=50,
+    )
 
     gate = (
         "AND ( swept_at IS NULL "
@@ -108,18 +88,9 @@ async def test_a_row_read_within_the_poll_interval_is_not_taken_again():
 
 
 @pytest.mark.asyncio
-async def test_only_a_placement_no_frame_carried_is_failed_unread():
+async def test_only_a_placement_no_frame_carried_is_failed_unread(conn):
     """The predicate is the fix: the host's own record, not the vendor's list."""
-    conn = _Conn()
-
-    @asynccontextmanager
-    async def _connection():
-        yield conn
-
-    with patch(
-        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
-    ):
-        await fail_undispatched_attempts(grace_seconds=120)
+    await fail_undispatched_attempts(grace_seconds=120)
 
     assert "status = 'submitting'" in conn.sql
     # The marker that makes the read unnecessary: no frame ever left.
@@ -134,7 +105,7 @@ async def test_only_a_placement_no_frame_carried_is_failed_unread():
 
 
 @pytest.mark.asyncio
-async def test_an_undispatched_row_is_left_to_the_undispatched_sweep():
+async def test_an_undispatched_row_is_left_to_the_undispatched_sweep(conn):
     """A row that never left the host is not the vendor match's to settle.
 
     It has no order on any book to be found by, so the fingerprint match could
@@ -143,21 +114,12 @@ async def test_an_undispatched_row_is_left_to_the_undispatched_sweep():
     as low as 90 while the undispatched sweep waits the longer of that and the
     token's 120s life, so a grace under 120 handed those rows here first.
     """
-    conn = _Conn()
-
-    @asynccontextmanager
-    async def _connection():
-        yield conn
-
-    with patch(
-        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
-    ):
-        await list_stale_attempts(
-            submitting_grace_seconds=90,
-            open_after_seconds=60,
-            resweep_after_seconds=48,
-            limit=50,
-        )
+    await list_stale_attempts(
+        submitting_grace_seconds=90,
+        open_after_seconds=60,
+        resweep_after_seconds=48,
+        limit=50,
+    )
 
     assert "status = 'submitting' AND dispatched_at IS NOT NULL" in conn.sql
     # The other arm is untouched. An ``unknown`` status means a call came back

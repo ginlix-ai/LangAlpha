@@ -18,34 +18,19 @@ from src.packs.finance.database.order_attempts import (
 from src.packs.finance.database.order_reconciliation import refuse_abandoned_proposals
 from src.server.services.brokerage_orders import Failure
 from src.server.services.egress.order_ledger import OrderAttemptLedger
+from tests.unit.packs.finance.database.ledger_conn import LedgerConn
 
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 THREAD = "22222222-2222-4222-8222-222222222222"
 
 
-class _Conn:
-    def __init__(self) -> None:
-        self.sql = ""
-        self.params: tuple = ()
-
-    @asynccontextmanager
-    async def cursor(self, **_kwargs):
-        yield self
-
-    async def execute(self, sql, params=None):
-        self.sql = " ".join(sql.split())
-        self.params = tuple(params or ())
-
-    async def fetchall(self):
-        return [{"attempt_id": ATTEMPT}]
-
-    async def fetchone(self):
-        return {"attempt_id": ATTEMPT}
+def _conn() -> LedgerConn:
+    return LedgerConn({"attempt_id": ATTEMPT})
 
 
 @pytest.mark.asyncio
 async def test_a_deleted_thread_refuses_only_what_still_waits_in_it():
-    conn = _Conn()
+    conn = _conn()
 
     refused = await refuse_attempts_on_thread_delete(THREAD, conn=conn)
 
@@ -60,7 +45,7 @@ async def test_a_deleted_thread_refuses_only_what_still_waits_in_it():
 
 @pytest.mark.asyncio
 async def test_a_fork_refuses_only_what_still_waits_under_the_turns_it_deletes():
-    conn = _Conn()
+    conn = _conn()
 
     refused = await refuse_attempts_on_fork(THREAD, 3, conn=conn)
 
@@ -81,7 +66,7 @@ async def test_a_fork_refuses_only_what_still_waits_under_the_turns_it_deletes()
 
 @pytest.mark.asyncio
 async def test_a_proposal_is_refused_only_under_a_run_that_ended_without_asking():
-    conn = _Conn()
+    conn = _conn()
 
     @asynccontextmanager
     async def _connection():
@@ -106,7 +91,7 @@ async def test_a_proposal_is_refused_only_under_a_run_that_ended_without_asking(
 
 @pytest.mark.asyncio
 async def test_a_card_a_later_run_cut_off_is_refused_only_while_it_is_still_proposed():
-    conn = _Conn()
+    conn = _conn()
 
     @asynccontextmanager
     async def _connection():

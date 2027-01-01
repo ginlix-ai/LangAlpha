@@ -9,30 +9,14 @@ from uuid import UUID
 import pytest
 
 from src.packs.finance.database.order_attempts import latest_attempt_for_vendor_order
+from tests.unit.packs.finance.database.ledger_conn import LedgerConn
 
 PLACEMENT = "11111111-1111-4111-8111-111111111111"
 
 
-class _Conn:
-    def __init__(self) -> None:
-        self.sql = ""
-        self.params: dict = {}
-
-    @asynccontextmanager
-    async def cursor(self, **_kwargs):
-        yield self
-
-    async def execute(self, sql, params=None):
-        self.sql = " ".join(sql.split())
-        self.params = dict(params or {})
-
-    async def fetchone(self):
-        return (UUID(PLACEMENT),)
-
-
 @pytest.mark.asyncio
 async def test_a_cancel_after_a_replace_links_to_the_placement_not_the_replace():
-    conn = _Conn()
+    conn = LedgerConn((UUID(PLACEMENT),))
 
     @asynccontextmanager
     async def _connection():

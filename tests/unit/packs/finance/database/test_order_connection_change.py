@@ -13,46 +13,24 @@ import pytest
 
 from src.packs.finance.database.order_attempts import refuse_attempts_on_connection_change
 from src.server.services.brokerage_orders import Failure
+from tests.unit.packs.finance.database.ledger_conn import LedgerConn
 
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 OUT = "22222222-2222-4222-8222-222222222222"
 
 
-class _Conn:
-    """The caller's transaction: the helper writes on it and never opens one.
-
-    One attempt waiting and one out with the vendor come back from the
-    statement; only the first is refused.
-    """
-
-    def __init__(self) -> None:
-        self.statements: list[tuple[str, tuple]] = []
-
-    @property
-    def sql(self) -> str:
-        return self.statements[-1][0]
-
-    @property
-    def params(self) -> tuple:
-        return self.statements[-1][1]
-
-    @asynccontextmanager
-    async def cursor(self, **_kwargs):
-        yield self
-
-    async def execute(self, sql, params=None):
-        self.statements.append((" ".join(sql.split()), tuple(params or ())))
-
-    async def fetchall(self):
-        return [
-            {"attempt_id": ATTEMPT, "status": "refused"},
-            {"attempt_id": OUT, "status": "submitting"},
-        ]
+def _conn() -> LedgerConn:
+    """One attempt waiting and one out with the vendor come back from the
+    statement; only the first is refused."""
+    return LedgerConn(
+        {"attempt_id": ATTEMPT, "status": "refused"},
+        {"attempt_id": OUT, "status": "submitting"},
+    )
 
 
 @pytest.mark.asyncio
 async def test_only_attempts_no_frame_has_carried_are_refused():
-    conn = _Conn()
+    conn = _conn()
 
     refused = await refuse_attempts_on_connection_change("user-1", "ibkr", conn=conn)
 
@@ -76,7 +54,7 @@ async def test_a_frame_out_with_the_vendor_is_marked_in_the_same_statement():
     answers it with a question, the reopen refuses it rather than let the
     continuation carry the order under the new login. One statement, so a
     hand-back committing between two could not slip past both."""
-    conn = _Conn()
+    conn = _conn()
 
     await refuse_attempts_on_connection_change("user-1", "ibkr", conn=conn)
 

@@ -10,7 +10,7 @@ tests/integration/test_market_insight_claim_db.py.
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -18,29 +18,6 @@ import pytest
 # ---------------------------------------------------------------------------
 # Fixture: patch get_db_connection at the market_insight module's import path
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def mock_cursor():
-    """AsyncMock cursor with execute/fetchone/fetchall."""
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchone = AsyncMock(return_value=None)
-    cursor.fetchall = AsyncMock(return_value=[])
-    cursor.rowcount = 0
-    return cursor
-
-
-@pytest.fixture
-def mock_connection(mock_cursor):
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield mock_cursor
-
-    conn.cursor = _cursor_cm
-    return conn
 
 
 @pytest.fixture
@@ -79,10 +56,9 @@ def _insight_row(
     metadata=None,
     created_at=None,
     completed_at=None,
-    **overrides,
 ):
     now = datetime.now(timezone.utc)
-    row = {
+    return {
         "market_insight_id": market_insight_id or str(uuid.uuid4()),
         "user_id": user_id,
         "type": type,
@@ -99,8 +75,6 @@ def _insight_row(
         "created_at": created_at or now,
         "completed_at": completed_at or now,
     }
-    row.update(overrides)
-    return row
 
 
 def _card_row(
@@ -112,10 +86,9 @@ def _card_row(
     model="gpt-4o",
     created_at=None,
     completed_at=None,
-    **overrides,
 ):
     now = datetime.now(timezone.utc)
-    row = {
+    return {
         "market_insight_id": market_insight_id or str(uuid.uuid4()),
         "type": type,
         "headline": headline,
@@ -125,8 +98,6 @@ def _card_row(
         "created_at": created_at or now,
         "completed_at": completed_at or now,
     }
-    row.update(overrides)
-    return row
 
 
 # ===========================================================================

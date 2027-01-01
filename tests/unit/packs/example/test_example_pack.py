@@ -496,23 +496,28 @@ def test_the_samples_wheel_joins_the_toolset_table_and_leaves_with_it(deploy):
     assert toolset_table.table() == shipped
 
 
+def _loaded_reader(**fields):
+    """A built-in server with the sample's credential, as the config loader reads it."""
+    from harness.config.utils import create_mcp_config
+
+    config = create_mcp_config({
+        "tool_discovery_enabled": True,
+        "servers": [{
+            "name": "reader", "transport": "http",
+            "url": "https://reader.example.com/mcp", "auth": "example_reader",
+            **fields,
+        }],
+    })
+    (server,) = (s for s in config.servers if s.name == "reader")
+    return server
+
+
 def test_a_builtin_names_the_samples_credential_kind(deploy, monkeypatch):
     deploy("example")
-    from harness.config.utils import create_mcp_config
     from src.packs.example.credential import READER
     from src.server.services.egress.builtin_parts import credential_kinds
 
-    (server,) = (
-        s
-        for s in create_mcp_config({
-            "tool_discovery_enabled": True,
-            "servers": [{
-                "name": "reader", "transport": "http",
-                "url": "https://reader.example.com/mcp", "auth": "example_reader",
-            }],
-        }).servers
-        if s.name == "reader"
-    )
+    server = _loaded_reader()
 
     assert credential_kinds()[server.auth] is READER
     monkeypatch.delenv("EXAMPLE_READER_STORE", raising=False)
@@ -728,22 +733,10 @@ def test_writers_in_many_threads_lose_no_write(reader_store):
 
 def test_a_builtin_names_the_samples_argument_source(deploy):
     deploy("example")
-    from harness.config.utils import create_mcp_config
     from src.packs.example.tenant import TENANT
     from src.server.services.egress.builtin_parts import argument_sources
 
-    (server,) = (
-        s
-        for s in create_mcp_config({
-            "tool_discovery_enabled": True,
-            "servers": [{
-                "name": "reader", "transport": "http",
-                "url": "https://reader.example.com/mcp", "auth": "example_reader",
-                "host_arguments": {"tenant": "example_tenant"},
-            }],
-        }).servers
-        if s.name == "reader"
-    )
+    server = _loaded_reader(host_arguments={"tenant": "example_tenant"})
 
     assert argument_sources()[server.host_arguments["tenant"]] is TENANT
 
@@ -792,22 +785,10 @@ def test_a_tenant_is_put_from_the_command_line(reader_store, monkeypatch):
 
 def test_a_builtin_names_the_samples_audience_source(deploy):
     deploy("example")
-    from harness.config.utils import create_mcp_config
     from src.packs.example.audience import ROLES
     from src.server.services.egress.builtin_parts import audience_sources
 
-    (server,) = (
-        s
-        for s in create_mcp_config({
-            "tool_discovery_enabled": True,
-            "servers": [{
-                "name": "reader", "transport": "http",
-                "url": "https://reader.example.com/mcp", "auth": "example_reader",
-                "audience": {"roles": ["reader"], "role_source": "example_roles"},
-            }],
-        }).servers
-        if s.name == "reader"
-    )
+    server = _loaded_reader(audience={"roles": ["reader"], "role_source": "example_roles"})
 
     assert audience_sources()[server.audience.role_source] is ROLES
 

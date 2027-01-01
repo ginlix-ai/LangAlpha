@@ -94,14 +94,6 @@ def _pack(name, *families) -> Pack:
     return Pack(name=name, server=ServerPart(connector_families=lambda: families))
 
 
-@pytest.fixture
-def made_up(deploy):
-    def _load(*made: Pack, running: int) -> None:
-        deploy(*(p.name for p in made[:running]), on_disk=made)
-
-    return _load
-
-
 def test_two_running_families_giving_an_approval_scheme_are_refused(made_up):
     made_up(
         _pack("one", _family("x", "a.test", approvals=_Scheme())),

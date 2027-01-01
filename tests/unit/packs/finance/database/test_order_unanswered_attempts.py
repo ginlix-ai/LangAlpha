@@ -13,30 +13,16 @@ from uuid import UUID
 import pytest
 
 from src.packs.finance.database.order_reconciliation import unanswered_attempts
+from tests.unit.packs.finance.database.ledger_conn import LedgerConn
 
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 
 
-class _Conn:
-    def __init__(self) -> None:
-        self.sql = ""
-        self.params: tuple = ()
-
-    @asynccontextmanager
-    async def cursor(self, **_kwargs):
-        yield self
-
-    async def execute(self, sql, params=None):
-        self.sql = " ".join(sql.split())
-        self.params = tuple(params or ())
-
-    async def fetchall(self):
-        return [{"attempt_id": UUID(ATTEMPT), "order_json": {}, "executed_at": None}]
-
-
 @pytest.mark.asyncio
 async def test_every_placement_in_the_account_still_waiting_on_its_answer_competes():
-    conn = _Conn()
+    conn = LedgerConn(
+        {"attempt_id": UUID(ATTEMPT), "order_json": {}, "executed_at": None}
+    )
 
     @asynccontextmanager
     async def _connection():
