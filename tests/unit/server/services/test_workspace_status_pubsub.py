@@ -72,10 +72,8 @@ def _install_cache(monkeypatch, cache):
         workspace_status_pubsub, "get_cache_client", lambda: cache
     )
 
-    # Stand in for the dedicated pubsub pool. Patched explicitly because the
-    # subscriber must never reach the shared cache client on its own — these
-    # tests used to pass through the (now deleted) fallback that did exactly
-    # that, so the isolation they appear to exercise was fictional.
+    # Stand in for the dedicated pubsub pool. Patched explicitly: the subscriber
+    # must never reach the shared cache client on its own.
     async def _fake_pubsub_client(_cache):
         return cache.client
 
