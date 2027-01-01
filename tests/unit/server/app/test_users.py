@@ -2459,8 +2459,9 @@ async def test_users_me_reports_when_the_account_was_created(client):
 async def test_an_avatar_past_the_storage_cap_is_refused_unread(client):
     from starlette.datastructures import UploadFile
 
-    cap = 10 * 1024 * 1024
+    cap = 1024
     with (
+        patch(f"{DB}.MAX_UPLOAD_SIZE", cap),
         patch(f"{DB}.db_get_user", AsyncMock(return_value=_user())),
         patch(f"{DB}.upload_bytes") as stored,
         patch.object(UploadFile, "read", AsyncMock()) as read,
