@@ -6,7 +6,7 @@
 //! failure points to the log.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -74,6 +74,15 @@ fn redirect(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// Renames the log to the one old one kept. A log already gone was set aside by
+/// a pass that could not then open the new one, which is all that is left to do.
+fn set_aside(path: &Path) -> io::Result<()> {
+    match fs::rename(path, path.with_extension("log.1")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
 /// Starts the log over once it passes its limit, keeping one old one. A
 /// failure is only warned of: the log is no reason to stop serving.
 async fn rotate(path: PathBuf, mut file: File) {
@@ -82,12 +91,27 @@ async fn rotate(path: PathBuf, mut file: File) {
         if file.metadata().map_or(0, |m| m.len()) <= LIMIT {
             continue;
         }
-        let rotated = fs::rename(&path, path.with_extension("log.1"))
+        let rotated = set_aside(&path)
             .map_err(anyhow::Error::from)
             .and_then(|()| redirect(&path));
         match rotated {
             Ok(new) => file = new,
             Err(e) => warn!("Could not start the log over: {e:#}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_already_set_aside_can_still_be_started_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helper.log");
+        fs::write(&path, "old").unwrap();
+        set_aside(&path).unwrap();
+        set_aside(&path).unwrap();
+        assert_eq!(fs::read(dir.path().join("helper.log.1")).unwrap(), b"old");
     }
 }
