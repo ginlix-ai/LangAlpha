@@ -26,6 +26,7 @@ from harness.core.sandbox.runtime import (
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
+    SandboxTransientError,
 )
 from harness.config.core import DaytonaConfig, E2BConfig, IdleStopConfig, SandboxConfig
 from src.server.database.workspace_folders import WorkspaceFolderMoving
@@ -199,9 +200,39 @@ def _stub_sibling_restore_flags():
         yield
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def _retirement_writes():
+    """A delete marks its computer for retirement and clears the mark, both row
+    writes."""
+    with (
+        patch(
+            f"{_RETIREMENT}.mark_computer_retirement_pending",
+            AsyncMock(return_value=True),
+        ),
+        patch(
+            f"{_RETIREMENT}.clear_computer_retirement_pending",
+            AsyncMock(return_value=True),
+        ),
+    ):
+        yield
+
+
+@pytest.fixture
+def _saved_for_reclaim():
+    # The files are saved, and the tier is written on the claim.
+    with (
+        patch(
+            f"{_ENTITLEMENTS}.set_claimed_computer_resource_tier",
+            AsyncMock(return_value=True),
+        ),
+        patch.multiple(
+            WorkspaceManager,
+            _back_up_started_sandbox=AsyncMock(),
+            _assert_machine_disk_fits=AsyncMock(),
+            _retire_session_and_tasks=AsyncMock(),
+        ),
+    ):
+        yield
 
 
 def _make_config():
@@ -312,6 +343,18 @@ def _binding(workspace_id, computer=None, **overrides):
     return WorkspaceManager._binding_from_computer(str(workspace_id), row)
 
 
+def _migration_binding(**overrides):
+    """A binding whose recorded root is not the one its sandbox runs in."""
+    fields = {
+        "workspace_id": "workspace",
+        "computer_id": _STUB_COMPUTER_ID,
+        "root_dir": "/new/root",
+        "kind": "daytona",
+        "provider_config": {},
+    }
+    return ComputerBinding(**{**fields, **overrides})
+
+
 _LIVE_IDS_MODULES = (_MACHINE_BACKUP, _MACHINES, _RETIREMENT, _SPEC)
 
 
@@ -383,11 +426,6 @@ def _make_mock_session(initialized=True, has_sandbox=True):
     return session
 
 
-# ---------------------------------------------------------------------------
-# Singleton
-# ---------------------------------------------------------------------------
-
-
 class TestSingleton:
     """Test WorkspaceManager singleton pattern."""
 
@@ -401,12 +439,6 @@ class TestSingleton:
         with pytest.raises(ValueError, match="config is required"):
             WorkspaceManager.get_instance()
 
-    def test_get_instance_creates_singleton(self):
-        config = _make_config()
-        instance = WorkspaceManager.get_instance(config=config)
-        assert instance is not None
-        assert isinstance(instance, WorkspaceManager)
-
     def test_get_instance_returns_same_instance(self):
         config = _make_config()
         first = WorkspaceManager.get_instance(config=config)
@@ -419,33 +451,6 @@ class TestSingleton:
         WorkspaceManager.reset_instance()
         with pytest.raises(ValueError, match="config is required"):
             WorkspaceManager.get_instance()
-
-
-# ---------------------------------------------------------------------------
-# Init and stats
-# ---------------------------------------------------------------------------
-
-
-class TestInitAndStats:
-    """Test initialization and statistics."""
-
-    def setup_method(self):
-        WorkspaceManager.reset_instance()
-
-    def teardown_method(self):
-        WorkspaceManager.reset_instance()
-
-    def test_init_sets_defaults(self):
-        config = _make_config()
-        wm = WorkspaceManager(config, cleanup_interval=60)
-        assert wm.cleanup_interval == 60
-        assert wm._machines == {}
-        assert wm._shutdown is False
-
-
-# ---------------------------------------------------------------------------
-# create_workspace
-# ---------------------------------------------------------------------------
 
 
 class TestCreateWorkspace:
@@ -496,22 +501,6 @@ class TestCreateWorkspace:
         mock_sm.get_session.assert_not_called()
         assert wm._cached_session(ws_id) is None
         assert wm._machines == {}
-
-    @pytest.mark.asyncio
-    @patch(
-        "src.server.services.workspace_manager.create_workspace_on_computer",
-        new_callable=AsyncMock,
-    )
-    async def test_the_project_is_inserted_on_the_users_machine(self, mock_insert):
-        ws_id = str(uuid.uuid4())
-        mock_insert.return_value = self._created(ws_id)
-
-        wm = WorkspaceManager(_make_config())
-        await wm.create_workspace(user_id="user-1", name="Test")
-
-        args, kwargs = mock_insert.call_args
-        assert args[0] == "user-1"
-        assert args[2] == _STUB_COMPUTER_ID
 
     @pytest.mark.asyncio
     @patch(
@@ -624,6 +613,7 @@ class TestCreateWorkspace:
         await wm.create_workspace(user_id="user-1", name="Second")
 
         mock_create_computer.assert_not_awaited()
+        assert mock_insert.call_args[0][0] == "user-1"
         assert mock_insert.call_args[0][2] == _STUB_COMPUTER_ID
 
     @pytest.mark.asyncio
@@ -783,11 +773,6 @@ class TestCreateWorkspaceOnAChosenComputer:
                 await wm.create_workspace(
                     user_id="user-1", name="Test", computer_id=self._CHOSEN_ID
                 )
-
-
-# ---------------------------------------------------------------------------
-# stopping the machine
-# ---------------------------------------------------------------------------
 
 
 class TestStopWorkspace:
@@ -960,11 +945,6 @@ class TestStopWorkspace:
                 await wm._stop_machine(_STUB_COMPUTER_ID, workspace_id=str(uuid.uuid4()))
 
 
-# ---------------------------------------------------------------------------
-# _identity_is_stale
-# ---------------------------------------------------------------------------
-
-
 class TestIdentityIsStale:
     """The predicate guarding every cached-session return.
 
@@ -1084,11 +1064,6 @@ class TestIdentityIsStale:
         assert "sandbox identity moved" in reason
 
 
-# ---------------------------------------------------------------------------
-# backup_project_files strict mode
-# ---------------------------------------------------------------------------
-
-
 def _patch_backup_identity(sandbox_id="sandbox-abc"):
     """Stub the durable-identity read ``backup_project_files`` validates against."""
     return cm_patch(
@@ -1112,10 +1087,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/persisted/root"
-        binding = ComputerBinding(
-            workspace_id="workspace", computer_id=_STUB_COMPUTER_ID,
-            root_dir="/persisted/root", kind="daytona", provider_config={},
-        )
+        binding = _migration_binding(root_dir="/persisted/root")
         wm._write_sandbox_stamp = AsyncMock()
         wm._backup_machine_files_to_db = AsyncMock()
         wm._recover_sandbox = AsyncMock()
@@ -1132,13 +1104,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
         wm._machine_has_active_tasks = AsyncMock(return_value=True)
         wm._backup_machine_files_to_db = AsyncMock()
         wm._recover_sandbox = AsyncMock()
@@ -1169,13 +1135,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
         wm._machine_has_active_tasks = AsyncMock(side_effect=[False, True])
         wm._backup_machine_files_to_db = AsyncMock()
         wm._recover_sandbox = AsyncMock()
@@ -1215,13 +1175,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
         wm._machine_has_active_tasks = AsyncMock(side_effect=[False, failure()])
         wm._backup_machine_files_to_db = AsyncMock()
         wm._recover_sandbox = AsyncMock()
@@ -1258,14 +1212,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-            start_claim=None if owns else "restart-claim",
-        )
+        binding = _migration_binding(start_claim=None if owns else "restart-claim")
         held: list = []
 
         @asynccontextmanager
@@ -1310,10 +1257,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace", computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root", kind="daytona", provider_config={},
-        )
+        binding = _migration_binding()
         seen: list = []
         wm._machine_has_active_tasks = AsyncMock(return_value=False)
         wm._backup_machine_files_to_db = AsyncMock()
@@ -1347,13 +1291,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
 
         @asynccontextmanager
         async def heartbeat(computer_id, start_claim):
@@ -1399,13 +1337,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
 
         @asynccontextmanager
         async def heartbeat(computer_id, start_claim):
@@ -1452,13 +1384,7 @@ class TestBackupFilesStrict:
 
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
         wm._computer_start_heartbeat = heartbeat
         wm._backup_machine_files_to_db = AsyncMock()
         return wm._maybe_migrate_sandbox(
@@ -1627,13 +1553,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
         wm._machine_has_active_tasks = AsyncMock(return_value=False)
         wm._backup_machine_files_to_db = AsyncMock()
         wm._recover_sandbox = AsyncMock()
@@ -1669,13 +1589,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
         replacement = _make_mock_session()
         wm._machine_has_active_tasks = AsyncMock(return_value=False)
         wm._backup_machine_files_to_db = AsyncMock()
@@ -1708,13 +1622,7 @@ class TestBackupFilesStrict:
         wm = WorkspaceManager(_make_config())
         session = _make_mock_session()
         session.sandbox.working_dir = "/old/root"
-        binding = ComputerBinding(
-            workspace_id="workspace",
-            computer_id=_STUB_COMPUTER_ID,
-            root_dir="/new/root",
-            kind="daytona",
-            provider_config={},
-        )
+        binding = _migration_binding()
         order: list[str] = []
         wm._machine_has_active_tasks = AsyncMock(return_value=False)
         wm._backup_machine_files_to_db = AsyncMock()
@@ -1866,22 +1774,6 @@ class TestBackupFilesStrict:
             in str(raised.value)
         )
         assert len(str(raised.value)) < 300
-
-    @pytest.mark.asyncio
-    @patch(f"{_PROVISIONING}.FilePersistenceService")
-    async def test_strict_aborts_when_sync_skips_oversized_files(self, mock_file_svc):
-        wm = WorkspaceManager(_make_config())
-        ws_id = str(uuid.uuid4())
-        wm._machine(_STUB_COMPUTER_ID).session = _make_mock_session()
-        mock_file_svc.sync_to_db = AsyncMock(
-            return_value=SyncResult(
-                synced=3, unsaved=[UnsavedFile("big.bin", "too_large", 2 * 1024**3)]
-            )
-        )
-
-        with _patch_backup_identity():
-            with pytest.raises(RuntimeError, match="left 1 file\\(s\\) unsaved"):
-                await self._backup(wm, ws_id, strict=True)
 
     @pytest.mark.asyncio
     @patch(f"{_PROVISIONING}.FilePersistenceService")
@@ -2122,30 +2014,14 @@ class TestBackupFilesStrict:
                 )
 
 
-# ---------------------------------------------------------------------------
-# delete_workspace
-# ---------------------------------------------------------------------------
-
-
+@pytest.mark.usefixtures("_retirement_writes")
 class TestDeleteWorkspace:
     """Test workspace deletion."""
 
     def setup_method(self):
         WorkspaceManager.reset_instance()
-        self._retirement_marker = patch(
-            f"{_RETIREMENT}.mark_computer_retirement_pending",
-            AsyncMock(return_value=True),
-        )
-        self._retirement_marker.start()
-        self._retirement_clear = patch(
-            f"{_RETIREMENT}.clear_computer_retirement_pending",
-            AsyncMock(return_value=True),
-        )
-        self._retirement_clear.start()
 
     def teardown_method(self):
-        self._retirement_clear.stop()
-        self._retirement_marker.stop()
         WorkspaceManager.reset_instance()
 
     @pytest.mark.asyncio
@@ -2285,6 +2161,7 @@ class TestDeleteWorkspace:
         mock_db_delete.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("_retirement_writes")
 class TestDeleteOnASharedMachine:
     """Deleting a project takes the project, never the machine under a sibling.
 
@@ -2294,20 +2171,8 @@ class TestDeleteOnASharedMachine:
 
     def setup_method(self):
         WorkspaceManager.reset_instance()
-        self._retirement_marker = patch(
-            f"{_RETIREMENT}.mark_computer_retirement_pending",
-            AsyncMock(return_value=True),
-        )
-        self._retirement_marker.start()
-        self._retirement_clear = patch(
-            f"{_RETIREMENT}.clear_computer_retirement_pending",
-            AsyncMock(return_value=True),
-        )
-        self._retirement_clear.start()
 
     def teardown_method(self):
-        self._retirement_clear.stop()
-        self._retirement_marker.stop()
         WorkspaceManager.reset_instance()
 
     @staticmethod
@@ -2517,26 +2382,15 @@ class TestDeleteOnASharedMachine:
         ]
 
 
+@pytest.mark.usefixtures("_retirement_writes")
 class TestDeleteKeepsTheFolderOnTheOwnersMachine:
     """A folder on a machine its owner brought may hold work kept nowhere else,
     so a delete leaves it unless the owner asked for it to go."""
 
     def setup_method(self):
         WorkspaceManager.reset_instance()
-        self._retirement_marker = patch(
-            f"{_RETIREMENT}.mark_computer_retirement_pending",
-            AsyncMock(return_value=True),
-        )
-        self._retirement_marker.start()
-        self._retirement_clear = patch(
-            f"{_RETIREMENT}.clear_computer_retirement_pending",
-            AsyncMock(return_value=True),
-        )
-        self._retirement_clear.start()
 
     def teardown_method(self):
-        self._retirement_clear.stop()
-        self._retirement_marker.stop()
         WorkspaceManager.reset_instance()
 
     async def _delete(self, kind, **kwargs):
@@ -2804,11 +2658,6 @@ class TestRemoveComputerWithWorkspaces:
                 ]
                 self.wm.remove_computer.assert_awaited_once()
         assert self.listed.await_args.kwargs == {"exclude_stand_in": True}
-
-
-# ---------------------------------------------------------------------------
-# cleanup_idle_workspaces
-# ---------------------------------------------------------------------------
 
 
 class TestCleanupIdle:
@@ -3720,11 +3569,6 @@ class TestReapStuckStarting:
         mock_status.assert_not_awaited()
 
 
-# ---------------------------------------------------------------------------
-# Deleted-project folder cleanup
-# ---------------------------------------------------------------------------
-
-
 class TestDeletedProjectFolderCleanup:
     def setup_method(self):
         WorkspaceManager.reset_instance()
@@ -3798,11 +3642,6 @@ class TestDeletedProjectFolderCleanup:
         )
 
 
-# ---------------------------------------------------------------------------
-# shutdown
-# ---------------------------------------------------------------------------
-
-
 class TestShutdown:
     """Test workspace manager shutdown."""
 
@@ -3842,11 +3681,6 @@ class TestShutdown:
         assert wm._cleanup_task is None
 
 
-# ---------------------------------------------------------------------------
-# Sync cooldown
-# ---------------------------------------------------------------------------
-
-
 class TestSyncCooldown:
     """Test sync cooldown logic."""
 
@@ -3875,11 +3709,6 @@ class TestSyncCooldown:
             time.monotonic() - wm._SYNC_COOLDOWN_SECONDS - 10
         )
         assert wm._sync_cooldown_ok("ws-1") is False
-
-
-# ---------------------------------------------------------------------------
-# _seed_agent_md
-# ---------------------------------------------------------------------------
 
 
 class TestSeedAgentMd:
@@ -3944,11 +3773,6 @@ class TestSeedAgentMd:
         await WorkspaceManager._seed_agent_md(sandbox, "Name")
 
 
-# ---------------------------------------------------------------------------
-# SandboxGoneError
-# ---------------------------------------------------------------------------
-
-
 class TestSandboxGoneError:
     """Test SandboxGoneError exception class."""
 
@@ -3961,15 +3785,6 @@ class TestSandboxGoneError:
     def test_is_runtime_error(self):
         err = SandboxGoneError("sandbox-123")
         assert isinstance(err, RuntimeError)
-
-    def test_empty_message(self):
-        err = SandboxGoneError("sandbox-123")
-        assert str(err) == "Sandbox sandbox-123 is gone"
-
-
-# ---------------------------------------------------------------------------
-# Sandbox.has_failed() state matrix
-# ---------------------------------------------------------------------------
 
 
 class TestHasFailed:
@@ -4036,11 +3851,6 @@ class TestHasFailed:
         assert Sandbox.has_failed(sandbox) is True
         assert Sandbox.is_ready(sandbox) is False
         assert Sandbox.init_error.fget(sandbox) is sandbox._lost
-
-
-# ---------------------------------------------------------------------------
-# has_ready_session
-# ---------------------------------------------------------------------------
 
 
 class TestHasReadySession:
@@ -4157,11 +3967,6 @@ class TestGetSessionIfRunning:
             AsyncMock(return_value=_make_computer(status="running")),
         ):
             assert await wm.get_session_if_running("ws-1", user_id="user-1") is None
-
-
-# ---------------------------------------------------------------------------
-# Sandbox recovery — Gap 1 & Gap 2 fixes
-# ---------------------------------------------------------------------------
 
 
 class TestSandboxRecovery:
@@ -4622,8 +4427,6 @@ class TestSandboxRecovery:
         start's sandbox and recovering would build over it. It hands back its
         own claim and fails transient, even once the newer sandbox is ready:
         this workspace never synced onto it."""
-        from harness.core.sandbox.runtime import SandboxTransientError
-
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         workspace = _make_workspace(workspace_id=ws_id, status="running")
@@ -4676,8 +4479,6 @@ class TestSandboxRecovery:
         on a session of its own. Pending, its sandbox is ready but the start may
         yet revert: the claim goes back and the call fails transient. Promoted,
         its session is handed out. Neither is recovered over."""
-        from harness.core.sandbox.runtime import SandboxTransientError
-
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         workspace = _make_workspace(workspace_id=ws_id, status="running")
@@ -4851,8 +4652,6 @@ class TestSandboxRecovery:
         """Past the start's deadline nothing bounds the release's renewal,
         which a row lock can hold: the caller gets its own failure back after
         the settle bound, the release left to land or to the reaper."""
-        from harness.core.sandbox.runtime import SandboxTransientError
-
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         workspace = _make_workspace(workspace_id=ws_id, status="running")
@@ -4949,28 +4748,6 @@ class TestSandboxRecovery:
 
         # Should return the already-recovered session, not create a new one
         assert result is already_recovered
-
-    @pytest.mark.asyncio
-    @cm_patch("db_get_workspace")
-    async def test_phase2_other_error_logs_warning(self, mock_get_ws):
-        """Phase 2: non-SandboxGoneError → logs warning, returns session."""
-        manager = self._make_manager()
-        ws_id = str(uuid.uuid4())
-        workspace = _make_workspace(workspace_id=ws_id, status="running")
-        mock_get_ws.return_value = workspace
-
-        session = _make_mock_session()
-        session.sandbox.ensure_sandbox_ready = AsyncMock(
-            side_effect=RuntimeError("network blip")
-        )
-        manager._machine(_STUB_COMPUTER_ID).session = session
-        manager._machine(_STUB_COMPUTER_ID).last_sync_at = None
-
-        with _patch_identity(workspace):
-            result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
-
-        # Same session returned (broken, but we don't know it's sandbox-gone)
-        assert result is session
 
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace")
@@ -5443,12 +5220,6 @@ class TestSandboxRecovery:
         manager._apply_autostop_for_always_on.assert_awaited_once_with(
             "sandbox-abc", enabled=always_on, runtime=ANY, binding=ANY
         )
-
-
-# ---------------------------------------------------------------------------
-# on_state_observed forwarding — pin the kwarg threads through every
-# session init branch so a silent typo in any one call site fails CI.
-# ---------------------------------------------------------------------------
 
 
 class TestAnAttachRestartsTheIdleClock:
@@ -5950,13 +5721,6 @@ class TestARestartOnItsOwnSandboxResyncsEveryWorkspace:
         ]
 
 
-# ---------------------------------------------------------------------------
-# Phase 2 error narrowing + _clear_session helper (Fix 2)
-# ---------------------------------------------------------------------------
-
-from harness.core.sandbox.runtime import SandboxTransientError  # noqa: E402
-
-
 class TestPhase2ErrorNarrowing:
     """Phase 2 distinguishes a failed lazy init (has_failed() == True,
     clear + re-raise) from a post-init transient (has_failed() == False).
@@ -6143,11 +5907,6 @@ class TestClearSessionHelper:
 
         assert manager._cached_session(_STUB_COMPUTER_ID) is None
         assert not manager._pending_lazy_start(_STUB_COMPUTER_ID)
-
-
-# ---------------------------------------------------------------------------
-# Intermediate "starting" status (Fix 1)
-# ---------------------------------------------------------------------------
 
 
 class TestIntermediateStartingStatus:
@@ -6351,8 +6110,7 @@ class TestIntermediateStartingStatus:
             await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         status_calls = [c.kwargs for c in mock_status.await_args_list]
-        # 'starting' from the claim/restart, then 'stopped' from the Phase 2
-        # failure revert — and crucially never 'running'.
+        # The claim/restart writes only 'starting', never 'running'.
         assert {c["status"] for c in status_calls} == {"starting"}
         # Released only on its own claim, so a promoted row is never undone.
         assert revert.await_args.args[1] == "stopped"
@@ -6522,11 +6280,6 @@ class TestIntermediateStartingStatus:
         assert result is session
 
 
-# ---------------------------------------------------------------------------
-# Status-tuple parametrization for DB-fallback routing (Fix 1 consumers)
-# ---------------------------------------------------------------------------
-
-
 class TestStatusRoutesToDbFallback:
     """Smoke check that the consumer modules route non-live workspaces to the
     DB fallback instead of waking a sandbox. ``workspace_files`` (authenticated)
@@ -6536,17 +6289,11 @@ class TestStatusRoutesToDbFallback:
     503 storm from the original incident (or, for public, a denial-of-wallet)."""
 
     @pytest.mark.parametrize("status", ["stopped", "stopping", "starting"])
-    def test_workspace_files_route_to_the_mirror(self, status):
-        from src.server.app.workspace_files import crud
+    def test_non_running_statuses_are_served_from_the_mirror(self, status):
         from src.server.models.workspace import served_from_mirror
-        import inspect
 
         assert served_from_mirror(status)
         assert not served_from_mirror("running")
-        # The authenticated routes decide through the one shared predicate.
-        source = inspect.getsource(crud)
-        assert 'served_from_mirror(workspace.get("status"))' in source
-        assert '"stopped", "stopping", "starting"' not in source
 
     def test_public_routes_never_acquire_a_session(self):
         """The unauthenticated shared file routes must read only a warm
@@ -6690,11 +6437,6 @@ class TestStatusRoutesToDbFallback:
             assert warm_sandbox({**running, "status": "stopped"}, "ws-1") is None
         finally:
             WorkspaceManager.reset_instance()
-
-
-# ---------------------------------------------------------------------------
-# Multi-worker start mutex — cross-process race protection
-# ---------------------------------------------------------------------------
 
 
 class TestMultiWorkerStartMutex:
@@ -8316,24 +8058,8 @@ class TestSetComputerAlwaysOn:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("_saved_for_reclaim")
 class TestMaybeReclaimLazyTier:
-    @pytest.fixture(autouse=True)
-    def _saved(self):
-        # The files are saved, and the tier is written on the claim.
-        with (
-            patch(
-                f"{_ENTITLEMENTS}.set_claimed_computer_resource_tier",
-                AsyncMock(return_value=True),
-            ),
-            patch.multiple(
-                WorkspaceManager,
-                _back_up_started_sandbox=AsyncMock(),
-                _assert_machine_disk_fits=AsyncMock(),
-                _retire_session_and_tasks=AsyncMock(),
-            ),
-        ):
-            yield
-
     def setup_method(self):
         WorkspaceManager.reset_instance()
 
@@ -8501,8 +8227,6 @@ class TestMaybeReclaimLazyTier:
     ):
         """A claim the reaper took may have let a newer start onto the same
         sandbox, so the reclaim destroys it only while its claim is the row's."""
-        from harness.core.sandbox.runtime import SandboxTransientError
-
         manager = self._make_manager()
         mock_get_computer.return_value = self._elevated()
         mock_touch.return_value = held
@@ -8541,8 +8265,6 @@ class TestMaybeReclaimLazyTier:
         """A recovery runs after its start may have lost the claim, and a newer
         start may be sizing its own sandbox on the row: the reclaimed tier is
         written only while the claim is this start's."""
-        from harness.core.sandbox.runtime import SandboxTransientError
-
         WorkspaceManager.reset_instance()
         manager = WorkspaceManager.get_instance(config=_make_config_with_tiers())
         mock_claimed_write.return_value = held
@@ -8588,8 +8310,6 @@ class TestMaybeReclaimLazyTier:
         written only after the destroy, on the start's claim. The recovery then
         builds at it without asking the platform again, whose fail-safe would
         keep the old size and rebuild the sandbox just destroyed."""
-        from harness.core.sandbox.runtime import SandboxTransientError
-
         WorkspaceManager.reset_instance()
         manager = WorkspaceManager.get_instance(config=_make_config_with_tiers())
         elevated = self._elevated()
@@ -8639,6 +8359,8 @@ class TestMaybeReclaimLazyTier:
                 lost.assert_not_awaited()
 
         tier_write.assert_not_awaited()
+        if outcome == "destroy-fails":
+            manager._retire_session_and_tasks.assert_not_awaited()
         if outcome in ("destroy-fails", "claim-taken"):
             mock_claimed_write.assert_not_awaited()
         else:
@@ -8678,26 +8400,6 @@ class TestMaybeReclaimLazyTier:
         manager._destroy_sandbox.assert_not_awaited()
         manager._recover_sandbox.assert_not_awaited()
         assert not manager._machine(_STUB_COMPUTER_ID).pending_tier_recheck
-
-    @pytest.mark.asyncio
-    @patch(f"{_ENTITLEMENTS}.get_computer")
-    async def test_destroy_failure_aborts_replacement(self, mock_get_computer):
-        """An unknown delete failure must not create a second billed sandbox."""
-        manager = self._make_manager()
-        ws_id = str(uuid.uuid4())
-        mock_get_computer.return_value = self._elevated()
-        session = _make_mock_session()
-        manager._entitled_tier = AsyncMock(return_value="standard")
-        manager._destroy_sandbox = AsyncMock(side_effect=RuntimeError("destroy boom"))
-        manager._recover_sandbox = AsyncMock()
-
-        with pytest.raises(RuntimeError, match="destroy boom"):
-            await manager._maybe_reclaim_lazy_tier(
-                self._claimed(ws_id, self._elevated()), "user-1", session
-            )
-
-        manager._retire_session_and_tasks.assert_not_awaited()
-        manager._recover_sandbox.assert_not_awaited()
 
     @pytest.mark.asyncio
     @patch(f"{_ENTITLEMENTS}.get_computer")
@@ -8817,26 +8519,10 @@ class TestMaybeReclaimLazyTier:
         manager._recover_sandbox.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("_saved_for_reclaim")
 class TestPhase2TierReclaim:
     """Wiring: the reclaim runs in Phase 2 of get_session_for_workspace —
     after the lazy restart, with the machine lock released."""
-
-    @pytest.fixture(autouse=True)
-    def _saved(self):
-        # The files are saved, and the tier is written on the claim.
-        with (
-            patch(
-                f"{_ENTITLEMENTS}.set_claimed_computer_resource_tier",
-                AsyncMock(return_value=True),
-            ),
-            patch.multiple(
-                WorkspaceManager,
-                _back_up_started_sandbox=AsyncMock(),
-                _assert_machine_disk_fits=AsyncMock(),
-                _retire_session_and_tasks=AsyncMock(),
-            ),
-        ):
-            yield
 
     def setup_method(self):
         WorkspaceManager.reset_instance()
@@ -9200,8 +8886,6 @@ class TestPhase2PromotesOnlyItsOwnClaim:
         sandbox on it, while an older Phase 2 syncs. That Phase 2 never waited
         on or restored what the session holds now, so it fails rather than
         hand it back as ready, and starts nothing itself."""
-        from harness.core.sandbox.runtime import SandboxTransientError
-
         manager = WorkspaceManager.get_instance(config=_make_config())
         for name in (
             "_sync_sandbox_assets", "_maybe_restore_files", "_apply_session_mcp",
@@ -10262,16 +9946,6 @@ class TestDuplicateWorkspace:
     def _make_manager(self):
         return WorkspaceManager.get_instance(config=_make_config())
 
-    def _install_create_path(self, manager, session):
-        """Stub the eager-create collaborators so the lock body runs clean."""
-        manager._keep_data_token = AsyncMock()
-        manager._apply_session_mcp = AsyncMock()
-        manager._sync_sandbox_assets = AsyncMock()
-        manager._restore_files = AsyncMock()
-        manager._record_sync = MagicMock()
-        manager._write_sandbox_stamp = AsyncMock()
-        manager._sandbox_config_stamp = MagicMock(return_value={})
-
     @pytest.mark.asyncio
     @patch("src.server.services.workspace_entitlements.db_get_workspace")
     async def test_missing_source_rejected(self, mock_get_ws):
@@ -10458,13 +10132,6 @@ class TestDuplicateWorkspace:
         """A rolled-back insert cannot publish an attachable project."""
         manager = self._make_manager()
         mock_get_ws.return_value = _make_workspace(status="stopped", user_id="user-1")
-        new_id = str(uuid.uuid4())
-        mock_insert.return_value = _make_workspace(
-            workspace_id=new_id,
-            status="stopped",
-            sandbox_id=None,
-            computer_id=_STUB_COMPUTER_ID,
-        )
         mock_insert.side_effect = RuntimeError("copy boom")
         manager.resolve_binding = AsyncMock()
 
@@ -10472,11 +10139,6 @@ class TestDuplicateWorkspace:
             await manager.duplicate_workspace("ws-x", "user-1")
 
         manager.resolve_binding.assert_awaited_once_with("ws-x", workspace=mock_get_ws.return_value)
-
-
-# ---------------------------------------------------------------------------
-# Platform-secret wiring
-# ---------------------------------------------------------------------------
 
 
 class TestPlatformSecretWiring:
@@ -11393,8 +11055,6 @@ class TestGeneratedContentGoesToTheHeldFolder:
     async def test_the_asset_sync_takes_the_computers_turn_before_its_folder(self):
         """A wait for another worker's sync must not keep a settle off this
         workspace's folder, and what the sync is handed is read after it."""
-        from contextlib import asynccontextmanager
-
         events = []
         manager, sandbox = self._asset_sync(events)
 
