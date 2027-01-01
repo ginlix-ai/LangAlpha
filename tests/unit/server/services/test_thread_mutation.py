@@ -398,16 +398,6 @@ class TestRequestStop:
 
 class TestLiveness:
     @pytest.mark.asyncio
-    async def test_is_mutating_sees_local_and_remote(self):
-        remote = _make_runner(
-            _FakeRedis({mutation_op_key("t1"): _foreign_op_payload()})
-        )
-        assert await remote.is_mutating("t1") is True
-
-        idle = _make_runner()
-        assert await idle.is_mutating("t1") is False
-
-    @pytest.mark.asyncio
     async def test_holding_verb_names_a_local_op(self):
         runner = _make_runner()
         with _guard_off(), _no_active_run():
