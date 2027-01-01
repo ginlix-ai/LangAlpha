@@ -205,9 +205,11 @@ async def test_a_builder_answering_none_asks_nothing(scripted):
     async def build(call):
         return None
 
-    await cli_approval.gate(_request(), TOKEN, build)
+    request = _request()
+    await cli_approval.gate(request, TOKEN, build)
 
     assert scripted.asked == []
+    assert _noted(request) is None
 
 
 @pytest.mark.asyncio
@@ -287,29 +289,13 @@ async def test_a_command_that_quit_takes_no_approval(scripted, requester):
     assert scripted.asked == []
 
 
-@pytest.mark.asyncio
-async def test_an_approval_given_while_held_is_taken_in_the_same_request(scripted, requester):
-    scripted.answers = [
-        store.Found(store.ABSENT),
-        store.Found(store.CREATED, APPROVAL),
-        store.Found(store.TAKEN, APPROVAL),
-    ]
-    scripted.waits = [_approval(status=store.APPROVED)]
-
-    await _gate()
-
-    assert scripted.announced == [(APPROVAL, store.PENDING), (APPROVAL, store.USED)]
-
-
 def _noted(request) -> str | None:
     """The approval the request's success names (``cli_calls.APPROVED_HEADER``)."""
     return request.scope["state"].get(cli_calls._APPROVED)
 
 
 @pytest.mark.asyncio
-async def test_an_approval_taken_is_noted_for_the_success_to_name(scripted, requester):
-    # Given within the hold, the OK leaves the command no pending answer to
-    # show it was asked, so the success says so.
+async def test_an_approval_given_while_held_is_taken_in_the_same_request(scripted, requester):
     scripted.answers = [
         store.Found(store.ABSENT),
         store.Found(store.CREATED, APPROVAL),
@@ -320,6 +306,9 @@ async def test_an_approval_taken_is_noted_for_the_success_to_name(scripted, requ
 
     await _gate(request)
 
+    assert scripted.announced == [(APPROVAL, store.PENDING), (APPROVAL, store.USED)]
+    # The command never saw a pending answer to show it was asked, so the
+    # success says so.
     assert _noted(request) == APPROVAL
 
 
@@ -329,17 +318,6 @@ async def test_a_request_never_held_notes_no_approval(scripted, principal):
     request = _request(principal)
 
     await _gate(request, principal=principal)
-
-    assert _noted(request) is None
-
-
-@pytest.mark.asyncio
-async def test_a_request_that_asks_nothing_notes_no_approval(scripted):
-    async def build(call):
-        return None
-
-    request = _request()
-    await cli_approval.gate(request, TOKEN, build)
 
     assert _noted(request) is None
 

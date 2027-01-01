@@ -20,15 +20,12 @@ def _make_cache(enabled=True, get_return=None):
     cache.enabled = enabled
     cache.client = AsyncMock()
     cache.client.get = AsyncMock(return_value=get_return)
-    cache.client.set = AsyncMock()
-    cache.client.delete = AsyncMock()
     return cache
 
 
 def _make_db_fixtures(fetchone_return=None):
     """Create mock cursor, connection, and get_db_connection patch target."""
     cursor = AsyncMock()
-    cursor.execute = AsyncMock()
     cursor.fetchone = AsyncMock(return_value=fetchone_return)
 
     conn = AsyncMock()

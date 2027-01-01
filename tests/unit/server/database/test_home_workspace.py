@@ -7,9 +7,12 @@ import uuid
 import pytest
 
 from src.server.database.home_workspace import (
+    acting_for,
+    get_home_stand_in_id,
     get_home_workspace_id,
     is_home_id,
     is_home_row,
+    is_home_stand_in_id,
     is_unbound,
 )
 
@@ -55,14 +58,6 @@ def test_a_home_row_is_home_by_id_or_unbound_by_status(row, home_row, unbound):
 
 
 def test_the_stand_in_has_a_fixed_id_of_its_own():
-    from src.server.database.home_workspace import (
-        get_home_stand_in_id,
-        get_home_workspace_id,
-        is_home_id,
-        is_home_stand_in_id,
-        acting_for,
-    )
-
     stand_in = get_home_stand_in_id("user-1")
 
     assert stand_in == get_home_stand_in_id("user-1") != get_home_stand_in_id("user-2")

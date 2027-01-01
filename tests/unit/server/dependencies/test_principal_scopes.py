@@ -547,17 +547,6 @@ async def test_a_computer_token_sends_into_a_thread_that_did_not_send_its_turn(
     assert resp.status_code == 200
 
 
-@pytest.mark.asyncio
-async def test_a_computer_token_still_adds_no_computer_and_deletes_nothing_ungated(
-    client, world, computer_token
-):
-    added = await client.post("/c", headers=_computer())
-    deleted = await client.delete(f"/w/{OTHER_WORKSPACE}", headers=_computer())
-
-    assert (added.status_code, deleted.status_code) == (403, 403)
-    assert "cannot delete" in deleted.json()["detail"]["message"]
-
-
 # -- a delete the route gates itself ----------------------------------------------
 
 

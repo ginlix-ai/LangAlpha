@@ -4,28 +4,11 @@ handed work to."""
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
-
 import pytest
 
 pytestmark = pytest.mark.asyncio
 
 FILTER = "bot_role = 'conversation') IS NOT TRUE"
-
-
-@pytest.fixture
-def statements(mock_connection, mock_cursor, monkeypatch):
-    from src.server.database.conversation import threads_read, viewer_threads
-
-    @asynccontextmanager
-    async def _get_db_connection(conn=None):
-        yield conn if conn is not None else mock_connection
-
-    for module in (threads_read, viewer_threads):
-        monkeypatch.setattr(module.pool, "get_db_connection", _get_db_connection)
-    mock_cursor.fetchone.return_value = {"total": 0}
-    mock_cursor.fetchall.return_value = []
-    return mock_cursor
 
 
 def _sqls(cursor) -> list[str]:

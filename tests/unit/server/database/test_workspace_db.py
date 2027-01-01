@@ -22,36 +22,6 @@ from src.server.database.sql_fences import EXCLUDE_HOME
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def mock_cursor():
-    """AsyncMock cursor with execute/fetchone/fetchall."""
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchone = AsyncMock(return_value=None)
-    cursor.fetchall = AsyncMock(return_value=[])
-    cursor.rowcount = 0
-    return cursor
-
-
-@pytest.fixture
-def mock_connection(mock_cursor):
-    """AsyncMock connection that yields mock_cursor via cursor() context manager."""
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield mock_cursor
-
-    @asynccontextmanager
-    async def _transaction_cm():
-        yield
-
-    conn.transaction = _transaction_cm
-    conn.cursor = _cursor_cm
-    conn.execute = AsyncMock()
-    return conn
-
-
-@pytest.fixture
 def selection():
     """The per-user lock and the MCP selection a new workspace starts with,
     whose SQL is pinned against a real Postgres in
@@ -131,8 +101,6 @@ def _workspace_row(
 @pytest.mark.asyncio
 async def test_get_home_workspace_id_deterministic():
     """Same user always produces the same Home ID."""
-    from src.server.database.home_workspace import get_home_workspace_id
-
     id1 = get_home_workspace_id("user-42")
     id2 = get_home_workspace_id("user-42")
     assert id1 == id2
@@ -167,7 +135,6 @@ async def test_a_first_home_turn_upserts_and_starts_the_selection_once(
 ):
     """A concurrent first turn that inserted it first already started the
     selection; the upsert says which of the two this one was."""
-    from src.server.database.home_workspace import get_home_workspace_id
     from src.server.database.workspace import get_or_create_home_workspace
 
     row = _workspace_row(name="Home", status="unbound")
@@ -195,7 +162,6 @@ async def test_every_resolve_folds_former_rows_into_home(
     """An account merge leaves the merged account's Home beside this one, which
     the account would list as a second All workspaces entry. Whether there is
     one is the fold's own read, so a first resolve that inserts Home folds too."""
-    from src.server.database.home_workspace import get_home_workspace_id
     from src.server.database.workspace import get_or_create_home_workspace
 
     home_id = get_home_workspace_id("user-1")
@@ -426,8 +392,6 @@ async def test_update_workspace_name(ws_mock_db, mock_cursor):
 async def test_rename_collision_after_the_row_is_gone_is_not_found(ws_mock_db, mock_cursor):
     """The name was taken, and the row went before its owner could be read: a
     missing row answers not found, not a TypeError."""
-    from types import SimpleNamespace
-
     from psycopg.errors import UniqueViolation
 
     from src.server.database import workspace as W
@@ -506,6 +470,12 @@ async def test_delete_workspace_soft(ws_mock_db, mock_cursor):
     assert "UPDATE workspaces" in sql
     assert "status = 'deleted'" in sql
     assert "folder_cleanup_pending" in sql
+    # A removed row takes the layout owner's identity with it, and migration
+    # 046's ON DELETE SET NULL then leaves its folder owned by nobody.
+    assert not any(
+        "DELETE FROM workspaces " in " ".join(c.args[0].split()) + " "
+        for c in mock_cursor.execute.call_args_list
+    )
 
 
 @pytest.mark.asyncio
@@ -606,25 +576,6 @@ async def test_a_delete_is_refused_once_the_workspace_moved_elsewhere(
         "UPDATE workspaces" in call.args[0]
         for call in mock_cursor.execute.call_args_list
     )
-
-
-@pytest.mark.asyncio
-async def test_delete_workspace_never_removes_the_row(ws_mock_db, mock_cursor):
-    """A removed row takes the layout owner's identity with it, and migration
-    046's ON DELETE SET NULL then leaves its folder owned by nobody."""
-    from src.server.database.workspace import delete_workspace
-
-    mock_cursor.fetchone.return_value = {
-        "workspace_id": "ws-1", "user_id": "user-1", "busy": False, "moving": False,
-    }
-
-    await delete_workspace("ws-1")
-
-    sql = next(
-        args.args[0] for args in mock_cursor.execute.call_args_list
-        if "UPDATE workspaces" in args.args[0]
-    )
-    assert "DELETE FROM" not in sql
 
 
 @pytest.mark.asyncio
@@ -745,17 +696,6 @@ async def test_update_workspace_activity(ws_mock_db, mock_cursor):
 
     mock_cursor.fetchone.return_value = {"stamped": 0}
     assert await update_workspace_activity("ws-1") is False
-
-
-@pytest.mark.asyncio
-async def test_update_workspace_activity_not_found(ws_mock_db, mock_cursor):
-    """update_workspace_activity returns False when workspace not found (conditional UPDATE, no rows matched)."""
-    from src.server.database.workspace import update_workspace_activity
-
-    mock_cursor.rowcount = 0
-
-    result = await update_workspace_activity("nonexistent")
-    assert result is False
 
 
 # ---------------------------------------------------------------------------

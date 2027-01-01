@@ -12,15 +12,6 @@ import src.server.database.user_vault_secrets as uvs
 
 
 @pytest.fixture
-def mock_cursor():
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchall = AsyncMock(return_value=[])
-    cursor.fetchone = AsyncMock(return_value=None)
-    return cursor
-
-
-@pytest.fixture
 def vault_mock_db(mock_cursor):
     conn = AsyncMock()
 
@@ -362,3 +353,50 @@ def test_a_limit_refusal_says_what_the_client_may_do_about_it():
         "max": uvs.MAX_SECRETS_PER_USER,
         "remaining_slots": uvs.MAX_SECRETS_PER_USER - 48,
     }
+
+
+# ---------------------------------------------------------------------------
+# get_user_secret_names
+#
+# The blueprints endpoint subtracts what is already set, without paying the
+# pgcrypto decryption that reading the secrets costs.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_empty_vault_returns_empty_set(vault_mock_db):
+    vault_mock_db.fetchall.return_value = []
+    names = await uvs.get_user_secret_names("user-1")
+    assert names == set()
+
+
+@pytest.mark.asyncio
+async def test_populated_vault_returns_full_name_set(vault_mock_db):
+    vault_mock_db.fetchall.return_value = [
+        {"name": "X_BEARER_TOKEN"},
+        {"name": "FMP_API_KEY"},
+        {"name": "POLYGON_KEY"},
+    ]
+    names = await uvs.get_user_secret_names("user-1")
+    assert names == {"X_BEARER_TOKEN", "FMP_API_KEY", "POLYGON_KEY"}
+
+
+@pytest.mark.asyncio
+async def test_query_does_not_select_value_column(vault_mock_db):
+    """Guard rail: ensure we're not accidentally decrypting."""
+    await uvs.get_user_secret_names("user-1")
+    executed_sql = vault_mock_db.execute.call_args.args[0]
+    assert "name" in executed_sql.lower()
+    assert "value" not in executed_sql.lower()
+    assert "pgp_sym_decrypt" not in executed_sql.lower()
+
+
+@pytest.mark.asyncio
+async def test_query_is_parametrized(vault_mock_db):
+    """Guard rail: ensure user_id is passed as a bound parameter, not
+    interpolated. Catches accidental f-string regressions that would reintroduce
+    SQL-injection risk."""
+    await uvs.get_user_secret_names("user-42")
+    args = vault_mock_db.execute.call_args.args
+    assert args[1] == ("user-42",)
+    assert "%s" in args[0]
