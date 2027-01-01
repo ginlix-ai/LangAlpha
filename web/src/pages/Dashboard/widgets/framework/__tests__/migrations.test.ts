@@ -302,7 +302,8 @@ describe('migrateDashboardPrefs', () => {
         const def = getWidget(type)!;
         if (!def.configSchema) continue;
         const result = def.configSchema.safeParse(def.defaultConfig);
-        expect(result.success, `defaultConfig for ${type} failed schema parse`).toBe(true);
+        // The value too: a schema catches a bad field by replacing it, and still succeeds.
+        expect(result.data, `defaultConfig for ${type} after its schema`).toEqual(def.defaultConfig);
       }
     });
   });

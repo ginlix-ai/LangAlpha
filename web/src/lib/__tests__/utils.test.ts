@@ -3,11 +3,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { chartSecToDateStr, cn, dateStrInTz, localDateStr, utcMsToChartSec, utcMsToETDate, utcMsToETTime } from '../utils';
 
 describe('cn', () => {
-  it('merges tailwind conflicting classes (last wins)', () => {
-    // twMerge should resolve conflicts
-    const result = cn('px-2 py-1', 'px-4');
-    expect(result).toContain('px-4');
-    expect(result).not.toContain('px-2');
+  it('keeps every class but one a later class overrides or a condition drops', () => {
+    expect(cn('px-2 py-1', false, 'flex', undefined, 'px-4')).toBe('py-1 flex px-4');
   });
 });
 

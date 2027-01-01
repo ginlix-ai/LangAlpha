@@ -44,6 +44,11 @@ describe('queryKeys', () => {
 
   // --- hierarchy / prefix invalidation ---
   describe('hierarchy', () => {
+    it.each([['user', queryKeys.user], ['workspaces', queryKeys.workspaces]])('no two %s entries share a key', (_name, group) => {
+      const keys = Object.values(group).map((key) => JSON.stringify(typeof key === 'function' ? (key as (arg: unknown) => unknown)('x') : key));
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+
     it('user sub-keys all start with the user.all prefix', () => {
       const prefix = queryKeys.user.all;
       expect(queryKeys.user.me().slice(0, prefix.length)).toEqual(prefix);
