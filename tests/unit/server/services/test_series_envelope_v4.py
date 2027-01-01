@@ -1,8 +1,8 @@
 """Phase 3 Series container (envelope v4) + key cutover + pinning contracts.
 
 Covers the storage format (v4 header + records), the canonical
-``ohlcv:{instrument_key}:{schema}`` key builder (spelling collapse), legacy v3
-parsing, splice-discontinuity refusal, and the series pin
+``ohlcv:{instrument_key}:{schema}`` key builder (spelling collapse),
+splice-discontinuity refusal, and the series pin
 (pinned publisher refills its own series; fallback re-pins after data write).
 """
 
@@ -54,19 +54,17 @@ class _FrozenDatetime:
         return _dt.combine(*args, **kwargs)
 
 
-def _fresh_v3(clock, close: float) -> dict:
-    """A genuinely-fresh legacy v3 daily envelope for *clock*'s current instant."""
-    import time as _t
+def _fresh_daily(clock, close: float) -> dict:
+    """A genuinely-fresh AAPL daily envelope for *clock*'s current instant."""
     from datetime import date, datetime as _dt, time as dtime
 
     latest = date.fromisoformat(clock.expected_latest_daily_date())
     wm = int(_dt.combine(latest, dtime(), tzinfo=_ET).timestamp() * 1000)
-    return {
-        "v": 3, "bars": [_bar(wm, close)], "watermark": wm,
-        "fetched_at": _t.time(), "market_phase": clock.market_phase(),
-        "complete": clock.is_closed(), "stored_ttl": 3600,
-        "data_date": clock.current_trading_date(), "truncated": False,
-    }
+    return _build_envelope(
+        [_bar(wm, close)], clock.market_phase(), clock.is_closed(), stored_ttl=3600,
+        data_date=clock.current_trading_date(), instrument_key="AAPL.XNAS",
+        schema="ohlcv-1d", publisher="fmp", window={"from": None, "default": True},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -161,19 +159,11 @@ class TestEnvelopeV4:
         bar = _parse_envelope(fresh)["bars"][0]
         assert (bar["close"], bar["currency"]) == (792, "USD")
 
-    def test_parse_accepts_legacy_v3(self):
-        v3 = {
-            "v": 3, "bars": [_bar(_MS)], "watermark": _MS, "fetched_at": 1.0,
-            "market_phase": "open", "complete": False, "stored_ttl": 60,
-            "data_date": "2026-07-03", "truncated": False,
-        }
-        assert _parse_envelope(v3) is v3
-
     def test_parse_rejects_unknown_shapes(self):
         assert _parse_envelope(None) is None
         assert _parse_envelope({"v": 2, "bars": []}) is None
         assert _parse_envelope({"v": ENVELOPE_VERSION, "records": []}) is None  # header missing
-        assert _parse_envelope({"v": 3}) is None  # bars missing
+        assert _parse_envelope({"v": 3, "bars": [_bar(_MS)]}) is None
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +273,7 @@ async def test_a_canonical_miss_reads_no_legacy_key(daily_svc, monkeypatch):
 
     for module in ("src.packs.finance.market_hours", "src.data_client.instrument_clock"):
         monkeypatch.setattr(f"{module}.datetime", _FrozenDatetime(_FROZEN_ET_NOON))
-    legacy = _fresh_v3(clock_for(None), 15.0)
+    legacy = _fresh_daily(clock_for(None), 15.0)
     cache.store["ohlcv:fmp:stock:AAPL:1day"] = legacy
 
     result = await svc.get_stock_daily("AAPL")

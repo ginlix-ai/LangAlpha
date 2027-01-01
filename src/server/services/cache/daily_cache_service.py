@@ -39,36 +39,6 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Cache key builder
-# ---------------------------------------------------------------------------
-
-class DailyCacheKeyBuilder:
-    """Build cache keys for daily OHLCV data."""
-
-    PREFIX = "ohlcv"
-
-    @classmethod
-    def _is_live(cls, to_date: Optional[str]) -> bool:
-        return is_live_window(to_date)
-
-    @classmethod
-    def daily_key(
-        cls,
-        symbol: str,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
-        source: Optional[str] = None,
-        is_index: bool = False,
-    ) -> str:
-        symbol = symbol.upper()
-        src = f"{source}:" if source else ""
-        market = "index" if is_index else "stock"
-        if cls._is_live(to_date):
-            return f"{cls.PREFIX}:{src}{market}:{symbol}:1day"
-        return f"{cls.PREFIX}:{src}{market}:{symbol}:1day:{from_date}:{to_date}"
-
-
-# ---------------------------------------------------------------------------
 # Result dataclass
 # ---------------------------------------------------------------------------
 
@@ -168,7 +138,7 @@ class DailyCacheService(_SeriesCacheCore):
 
         # --- Try cache (across all known sources) ---
         cache_key, envelope = await self._find_cached(normalized, "1day", from_date, to_date, is_index, live=live)
-        is_live = DailyCacheKeyBuilder._is_live(to_date) if live is None else live
+        is_live = is_live_window(to_date) if live is None else live
         if envelope is not None and is_live and not window_covers(envelope, from_date, clock):
             logger.info("Daily cache %s: cached window does not reach from=%s → fetch and extend", normalized, from_date)
             envelope = None
@@ -280,7 +250,7 @@ class DailyCacheService(_SeriesCacheCore):
         async with lock:
             # Double-check: the leader may have filled the cache while we waited.
             cache_key, envelope = await self._find_cached(normalized, "1day", from_date, to_date, is_index, live=live)
-            is_live = DailyCacheKeyBuilder._is_live(to_date) if live is None else live
+            is_live = is_live_window(to_date) if live is None else live
             if (
                 envelope is not None
                 and (not is_live or window_covers(envelope, from_date, clock))

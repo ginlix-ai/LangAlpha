@@ -83,8 +83,7 @@ def _should_discard_envelope(
     ``:{from_date}:{to_date}`` suffix) — their date and watermark are
     intentionally in the past and must not trigger re-fetches.
 
-    ``interval`` is optional for backward compatibility, but callers should
-    pass it so the watermark-staleness check fires.
+    Without ``interval`` the watermark-staleness check does not run.
 
     The *elapsed* and *gap_grace_s* parameters gate the coverage-gap check:
     if the envelope was written less than *gap_grace_s* seconds ago the gap
@@ -135,59 +134,6 @@ def _entry(envelope: Optional[Dict[str, Any]]) -> Optional[str]:
     return ((envelope or {}).get("header") or {}).get("publisher")
 
 
-# ---------------------------------------------------------------------------
-# Cache key builder
-# ---------------------------------------------------------------------------
-
-class IntradayCacheKeyBuilder:
-    """Build cache keys for intraday OHLCV data.
-
-    Live queries (to_date is None or today) omit dates so that requests for
-    different date ranges can share the same cached envelope.  Historical
-    queries (to_date strictly in the past) embed both dates and get a long TTL.
-    """
-
-    PREFIX = "ohlcv"
-
-    @classmethod
-    def _is_live(cls, to_date: Optional[str]) -> bool:
-        return is_live_window(to_date)
-
-    @classmethod
-    def stock_key(
-        cls,
-        symbol: str,
-        interval: str = "1min",
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
-        source: Optional[str] = None,
-    ) -> str:
-        symbol = symbol.upper()
-        src = f"{source}:" if source else ""
-        if cls._is_live(to_date):
-            return f"{cls.PREFIX}:{src}stock:{symbol}:{interval}"
-        return f"{cls.PREFIX}:{src}stock:{symbol}:{interval}:{from_date}:{to_date}"
-
-    @classmethod
-    def index_key(
-        cls,
-        symbol: str,
-        interval: str = "1min",
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
-        source: Optional[str] = None,
-    ) -> str:
-        normalized = symbol.removeprefix("I:").lstrip("^").upper()
-        src = f"{source}:" if source else ""
-        if cls._is_live(to_date):
-            return f"{cls.PREFIX}:{src}index:{normalized}:{interval}"
-        return f"{cls.PREFIX}:{src}index:{normalized}:{interval}:{from_date}:{to_date}"
-
-
-# ---------------------------------------------------------------------------
-# Result dataclass
-# ---------------------------------------------------------------------------
-
 @dataclass
 class IntradayFetchResult:
     """Result of an intraday data fetch operation."""
@@ -209,10 +155,6 @@ class IntradayFetchResult:
     error: Optional[str] = None
     end_trimmed: bool = False
 
-
-# ---------------------------------------------------------------------------
-# Service
-# ---------------------------------------------------------------------------
 
 class IntradayCacheService(_SeriesCacheCore):
     """Singleton service for cached intraday OHLCV data with delta refresh."""
@@ -239,12 +181,6 @@ class IntradayCacheService(_SeriesCacheCore):
     @classmethod
     def get_instance(cls) -> "IntradayCacheService":
         return cls()
-
-    # -- helpers ----------------------------------------------------------
-
-    @staticmethod
-    def _ttl_for(interval: str) -> int:
-        return get_ohlcv_ttl(interval)
 
     # -- per-service hooks (genuine deltas) -------------------------------
 
@@ -318,7 +254,7 @@ class IntradayCacheService(_SeriesCacheCore):
     ) -> IntradayFetchResult:
         normalized = symbol.removeprefix("I:").lstrip("^").upper()
 
-        base_ttl = self._ttl_for(interval)
+        base_ttl = get_ohlcv_ttl(interval)
         # The listing's phase, which the result reports whoever filled the series.
         phase = clock_for(normalized, is_index).market_phase()
 
@@ -327,7 +263,7 @@ class IntradayCacheService(_SeriesCacheCore):
             normalized, interval, from_date, to_date, is_index, live=live,
         )
         clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope), _entry(envelope))
-        is_live = IntradayCacheKeyBuilder._is_live(to_date) if live is None else live
+        is_live = is_live_window(to_date) if live is None else live
         if envelope is not None and is_live and not window_covers(envelope, from_date, clock):
             logger.info(
                 "Cache %s %s: cached window does not reach from=%s → fetch and extend",
@@ -541,7 +477,7 @@ class IntradayCacheService(_SeriesCacheCore):
         cache_hits = 0
         background_refreshes = 0
 
-        base_ttl = self._ttl_for(interval)
+        base_ttl = get_ohlcv_ttl(interval)
 
         # Phase 1: parallel cache lookups (try all source-namespaced keys)
         cache_misses: List[str] = []
@@ -573,7 +509,7 @@ class IntradayCacheService(_SeriesCacheCore):
                     )
                     cache_misses.append(sym)
                     return
-            is_live = IntradayCacheKeyBuilder._is_live(to_date)
+            is_live = is_live_window(to_date)
 
             if envelope is not None:
                 env_elapsed = time.time() - envelope.get("fetched_at", 0)
