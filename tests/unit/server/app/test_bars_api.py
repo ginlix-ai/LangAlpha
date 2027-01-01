@@ -312,6 +312,13 @@ async def test_after_filters_records(client):
     )
 
 
+async def test_after_passes_over_a_bar_with_no_time(client):
+    with _stub(intraday_result=_intraday_result([_bar(None), _bar(_MS)])):
+        resp = await client.get(f"/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&after={_MS}")
+
+    assert [r["time"] for r in resp.json()["series"]["records"]] == [_MS]
+
+
 async def test_after_at_watermark_returns_forming_bar(client):
     # The forming bar's anchor never advances while it fills — a poll at
     # after == watermark must still return it so clients see intra-bar updates.

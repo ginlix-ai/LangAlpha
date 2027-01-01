@@ -595,7 +595,7 @@ def _merge_bars(
 
 def _bar_time(bar: Dict[str, Any]) -> int:
     """Bar anchor ms: ``ts_event`` (protocol) with legacy ``time`` fallback."""
-    return bar.get("ts_event") or bar.get("time", 0)
+    return bar.get("ts_event") or bar.get("time") or 0
 
 
 # Relative tolerance for the splice-discontinuity check. A provider
