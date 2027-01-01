@@ -30,7 +30,7 @@ from src.server.database.drive.records import (
 
 if TYPE_CHECKING:
     # The child process's own list, which it keeps free of the server's imports.
-    from src.server.services.drive.extract_child import Status
+    from src.utils.document_text.child import Status
 
 #: A ``failed`` extraction is tried again after this long.
 FAILED_RETRY_SQL = "interval '1 hour'"

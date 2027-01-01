@@ -4,13 +4,16 @@ the child answers, the child's bounds, and how a version's text is read."""
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import io
+import os
 import sys
 import zipfile
 import pytest
 
-from src.server.services.drive import extract_child as child
 from src.server.services.drive import extract
+from src.utils import document_text
+from src.utils.document_text import child
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
@@ -126,8 +129,8 @@ def test_docx_reads_nested_paragraphs_in_document_order():
 # --- statuses ------------------------------------------------------------------
 
 
-def _readers(monkeypatch, plumber, pypdf):
-    monkeypatch.setattr(child, "_pdfplumber_extract", plumber)
+def _readers(monkeypatch, pdfium, pypdf):
+    monkeypatch.setattr(child, "_pdfium_extract", pdfium)
     monkeypatch.setattr(child, "_pypdf_extract", pypdf)
 
 
@@ -166,7 +169,7 @@ def test_both_pdf_readers_refuse_past_the_page_cap(monkeypatch):
         writer.add_blank_page(width=72, height=72)
     out = io.BytesIO()
     writer.write(out)
-    for read in (child._pdfplumber_extract, child._pypdf_extract):
+    for read in (child._pdfium_extract, child._pypdf_extract):
         with pytest.raises(child.TooLarge, match="3 pages; max is 2"):
             read(out.getvalue(), 1 << 20)
     assert child.read_out("pdf", out.getvalue(), 1 << 20)[0] == "too_large"
@@ -195,7 +198,7 @@ class LimitReachedError(Exception):
 
 
 @pytest.mark.parametrize(
-    "plumber, pypdf",
+    "pdfium, pypdf",
     [
         # Each resource error beside an ordinary failure of the other reader, so
         # either classification alone has to carry the verdict.
@@ -203,8 +206,8 @@ class LimitReachedError(Exception):
         (ValueError("bad xref"), LimitReachedError("decompressing")),
     ],
 )
-def test_a_pdf_a_reader_cannot_hold_is_too_large(monkeypatch, plumber, pypdf):
-    _readers(monkeypatch, _raise(plumber), _raise(pypdf))
+def test_a_pdf_a_reader_cannot_hold_is_too_large(monkeypatch, pdfium, pypdf):
+    _readers(monkeypatch, _raise(pdfium), _raise(pypdf))
     assert child.read_out("pdf", b"", 1 << 20)[0] == "too_large"
 
 
@@ -221,6 +224,10 @@ def test_the_cap_cuts_on_a_character():
     assert cut and out.decode("utf-8") == "éé"
 
 
+def _read(kind: str, data: bytes, deadline: float = 60.0):
+    return document_text.read_document(kind, data, text_cap=1 << 20, deadline=deadline)
+
+
 def _script(tmp_path, body: str) -> str:
     path = tmp_path / "child.py"
     path.write_text(body)
@@ -231,8 +238,7 @@ def _script(tmp_path, body: str) -> str:
 async def test_a_child_past_its_deadline_is_killed_and_failed(monkeypatch, tmp_path):
     # Left to finish, the child answers ok: only the deadline makes this failed.
     late = "import sys, time\ntime.sleep(5)\nsys.stdout.write('ok 0\\n')\n"
-    monkeypatch.setattr(extract, "_CHILD", _script(tmp_path, late))
-    monkeypatch.setattr(extract, "EXTRACT_DEADLINE_S", 0.5)
+    monkeypatch.setattr(document_text, "_CHILD", _script(tmp_path, late))
     started, start = [], asyncio.create_subprocess_exec
 
     async def watched(*args, **kwargs):
@@ -241,7 +247,7 @@ async def test_a_child_past_its_deadline_is_killed_and_failed(monkeypatch, tmp_p
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", watched)
     try:
-        assert await extract._run_child("pdf", b"x") == ("failed", None, False)
+        assert await _read("pdf", b"x", deadline=0.5) == ("failed", None, False)
         assert started[0].returncode is not None, "no child is left running"
     finally:
         if started and started[0].returncode is None:
@@ -255,53 +261,80 @@ async def test_a_killed_child_whose_wait_never_ends_does_not_hold_the_slot(monke
 
     class Stuck:
         returncode = None
-        killed = False
+        pid = 4_194_305  # past the most Linux gives out
 
         async def communicate(self, data):
             await asyncio.Event().wait()
 
-        def kill(self):
-            self.killed = True
-
         async def wait(self):
             await asyncio.Event().wait()
 
-    proc = Stuck()
+    proc, killed = Stuck(), []
 
     async def spawn(*args, **kwargs):
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    monkeypatch.setattr(extract, "EXTRACT_DEADLINE_S", 0.05)
-    monkeypatch.setattr(extract, "_REAP_WAIT_S", 0.05)
-    result = await asyncio.wait_for(extract._run_child("pdf", b"x"), 2)
-    assert result == ("failed", None, False) and proc.killed
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(document_text, "_REAP_WAIT_S", 0.05)
+    result = await asyncio.wait_for(_read("pdf", b"x", deadline=0.05), 2)
+    assert result == ("failed", None, False) and killed == [proc.pid]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["deadline", "cancelled"])
+async def test_no_fork_outlives_a_stopped_read(monkeypatch, tmp_path, how):
+    """PDFium reads in a fork of the child, which macOS would leave running."""
+    held = tmp_path / "held"
+    forks = (
+        "import fcntl, os, time\n"
+        "if os.fork() == 0:\n"
+        f"    f = open({str(held)!r}, 'w')\n"
+        "    fcntl.flock(f, fcntl.LOCK_EX)\n"
+        "    print('locked', file=f, flush=True)\n"
+        "time.sleep(20)\n"
+    )
+    monkeypatch.setattr(document_text, "_CHILD", _script(tmp_path, forks))
+    reading = asyncio.create_task(_read("pdf", b"x", deadline=2.0 if how == "deadline" else 20))
+    async with asyncio.timeout(10):
+        while not (held.exists() and held.read_text()):
+            await asyncio.sleep(0.02)
+        if how == "cancelled":
+            reading.cancel()
+        await asyncio.wait([reading])
+        with held.open() as f:
+            while True:  # its lock goes with it
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    await asyncio.sleep(0.02)
 
 
 @pytest.mark.asyncio
 async def test_a_child_that_dies_is_failed(monkeypatch, tmp_path):
-    monkeypatch.setattr(extract, "_CHILD", _script(tmp_path, "import os\nos.abort()\n"))
-    assert await extract._run_child("docx", b"x") == ("failed", None, False)
+    monkeypatch.setattr(document_text, "_CHILD", _script(tmp_path, "import os\nos.abort()\n"))
+    assert await _read("docx", b"x") == ("failed", None, False)
 
 
 @pytest.mark.asyncio
 async def test_a_real_child_reads_a_docx():
     body = f"<w:p>{_r('Recommendation: Buy')}</w:p><w:p>{_r('Risks')}</w:p>"
-    assert await extract._run_child("docx", _docx(body)) == ("ok", "Recommendation: Buy\nRisks", False)
+    assert await _read("docx", _docx(body)) == ("ok", "Recommendation: Buy\nRisks", False)
 
 
 @pytest.mark.asyncio
 async def test_a_bomb_in_a_real_child_is_too_large():
     data = _docx("<w:p/>" * (9 * 1024 * 1024))  # 54 MiB unpacked, 50 KiB packed
-    assert await extract._run_child("docx", data) == ("too_large", None, False)
+    assert await _read("docx", data) == ("too_large", None, False)
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="RLIMIT_AS is enforced on Linux only")
 @pytest.mark.asyncio
 async def test_the_memory_limit_ends_a_child_as_too_large(monkeypatch):
-    monkeypatch.setattr(extract, "EXTRACT_MEMORY_BYTES", 80 * 1024 * 1024)
+    monkeypatch.setattr(document_text, "MEMORY_BYTES", 80 * 1024 * 1024)
     data = _docx("<w:p>" + _r("x" * (45 * 1024 * 1024)) + "</w:p>")
-    status, _, _ = await extract._run_child("docx", data)
+    status, _, _ = await _read("docx", data)
     assert status == "too_large"
 
 
@@ -310,8 +343,8 @@ async def test_the_memory_limit_ends_a_child_as_too_large(monkeypatch):
 async def test_the_memory_limit_covers_the_file_the_child_reads_in(monkeypatch):
     """Not a Word file at all: it ends as too large, not as unreadable,
     because the limit stops it on the way in."""
-    monkeypatch.setattr(extract, "EXTRACT_MEMORY_BYTES", 80 * 1024 * 1024)
-    status, _, _ = await extract._run_child("docx", b"x" * (120 * 1024 * 1024))
+    monkeypatch.setattr(document_text, "MEMORY_BYTES", 80 * 1024 * 1024)
+    status, _, _ = await _read("docx", b"x" * (120 * 1024 * 1024))
     assert status == "too_large"
 
 
@@ -361,7 +394,7 @@ async def test_extractions_on_a_worker_run_two_at_a_time_and_wait_holding_nothin
     async def read_range(found, start, size):
         return b""
 
-    monkeypatch.setattr(extract, "_CHILD", _script(tmp_path, "import time\ntime.sleep(0.4)\n"))
+    monkeypatch.setattr(document_text, "_CHILD", _script(tmp_path, "import time\ntime.sleep(0.4)\n"))
     monkeypatch.setattr(extract, "_children", None)
     monkeypatch.setattr(extract, "holding", holding)
     monkeypatch.setattr(extract, "read_range", read_range)
@@ -374,7 +407,7 @@ async def test_extractions_on_a_worker_run_two_at_a_time_and_wait_holding_nothin
 
 def test_the_child_gets_the_import_path_and_none_of_the_workers_secrets(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
-    env = extract._child_env()
+    env = document_text._child_env()
     assert "PYTHONPATH" in env
     assert set(env) <= {"PYTHONPATH", "PATH", "LANG", "LC_ALL"}
 

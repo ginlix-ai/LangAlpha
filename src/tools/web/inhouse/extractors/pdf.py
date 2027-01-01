@@ -1,11 +1,11 @@
-"""PDF content extractor using pdfplumber with pypdf fallback."""
+"""PDF content extractor: a download with a size guard, read by ``document_text``."""
 
 import asyncio
 import logging
 import re
-from io import BytesIO
 from urllib.parse import unquote, urlparse
 
+from src.utils.document_text import read_document
 from src.utils.guarded_fetch import (
     IDENTITY_ENCODING,
     OverCap,
@@ -20,6 +20,24 @@ from .base import ExtractorError, ContentExtractor, _validate_url, register_extr
 logger = logging.getLogger(__name__)
 
 _MAX_PDF_SIZE = 20 * 1024 * 1024  # 20 MB
+_TEXT_CAP_BYTES = 4 * 1024 * 1024
+_CUT_NOTICE = (
+    "\n\n[The PDF's text goes on past this point. Only its first 4 MB is here. "
+    "For the rest, download the file and read the later pages with code.]"
+)
+#: Under the 60 s a whole crawl is given.
+_READ_DEADLINE_S = 30.0
+#: PDFs read at once on this worker, each in a process of its own.
+_READ_CONCURRENCY = 2
+_readers: asyncio.Semaphore | None = None
+
+
+def _reading() -> asyncio.Semaphore:
+    # Made on first use, inside the worker's own loop.
+    global _readers
+    if _readers is None:
+        _readers = asyncio.Semaphore(_READ_CONCURRENCY)
+    return _readers
 
 
 @register_extractor
@@ -79,58 +97,16 @@ class PdfExtractor(ContentExtractor):
             raise ExtractorError(f"Failed to download PDF: {e}") from e
 
     async def _extract_text(self, content: bytes) -> str | None:
-        """Extract text via pdfplumber, falling back to pypdf."""
-        try:
-            text = await asyncio.wait_for(
-                asyncio.to_thread(self._pdfplumber_extract, content),
-                timeout=30,
+        """Read in a child, never on a thread here: parsing a long report holds
+        the interpreter every request on this worker shares."""
+        async with _reading():
+            status, text, truncated = await read_document(
+                "pdf", content, text_cap=_TEXT_CAP_BYTES, deadline=_READ_DEADLINE_S
             )
-            if text and text.strip():
-                return text
-        except asyncio.TimeoutError:
-            logger.warning("pdfplumber extraction timed out (30s)")
-        except Exception as e:
-            logger.debug(f"pdfplumber failed: {e}, trying pypdf fallback")
-
-        # Fallback: pypdf
-        try:
-            text = await asyncio.wait_for(
-                asyncio.to_thread(self._pypdf_extract, content),
-                timeout=30,
-            )
-            if text and text.strip():
-                return text
-        except asyncio.TimeoutError:
-            logger.warning("pypdf extraction timed out (30s)")
-        except Exception as e:
-            logger.debug(f"pypdf fallback also failed: {e}")
-
-        return None
-
-    @staticmethod
-    def _pdfplumber_extract(content: bytes) -> str:
-        import pdfplumber
-
-        pages: list[str] = []
-        with pdfplumber.open(BytesIO(content)) as pdf:
-            for i, page in enumerate(pdf.pages, 1):
-                text = page.extract_text() or ""
-                page.close()
-                if text.strip():
-                    pages.append(f"--- Page {i} ---\n\n{text}")
-        return "\n\n".join(pages)
-
-    @staticmethod
-    def _pypdf_extract(content: bytes) -> str:
-        import pypdf
-
-        reader = pypdf.PdfReader(BytesIO(content))
-        pages: list[str] = []
-        for i, page in enumerate(reader.pages, 1):
-            text = page.extract_text() or ""
-            if text.strip():
-                pages.append(f"--- Page {i} ---\n\n{text}")
-        return "\n\n".join(pages)
+        if not text or not text.strip():
+            logger.info("PDF gave no text: %s", status)
+            return None
+        return text + _CUT_NOTICE if truncated else text
 
     @staticmethod
     def _title_from_url(url: str) -> str:

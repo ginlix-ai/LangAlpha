@@ -240,7 +240,6 @@ DATABASE_UPWARD: Counter[str] = Counter({
     "src/server/database/automation_executions.py": 1,
     "src/server/database/chat_attachments.py": 1,
     "src/server/database/computer.py": 2,
-    "src/server/database/drive/texts.py": 1,
     "src/server/database/drive/uploads.py": 1,
     "src/server/database/egress_grants.py": 6,
     "src/server/database/home_fold.py": 1,

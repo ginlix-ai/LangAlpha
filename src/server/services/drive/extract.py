@@ -3,7 +3,7 @@
 ``text_kind`` is the one place that says whether a version's text is its
 bytes, is extracted, or is not there. Extraction runs on demand, never at
 save (which holds the space's lock while a PDF can take a minute), in a
-child process bounded in memory, time and output (``extract_child``), and
+child process bounded in memory, time and output (``document_text``), and
 is cached by digest (``drive_extracts``). The in-flight map and the
 semaphore here are execution context only: they let callers on one worker
 share a reading and bound how many run, and are never read as truth.
@@ -16,10 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import sys
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import Literal
 
 from src.config.core import get_infrastructure_config
@@ -27,33 +24,24 @@ from src.server.database.drive import reads
 from src.server.database.drive import texts as rows
 from src.server.database.drive.records import Content, DriveError, Entry, Space, VersionText
 from src.server.database.drive.texts import Extract
-from src.server.services.drive import extract_child
 from src.server.services.drive.content_bytes import holding, read_range
-from src.server.services.drive.extract_child import STATUSES, Status
+from src.utils.document_text import Kind, child, read_document
+from src.utils.document_text.child import Status
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["after_write", "answers", "extracted", "reader", "text_kind", "version_text", "warm"]
 
-Kind = Literal["pdf", "docx"]
 TextKind = Literal["text", "extracted", "none"]
 
 #: Extracted text kept per digest, as text versions are at most this.
 TEXT_CAP_BYTES = 1024 * 1024
 #: How long a reader waits for an extraction before ``unavailable``.
 EXTRACT_WAIT_S = 30.0
-#: Address space a child reading one file may take (Linux only). The child
-#: starts at about 95 MiB with the PDF readers loaded; a 300-page text PDF
-#: peaked at 68 MiB resident, a PDF whose stream inflates to 300 MB of
-#: blanks at 657 MiB.
-EXTRACT_MEMORY_BYTES = 512 * 1024 * 1024
 #: A child still reading after this is killed and its file cached ``failed``.
 EXTRACT_DEADLINE_S = 60.0
 #: Children reading files at once on this worker, Word and PDF together.
 EXTRACT_CONCURRENCY = 2
-#: A killed child is reaped by the loop either way; the wait can outlast it
-#: where a paused stdout reader never sees the pipe close.
-_REAP_WAIT_S = 5.0
 RETRY_AFTER_S = 5
 
 _PDF_TYPE = "application/pdf"
@@ -97,7 +85,6 @@ def text_kind(name: str, content_type: str | None, is_text: bool) -> TextKind:
 
 # --- the child ------------------------------------------------------------
 
-_CHILD = str(Path(extract_child.__file__).resolve())
 _children: asyncio.Semaphore | None = None
 
 
@@ -107,57 +94,6 @@ def _semaphore() -> asyncio.Semaphore:
     if _children is None:
         _children = asyncio.Semaphore(EXTRACT_CONCURRENCY)
     return _children
-
-
-def _child_env() -> dict[str, str]:
-    """The worker's import path, so the child finds the PDF readers as the
-    worker would (``-P`` keeps the child's own folder off it), and nothing
-    else the worker holds: the child parses bytes anyone may have uploaded."""
-    env = {k: v for k in ("PATH", "LANG", "LC_ALL") if (v := os.environ.get(k)) is not None}
-    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
-    return env
-
-
-async def _run_child(kind: Kind, data: bytes) -> tuple[Status, str | None, bool]:
-    """``(status, text, truncated)`` of one file, read in a child process
-    bounded in memory and time. A child killed at its deadline, or one that
-    dies without an answer, is ``failed``, which is tried again later."""
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-P",
-        _CHILD,
-        kind,
-        str(EXTRACT_MEMORY_BYTES),
-        str(TEXT_CAP_BYTES),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        env=_child_env(),
-    )
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(data), EXTRACT_DEADLINE_S)
-    except TimeoutError:
-        proc.kill()
-        try:
-            await asyncio.wait_for(proc.wait(), _REAP_WAIT_S)
-        except TimeoutError:
-            pass
-        logger.info("[Drive] %s extraction stopped at its deadline", kind)
-        return extract_child.FAILED, None, False
-    except BaseException:
-        # Cancelled: no child outlives the task that started it.
-        if proc.returncode is None:
-            proc.kill()
-        raise
-    head, _, body = out.partition(b"\n")
-    said, _, cut = head.decode("ascii", "replace").partition(" ")
-    status = next((s for s in STATUSES if s == said), None)
-    if proc.returncode != 0 or status is None:
-        logger.info("[Drive] %s extraction child ended %s", kind, proc.returncode)
-        return extract_child.FAILED, None, False
-    if status != extract_child.OK:
-        return status, None, False
-    return extract_child.OK, body[:TEXT_CAP_BYTES].decode("utf-8", "replace"), cut == "1"
 
 
 # --- cached readings ------------------------------------------------------
@@ -175,12 +111,15 @@ async def _read_out(found: Content, kind: Kind) -> tuple[Status, str | None, boo
     the memory every save on the worker shares."""
     async with _semaphore(), holding(found.size):
         data = await read_range(found, 0, found.size)
-        return await _run_child(kind, data)
+        # A child killed at the deadline is ``failed``, which is tried again later.
+        return await read_document(
+            kind, data, text_cap=TEXT_CAP_BYTES, deadline=EXTRACT_DEADLINE_S
+        )
 
 
 async def _reading(space: Space, found: Content, kind: Kind) -> Extract:
     if found.size > _max_input_bytes():
-        status, text, truncated = extract_child.TOO_LARGE, None, False
+        status, text, truncated = child.TOO_LARGE, None, False
     else:
         status, text, truncated = await _read_out(found, kind)
     await rows.put_extract(space.space_id, found.sha256, kind, status, text, truncated)
@@ -217,7 +156,7 @@ def answers(cached: Extract | None, kind: Kind) -> bool:
     else it answered says nothing about this one."""
     if cached is None or cached.retry:
         return False
-    return cached.kind == kind or cached.status == extract_child.OK
+    return cached.kind == kind or cached.status == child.OK
 
 
 async def extracted(space: Space, found: Content, kind: Kind, wait: float | None) -> Extract:
@@ -254,7 +193,7 @@ async def version_text(space: Space, entry_id: str, seq: int) -> VersionText:
             seq=seq,
             sha256=found.sha256,
             source="text",
-            status=extract_child.OK,
+            status=child.OK,
             text=data.decode("utf-8", errors="replace"),
             truncated=False,
         )
