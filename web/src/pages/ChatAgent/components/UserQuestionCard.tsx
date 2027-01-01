@@ -165,7 +165,7 @@ function readings(answer: string, options: string[]): string[][] {
  *  reads as more than one pick: that is shown as its text. */
 function pickedOptions(answer: string, options: string[], multiple: boolean): string[] | null {
   if (!multiple) return options.includes(answer) ? [answer] : null;
-  const found = readings(answer, options);
+  const found = readings(answer, [...new Set(options)]);
   return found.length === 1 ? found[0] : null;
 }
 
