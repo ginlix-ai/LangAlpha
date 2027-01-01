@@ -21,9 +21,9 @@ from unittest.mock import AsyncMock
 import psycopg
 import pytest
 import pytest_asyncio
-from fastapi import HTTPException
 
 from tests.integration.drive_helpers import waiting_on_a_lock
+from tests.integration.test_bot_seats_posts_db import _refusal as _status
 from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
 from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
 from tests.integration.thread_fixtures import app_rows
@@ -135,14 +135,6 @@ async def _call(s, chat: str, text: str = "hi @desk", caller: str = CY) -> str:
 
     posted = await post_as_member(caller, chat, ThreadPostIn(text=text, bot_ids=[s.bot]))
     return posted.post.post_id
-
-
-async def _status(check) -> tuple[int, object]:
-    try:
-        await check
-    except HTTPException as e:
-        return e.status_code, (e.detail.get("type") if isinstance(e.detail, dict) else e.detail)
-    return 200, None
 
 
 async def _rows(sql: str, *params) -> list[dict]:
