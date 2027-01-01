@@ -1094,8 +1094,11 @@ async def test_delete_preferences_user_not_found(client):
 
 
 @pytest.mark.asyncio
-async def test_get_user_access_tier_has_access(client):
-    """When platform returns access_tier=0, user response reflects it."""
+@pytest.mark.parametrize(
+    ("tier", "plan"), [(0, "Pro"), (-1, None)], ids=["a-plan", "no-access"]
+)
+async def test_get_user_relays_the_membership(client, tier, plan):
+    """The tier and plan name reach the response, -1 (no access) included."""
     result = {"user": _user(), "preferences": _prefs()}
     with (
         patch(
@@ -1106,37 +1109,14 @@ async def test_get_user_access_tier_has_access(client):
         patch(
             "src.server.services.membership.read_membership",
             new_callable=AsyncMock,
-            return_value={"access_tier": 0, "plan_display_name": "Pro"},
+            return_value={"access_tier": tier, "plan_display_name": plan},
         ),
     ):
         resp = await client.get("/api/v1/users/me")
 
     assert resp.status_code == 200
-    assert resp.json()["user"]["access_tier"] == 0
-    assert resp.json()["user"]["plan_display_name"] == "Pro"
-
-
-@pytest.mark.asyncio
-async def test_get_user_access_tier_no_access(client):
-    """When PLATFORM_SERVICE_URL is unset, access_tier defaults to -1."""
-    result = {"user": _user(), "preferences": _prefs()}
-    with (
-        patch(
-            f"{DB}.get_user_with_preferences",
-            new_callable=AsyncMock,
-            return_value=result,
-        ),
-        patch(
-            "src.server.services.membership.read_membership",
-            new_callable=AsyncMock,
-            return_value={"access_tier": -1, "plan_display_name": None},
-        ),
-    ):
-        resp = await client.get("/api/v1/users/me")
-
-    assert resp.status_code == 200
-    assert resp.json()["user"]["access_tier"] == -1
-    assert resp.json()["user"]["plan_display_name"] is None
+    assert resp.json()["user"]["access_tier"] == tier
+    assert resp.json()["user"]["plan_display_name"] == plan
 
 
 @pytest.mark.asyncio
@@ -1575,18 +1555,7 @@ async def test_access_tier_returns_tier():
     mock_client.post = AsyncMock(return_value=mock_response)
     cache = _mock_cache(cached_value=None)  # cache miss
 
-    with (
-        patch(f"{LIMITS}.HOST_MODE", "platform"),
-        patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{LIMITS}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch(
-            "src.server.services.platform_client.get_http_client",
-            return_value=mock_client,
-        ),
-        patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-        patch("os.getenv", return_value="service-token"),
-    ):
+    with _platform(mock_client, cache):
         from src.server.services.membership import access_tier
 
         result = await access_tier("user-123")
@@ -1607,17 +1576,7 @@ async def test_access_tier_cache_hit():
     cache = _mock_cache(cached_value={"access_tier": 1, "plan_display_name": "Pro"})
     mock_client = AsyncMock()
 
-    with (
-        patch(f"{LIMITS}.HOST_MODE", "platform"),
-        patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{LIMITS}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch(
-            "src.server.services.platform_client.get_http_client",
-            return_value=mock_client,
-        ),
-        patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-    ):
+    with _platform(mock_client, cache):
         from src.server.services.membership import access_tier
 
         result = await access_tier("user-123")
@@ -1636,15 +1595,7 @@ async def test_fetch_platform_membership_caches_tier_and_plan_display_name_toget
     mock_client.post = AsyncMock(return_value=mock_response)
     cache = _mock_cache(cached_value=None)
 
-    with (
-        patch(f"{LIMITS}.HOST_MODE", "platform"),
-        patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{LIMITS}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch("src.server.services.platform_client.get_http_client", return_value=mock_client),
-        patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-        patch("os.getenv", return_value="token"),
-    ):
+    with _platform(mock_client, cache):
         from src.server.services.membership import read_membership
 
         result = await read_membership("user-123")
@@ -1665,18 +1616,7 @@ async def test_access_tier_platform_error():
     mock_client.post = AsyncMock(return_value=mock_response)
     cache = _mock_cache(cached_value=None)
 
-    with (
-        patch(f"{LIMITS}.HOST_MODE", "platform"),
-        patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{LIMITS}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch(
-            "src.server.services.platform_client.get_http_client",
-            return_value=mock_client,
-        ),
-        patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-        patch("os.getenv", return_value="token"),
-    ):
+    with _platform(mock_client, cache):
         from src.server.services.membership import access_tier
 
         result = await access_tier("user-123")
@@ -1692,18 +1632,7 @@ async def test_access_tier_network_error():
     mock_client.post = AsyncMock(side_effect=httpx.ConnectError("refused"))
     cache = _mock_cache(cached_value=None)
 
-    with (
-        patch(f"{LIMITS}.HOST_MODE", "platform"),
-        patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{LIMITS}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch(
-            "src.server.services.platform_client.get_http_client",
-            return_value=mock_client,
-        ),
-        patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-        patch("os.getenv", return_value="token"),
-    ):
+    with _platform(mock_client, cache):
         from src.server.services.membership import access_tier
 
         result = await access_tier("user-123")
@@ -1905,18 +1834,7 @@ async def test_access_tier_missing_field():
     mock_client.post = AsyncMock(return_value=mock_response)
     cache = _mock_cache(cached_value=None)
 
-    with (
-        patch(f"{LIMITS}.HOST_MODE", "platform"),
-        patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{LIMITS}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-        patch(
-            "src.server.services.platform_client.get_http_client",
-            return_value=mock_client,
-        ),
-        patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-        patch("os.getenv", return_value="token"),
-    ):
+    with _platform(mock_client, cache):
         from src.server.services.membership import access_tier
 
         result = await access_tier("user-123")
