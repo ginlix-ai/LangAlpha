@@ -2,10 +2,7 @@ import { useState } from 'react';
 import { Paperclip } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
-import { authSessionCheck } from '@/lib/authResets';
-import { ContextBus } from '@/lib/contextBus';
-import { getWidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
-import { useToast } from '@/components/ui/use-toast';
+import { useAttachSnapshot } from '../hooks/useAttachSnapshot';
 import './RowAttachButton.css';
 
 interface RowAttachButtonProps {
@@ -31,7 +28,7 @@ interface RowAttachButtonProps {
  */
 export function RowAttachButton({ instanceId, rowId, className }: RowAttachButtonProps) {
   const { t } = useTranslation();
-  const { toast } = useToast();
+  const attachSnapshot = useAttachSnapshot();
   const [busy, setBusy] = useState(false);
 
   const handleClick = async (e: React.MouseEvent) => {
@@ -39,27 +36,8 @@ export function RowAttachButton({ instanceId, rowId, className }: RowAttachButto
     e.preventDefault();
     if (busy) return;
     setBusy(true);
-    const sameSession = authSessionCheck();
     try {
-      const snapshot = await getWidgetContextSnapshot(instanceId, rowId);
-      // A row can take a fetch to load: one that lands after a sign-out or
-      // account switch must not reach the next account's chat box.
-      if (!sameSession()) return;
-      if (!snapshot) {
-        toast({
-          variant: 'destructive',
-          title: t('dashboard:widgets.frame.contextUnavailable', { defaultValue: 'Widget not available' }),
-          description: t('dashboard:widgets.frame.contextUnavailableHint', {
-            defaultValue: 'This widget has not registered a context exporter yet.',
-          }),
-        });
-        return;
-      }
-      ContextBus.attach(snapshot);
-      toast({
-        title: t('dashboard:widgets.frame.contextAttached', { defaultValue: 'Added to context' }),
-        description: snapshot.label,
-      });
+      await attachSnapshot(instanceId, rowId);
     } finally {
       setBusy(false);
     }

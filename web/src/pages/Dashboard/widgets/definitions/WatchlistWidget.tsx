@@ -6,14 +6,8 @@ import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { WatchlistConfigSchema } from '../framework/configSchemas';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
-import {
-  serializeQuoteRowsToMarkdown,
-  serializeQuoteRowToMarkdown,
-} from '../framework/snapshotSerializers';
-import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
-import { watchlistQuoteRow } from '../../hooks/useWatchlistData';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
@@ -22,6 +16,7 @@ import {
   WatchlistRowItem,
   WatchlistTable,
 } from './_holdingsPrimitives';
+import { watchlistExporters } from './_holdingsExport';
 
 type WatchlistConfig = Record<string, never>;
 
@@ -30,49 +25,12 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
   const { watchlist, watchlistHandlers, marketStatus } = useDashboardContext();
   const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('watchlist', watchlist);
 
-  // Register snapshot exporters: full table + per-row.
-  useWidgetContextExport(instance.id, {
-    full: () => {
-      const rows = watchlist.rows.map(watchlistQuoteRow);
-      const body = serializeQuoteRowsToMarkdown(rows);
-      const text = wrapWidgetContext('watchlist.list', { count: rows.length }, body);
-      return {
-        widget_type: 'watchlist.list',
-        widget_id: instance.id,
-        label: t('dashboard:widgets.watchlist.title') + ' · ' + rows.length,
-        description: rows.length ? t('dashboard:widgets.context.symbols', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { rows },
-      };
-    },
-    rows: (rowId: string) => {
-      const row = watchlist.rows.find((r) => (r.watchlist_item_id ?? r.symbol) === rowId);
-      if (!row) return null;
-      // Note: pre/post-market price is intentionally omitted. The QuoteRow
-      // contract treats preMarket/postMarket as *prices*, but the row data
-      // here only carries previousClose + a change-percent — passing
-      // previousClose under the preMarket key would label yesterday's close
-      // as the pre-market price in the agent's view. Adding correct ext-
-      // hours info would need marketStatus + sessionQuote here.
-      const cleaned = watchlistQuoteRow(row);
-      const body = serializeQuoteRowToMarkdown(cleaned);
-      const text = wrapWidgetContext('watchlist.list/row', { symbol: row.symbol }, body);
-      return {
-        widget_type: 'watchlist.list/row',
-        widget_id: `${instance.id}/${rowId}`,
-        label:
-          row.symbol +
-          (row.quoteAvailable !== false && row.changePercent !== undefined
-            ? ` · ${row.changePercent >= 0 ? '+' : ''}${row.changePercent.toFixed(2)}%`
-            : ''),
-        description: t('dashboard:widgets.watchlist.title'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { row: cleaned },
-      };
-    },
-  });
+  useWidgetContextExport(
+    instance.id,
+    watchlistExporters(watchlist.rows, {
+      widgetType: 'watchlist.list', instanceId: instance.id, title: t('dashboard:widgets.watchlist.title'), t,
+    }),
+  );
 
   return (
     <div className="widget-term dash-fill">

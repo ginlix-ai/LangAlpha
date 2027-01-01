@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { renderHookWithProviders } from '../../../../test/utils';
-import { useDashboardMarketStatus, useMarketIndices, useDashboardNews } from '../useDashboardData';
+import { useMarketStatus } from '@/lib/quotes/useMarketStatus';
+import { useMarketIndices, useDashboardNews } from '../useDashboardData';
 import { waitFor } from '@testing-library/react';
 
 // Partial mock: real pure helpers (INDEX_SYMBOLS, normalizeIndexSymbol,
@@ -52,7 +53,7 @@ describe('useDashboardData', () => {
   });
 
   it('returns marketStatus from the fetched data', async () => {
-    const { result } = renderHookWithProviders(useDashboardMarketStatus);
+    const { result } = renderHookWithProviders(() => useMarketStatus(true));
 
     await waitFor(() => expect(result.current).not.toBeNull());
     expect(result.current!.market).toBe('open');
@@ -61,12 +62,12 @@ describe('useDashboardData', () => {
     expect(mockGetNews).not.toHaveBeenCalled();
   });
 
-  it('returns indices data', async () => {
+  it('puts the fetched quote on its index card', async () => {
     const { result } = renderHookWithProviders(() => useMarketIndices(null));
 
-    await waitFor(() => expect(result.current.indices).toBeDefined());
-    // Indices should eventually resolve (either from query or placeholderData)
-    expect(Array.isArray(result.current.indices)).toBe(true);
+    await waitFor(() => {
+      expect(result.current.indices.find((i) => i.symbol === 'GSPC')).toMatchObject({ price: 5000, change: 50 });
+    });
   });
 
   it('returns newsItems as an empty array when no news', async () => {

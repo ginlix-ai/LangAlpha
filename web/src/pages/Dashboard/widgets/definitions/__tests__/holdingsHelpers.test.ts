@@ -3,34 +3,30 @@ import { describe, expect, it } from 'vitest';
 
 import {
   portfolioRowData,
-  portfolioSummary,
   serializePortfolioRowsToMarkdown,
   serializePortfolioRowToMarkdown,
 } from '../_holdingsHelpers';
+import { summarizePortfolioByCurrency } from '../../../utils/portfolioSummary';
 import type { PortfolioRow } from '../../../hooks/usePortfolioData';
 
-describe('portfolioSummary', () => {
+describe('summarizePortfolioByCurrency', () => {
   it('excludes holdings without available quotes from NAV and P/L math', () => {
-    const summaries = portfolioSummary([
+    const summaries = summarizePortfolioByCurrency([
       {
         symbol: 'AAPL',
-        price: 12,
         quantity: 10,
         average_cost: 10,
         currency: 'USD',
         costCurrency: 'USD',
-        places: 2,
         marketValue: 120,
         quoteAvailable: true,
       },
       {
         symbol: '301189.SZ',
-        price: 0,
         quantity: 10,
         average_cost: 30,
         currency: 'USD',
         costCurrency: 'USD',
-        places: 2,
         marketValue: null,
         quoteAvailable: false,
       },
@@ -46,15 +42,13 @@ describe('portfolioSummary', () => {
   });
 
   it('reports when no holdings have available quotes', () => {
-    const summaries = portfolioSummary([
+    const summaries = summarizePortfolioByCurrency([
       {
         symbol: '301189.SZ',
-        price: 0,
         quantity: 10,
         average_cost: 30,
         currency: 'USD',
         costCurrency: 'USD',
-        places: 2,
         marketValue: null,
         quoteAvailable: false,
       },

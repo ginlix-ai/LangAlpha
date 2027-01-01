@@ -7,7 +7,6 @@ import { Briefcase } from 'lucide-react';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
-import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { PortfolioConfigSchema } from '../framework/configSchemas';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
@@ -20,13 +19,7 @@ import {
   PortfolioRowItem,
   PortfolioTable,
 } from './_holdingsPrimitives';
-import {
-  formatPortfolioNavMarkdownLine,
-  portfolioRowData,
-  portfolioSummary,
-  serializePortfolioRowsToMarkdown,
-  serializePortfolioRowToMarkdown,
-} from './_holdingsHelpers';
+import { portfolioExporters } from './_holdingsExport';
 
 type PortfolioConfig = { valuesHidden?: boolean };
 
@@ -35,45 +28,14 @@ function PortfolioWidget({ instance }: WidgetRenderProps<PortfolioConfig>) {
   const locale = useLocale();
   const { portfolio, portfolioHandlers, marketStatus } = useDashboardContext();
 
-  useWidgetContextExport(instance.id, {
-    full: () => {
-      const rows = portfolio.rows.map(portfolioRowData);
-      const summary = portfolioSummary(portfolio.rows);
-      const navLine = formatPortfolioNavMarkdownLine(summary, locale);
-      const lines: string[] = [];
-      if (navLine) lines.push(navLine, '');
-      lines.push(serializePortfolioRowsToMarkdown(rows));
-      const text = wrapWidgetContext('portfolio.holdings', { count: rows.length }, lines.join('\n'));
-      return {
-        widget_type: 'portfolio.holdings',
-        widget_id: instance.id,
-        label: `${t('dashboard:widgets.portfolio.title')} · ${rows.length}`,
-        description: rows.length ? t('dashboard:widgets.context.holdings', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { rows, summary },
-      };
-    },
-    rows: (rowId: string) => {
-      const row = portfolio.rows.find((r) => (r.user_portfolio_id ?? r.symbol) === rowId);
-      if (!row) return null;
-      const body = serializePortfolioRowToMarkdown(row);
-      const text = wrapWidgetContext('portfolio.holdings/row', { symbol: row.symbol }, body);
-      return {
-        widget_type: 'portfolio.holdings/row',
-        widget_id: `${instance.id}/${rowId}`,
-        label:
-          row.symbol +
-          (row.quoteAvailable !== false && row.unrealizedPlPercent != null
-            ? ` · ${row.unrealizedPlPercent >= 0 ? '+' : ''}${row.unrealizedPlPercent.toFixed(2)}%`
-            : ''),
-        description: t('dashboard:widgets.portfolio.title'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { row: portfolioRowData(row) },
-      };
-    },
-  });
+  useWidgetContextExport(
+    instance.id,
+    portfolioExporters(
+      portfolio.rows,
+      { widgetType: 'portfolio.holdings', instanceId: instance.id, title: t('dashboard:widgets.portfolio.title'), t },
+      locale,
+    ),
+  );
   const [valuesHidden, toggleHidden] = useValuesHidden();
 
   const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('portfolio', portfolio);

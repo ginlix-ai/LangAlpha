@@ -106,7 +106,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
       const def = getWidget(type);
       if (!def) return;
       // Prefer the widget's context-aware initConfig factory when present so
-      // e.g. a new TickerTape can default to the user's watchlist symbols.
+      // e.g. a new mini chart grid can default to the user's watchlist symbols.
       // Falls back to shallow-copying the static defaultConfig otherwise.
       const initialConfig = def.initConfig
         ? def.initConfig(ctx)
@@ -312,16 +312,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
             <FormCard title={t('dashboard:widgets.frame.settingsTitle')}>
               <SettingsComp
                 config={settingsInstance.config}
-                onChange={(patch: Partial<unknown>) => {
-                  update((prev) => ({
-                    ...prev,
-                    widgets: prev.widgets.map((w) =>
-                      w.id === settingsInstance.id
-                        ? { ...w, config: { ...(w.config as object), ...(patch as object) } }
-                        : w
-                    ),
-                  }));
-                }}
+                onChange={(patch: Partial<unknown>) => handleConfigChange(settingsInstance.id, patch)}
                 onClose={() => setSettingsFor(null)}
               />
             </FormCard>

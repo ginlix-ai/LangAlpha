@@ -12,6 +12,7 @@ import { useQuotes, snapshotToStockPrice, type UseQuotesOptions } from '@/lib/qu
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import type { PortfolioHoldingPayload, PortfolioHoldingUpdatePayload } from '../utils/portfolio';
 import { costBasis } from '../utils/portfolioSummary';
+import type { ApiError } from './useWatchlistData';
 import type { ExtendedSessionFields, StockPrice } from '@/types/market';
 
 export interface PortfolioRow {
@@ -59,18 +60,6 @@ export interface DeleteConfirmConfig {
   title: string;
   message: string;
   onConfirm: () => Promise<void>;
-}
-
-interface ApiError {
-  response?: {
-    status?: number;
-    data?: {
-      detail?: string;
-      message?: string;
-      [key: string]: unknown;
-    };
-  };
-  message?: string;
 }
 
 /**

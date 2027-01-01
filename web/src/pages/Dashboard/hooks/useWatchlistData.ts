@@ -41,7 +41,8 @@ export function watchlistQuoteRow(r: WatchlistRow): QuoteRow {
   };
 }
 
-interface ApiError {
+/** A rejected call as the watchlist and portfolio toasts read it. */
+export interface ApiError {
   response?: {
     status?: number;
     data?: {

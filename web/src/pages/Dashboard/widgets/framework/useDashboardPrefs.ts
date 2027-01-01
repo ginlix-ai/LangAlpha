@@ -6,8 +6,9 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { PREFERENCE_MUTATION_KEY } from '@/hooks/useUpdatePreferences';
 import { useTranslation } from 'react-i18next';
 import { useToast } from '@/components/ui/use-toast';
+import { PREFERENCES_CHANNEL } from '@/lib/preferencesChannel';
 import { queryKeys } from '@/lib/queryKeys';
-import { BROADCAST_CHANNEL, useDashboardPrefsWriter } from './dashboardPrefsWriter';
+import { useDashboardPrefsWriter } from './dashboardPrefsWriter';
 import { migrateDashboardPrefs } from './migrations';
 import { defaultLayout, getPreset, type PresetId } from '../presets';
 import type { DashboardPrefs } from '../types';
@@ -28,7 +29,7 @@ function isDashboardWrite(variables: unknown): boolean {
 }
 
 export function useDashboardPrefs() {
-  const { preferences, isLoading, isLoaded } = usePreferences();
+  const { preferences, isLoaded } = usePreferences();
   const { writeDashboardPrefs, isPending } = useDashboardPrefsWriter();
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -40,7 +41,6 @@ export function useDashboardPrefs() {
   const stored = useMemo(() => saved ?? (user ? initialGrid() : defaultLayout()), [saved, user]);
 
   const [local, setLocal] = useState<DashboardPrefs>(stored);
-  const storedRef = useRef<DashboardPrefs>(stored);
   const pendingTimer = useRef<number | null>(null);
   // An adjustment made while a write is saving, kept on the page until that
   // write lands (see `update`).
@@ -49,7 +49,6 @@ export function useDashboardPrefs() {
   // one lands. The grid makes it again on the layout a rejected write is rolled
   // back to, and sent each time it would go round for as long as writes fail.
   const lastRejected = useRef(false);
-  const bcRef = useRef<BroadcastChannel | null>(null);
   // Whether a dashboard write is saving. The observer's `isPending` reaches a
   // render a beat after the write starts (TanStack batches its notifications),
   // and the grid can adjust a layout in between; the mutation cache knows at
@@ -91,8 +90,7 @@ export function useDashboardPrefs() {
   // refetchOnWindowFocus already covers the alt-tab case for those.
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const chan = new BroadcastChannel(BROADCAST_CHANNEL);
-    bcRef.current = chan;
+    const chan = new BroadcastChannel(PREFERENCES_CHANNEL);
     chan.onmessage = (e: MessageEvent) => {
       if ((e.data as { type?: string } | null)?.type !== 'updated') return;
       if (pendingTimer.current === null && !writingNow()) {
@@ -103,10 +101,7 @@ export function useDashboardPrefs() {
         replayPendingRef.current = true;
       }
     };
-    return () => {
-      chan.close();
-      bcRef.current = null;
-    };
+    return () => chan.close();
   }, [queryClient]);
 
   const flush = useCallback(
@@ -166,7 +161,6 @@ export function useDashboardPrefs() {
   // copy, need not change `stored` again.
   const saveLocal = useEffectEvent(() => flush(local));
   useEffect(() => {
-    storedRef.current = stored;
     if (pendingTimer.current !== null || writing()) return;
     // A held adjustment still standing means the write landed (a rejected one
     // drops it), so it is saved now, on top of that write.
@@ -280,8 +274,6 @@ export function useDashboardPrefs() {
   return {
     prefs: local,
     isDefault: !saved,
-    stored: storedRef.current,
-    isLoading,
     /** Whether the saved copy has been read, so an edit can be saved. */
     editable: isLoaded,
     update,

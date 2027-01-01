@@ -21,10 +21,10 @@ import { TermChange } from '@/packs/finance/chat/TermMarks';
 import { TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
 import type { WatchlistRow } from '../../hooks/useWatchlistData';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
-import { portfolioSummary } from './_holdingsHelpers';
 import {
   formatPortfolioMoney,
   normalizePortfolioCurrency,
+  summarizePortfolioByCurrency,
 } from '../../utils/portfolioSummary';
 
 /** The pre- or after-hours move under a row's change: `AH 199.10 ▲ 0.34%`. */
@@ -276,7 +276,7 @@ interface PortfolioNavSummaryProps {
 export function PortfolioNavSummary({ rows, valuesHidden, onToggleHidden }: PortfolioNavSummaryProps) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const summaries = useMemo(() => portfolioSummary(rows), [rows]);
+  const summaries = useMemo(() => summarizePortfolioByCurrency(rows), [rows]);
   const visibleSummaries = useMemo(
     () => summaries.filter((summary) => summary.totalValue !== 0),
     [summaries],

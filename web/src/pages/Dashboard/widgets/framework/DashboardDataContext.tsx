@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useDashboardMarketStatus } from '../../hooks/useDashboardData';
+import { useMarketStatus } from '@/lib/quotes/useMarketStatus';
 import { useWatchlistData } from '../../hooks/useWatchlistData';
 import { usePortfolioData } from '../../hooks/usePortfolioData';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
@@ -57,7 +57,7 @@ interface ModalActions {
 }
 
 export interface DashboardDataContextValue {
-  marketStatus: ReturnType<typeof useDashboardMarketStatus>;
+  marketStatus: ReturnType<typeof useMarketStatus>;
   watchlist: WatchlistData;
   portfolio: PortfolioData;
   portfolioHandlers: {
@@ -75,7 +75,7 @@ export interface DashboardDataContextValue {
 const Ctx = createContext<DashboardDataContextValue | null>(null);
 
 export function DashboardDataProvider({ children }: { children: ReactNode }) {
-  const marketStatus = useDashboardMarketStatus();
+  const marketStatus = useMarketStatus(true);
   const watchlist = useWatchlistData();
   const portfolio = usePortfolioData();
 
