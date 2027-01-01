@@ -16,6 +16,7 @@ from datetime import date
 
 from .. import _xml
 from ..submission import decode, header
+from .parse import _cik
 
 __all__ = ["FORM144_FORMS", "NOTICE_COLUMNS", "RELATIONSHIPS", "Acquisition", "Form144Filing", "PastSale",
            "SecurityToSell", "normalize_relationship", "notice_rows", "parse_form144"]
@@ -149,11 +150,6 @@ def _date(s: str | None) -> str | None:
         except ValueError:
             return None
     return _xml.iso_date(s)
-
-
-def _cik(s: str | None) -> int | None:
-    s = s.strip() if s else s
-    return int(s) if s and s.isascii() and s.isdigit() else None
 
 
 def _security(el, seq: int) -> SecurityToSell:

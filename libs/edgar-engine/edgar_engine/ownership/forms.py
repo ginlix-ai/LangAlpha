@@ -7,18 +7,17 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class OwnershipForm:
     form: str
-    amendment: bool
     in_statistics: bool
 
 
 FORMS = {
     f.form: f for f in (
-        OwnershipForm("3", False, False),
-        OwnershipForm("3/A", True, False),
-        OwnershipForm("4", False, True),
-        OwnershipForm("4/A", True, True),
-        OwnershipForm("5", False, False),
-        OwnershipForm("5/A", True, False),
+        OwnershipForm("3", False),
+        OwnershipForm("3/A", False),
+        OwnershipForm("4", True),
+        OwnershipForm("4/A", True),
+        OwnershipForm("5", False),
+        OwnershipForm("5/A", False),
     )
 }
 

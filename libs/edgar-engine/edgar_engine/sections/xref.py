@@ -74,8 +74,8 @@ def _split(pages: str) -> list[tuple[str, str]]:
 
 
 def find_index(lines: list[str], order: list[str]) -> Index | None:
-    """The cross-reference index: rows naming form items with their pages, under a cross-reference title
-    or written with the word Item, at least four of them in form order, most with pages or an answer."""
+    """The cross-reference index: rows naming form items with their pages, under a cross-reference title,
+    at least four of them in form order, most with pages or an answer."""
     blocks: list[tuple[list[IndexRow], bool]] = []
     title_at = -10 ** 9
     i, n = 0, len(lines)

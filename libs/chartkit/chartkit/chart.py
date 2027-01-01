@@ -50,8 +50,6 @@ def _ohlcv_lowercase(df):
     """``df`` with its OHLCV columns spelled in lowercase, as the builders read them. A snapshot
     reads ``Close`` as ``close`` already, so the builders that fall back to the last close
     (``c.forecast``, ``c.analog``) must too. A lowercase column already there wins."""
-    if df is None:
-        return df
     have = {str(c) for c in df.columns}
     ren = {c: str(c).lower() for c in df.columns
            if str(c).lower() in ("open", "high", "low", "close", "volume") and str(c) != str(c).lower()
@@ -213,8 +211,6 @@ class Chart:
             _fail(call, "title", f"expected a string, got {builtins.type(title).__name__}; the signature is "
                                  f"c.plot(series, title, ...) with the values first.")
         _text(title, call, "title")
-        if isinstance(series, tuple):
-            _as_series(series, call, "series")  # raises the unpack-first message
         if len(self._series) >= schema.MAX_SERIES:
             _fail(call, "series", f"a layer holds at most {schema.MAX_SERIES} series.")
         pane = self._pane(pane, call)
@@ -331,14 +327,12 @@ class Chart:
         if prices is not None:
             hits = hits[~np.isnan(prices[hits])]  # a bar with no price gets no marker
         self._room(self._markers, schema.MAX_MARKERS, len(hits), call, "mask", "markers")
-        added = 0
         for i in hits:
             p = None if prices is None else float(prices[i])
             self._markers.append(self._marker(self._times[i], position, shape, col, txt, p, note, call))
-            added += 1
-        if not added:
+        if not len(hits):
             self._notes.append(f"c.markers(text={text!r}): mask is all False, nothing added")
-        return added
+        return len(hits)
 
     def regime(self, when, color=None, label=None, note=None) -> int:
         """Shade time ranges: a boolean mask (each run of True bars becomes one range, ending on its

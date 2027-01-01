@@ -290,9 +290,7 @@ def test_a_driver_started_for_a_failed_chromium_launch_is_stopped(monkeypatch):
 
 
 def test_layout_snapshot_separates_one_tickers_intervals_and_profile_detail(monkeypatch):
-    from dataclasses import replace
-
-    job = replace(_job(), layout={"panes": [{}, {"timeframe": "1hour"}, {"timeframe": "15min"}]})
+    job = dataclasses.replace(_job(), layout={"panes": [{}, {"timeframe": "1hour"}, {"timeframe": "15min"}]})
     monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
     path = "/api/v1/market-data/intraday/stocks/NVDA"
     assert api(job, path.replace("intraday", "daily"), {}, [])[0] == 200
@@ -303,9 +301,7 @@ def test_layout_snapshot_separates_one_tickers_intervals_and_profile_detail(monk
 
 
 def test_layout_snapshot_uses_the_requested_symbol_for_each_pane(monkeypatch):
-    from dataclasses import replace
-
-    job = replace(_job(), layout={"panes": []})
+    job = dataclasses.replace(_job(), layout={"panes": []})
     monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
     for ticker in ["NVDA", "SMH", "NVDA"]:
         status, body = api(job, f"/api/v1/market-data/daily/stocks/{ticker}", {}, [])
@@ -315,9 +311,7 @@ def test_layout_snapshot_uses_the_requested_symbol_for_each_pane(monkeypatch):
 
 @pytest.mark.parametrize("tf, fine", [("1day", "5min"), ("4hour", "5min"), ("15min", "1min")])
 def test_layout_profile_detail_does_not_replace_main_bars(monkeypatch, tf, fine):
-    from dataclasses import replace
-
-    job = replace(_job(tf=tf), layout={"panes": [{"study": "price", "candle": "volume-profile"}]})
+    job = dataclasses.replace(_job(tf=tf), layout={"panes": [{"study": "price", "candle": "volume-profile"}]})
     monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
     path = "/api/v1/market-data/intraday/stocks/NVDA"
     primary = path.replace("intraday", "daily") if tf == "1day" else path

@@ -139,12 +139,12 @@ def _session_times(symbol, zone, last: pd.Timestamp, step: pd.Timedelta, n: int)
     """
     if not symbol:
         return None
-    try:
-        from market_protocol import to_canonical
-        from market_protocol.calendars import session_bounds
+    from market_protocol import to_canonical
+    from market_protocol.calendars import session_bounds
 
+    try:
         ref = to_canonical(symbol)
-    except (ImportError, ValueError):
+    except ValueError:
         return None
     if not ref.calendar_id:
         return None

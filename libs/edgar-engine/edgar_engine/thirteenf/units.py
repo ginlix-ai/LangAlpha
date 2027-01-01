@@ -97,23 +97,13 @@ def _priceable_mask(rows: pd.DataFrame, strip_put_call: bool) -> tuple[np.ndarra
     return priceable, values, shares
 
 
-def _priceable(rows: pd.DataFrame) -> pd.DataFrame:
-    """The priceable share rows (_priceable_mask), with only the columns the price checks read."""
-    keep = _priceable_mask(rows, strip_put_call=True)[0]
-    return rows.loc[keep, [c for c in ("accession", "cusip", "filer_cik", "value", "shares") if c in rows.columns]]
-
-
-def _per_filer_prices(x: pd.DataFrame) -> pd.DataFrame:
-    """Median implied price (value per share, as filed) per CUSIP and filer, over priceable rows."""
-    return x.assign(px=x.value / x.shares).groupby(["cusip", "filer_cik"]).px.median().reset_index()
-
-
 def consensus_prices(rows: pd.DataFrame, min_filers: int = MIN_FILERS) -> pd.Series:
     """Median implied price per CUSIP across filers, one vote per filer; only CUSIPs with at least min_filers.
     rows has filer_cik, cusip, value, shares, sh_prn, put_call, all of one period."""
-    g = _per_filer_prices(_priceable(rows)).groupby("cusip").px
-    c = g.median()
-    return c[g.size() >= min_filers]
+    keep, values, shares = _priceable_mask(rows, strip_put_call=True)
+    x = rows.loc[keep, ["cusip", "filer_cik"]].assign(px=values[keep] / shares[keep])
+    g = x.groupby(["cusip", "filer_cik"]).px.median().groupby("cusip")
+    return g.median()[g.size() >= min_filers]
 
 
 def _runs(*keys: np.ndarray) -> np.ndarray:

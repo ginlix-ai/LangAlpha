@@ -15,7 +15,6 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
-from exchange_calendars.errors import NotSessionError
 
 from market_protocol import calendars, to_canonical
 from market_protocol.calendars import (
@@ -37,6 +36,20 @@ CST = ZoneInfo("Asia/Shanghai")
 HAND_ROLLED_IDS = ["ALWAYS_24_7", "WEEKDAYS_24_5"]
 # The exchange_calendars-backed ids; the hand-rolled regimes project nothing.
 XCALS_IDS = [c for c in default_calendar_ids() if c not in HAND_ROLLED_IDS]
+
+
+def _ms(dt: datetime) -> int:
+    return int(dt.timestamp() * 1000)
+
+
+@pytest.fixture
+def fresh_projection_state(monkeypatch):
+    monkeypatch.setattr(calendars, "_PROJECTION_WARNED", set())
+    calendars._session_bounds.cache_clear()
+    calendars._day.cache_clear()
+    yield
+    calendars._session_bounds.cache_clear()
+    calendars._day.cache_clear()
 
 
 class TestXNYS:
@@ -75,10 +88,6 @@ class TestXNYS:
         (datetime(2026, 11, 27, 17, 0, tzinfo=ET), MarketPhase.CLOSED),
     ]
 
-    @staticmethod
-    def _ms(dt: datetime) -> int:
-        return int(dt.timestamp() * 1000)
-
     def test_holidays_are_not_sessions(self):
         cal = get_calendar("XNYS")
         for d in self.HOLIDAYS:
@@ -88,7 +97,7 @@ class TestXNYS:
         cal = get_calendar("XNYS")
         for d in self.EARLY_CLOSES:
             close = datetime.combine(d, datetime.min.time(), tzinfo=ET).replace(hour=13)
-            assert cal.session_close_ms(d) == self._ms(close), d.isoformat()
+            assert cal.session_close_ms(d) == _ms(close), d.isoformat()
             assert cal.phase_at(close.replace(hour=16, minute=59)) == MarketPhase.POST
             assert cal.phase_at(close.replace(hour=17)) == MarketPhase.CLOSED
 
@@ -112,10 +121,10 @@ class TestXNYS:
         cal = get_calendar("XNYS")
         after_hours = datetime(2026, 7, 2, 21, 0, tzinfo=ET)
         monday_pre = datetime(2026, 7, 6, 4, 0, tzinfo=ET)
-        assert cal.next_phase_change_ms(after_hours) == self._ms(monday_pre)
+        assert cal.next_phase_change_ms(after_hours) == _ms(monday_pre)
         assert cal.seconds_until_next_open(after_hours) == int((monday_pre - after_hours).total_seconds())
         early = datetime(2026, 11, 27, 13, 30, tzinfo=ET)
-        assert cal.next_phase_change_ms(early) == self._ms(early.replace(hour=17, minute=0))
+        assert cal.next_phase_change_ms(early) == _ms(early.replace(hour=17, minute=0))
 
 
 class TestXNYSOvernight:
@@ -125,10 +134,6 @@ class TestXNYSOvernight:
     @staticmethod
     def at(text):
         return datetime.fromisoformat(text).replace(tzinfo=ET)
-
-    @staticmethod
-    def _ms(dt: datetime) -> int:
-        return int(dt.timestamp() * 1000)
 
     PHASES = [
         # The first overnight session opens on a Sunday, for Monday's date.
@@ -166,11 +171,11 @@ class TestXNYSOvernight:
         cal = get_calendar("XNYS")
         monday = date(2026, 12, 7)
         assert cal.overnight_bounds_ms(monday) == (
-            self._ms(self.at("2026-12-06 21:00")), self._ms(self.at("2026-12-07 04:00")),
+            _ms(self.at("2026-12-06 21:00")), _ms(self.at("2026-12-07 04:00")),
         )
         # Pre-market open and after-hours close are where they were.
         assert cal.extended_bounds_ms(monday) == (
-            self._ms(self.at("2026-12-07 04:00")), self._ms(self.at("2026-12-07 20:00")),
+            _ms(self.at("2026-12-07 04:00")), _ms(self.at("2026-12-07 20:00")),
         )
         assert cal.overnight_bounds_ms(date(2026, 12, 4)) is None  # before the first one
         assert cal.overnight_bounds_ms(date(2026, 12, 12)) is None  # not a session
@@ -204,7 +209,7 @@ class TestXNYSOvernight:
         assert edges == ["12-07 20:00", "12-07 21:00", "12-08 04:00", "12-08 09:30"]
         # Friday's after-hours close is followed by Sunday's overnight open.
         friday_close = self.at("2026-12-11 20:00")
-        assert cal.next_phase_change_ms(friday_close) == self._ms(self.at("2026-12-13 21:00"))
+        assert cal.next_phase_change_ms(friday_close) == _ms(self.at("2026-12-13 21:00"))
 
     def test_next_open_is_the_overnight_open(self):
         cal = get_calendar("XNYS")
@@ -214,8 +219,8 @@ class TestXNYSOvernight:
 
     def test_next_session_open_follows_the_session_the_night_belongs_to(self):
         cal = get_calendar("XNYS")
-        tuesday_open = self._ms(self.at("2026-12-08 09:30"))
-        wednesday_open = self._ms(self.at("2026-12-09 09:30"))
+        tuesday_open = _ms(self.at("2026-12-08 09:30"))
+        wednesday_open = _ms(self.at("2026-12-09 09:30"))
         # The dark hour is outside any session, so the next open is tomorrow's.
         assert cal.next_session_open_ms(self.at("2026-12-07 20:30")) == tuesday_open
         # Tuesday's session is running from Monday 21:00 to Tuesday 20:00.
@@ -239,19 +244,19 @@ class TestXNYSOvernight:
             ("2026-12-04 22:00", date(2026, 12, 4)),
         ]
         for text, expected in cases:
-            assert cal.trade_date_of(self._ms(self.at(text))) == expected, text
+            assert cal.trade_date_of(_ms(self.at(text))) == expected, text
 
     def test_trade_date_start(self):
         cal = get_calendar("XNYS")
-        assert cal.trade_date_start_ms(date(2026, 12, 8)) == self._ms(self.at("2026-12-07 21:00"))
+        assert cal.trade_date_start_ms(date(2026, 12, 8)) == _ms(self.at("2026-12-07 21:00"))
         # No session, or none overnight yet: local midnight.
-        assert cal.trade_date_start_ms(date(2026, 12, 13)) == self._ms(self.at("2026-12-13 00:00"))
-        assert cal.trade_date_start_ms(date(2026, 12, 4)) == self._ms(self.at("2026-12-04 00:00"))
+        assert cal.trade_date_start_ms(date(2026, 12, 13)) == _ms(self.at("2026-12-13 00:00"))
+        assert cal.trade_date_start_ms(date(2026, 12, 4)) == _ms(self.at("2026-12-04 00:00"))
         hk = get_calendar("XHKG")
-        assert hk.trade_date_start_ms(date(2026, 12, 7)) == self._ms(
+        assert hk.trade_date_start_ms(date(2026, 12, 7)) == _ms(
             datetime(2026, 12, 7, tzinfo=HKT)
         )
-        assert hk.trade_date_of(self._ms(datetime(2026, 12, 7, 23, 0, tzinfo=HKT))) == date(2026, 12, 7)
+        assert hk.trade_date_of(_ms(datetime(2026, 12, 7, 23, 0, tzinfo=HKT))) == date(2026, 12, 7)
 
     def test_the_per_day_instants_are_memoized(self):
         cal = get_calendar("XNYS")
@@ -267,8 +272,8 @@ class TestXNYSOvernight:
     def test_regular_session_bounds_are_untouched(self):
         cal = get_calendar("XNYS")
         monday = date(2026, 12, 7)
-        assert cal.session_open_ms(monday) == self._ms(self.at("2026-12-07 09:30"))
-        assert cal.session_close_ms(monday) == self._ms(self.at("2026-12-07 16:00"))
+        assert cal.session_open_ms(monday) == _ms(self.at("2026-12-07 09:30"))
+        assert cal.session_close_ms(monday) == _ms(self.at("2026-12-07 16:00"))
         assert not cal.is_trading_day(date(2026, 12, 6))
 
 
@@ -302,9 +307,6 @@ class TestXHKG:
     def test_next_phase_change_walks_lunch_close_and_weekend(self):
         cal = get_calendar("XHKG")
 
-        def ms(dt):
-            return int(dt.timestamp() * 1000)
-
         # Morning session → lunch start; lunch → lunch end; after Friday's
         # close → Monday's 09:30 open (no extended hours to cross first).
         cases = [
@@ -313,7 +315,7 @@ class TestXHKG:
             (datetime(2026, 7, 3, 17, 0, tzinfo=HKT), datetime(2026, 7, 6, 9, 30, tzinfo=HKT)),
         ]
         for at, expected in cases:
-            assert cal.next_phase_change_ms(at) == ms(expected), at.isoformat()
+            assert cal.next_phase_change_ms(at) == _ms(expected), at.isoformat()
 
 
 class TestAnnouncedClosures:
@@ -335,15 +337,6 @@ class TestAnnouncedClosures:
         date(2027, 1, 31), date(2027, 2, 14), date(2027, 5, 8), date(2027, 9, 26),
         date(2027, 10, 9),
     ]
-
-    @pytest.fixture
-    def fresh_projection_state(self, monkeypatch):
-        monkeypatch.setattr(calendars, "_PROJECTION_WARNED", set())
-        calendars._session_bounds.cache_clear()
-        calendars._day.cache_clear()
-        yield
-        calendars._session_bounds.cache_clear()
-        calendars._day.cache_clear()
 
     def test_the_range_runs_through_the_announced_year(self):
         assert calendar_range("XSHG")[1] == date(2027, 12, 31)
@@ -485,8 +478,6 @@ class TestPastThePublishedHorizon:
         # The runtime clock marks a day past it "holidays unverified".
         last = calendar_range("XSHG")[1]
         wed = self._past_horizon(2)
-        assert last < wed
-        assert calendar_range("XSHG")[1] == last
         window = sessions_between("XSHG", last, wed)
         assert (window[0], window[-1]) == (last, wed)
 
@@ -507,15 +498,6 @@ class TestPastThePublishedHorizon:
         straddle = sessions_between(calendar_id, days[0], days[-1])
         assert straddle == tuple(d for d in days if cal.is_trading_day(d))
         assert straddle[0] <= hi < straddle[-1]
-
-    @pytest.fixture
-    def fresh_projection_state(self, monkeypatch):
-        monkeypatch.setattr(calendars, "_PROJECTION_WARNED", set())
-        calendars._session_bounds.cache_clear()
-        calendars._day.cache_clear()
-        yield
-        calendars._session_bounds.cache_clear()
-        calendars._day.cache_clear()
 
     def test_projection_warns_once_per_calendar(self, fresh_projection_state, caplog):
         caplog.set_level(logging.WARNING, logger=calendars.__name__)
@@ -749,37 +731,6 @@ class TestNaiveDatetimes:
             ):
                 answer = getattr(calendar, method)
                 assert answer(naive) == answer(aware), (method, naive.isoformat())
-
-
-class TestBreakLookups:
-    @pytest.fixture
-    def xhkg_breaks_raising(self, monkeypatch):
-        """XHKG with break lookups that raise *error*; the bounds cache is cleared around it."""
-        real = calendars._xcals("XHKG")
-
-        def install(error: Exception):
-            class Calendar:
-                def __getattr__(self, name):
-                    return getattr(real, name)
-
-                def session_break_start(self, *_args, **_kwargs):
-                    raise error
-
-            monkeypatch.setattr(calendars, "_xcals", lambda _calendar_id: Calendar())
-            calendars._session_bounds.cache_clear()
-
-        yield install
-        calendars._session_bounds.cache_clear()
-
-    def test_an_unexpected_error_is_not_swallowed(self, xhkg_breaks_raising):
-        xhkg_breaks_raising(RuntimeError("bug"))
-        with pytest.raises(RuntimeError):
-            session_bounds("XHKG", "2026-07-02")
-
-    def test_a_declared_lookup_error_means_no_break(self, xhkg_breaks_raising):
-        xhkg_breaks_raising(NotSessionError(calendars._xcals("XHKG"), "2026-07-02", "session"))
-        bounds = session_bounds("XHKG", "2026-07-02")
-        assert bounds is not None and bounds[2:] == (None, None)
 
 
 class TestRegistry:

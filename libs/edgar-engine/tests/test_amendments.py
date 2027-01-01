@@ -114,15 +114,18 @@ ROWS = [
 ]
 
 
-@pytest.fixture
-def filer(monkeypatch):
-    """list_filings over ROWS, honoring amendments and filed_on_or_before, with no network."""
+def serve_rows(monkeypatch, rows):
+    """list_filings over rows, honoring amendments and filed_on_or_before, with no network."""
     def fake(company, form, *, amendments=False, filed_on_or_before=None, full_history=True, fiscal_labels=None):
-        return refs_from_rows(ROWS, CIK, ("10-K", "10-K405"), amendments=amendments,
+        return refs_from_rows(rows, CIK, ("10-K", "10-K405"), amendments=amendments,
                               filed_on_or_before=filed_on_or_before, fiscal_year_end="1231")
     monkeypatch.setattr(filings_mod, "list_filings", fake)
     monkeypatch.setattr(api_mod, "list_filings", fake)
-    return fake
+
+
+@pytest.fixture
+def filer(monkeypatch):
+    serve_rows(monkeypatch, ROWS)
 
 
 def test_select_filing_picks_originals_only(filer):
@@ -492,12 +495,7 @@ def test_amendment_the_list_cannot_place_is_placed_by_its_cover(engine, monkeypa
     monkeypatch.setitem(TEXTS, orphan, ("10-K/A", "2024-05-01", filing(
         "y", "10-K/A", "2024-05-01", {"12": "Item 12. Security Ownership\ntable"},
         head="For the fiscal year ended December 31, 2023\n")))
-    rows = [*ROWS, row(orphan, "10-K/A", "2024-05-01", "2024-05-01")]
-
-    def fake(company, form, *, amendments=False, filed_on_or_before=None, full_history=True, fiscal_labels=None):
-        return refs_from_rows(rows, CIK, ("10-K", "10-K405"), amendments=amendments,
-                              filed_on_or_before=filed_on_or_before, fiscal_year_end="1231")
-    monkeypatch.setattr(api_mod, "list_filings", fake)
+    serve_rows(monkeypatch, [*ROWS, row(orphan, "10-K/A", "2024-05-01", "2024-05-01")])
     fs = get_sections(CIK, "10-K", fiscal_year=2023, view="as_amended")
     assert fs.amendments == ["0001234567-24-000020", orphan, "0001234567-25-000030"]
     assert fs["12"].source == orphan
@@ -509,12 +507,7 @@ def test_amendment_whose_cover_names_another_year_is_not_merged_into_this_one(en
     monkeypatch.setitem(TEXTS, stray, ("10-K/A", "2025-06-02", filing(
         "z", "10-K/A", "2025-06-02", {"8": "Item 8. Financial Statements\nrestated"},
         head="For the fiscal year ended December 31, 2024\n")))
-    rows = [*ROWS, row(stray, "10-K/A", "2025-06-02", "2023-12-31")]
-
-    def fake(company, form, *, amendments=False, filed_on_or_before=None, full_history=True, fiscal_labels=None):
-        return refs_from_rows(rows, CIK, ("10-K", "10-K405"), amendments=amendments,
-                              filed_on_or_before=filed_on_or_before, fiscal_year_end="1231")
-    monkeypatch.setattr(api_mod, "list_filings", fake)
+    serve_rows(monkeypatch, [*ROWS, row(stray, "10-K/A", "2025-06-02", "2023-12-31")])
     assert stray not in get_sections(CIK, "10-K", fiscal_year=2023, view="as_amended").amendments
 
 
@@ -523,12 +516,7 @@ def test_amendment_the_list_links_to_another_year_is_placed_by_its_cover(engine,
     monkeypatch.setitem(TEXTS, mistyped, ("10-K/A", "2025-03-01", filing(
         "w", "10-K/A", "2025-03-01", {"9A": "Item 9A. Controls and Procedures\nmaterial weakness"},
         head="For the fiscal year ended December 31, 2023\n")))
-    rows = [*ROWS, row(mistyped, "10-K/A", "2025-03-01", "2024-12-31")]
-
-    def fake(company, form, *, amendments=False, filed_on_or_before=None, full_history=True, fiscal_labels=None):
-        return refs_from_rows(rows, CIK, ("10-K", "10-K405"), amendments=amendments,
-                              filed_on_or_before=filed_on_or_before, fiscal_year_end="1231")
-    monkeypatch.setattr(api_mod, "list_filings", fake)
+    serve_rows(monkeypatch, [*ROWS, row(mistyped, "10-K/A", "2025-03-01", "2024-12-31")])
     assert get_sections(CIK, "10-K", fiscal_year=2023, view="as_amended")["9A"].source == mistyped
     assert mistyped not in get_sections(CIK, "10-K", fiscal_year=2024, view="as_amended").amendments
 
