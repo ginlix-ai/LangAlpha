@@ -15,8 +15,6 @@ async def _setup_sandbox(config) -> Sandbox:
     actual_work_dir = await sb.runtime.fetch_working_dir()
     sb.config.filesystem.working_directory = actual_work_dir
     sb.config.filesystem.allowed_directories = [actual_work_dir, "/tmp"]
-    sb.TOKEN_FILE_PATH = f"{actual_work_dir}/_internal/.mcp_tokens.json"
-    sb.UNIFIED_MANIFEST_PATH = f"{actual_work_dir}/_internal/.sandbox_manifest.json"
     return sb
 
 

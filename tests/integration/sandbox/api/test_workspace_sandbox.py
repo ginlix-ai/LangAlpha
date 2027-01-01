@@ -22,18 +22,6 @@ BASE = f"/api/v1/workspaces/{TEST_WS_ID}/sandbox"
 
 
 class TestSandboxStats:
-    async def test_stats_running_workspace(self, sandbox_client):
-        client, _sandbox = sandbox_client
-
-        resp = await client.get(f"{BASE}/stats")
-        assert resp.status_code == 200
-
-        body = resp.json()
-        assert body["workspace_id"] == TEST_WS_ID
-        assert "resources" in body and isinstance(body["resources"], dict)
-        assert "packages" in body and isinstance(body["packages"], list)
-        assert "default_packages" in body and isinstance(body["default_packages"], list)
-
     async def test_stats_response_structure(self, sandbox_client):
         client, _sandbox = sandbox_client
 
@@ -45,7 +33,7 @@ class TestSandboxStats:
         assert body["workspace_id"] == TEST_WS_ID
         assert "sandbox_id" in body
         assert "state" in body
-        assert "resources" in body
+        assert "resources" in body and isinstance(body["resources"], dict)
         assert "disk_usage" in body
         assert "directory_breakdown" in body and isinstance(
             body["directory_breakdown"], list

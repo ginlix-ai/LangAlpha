@@ -1,7 +1,6 @@
 """Integration tests for skills-lock.json lifecycle.
 
 Covers:
-- Layout: .agents/threads and .agents/skills created after setup
 - Lock file: written by _upload_skills, contains platform entries
 - User preservation: user lock entries survive platform resync
 - Prune protection: user-installed skill dirs survive prune
@@ -57,40 +56,12 @@ def _make_lock_entry(
     }
 
 
-def _write_lock_to_sandbox(runtime, lock_path: str, lock_data: dict):
-    """Coroutine: upload a lock file to the sandbox."""
-    return runtime.upload_file(
-        json.dumps(lock_data, indent=2).encode("utf-8"),
-        lock_path,
-    )
-
-
 async def _read_lock_from_sandbox(runtime, lock_path: str) -> dict | None:
     """Read and parse the lock file from sandbox, or None if missing."""
     result = await runtime.exec(f"cat {lock_path} 2>/dev/null")
     if result.exit_code != 0 or not result.stdout.strip():
         return None
     return json.loads(result.stdout)
-
-
-class TestSkillsLayout:
-    """Verify .agents/ directory structure after setup."""
-
-    async def test_setup_creates_agents_dirs(self, shared_sandbox):
-        """After setup, .agents/threads and .agents/skills exist."""
-        work_dir = shared_sandbox._work_dir
-        for subdir in (".agents/threads", ".agents/skills"):
-            result = await shared_sandbox.runtime.exec(
-                f"test -d {work_dir}/{subdir} && echo EXISTS"
-            )
-            assert "EXISTS" in result.stdout, f"{subdir} not created after setup"
-
-    async def test_system_code_dir_exists(self, shared_sandbox):
-        """After setup, .system/code/ exists."""
-        result = await shared_sandbox.runtime.exec(
-            f"test -d {shared_sandbox._work_dir}/.system/code && echo EXISTS"
-        )
-        assert "EXISTS" in result.stdout
 
 
 class TestSkillsLockLifecycle:

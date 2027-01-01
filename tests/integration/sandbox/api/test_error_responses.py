@@ -1,12 +1,13 @@
 """Cross-cutting API error response tests.
 
-Each test class creates its own httpx client with a custom workspace mock
+Each test class takes an httpx client with its own workspace mock
 (different status, different user, or None) to exercise error paths in the
 workspace files and sandbox routers.
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -22,6 +23,23 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 FILES_BASE = f"/api/v1/workspaces/{TEST_WS_ID}/files"
 
 
+@asynccontextmanager
+async def _files_client(row):
+    """A client of the files router whose workspace read returns ``row``."""
+    from src.server.app.workspace_files import router
+
+    app = create_test_app(router)
+    read = AsyncMock(return_value=row)
+    with (
+        patch("src.server.app.workspace_files.crud.db_get_workspace", read),
+        patch("src.server.services.workspace_files.db_get_workspace", read),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            yield client
+
+
 # ---------------------------------------------------------------------------
 # TestUnboundHomeHandling
 # ---------------------------------------------------------------------------
@@ -32,18 +50,8 @@ class TestUnboundHomeHandling:
 
     @pytest_asyncio.fixture
     async def home_client(self):
-        from src.server.app.workspace_files import router
-
-        app = create_test_app(router)
-        read = AsyncMock(return_value=_make_workspace(status="unbound"))
-        with (
-            patch("src.server.app.workspace_files.crud.db_get_workspace", read),
-            patch("src.server.services.workspace_files.db_get_workspace", read),
-        ):
-            async with AsyncClient(
-                transport=ASGITransport(app=app), base_url="http://test"
-            ) as client:
-                yield client
+        async with _files_client(_make_workspace(status="unbound")) as client:
+            yield client
 
     async def test_list_files_unbound_home_returns_200_empty(self, home_client):
         resp = await home_client.get(FILES_BASE)
@@ -92,18 +100,8 @@ class TestStoppedWorkspaceWriteRejection:
 
     @pytest_asyncio.fixture
     async def stopped_client(self):
-        from src.server.app.workspace_files import router
-
-        app = create_test_app(router)
-        read = AsyncMock(return_value=_make_workspace(status="stopped"))
-        with (
-            patch("src.server.app.workspace_files.crud.db_get_workspace", read),
-            patch("src.server.services.workspace_files.db_get_workspace", read),
-        ):
-            async with AsyncClient(
-                transport=ASGITransport(app=app), base_url="http://test"
-            ) as client:
-                yield client
+        async with _files_client(_make_workspace(status="stopped")) as client:
+            yield client
 
     async def test_write_stopped_returns_409(self, stopped_client):
         resp = await stopped_client.put(
@@ -140,18 +138,8 @@ class TestWorkspaceNotFound:
 
     @pytest_asyncio.fixture
     async def not_found_client(self):
-        from src.server.app.workspace_files import router
-
-        app = create_test_app(router)
-        read = AsyncMock(return_value=None)
-        with (
-            patch("src.server.app.workspace_files.crud.db_get_workspace", read),
-            patch("src.server.services.workspace_files.db_get_workspace", read),
-        ):
-            async with AsyncClient(
-                transport=ASGITransport(app=app), base_url="http://test"
-            ) as client:
-                yield client
+        async with _files_client(None) as client:
+            yield client
 
     async def test_list_files_not_found_returns_404(self, not_found_client):
         resp = await not_found_client.get(FILES_BASE)
@@ -174,18 +162,8 @@ class TestOwnershipEnforcement:
 
     @pytest_asyncio.fixture
     async def wrong_user_client(self):
-        from src.server.app.workspace_files import router
-
-        app = create_test_app(router)
-        read = AsyncMock(return_value=_make_workspace(user_id="other-user-999"))
-        with (
-            patch("src.server.app.workspace_files.crud.db_get_workspace", read),
-            patch("src.server.services.workspace_files.db_get_workspace", read),
-        ):
-            async with AsyncClient(
-                transport=ASGITransport(app=app), base_url="http://test"
-            ) as client:
-                yield client
+        async with _files_client(_make_workspace(user_id="other-user-999")) as client:
+            yield client
 
     async def test_list_files_wrong_user_returns_403(self, wrong_user_client):
         resp = await wrong_user_client.get(FILES_BASE)
