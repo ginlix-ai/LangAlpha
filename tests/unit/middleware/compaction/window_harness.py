@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -233,9 +233,6 @@ def _script(turn: int, rounds: int, *, notes: bool = False, label: str = "") -> 
     ]
     out.append(AIMessage(f"Answer to turn {turn}{label}.", id=f"ai-t{turn}{label}-end"))
     return out
-
-
-Coverage = Callable[[Window, Sequence[AnyMessage]], Any]
 
 
 @dataclass

@@ -21,7 +21,6 @@ class LocalStream(StreamProcess):
         self._eof = eof
         self.stdout = proc.stdout
         self.stderr = proc.stderr
-        self.writes: list[bytes] = []
 
     @property
     def returncode(self) -> int | None:
@@ -35,7 +34,6 @@ class LocalStream(StreamProcess):
     async def write(self, data: bytes) -> None:
         if self._proc.returncode is not None:
             raise ConnectionError("the process ended")
-        self.writes.append(data)
         self._proc.stdin.write(data)
         await self._proc.stdin.drain()
 

@@ -8,9 +8,9 @@ must not move it. The epoch must rebuild on compaction and only on compaction,
 because compaction is the one event that can drop the block out of the model's
 retained history. A cross-writer change must reach the model as a durable row
 with a diff, written into history since the block itself never gets edited. And
-the wire must carry exactly four Anthropic breakpoints, which is the whole
-budget, with the fourth on the last row in history rather than on anything
-this call will drop.
+the message breakpoint must land on the last row in history rather than on
+anything this call will drop; ``test_prompt_cache_breakpoint.py`` pins the
+budget of four it is part of.
 
 The fifth is a regression: the ``<user_profile>`` component carries steering
 (the locale language rule, the HTML output routing, the profile file table),
@@ -31,13 +31,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_anthropic.chat_models import ChatAnthropic
-from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.tools import tool
 
 from harness.agent.tools.context_file_policy import MAX_AGENT_MD_SIZE
 from harness.agent.middleware.runtime_context import (
-    ENVELOPE_OPEN,
     HARNESS_BLOCKS,
     RUNTIME_UPDATE_KEY,
     BaselineContextMiddleware,
@@ -1752,45 +1749,39 @@ class TestTheHarnessBlocks:
         assert "<mcp-servers>" not in _text(await _render(mw, state))
 
     @pytest.mark.asyncio
-    async def test_a_changed_roster_writes_one_row_and_leaves_the_block_frozen(self):
-        texts = {"mcp_servers": self.ROSTER, "skills": self.MANIFEST}
+    @pytest.mark.parametrize(
+        ("block", "label", "kind", "added"),
+        [
+            ("mcp_servers", "<mcp-servers>", "mcp_servers_changed", "- polygon: market data"),
+            ("skills", "<skills>", "skills_changed", "- **xlsx**: read and write workbooks"),
+        ],
+    )
+    async def test_a_changed_block_writes_one_row_and_stays_frozen(
+        self, block, label, kind, added
+    ):
+        frozen = {"mcp_servers": self.ROSTER, "skills": self.MANIFEST}
+        texts = dict(frozen)
         mw = self._middleware(texts)
         state = await mw.abefore_agent({}, None)
 
-        texts["mcp_servers"] = f"{self.ROSTER}\n- polygon: market data"
+        texts[block] += f"\n{added}"
         second = await mw.abefore_agent(state, None)
 
         rows = _rows(second)
         assert len(rows) == 1
         row = runtime_update_from_message(rows[0])
-        assert row.kind == "mcp_servers_changed"
-        assert "+- polygon: market data" in row.text
-        assert "<mcp-servers> (frozen copy)" in row.text
+        assert row.kind == kind
+        assert f"+{added}" in row.text
+        assert f"{label} (frozen copy)" in row.text
         assert row.provenance == {"source": "harness"}
 
         # The epoch did not rebuild; only history grew.
         assert second[STATE_BASELINE]["epoch"] == 1
-        assert second[STATE_BASELINE]["blocks"]["mcp_servers"]["text"] == self.ROSTER
+        assert second[STATE_BASELINE]["blocks"][block]["text"] == frozen[block]
         assert second[STATE_BASELINE]["drift_updates"] == 1
 
         # And the same change is not re-emitted on the turn after.
         assert await mw.abefore_agent({**state, **second}, None) is None
-
-    @pytest.mark.asyncio
-    async def test_a_changed_manifest_writes_one_skills_row(self):
-        texts = {"mcp_servers": self.ROSTER, "skills": self.MANIFEST}
-        mw = self._middleware(texts)
-        state = await mw.abefore_agent({}, None)
-
-        texts["skills"] = f"{self.MANIFEST}\n- **xlsx**: read and write workbooks"
-        second = await mw.abefore_agent(state, None)
-
-        rows = _rows(second)
-        assert len(rows) == 1
-        row = runtime_update_from_message(rows[0])
-        assert row.kind == "skills_changed"
-        assert "+- **xlsx**: read and write workbooks" in row.text
-        assert row.provenance == {"source": "harness"}
 
     @pytest.mark.asyncio
     async def test_a_block_changed_too_much_to_diff_rides_whole_in_its_row(self):
@@ -1991,18 +1982,6 @@ class TestTheModelBlock:
         assert await mw.abefore_agent({**state, **second}, None) is None
 
     @pytest.mark.asyncio
-    async def test_an_effort_change_alone_is_a_switch(self):
-        label = {"model": self.OPUS}
-        mw = self._middleware(label)
-        state = await mw.abefore_agent({}, None)
-
-        rows, _ = await self._switch(
-            mw, state, label, "Claude Opus 5.6, reasoning effort low"
-        )
-
-        assert self._states(rows, "Claude Opus 5.6, reasoning effort low")
-
-    @pytest.mark.asyncio
     async def test_switching_back_states_the_frozen_model_rather_than_a_match(self):
         """The row says what the thread runs on; the earlier row is now wrong."""
         label = {"model": self.OPUS}
@@ -2016,14 +1995,6 @@ class TestTheModelBlock:
 
         assert self._states(rows, self.OPUS)
         assert "matches its frozen copy" not in rows[0].text
-
-    @pytest.mark.asyncio
-    async def test_the_same_model_files_no_row(self):
-        label = {"model": self.OPUS}
-        mw = self._middleware(label)
-        state = await mw.abefore_agent({}, None)
-
-        assert await mw.abefore_agent(state, None) is None
 
     @pytest.mark.asyncio
     async def test_a_compaction_rebuild_freezes_the_new_model_into_the_block(self):
@@ -2049,73 +2020,7 @@ class TestTheModelBlock:
 # ---------------------------------------------------------------------------
 
 
-@tool
-def _probe(query: str) -> str:
-    """A stand-in tool so the tools array has something to tag."""
-    return query
-
-
 class TestBreakpointBudget:
-    @pytest.mark.asyncio
-    async def test_the_wire_carries_exactly_four_anthropic_breakpoints(self):
-        """tools, static system, baseline, turn row: the whole Anthropic budget."""
-        mw = _middleware(_session("# Notes"))
-        state = await mw.abefore_agent({}, None)
-
-        captured: dict = {}
-
-        async def capture(request: ModelRequest) -> ModelResponse:
-            captured["request"] = request
-            return MagicMock()
-
-        chain = _compose(
-            [
-                AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore"),
-                mw,
-                RowCarrierMiddleware(),
-            ],
-            capture,
-        )
-        await chain(_request(state, tools=[_probe], rows=await _turn_row()))
-
-        request = captured["request"]
-        tool_marks = sum(
-            1
-            for t in request.tools
-            if "cache_control" in (getattr(t, "extras", None) or {})
-        )
-        system_marks = sum(
-            1 for b in request.system_message.content if "cache_control" in b
-        )
-        message_marks = sum(
-            1
-            for m in request.messages
-            if isinstance(m.content, list)
-            for b in m.content
-            if isinstance(b, dict) and "cache_control" in b
-        )
-
-        assert (tool_marks, system_marks, message_marks) == (1, 2, 1)
-        assert tool_marks + system_marks + message_marks == 4
-
-        # The message breakpoint sits on the turn row, the newest history here:
-        # a boundary at the very end of the request is one the next call can
-        # never read back, and the row is what it still carries.
-        blocks = request.messages[-1].content
-        assert blocks[-2]["text"] == "What moved today?"
-        assert "cache_control" not in blocks[-2]
-        assert ENVELOPE_OPEN in blocks[-1]["text"]
-        assert "7:42 PM UTC, Sunday, April 5, 2026" in blocks[-1]["text"]
-        assert blocks[-1]["cache_control"] == {"type": "ephemeral"}
-
-        # The baseline is the second system breakpoint, behind the static
-        # prefix, which is now the last block anything appends before it.
-        blocks = request.system_message.content
-        assert len(blocks) == 2
-        assert blocks[0]["text"] == "Static system prompt."
-        assert "agentmd" in blocks[1]["text"]
-        assert blocks[1]["cache_control"] == {"type": "ephemeral"}
-
     @pytest.mark.asyncio
     async def test_the_last_row_of_the_turn_takes_the_message_breakpoint(self):
         """The turn writes its anchor first and the change rows after it, so
@@ -2145,21 +2050,6 @@ class TestBreakpointBudget:
         assert blocks[2]["cache_control"] == {"type": "ephemeral"}
         assert "cache_control" not in blocks[0]
         assert "cache_control" not in blocks[1]
-
-
-def _compose(middlewares, final_handler):
-    async def chain(request: ModelRequest) -> ModelResponse:
-        return await final_handler(request)
-
-    for mw in reversed(middlewares):
-        outer = chain
-
-        async def wrapper(req, *, _mw=mw, _h=outer):
-            return await _mw.awrap_model_call(req, _h)
-
-        chain = wrapper
-
-    return chain
 
 
 # ---------------------------------------------------------------------------

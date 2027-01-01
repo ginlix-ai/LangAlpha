@@ -208,7 +208,7 @@ async def test_a_stopped_task_counts_as_delivered():
     task = SimpleNamespace(
         task_id="k7Xm2p",
         display_id="Task-k7Xm2p",
-        subagent_type="workflow",
+        subagent_type="research",
         completed=True,
         terminal_status="cancelled",
         asyncio_task=None,
@@ -225,7 +225,12 @@ async def test_a_stopped_task_counts_as_delivered():
 
     reply, _ = await create_task_output_tool(middleware).coroutine(task_id="k7Xm2p")
 
-    assert "was stopped by the user" in reply
+    # A task the user stopped resumes only on their word.
+    assert reply == (
+        "**Task-k7Xm2p** (research) was stopped by the user before it finished; no "
+        'result was produced. Resume it with Task(action="resume", task_id="k7Xm2p", '
+        'prompt="...") only if the user asks.'
+    )
     assert task.result_seen is True
     registry.mark_result_delivered.assert_awaited_once_with(task)
 
@@ -431,32 +436,4 @@ async def test_a_task_the_agent_stopped_reads_as_its_own_stop_from_the_ledger():
         "Task-k7Xm2p was stopped by you before it finished; no result was produced. "
         'Its prior work is preserved. Resume it with Task(action="resume", '
         'task_id="k7Xm2p", prompt="...") if the work is still needed.'
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_task_the_user_stopped_resumes_only_on_their_word():
-    task = SimpleNamespace(
-        task_id="k7Xm2p",
-        display_id="Task-k7Xm2p",
-        subagent_type="research",
-        completed=True,
-        terminal_status="cancelled",
-        asyncio_task=None,
-        result={"success": False, "status": "cancelled", "error": "Cancelled"},
-        result_seen=False,
-    )
-    registry = MagicMock()
-    registry.run_ledger = None
-    registry.get_by_task_id = AsyncMock(return_value=task)
-    registry.mark_result_delivered = AsyncMock()
-    middleware = MagicMock()
-    middleware.registry = registry
-
-    reply, _ = await create_task_output_tool(middleware).coroutine(task_id="k7Xm2p")
-
-    assert reply == (
-        "**Task-k7Xm2p** (research) was stopped by the user before it finished; no "
-        'result was produced. Resume it with Task(action="resume", task_id="k7Xm2p", '
-        'prompt="...") only if the user asks.'
     )
