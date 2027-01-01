@@ -25,13 +25,11 @@ import { sharedRefusal, type SharedRefusal } from '@/lib/sharedWorkspaceRefusal'
 import { WorkspaceRemovalDialog, type RemovalAction } from './WorkspaceRemovalDialog';
 import { MAX_WORKSPACE_INVITATIONS, type WorkspaceEdits } from '@/types/sharedWorkspaces';
 import { SharedRefusalRow } from './SharedRefusalRow';
-import { MemberContextSetting } from './MemberContextSetting';
+import { SettingSwitch } from './SettingSwitch';
 import { SwitchRow } from './SwitchRow';
 import { ShareOutSetting } from './ShareOutSetting';
 import { SectionLabel, TeamSection } from './TeamSection';
-import { MemberBotsSetting } from './MemberBotsSetting';
 import { BotMakersSetting } from './BotMakersSetting';
-import { BotOutsideCallsSetting } from './BotOutsideCallsSetting';
 import { useWorkspaceBotsOn } from '@/hooks/useWorkspaceBots';
 import { useBotsInSharedAccess } from '@/hooks/useBotSeats';
 import { personLabel } from '@/lib/sharedThreads';
@@ -398,7 +396,9 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
               />
             )}
             {view && (view.member_context.organization || (canManage && view.member_context.offered)) && (
-              <MemberContextSetting
+              <SettingSwitch
+                label={t('sharedWorkspace.memberContext.label')}
+                description={t('sharedWorkspace.memberContext.body')}
                 on={edits?.member_context ?? view.member_context.workspace}
                 canManage={canManage}
                 disabled={locked}
@@ -406,7 +406,9 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
               />
             )}
             {view && botsShared && (
-              <MemberBotsSetting
+              <SettingSwitch
+                label={t('sharedWorkspace.memberBots.label')}
+                description={t('sharedWorkspace.memberBots.body')}
                 on={edits?.member_bots ?? view.member_bots}
                 canManage={canManage}
                 disabled={locked}
@@ -422,7 +424,9 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
               />
             )}
             {view && workspaceBotsOn && (
-              <BotOutsideCallsSetting
+              <SettingSwitch
+                label={t('sharedWorkspace.botOutsideCalls.label')}
+                description={t('sharedWorkspace.botOutsideCalls.help')}
                 on={edits?.bot_outside_calls ?? view.bot_outside_calls ?? false}
                 canManage={canSetBots}
                 disabled={locked}

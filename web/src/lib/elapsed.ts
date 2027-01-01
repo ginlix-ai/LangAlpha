@@ -119,3 +119,8 @@ export function formatClock(ms: number): string {
   if (totalMinutes < 60) return `${totalMinutes}:${seconds}`;
   return `${Math.floor(totalMinutes / 60)}:${String(totalMinutes % 60).padStart(2, '0')}:${seconds}`;
 }
+
+/** Time left as m:ss, or h:mm:ss past the hour; rounded up, so it reads 0:00 only once it is gone. */
+export function formatCountdown(ms: number): string {
+  return formatClock(Math.max(0, Math.ceil(ms / 1000) * 1000));
+}

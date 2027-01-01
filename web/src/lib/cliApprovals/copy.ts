@@ -42,7 +42,6 @@ import type {
   CliApproval,
   CliApprovalPlace,
 } from '@/api/cliApprovals';
-import { formatClock } from '@/lib/elapsed';
 import type { CatalogFileChange } from '@/types/orgCatalog';
 
 /**
@@ -432,9 +431,4 @@ export function approvalPreview(a: CliApproval): string {
     default:
       return '';
   }
-}
-
-/** Time left as m:ss, or h:mm:ss past the hour; rounded up, so it reads 0:00 only once it is gone. */
-export function formatCountdown(ms: number): string {
-  return formatClock(Math.max(0, Math.ceil(ms / 1000) * 1000));
 }

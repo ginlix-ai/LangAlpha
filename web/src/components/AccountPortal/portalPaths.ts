@@ -36,6 +36,19 @@ export function portalUrl(portalPath: string): string {
   return `${PLATFORM_URL ?? ''}${portalPath}`;
 }
 
+/** `href` and the portal's base path, or null for one on another origin or with a fragment. */
+function onPortalOrigin(href: string, page: string): { url: URL; base: string } | null {
+  if (!PLATFORM_URL) return null;
+  try {
+    const url = new URL(href, page);
+    const root = new URL(PLATFORM_URL, page);
+    if (url.origin !== root.origin || url.hash) return null;
+    return { url, base: root.pathname.replace(/\/$/, '') };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The portal path a link's resolved `href` points at, or null for a URL
  * outside the portal. Compared as URLs, so a portal on a path of this origin
@@ -45,17 +58,9 @@ export function portalUrl(portalPath: string): string {
  * token) would open without it.
  */
 export function portalPathOfHref(href: string, page: string = window.location.href): string | null {
-  if (!PLATFORM_URL) return null;
-  let url: URL;
-  let root: URL;
-  try {
-    url = new URL(href, page);
-    root = new URL(PLATFORM_URL, page);
-  } catch {
-    return null;
-  }
-  if (url.origin !== root.origin || url.hash) return null;
-  const base = root.pathname.replace(/\/$/, '');
+  const at = onPortalOrigin(href, page);
+  if (!at) return null;
+  const { url, base } = at;
   if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return null;
   return portalPathOf(`${url.pathname.slice(base.length) || '/'}${url.search}`);
 }
@@ -70,17 +75,9 @@ const RETURN_PAGE = /^\/(desktop\/return|integrations\/(login|install)\/[a-z][a-
  * other URL.
  */
 export function portalReturnPath(href: string, page: string = window.location.href): string | null {
-  if (!PLATFORM_URL) return null;
-  let url: URL;
-  let root: URL;
-  try {
-    url = new URL(href, page);
-    root = new URL(PLATFORM_URL, page);
-  } catch {
-    return null;
-  }
-  if (url.origin !== root.origin || url.hash) return null;
-  const base = root.pathname.replace(/\/$/, '');
+  const at = onPortalOrigin(href, page);
+  if (!at) return null;
+  const { url, base } = at;
   const path = base && url.pathname.startsWith(`${base}/`) ? url.pathname.slice(base.length) : url.pathname;
   return RETURN_PAGE.test(path) ? path + url.search : null;
 }

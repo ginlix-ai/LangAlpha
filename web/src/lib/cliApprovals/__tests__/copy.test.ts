@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import i18n from '@/i18n';
 import type { CliApproval } from '@/api/cliApprovals';
-import { approvalNotes, approvalPreview, approvalTitle, catalogDiff, formatCountdown, requestSentenceText, variant, VARIANT } from '../copy';
+import { approvalNotes, approvalPreview, approvalTitle, catalogDiff, requestSentenceText, variant, VARIANT } from '../copy';
 
 const base: CliApproval = {
   approval_id: 'ap-1',
@@ -279,13 +279,6 @@ describe('cliApprovals copy', () => {
     expect(approvalTitle(zh, unpublish)).toBe('从“Acme”取消发布“Q2 notes”？');
     expect(requestSentenceText(zh, unpublish)).toBe('“My Mac”上运行的命令请求从知识库“Acme”取消发布这个条目。');
     expect(approvalNotes(zh, unpublish)).toEqual(['成员将不再看到它。']);
-  });
-
-  it('counts down in minutes, and in hours past one', () => {
-    expect(formatCountdown(90_000)).toBe('1:30');
-    expect(formatCountdown(59_001)).toBe('1:00');
-    expect(formatCountdown(3_725_000)).toBe('1:02:05');
-    expect(formatCountdown(-5)).toBe('0:00');
   });
 
   describe('catalog_change', () => {

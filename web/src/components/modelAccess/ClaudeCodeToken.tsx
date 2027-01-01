@@ -15,7 +15,7 @@ import { readOAuthError } from '@/api/oauth';
 import { useClaudeCodeComputers, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { CLAUDE_CODE, CLAUDE_CODE_CONNECTION, CLAUDE_CODE_DOCS, CLAUDE_CODE_UNRUNNABLE } from '@/lib/claudeCode';
 import { cn } from '@/lib/utils';
-import { countdown } from './countdown';
+import { formatCountdown } from '@/lib/elapsed';
 import { ProviderTitle } from './KeyProviderPicker';
 import { CopyButton, OpenProviderLink, ROW_BUTTON } from './parts';
 import { ConsentForm } from './ClaudeCodeConsentDialog';
@@ -293,7 +293,7 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
     ? 'models:modelAccess.claudeCode.signIn.limitedPastExpiry'
     : 'models:modelAccess.claudeCode.signIn.limited';
   const cooldown = cooling && limit
-    ? t(limitKey, { time: countdown(retryAt - Math.max(now, limit.start)) })
+    ? t(limitKey, { time: formatCountdown(retryAt - Math.max(now, limit.start)) })
     : null;
 
   const beginCooldown = (err: unknown) => {
@@ -408,7 +408,7 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
           {t(pending.opened ? 'models:modelAccess.claudeCode.signIn.openAgain' : 'models:modelAccess.claudeCode.signIn.open')}
         </OpenProviderLink>
         <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-          {t('models:modelAccess.claudeCode.signIn.expiresIn', { time: countdown(pending.deadline - now) })}
+          {t('models:modelAccess.claudeCode.signIn.expiresIn', { time: formatCountdown(pending.deadline - now) })}
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
