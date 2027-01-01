@@ -197,7 +197,7 @@ class TestMcpComponentLadder:
         package = validate_package(raw)
         assert entry(package, "api").installable
         assert any(
-            d.code == "bind_unusable" and "unknown server" in d.message
+            d.code == "bind_unusable" and "unknown server 'absent'" in d.message
             for d in package.diagnostics
         )
 
@@ -514,15 +514,6 @@ class TestSkillLadder:
         assert skill(package, "broken").skip_code == "missing_skill_md"
         assert skill(package, "good").skip_code is None
         assert any(d.code == "loose_file" for d in package.diagnostics)
-
-
-class TestExtensionLadder:
-    def test_bind_to_unknown_server_drops_the_bind_not_the_package(self):
-        package = validate_package(fixture_zip("fatal-ext-bind-unknown"))
-        assert any(
-            d.code == "bind_unusable" and "ghost" in d.message
-            for d in package.diagnostics
-        )
 
 
 class TestDiscoveryAndDialects:

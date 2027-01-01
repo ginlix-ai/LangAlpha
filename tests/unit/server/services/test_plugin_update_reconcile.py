@@ -61,6 +61,36 @@ def _package(*, mcp: dict | None = None, skills: dict[str, str] | None = None):
     return validate_package(zip_package(members))
 
 
+async def _update(
+    package,
+    *,
+    existing: dict,
+    report: InstallReport | None = None,
+    edit: AsyncMock | None = None,
+    create_secret: AsyncMock | None = None,
+    held: tuple[str, ...] = (),
+    owned: bool = True,
+) -> None:
+    """``_update_servers`` over one stored row, which the plugin still lists
+    as its own unless ``owned`` is False. A write the caller didn't expect,
+    by passing no mock for it, fails the test."""
+    unexpected = AsyncMock(side_effect=AssertionError("unexpected write"))
+    name = existing["name"]
+    names = [{"name": name, "plugin_server_key": name}] if owned else []
+    M = "src.server.services.plugins.update."
+    with (
+        patch(M + "list_plugin_server_names", new=AsyncMock(return_value=names)),
+        patch(M + "get_catalog_server", new=AsyncMock(return_value=existing)),
+        patch(M + "get_user_secret_names", new=AsyncMock(return_value=list(held))),
+        patch(M + "create_user_secret", new=create_secret or unexpected),
+        patch(M + "apply_catalog_edit", new=edit or unexpected),
+    ):
+        await _update_servers(
+            USER, PLUGIN_ID, package, report or InstallReport(),
+            checked=_PASSED, installed_at=INSTALLED_AT,
+        )
+
+
 @pytest.mark.asyncio
 async def test_update_vaults_a_newly_introduced_credential():
     """A credential the package adds in THIS version must not be persisted as a
@@ -84,33 +114,10 @@ async def test_update_vaults_a_newly_introduced_credential():
     edit = AsyncMock(return_value={"name": "svc"})
     create_secret = AsyncMock()
     report = InstallReport()
-    with (
-        patch(
-            "src.server.services.plugins.update.list_plugin_server_names",
-            new=AsyncMock(
-                return_value=[{"name": "svc", "plugin_server_key": "svc"}]
-            ),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_catalog_server",
-            new=AsyncMock(return_value=existing),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_user_secret_names",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch(
-            "src.server.services.plugins.update.create_user_secret",
-            new=create_secret,
-        ),
-        patch(
-            "src.server.services.plugins.update.apply_catalog_edit", new=edit
-        ),
-    ):
-        await _update_servers(
-            USER, PLUGIN_ID, package, report,
-            checked=_PASSED, installed_at=INSTALLED_AT,
-        )
+    await _update(
+        package, existing=existing, report=report,
+        edit=edit, create_secret=create_secret,
+    )
 
     # The secret was created with the real value...
     create_secret.assert_awaited_once()
@@ -189,29 +196,7 @@ async def test_a_repointed_entry_does_not_inherit_the_old_endpoints_secret():
         "env": {},
         "plugin_id": PLUGIN_ID,
     }
-    with (
-        patch(
-            "src.server.services.plugins.update.list_plugin_server_names",
-            new=AsyncMock(
-                return_value=[{"name": "api", "plugin_server_key": "api"}]
-            ),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_catalog_server",
-            new=AsyncMock(return_value=existing),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_user_secret_names",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch(
-            "src.server.services.plugins.update.apply_catalog_edit", new=edit
-        ),
-    ):
-        await _update_servers(
-            USER, PLUGIN_ID, package, report,
-            checked=_PASSED, installed_at=INSTALLED_AT,
-        )
+    await _update(package, existing=existing, report=report, edit=edit)
 
     written = edit.await_args.args[2]
     assert "${vault:VENDOR_KEY}" not in json.dumps(written)
@@ -227,33 +212,15 @@ async def test_a_customize_mid_update_is_never_overwritten():
     })
     edit = AsyncMock(return_value=None)
     report = InstallReport()
-    with (
-        patch(
-            "src.server.services.plugins.update.list_plugin_server_names",
-            new=AsyncMock(
-                return_value=[{"name": "api", "plugin_server_key": "api"}]
-            ),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_catalog_server",
-            new=AsyncMock(return_value={
-                "name": "api", "transport": "http",
-                "url": "https://x.example/mcp",
-                "headers": {}, "env": {}, "plugin_id": None,
-            }),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_user_secret_names",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch(
-            "src.server.services.plugins.update.apply_catalog_edit", new=edit
-        ),
-    ):
-        await _update_servers(
-            USER, PLUGIN_ID, package, report,
-            checked=_PASSED, installed_at=INSTALLED_AT,
-        )
+    await _update(
+        package,
+        existing={
+            "name": "api", "transport": "http",
+            "url": "https://x.example/mcp",
+            "headers": {}, "env": {}, "plugin_id": None,
+        },
+        report=report, edit=edit,
+    )
 
     edit.assert_not_awaited()
     assert any(c.status == "detached" for c in report.components)
@@ -288,29 +255,7 @@ _SETTLED_ROW = {
 async def _reconcile_stdio(existing: dict, edit: AsyncMock) -> InstallReport:
     package = _package(mcp=_STDIO_ENTRY)
     report = InstallReport()
-    with (
-        patch(
-            "src.server.services.plugins.update.list_plugin_server_names",
-            new=AsyncMock(
-                return_value=[{"name": "svc", "plugin_server_key": "svc"}]
-            ),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_catalog_server",
-            new=AsyncMock(return_value=existing),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_user_secret_names",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch(
-            "src.server.services.plugins.update.apply_catalog_edit", new=edit
-        ),
-    ):
-        await _update_servers(
-            USER, PLUGIN_ID, package, report,
-            checked=_PASSED, installed_at=INSTALLED_AT,
-        )
+    await _update(package, existing=existing, report=report, edit=edit)
     return report
 
 
@@ -355,29 +300,7 @@ async def test_a_row_under_a_since_reserved_name_still_updates():
     existing = {**_SETTLED_ROW, "name": "class", "args": ["thing@0.9.0"]}
     edit = AsyncMock(return_value={"name": "class"})
     report = InstallReport()
-    with (
-        patch(
-            "src.server.services.plugins.update.list_plugin_server_names",
-            new=AsyncMock(
-                return_value=[{"name": "class", "plugin_server_key": "class"}]
-            ),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_catalog_server",
-            new=AsyncMock(return_value=existing),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_user_secret_names",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch(
-            "src.server.services.plugins.update.apply_catalog_edit", new=edit
-        ),
-    ):
-        await _update_servers(
-            USER, PLUGIN_ID, package, report,
-            checked=_PASSED, installed_at=INSTALLED_AT,
-        )
+    await _update(package, existing=existing, report=report, edit=edit)
 
     edit.assert_awaited_once()
     assert edit.await_args.args[1] == "class"
@@ -420,33 +343,10 @@ async def _written_authorization(package, stored: str, granted: set[str]) -> str
         "plugin_id": PLUGIN_ID,
     }
     edit = AsyncMock(return_value={"name": "svc"})
-    with (
-        patch(
-            "src.server.services.plugins.update.list_plugin_server_names",
-            new=AsyncMock(
-                return_value=[{"name": "svc", "plugin_server_key": "svc"}]
-            ),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_catalog_server",
-            new=AsyncMock(return_value=existing),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_user_secret_names",
-            new=AsyncMock(return_value=["SVC_KEY", "OLD_KEY"]),
-        ),
-        patch(
-            "src.server.services.plugins.update.create_user_secret",
-            new=AsyncMock(),
-        ),
-        patch(
-            "src.server.services.plugins.update.apply_catalog_edit", new=edit
-        ),
-    ):
-        await _update_servers(
-            USER, PLUGIN_ID, package, InstallReport(),
-            checked=_PASSED, installed_at=INSTALLED_AT,
-        )
+    await _update(
+        package, existing=existing, edit=edit, create_secret=AsyncMock(),
+        held=("SVC_KEY", "OLD_KEY"),
+    )
     return edit.await_args.args[2]["headers"]["Authorization"]
 
 
@@ -527,28 +427,15 @@ async def test_a_name_taken_outside_the_plugin_reads_as_install_would_read_it(
         "api": {"type": "streamable-http", "url": "https://x.example/mcp"}
     })
     report = InstallReport()
-    with (
-        patch(
-            "src.server.services.plugins.update.list_plugin_server_names",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_catalog_server",
-            new=AsyncMock(return_value={
-                "name": "api", "transport": "http",
-                "url": "https://x.example/mcp", "headers": {}, "env": {},
-                "plugin_id": None, "created_at": created_at,
-            }),
-        ),
-        patch(
-            "src.server.services.plugins.update.get_user_secret_names",
-            new=AsyncMock(return_value=[]),
-        ),
-    ):
-        await _update_servers(
-            USER, PLUGIN_ID, package, report,
-            checked=_PASSED, installed_at=INSTALLED_AT,
-        )
+    await _update(
+        package,
+        existing={
+            "name": "api", "transport": "http",
+            "url": "https://x.example/mcp", "headers": {}, "env": {},
+            "plugin_id": None, "created_at": created_at,
+        },
+        report=report, owned=False,
+    )
 
     assert [(c.key, c.status) for c in report.components] == [("api", status)]
     assert report.landed_whole is (status == "detached")
