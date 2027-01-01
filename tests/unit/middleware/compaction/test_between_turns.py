@@ -47,6 +47,8 @@ from harness.agent.middleware.compaction.utils import (
 )
 from src.llms.provider_compaction import SIDECAR_KEY
 
+from .conftest import six_messages
+
 import time
 
 pytestmark = pytest.mark.asyncio
@@ -93,20 +95,9 @@ def _agent(
     return agent, sent
 
 
-def _history() -> list:
-    return [
-        HumanMessage("q0", id="h0"),
-        AIMessage("r0", id="a0"),
-        HumanMessage("q1", id="h1"),
-        AIMessage("r1", id="a1"),
-        HumanMessage("q2", id="h2"),
-        AIMessage("r2", id="a2"),
-    ]
-
-
 def _summarized(head: HumanMessage) -> dict:
     """A thread whose view opens on ``head``, with h2 and a2 kept after it."""
-    history = _history()
+    history = six_messages()
     return {
         "messages": history,
         "_summarization_event": {
@@ -137,7 +128,7 @@ class TestWriteBrief:
 
     async def test_on_a_warm_cache_the_agents_model_writes_it_from_its_own_request(self):
         agent, sent = _agent(_model(AIMessage(f"the agent's own brief\n{_SUMMARY_END}")), main=True)
-        state = {"messages": _history(), "_last_model_response_at": time.time()}
+        state = {"messages": six_messages(), "_last_model_response_at": time.time()}
 
         answer = await ask_between_turns(agent, state, WriteBrief(), thread_id="t-1")
 
@@ -146,7 +137,7 @@ class TestWriteBrief:
 
     async def test_on_a_cold_cache_the_compaction_model_writes_it(self):
         agent, sent = _agent(_model(), main=True)
-        state = {"messages": _history(), "_last_model_response_at": time.time() - 3600}
+        state = {"messages": six_messages(), "_last_model_response_at": time.time() - 3600}
 
         answer = await ask_between_turns(agent, state, WriteBrief(), thread_id="t-1")
 
@@ -155,7 +146,7 @@ class TestWriteBrief:
 
     async def test_a_writer_that_may_not_use_its_own_request_leaves_it_to_the_compaction_model(self):
         agent, sent = _agent(_model(), main=True)
-        state = {"messages": _history(), "_last_model_response_at": time.time()}
+        state = {"messages": six_messages(), "_last_model_response_at": time.time()}
 
         answer = await ask_between_turns(agent, state, WriteBrief(by_own=False), thread_id="t-1")
 
@@ -176,7 +167,7 @@ class TestWriteBrief:
         agent = create_agent(
             model=_model(), tools=[], middleware=[compaction_mw.with_turn_start_rebuilds(TurnStartRebuilds(0)), sent]
         )
-        state = {"messages": _history()}
+        state = {"messages": six_messages()}
 
         answer = await ask_between_turns(agent, state, WriteBrief(), thread_id="t-1")
 
@@ -188,7 +179,7 @@ class TestWriteBrief:
 class TestCompact:
     async def test_the_summary_is_written_without_calling_the_agents_model(self):
         agent, sent = _agent(_model())
-        state = {"messages": _history()}
+        state = {"messages": six_messages()}
 
         answer = await ask_between_turns(agent, state, Compact(), thread_id="t-1")
 
@@ -213,7 +204,7 @@ class TestCompact:
 
         monkeypatch.setattr(Summarizer, "compact", spy)
         agent, _ = _agent(_model())
-        state = {"messages": _history(), "plan": [{"title": "Chart it", "status": "in_progress"}]}
+        state = {"messages": six_messages(), "plan": [{"title": "Chart it", "status": "in_progress"}]}
 
         await ask_between_turns(agent, state, Compact(), thread_id="t-1")
 
@@ -224,7 +215,7 @@ class TestCompact:
 
         with pytest.raises(ValueError, match="Nothing to compact yet"):
             await ask_between_turns(
-                agent, {"messages": _history()}, Compact(), thread_id="t-1"
+                agent, {"messages": six_messages()}, Compact(), thread_id="t-1"
             )
         assert sent.requests == []
 
@@ -233,7 +224,7 @@ class TestCompact:
 
         with pytest.raises(NoCompaction, match="no compaction"):
             await ask_between_turns(
-                agent, {"messages": _history()}, Compact(), thread_id="t-1"
+                agent, {"messages": six_messages()}, Compact(), thread_id="t-1"
             )
         # Told apart before the model would be called as if for a turn.
         assert sent.requests == []
@@ -243,7 +234,7 @@ class TestCompact:
         from harness.agent.middleware.compaction.between_turns import asked
 
         agent, _ = _agent(_model())
-        await ask_between_turns(agent, {"messages": _history()}, Compact(), thread_id="t-1")
+        await ask_between_turns(agent, {"messages": six_messages()}, Compact(), thread_id="t-1")
 
         assert asked() is None
 
@@ -283,7 +274,7 @@ class TestHandOff:
         head = _opaque()
         agent, sent = _agent(_model(AIMessage("Goal: chart AAPL.")), notes_dir=notes_dir)
         thread = _summarized(head)
-        thread["_summarization_event"] = {"summary_message": head, "cutoff_index": len(_history())}
+        thread["_summarization_event"] = {"summary_message": head, "cutoff_index": len(six_messages())}
 
         await ask_between_turns(agent, thread, HandOff(), thread_id="t-1")
 
@@ -349,7 +340,7 @@ class TestHandOff:
         agent, sent = _agent(_model())
 
         written = await ask_between_turns(
-            agent, {"messages": _history()}, HandOff(), thread_id="t-1"
+            agent, {"messages": six_messages()}, HandOff(), thread_id="t-1"
         )
 
         assert written is None

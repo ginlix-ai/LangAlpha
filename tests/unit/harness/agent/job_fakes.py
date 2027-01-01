@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, get_args
 
+from harness.agent.provenance.trace import RELAY_CALL_KEY
 from harness.core.sandbox.jobs.runner import (
     Ended,
     Failed,
@@ -24,6 +25,12 @@ LOST = (
     "computer is rebuilt, so whether it finished is unknown. Check what it was "
     "meant to produce before running it again."
 )
+
+
+def without_call_id(artifact: dict) -> dict:
+    """The artifact minus the relay call id every run carries, which only
+    provenance reads (``RELAY_CALL_KEY``)."""
+    return {k: v for k, v in artifact.items() if k != RELAY_CALL_KEY}
 
 
 @dataclass(frozen=True)

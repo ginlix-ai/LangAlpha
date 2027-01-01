@@ -5,6 +5,8 @@ the arguments the real helper passes, leaving the deadline out, so a fake that
 dispatches on the method keeps working without the runtime's deadline rules.
 """
 
+import asyncio
+import subprocess
 from typing import Any
 
 
@@ -35,6 +37,26 @@ class FakeSandboxCalls:
 
     async def _upload_files_call(self, files: Any, **kwargs: Any) -> Any:
         return await self._runtime_call(self.runtime.upload_files, files, **kwargs)
+
+
+class LocalBash:
+    """Mixed into a fake computer whose commands run in the local bash."""
+
+    async def execute_bash_command(self, command, working_dir=None, timeout=60):
+        done = await asyncio.to_thread(
+            subprocess.run,
+            ["bash", "-c", command],
+            cwd=working_dir,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        return {
+            "success": done.returncode == 0,
+            "stdout": done.stdout,
+            "stderr": done.stderr,
+            "exit_code": done.returncode,
+        }
 
 
 def with_call_helpers(box: Any) -> Any:

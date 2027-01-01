@@ -22,8 +22,9 @@ from typing import Any, ClassVar
 
 import anthropic
 import httpx2
+from langchain.agents.middleware.types import AgentMiddleware
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 THINKING_TYPES = ("thinking", "redacted_thinking")
@@ -305,6 +306,47 @@ def reply(
         response_metadata={"model_name": model_name, "stop_reason": "tool_use" if tool else "end_turn"},
         usage_metadata={"input_tokens": 1000, "output_tokens": 50, "total_tokens": 1050},
     )
+
+
+def measured(message: AIMessage, input_tokens: int) -> AIMessage:
+    """``message`` as the answer to a request of ``input_tokens``."""
+    message.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 50, "total_tokens": input_tokens + 50}
+    return message
+
+
+def compaction_reply(payload: dict[str, Any]) -> AIMessage:
+    """The scripted answer to a compaction request."""
+    return AIMessage(
+        content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
+        id="msg_cmp",
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
+        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+    )
+
+
+def system_texts(payload: dict[str, Any]) -> str:
+    return json.dumps([block["text"] for block in payload["system"]])
+
+
+def compaction_instructions(payload: dict[str, Any]) -> str:
+    return payload["extra_body"]["compaction"]["instructions"]
+
+
+class RowAfterTools(AgentMiddleware):
+    """Writes a row after each tool result, as market watch and the notes
+    rows do in the middle of a run."""
+
+    def before_model(self, state, runtime):
+        return self._row(state)
+
+    async def abefore_model(self, state, runtime):
+        return self._row(state)
+
+    @staticmethod
+    def _row(state):
+        if isinstance(state["messages"][-1], ToolMessage):
+            return {"messages": [HumanMessage("<market-watch>AAPL 190.12</market-watch>")]}
+        return None
 
 
 #: The beta the API lists ``input_transformations`` under and takes

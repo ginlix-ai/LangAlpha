@@ -36,6 +36,8 @@ from harness.agent.middleware.compaction.utils import parse_summary_message, sum
 from src.llms import cache_markers
 from src.llms.provider_compaction import COMPACTION_BETA
 
+from .conftest import six_messages
+
 _FINISHED = "<summary>\nthe agent's own summary\n</summary>"
 
 
@@ -70,17 +72,6 @@ def _summary_model(name: str = "deepseek-v4-flash") -> MagicMock:
 
     model.astream = astream
     return model
-
-
-def _history() -> list:
-    return [
-        HumanMessage("q0", id="h0"),
-        AIMessage("r0", id="a0"),
-        HumanMessage("q1", id="h1"),
-        AIMessage("r1", id="a1"),
-        HumanMessage("q2", id="h2"),
-        AIMessage("r2", id="a2"),
-    ]
 
 
 class _Handler:
@@ -138,7 +129,7 @@ async def _run(
     # A token a message for Claude too, so the kept part is the newest two.
     mw._estimate = lambda model: Estimate(len)
     handler = _Handler(reply or AIMessage(_FINISHED))
-    history = history or _history()
+    history = history or six_messages()
     state = {"messages": history}
     request = ModelRequest(
         model=model,
@@ -183,7 +174,7 @@ class TestWritesItsOwn:
             Summarizer(_summary_model(), limit=100_000, counter=len), token_threshold=6, keep_tokens=2
         )
         handler = _Handler(AIMessage(_FINISHED))
-        history = _history()
+        history = six_messages()
         request = ModelRequest(
             model=_model(),
             messages=history,
@@ -351,10 +342,10 @@ class TestWhatStaysAfterTheSummary:
     @pytest.mark.parametrize(
         ("history", "keep", "notes", "prompt"),
         [
-            (_history(), 2, None, summary_prompt("self", True)),
-            (_history()[:-1], 1, None, summary_prompt("self", False)),
-            (_history(), 2, NOTES, summary_prompt("self", True)),
-            (_history()[:-1], 1, NOTES, summary_prompt("self", False, notes=True)),
+            (six_messages(), 2, None, summary_prompt("self", True)),
+            (six_messages()[:-1], 1, None, summary_prompt("self", False)),
+            (six_messages(), 2, NOTES, summary_prompt("self", True)),
+            (six_messages()[:-1], 1, NOTES, summary_prompt("self", False, notes=True)),
         ],
         ids=["keeps turns", "keeps only the user's message", "keeps turns, notes on", "keeps nothing, notes on"],
     )
@@ -368,10 +359,10 @@ class TestWhatStaysAfterTheSummary:
     @pytest.mark.parametrize(
         ("history", "keep", "notes", "prompt"),
         [
-            (_history(), 2, None, summary_prompt("transcript", True)),
-            (_history()[:-1], 1, None, summary_prompt("transcript", False)),
-            (_history(), 2, NOTES, summary_prompt("transcript", True)),
-            (_history()[:-1], 1, NOTES, summary_prompt("transcript", False, notes=True)),
+            (six_messages(), 2, None, summary_prompt("transcript", True)),
+            (six_messages()[:-1], 1, None, summary_prompt("transcript", False)),
+            (six_messages(), 2, NOTES, summary_prompt("transcript", True)),
+            (six_messages()[:-1], 1, NOTES, summary_prompt("transcript", False, notes=True)),
         ],
         ids=["keeps turns", "keeps only the user's message", "keeps turns, notes on", "keeps nothing, notes on"],
     )

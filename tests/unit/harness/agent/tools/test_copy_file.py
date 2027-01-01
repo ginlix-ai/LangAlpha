@@ -19,11 +19,12 @@ from harness.agent.tools import copy_file as cf
 from harness.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
 from harness.core.paths import lexical_path
 from harness.core.project_context import ProjectContext
+from tests.unit.sandbox_call_fakes import LocalBash
 
 PART = 1000
 
 
-class LocalMachine:
+class LocalMachine(LocalBash):
     """The sandbox calls CopyFile makes, served from a local folder."""
 
     def __init__(self, root: Path, *, break_upload_at: int | None = None) -> None:
@@ -54,22 +55,6 @@ class LocalMachine:
             whole == d.casefold() or whole.startswith(f"{d.casefold()}/")
             for d in self.config.filesystem.allowed_directories
         )
-
-    async def execute_bash_command(self, command, working_dir=None, timeout=60):
-        done = await asyncio.to_thread(
-            subprocess.run,
-            ["bash", "-c", command],
-            cwd=working_dir,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        return {
-            "success": done.returncode == 0,
-            "stdout": done.stdout,
-            "stderr": done.stderr,
-            "exit_code": done.returncode,
-        }
 
     async def astream_file_bytes(self, path: str):
         if not os.path.isfile(path):
