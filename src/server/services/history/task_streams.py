@@ -65,8 +65,7 @@ async def task_stream_states(thread_id: str, task_ids: set[str]) -> dict[str, st
 
 def _is_stream_end_sentinel(raw: Any) -> bool:
     """Match forwarder.finalize()'s ``{"event": "subagent_stream_end"}``
-    sentinel (a JSON dict without ``seq`` — same test as the reconnect
-    consumer's payload classifier)."""
+    sentinel (a JSON dict without ``seq``)."""
     if not isinstance(raw, str) or not raw.startswith("{"):
         return False
     try:

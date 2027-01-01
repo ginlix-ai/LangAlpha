@@ -5,8 +5,7 @@ Validates:
 - SSE payload pass-through (UTF-8 decode of bytes)
 - Keepalive emission on BLOCK timeout + terminal-after-empty exit handshake
 - on_attach / on_detach hooks fire even when generator is cancelled mid-flight
-- Subagent JSON-record rendering to SSE wire format
-- Workflow stream-end sentinel: immediate close on the main consumer path
+- Ends of stream: the swallowed subagent sentinel, the delivered ``run_end``
 """
 
 from __future__ import annotations
@@ -17,10 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.handlers.chat.legacy_task_sse_reader import (
-    _record_to_sse,
-    stream_subagent_from_log,
-)
+from src.server.handlers.chat.legacy_task_sse_reader import stream_subagent_from_log
 from src.server.handlers.chat.run_stream_reader import (
     _stream_from_redis_log,
     stream_from_log,
@@ -352,110 +348,6 @@ async def test_attach_detach_hooks_fire():
     assert detach_calls == [True]
 
 
-def test_classify_subagent_payload_distinguishes_all_four_kinds():
-    """Lock in the contract that ``_classify_subagent_payload`` recognises:
-    pre-rendered SSE wire strings, stream-end sentinels, legacy JSON
-    records, and unknown/garbage. The classifier is the single source of
-    truth on the consumer hot path — drift would re-introduce the
-    redundant byte-zero check the consolidation removed."""
-    from src.server.handlers.chat.legacy_task_sse_reader import (
-        _PAYLOAD_RECORD,
-        _PAYLOAD_SENTINEL,
-        _PAYLOAD_UNKNOWN,
-        _PAYLOAD_WIRE,
-        _classify_subagent_payload,
-    )
-
-    # SSE wire strings (event + keepalive) bail before JSON decode.
-    assert _classify_subagent_payload("id: 5\nevent: x\ndata: {}\n\n") == (_PAYLOAD_WIRE, None)
-    assert _classify_subagent_payload(":keepalive\n\n") == (_PAYLOAD_WIRE, None)
-    assert _classify_subagent_payload("") == (_PAYLOAD_WIRE, None)
-
-    # Sentinel: ``event`` set, ``seq`` absent → consumer should exit.
-    sentinel_kind, sentinel_parsed = _classify_subagent_payload(
-        json.dumps({"event": "subagent_stream_end"})
-    )
-    assert sentinel_kind == _PAYLOAD_SENTINEL
-    assert sentinel_parsed is None
-
-    # Legacy JSON record: ``seq`` present → render via _record_to_sse.
-    record_kind, record_parsed = _classify_subagent_payload(
-        json.dumps({"seq": 5, "event": "message_chunk", "data": {"content": "x"}})
-    )
-    assert record_kind == _PAYLOAD_RECORD
-    assert record_parsed == {"seq": 5, "event": "message_chunk", "data": {"content": "x"}}
-
-    # Garbage / non-dict / wrong shape → unknown, fall through to raw.
-    assert _classify_subagent_payload("not json{")[0] == _PAYLOAD_UNKNOWN
-    assert _classify_subagent_payload("[1, 2, 3]")[0] == _PAYLOAD_UNKNOWN
-    # An ``event`` field without sentinel value AND without ``seq`` is
-    # also unknown — neither pre-rendered nor a legacy record.
-    assert _classify_subagent_payload(json.dumps({"event": "other"}))[0] == _PAYLOAD_UNKNOWN
-    # A stray sentinel that *also* carries ``seq`` (defensive: shouldn't
-    # happen, but if a future producer regression added one, we'd rather
-    # render it as a record than silently exit the consumer).
-    sneaky_kind, _ = _classify_subagent_payload(
-        json.dumps({"event": "subagent_stream_end", "seq": 1})
-    )
-    assert sneaky_kind == _PAYLOAD_RECORD
-
-
-def test_record_to_sse_injects_thread_and_task_ids():
-    record = {
-        "seq": 7,
-        "event": "message_chunk",
-        "data": {"content": "hello"},
-        # ``agent_id`` is the LangGraph namespace UUID — must NOT leak as the
-        # user-facing ``agent`` label.
-        "agent_id": "general-purpose:c7de8b8b-07e0-451d-bd8d-96a173f9018c",
-    }
-    sse = _record_to_sse(record, thread_id="t1", task_id="abc123")
-    assert sse.startswith("id: 7\n")
-    assert "event: message_chunk\n" in sse
-    body = sse.split("data: ", 1)[1].rstrip("\n")
-    payload = json.loads(body)
-    assert payload["thread_id"] == "t1"
-    assert payload["agent"] == "task:abc123"
-    assert payload["content"] == "hello"
-
-
-def test_record_to_sse_uses_task_id_label_even_without_agent_id():
-    """No ``agent_id`` on the record: still derive ``task:{task_id}``."""
-    sse = _record_to_sse(
-        {"seq": 1, "event": "tool_calls", "data": {"x": 1}},
-        thread_id="t1",
-        task_id="xyz",
-    )
-    body = sse.split("data: ", 1)[1].rstrip("\n")
-    assert json.loads(body)["agent"] == "task:xyz"
-
-
-def test_record_to_sse_canonical_fields_win_over_inner_data():
-    """Caller-injected thread_id/agent must shadow producer-side stray keys
-    inside the inner ``data`` dict. The consumer is the source of truth for
-    routing identity, and ``task:{task_id}`` is the canonical label — never
-    the namespace-UUID ``agent_id``."""
-    record = {
-        "seq": 3,
-        "event": "message_chunk",
-        "data": {
-            # Producer accidentally stamped wrong identity into the inner dict.
-            "thread_id": "WRONG-thread",
-            "agent": "WRONG-agent",
-            "content": "hi",
-        },
-        # Namespace UUID — would surface as "general-purpose:<uuid>" if we
-        # accidentally used it as the user-facing label.
-        "agent_id": "general-purpose:c7de8b8b-07e0-451d-bd8d-96a173f9018c",
-    }
-    sse = _record_to_sse(record, thread_id="t1", task_id="correct-task")
-    body = sse.split("data: ", 1)[1].rstrip("\n")
-    payload = json.loads(body)
-    assert payload["thread_id"] == "t1"
-    assert payload["agent"] == "task:correct-task"
-    assert payload["content"] == "hi"
-
-
 @pytest.mark.asyncio
 async def test_subagent_consumer_passes_through_pre_rendered_sse(monkeypatch):
     """Steady-state: producer writes SSE wire strings into the Stream so the
@@ -488,50 +380,6 @@ async def test_subagent_consumer_passes_through_pre_rendered_sse(monkeypatch):
     assert len(payloads) == 1
     # Byte-for-byte pass-through — no re-rendering.
     assert payloads[0] == sse_bytes.decode("utf-8")
-
-
-@pytest.mark.asyncio
-async def test_subagent_consumer_renders_legacy_json_records(monkeypatch):
-    """Legacy JSON-record shim: streams written before the wire-string cutover
-    must be rendered on the fly until their TTL expires."""
-    from src.server.handlers.chat import legacy_task_sse_reader as sfl_mod
-    from src.server.handlers.chat import run_stream_reader as rsr_mod
-
-    payload_bytes = json.dumps(
-        {
-            "seq": 5,
-            "event": "message_chunk",
-            "data": {"content": "delta"},
-            # Namespace UUID — must NOT leak as the agent label.
-            "agent_id": "general-purpose:c7de8b8b-07e0-451d-bd8d-96a173f9018c",
-        }
-    ).encode("utf-8")
-
-    cache = _make_cache(
-        [
-            [(b"subagent:stream:t1:abc", [(b"5-0", {b"event": payload_bytes})])],
-            [],
-            [],
-        ]
-    )
-    monkeypatch.setattr(rsr_mod, "get_cache_client", lambda: cache)
-
-    async def _no_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(sfl_mod, "_wait_for_subagent_task", _no_task)
-
-    out = []
-    async for ev in stream_subagent_from_log("t1", "abc", last_event_id=0):
-        out.append(ev)
-
-    payloads = [e for e in out if not e.startswith(":keepalive")]
-    assert len(payloads) == 1
-    rendered = payloads[0]
-    assert rendered.startswith("id: 5\n")
-    assert "event: message_chunk\n" in rendered
-    assert '"content": "delta"' in rendered
-    assert '"agent": "task:abc"' in rendered
 
 
 @pytest.mark.asyncio
@@ -652,151 +500,28 @@ def test_is_stream_end_sentinel_detection():
     """Detection is strict + cheap: only JSON dicts with the exact event and
     no ``seq`` match; SSE wire strings (``id:``/``event:``/``:``-first) bail
     on the ``{`` fast path before any json.loads."""
-    from src.server.handlers.chat.run_stream_reader import _is_stream_end_sentinel
+    from src.server.services.history.task_streams import _is_stream_end_sentinel
 
-    sentinel = "workflow_stream_end"
-    assert _is_stream_end_sentinel(json.dumps({"event": sentinel}), sentinel)
+    sentinel = "subagent_stream_end"
+    assert _is_stream_end_sentinel(json.dumps({"event": sentinel}))
 
     # Wire strings — including the id-less crash-path error event — never match.
-    assert not _is_stream_end_sentinel("id: 5\nevent: x\ndata: {}\n\n", sentinel)
-    assert not _is_stream_end_sentinel("event: error\ndata: {}\n\n", sentinel)
-    assert not _is_stream_end_sentinel(":keepalive\n\n", sentinel)
-    assert not _is_stream_end_sentinel("", sentinel)
+    assert not _is_stream_end_sentinel("id: 5\nevent: x\ndata: {}\n\n")
+    assert not _is_stream_end_sentinel("event: error\ndata: {}\n\n")
+    assert not _is_stream_end_sentinel(":keepalive\n\n")
+    assert not _is_stream_end_sentinel("")
     # Garbage / wrong shape / wrong event / seq-bearing dicts don't match.
-    assert not _is_stream_end_sentinel("{not json", sentinel)
-    assert not _is_stream_end_sentinel("[1, 2]", sentinel)
-    assert not _is_stream_end_sentinel(json.dumps({"event": "other"}), sentinel)
-    assert not _is_stream_end_sentinel(
-        json.dumps({"event": sentinel, "seq": 1}), sentinel
-    )
+    assert not _is_stream_end_sentinel("{not json")
+    assert not _is_stream_end_sentinel("[1, 2]")
+    assert not _is_stream_end_sentinel(json.dumps({"event": "other"}))
+    assert not _is_stream_end_sentinel(json.dumps({"event": sentinel, "seq": 1}))
 
 
 @pytest.mark.asyncio
-async def test_workflow_consumer_exits_immediately_on_sentinel():
-    """On reading the terminal sentinel the consumer must return within the
-    same XREAD round — no further XREAD, no handshake dwell — and must not
-    yield the sentinel itself. on_detach still fires (finally path)."""
-    real_bytes = b"id: 1\nevent: x\ndata: a\n\n"
-    sentinel_bytes = json.dumps({"event": "workflow_stream_end"}).encode("utf-8")
-    cache = _make_cache(
-        [
-            [
-                (
-                    b"k",
-                    [
-                        (b"1-0", {b"event": real_bytes}),
-                        (b"2-0", {b"event": sentinel_bytes}),
-                    ],
-                )
-            ],
-            # No further rounds: exhausting the side_effect fails loudly if
-            # the consumer keeps XREAD-ing past the sentinel.
-        ]
-    )
-    detach_calls = []
-
-    async def on_attach() -> None:
-        pass
-
-    async def on_detach() -> None:
-        detach_calls.append(True)
-
-    async def terminal() -> bool:
-        return False  # never terminal — only the sentinel can close this
-
-    with patch(
-        "src.server.handlers.chat.run_stream_reader.get_cache_client",
-        return_value=cache,
-    ):
-        out = []
-        async for ev in _stream_from_redis_log(
-            stream_key="k",
-            terminal_check=terminal,
-            last_event_id=0,
-            on_attach=on_attach,
-            on_detach=on_detach,
-            sentinel_event="workflow_stream_end",
-        ):
-            out.append(ev)
-
-    assert out == [real_bytes.decode("utf-8")]
-    assert cache.client.xread.await_count == 1
-    assert detach_calls == [True]
-
-
-@pytest.mark.asyncio
-async def test_resume_past_final_event_still_receives_sentinel_and_closes():
-    """Cursor-resume past the last real event: the only remaining entry is
-    the sentinel — the consumer reads it and closes without yielding."""
-    sentinel_bytes = json.dumps({"event": "workflow_stream_end"}).encode("utf-8")
-    cache = _make_cache(
-        [
-            [(b"k", [(b"43-0", {b"event": sentinel_bytes})])],
-        ]
-    )
-
-    async def terminal() -> bool:
-        return False
-
-    with patch(
-        "src.server.handlers.chat.run_stream_reader.get_cache_client",
-        return_value=cache,
-    ):
-        out = [
-            ev
-            async for ev in _stream_from_redis_log(
-                stream_key="k",
-                terminal_check=terminal,
-                last_event_id=42,
-                sentinel_event="workflow_stream_end",
-            )
-        ]
-
-    assert out == []
-    assert cache.client.xread.await_count == 1
-    args, kwargs = cache.client.xread.call_args_list[0]
-    streams = args[0] if args else kwargs.get("streams")
-    assert streams == {b"k": b"42-0"}
-
-
-@pytest.mark.asyncio
-async def test_sentinel_passthrough_when_no_sentinel_event_configured():
-    """Without ``sentinel_event`` (legacy key, subagent inner loop) the raw
-    JSON entry passes through untouched — no behavior change there."""
-    sentinel_bytes = json.dumps({"event": "workflow_stream_end"}).encode("utf-8")
-    cache = _make_cache(
-        [
-            [(b"k", [(b"1-0", {b"event": sentinel_bytes})])],
-            [],  # terminal handshake round 1
-            [],  # round 2 → exit
-        ]
-    )
-
-    async def terminal() -> bool:
-        return True
-
-    with patch(
-        "src.server.handlers.chat.run_stream_reader.get_cache_client",
-        return_value=cache,
-    ):
-        out = [
-            ev
-            async for ev in _stream_from_redis_log(
-                stream_key="k",
-                terminal_check=terminal,
-                last_event_id=0,
-            )
-            if not ev.startswith(":keepalive")
-        ]
-
-    assert out == [sentinel_bytes.decode("utf-8")]
-
-
-@pytest.mark.asyncio
-async def test_stream_from_log_main_path_closes_on_sentinel(monkeypatch):
-    """End-to-end through ``stream_from_log``: the per-run consumer closes on
-    the producer's sentinel within the same XREAD round, decrementing the
-    connection counter on the way out."""
+async def test_stream_from_log_main_path_closes_on_run_end(monkeypatch):
+    """End-to-end through ``stream_from_log``: the per-run consumer delivers
+    the ``run_end`` frame and closes within the same XREAD round, decrementing
+    the connection counter on the way out."""
     from src.server.handlers.chat import run_stream_reader as rsr_mod
     from src.server.services.runs.executor import (
         LocalRunExecutor,
@@ -804,7 +529,7 @@ async def test_stream_from_log_main_path_closes_on_sentinel(monkeypatch):
     )
 
     real_bytes = b"id: 1\nevent: message_chunk\ndata: {}\n\n"
-    sentinel_bytes = json.dumps({"event": "workflow_stream_end"}).encode("utf-8")
+    run_end_bytes = b"event: run_end\ndata: {}\n\n"
     cache = _make_cache(
         [
             [
@@ -812,7 +537,7 @@ async def test_stream_from_log_main_path_closes_on_sentinel(monkeypatch):
                     b"workflow:stream:t-sent:r-1",
                     [
                         (b"1-0", {b"event": real_bytes}),
-                        (b"2-0", {b"event": sentinel_bytes}),
+                        (b"2-0", {b"event": run_end_bytes}),
                     ],
                 )
             ],
@@ -822,7 +547,7 @@ async def test_stream_from_log_main_path_closes_on_sentinel(monkeypatch):
 
     fake_task = MagicMock()
     fake_task.run_id = "r-1"
-    fake_task.status = LocalRunStatus.RUNNING  # not yet terminal — sentinel closes
+    fake_task.status = LocalRunStatus.RUNNING  # not yet terminal: run_end closes
 
     fake_manager = MagicMock()
     fake_manager.executions = {("t-sent", "r-1"): fake_task}
@@ -840,6 +565,7 @@ async def test_stream_from_log_main_path_closes_on_sentinel(monkeypatch):
     assert out == [
         "event: caught_up\ndata: {}\n\n",
         real_bytes.decode("utf-8"),
+        run_end_bytes.decode("utf-8"),
     ]
     assert cache.client.xread.await_count == 1
     fake_manager.decrement_connection.assert_awaited_once_with("t-sent", "r-1")

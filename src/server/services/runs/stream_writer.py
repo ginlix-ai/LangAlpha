@@ -41,8 +41,6 @@ def stream_meta_key(thread_id: str, run_id: str) -> str:
 # Visible end-of-run frame (I6): written only after the finalize CAS commits,
 # carrying {thread_id, run_id, outcome}, plus the thread's token_totals when
 # they were read and what its next send summarizes first, if anything.
-# Replaces the pre-finalize ``workflow_stream_end`` sentinel, which survives
-# only as a deploy-compat swallow in ``stream_from_log``.
 RUN_END_EVENT_TYPE = "run_end"
 
 
