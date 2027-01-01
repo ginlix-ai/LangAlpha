@@ -14,15 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
+from harness.config.core import SandboxConfig
 from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
@@ -34,19 +26,8 @@ from src.server.services.runs.executor import (
     LocalRunExecution,
     LocalRunStatus,
 )
+from tests.unit.core.sandbox.core_config import make_config
 from tests.unit.core.sandbox.fake_provider import fake_provider
-
-
-def _make_config(**overrides) -> CoreConfig:
-    defaults = dict(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
-    defaults.update(overrides)
-    return CoreConfig(**defaults)
 
 
 @pytest.fixture
@@ -69,16 +50,6 @@ def mock_runtime():
     runtime.stop = AsyncMock()
     runtime.delete = AsyncMock()
     return runtime
-
-
-@pytest.fixture
-def mock_provider(mock_runtime):
-    provider = fake_provider()
-    provider.create = AsyncMock(return_value=mock_runtime)
-    provider.get = AsyncMock(return_value=mock_runtime)
-    provider.close = AsyncMock()
-    provider.is_transient_error = MagicMock(return_value=False)
-    return provider
 
 
 @contextlib.contextmanager
@@ -192,7 +163,8 @@ class TestCleanupIdleWorkspacesGuard:
         }
 
     @pytest.mark.asyncio
-    async def test_skips_machine_with_active_task(self):
+    @pytest.mark.parametrize("active", [True, False], ids=["active", "idle"])
+    async def test_stops_only_a_machine_without_an_active_task(self, active):
         from harness.config import AgentConfig
 
         config = MagicMock(spec=AgentConfig)
@@ -200,37 +172,7 @@ class TestCleanupIdleWorkspacesGuard:
         from src.server.services.workspace_manager import WorkspaceManager
 
         mgr = WorkspaceManager(config=config)
-
-        with (
-            patch(
-                "src.server.services.workspace_manager.get_computers_by_status",
-                new_callable=AsyncMock,
-                return_value=[self._idle_machine("comp-active")],
-            ),
-            patch.object(mgr, "_stop_machine", new_callable=AsyncMock) as mock_stop,
-            patch(
-                "src.server.services.runs.executor.LocalRunExecutor.get_instance"
-            ) as mock_get_instance,
-        ):
-            mock_instance = MagicMock()
-            mock_instance.has_active_tasks_for_computer = AsyncMock(return_value=True)
-            mock_get_instance.return_value = mock_instance
-
-            stopped = await mgr.cleanup_idle_workspaces()
-
-        assert stopped == 0
-        mock_stop.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_stops_machine_without_active_task(self):
-        from harness.config import AgentConfig
-
-        config = MagicMock(spec=AgentConfig)
-        config.sandbox = config.to_core_config.return_value.sandbox = SandboxConfig()
-        from src.server.services.workspace_manager import WorkspaceManager
-
-        mgr = WorkspaceManager(config=config)
-        machine = self._idle_machine("comp-idle")
+        machine = self._idle_machine("comp-1")
 
         with (
             patch(
@@ -243,52 +185,43 @@ class TestCleanupIdleWorkspacesGuard:
                 "src.server.services.runs.executor.LocalRunExecutor.get_instance"
             ) as mock_get_instance,
         ):
-            mock_instance = MagicMock()
-            mock_instance.has_active_tasks_for_computer = AsyncMock(return_value=False)
-            mock_get_instance.return_value = mock_instance
+            mock_get_instance.return_value.has_active_tasks_for_computer = AsyncMock(
+                return_value=active
+            )
 
             stopped = await mgr.cleanup_idle_workspaces()
 
-        assert stopped == 1
-        mock_stop.assert_called_once_with(
-            "comp-idle", unchanged_since=machine["updated_at"], reason="idle"
-        )
+        if active:
+            assert stopped == 0
+            mock_stop.assert_not_called()
+        else:
+            assert stopped == 1
+            mock_stop.assert_called_once_with(
+                "comp-1", unchanged_since=machine["updated_at"], reason="idle"
+            )
 
 
 class TestSessionClosedIsTransient:
     """DaytonaProvider classifies closed-client errors as transient."""
 
-    def test_session_is_closed(self):
+    @pytest.mark.parametrize(
+        ("message", "transient"),
+        [
+            ("DaytonaError: Session is closed: Daytona client is closed", True),
+            ("client is closed", True),
+            # The "failed to execute command" guard must not hide a closed client.
+            (
+                "Failed to execute command: Session is closed: Daytona client is closed",
+                True,
+            ),
+            ("Failed to execute command: exit code 1", False),
+        ],
+    )
+    def test_reads_the_message(self, message, transient):
         from harness.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider.__new__(DaytonaProvider)
-        exc = Exception("DaytonaError: Session is closed: Daytona client is closed")
-        assert provider.is_transient_error(exc) is True
-
-    def test_client_is_closed(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        exc = Exception("client is closed")
-        assert provider.is_transient_error(exc) is True
-
-    def test_execute_command_with_closed_session_is_transient(self):
-        """The 'failed to execute command' guard must not block closed-client errors."""
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        exc = Exception(
-            "Failed to execute command: Session is closed: "
-            "Daytona client is closed"
-        )
-        assert provider.is_transient_error(exc) is True
-
-    def test_execution_error_still_not_transient(self):
-        from harness.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        exc = Exception("Failed to execute command: exit code 1")
-        assert provider.is_transient_error(exc) is False
+        assert provider.is_transient_error(Exception(message)) is transient
 
 
 class TestEnsureSandboxConnectedRecreatesProvider:
@@ -302,7 +235,7 @@ class TestEnsureSandboxConnectedRecreatesProvider:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         sandbox.sandbox_id = "existing-sandbox"
 
@@ -330,7 +263,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         sandbox.sandbox_id = "existing-sandbox"
         fresh_provider = fake_provider()
@@ -492,13 +425,14 @@ class TestInitTaskCancellation:
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
-    async def test_init_task_cancelled_on_stop(
-        self, mock_create_provider, mock_provider, mock_runtime
+    @pytest.mark.parametrize("teardown", ["stop_sandbox", "cleanup"])
+    async def test_init_task_cancelled(
+        self, mock_create_provider, mock_provider, mock_runtime, teardown
     ):
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         started = asyncio.Event()
@@ -511,31 +445,6 @@ class TestInitTaskCancellation:
         sandbox._init_task = asyncio.create_task(slow_reconnect("test"))
         await started.wait()
 
-        await sandbox.stop_sandbox()
-
-        assert sandbox._init_task is None
-
-    @patch("harness.core.sandbox.sandbox.create_provider")
-    @pytest.mark.asyncio
-    async def test_init_task_cancelled_on_cleanup(
-        self, mock_create_provider, mock_provider, mock_runtime
-    ):
-        from harness.core.sandbox.sandbox import Sandbox
-
-        mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
-        sandbox.runtime = mock_runtime
-
-        started = asyncio.Event()
-
-        async def slow_reconnect(sid):
-            started.set()
-            await asyncio.sleep(60)
-
-        sandbox._ready_event = asyncio.Event()
-        sandbox._init_task = asyncio.create_task(slow_reconnect("test"))
-        await started.wait()
-
-        await sandbox.cleanup()
+        await getattr(sandbox, teardown)()
 
         assert sandbox._init_task is None

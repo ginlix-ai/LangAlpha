@@ -657,13 +657,8 @@ def test_an_empty_directory_at_a_link_path_is_replaced_not_set_aside(box):
     assert not os.path.lexists(f"{memory}.local")
 
 
-def test_a_folder_copied_aside_whose_delete_fails_is_not_copied_again(box, monkeypatch):
-    """The link is retried every few minutes. Copied again on each, what the
-    delete cannot remove would take its size again every time."""
-    memory = box.root / "research" / ".agents" / "memory"
-    memory.mkdir(parents=True)
-    (memory / "notes.md").write_text("kept")
-    refuse_here(monkeypatch, archive(box.root))
+def _refuse_delete(monkeypatch, memory) -> list[bool]:
+    """Fail every delete of *memory* until the flag returned is cleared."""
     remove, refuse = links.tree_runtime.remove_tree, [True]
 
     def stuck(top, deadline=None):
@@ -672,6 +667,17 @@ def test_a_folder_copied_aside_whose_delete_fails_is_not_copied_again(box, monke
         return remove(top, deadline)
 
     monkeypatch.setattr(links.tree_runtime, "remove_tree", stuck)
+    return refuse
+
+
+def test_a_folder_copied_aside_whose_delete_fails_is_not_copied_again(box, monkeypatch):
+    """The link is retried every few minutes. Copied again on each, what the
+    delete cannot remove would take its size again every time."""
+    memory = box.root / "research" / ".agents" / "memory"
+    memory.mkdir(parents=True)
+    (memory / "notes.md").write_text("kept")
+    refuse_here(monkeypatch, archive(box.root))
+    refuse = _refuse_delete(monkeypatch, memory)
     for _ in range(2):
         assert not _link(box, ("workspaces/a/memory", "research/.agents/memory"))["ok"]
     assert sorted(p.name for p in memory.parent.iterdir()) == ["memory", "memory.local"]
@@ -697,14 +703,7 @@ def test_a_failed_delete_looks_inside_a_folder_shut_to_its_owner(box, monkeypatc
     (locked / "secret.md").write_text("shut")
     locked.chmod(0)
     refuse_here(monkeypatch, archive(box.root))
-    remove, refuse = links.tree_runtime.remove_tree, [True]
-
-    def stuck(top, deadline=None):
-        if refuse[0] and top == str(memory):
-            raise PermissionError(errno.EACCES, "Permission denied", top)
-        return remove(top, deadline)
-
-    monkeypatch.setattr(links.tree_runtime, "remove_tree", stuck)
+    refuse = _refuse_delete(monkeypatch, memory)
     assert not _link(box, ("workspaces/a/memory", "research/.agents/memory"))["ok"]
     if written_since:
         locked.chmod(0o700)
@@ -735,14 +734,7 @@ def test_what_is_written_to_a_folder_whose_delete_failed_is_set_aside_not_delete
     memory.mkdir(parents=True)
     (memory / "notes.md").write_text("kept")
     refuse_here(monkeypatch, archive(box.root))
-    remove, refuse = links.tree_runtime.remove_tree, [True]
-
-    def stuck(top, deadline=None):
-        if refuse[0] and top == str(memory):
-            raise PermissionError(errno.EACCES, "Permission denied", top)
-        return remove(top, deadline)
-
-    monkeypatch.setattr(links.tree_runtime, "remove_tree", stuck)
+    refuse = _refuse_delete(monkeypatch, memory)
     assert not _link(box, ("workspaces/a/memory", "research/.agents/memory"))["ok"]
     (memory / "since.md").write_text("written since")
     refuse[0] = False
@@ -767,14 +759,7 @@ def test_a_folder_changed_where_the_delete_failed_is_set_aside_not_deleted(
     (memory / "topics" / "a.md").write_text("kept")
     (memory / "topics").chmod(0o755)
     refuse_here(monkeypatch, archive(box.root))
-    remove, refuse = links.tree_runtime.remove_tree, [True]
-
-    def stuck(top, deadline=None):
-        if refuse[0] and top == str(memory):
-            raise PermissionError(errno.EACCES, "Permission denied", top)
-        return remove(top, deadline)
-
-    monkeypatch.setattr(links.tree_runtime, "remove_tree", stuck)
+    refuse = _refuse_delete(monkeypatch, memory)
     assert not _link(box, ("workspaces/a/memory", "research/.agents/memory"))["ok"]
     if change == "folder made":
         (memory / "drafts").mkdir()

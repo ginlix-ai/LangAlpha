@@ -20,15 +20,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import (
     ExecResult,
@@ -36,20 +27,8 @@ from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxRuntime,
 )
-from tests.unit.core.sandbox.fake_provider import fake_provider
+from tests.unit.core.sandbox.core_config import make_config
 from tests.unit.sandbox_call_fakes import with_runtime_deadlines
-
-
-def _make_config(**overrides) -> CoreConfig:
-    defaults = dict(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
-    defaults.update(overrides)
-    return CoreConfig(**defaults)
 
 
 @pytest.fixture
@@ -70,16 +49,6 @@ def mock_runtime():
     return runtime
 
 
-@pytest.fixture
-def mock_provider(mock_runtime):
-    provider = fake_provider()
-    provider.create = AsyncMock(return_value=mock_runtime)
-    provider.get = AsyncMock(return_value=mock_runtime)
-    provider.close = AsyncMock()
-    provider.is_transient_error = MagicMock(return_value=False)
-    return provider
-
-
 class TestSandboxDelegation:
     """Patch create_provider to return mock, verify Sandbox routes through runtime."""
 
@@ -91,7 +60,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         await sandbox.execute_bash_command("ls -la")
@@ -105,7 +74,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         await sandbox.aupload_file_bytes("/test/file.txt", b"content")
@@ -119,7 +88,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         async def stream(path):
@@ -154,7 +123,7 @@ class TestSandboxDelegation:
             yield b"rest"
 
         mock_runtime.download_file_stream = stream
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         with patch("asyncio.sleep", new=AsyncMock()):
@@ -172,7 +141,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         free = []
         closed = []
@@ -204,7 +173,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         await sandbox.als_directory("/home/workspace")
@@ -218,7 +187,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         await sandbox.stop_sandbox()
@@ -235,7 +204,7 @@ class TestSandboxDelegation:
 
         mock_create_provider.return_value = mock_provider
         mock_provider.is_transient_error = MagicMock(return_value=True)
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         sandbox.sandbox_id = "s"
         reconnect = AsyncMock()
@@ -260,7 +229,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.stop.side_effect = RuntimeError("daemon refused")
 
@@ -282,7 +251,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.stop.side_effect = error
         # The cached state still reads running; only a fresh read sees it down.
@@ -298,7 +267,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
 
         await sandbox.cleanup()
@@ -316,7 +285,7 @@ class TestSandboxDelegation:
 
         mock_create_provider.return_value = mock_provider
         type(mock_provider).recreatable = recreatable
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         sandbox.sandbox_id = "s"
         sandbox.release_for_removal()
@@ -339,7 +308,7 @@ class TestSandboxDelegation:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
 
         await sandbox.close()
         mock_provider.close.assert_called()
@@ -356,7 +325,7 @@ class TestSandboxDelegation:
         mock_runtime.get_state.return_value = RuntimeState.ARCHIVED
         mock_runtime.get_metadata.return_value = {"recoverable": False}
         mock_runtime.fetch_working_dir = AsyncMock(return_value="/home/workspace")
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
 
         await sandbox.reconnect("archived-sandbox")
 
@@ -388,7 +357,7 @@ class TestSandboxDelegation:
         mock_runtime.start = AsyncMock(side_effect=start)
         mock_runtime.fetch_working_dir = AsyncMock(return_value="/home/workspace")
         observed = MagicMock()
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
 
         with patch("asyncio.sleep", new=AsyncMock()):
             await sandbox.reconnect("archiving-sandbox", on_state_observed=observed)
@@ -409,7 +378,7 @@ class TestSandboxDelegation:
 
         mock_create_provider.return_value = mock_provider
         mock_runtime.get_state = AsyncMock(return_value=RuntimeState.ARCHIVING)
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         clock = [0.0]
 
         async def sleep(seconds):
@@ -443,7 +412,7 @@ class TestSandboxDelegation:
             side_effect=[RuntimeState.ARCHIVING, RuntimeState.STOPPED]
         )
         mock_runtime.fetch_working_dir = AsyncMock(return_value="/home/workspace")
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
 
         with patch("asyncio.sleep", new=AsyncMock()):
             await sandbox.reconnect("archiving-sandbox")
@@ -463,7 +432,7 @@ class TestSandboxDelegation:
             side_effect=[RuntimeState.ARCHIVING, RuntimeState.RUNNING]
         )
         mock_runtime.fetch_working_dir = AsyncMock(return_value="/home/workspace")
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
 
         with patch("asyncio.sleep", new=AsyncMock()):
             await sandbox.reconnect("archiving-sandbox")
@@ -486,7 +455,7 @@ class TestSandboxDelegation:
         mock_runtime.recover_from_error = AsyncMock(
             side_effect=SandboxGoneError("errored-sandbox", "container start timed out")
         )
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
 
         with pytest.raises(SandboxGoneError):
             await sandbox.reconnect("errored-sandbox")
@@ -506,7 +475,7 @@ class TestSandboxDelegation:
 
         mock_create_provider.return_value = mock_provider
         mock_runtime.fetch_working_dir = AsyncMock(return_value="/home/workspace")
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
 
         await sandbox.reconnect("running-sandbox")
         await sandbox.cleanup()
@@ -528,7 +497,7 @@ class TestEgressRelayCredentialPush:
         from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = Sandbox(config=_make_config())
+        sandbox = Sandbox(config=make_config())
         sandbox.runtime = mock_runtime
         sandbox._work_dir = "/home/workspace"
         return sandbox
@@ -618,7 +587,7 @@ class TestCallDeadlines:
             patch.object(sandbox_module, "create_provider", return_value=mock_provider),
             patch.object(sandbox_module, "async_retry_with_backoff", retry),
         ):
-            sandbox = sandbox_module.Sandbox(config=_make_config())
+            sandbox = sandbox_module.Sandbox(config=make_config())
             sandbox.runtime = _ssh_runtime()
             await getattr(sandbox, call)(*args, retry_policy=RetryPolicy.SAFE, **kwargs)
         return sandbox.runtime, seen["func"], seen["deadline"]
@@ -692,7 +661,7 @@ class TestCallDeadlines:
             patch.object(sandbox_module, "create_provider", return_value=mock_provider),
             patch.object(sandbox_module, "async_retry_with_backoff", retry),
         ):
-            sandbox = sandbox_module.Sandbox(config=_make_config())
+            sandbox = sandbox_module.Sandbox(config=make_config())
             sandbox.runtime = _ssh_runtime()
             sandbox._wait_ready = AsyncMock()
             await sandbox.adownload_file_bytes("/w/f")

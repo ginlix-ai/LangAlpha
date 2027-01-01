@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,49 +30,12 @@ from harness.core.sandbox.retry import async_retry_with_backoff
 from harness.core.sandbox.runtime import SandboxTransientError
 from harness.core.sandbox.tree_upload import TreeUploadError
 from tests.unit.restored_overlay import archive, python3_on_path
-from tests.unit.sandbox_call_fakes import FakeSandboxCalls
+from tests.unit.sandbox_call_fakes import ShellSandbox
 
 ROOT = "/home/workspace"
 
 #: A minimal authoritative ledger entry; the merge only reads owner/sourceType.
 _ENTRY = {"owner": "platform", "sourceType": "builtin"}
-
-
-class _ShellRuntime:
-    """Runs the command the host builds, on this machine's own filesystem."""
-
-    def __init__(self) -> None:
-        self.commands: list[str] = []
-
-    async def upload_file(self, content: bytes, dest_path: str):
-        path = Path(dest_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-
-    async def exec(self, command: str, *args, env=None, **kwargs):
-        self.commands.append(command)
-        proc = subprocess.run(
-            command,
-            shell=True,
-            capture_output=True,
-            text=True,
-            check=False,
-            env={**os.environ, **(env or {})},
-        )
-        return SimpleNamespace(
-            stdout=proc.stdout, stderr=proc.stderr, exit_code=proc.returncode
-        )
-
-
-class _FakeSandbox(FakeSandboxCalls):
-    def __init__(self, working_dir: str) -> None:
-        self.working_dir = working_dir
-        self._work_dir = working_dir
-        self.layout = SandboxLayout(working_dir)
-        self.runtime = _ShellRuntime()
-
-    async def _runtime_call(self, fn, *args, retry_policy=None, **kwargs):
-        return await fn(*args, **kwargs)
 
 
 def _skill(base: Path, name: str, body: str = "do the thing") -> Path:
@@ -119,7 +81,7 @@ def tiers(tmp_path):
     user_base.mkdir(parents=True)
     ws_base.mkdir(parents=True)
     return SimpleNamespace(
-        sandbox=_FakeSandbox(str(tmp_path)),
+        sandbox=ShellSandbox(str(tmp_path)),
         user_base=str(user_base),
         ws_base=str(ws_base),
         user=user_base,
@@ -575,7 +537,7 @@ class TestStaleSharedCopies:
 class TestTierIsolation:
     def test_a_sibling_workspace_sees_only_what_it_enabled(self, tmp_path):
         layout = SandboxLayout(str(tmp_path))
-        sandbox = _FakeSandbox(str(tmp_path))
+        sandbox = ShellSandbox(str(tmp_path))
         user_base = Path(layout.skills)
         user_base.mkdir(parents=True)
         _skill(user_base, "pdf")
@@ -605,7 +567,7 @@ class TestTierIsolation:
         _skill(tiers.ws, "acme-house-style")
         _link(tiers)
 
-        seen = asyncio.run(skill_sync.report(tiers.sandbox, base=tiers.ws_base))
+        seen = asyncio.run(skill_sync.scan(tiers.sandbox, base=tiers.ws_base)).skills
 
         assert set(seen) == {"acme-house-style"}
 
@@ -613,7 +575,7 @@ class TestTierIsolation:
         _skill(tiers.user, "pdf")
         _skill(tiers.ws, "acme-house-style")
 
-        seen = asyncio.run(skill_sync.report(tiers.sandbox))
+        seen = asyncio.run(skill_sync.scan(tiers.sandbox)).skills
 
         assert set(seen) == {"pdf"}
 
@@ -681,7 +643,7 @@ class TestPerTierLocks:
 
     def test_the_tiers_bookkeeping_is_never_linked_as_a_skill(self, tiers):
         _skill(tiers.user, "pdf")
-        asyncio.run(skill_sync.report(tiers.sandbox))
+        asyncio.run(skill_sync.scan(tiers.sandbox))
 
         _link(tiers)
 
@@ -723,7 +685,7 @@ class TestScriptTransport:
         assert not list(Path(tiers.sandbox.layout.internal).glob(".skill-sync-*"))
 
     def test_many_long_staging_paths_use_an_archive(self, tmp_path):
-        sandbox = _FakeSandbox(str(tmp_path / "root with 'quotes'"))
+        sandbox = ShellSandbox(str(tmp_path / "root with 'quotes'"))
         # Past the 128 KiB one argument may carry, as many paths rather than
         # long ones: each stays well inside macOS's 1,024-byte PATH_MAX, so
         # the fake runtime can make them on a Mac too.
@@ -735,7 +697,7 @@ class TestScriptTransport:
 
         for rel, content, _ in files:
             assert (staged / rel).read_bytes() == content
-        assert asyncio.run(skill_sync.report(sandbox)) == {}
+        assert asyncio.run(skill_sync.scan(sandbox)).skills == {}
         assert _payloads_kept_out_of_argv(sandbox.runtime.commands)
         assert not list(Path(sandbox.layout.internal).glob(".tree-upload-*"))
 
@@ -791,7 +753,7 @@ class TestScriptTransport:
             await upload(content, path)
 
         monkeypatch.setattr(runtime, "upload_file", counted)
-        assert asyncio.run(skill_sync.report(tiers.sandbox)) == {}
+        assert asyncio.run(skill_sync.scan(tiers.sandbox)).skills == {}
         assert uploads == []
         assert runtime.commands == [skill_sync._COMMAND]
         internal = Path(tiers.sandbox.layout.internal)
@@ -831,10 +793,10 @@ class TestScriptTransport:
             "cancel": asyncio.CancelledError,
         }.get(phase)
         if expected is None:
-            assert asyncio.run(skill_sync.report(tiers.sandbox)) == {}
+            assert asyncio.run(skill_sync.scan(tiers.sandbox)).skills == {}
         else:
             with pytest.raises(expected):
-                asyncio.run(skill_sync.report(tiers.sandbox))
+                asyncio.run(skill_sync.scan(tiers.sandbox))
         assert not list(Path(tiers.sandbox.layout.internal).glob(".skill-sync-args-*"))
 
     def test_argument_cleanup_outlasts_an_anyio_cancel_scope(self, tiers, monkeypatch):
@@ -851,7 +813,7 @@ class TestScriptTransport:
                     return await execute(command, *args, **kwargs)
 
                 monkeypatch.setattr(runtime, "exec", cancel_exec)
-                await skill_sync.report(tiers.sandbox)
+                await skill_sync.scan(tiers.sandbox)
 
         asyncio.run(cancelled_call())
         assert not list(Path(tiers.sandbox.layout.internal).glob(".skill-sync-args-*"))
@@ -862,7 +824,7 @@ class TestScriptTransport:
         runtime = tiers.sandbox.runtime
         execute = runtime.exec
         # Installed first, so the call under test is the launch alone.
-        assert asyncio.run(skill_sync.report(tiers.sandbox)) == {}
+        assert asyncio.run(skill_sync.scan(tiers.sandbox)).skills == {}
 
         async def stall_cleanup(command, *args, **kwargs):
             if command.startswith("rm -f "):
@@ -874,7 +836,7 @@ class TestScriptTransport:
             return await execute(command, *args, **kwargs)
 
         async def bounded_call():
-            return await asyncio.wait_for(skill_sync.report(tiers.sandbox), timeout=1)
+            return (await asyncio.wait_for(skill_sync.scan(tiers.sandbox), timeout=1)).skills
 
         monkeypatch.setattr(skill_sync, "_CLEANUP_TIMEOUT_SECONDS", 0.01)
         monkeypatch.setattr(runtime, "exec", stall_cleanup)
@@ -888,7 +850,7 @@ class TestScriptTransport:
         (orphan,) = Path(tiers.sandbox.layout.internal).glob(".skill-sync-args-*")
         os.utime(orphan, (0, 0))
         monkeypatch.setattr(runtime, "exec", execute)
-        assert asyncio.run(skill_sync.report(tiers.sandbox)) == {}
+        assert asyncio.run(skill_sync.scan(tiers.sandbox)).skills == {}
         assert not orphan.exists()
 
     @pytest.mark.parametrize(
@@ -910,7 +872,7 @@ class TestScriptTransport:
         for path in (old, unrelated):
             os.utime(path, (0, 0))
 
-        asyncio.run(skill_sync.report(tiers.sandbox))
+        asyncio.run(skill_sync.scan(tiers.sandbox))
 
         assert not old.exists()
         assert recent.exists()
@@ -1003,7 +965,7 @@ class TestDownloadAndDelete:
         old = leftover.stat().st_mtime - 2 * skill_sync.ORPHAN_TTL_SECONDS
         os.utime(leftover, (old, old))
 
-        asyncio.run(skill_sync.report(tiers.sandbox))
+        asyncio.run(skill_sync.scan(tiers.sandbox))
 
         assert not leftover.exists()
 
@@ -1013,7 +975,7 @@ class TestDownloadAndDelete:
         locked.mkdir()
         (locked / "notes.md").write_text("x")
         locked.chmod(0o500)
-        state = asyncio.run(skill_sync.report(tiers.sandbox, base=tiers.ws_base))["demo"]
+        state = asyncio.run(skill_sync.scan(tiers.sandbox, base=tiers.ws_base)).skills["demo"]
         asyncio.run(
             skill_sync.apply_actions(
                 tiers.sandbox,

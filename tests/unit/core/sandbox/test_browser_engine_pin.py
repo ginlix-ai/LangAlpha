@@ -33,6 +33,7 @@ from harness.core.sandbox.browser_runtime import (
 )
 from harness.core.sandbox.browser_runtime.host import Host
 from harness.core.sandbox.browser_runtime.launch import Launch
+from tests.unit.core.sandbox.test_browser_bridge import _managed_policy  # noqa: F401
 
 _OUR_PROXY = f"--proxy-server=http://127.0.0.1:{protocol.PROXY_PORT}"
 
@@ -66,15 +67,6 @@ class _Toolset:
         engine = self.unit / version / "agent-browser"
         engine.unlink()
         engine.parent.rmdir()
-
-
-@pytest.fixture(autouse=True)
-def _managed_policy(tmp_path_factory, monkeypatch):
-    """The managed policy a cloud computer's image carries, without which its
-    host is not ready; beside the test's own folder, which some read whole."""
-    policy = tmp_path_factory.mktemp("policy") / "langalpha.json"
-    policy.write_text("{}")
-    monkeypatch.setattr(host, "CHROME_POLICY_FILE", str(policy))
 
 
 @pytest.fixture(autouse=True)
