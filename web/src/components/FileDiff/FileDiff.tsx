@@ -35,15 +35,19 @@ function noteFor(file: CatalogFileChange, notes: FileDiffNotes): string {
 
 /** A unified diff, its added, removed and hunk lines marked. */
 export function DiffText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  // The file headers are told by their place, above the first hunk: below it a
+  // changed line can start with `---` or `+++` too.
+  const firstHunk = lines.findIndex((line) => line.startsWith('@@'));
   return (
     <pre className="file-diff-text">
-      {text.split('\n').map((line, i) => (
+      {lines.map((line, i) => (
         <span
           key={i}
           className={cn(
             'file-diff-line',
-            line.startsWith('+') && !line.startsWith('+++') && 'is-add',
-            line.startsWith('-') && !line.startsWith('---') && 'is-del',
+            i > firstHunk && line.startsWith('+') && 'is-add',
+            i > firstHunk && line.startsWith('-') && 'is-del',
             line.startsWith('@@') && 'is-hunk',
           )}
         >
