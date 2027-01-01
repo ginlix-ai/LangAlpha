@@ -65,7 +65,7 @@ from src.server.services.persistence.transfer import (
     transfer_mode,
     INPROCESS_MAX_INFLIGHT_BYTES,
     PACK_MAX_BYTES,
-    ByteBudget,
+    computer_budget,
     all_unreachable,
     is_deferred,
     scratchpad_note_thread,
@@ -711,7 +711,9 @@ async def _restore_relay(
     backup. ``dirs`` are the structure pass's directory items, carried again
     so their modes and mtimes are applied after the last file is in.
     """
-    budget = ByteBudget(INPROCESS_MAX_INFLIGHT_BYTES, RESTORE_UPLOAD_CONCURRENCY)
+    budget = computer_budget(
+        sandbox, "restore", INPROCESS_MAX_INFLIGHT_BYTES, RESTORE_UPLOAD_CONCURRENCY
+    )
 
     async def _stage(row: dict) -> tuple[dict, tuple[str, str, int] | None]:
         size = row.get("file_size")
