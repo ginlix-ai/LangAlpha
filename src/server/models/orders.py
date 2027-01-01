@@ -70,6 +70,53 @@ class OrderPlan(BaseModel):
     miss: OrderPlanMiss | None = None
 
 
+class OrderFile(BaseModel):
+    """A file an order or a plan rested on, as it was when it was attached.
+    ``sha256`` names the copy; the rest is where it came from."""
+
+    name: str
+    mime_type: str
+    size: int
+    sha256: str
+    saved_at: datetime
+    source: Literal["drive", "workspace"]
+    path: str
+    #: Others hold the original with the user, so the copy opens only while
+    #: the user still reaches it.
+    shared: bool = False
+    #: The workspace it is a file of, or the shared one whose grant reached the
+    #: Drive space it came from.
+    workspace_id: str | None = None
+    space_id: str | None = None
+    #: The Drive space's folder, as the agent's file tools name it.
+    folder: str | None = None
+    entry_id: str | None = None
+    #: The Drive's version of it, whose number stands for these bytes only
+    #: for a memo.
+    seq: int | None = None
+    memo: bool = False
+
+
+class OrderRationalePlan(BaseModel):
+    """The trading plan an order followed, as the plan stood. It says nothing
+    of permission: ``OrderAttempt.plan`` does."""
+
+    plan_id: str
+    name: str
+    reason: str
+    #: Whether the user changed the limits after the agent wrote ``reason``.
+    edited: bool = False
+    files: list[OrderFile] = []
+
+
+class OrderRationale(BaseModel):
+    """What an order rested on, written with it and never changed."""
+
+    reason: str | None = None
+    files: list[OrderFile] = []
+    plan: OrderRationalePlan | None = None
+
+
 class OrderFees(BaseModel):
     """What the brokerage charged, as an amount and the currency it is in."""
 
@@ -106,6 +153,8 @@ class OrderAmendment(BaseModel):
     action: str
     order: OrderSummary | None = None
     dispatched_at: datetime | None = None
+    plan: OrderPlan | None = None
+    rationale: OrderRationale | None = None
 
 
 class OrderAttempt(BaseModel):
@@ -126,6 +175,7 @@ class OrderAttempt(BaseModel):
     approval_required: bool = False
     # None where the user's plans had nothing to say about it.
     plan: OrderPlan | None = None
+    rationale: OrderRationale | None = None
     decided_at: datetime | None = None
     decision_message: str | None = None
     # ``executed_at`` spends the approval; only ``dispatched_at`` says the call
@@ -227,6 +277,7 @@ def attempt_row_to_response(
         status=str(row.get("status") or ""),
         approval_required=bool(row.get("approval_required")),
         plan=OrderPlan.model_validate(row["plan"]) if row.get("plan") else None,
+        rationale=_rationale(row.get("rationale")),
         decided_at=row.get("decided_at"),
         decision_message=row.get("decision_message"),
         executed_at=row.get("executed_at"),
@@ -251,6 +302,8 @@ def attempt_row_to_response(
                 action=a["action"],
                 order=_summary(a["order_json"]),
                 dispatched_at=a["dispatched_at"],
+                plan=OrderPlan.model_validate(a["plan"]) if a.get("plan") else None,
+                rationale=_rationale(a.get("rationale")),
             )
             for a in row.get("amendments") or ()
         ],
@@ -260,6 +313,10 @@ def attempt_row_to_response(
         updated_at=row.get("updated_at"),
         unlisted_at=row.get("unlisted_at"),
     )
+
+
+def _rationale(stored: Any) -> OrderRationale | None:
+    return OrderRationale.model_validate(stored) if stored else None
 
 
 def _opt_str(value: Any) -> str | None:
@@ -286,6 +343,8 @@ def order_summary(attempt: OrderAttempt) -> dict[str, Any]:
             summary[key] = value
     if attempt.plan is not None:
         summary["plan"] = attempt.plan.model_dump(exclude_none=True)
+    if attempt.rationale is not None:
+        summary["rationale"] = attempt.rationale.model_dump(mode="json", exclude_none=True)
     return summary
 
 

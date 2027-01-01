@@ -154,6 +154,7 @@ def test_a_turns_order_ledger_is_finances_turn_input_where_it_has_a_user(user_id
         thread_id="t-1",
         run_id="r-1",
         turn_index=2,
+        runs_in="stand-in",
     )
     with patch("src.packs.load_packs", return_value=(finance.PACK,)):
         inputs = turn_inputs(ids)
@@ -169,4 +170,5 @@ def test_a_turns_order_ledger_is_finances_turn_input_where_it_has_a_user(user_id
         "_thread_id": "t-1",
         "_run_id": "r-1",
         "_turn_index": 2,
+        "_runs_in": "stand-in",
     }

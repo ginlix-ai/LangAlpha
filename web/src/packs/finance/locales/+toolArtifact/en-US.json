@@ -287,6 +287,8 @@
     },
     "orderFailure": {
       "unclearOrder": "The order's details were unclear, so it was not sent.",
+      "reasonRequired": "It had no written reason, which your settings require, so it was not sent.",
+      "rationaleRefused": "Its reason or files could not be kept with it, so it was not sent.",
       "accountUnverified": "The account could not be checked, so the order was not sent.",
       "notApproved": "The order was not approved, so it was not sent.",
       "executionUnavailable": "The order could not be authorized, so it was not sent.",

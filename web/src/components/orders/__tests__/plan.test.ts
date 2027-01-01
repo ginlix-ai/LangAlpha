@@ -12,14 +12,14 @@ describe('what an order card says of a plan', () => {
     expect(text({ code: 'buy_price', params: { asked: '412', limit: '400', currency: 'USD' } }))
       .toBe('Outside your plan “Apple”. $412.00 is above its $400.00 limit.');
     expect(text({ code: 'quantity', params: { limit: '100', left: '40' } }))
-      .toBe('Outside your plan “Apple”. Only 40 of 100 left.');
+      .toBe('Outside your plan “Apple”. It has 40 of 100 left.');
   });
 
   it('masks its figures where the page masks an order\'s', () => {
     expect(text({ code: 'value', params: { asked: '412', limit: '400', currency: 'USD' } }, true))
       .toBe('Outside your plan “Apple”. This would bring it to ••••, over its •••• limit.');
     expect(text({ code: 'quantity', params: { limit: '100', left: '40' } }, true))
-      .toBe('Outside your plan “Apple”. Only •••• of •••• left.');
+      .toBe('Outside your plan “Apple”. It has •••• of •••• left.');
     expect(text({ code: 'symbol', params: { symbol: 'TSLA' } }, true)).toBe("Outside your plan “Apple”. It doesn't cover TSLA.");
   });
 

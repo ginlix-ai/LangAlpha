@@ -42,7 +42,7 @@ _COLUMNS = """
     decided_at,
     decision_message, executed_at, dispatched_at, completed_at, vendor_order_id, route,
     action_url, filled_qty, avg_fill_price, fees, parent_attempt_id,
-    result_sha256, failure, created_at, updated_at, unlisted_at, plan_id, plan
+    result_sha256, failure, created_at, updated_at, unlisted_at, plan_id, plan, rationale
 """
 
 # What a decision means in the ledger's vocabulary.
@@ -124,6 +124,7 @@ async def insert_attempt(
     outcome: OrderOutcome | None = None,
     plan_id: str | None = None,
     plan: dict[str, Any] | None = None,
+    rationale: dict[str, Any] | None = None,
     conn=None,
 ) -> dict[str, Any]:
     """Write the attempt for one tool call, or return the one already there.
@@ -138,7 +139,8 @@ async def insert_attempt(
     ``outcome`` writes the row already answered, in its state with its id and
     fills, for a row no call will ever answer; it overrides ``status``. With no
     ``workspace_id`` the row takes its thread's. ``plan_id`` is the trading
-    plan that let the order out, ``plan`` what its card says about one.
+    plan that let the order out, ``plan`` what its card says about one, and
+    ``rationale`` what the order rests on (``order_rationale.Kept``).
     """
     if outcome is not None:
         status = outcome.status
@@ -151,7 +153,7 @@ async def insert_attempt(
                     turn_index, message_id, tool_call_id, server, vendor, tool,
                     action, mode, account_ref, args, args_sha256, order_json,
                     approval_required, status, parent_attempt_id,
-                    plan_id, plan,
+                    plan_id, plan, rationale,
                     vendor_order_id, route, filled_qty, avg_fill_price, fill_final
                 ) VALUES (
                     %s,
@@ -161,7 +163,7 @@ async def insert_attempt(
                     )),
                     %s, %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s,
+                    %s, %s, %s,
                     %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (user_id, message_id, tool_call_id)
@@ -191,6 +193,7 @@ async def insert_attempt(
                     parent_attempt_id,
                     plan_id,
                     SafeJson(plan) if plan is not None else None,
+                    SafeJson(rationale) if rationale is not None else None,
                     *(
                         (
                             strip_pg_nul_str(outcome.vendor_order_id),
@@ -499,7 +502,7 @@ async def complete_attempt(
 
 
 async def refuse_attempt(
-    attempt_id: str, reason: str, *, code: str | None = None
+    attempt_id: str, reason: str, *, code: str | None = None, conn=None
 ) -> dict[str, Any] | None:
     """End an attempt that never reached a vendor, naming why.
 
@@ -509,25 +512,27 @@ async def refuse_attempt(
     The absence of an answer is one of these: an interrupt that came back
     without a decision for this attempt is refused, never approved.
     """
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                UPDATE order_attempts
-                   SET status = 'refused',
-                       failure = %s,
-                       decided_at = COALESCE(decided_at, NOW()),
-                       completed_at = NOW(),
-                       updated_at = NOW()
-                 WHERE attempt_id = %s AND status IN ('proposed', 'approved')
-                RETURNING {_COLUMNS}
-                """,
-                (
-                    SafeJson({"kind": "policy", "code": code, "message": reason}),
-                    attempt_id,
-                ),
-            )
-            return row_as_json(await cur.fetchone())
+    if conn is None:
+        async with get_db_connection() as own:
+            return await refuse_attempt(attempt_id, reason, code=code, conn=own)
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""
+            UPDATE order_attempts
+               SET status = 'refused',
+                   failure = %s,
+                   decided_at = COALESCE(decided_at, NOW()),
+                   completed_at = NOW(),
+                   updated_at = NOW()
+             WHERE attempt_id = %s AND status IN ('proposed', 'approved')
+            RETURNING {_COLUMNS}
+            """,
+            (
+                SafeJson({"kind": "policy", "code": code, "message": reason}),
+                attempt_id,
+            ),
+        )
+        return row_as_json(await cur.fetchone())
 
 
 _CONNECTION_CHANGED = {
@@ -873,24 +878,26 @@ async def refuse_attempts_on_fork(
 
 
 async def find_attempt_id(
-    user_id: str, message_id: str, tool_call_id: str
+    user_id: str, message_id: str, tool_call_id: str, *, conn=None
 ) -> str | None:
     """The attempt already written for one call, by the key a proposal
     conflicts on, or None."""
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT attempt_id FROM order_attempts
-                 WHERE user_id = %s AND message_id = %s AND tool_call_id = %s
-                """,
-                (
-                    user_id,
-                    strip_pg_nul_str(message_id),
-                    strip_pg_nul_str(tool_call_id),
-                ),
-            )
-            row = await cur.fetchone()
+    if conn is None:
+        async with get_db_connection() as own:
+            return await find_attempt_id(user_id, message_id, tool_call_id, conn=own)
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT attempt_id FROM order_attempts
+             WHERE user_id = %s AND message_id = %s AND tool_call_id = %s
+            """,
+            (
+                user_id,
+                strip_pg_nul_str(message_id),
+                strip_pg_nul_str(tool_call_id),
+            ),
+        )
+        row = await cur.fetchone()
     return str(row["attempt_id"]) if row else None
 
 

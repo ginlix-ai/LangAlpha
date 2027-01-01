@@ -15,6 +15,12 @@ describe('why an order failed', () => {
     expect(isOwnFailure(failure)).toBe(true);
   });
 
+  it.each([['reason_required', 'reasonRequired'], ['rationale_refused', 'rationaleRefused']])(
+    'names what was missing from its rationale: %s', (code, key) => {
+      const message = 'Refused: The user requires a written reason on every new order. The order was not sent.';
+      expect(text({ kind: 'policy', code, message })).toBe(`${KEY}.${key}`);
+    });
+
   it("is the brokerage's own words for a code spelled like ours", () => {
     const failure = { kind: 'vendor', code: 'not_found', message: 'No such order.' };
     expect(text(failure)).toBe('No such order.');

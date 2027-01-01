@@ -16,6 +16,10 @@ export const FINANCE_SETTINGS = {
     section: 'trading', anchor: TRADING_PERMISSION_ANCHOR, labelKey: 'settings:tradingPermission.title', descKey: 'settings:tradingPermission.desc',
     place: { after: 'connectedApps' },
   },
+  orderRationale: {
+    section: 'trading', anchor: 'order-rationale', labelKey: 'settings:orderRationale.title', descKey: 'settings:orderRationale.desc',
+    place: { after: 'tradingPermission' },
+  },
 } satisfies Record<string, PackSetting>;
 
 /** The Desktop app section's market rows, drawn while the menu bar icon is on, which it is by default. */

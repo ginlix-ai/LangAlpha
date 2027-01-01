@@ -236,6 +236,7 @@ async def _brokerage_marks() -> AsyncIterator[None]:
 
 def _http() -> HttpPart:
     from src.packs.finance.market_layouts import router as market_layouts_router
+    from src.packs.finance.order_rationale_api import router as order_rationale_router
     from src.packs.finance.trading_plan_api import router as trading_plans_router
     from src.server.app.bars import router as bars_router
     from src.server.app.calendar import router as calendar_router
@@ -261,6 +262,7 @@ def _http() -> HttpPart:
             bars_router,  # /api/v1/market-data/bars/* - Protocol-native progressive bars
             trading_permission_router,  # /api/v1/users/me/trading-permission - Order approval level
             trading_plans_router,  # /api/v1/users/me/trading-plans/* - Orders approved ahead
+            order_rationale_router,  # files an order or a plan rested on, and /users/me/past-orders for the agent
             watchlist_router,  # /api/v1/users/me/watchlist/* - Watchlist management
             thread_market_watch_router,  # /api/v1/threads/{id}/market-watch* - A thread's market watch
             portfolio_router,  # /api/v1/users/me/portfolio/* - Portfolio management
@@ -286,6 +288,7 @@ def order_ledger_for_turn(
     thread_id: str,
     run_id: str,
     turn_index: int,
+    runs_in: str | None = None,
 ) -> OrderAttemptLedger | None:
     """The ledger a turn's orders are written to, None without a user.
 
@@ -303,6 +306,7 @@ def order_ledger_for_turn(
         thread_id=thread_id,
         run_id=run_id,
         turn_index=turn_index,
+        runs_in=runs_in,
     )
 
 
@@ -314,6 +318,7 @@ def _turn_inputs(ids: TurnIds) -> Any:
         thread_id=ids.thread_id,
         run_id=ids.run_id,
         turn_index=ids.turn_index,
+        runs_in=ids.runs_in,
     )
 
 

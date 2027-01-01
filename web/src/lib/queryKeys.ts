@@ -612,6 +612,10 @@ export const queryKeys = {
     // The files of a space shared by link, which its rows mark.
     linksAll: ['drive', 'links'],
     links:    (space: string) => [...queryKeys.drive.linksAll, space],
+    // How the files a record kept copies of stand now. Apart from the space,
+    // since one record's can be in several: a change to any reads them again.
+    keptNowAll: ['drive', 'kept-now'],
+    keptNow:  (kind: string, id: string) => [...queryKeys.drive.keptNowAll, kind, id],
     commentCountsAll: ['drive', 'comment-counts'],
     commentCounts: (space: string) => [...queryKeys.drive.commentCountsAll, space],
     // Where an HTML file is framed. Apart from the space's own keys, which a
@@ -674,6 +678,13 @@ export const queryKeys = {
     /** Under the lists: whatever leaves those a row short can add a filter value. */
     facets: () => [...queryKeys.orders.lists(), 'facets'],
     detail: (attemptId: string) => [...queryKeys.orders.all, 'detail', attemptId],
+  },
+  // The copies an order or a trading plan keeps, by digest. Apart from the
+  // orders: the bytes never change, so nothing that moves an order reads them again.
+  keptFiles: {
+    all:     ['kept-files'],
+    content: (kind: string, id: string, sha: string) => [...queryKeys.keptFiles.all, 'content', kind, id, sha],
+    body:    (kind: string, id: string, sha: string, name: string) => [...queryKeys.keptFiles.all, 'body', kind, id, sha, name],
   },
   // One family so a mutation invalidates the list, every run history and the
   // run feed together: pausing or triggering an automation changes all three.

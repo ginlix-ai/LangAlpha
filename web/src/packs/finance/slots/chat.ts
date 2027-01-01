@@ -15,6 +15,7 @@ import { InlineStockScreenerCard } from '../chat/InlineScreenerCard';
 import { InlineSecFilingCard } from '../chat/InlineSecFilingCard';
 import { InlineStockPriceCard } from '../chat/InlineStockPriceCard';
 import { ChartSelectionDeck } from '../chat/ChartSelectionCards';
+import { KEPT_FILE_TAB } from '../orderRationale/keptFileTabName';
 import { PinAppOffer } from '../dashboards/PinAppOffer';
 import { orderWakeups, priceWakeups } from '../chat/wakeupKinds';
 import { TradingPlanCard } from '../tradingPlans/TradingPlanCard';
@@ -53,7 +54,7 @@ const chat: ChatPart = {
     order_receipt: { Inline: OrderReceiptCard, retained: true },
     trading_plan: { Inline: TradingPlanReceipt, retained: true },
   },
-  tabs: { [CHART_TAB]: chartTabView },
+  tabs: { [CHART_TAB]: chartTabView, [KEPT_FILE_TAB]: { width: 'document' } },
   blocks: { [CHART_LAYERS_BLOCK]: chartLayersBlock },
   // The server's kinds of the finance pack (`src/packs/finance/wakeups/`).
   wakeups: { price: priceWakeups, order: orderWakeups },

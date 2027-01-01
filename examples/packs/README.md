@@ -22,6 +22,9 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
   `example.reading_list_changed`.
 - `routes.py`: the list's routes. An add past the list's limit is refused
   with the pack's own code, `example.list_full`.
+- `notes.py`: a file of the user's kept with a page as it was at that moment,
+  a workspace's or the Drive's, through `src/server/pack_api/files.py`. A copy
+  of a file others share opens only while the user still reaches the original.
 - `found_pages.py`: a kind of record a job's code publishes to its outbox,
   `example_page`, a page a script found for the list
   (`job_outbox.publish("example_page", {...})`). The agent part's

@@ -15,6 +15,7 @@ export function DetailOverlay({
   header,
   footer,
   anchor,
+  density = 'reading',
   children,
 }: {
   labelId: string;
@@ -23,6 +24,8 @@ export function DetailOverlay({
   /** Pinned action bar under the scroll body (lifecycle buttons, confirms). */
   footer?: React.ReactNode;
   anchor?: React.ComponentProps<typeof ModalShell>['anchor'];
+  /** `page` while the detail shows a document in place of its fields. */
+  density?: 'reading' | 'page';
   children: React.ReactNode;
 }) {
   return (
@@ -33,7 +36,7 @@ export function DetailOverlay({
       anchor={anchor}
       header={header}
       footer={footer || undefined}
-      density="reading"
+      density={density}
     >
       {children}
     </ModalShell>

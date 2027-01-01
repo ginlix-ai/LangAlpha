@@ -3,12 +3,15 @@ import { tabBody, type FilePanelPart } from '@/packs/slots/filePanel';
 import { ChartTab } from '../chat/ChartTab';
 import { chartTabKind, lastChartSymbol } from '../chat/chartTabKind';
 import { CHART_TAB } from '../chat/chartTabName';
+import { KeptFileTab } from '../orderRationale/KeptFileTab';
+import { keptFileTabKind } from '../orderRationale/keptFileTabKind';
+import { KEPT_FILE_TAB } from '../orderRationale/keptFileTabName';
 import { PinAppOffer } from '../dashboards/PinAppOffer';
 import { PinPageButton } from '../dashboards/PinPageButton';
 
 const filePanel: FilePanelPart = {
-  tabs: { [CHART_TAB]: chartTabKind },
-  bodies: { [CHART_TAB]: tabBody(ChartTab) },
+  tabs: { [CHART_TAB]: chartTabKind, [KEPT_FILE_TAB]: keptFileTabKind },
+  bodies: { [CHART_TAB]: tabBody(ChartTab), [KEPT_FILE_TAB]: tabBody(KeptFileTab) },
   launchers: [
     {
       key: 'chart',

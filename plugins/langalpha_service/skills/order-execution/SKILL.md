@@ -11,6 +11,7 @@ Two kinds of guidance follow. **Rules** hold on every order, paper or live, what
 
 - If the user memory index lists `feedback_order_placing.md`, read it: how this user places orders. Each line in it replaces the matching default below.
 - Read the investor mandate in user memory: sizing and loss limits, instruments allowed, which account. An order outside it needs the user's explicit yes in this conversation.
+- Before you add to, exit or review a position, read why it was opened: `la orders list --symbol <SYMBOL>` gives each past order with its reason, files, plan and changes, and `la orders show <id>` gives one in full, by the id the list shows.
 
 ## Rules
 
@@ -32,6 +33,7 @@ With no saved preference, name your choices in one line beside the order ("DAY l
 - **Session:** regular hours. Outside them, a limit with the brokerage's extended-hours setting.
 - **Time in force:** DAY. GTC when a wakeup or the plan follows the order.
 - **Exit:** the stop and the target decided before the entry. Protect what filled with the brokerage's protective order where it has one (stop, stop-limit, bracket, OCO). Where it has none, set price wakeups at the levels and tell the user they bring you back to act, not an exit placed in advance.
+- **Order rationale:** unless the user turned order rationale off, give each new order its reason in `order_rationale` and attach the files it rests on. Keep a thesis that several orders will rest on as one Drive memo, and attach it to each, or once to the trading plan they go out under: every order then names the version of the memo it was placed on.
 - **Plan file:** after placing, `trades/<SYMBOL>.md` in the workspace: order ids, the thesis in a sentence, the quote and its time, limit and walk-away, the size math, exit levels and protective orders, time in force, wakeup ids. Update it on every fill, change and exit; a wakeup days later reads it after the conversation has been summarized.
 - **Follow-up:** the order wakeup, a deadline for a resting order, price wakeups at the exit levels, and one check-in cadence for the position's horizon, each as below.
 

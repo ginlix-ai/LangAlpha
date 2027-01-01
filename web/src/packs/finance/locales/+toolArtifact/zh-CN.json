@@ -281,6 +281,8 @@
     },
     "orderFailure": {
       "unclearOrder": "订单内容不明确，未发送。",
+      "reasonRequired": "你的设置要求写明理由，这笔订单没有写，未发送。",
+      "rationaleRefused": "订单的理由或文件未能随订单保存，未发送。",
       "accountUnverified": "暂时无法核实账户，订单未发送。",
       "notApproved": "订单没有获得批准，未发送。",
       "executionUnavailable": "订单未能取得发送授权，未发送。",

@@ -17,17 +17,17 @@ async function printed(items: unknown[], flags: [string, true][] = [], show?: st
   return output.mock.calls.flat().join("");
 }
 
-it("prints a plan a line, with where it stands and what is left", async () => {
-  const plan = { name: "Build Apple", status: "active", expired: false, summary: "live buy AAPL (equity); 75 of 100 units left" };
+it("prints a plan a line, with where it stands, its id and what is left", async () => {
+  const plan = { plan_id: "p-1", name: "Build Apple", status: "active", expired: false, summary: "live buy AAPL (equity); 75 of 100 units left" };
   expect(await printed([plan, { ...plan, name: "Old", expired: true }])).toBe(
-    "Build Apple (active): live buy AAPL (equity); 75 of 100 units left\n" +
-    "Old (expired): live buy AAPL (equity); 75 of 100 units left\n",
+    "Build Apple (active, plan_id p-1): live buy AAPL (equity); 75 of 100 units left\n" +
+    "Old (expired, plan_id p-1): live buy AAPL (equity); 75 of 100 units left\n",
   );
 });
 
 it("adds the ones that ended with --all", async () => {
-  const plan = { name: "Old", status: "stopped", expired: false, summary: "live buy AAPL (equity)" };
-  expect(await printed([plan], [["all", true]], "all")).toBe("Old (stopped): live buy AAPL (equity)\n");
+  const plan = { plan_id: "p-1", name: "Old", status: "stopped", expired: false, summary: "live buy AAPL (equity)" };
+  expect(await printed([plan], [["all", true]], "all")).toBe("Old (stopped, plan_id p-1): live buy AAPL (equity)\n");
 });
 
 it("says there are none", async () => {

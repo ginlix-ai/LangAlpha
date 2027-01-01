@@ -141,5 +141,16 @@
       "updated": "Updated {{time}}",
       "more": "+{{count}} more"
     }
+  },
+  "orderRationale": {
+    "title": "Order rationale",
+    "desc": "Why the agent places an order, kept with the order: a short reason and any files behind it.",
+    "off": "Off",
+    "optional": "Optional",
+    "required": "Required",
+    "offDesc": "The agent isn't asked for a reason.",
+    "optionalDesc": "The agent can add one.",
+    "requiredDesc": "A new order without a written reason isn't sent.",
+    "saveFailed": "Couldn't change this setting"
   }
 }

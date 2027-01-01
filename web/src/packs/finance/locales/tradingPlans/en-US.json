@@ -77,7 +77,7 @@
     "loadFailed": "Couldn't load the current limits, so this plan can't be approved yet.",
     "asksFirst": "Orders inside these limits go out without asking you again. Anything else still asks.",
     "reasonPlaceholder": "Reason for rejecting, optional",
-    "edited": "Limits edited by you."
+    "edited": "Written before you changed the limits."
   },
   "form": {
     "symbols": "Symbols",

@@ -438,6 +438,22 @@ async def content(
     return entry, found
 
 
+async def kept_content(space: Space, path: str) -> tuple[Entry, Content]:
+    """``content`` of the file at ``path`` as it is now, for a record that
+    names the version read: a memo's is kept as it stands, so another save in
+    the same sitting starts the next version rather than rewriting this one.
+    A space the caller only reads is left as it is."""
+    entry = await stat(space, path)
+    if entry.is_memo and space.writable:
+        async with changing(space) as tx:
+            entry = await tx.entry(entry.entry_id)
+            await memos.keep_head(tx, entry)
+    # The entry as it was read, whose version the content is: a save may have
+    # landed since.
+    _, found = await content(space, entry_id=entry.entry_id, seq=entry.head_seq)
+    return entry, found
+
+
 #: How long a signed download address works.
 LINK_TTL_S = 300
 

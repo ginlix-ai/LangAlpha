@@ -36,7 +36,7 @@ window.fetch = async (input, init) => {
   });
 };
 
-const NAMESPACES = ['appUpdate', 'automation', 'bots', 'chatView', 'commandPalette', 'computers', 'dashboard', 'drive', 'filePanel', 'intros', 'knowledge', 'mcp', 'models', 'org', 'pageViewer', 'plugins', 'publish', 'settings', 'setup', 'sideChat', 'thisMacFirstRun', 'toolArtifact', 'vault', 'welcome', 'workspaces'];
+const NAMESPACES = ['appUpdate', 'automation', 'bots', 'chatView', 'commandPalette', 'computers', 'dashboard', 'drive', 'filePanel', 'intros', 'knowledge', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'publish', 'settings', 'setup', 'sideChat', 'thisMacFirstRun', 'toolArtifact', 'vault', 'welcome', 'workspaces'];
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 

@@ -17,6 +17,7 @@ from src.server.pack_api.mcp_catalog import bump_user_versions
 from src.server.services.brokerage_capabilities import OrderMode
 from src.server.services.trading_permission import (
     REAL_MONEY_MODES,
+    RationaleRule,
     TradingLevels,
     TradingPermission,
     agreement_stamp,
@@ -25,7 +26,10 @@ from src.server.services.trading_permission import (
 
 logger = logging.getLogger(__name__)
 
-_STORED = "SELECT level, agreement_version, paper_level, agreed_at, updated_at FROM trading_permissions WHERE user_id = %s"
+_COLUMNS = (
+    "level, agreement_version, paper_level, rationale_rule, paper_rationale_rule, agreed_at, updated_at"
+)
+_STORED = f"SELECT {_COLUMNS} FROM trading_permissions WHERE user_id = %s"
 
 
 async def get_trading_permission_row(
@@ -56,6 +60,8 @@ def _as_catalog(row: dict[str, Any] | None) -> dict[str, Any]:
         "trading_level": row["level"] if row else None,
         "trading_agreement_version": row["agreement_version"] if row else None,
         "trading_paper_level": row["paper_level"] if row else None,
+        "trading_rationale_rule": row["rationale_rule"] if row else None,
+        "trading_paper_rationale_rule": row["paper_rationale_rule"] if row else None,
     }
 
 
@@ -79,8 +85,10 @@ async def set_trading_permission(
     *,
     live: TradingPermission | None = None,
     paper: TradingPermission | None = None,
+    live_rationale: RationaleRule | None = None,
+    paper_rationale: RationaleRule | None = None,
 ) -> tuple[dict[str, Any], TradingLevels]:
-    """Store the levels given, record the change, and re-resolve every
+    """Store what is given, record a change of level, and re-resolve every
     workspace's tools. Returns the row and the levels it replaced.
 
     The version bump is what carries the change into a turn: each workspace's
@@ -109,35 +117,42 @@ async def set_trading_permission(
                 accepted = stored["agreement_version"] if stored else None
             simulated = paper.value if paper else (stored["paper_level"] if stored else None)
             await cur.execute(
-                """
+                f"""
                 INSERT INTO trading_permissions
-                    (user_id, level, agreement_version, paper_level, agreed_at, updated_at)
-                VALUES (%(user_id)s, %(level)s, %(version)s, %(paper)s,
-                        CASE WHEN %(version)s::int IS NULL THEN NULL ELSE NOW() END,
+                    (user_id, level, agreement_version, paper_level, rationale_rule,
+                     paper_rationale_rule, agreed_at, updated_at)
+                VALUES (%(user_id)s, %(level)s, %(version)s, %(paper)s, %(rationale)s,
+                        %(paper_rationale)s, CASE WHEN %(version)s::int IS NULL THEN NULL ELSE NOW() END,
                         NOW())
                 ON CONFLICT (user_id) DO UPDATE SET
                     level = EXCLUDED.level,
                     agreement_version = EXCLUDED.agreement_version,
                     paper_level = EXCLUDED.paper_level,
+                    rationale_rule = COALESCE(EXCLUDED.rationale_rule, trading_permissions.rationale_rule),
+                    paper_rationale_rule = COALESCE(
+                        EXCLUDED.paper_rationale_rule, trading_permissions.paper_rationale_rule),
                     agreed_at = CASE WHEN %(chose_live)s THEN EXCLUDED.agreed_at
                                      ELSE trading_permissions.agreed_at END,
                     updated_at = NOW()
-                RETURNING level, agreement_version, paper_level, agreed_at, updated_at
+                RETURNING {_COLUMNS}
                 """,
                 {
                     "user_id": user_id,
                     "level": level.value,
                     "version": accepted,
                     "paper": simulated,
+                    "rationale": live_rationale.value if live_rationale else None,
+                    "paper_rationale": paper_rationale.value if paper_rationale else None,
                     "chose_live": live is not None,
                 },
             )
             row = await cur.fetchone()
-            await cur.execute(
-                "INSERT INTO trading_permission_events "
-                "(user_id, level, agreement_version, paper_level) VALUES (%s, %s, %s, %s)",
-                (user_id, level.value, accepted, simulated),
-            )
+            if live is not None or paper is not None:
+                await cur.execute(
+                    "INSERT INTO trading_permission_events "
+                    "(user_id, level, agreement_version, paper_level) VALUES (%s, %s, %s, %s)",
+                    (user_id, level.value, accepted, simulated),
+                )
             # Before the bump: a connection's approval switch takes the
             # approval lock before its own bump, so with one order neither
             # write holds a workspace row while waiting on the other's lock.

@@ -126,12 +126,29 @@ async def test_only_focus_the_original_placement_turn(users, attempt, history_th
     await check(None)
 
 
+@pytest.mark.parametrize("leg", [
+    {"symbol": "AAPL", "strike_price": "180"},
+    {"code": "US.AAPL260116C00150000"},
+    {"code": "US.AAPL"},
+])
+async def test_a_ticker_finds_the_combos_on_it(users, attempt, leg):
+    """A combo names no ticker of its own, only its legs do, each in its
+    vendor's words."""
+    combo = await attempt(
+        "place", "working", order={"instrument": {"kind": "combo", "legs": [leg, {"option_id": "x"}]}}
+    )
+    await attempt("place", "working", vendor_id="8", order={"instrument": {"kind": "combo", "strategy": "oco"}})
+    assert [o.attempt_id for o in await _listed(users[0], symbol="AAPL")] == [combo]
+    assert await _listed(users[0], symbol="AAP") == []
+
+
 async def test_an_order_changed_and_filled_is_one_filled_row(users, attempt):
     """The reconciler settles a replace and a confirm to the order's own state."""
     placed = await attempt("place", "filled", days_ago=2)
     change = await attempt(
         "replace", "filled", days_ago=1, parent_attempt_id=placed,
         order={"target_ref": "9", "qty": "12", "limit_price": "175"},
+        plan=Json({"plan_id": str(uuid.uuid4()), "name": "Ladder"}),
     )
     await attempt("confirm", "filled", parent_attempt_id=change, order={"target_ref": "token"})
 
@@ -139,6 +156,7 @@ async def test_an_order_changed_and_filled_is_one_filled_row(users, attempt):
     assert order.attempt_id == placed
     assert [(a.attempt_id, a.action) for a in order.amendments] == [(change, "replace")]
     assert order.amendments[0].order.limit_price == "175"
+    assert order.amendments[0].plan.name == "Ladder"
     # The filters are asked of orders too.
     assert [o.attempt_id for o in await _listed(users[0], state="filled")] == [placed]
     assert await _listed(users[0], state="open") == []

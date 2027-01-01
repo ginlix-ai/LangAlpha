@@ -63,6 +63,13 @@
   font-family: var(--term-words);
   overflow-wrap: anywhere;
 }
+.order-term-file {
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--color-term-edge);
+}
+.order-term-file:hover { text-decoration-color: currentColor; }
 .order-term-failure {
   display: flex;
   gap: 0.375rem;

@@ -17,6 +17,7 @@ from src.config.env import EGRESS_RELAY_SECRET, PUBLIC_APP_URL
 from src.server.services.brokerage_capabilities import OrderMode
 from src.server.services.trading_permission import (
     REAL_MONEY_MODES,
+    RationaleRule,
     TradingLevels,
     TradingPermission,
 )
@@ -40,6 +41,10 @@ class TradingRule:
     #: The level for simulated accounts, None where it says nothing the agent
     #: needs: no paper order tool, or paper orders going out unasked.
     paper: TradingPermission | None = None
+    #: Whether orders say what they rest on, None for a mode no order tool
+    #: here has.
+    rationale: RationaleRule | None = None
+    paper_rationale: RationaleRule | None = None
 
 
 def trading_rule(resolved: ResolvedMCP | None) -> TradingRule | None:
@@ -67,12 +72,20 @@ def trading_rule(resolved: ResolvedMCP | None) -> TradingRule | None:
                 asking.add(server)
     if levels is None:
         return None
-    paper = levels.paper if OrderMode.PAPER in modes and levels.paper.asks else None
-    if paper is None and not modes.intersection(REAL_MONEY_MODES):
+    real = bool(modes.intersection(REAL_MONEY_MODES))
+    simulated = OrderMode.PAPER in modes
+    paper = levels.paper if simulated and levels.paper.asks else None
+    if paper is None and not real and levels.paper_rationale is RationaleRule.OPTIONAL:
         return None
     # A level that asks about every order names no one brokerage.
     lets_out = levels.live.needs_agreement
-    return TradingRule(levels.live, tuple(sorted(asking)) if lets_out else (), paper)
+    return TradingRule(
+        levels.live,
+        tuple(sorted(asking)) if lets_out else (),
+        paper,
+        rationale=levels.live_rationale if real else None,
+        paper_rationale=levels.paper_rationale if simulated else None,
+    )
 
 
 def with_trading_rule(
@@ -103,4 +116,8 @@ def profile_keys(rule: TradingRule | None) -> dict[str, Any]:
         keys["trading_paper_permission"] = rule.paper.value
     if rule.asks_on:
         keys["trading_asks_on"] = list(rule.asks_on)
+    if rule.rationale is not None:
+        keys["trading_rationale"] = rule.rationale.value
+    if rule.paper_rationale is not None:
+        keys["trading_paper_rationale"] = rule.paper_rationale.value
     return keys

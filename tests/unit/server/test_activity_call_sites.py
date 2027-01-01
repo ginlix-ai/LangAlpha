@@ -268,7 +268,7 @@ async def test_the_trading_permission_change_is_recorded_from_and_to(insert, mon
     monkeypatch.setattr(
         trading_permission, "set_trading_permission",
         AsyncMock(return_value=(
-            {"level": "no_trading", "agreement_version": None, "paper_level": None,
+            {"level": "no_trading", "agreement_version": None, "paper_level": None, "rationale_rule": None, "paper_rationale_rule": None,
              "agreed_at": None, "updated_at": None},
             TradingLevels(),
         )),
@@ -302,7 +302,7 @@ async def test_a_trading_permission_set_to_what_it_was_records_nothing(
     monkeypatch.setattr(
         trading_permission, "set_trading_permission",
         AsyncMock(return_value=(
-            {"level": level.value, "agreement_version": None, "paper_level": None,
+            {"level": level.value, "agreement_version": None, "paper_level": None, "rationale_rule": None, "paper_rationale_rule": None,
              "agreed_at": None, "updated_at": None},
             TradingLevels(live=level),
         )),

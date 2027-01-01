@@ -31,7 +31,14 @@ from src.packs.finance.order_governance import (
     calls_to,
     preapproved_servers,
 )
-from src.packs.finance.trading_plans import PlanStatus, PlanTerms, in_words
+from src.packs.finance import order_rationale
+from src.packs.finance.trading_plans import (
+    PlanStatus,
+    PlanTerms,
+    asked_short,
+    in_words,
+    was_edited,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +77,19 @@ class ProposedPlan(PlanTerms):
     )
 
 
+class ProposedPlanWithFiles(ProposedPlan):
+    """The same, as offered where this server can keep files."""
+
+    files: order_rationale.FilePaths = Field(
+        default=[],
+        description=(
+            f"Paths of the files the plan rests on, at most {order_rationale.FILES_MAX}: workspace "
+            "files, or Drive files under `.agents/drive/`. Each is copied as it is now, and "
+            "orders sent under the plan show them too."
+        ),
+    )
+
+
 #: The arguments that take null for "no limit" and have to say so.
 _LIMITS = frozenset(
     name for name, field in PlanTerms.model_fields.items() if field.is_required()
@@ -92,21 +112,8 @@ def plan_view(row: Mapping[str, Any]) -> dict[str, Any]:
         "status": row["status"],
         "terms": dict(row["terms"]),
         "asked_short": asked_short(row),
+        "files": list(row.get("files") or ()),
     }
-
-
-def asked_short(row: Mapping[str, Any]) -> bool:
-    """Whether the agent asked for short sales, which the user alone turns on."""
-    return bool(row["proposed_terms"].get("allow_short"))
-
-
-def was_edited(row: Mapping[str, Any]) -> bool:
-    """Whether the user changed the limits, which leaves ``reason`` telling of
-    others. Leaving short sales off is an answer, not a change."""
-    asked, holds = row["proposed_terms"], row["terms"]
-    if asked_short(row):
-        asked, holds = ({**t, "allow_short": None} for t in (asked, holds))
-    return asked != holds
 
 
 def problems(error: ValidationError) -> str:
@@ -137,11 +144,15 @@ class TradingPlanGate(AgentMiddleware):
         workspace_id: str | None,
         thread_id: str | None,
         run_id: str | None,
+        runs_in: str | None = None,
     ) -> None:
+        from src.server.pack_api.files import keeps_files
+
         self._user_id = user_id
         self._workspace_id = workspace_id
         self._thread_id = thread_id
         self._run_id = run_id
+        self._runs_in = runs_in
         self._brokerages = preapproved_servers(tools)
         # Offered only where a plan could let an order out.
         self.tools = [
@@ -149,7 +160,7 @@ class TradingPlanGate(AgentMiddleware):
                 coroutine=_runs_in_the_gate,
                 name=PROPOSE,
                 description=PROPOSE_DOC,
-                args_schema=ProposedPlan,
+                args_schema=ProposedPlanWithFiles if keeps_files() else ProposedPlan,
             ),
         ] if self._brokerages else []
 
@@ -194,14 +205,22 @@ class TradingPlanGate(AgentMiddleware):
                 "Error: this call could not be recorded, so the plan was not proposed."
             )
         try:
-            sent = ProposedPlan.model_validate(call_args(call, _TEXT_ARGS))
+            sent = ProposedPlanWithFiles.model_validate(call_args(call, _TEXT_ARGS))
         except ValidationError as error:
             return f"Error: {problems(error)}. The plan was not proposed."
-        terms = PlanTerms.model_validate(sent.model_dump(exclude={"name", "reason"}))
+        terms = PlanTerms.model_validate(sent.model_dump(exclude={"name", "reason", "files"}))
         found = await db.find_plan(self._user_id, message.id, call["id"])
         if found is None and (problem := await self._problem(terms)):
             return f"Error: {problem} The plan was not proposed."
-        return found or await db.propose_plan(
+        if found is not None:
+            return found
+        try:
+            files = await order_rationale.keep_files(
+                self._user_id, self._workspace_id, sent.files, runs_in=self._runs_in
+            )
+        except order_rationale.Refused as refused:
+            return f"Error: files: {refused}. The plan was not proposed."
+        return await db.propose_plan(
             user_id=self._user_id,
             message_id=message.id,
             tool_call_id=call["id"],
@@ -211,6 +230,7 @@ class TradingPlanGate(AgentMiddleware):
             workspace_id=self._workspace_id,
             thread_id=self._thread_id,
             run_id=self._run_id,
+            files=files,
         )
 
     async def _problem(self, terms: PlanTerms) -> str | None:
@@ -373,7 +393,10 @@ def _verdict(
             if was_edited(row)
             else ""
         )
-        text = f'The user approved the trading plan "{name}".{edited} In force: {in_words(terms)}.{said}'
+        text = (
+            f'The user approved the trading plan "{name}" (plan_id {row["plan_id"]}).{edited}'
+            f" In force: {in_words(terms)}.{said}"
+        )
     elif status == PlanStatus.REJECTED:
         text = f'The user rejected the trading plan "{name}".{said}'
     else:

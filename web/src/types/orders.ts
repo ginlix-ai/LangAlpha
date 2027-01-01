@@ -133,6 +133,42 @@ export interface OrderPlan {
   miss?: { code: string; params?: Record<string, string> } | null;
 }
 
+/** A file an order or a plan rested on, as it was when it was attached.
+ *  `sha256` names the copy kept of it; the rest is where it came from. */
+export interface OrderFile {
+  name: string;
+  mime_type: string;
+  size: number;
+  sha256: string;
+  saved_at: string;
+  source: 'drive' | 'workspace';
+  path: string;
+  workspace_id?: string | null;
+  space_id?: string | null;
+  entry_id?: string | null;
+  /** The Drive's version of it, which a reader is told of only for a memo. */
+  seq?: number | null;
+  memo?: boolean;
+}
+
+/** The plan an order followed, as the plan stood. Whether it let the order
+ *  out is `OrderPlan`'s to say. */
+export interface OrderRationalePlan {
+  plan_id: string;
+  name: string;
+  reason: string;
+  /** The user changed the limits after the agent wrote `reason`. */
+  edited?: boolean;
+  files?: OrderFile[];
+}
+
+/** What an order rested on, written with it and never changed. */
+export interface OrderRationale {
+  reason?: string | null;
+  files?: OrderFile[];
+  plan?: OrderRationalePlan | null;
+}
+
 /** Why an attempt ended anywhere but at a fill. `kind` says whose fault it
  *  was (vendor, policy, transport); `code` is the vendor's own, when it sent one. */
 export interface OrderFailure {

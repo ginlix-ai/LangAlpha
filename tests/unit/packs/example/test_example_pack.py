@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from psycopg.pq import TransactionStatus
+from fastapi import Response
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
@@ -26,7 +27,7 @@ from harness.agent.tools.command_handoff import take_job_outbox
 from harness.core.sandbox.jobs.protocol import Outbox
 from harness.core.sandbox.livefs_mount import CallContext
 from src.packs import TurnIds, turn_inputs
-from src.packs.example import reading_list
+from src.packs.example import notes, reading_list
 from src.packs.example.agent import AGENT
 from src.packs.example.routes import router
 from src.packs.example.tool import NAME, make_add_reading_item
@@ -36,6 +37,7 @@ from src.server.agent_files import db_json_route
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.agent_files.user_data import UserDataBackend
 from src.server.ports.thread_lifecycle_feed import EVENT_VERSION
+from src.server.pack_api.files import NotRead, StoreUnreachable
 from src.server.services import pack_feed
 from src.server.services.commands import outbox as command_outbox
 from src.server.services.profile_files import profile_files
@@ -95,7 +97,7 @@ def _profile() -> UserDataBackend:
 
 def _client() -> AsyncClient:
     return AsyncClient(
-        transport=ASGITransport(app=create_test_app(router)), base_url="http://test"
+        transport=ASGITransport(app=create_test_app(router, notes.router)), base_url="http://test"
     )
 
 
@@ -188,6 +190,41 @@ async def test_the_route_refuses_an_address_that_is_not_a_web_page(store, publis
     assert refused.status_code == 400
     assert await reading_list.list_items(USER) == []
     published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_note_opens_as_it_was_kept_while_its_place_is_still_shared(store, monkeypatch):
+    await _put(store, GONE, "2026-01-01T00:00:00+00:00")
+    kept: dict[str, bytes] = {}
+    file = SimpleNamespace(name="a.md", mime_type="text/markdown", content=b"as it was")
+    copy = SimpleNamespace(
+        file=file, shared=True, drive=SimpleNamespace(space_id="s1", workspace_id=None)
+    )
+
+    async def keep(pack, user_id, content, mime_type):
+        kept["sha"] = content
+        return "sha"
+
+    async def opened(pack, user_id, sha256, **_):
+        return Response(kept[sha256])
+
+    reaches = AsyncMock(return_value=True)
+    monkeypatch.setattr(notes, "files", SimpleNamespace(
+        keeps_files=lambda: True, copies_for=AsyncMock(return_value=[copy]), keep_file=keep,
+        kept_file=opened, still_reaches=reaches, NotRead=NotRead, StoreUnreachable=StoreUnreachable,
+    ))
+    path = f"/api/v1/example/reading-list/{GONE}/note"
+    async with _client() as client:
+        none = await client.get(path)
+        put = await client.put(path, json={"workspace_id": "w1", "path": "a.md"})
+        file.content = b"changed since"
+        read = await client.get(path)
+        reaches.return_value = False
+        closed = await client.get(path)
+    assert (none.status_code, put.json()) == (404, {"name": "a.md", "size": 9})
+    assert (read.content, closed.status_code) == (b"as it was", 403)
+    reaches.assert_awaited_with(USER, space_id="s1", workspace_id=None)
 
 
 @pytest.mark.pack("example")

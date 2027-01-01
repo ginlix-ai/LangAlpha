@@ -127,13 +127,34 @@ def effective_paper_permission(level: object) -> TradingPermission:
         return TradingPermission.APPROVE_EACH
 
 
+class RationaleRule(str, Enum):
+    """Whether an order says what it rests on."""
+
+    #: The agent is told to leave it out, and one it sends is dropped.
+    OFF = "off"
+    OPTIONAL = "optional"
+    #: A new order without a written reason is not sent.
+    REQUIRED = "required"
+
+
+def rationale_rule(stored: object) -> RationaleRule:
+    """The rule a stored row holds: optional until one is chosen, and for a
+    word this build cannot read."""
+    try:
+        return RationaleRule(stored)
+    except ValueError:
+        return RationaleRule.OPTIONAL
+
+
 @dataclass(frozen=True)
 class TradingLevels:
     """A user's standing under the scheme: a level for real money and one for
-    simulated accounts."""
+    simulated accounts, and what each asks an order to be written up with."""
 
     live: TradingPermission = DEFAULT_TRADING_PERMISSION
     paper: TradingPermission = DEFAULT_PAPER_PERMISSION
+    live_rationale: RationaleRule = RationaleRule.OPTIONAL
+    paper_rationale: RationaleRule = RationaleRule.OPTIONAL
 
     @property
     def value(self) -> str:
@@ -144,6 +165,10 @@ class TradingLevels:
         """The level that speaks for ``mode``: only an order known to be
         simulated goes by the paper one."""
         return self.paper if mode == OrderMode.PAPER else self.live
+
+    def rationale_of(self, mode: object) -> RationaleRule:
+        """The rationale rule for ``mode``, split as ``of`` splits the levels."""
+        return self.paper_rationale if mode == OrderMode.PAPER else self.live_rationale
 
 
 #: Every order mode, in the order a connection's switches are offered.
@@ -167,6 +192,8 @@ def level_of(row: Mapping[str, object] | None) -> TradingLevels:
             row.get("trading_level"), row.get("trading_agreement_version")
         ),
         paper=effective_paper_permission(row.get("trading_paper_level")),
+        live_rationale=rationale_rule(row.get("trading_rationale_rule")),
+        paper_rationale=rationale_rule(row.get("trading_paper_rationale_rule")),
     )
 
 

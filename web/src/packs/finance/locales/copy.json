@@ -9,5 +9,5 @@
   "__PACK_COPY_SHARE_PAGE__": ["marketView"],
   "__PACK_COPY_SHARED_CHAT__": ["customDashboard", "dashboard", "orders", "tradingPlans"],
   "__PACK_COPY_TAB_EMBED__": ["customDashboard", "dashboard", "marketView"],
-  "__PACK_COPY_THREAD_GALLERY__": ["customDashboard", "dashboard", "marketView"]
+  "__PACK_COPY_THREAD_GALLERY__": ["customDashboard", "dashboard", "marketView", "orders"]
 }

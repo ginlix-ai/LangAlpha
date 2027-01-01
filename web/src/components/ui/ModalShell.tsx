@@ -90,6 +90,13 @@ const DENSITY = {
     body: 'pt-5 pb-5 gap-5',
     footer: 'pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
   },
+  /** One document, edge to edge: the viewer drawn as the body has its own
+   *  padding and scroll. At the side the panel widens to a page's width. */
+  page: {
+    x: 'px-6',
+    body: 'px-0',
+    footer: 'pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
+  },
 } as const;
 
 const NOOP = () => {};
@@ -154,7 +161,7 @@ export function ModalShell({
   /** Defaults to the shell layer, one step higher when `stacked`, so a shell
    *  opened over another sits on top of it without saying so. */
   zIndex?: number;
-  /** How roomy the panel sits: a form, or a detail overlay's reading rhythm. */
+  /** How roomy the panel sits: a form, a detail overlay's reading rhythm, or a document. */
   density?: keyof typeof DENSITY;
   /**
    * Another shell is open over this one. The panel fades out and goes inert
@@ -171,8 +178,8 @@ export function ModalShell({
    * Where the panel sits on a desktop screen. `center` opens in the middle,
    * `top` where a tall one would (`topEdge`), for one that opens small and fills. `side`
    * is a full-height panel on the right edge, for one item of a list or for a
-   * form with no limit to its length (DESIGN.md § Dialogs): 26rem, or 32 when
-   * `width` is `wide`. A phone gets the bottom sheet whichever is asked.
+   * form with no limit to its length (DESIGN.md § Dialogs): 26rem, 32 when
+   * `width` is `wide`, or a page's 56 at `density` `page`. A phone gets the bottom sheet whichever is asked.
    */
   anchor?: 'center' | 'top' | 'side';
   /**
@@ -340,7 +347,12 @@ export function ModalShell({
         // by focus, which would slide the header out of a pinned panel.
         className={cn(
           'relative w-full flex flex-col overflow-clip',
-          side ? (width === 'wide' ? 'max-w-[32rem]' : 'max-w-[26rem]') : WIDTH[width],
+          side
+            ? cn(
+                'transition-[max-width] duration-enter motion-reduce:transition-none',
+                density === 'page' ? 'max-w-[56rem]' : width === 'wide' ? 'max-w-[32rem]' : 'max-w-[26rem]',
+              )
+            : WIDTH[width],
           place.corners,
         )}
         // The open card styles float it on the page's ground inside their
@@ -364,6 +376,8 @@ export function ModalShell({
           className={cn('flex flex-col', side && 'h-full')}
           style={{
             maxHeight: held?.maxHeight ?? place.maxHeight,
+            // A viewer fills the box it is given, so it is given the tallest.
+            ...(density === 'page' && !side ? { height: place.maxHeight } : {}),
             // Not shrunk to the panel, whose height is read off this box:
             // as a flex item it would settle wherever the panel was.
             ...(fixedHeight ? { height: fixedHeight, flexShrink: 0 } : {}),

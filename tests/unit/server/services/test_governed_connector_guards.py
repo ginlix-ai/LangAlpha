@@ -177,7 +177,7 @@ class _Rows:
         return dict(self.row)
 
     async def refuse_attempt(
-        self, attempt_id: str, reason: str, *, code: str | None = None
+        self, attempt_id: str, reason: str, *, code: str | None = None, conn: Any = None
     ) -> dict[str, Any] | None:
         self.refused.append((attempt_id, reason))
         self.row.update(status="refused", failure={"kind": "policy", "code": code, "message": reason})

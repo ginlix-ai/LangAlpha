@@ -57,6 +57,11 @@ class _Request:
         self.tool_call = {"id": call_id, "name": name, "args": dict(ARGS)}
         self.state = state
 
+    def override(self, *, tool_call):
+        other = _Request(state=self.state)
+        other.tool_call = tool_call
+        return other
+
 
 def _state(
     call_id: str = "call-1", name: str = TOOL_NAME, message_id: str | None = "msg-1"
@@ -84,13 +89,15 @@ class _FakeLedger:
         self.completed: list[tuple[str, ToolMessage]] = []
         self.declined: list[tuple[str, ...]] = []
         self.proposed_args: list[dict] = []
+        self.proposed_rationales: list[object] = []
         self.note: str | None = None
         self._n = 0
 
     async def propose(
-        self, message_id, tool_call_id, tool_name, stamp, args
+        self, message_id, tool_call_id, tool_name, stamp, args, rationale=None
     ) -> Proposed:
         self.proposed_args.append(dict(args))
+        self.proposed_rationales.append(rationale)
         key = (message_id, tool_call_id)
         attempt_id = self.attempts.get(key)
         if attempt_id is None:
@@ -593,3 +600,53 @@ async def test_an_argument_the_order_tool_declares_as_text_is_proposed_as_text(m
     await mw.aafter_model(state, None)
 
     assert ledger.proposed_args[0]["legs"] == '[{"side": "buy"}]'
+
+
+# -- what an order rests on --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_two_calls_with_one_id_each_keep_their_own_reason():
+    ledger = _FakeLedger(approval_required=False)
+    state = _state()
+    call = state["messages"][-1].tool_calls[0]
+    rationale = {"reason": "For the second."}
+    state["messages"][-1].tool_calls.append(
+        {**call, "args": {**call["args"], "order_rationale": rationale}}
+    )
+    await OrderGovernanceMiddleware(ledger, [_tool()]).aafter_model(state, None)
+    assert ledger.proposed_rationales == [None, rationale]
+
+
+@pytest.mark.asyncio
+async def test_what_an_order_rests_on_never_reaches_the_brokerage(monkeypatch):
+    """The argument is ours: the ledger hears it, and what is shown, hashed and
+    sent is the order without it."""
+    ledger = _FakeLedger()
+    mw = OrderGovernanceMiddleware(ledger, [_tool()])
+    raised = _answer(monkeypatch, {"order_decisions": {"att-1": {"type": "approve"}}})
+    rationale = {"reason": "Trim before earnings.", "files": ["notes.md"]}
+    state = _state()
+    call = state["messages"][-1].tool_calls[0]
+    order = dict(call["args"])
+    call["args"] = {**order, "order_rationale": rationale}
+
+    out = await mw.aafter_model(state, None)
+
+    assert ledger.proposed_args == [order]
+    assert ledger.proposed_rationales == [rationale]
+    assert raised[0]["action_requests"][0]["args"] == order
+    # The message keeps the call as the model made it.
+    assert out["messages"][0].tool_calls[0]["args"]["order_rationale"] == rationale
+
+    sent = []
+
+    async def handler(request):
+        sent.append(request.tool_call["args"])
+        return ToolMessage(content="{}", tool_call_id=request.tool_call["id"])
+
+    request = _Request()
+    request.tool_call = {**request.tool_call, "args": {**order, "order_rationale": rationale}}
+    await mw.awrap_tool_call(request, handler)
+
+    assert sent == [order]

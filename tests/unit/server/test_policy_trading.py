@@ -253,6 +253,8 @@ def _row(level: TradingPermission | None):
         "level": level.value,
         "agreement_version": TRADING_AGREEMENT_VERSION,
         "paper_level": None,
+        "rationale_rule": None,
+        "paper_rationale_rule": None,
         "agreed_at": None,
         "updated_at": None,
     }

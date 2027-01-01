@@ -26,6 +26,7 @@ from src.server.database.shared_workspaces import SharedRow
 from src.server.services.shared_workspaces.access import Access, Seat, SharedAccess
 from src.server.services.thread_posts import files as post_files
 from src.server.services.thread_posts import placing
+from src.server.services import file_copies
 from src.server.services.thread_posts import bot_copies, history, service, stored_files
 
 from tests.unit.server.thread_rows import thread_row
@@ -87,12 +88,12 @@ def workspace_files():
         b"sk-live-SECRET1234567890", b"[REDACTED]"
     )
     with (
-        patch.object(stored_files, "snapshot_reader", reader),
-        patch.object(stored_files.ThreadFolderGate, "of", MagicMock(return_value=gate)),
+        patch.object(file_copies, "snapshot_reader", reader),
+        patch.object(file_copies.ThreadFolderGate, "of", MagicMock(return_value=gate)),
         patch.object(stored_files, "reached_workspace_on_computer",
                      AsyncMock(return_value=(WORKSPACE, Access("shared-x")))),
-        patch.object(stored_files, "get_redactor", MagicMock(return_value=redactor)),
-        patch.object(stored_files, "get_vault_secrets_for_redaction", AsyncMock(return_value={})),
+        patch.object(file_copies, "get_redactor", MagicMock(return_value=redactor)),
+        patch.object(file_copies, "get_vault_secrets_for_redaction", AsyncMock(return_value={})),
     ):
         yield SimpleNamespace(files=files, reader=reader)
 

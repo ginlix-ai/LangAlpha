@@ -122,6 +122,9 @@ class TurnIds:
     thread_id: str
     run_id: str
     turn_index: int
+    #: The workspace whose folder the turn works in, where that is not its
+    #: own: Home's stand-in.
+    runs_in: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

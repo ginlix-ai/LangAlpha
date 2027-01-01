@@ -78,6 +78,12 @@ const folders = ['Reports', '研究笔记', 'Models', 'Earnings calls', 'Data', 
   ...driveFile, id: `f-${i}`, path: name, name, kind: 'folder' as const, size: null, version: null,
 }));
 
+/** A memo an order kept, changed in the Drive since. */
+export const keptFile = {
+  name: driveFile.name.replace(/\.[^.]+$/, '.md'), mime_type: 'text/markdown', size: 6144, sha256: 'a1', saved_at: NOW,
+  source: 'drive' as const, path: driveFile.path, space_id: 's-me', entry_id: driveFile.id, seq: 3, memo: true,
+};
+
 /** What `driveFile` was published as, its title as long as one goes. */
 export const publishedEntry = {
   root_entry_id: 'k-e-1', path: driveFile.name, kind: 'file' as const, memo: false,
@@ -140,6 +146,8 @@ const ANSWERS: [RegExp, unknown][] = [
   [/\/reports\/config$/, { enabled: true }],
   [/\/vault\/.*preview$/, { secrets: Array.from({ length: 24 }, (_, i) => ({ name: `RESEARCH_API_KEY_${i + 1}`, exists: i < 5 })), skipped: [{ line: 3, reason: 'no_name' }, { line: 9, reason: 'empty' }], remaining_slots: 10 }],
   [/\/vault\/secrets$/, { secrets: [] }],
+  [/\/orders\/[^/]+\/files$/, { items: [{ space_id: 's-me', entry_id: driveFile.id, path: driveFile.path, seq: 12 }] }],
+  [/\/orders\/[^/]+\/files\/a1$/, Array.from({ length: 40 }, (_, i) => `${i + 1}. Where capacity is tight, and who has pricing power. 哪些环节供应偏紧、谁有定价权。`).join(' ')],
   [/\/cli\/approvals$/, { approvals: [] }],
 ];
 

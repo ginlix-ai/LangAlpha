@@ -13,7 +13,8 @@ import type { ThreadPost, ThreadPostFile } from '@/types/bots';
 import type { FileTab } from '../../filePanel/useFileTabs';
 import { GroupChatPanelContext, type GroupChatPanelHost } from '../groupChatPanel';
 import PostFileTabBody from '../PostFileTabBody';
-import { postFileMode, saveFailure } from '../postFileBody';
+import { heldFileMode } from '../../filePanel/heldFile';
+import { saveFailure } from '../postFileBody';
 
 const api = vi.hoisted(() => ({
   getPostFileLink: vi.fn(),
@@ -184,11 +185,11 @@ describe('a post file tab', () => {
 
 describe('how a post file is read', () => {
   it('reads text by name only where its type does not say otherwise', () => {
-    expect(postFileMode(file('a.md', 'text/markdown'))).toBe('text');
-    expect(postFileMode(file('a.md', ''))).toBe('text');
-    expect(postFileMode(file('a.md', 'application/zip'))).toBe('none');
-    expect(postFileMode(file('a.pdf', 'application/pdf'))).toBe('buffer');
-    expect(postFileMode(file('a.html', 'text/html'))).toBe('html');
+    expect(heldFileMode(file('a.md', 'text/markdown'))).toBe('text');
+    expect(heldFileMode(file('a.md', ''))).toBe('text');
+    expect(heldFileMode(file('a.md', 'application/zip'))).toBe('none');
+    expect(heldFileMode(file('a.pdf', 'application/pdf'))).toBe('buffer');
+    expect(heldFileMode(file('a.html', 'text/html'))).toBe('html');
   });
 
   it('words a save refusal by the computer first, then the server\'s sentence', () => {
