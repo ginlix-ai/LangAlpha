@@ -23,10 +23,8 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from httpx import ASGITransport, AsyncClient
 
 def _loopback_bindable() -> bool:
     import socket
@@ -450,44 +448,14 @@ def pin_chat_limit(app: FastAPI, result) -> None:
     app.dependency_overrides[chat_limiter] = lambda: limit
 
 
-@pytest_asyncio.fixture
-async def app_client():
-    """
-    httpx.AsyncClient wrapping a test FastAPI app with all routers.
-
-    Auth is bypassed. No real DB/Redis connections.
-    """
-    from src.server.app.workspaces import router as workspaces_router
-
-    app = create_test_app(workspaces_router)
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        yield client
-
-
 # ---------------------------------------------------------------------------
 # Service mocks
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture
-def mock_workspace_manager():
-    """AsyncMock of WorkspaceManager with common methods."""
-    manager = AsyncMock()
-    manager.create_workspace = AsyncMock()
-    manager.get_session = AsyncMock()
-    manager.delete_workspace = AsyncMock()
-    manager.start_workspace = AsyncMock()
-    manager.archive_workspace = AsyncMock()
-    manager.shutdown = AsyncMock()
-    return manager
-
-
-@pytest.fixture
 def mock_computer_manager():
-    """AsyncMock of ComputerManager, with the surface the computer routes call.
+    """AsyncMock of ComputerManager.
 
     The router imports the manager inside each handler, so a test patches
     ``src.server.app.computers._computer_manager`` to return this.
@@ -500,66 +468,14 @@ def mock_computer_manager():
     manager.named_tier = MagicMock(
         side_effect=lambda c: (c or {}).get("resource_tier")
     )
-    manager.get_session_for_computer = AsyncMock()
-    manager.start_computer = AsyncMock()
-    manager.stop_computer = AsyncMock()
-    manager.archive_computer = AsyncMock()
-    manager.set_computer_spec = AsyncMock()
-    manager.set_computer_always_on = AsyncMock()
     manager.remove_computer_with_workspaces = AsyncMock(return_value=[])
     manager.move_then_remove = AsyncMock(return_value=None)
     return manager
 
 
-@pytest.fixture
-def mock_redis():
-    """AsyncMock Redis client."""
-    redis = AsyncMock()
-    redis.get = AsyncMock(return_value=None)
-    redis.set = AsyncMock()
-    redis.delete = AsyncMock()
-    redis.exists = AsyncMock(return_value=0)
-    redis.pipeline = MagicMock()
-    return redis
-
-
 # ---------------------------------------------------------------------------
 # Sample data factories
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def sample_workspace_dict():
-    """Factory for workspace DB row dicts."""
-
-    def _make(
-        workspace_id=None,
-        user_id="test-user-123",
-        name="Test Workspace",
-        description=None,
-        sandbox_id="sandbox-abc",
-        status="running",
-        mode="ptc",
-        sort_order=0,
-        **overrides,
-    ):
-        now = datetime.now(timezone.utc)
-        data = {
-            "workspace_id": workspace_id or str(uuid.uuid4()),
-            "user_id": user_id,
-            "name": name,
-            "description": description,
-            "sandbox_id": sandbox_id,
-            "status": status,
-            "mode": mode,
-            "sort_order": sort_order,
-            "created_at": now,
-            "updated_at": now,
-        }
-        data.update(overrides)
-        return data
-
-    return _make
 
 
 @pytest.fixture
@@ -601,34 +517,6 @@ def sample_computer_dict():
             "created_at": now,
             "updated_at": now,
             "config": {},
-        }
-        data.update(overrides)
-        return data
-
-    return _make
-
-
-@pytest.fixture
-def sample_thread_dict():
-    """Factory for thread DB row dicts."""
-
-    def _make(
-        thread_id=None,
-        workspace_id=None,
-        user_id="test-user-123",
-        title="Test Thread",
-        **overrides,
-    ):
-        now = datetime.now(timezone.utc)
-        data = {
-            "thread_id": thread_id or str(uuid.uuid4()),
-            "workspace_id": workspace_id or str(uuid.uuid4()),
-            "user_id": user_id,
-            "title": title,
-            "is_shared": False,
-            "share_token": None,
-            "created_at": now,
-            "updated_at": now,
         }
         data.update(overrides)
         return data
