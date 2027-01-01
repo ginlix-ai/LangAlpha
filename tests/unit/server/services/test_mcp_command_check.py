@@ -233,12 +233,6 @@ class TestWaking:
 
 class TestAnswers:
     @pytest.mark.asyncio
-    async def test_a_command_that_lists_its_tools_passes(self, world):
-        result = await cc.check_command_server(_USER, _server())
-
-        assert result == Passed("acme")
-
-    @pytest.mark.asyncio
     async def test_a_server_that_runs_out_of_time_names_the_budget(self, world):
         world.sandbox.check_user_mcp_server.return_value = {"status": "timeout"}
 

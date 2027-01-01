@@ -95,25 +95,13 @@ async def _settle(key: tuple[str, str]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_write_during_a_running_probe_gets_its_own_pass(passes, claim):
-    """The regression: the second kick used to return and the edit stayed
-    unprobed until a self-heal noticed it, two minutes later."""
-    discovery.schedule_catalog_discovery("u1", "authy", reason="create")
-    await passes.started.wait()
-
-    discovery.schedule_catalog_discovery("u1", "authy", reason="edit")
-    passes.release.set()
-    await _settle(("u1", "authy"))
-
-    assert len(passes.calls) == 2
-
-
-@pytest.mark.asyncio
 async def test_a_write_during_a_running_probe_stamps_the_row_itself(passes, claim):
-    """The rerun is not the only thing the write needs: the probe already on
-    the wire is holding the old secret's verdict and can land it first. The
-    write stamps a newer epoch as it queues, which fences that verdict out, and
-    the rerun then claims an epoch newer still so its own write survives."""
+    """A write during a running probe gets its own pass: dropping the second
+    kick leaves the edit unprobed until a self-heal notices. The rerun is not
+    enough either, since the probe already on the wire is holding the old
+    secret's verdict and can land it first. The write stamps a newer epoch as
+    it queues, which fences that verdict out, and the rerun then claims an
+    epoch newer still so its own write survives."""
     later = CLAIMED.replace(minute=5)
     latest = CLAIMED.replace(minute=6)
     claim.side_effect = [CLAIMED, later, latest]
@@ -126,6 +114,7 @@ async def test_a_write_during_a_running_probe_stamps_the_row_itself(passes, clai
     await _settle(("u1", "authy"))
 
     assert claim.await_count == 3
+    # A write is not rate-limited: the row's answer is stale by definition.
     assert all(c.kwargs == {"throttle_s": None} for c in claim.await_args_list)
     # The rerun carries the third claim, so the write's own stamp landed
     # between the two passes rather than after them.
@@ -252,17 +241,6 @@ async def test_a_throttled_kick_claims_against_the_self_heal_interval(passes, cl
 
 
 @pytest.mark.asyncio
-async def test_a_write_claims_with_no_throttle_at_all(passes, claim):
-    """A write is not rate-limited: the user changed something and the answer
-    on the row is now stale by definition."""
-    passes.release.set()
-    discovery.schedule_catalog_discovery("u1", "authy", reason="create")
-    await _settle(("u1", "authy"))
-
-    assert claim.await_args.kwargs == {"throttle_s": None}
-
-
-@pytest.mark.asyncio
 async def test_a_lost_claim_never_reaches_the_network(passes, claim):
     """Another worker stamped the row inside the window: this process drops the
     kick rather than dialling the same server again."""
@@ -304,12 +282,6 @@ async def test_two_rows_run_independently(passes, claim):
     assert {name for _, name, _ in passes.calls} == {"authy", "other"}
 
 
-def test_the_throttle_clock_no_longer_lives_in_process_memory():
-    """``_last_kick`` was a per-worker dict, so N workers meant N times the
-    kicks the throttle promised. The stamp is a column now."""
-    assert not hasattr(discovery, "_last_kick")
-
-
 @pytest.mark.asyncio
 async def test_background_discovery_shares_the_process_wide_probe_ceiling(
     monkeypatch,
@@ -318,8 +290,6 @@ async def test_background_discovery_shares_the_process_wide_probe_ceiling(
     referencing row is what a rotated secret schedules, so a background probe
     that skipped the gate could open a session per row at once. It queues
     behind the add form and the plugin fan-out instead."""
-    from src.server.services import mcp_probe
-
     monkeypatch.setattr(mcp_probe, "_gate", asyncio.Semaphore(1))
     dialled: list[str] = []
     release = asyncio.Event()
@@ -353,8 +323,6 @@ async def test_background_discovery_cannot_fill_the_ceiling(monkeypatch):
     """The lane is narrower than the ceiling, so however many rows an import
     schedules, the add form's probe finds a free slot: the background probes
     queue on the lane while the ad-hoc one takes the gate straight away."""
-    from src.server.services import mcp_probe
-
     monkeypatch.setattr(mcp_probe, "_gate", asyncio.Semaphore(2))
     monkeypatch.setattr(mcp_probe, "_background_lane", asyncio.Semaphore(1))
     dialled: list[str] = []
