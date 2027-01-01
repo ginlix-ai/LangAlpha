@@ -139,7 +139,6 @@ async def test_get_watchlist_with_items(client):
     wl = _watchlist()
     items = [_item()]
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist",
             new_callable=AsyncMock,
@@ -203,7 +202,6 @@ async def test_update_watchlist(client):
     wl = _watchlist()
     updated = {**wl, "name": "Renamed"}
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_update_watchlist",
             new_callable=AsyncMock,
@@ -238,7 +236,6 @@ async def test_update_watchlist_not_found(client):
 @pytest.mark.asyncio
 async def test_delete_watchlist(client):
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_delete_watchlist",
             new_callable=AsyncMock,
@@ -273,7 +270,6 @@ async def test_list_watchlist_items(client):
     wl = _watchlist()
     items = [_item()]
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist",
             new_callable=AsyncMock,
@@ -296,7 +292,6 @@ async def test_list_watchlist_items(client):
 async def test_list_watchlist_items_watchlist_not_found(client):
     fake_id = str(uuid.uuid4())
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist",
             new_callable=AsyncMock,
@@ -314,10 +309,6 @@ async def test_list_watchlist_items_watchlist_not_found(client):
 async def test_add_watchlist_item(client):
     item = _item()
     with (
-        patch(
-            f"{DB}.db_get_or_create_default_watchlist",
-            new_callable=AsyncMock,
-        ),
         patch(
             f"{DB}.db_create_watchlist_item",
             new_callable=AsyncMock,
@@ -348,7 +339,6 @@ async def test_list_watchlist_items_accepts_non_canonical_instrument_type(client
     wl = _watchlist()
     items = [_item(symbol="VMFXX", instrument_type="cash_management")]
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(f"{DB}.db_get_watchlist", new_callable=AsyncMock, return_value=wl),
         patch(
             f"{DB}.db_get_watchlist_items",
@@ -369,10 +359,6 @@ async def test_add_watchlist_item_accepts_non_canonical_instrument_type(client):
     item = _item(symbol="VMFXX", instrument_type="cash_management")
     create = AsyncMock(return_value=item)
     with (
-        patch(
-            f"{DB}.db_get_or_create_default_watchlist",
-            new_callable=AsyncMock,
-        ),
         patch(f"{DB}.db_create_watchlist_item", create),
         patch(
             f"{DB}.maybe_complete_onboarding",
@@ -395,7 +381,6 @@ async def test_add_watchlist_item_accepts_non_canonical_instrument_type(client):
 @pytest.mark.asyncio
 async def test_add_watchlist_item_duplicate_409(client):
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_create_watchlist_item",
             new_callable=AsyncMock,
@@ -413,7 +398,6 @@ async def test_add_watchlist_item_duplicate_409(client):
 @pytest.mark.asyncio
 async def test_add_watchlist_item_watchlist_not_found_404(client):
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_create_watchlist_item",
             new_callable=AsyncMock,
@@ -432,7 +416,6 @@ async def test_add_watchlist_item_watchlist_not_found_404(client):
 async def test_get_watchlist_item(client):
     item = _item()
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist_item",
             new_callable=AsyncMock,
@@ -451,7 +434,6 @@ async def test_get_watchlist_item(client):
 async def test_get_watchlist_item_not_found(client):
     fake_item = str(uuid.uuid4())
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist_item",
             new_callable=AsyncMock,
@@ -470,7 +452,6 @@ async def test_get_watchlist_item_wrong_watchlist(client):
     other_wl = str(uuid.uuid4())
     item = _item(watchlist_id=other_wl)
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist_item",
             new_callable=AsyncMock,
@@ -489,7 +470,6 @@ async def test_update_watchlist_item(client):
     item = _item()
     updated = {**item, "notes": "Great stock"}
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist_item",
             new_callable=AsyncMock,
@@ -514,7 +494,6 @@ async def test_update_watchlist_item(client):
 async def test_update_watchlist_item_not_found(client):
     fake_item = str(uuid.uuid4())
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist_item",
             new_callable=AsyncMock,
@@ -533,7 +512,6 @@ async def test_update_watchlist_item_not_found(client):
 async def test_delete_watchlist_item(client):
     item = _item()
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist_item",
             new_callable=AsyncMock,
@@ -556,7 +534,6 @@ async def test_delete_watchlist_item(client):
 async def test_delete_watchlist_item_not_found(client):
     fake_item = str(uuid.uuid4())
     with (
-        patch(f"{DB}.db_get_or_create_default_watchlist", new_callable=AsyncMock),
         patch(
             f"{DB}.db_get_watchlist_item",
             new_callable=AsyncMock,
