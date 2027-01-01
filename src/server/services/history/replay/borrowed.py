@@ -23,16 +23,13 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from fastapi import HTTPException
-
 from src.server.database.conversation.replay_rows import ThreadRows
 from src.server.database.shared_workspaces import is_holder
 from src.server.services.forks.model import Borrowing, ForkLineage
-from src.server.services.forks.segments import READS_AT_ONCE, SegmentState, read_segment
+from src.server.services.forks.segments import READS_AT_ONCE, SegmentState, reaches, read_segment
 from src.server.services.history.replay import pages as replay
 from src.server.services.history.replay.pages import PageBudget, ReplayPage, _wire_bytes
 from src.server.services.history.replay.lines import Line, line_of
-from src.server.services.shared_workspaces.access import thread_access
 
 DIVIDER_EVENT = "fork_divider"
 
@@ -258,17 +255,10 @@ class _BorrowedRead:
         """The segment's state, and its thread's rows from the same snapshot
         when asked for and the segment shows anything."""
         segment = self.ancestors[index]
-        readable = await self._readable(segment.thread_id)
+        readable = await reaches(segment.thread_id, self.viewer)
         state, rows = await read_segment(segment, readable=readable, with_rows=with_rows)
         self.states[index] = state
         return state, rows
-
-    async def _readable(self, thread_id: str) -> bool:
-        try:
-            await thread_access(thread_id, self.viewer)
-        except HTTPException:
-            return False
-        return True
 
     async def _divider(self) -> Line:
         ancestors = self.ancestors
