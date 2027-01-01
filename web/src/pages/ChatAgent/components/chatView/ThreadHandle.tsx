@@ -4,17 +4,15 @@
  * bot ("check on nvda-margins-4821"). Nothing shows for a thread without
  * one, which is every thread of a deployment with handles off.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check } from 'lucide-react';
 import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 import { toast } from '@/components/ui/use-toast';
 import { cn } from '@/lib/utils';
 import { useLiveThread } from '../../utils/threadQueries';
-
-/** How long "Copied" stands in for the handle. */
-const COPIED_MS = 1500;
 
 export function ThreadHandle({ threadId, className }: {
   /** The thread in view; null or `__default__` before it exists. */
@@ -33,21 +31,12 @@ export function ThreadHandle({ threadId, className }: {
  */
 export function ThreadHandleCopy({ handle, className }: { handle: string; className?: string }): React.ReactElement {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  const [copied, markCopied] = useCopied();
 
-  // Confirmed once the write lands; a second copy restarts the one timer.
   const copy = (e: React.MouseEvent) => {
     // The phone's header scrolls the chat to its top on a tap.
     e.stopPropagation();
-    copyText(handle).then(() => {
-      setCopied(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-    }).catch(() => {
+    copyText(handle).then(markCopied, () => {
       // The button cannot show a failure in place; the row menu's copy says it the same way.
       toast({ variant: 'destructive', title: t('chat.threadHandle.copyFailed') });
     });

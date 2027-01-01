@@ -40,7 +40,7 @@ const NONE_SENT = new Map();
 function host(extra: Partial<GroupChatPanelHost> = {}): GroupChatPanelHost {
   return {
     threadId: 'g1', workspaceId: 'ws', me: { user_id: 'u1', name: 'Alan' }, bots: [],
-    sender: { send: vi.fn(), sent: { subscribe: () => () => {}, read: () => NONE_SENT } },
+    sender: { send: vi.fn(), sent: { subscribe: () => () => {}, get: () => NONE_SENT } },
     overlay: false, active: true, onShowing: vi.fn(),
     leavePost: vi.fn(), openMessage: vi.fn(), openPostFile: vi.fn(), openWorkspaceFile: vi.fn(), refreshFiles: vi.fn(),
     describeAway: () => null, ...extra,

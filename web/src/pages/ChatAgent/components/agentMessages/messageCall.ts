@@ -10,7 +10,7 @@
  * saved before the rename, which keep them.
  */
 import type { AgentMessageBot } from '@/types/chat';
-import { readMessageBot } from './messageBot';
+import { readMessageBot, str } from './messageBot';
 
 /** The tool one thread's agent messages another's with, drawn as a slip. */
 export const MESSAGE_AGENT_TOOL = 'message_agent';
@@ -91,8 +91,6 @@ export function threadOfTarget(to: unknown): string | null {
   if (!text) return null;
   return canonicalUuid(THREAD_LINK.exec(text)?.[1] ?? text);
 }
-
-const str = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
 function artifactOf(proc: MessageCallRecord): Record<string, unknown> | null {
   const artifact = proc.toolCallResult?.artifact;

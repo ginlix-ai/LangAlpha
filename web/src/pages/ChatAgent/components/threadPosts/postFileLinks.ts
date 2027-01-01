@@ -15,7 +15,7 @@ import type { TFunction } from 'i18next';
 import { getPostFileContent, getPostFileLink } from '@/api/threadPosts';
 import { retryUnlessClientError } from '@/api/errors';
 import { formatUnitList } from '@/lib/format';
-import { clickDownload, downloadBlob, inertObjectUrl } from '@/lib/inertUrl';
+import { clickDownload, downloadBlob, essence, inertObjectUrl } from '@/lib/inertUrl';
 import { queryKeys } from '@/lib/queryKeys';
 import type { ThreadPostFile, ThreadPostFileLink } from '@/types/bots';
 import { isImageFile } from '../../utils/fileUpload';
@@ -66,8 +66,6 @@ export function postFileContentQuery({ threadId, postId, file }: PostFileRef) {
     retry: retryUnlessClientError,
   });
 }
-
-const essence = (type: string) => type.split(';', 1)[0].trim().toLowerCase();
 
 /** Drawn as a thumbnail that opens in the lightbox. An SVG is a file like any
  *  other here: it is a document a browser would run. */

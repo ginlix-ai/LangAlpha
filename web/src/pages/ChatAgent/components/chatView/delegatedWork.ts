@@ -14,6 +14,7 @@ import type { ReportBackOwedThread } from '../../utils/api';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
 import { preapprovedCardOf } from '../../utils/preapprovedCards';
 import { taskIdFromAgentId } from '../../utils/agentId';
+import { str } from '../agentMessages/messageBot';
 import { isReportKind } from '../messageList/messagePredicates';
 
 /** Counted turns an item stays for after it was last active. */
@@ -241,10 +242,6 @@ export interface AnalystCandidate {
   /** Every hand-off to it seen here failed. One whose outcome is unknown
    *  still names the thread, where a run may yet turn up. */
   dispatchFailed: boolean;
-}
-
-function str(value: unknown): string | null {
-  return typeof value === 'string' && value ? value : null;
 }
 
 /**

@@ -50,7 +50,7 @@ vi.mock('../useGroupChatPosts', async (importOriginal) => ({
 function host(extra: Partial<GroupChatPanelHost> = {}): GroupChatPanelHost {
   return {
     threadId: 'g1', workspaceId: 'ws', me: { user_id: ME, name: 'Alan' }, bots: [kitBot],
-    sender: { send: vi.fn(), sent: { subscribe: () => () => {}, read: () => new Map() } },
+    sender: { send: vi.fn(), sent: { subscribe: () => () => {}, get: () => new Map() } },
     overlay: false, active: true, onShowing: vi.fn(),
     leavePost: vi.fn(), openMessage: vi.fn(), openPostFile: vi.fn(), openWorkspaceFile: vi.fn(), refreshFiles: vi.fn(),
     describeAway: () => null, ...extra,

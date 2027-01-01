@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { FunctionSquare } from 'lucide-react';
+import { clamp } from '@/lib/clamp';
 import { integer } from '@/lib/format';
 import { useElement } from '@/hooks/useElement';
 import { useLocale } from '@/hooks/useLocale';
@@ -95,10 +96,6 @@ export interface ExcelViewerProps {
   canDownload?: boolean;
   /** The owner's comments on the cells, in the owner's panel; left out, the workbook shows alone. */
   comments?: ViewerCommentsTarget | null;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
 }
 
 function cellAt(sheet: SheetData, ref: CellRef): GridCell | undefined {

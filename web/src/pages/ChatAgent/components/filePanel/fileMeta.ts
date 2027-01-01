@@ -85,25 +85,19 @@ export function getAvailableTypes(filePaths: string[]): string[] {
 
 export function sortFiles(filePaths: string[], sortBy: string): string[] {
   const sorted = [...filePaths];
+  const byName = (a: string, b: string) =>
+    a.split('/').pop()!.toLowerCase().localeCompare(b.split('/').pop()!.toLowerCase());
   switch (sortBy) {
     case 'name-asc':
-      return sorted.sort((a, b) => {
-        const na = a.split('/').pop()!.toLowerCase();
-        const nb = b.split('/').pop()!.toLowerCase();
-        return na.localeCompare(nb);
-      });
+      return sorted.sort(byName);
     case 'name-desc':
-      return sorted.sort((a, b) => {
-        const na = a.split('/').pop()!.toLowerCase();
-        const nb = b.split('/').pop()!.toLowerCase();
-        return nb.localeCompare(na);
-      });
+      return sorted.sort((a, b) => byName(b, a));
     case 'type':
       return sorted.sort((a, b) => {
         const ea = fileExtension(a);
         const eb = fileExtension(b);
         if (ea !== eb) return ea.localeCompare(eb);
-        return a.split('/').pop()!.toLowerCase().localeCompare(b.split('/').pop()!.toLowerCase());
+        return byName(a, b);
       });
     default:
       return sorted;

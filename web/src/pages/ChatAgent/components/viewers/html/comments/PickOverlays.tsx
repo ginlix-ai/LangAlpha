@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import type { FrameRect, PageHover, PagePick } from '../pageProtocol';
+import { sameRect } from './spotOutlines';
 import { useKeptWhileFading } from './useKeptWhileFading';
 
 /** How far a settled area's outline stands off the elements it holds, in px. */
@@ -22,10 +23,6 @@ const CHIP_VARIANTS = {
 type Outline = { rect: FrameRect; label: string | null; picked: boolean };
 type Area = { rect: FrameRect; live: boolean; key: number };
 type Parts = { rects: FrameRect[]; tone: 'picked' | 'marked'; key: number };
-
-function sameRect(a: FrameRect, b: FrameRect): boolean {
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-}
 
 function sameOutline(a: Outline, b: Outline): boolean {
   return sameRect(a.rect, b.rect) && a.label === b.label && a.picked === b.picked;

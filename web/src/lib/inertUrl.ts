@@ -24,7 +24,8 @@ const PASSIVE_TYPES = new Set([
 
 const SVG_TYPE = 'image/svg+xml';
 
-function essence(type: string): string {
+/** A MIME type without its parameters, as types are compared. */
+export function essence(type: string): string {
   return type.split(';', 1)[0].trim().toLowerCase();
 }
 
@@ -91,7 +92,7 @@ export function downloadBlob(blob: Blob, name: string, revokeAfterMs = 0): void 
   else URL.revokeObjectURL(url);
 }
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);

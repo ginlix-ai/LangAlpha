@@ -1,3 +1,4 @@
+import { base64 } from '@/lib/inertUrl';
 import { escapeAttr, escapeText, scriptJson } from './docUtils';
 import { WIDGET_FRAME } from './sandbox';
 import {
@@ -19,7 +20,6 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 const IMAGE_WAIT_MS = 15_000;
 
-/** A srcset whose URLs carry no comma (a data: URL does), as `[url, descriptor]` pairs. */
 /**
  * The candidates of a `srcset` as HTML splits them: a URL runs to the next
  * ASCII whitespace (a no-break space is part of it), so a data: URL keeps its commas, and a comma ends a candidate
@@ -52,12 +52,7 @@ function srcsetParts(srcset: string): Array<[string, string]> | null {
 }
 
 async function dataUrl(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return `data:${blob.type || 'application/octet-stream'};base64,${btoa(binary)}`;
+  return `data:${blob.type || 'application/octet-stream'};base64,${base64(new Uint8Array(await blob.arrayBuffer()))}`;
 }
 
 /**

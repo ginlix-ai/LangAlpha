@@ -5,6 +5,7 @@
  * or bytes that are not the text their name says, open as a download card
  * instead.
  */
+import { essence } from '@/lib/inertUrl';
 import { LIVE } from '../../utils/api/readFrom';
 import { bodyMode, readFileBody, type BodyMode, type FileBody } from './fileBody';
 
@@ -17,7 +18,6 @@ export interface HeldFile {
 /** Past this a viewer would hold the whole file in the tab, as in the Drive. */
 const PREVIEW_MAX_BYTES = 32 * 1024 * 1024;
 
-const essence = (type: string) => type.split(';', 1)[0].trim().toLowerCase();
 const TEXT_TYPES = /^(text\/|application\/(json|ld\+json|x-ndjson|xml|javascript|x-javascript|ecmascript|x-yaml|yaml|toml|x-toml|csv|sql|x-sh|x-python|graphql)$)/;
 /** Types that say nothing of the bytes: the name decides, and the bytes must be UTF-8. */
 const UNSAID_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream']);

@@ -9,14 +9,14 @@
 import type { TFunction } from 'i18next';
 import type { PlanStep } from '@/types/chat';
 import { clip, flattenMarkdown } from '@/lib/plainLine';
-import { readWebSearch } from '../charts/cardReaders';
+import { hostOf, readWebSearch, text } from '../charts/cardReaders';
 import { planProgress } from '../messageList/requestPlans';
 import { isCallRunning } from '../callState';
 import { isFailedCall } from '../toolDisplayConfig';
 import { isUserDataReadmePath } from '../../utils/agentPaths';
 import { MESSAGE_TOOL } from '../../session/stream/toolCallChunks';
 import { isToolResultFailure } from '../../session/subagents/subagentStatus';
-import { activityKey, callActivity, siteOf, type BotActivityKind } from './botActivity';
+import { activityKey, callActivity, type BotActivityKind } from './botActivity';
 
 type Loose = Record<string, unknown>;
 
@@ -188,7 +188,7 @@ export function stepSubject(step: BotStep): string {
   const a = args(step);
   switch (step.kind) {
     case 'search': return typeof a.query === 'string' ? `"${a.query}"` : '';
-    case 'fetch': return siteOf(a.url) ?? '';
+    case 'fetch': return hostOf(text(a.url));
     case 'code': return typeof a.description === 'string' ? a.description : '';
     case 'files': return typeof a.pattern === 'string' ? a.pattern : '';
     case 'read': case 'edit': case 'memory': case 'remember': case 'skill':

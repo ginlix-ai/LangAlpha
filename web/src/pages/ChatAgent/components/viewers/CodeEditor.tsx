@@ -76,6 +76,32 @@ interface CodeEditorProps {
   onTextSelect?: (selection: TextSelection | null) => void;
 }
 
+/** Text selection callback for "Add to context". */
+function reportSelection(ed: editor.IStandaloneCodeEditor, onTextSelect: (selection: TextSelection | null) => void) {
+  return ed.onDidChangeCursorSelection(() => {
+    const sel = ed.getSelection();
+    if (!sel || sel.isEmpty()) {
+      onTextSelect(null);
+      return;
+    }
+    const text = ed.getModel()?.getValueInRange(sel);
+    if (!text?.trim()) {
+      onTextSelect(null);
+      return;
+    }
+    // Get visual position of selection start for tooltip placement
+    const pos = ed.getScrolledVisiblePosition(sel.getStartPosition());
+    const editorRect = ed.getDomNode()?.getBoundingClientRect();
+    const rect = (pos && editorRect) ? {
+      left: editorRect.left + pos.left,
+      top: editorRect.top + pos.top,
+      width: 0,
+      height: pos.height || 18,
+    } : null;
+    onTextSelect({ text, startLine: sel.startLineNumber, endLine: sel.endLineNumber, rect });
+  });
+}
+
 export default function CodeEditor({ value, onChange, fileName, readOnly = false, height = '100%', diffMode = false, inline = false, originalValue, editorRef, modelPath, onUndoRedoChange, onTextSelect }: CodeEditorProps) {
   const language = getLanguageFromFileName(fileName);
   const theme = useTheme().theme === 'light' ? 'vs' : 'vs-dark';
@@ -156,32 +182,7 @@ export default function CodeEditor({ value, onChange, fileName, readOnly = false
               reportUndoRedo();
               onChange?.(monacoEditor.getValue());
             });
-            // Text selection callback for "Add to context"
-            if (onTextSelect) {
-              monacoEditor.onDidChangeCursorSelection(() => {
-                const sel = monacoEditor.getSelection();
-                if (!sel || sel.isEmpty()) {
-                  onTextSelect(null);
-                  return;
-                }
-                const text = monacoEditor.getModel()?.getValueInRange(sel);
-                if (!text?.trim()) {
-                  onTextSelect(null);
-                  return;
-                }
-                // Get visual position of selection start for tooltip placement
-                const pos = monacoEditor.getScrolledVisiblePosition(sel.getStartPosition());
-                const editorDom = monacoEditor.getDomNode();
-                const editorRect = editorDom?.getBoundingClientRect();
-                const rect = (pos && editorRect) ? {
-                  left: editorRect.left + pos.left,
-                  top: editorRect.top + pos.top,
-                  width: 0,
-                  height: pos.height || 18,
-                } : null;
-                onTextSelect({ text, startLine: sel.startLineNumber, endLine: sel.endLineNumber, rect });
-              });
-            }
+            if (onTextSelect) reportSelection(monacoEditor, onTextSelect);
           }}
           options={{ ...EDITOR_OPTIONS, readOnly }}
         />
@@ -202,32 +203,7 @@ export default function CodeEditor({ value, onChange, fileName, readOnly = false
               diffRef.current?.listeners.forEach((l) => l.dispose());
               const modifiedEditor = diffEditor.getModifiedEditor();
               const listeners = [modifiedEditor.onDidChangeModelContent(() => onChange?.(modifiedEditor.getValue()))];
-              if (onTextSelect) {
-                listeners.push(
-                  modifiedEditor.onDidChangeCursorSelection(() => {
-                    const sel = modifiedEditor.getSelection();
-                    if (!sel || sel.isEmpty()) {
-                      onTextSelect(null);
-                      return;
-                    }
-                    const text = modifiedEditor.getModel()?.getValueInRange(sel);
-                    if (!text?.trim()) {
-                      onTextSelect(null);
-                      return;
-                    }
-                    const pos = modifiedEditor.getScrolledVisiblePosition(sel.getStartPosition());
-                    const editorDom = modifiedEditor.getDomNode();
-                    const editorRect = editorDom?.getBoundingClientRect();
-                    const rect = (pos && editorRect) ? {
-                      left: editorRect.left + pos.left,
-                      top: editorRect.top + pos.top,
-                      width: 0,
-                      height: pos.height || 18,
-                    } : null;
-                    onTextSelect({ text, startLine: sel.startLineNumber, endLine: sel.endLineNumber, rect });
-                  }),
-                );
-              }
+              if (onTextSelect) listeners.push(reportSelection(modifiedEditor, onTextSelect));
               diffRef.current = { editor: diffEditor, listeners, keepsModified: seedOnly };
             }}
             options={{ ...EDITOR_OPTIONS, readOnly, renderSideBySide: !inline }}

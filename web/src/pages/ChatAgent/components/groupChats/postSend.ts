@@ -29,6 +29,7 @@ import { formatList } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import { randomUUID } from '@/lib/randomUUID';
 import { noteCall } from '@/lib/threadPostCalls';
+import { createValueStore, type ValueStore } from '@/lib/valueStore';
 import { foldComment, putSpotPost, putThreadPosts, setCommentSummary, standInId } from '@/lib/threadPosts';
 import type { ThreadPost, ThreadPostCreate } from '@/types/bots';
 
@@ -74,30 +75,11 @@ export interface PostSender {
   sent: SentPosts;
 }
 
-interface SentPosts {
-  subscribe: (changed: () => void) => () => void;
-  read: () => ReadonlyMap<string, SentPost>;
-}
-
-function sentPosts(): SentPosts & { add: (sent: SentPost) => void } {
-  let posts: ReadonlyMap<string, SentPost> = new Map();
-  const listeners = new Set<() => void>();
-  return {
-    subscribe: (changed) => {
-      listeners.add(changed);
-      return () => listeners.delete(changed);
-    },
-    read: () => posts,
-    add: (sent) => {
-      posts = new Map(posts).set(sent.post.post_id, sent);
-      for (const changed of listeners) changed();
-    },
-  };
-}
+type SentPosts = Pick<ValueStore<ReadonlyMap<string, SentPost>>, 'get' | 'subscribe'>;
 
 /** The posts sent from here, by id. */
 export function useSentPosts(sent: SentPosts): ReadonlyMap<string, SentPost> {
-  return useSyncExternalStore(sent.subscribe, sent.read);
+  return useSyncExternalStore(sent.subscribe, sent.get);
 }
 
 /** What a send asks of the server, but its request key. Only what it
@@ -175,7 +157,7 @@ function sayRefused(t: TFunction, locale: string, bots: readonly MentionBot[], e
   });
 }
 
-const keptFor = (threadId: string) => ({ threadId, sent: sentPosts(), keys: new Map<string, string>() });
+const keptFor = (threadId: string) => ({ threadId, sent: createValueStore<ReadonlyMap<string, SentPost>>(new Map()), keys: new Map<string, string>() });
 
 /** The chat's one sender, for the life of its screen. */
 export function usePostSender({ threadId, workspaceId, me }: {
@@ -213,7 +195,10 @@ export function usePostSender({ threadId, workspaceId, me }: {
       }
       kept.keys.delete(said);
       const localFiles = draft.files?.length ? new Map(draft.files.map((f) => [f.attachmentId, f.file])) : null;
-      if (shown || localFiles) kept.sent.add({ post, key: shown?.post_id ?? post.post_id, ...(localFiles ? { localFiles } : {}) });
+      if (shown || localFiles) {
+        const sent = { post, key: shown?.post_id ?? post.post_id, ...(localFiles ? { localFiles } : {}) };
+        kept.sent.set(new Map(kept.sent.get()).set(post.post_id, sent));
+      }
       land(qc, post);
       takeAway?.(post);
       // Bots the post brought in: where the person's bots are, and the workspace's lists.

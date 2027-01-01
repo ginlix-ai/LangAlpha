@@ -1,10 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Monitor, X } from 'lucide-react';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 import type { XvfbInstaller } from '../../utils/api/sandbox';
-
-const COPIED_MS = 1500;
 
 /** The one command that installs Xvfb for each package manager a machine may
  *  have. Shown as it is typed, so it is not translated; `other` has none. */
@@ -26,18 +25,12 @@ const XVFB_INSTALL_COMMANDS: Record<XvfbInstaller, string | null> = {
  */
 export function XvfbStrip({ installer, onDismiss }: { installer: XvfbInstaller; onDismiss: () => void }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const [copied, markCopied] = useCopied();
   const command = XVFB_INSTALL_COMMANDS[installer];
   const copy = () => {
     if (!command) return;
     // Refused, the command stays selectable whole on its own (`user-select: all`).
-    copyText(command).then(() => {
-      setCopied(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-    }, () => {});
+    copyText(command).then(markCopied, () => {});
   };
   const dismiss = t('filePanel:browser.xvfbDismiss', 'Dismiss');
   return (

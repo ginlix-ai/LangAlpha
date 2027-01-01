@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Check, Copy } from 'lucide-react';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 import { webHref } from '@/lib/webHref';
 import { BracketTitle, TermCard } from './TermCard';
@@ -74,25 +75,11 @@ export function TermLink({
   );
 }
 
-const COPIED_MS = 1500;
-
 /** `COPY` at a section's edge, for a result read as raw text (an order id). */
 export function TermCopy({ text }: { text: string }): React.ReactElement {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-  // Confirmed once the write lands (it rejects when the document has lost
-  // focus); a second copy restarts the one timer rather than racing it.
-  const copy = (): void => {
-    copyText(text).then(() => {
-      setCopied(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-    }).catch(() => {});
-  };
+  const [copied, markCopied] = useCopied();
+  const copy = (): void => { copyText(text).then(markCopied, () => {}); };
   const Mark = copied ? Check : Copy;
   return (
     <button type="button" className="term-link" onClick={copy}>

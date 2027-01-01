@@ -30,7 +30,7 @@ export function groupFileToolRuns(items: ActivityItem[]): ActivityItem[][] {
       // expanded Edit group shows a rejected replacement beside changes that
       // landed. Grouping is for calls that read as one act; a failure is its
       // own act.
-      && failed(last[0]) === failed(item)
+      && failedCall(last[0]) === failedCall(item)
       // A run's pills name its files once each, and a pill opens its file on
       // this computer or, for a call on another, the call: so a run keeps to
       // one computer.
@@ -44,7 +44,7 @@ export function groupFileToolRuns(items: ActivityItem[]): ActivityItem[][] {
   return runs;
 }
 
-function failed(item: ActivityItem): boolean {
+export function failedCall(item: ActivityItem): boolean {
   return item.type === 'tool_call' && isFailedCall(item);
 }
 
