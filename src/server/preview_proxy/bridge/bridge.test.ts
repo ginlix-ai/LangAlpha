@@ -325,8 +325,6 @@ interface LayoutOptions {
    * no caret API, where every press is an element's or an area's.
    */
   glyphs?: boolean;
-  /** The bridge's source, for a test of a one-line switch in it. */
-  source?: string;
   /** A browser with the highlight API, whose highlights are kept here. */
   highlights?: Map<string, { ranges: Range[] }>;
   /** A browser without Intl.Segmenter. */
@@ -340,12 +338,12 @@ interface LayoutOptions {
 // A page in comment mode laid out by hand: an element with `data-box="x y w
 // h"` is drawn there, and one without spans the elements inside it, as a
 // container does. jsdom lays nothing out, and an area is all geometry.
-function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights, noSegmenter = false, platform = 'MacIntel', hintPlatform }: LayoutOptions = {}) {
+function laidOutPage(body: string, { glyphs = false, highlights, noSegmenter = false, platform = 'MacIntel', hintPlatform }: LayoutOptions = {}) {
   const sent: Record<string, unknown>[] = [];
   const viewer = { postMessage: (message: unknown) => sent.push(JSON.parse(JSON.stringify(message))) };
   // How far the page is scrolled down: every box drawn that much higher.
   let scrolled = 0;
-  const { window: w } = new JSDOM(`<!doctype html><html><head><script>${source}</script></head><body>${body}</body></html>`, {
+  const { window: w } = new JSDOM(`<!doctype html><html><head><script>${BRIDGE}</script></head><body>${body}</body></html>`, {
     url: 'https://page-x.example.com/v/3/index.html',
     runScripts: 'dangerously',
     pretendToBeVisual: true,
@@ -1165,15 +1163,6 @@ describe('the page bridge selects words in comment mode', () => {
     const on = click([10 + CHAR + 1, 170]);
     expect(on.words).toHaveLength(1);
     expect(on.words[0].anchor).toMatchObject({ quote: 'Third', label: 'Risks', path: '#t' });
-  });
-
-  it('picks the element a click on glyphs is on once the switch says element', () => {
-    const source = BRIDGE.replace("var TEXT_CLICK = 'word';", "var TEXT_CLICK = 'element';");
-    expect(source).not.toBe(BRIDGE);
-    const { click } = laidOutPage(SECTION + ROW, { glyphs: true, source });
-    const { words, picks } = click([32, 48]);
-    expect(words).toEqual([]);
-    expect(picks.map((p) => p.anchor.path)).toEqual(['#grid > div:nth-of-type(1) > div:nth-of-type(2)']);
   });
 
   it('pairs each selection with its own press, as a pick is', () => {

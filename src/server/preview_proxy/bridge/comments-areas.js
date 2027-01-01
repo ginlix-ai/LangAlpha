@@ -385,16 +385,10 @@ function areaElements(area) {
 function partLabel(el) {
   if (!ownText(el) && linesOf(el, 2).length > 1) {
     var inner = el.querySelector(HEADINGS);
-    var label = attr(el, 'aria-label') || attr(el, 'title') || (inner && visibleText(inner)) || short(firstLine(el));
+    var label = attr(el, 'aria-label') || attr(el, 'title') || (inner && visibleText(inner)) || clipWords(firstLine(el), SHORT_LABEL);
     if (label) return clip(label, MAX_LABEL);
   }
   return labelOf(el);
-}
-
-// Words cut to `limit` at a word, as a label is.
-/** @param {string} text @param {number} limit */
-function clipWords(text, limit) {
-  return text.length <= limit ? text : cutAtWord(text, limit);
 }
 
 // An area's anchor: each element as an element anchor names it, and a

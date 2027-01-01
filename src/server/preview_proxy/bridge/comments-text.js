@@ -365,9 +365,10 @@ function cutAtWord(text, limit) {
   return (cut.replace(/[\s,.;:\u2013\u2014-]+$/, '') || cut) + '\u2026';
 }
 
-/** @param {string} text */
-function short(text) {
-  return text.length <= SHORT_LABEL ? text : cutAtWord(text, SHORT_LABEL);
+// Words cut to `limit` at a word, as a label is.
+/** @param {string} text @param {number} limit */
+function clipWords(text, limit) {
+  return text.length <= limit ? text : cutAtWord(text, limit);
 }
 
 // The element's first `count` rendered lines, whole, from innerText,
@@ -416,7 +417,7 @@ function partsOf(el) {
   }
   if (parts.length < 2 || firstLine(el) !== parts[0]) return '';
   var text = parts.join(', ');
-  return short(more ? text + '\u2026' : text);
+  return clipWords(more ? text + '\u2026' : text, SHORT_LABEL);
 }
 
 // What the hover chip shows and the agent reads as the comment's place.
@@ -436,7 +437,7 @@ function labelOf(el) {
       label = own;
     } else if (own) {
       var inner = el.querySelector(HEADINGS);
-      label = (inner && visibleText(inner)) || partsOf(el) || short(firstLine(el));
+      label = (inner && visibleText(inner)) || partsOf(el) || clipWords(firstLine(el), SHORT_LABEL);
     }
   }
   if (!label) label = headingFor(el);
@@ -500,7 +501,7 @@ function captionOf(el, range) {
     var lines = linesOf(c, 2);
     if (!lines.length) continue;
     if (lines.length > 1 || c.contains(range.startContainer)) return null;
-    return { text: short(lines[0]), at: c };
+    return { text: clipWords(lines[0], SHORT_LABEL), at: c };
   }
   return null;
 }

@@ -137,12 +137,6 @@ var swallowed = 0;
 /** @type {{ press: number, glyph: BridgeGlyph | null } | null} */
 var textPress = null;
 
-// What a click on glyphs takes: 'word', the word under the pointer, as a
-// text comment on it, which the hover's word box promises (claude.ai's
-// comment mode does this); or 'element', the element, as a click off
-// glyphs does.
-var TEXT_CLICK = 'word';
-
 /** @param {number} n @param {number} low @param {number} high */
 function clamp(n, low, high) {
   return Math.min(high, Math.max(low, n));
@@ -481,11 +475,11 @@ window.addEventListener('click', function (event) {
   sendSpot(message);
 }, true);
 
-// A click on glyphs, by TEXT_CLICK: whether it made a text comment's
-// words, rather than picking the element.
+// A click on glyphs takes the word under the pointer, as a text comment on
+// it, which the hover's word box promises. Whether it did; with no word
+// there the click picks the element, as one off glyphs does.
 /** @param {MouseEvent} event */
 function clickText(event) {
-  if (TEXT_CLICK !== 'word') return false;
   var glyph = glyphAt(event.clientX, event.clientY) || (textPress && textPress.glyph);
   var word = glyph && glyph.node.isConnected ? wordAt(glyph, event.clientX) : null;
   return !!word && composeText(word, presses, true);
