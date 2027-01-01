@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import shlex
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -36,7 +35,7 @@ from src.server.services.ssh_tunnels import (
     UNINSTALL_SCRIPT,
     tunnels_enabled,
 )
-from src.utils.concurrency import cancel_and_join
+from src.server.services.sweep_loop import JitteredSweeper
 from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
@@ -57,7 +56,6 @@ RETRY_AFTER = timedelta(seconds=SWEEP_INTERVAL_S)
 GIVE_UP_AFTER = timedelta(days=30)
 # The login the server holds no longer gets in, and never will again.
 _REFUSED_CODES = frozenset({"auth_failed", "key_type_refused", "host_key_mismatch"})
-STOP_GRACE = 30.0
 # Taking a tunnel off its machine is one short command; a machine silent past
 # this is taken to be away, and left to the sweep.
 _RELEASE_TIMEOUT_S = 15.0
@@ -333,69 +331,13 @@ def _ssh_settings() -> SSHConfig:
     return ComputerManager.get_instance().config.sandbox.settings_for(SSH_KIND)
 
 
-class TunnelSweeper:
-    _instance: Optional["TunnelSweeper"] = None
+class TunnelSweeper(JitteredSweeper):
+    name = "TunnelSweeper"
+    interval = SWEEP_INTERVAL_S
 
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
-        self._loop_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
-
-    @classmethod
-    def get_instance(cls) -> "TunnelSweeper":
-        if cls._instance is None:
-            cls._instance = TunnelSweeper()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    # ------------------------------------------------------------ lifecycle
-
-    def start(self) -> None:
-        """Start the sweep loop; inert where tunnels are off."""
-        if not tunnels_enabled():
-            return
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(self._loop(), name="tunnel-sweeper")
-        logger.info(f"[TunnelSweeper] started (interval={self._interval:.0f}s)")
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except TimeoutError:
-            await cancel_and_join(self._loop_task)
-        except Exception:
-            logger.warning(
-                "[TunnelSweeper] loop ended with an error at shutdown", exc_info=True
-            )
-        self._loop_task = None
-        self._stop_event = asyncio.Event()
-
-    async def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            # Jitter first, so workers started by one deploy do not all claim
-            # at once.
-            jitter = self._interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
-            try:
-                await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error("[TunnelSweeper] sweep failed", exc_info=True)
-
-    # ---------------------------------------------------------------- sweep
+    def enabled(self) -> bool:
+        """Inert where tunnels are off."""
+        return tunnels_enabled()
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many tunnels were taken away."""

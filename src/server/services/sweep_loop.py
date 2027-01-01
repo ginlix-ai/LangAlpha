@@ -71,6 +71,7 @@ class JitteredSweeper(ABC):
         try:
             await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
         except TimeoutError:
+            logger.warning(f"[{self.name}] sweep exceeded stop grace; cancelling")
             await cancel_and_join(self._loop_task)
         except Exception:
             logger.warning(f"[{self.name}] loop ended with an error at shutdown", exc_info=True)
@@ -95,8 +96,6 @@ class JitteredSweeper(ABC):
             wait_first = True
             try:
                 await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.error(f"[{self.name}] sweep failed", exc_info=True)
 
