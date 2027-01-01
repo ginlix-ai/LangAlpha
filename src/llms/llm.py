@@ -164,22 +164,6 @@ class ModelConfig:
         """Get provider configuration from the flattened provider dict."""
         return self._flat_providers.get(provider, {})
 
-    def get_model_info(self, provider: str, model_id: str) -> Optional[Dict[str, Any]]:
-        """Get full model information from manifest by provider and model_id.
-
-        Args:
-            provider: Provider name (e.g., 'openai', 'anthropic', 'xai')
-            model_id: Model ID (e.g., 'gpt-5', 'claude-opus-4', 'grok-4.7')
-
-        Returns:
-            Model info dictionary with pricing, parameters, etc., or None if not found
-        """
-        models = self.manifest["models"].get(provider, [])
-        for model in models:
-            if model["id"] == model_id:
-                return model
-        return None
-
     def get_byok_eligible_providers(self) -> list[str]:
         """Return list of provider names that have byok_eligible=true.
 
@@ -521,21 +505,6 @@ class ModelConfig:
         return default_reasoning_effort(
             self.get_reasoning_efforts(model_name),
             reasoning_block(entry).get("default"),
-        )
-
-    def resolve_reasoning_effort(self, model_name: str, requested: str) -> str | None:
-        """Manifest-entry wrapper over :func:`clamp_reasoning_effort`.
-
-        Unhonored input is normal here rather than a bug: the account-wide
-        default is chosen with no model in hand, and stored preferences outlive
-        manifest edits.
-        """
-        if requested == PERSISTENT and self.get_persistent_mode(model_name):
-            return PERSISTENT
-        return clamp_reasoning_effort(
-            self.get_reasoning_efforts(model_name),
-            self.get_reasoning_effort_default(model_name),
-            requested,
         )
 
     def get_prompt_guidance(self, model_name: str) -> str | None:
@@ -1445,7 +1414,6 @@ def stamp_call_metadata(client: Any, **fields: Any) -> None:
         client.metadata = {**(client.metadata or {}), **populated}
 
 
-# Backward compatibility functions
 def create_llm(
     model: str,
     api_key: str | None = None,
@@ -1796,29 +1764,6 @@ def _side_rule(vendor: str, image_count: int) -> int:
         if image_count >= from_count:
             side = tighter
     return side
-
-
-def should_enable_caching(model_name: str) -> bool:
-    """
-    Check if a model should enable Anthropic prompt caching.
-
-    Args:
-        model_name: The model name from llm_config.json
-
-    Returns:
-        True if the model has enable_caching=True in its parameters
-    """
-    try:
-        config = LLM.get_model_config()
-        model_info = config.get_model_config(model_name)
-        if not model_info:
-            return False
-
-        # Check if model has enable_caching in parameters
-        parameters = model_info.get("parameters", {})
-        return parameters.get("enable_caching", False)
-    except Exception:
-        return False
 
 
 def ensure_model_in_manifest(model_name: str) -> None:

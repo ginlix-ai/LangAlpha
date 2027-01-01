@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from src.llms.llm import LLM
+from src.llms.model_spec import clamp_reasoning_effort
 
 
 def _stub_llm(**fields) -> LLM:
@@ -50,7 +51,11 @@ class TestResolvedEffortIsWhatRan:
         config = self._model_config()
         for model in config.llm_config:
             for requested in ("minimal", "low", "medium", "high"):
-                resolved = config.resolve_reasoning_effort(model, requested)
+                resolved = clamp_reasoning_effort(
+                    config.get_reasoning_efforts(model),
+                    config.get_reasoning_effort_default(model),
+                    requested,
+                )
                 if resolved and resolved != requested:
                     return model, requested, resolved
         pytest.skip("no manifest model currently steps a requested level down")
@@ -118,13 +123,3 @@ class TestClientStamp:
         unrequested effort is the absence of one."""
         client = _stub_llm().get_llm()
         assert "reasoning_effort" not in client.metadata
-
-    def test_agent_stamped_fields_survive_the_client_build(self):
-        """The agents add prompt_guidance/compaction_profile after construction;
-        get_llm must merge onto whatever is already there, not replace it."""
-        llm = _stub_llm()
-        client = llm.get_llm()
-        client.metadata = {**client.metadata, "prompt_guidance": "lean"}
-        merged = {**(client.metadata or {}), "compaction_profile": "relaxed"}
-        assert merged["prompt_guidance"] == "lean"
-        assert merged["billing_type"] == "byok"

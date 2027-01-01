@@ -132,10 +132,11 @@ export function persistentClosed(
 /**
  * The level a model actually runs when asked for one it does not offer.
  *
- * Mirrors `LLM.resolve_reasoning_effort`: step down to the nearest level the
- * model honors, or up to its lowest when the request is under its floor. Both
- * the composer pill and the settings matrix name the inherited level, and a
- * label that disagrees with what the server runs is worse than none.
+ * Mirrors `clamp_reasoning_effort` in `src/llms/model_spec.py`: step down to
+ * the nearest level the model honors, or up to its lowest when the request is
+ * under its floor. Both the composer pill and the settings matrix name the
+ * inherited level, and a label that disagrees with what the server runs is
+ * worse than none.
  */
 export function resolveEffort(requested: string, offered: readonly string[]): string | null {
   if (offered.length === 0) return null;

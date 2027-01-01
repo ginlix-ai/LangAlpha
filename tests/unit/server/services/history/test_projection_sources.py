@@ -92,16 +92,6 @@ EXCLUDED: dict[str, tuple[frozenset[str], str]] = {
         frozenset({"resolve_token_threshold"}),
         "Its value, not its code, is in the lines key.",
     ),
-    "src/llms/pricing_utils.py": (
-        frozenset({"calculate_total_cost"}),
-        "token_counter's cost tracking; the projection calls only "
-        "extract_token_usage, which reads neither.",
-    ),
-    "src/llms/llm.py": (
-        frozenset({"LLM"}),
-        "token_counter's cost tracking; the projection calls only "
-        "extract_token_usage, which reads neither.",
-    ),
 }
 
 # The same, for the slice key's sources.

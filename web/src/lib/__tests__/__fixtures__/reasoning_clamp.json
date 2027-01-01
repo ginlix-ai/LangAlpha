@@ -3,7 +3,7 @@
     "Shared contract for the reasoning-effort step-down clamp.",
     "Read by tests/unit/llms/test_reasoning_efforts_manifest.py and by",
     "web/src/lib/__tests__/modelTuning.test.ts, because the rule is implemented",
-    "twice: ModelConfig.resolve_reasoning_effort in Python decides what the server",
+    "twice: clamp_reasoning_effort in Python decides what the server",
     "actually runs, and resolveEffort in TypeScript decides what the UI labels as",
     "inherited. A label that disagrees with the request is worse than none, so the",
     "two read the same table rather than each carrying their own copy."

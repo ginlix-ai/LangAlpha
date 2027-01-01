@@ -8,7 +8,7 @@ from various LLM message formats. These utilities are provider-agnostic and hand
 - Text extraction from nested structures
 - Metadata object filtering
 - Message content extraction from LangChain messages
-- JSON extraction and repair
+- JSON extraction
 
 This module is designed to be used by:
 - LLM API call utilities (src/llms/api_call.py)
@@ -17,8 +17,6 @@ This module is designed to be used by:
 
 from typing import Any, Optional, Tuple, Union, List, Dict
 import logging
-import json
-import json_repair
 
 logger = logging.getLogger(__name__)
 
@@ -530,38 +528,3 @@ def extract_json_from_content(content: Union[str, List, None]) -> str:
 
     # Fallback for unexpected types
     return str(content)
-
-
-def repair_json_output(content: str) -> str:
-    """
-    Repair and normalize JSON output from LLM responses.
-
-    Args:
-        content (str): String content that may contain JSON
-
-    Returns:
-        str: Repaired JSON string, or original content if not JSON
-    """
-    # Handle non-string inputs first
-    if not isinstance(content, str):
-        content_dict = format_llm_content(content)
-        # Combine for backward compatibility in this function
-        content = content_dict["text"]
-        if content_dict["reasoning"]:
-            content = f"Reasoning: {content_dict['reasoning']}\n\n{content}"
-
-    content = content.strip()
-
-    try:
-        # Try to repair and parse JSON
-        repaired_content = json_repair.loads(content)
-        if not isinstance(repaired_content, dict) and not isinstance(
-            repaired_content, list
-        ):
-            logger.warning("Repaired content is not a valid JSON object or array.")
-            return content
-        content = json.dumps(repaired_content, ensure_ascii=False)
-    except Exception as e:
-        logger.warning(f"JSON repair failed: {e}")
-
-    return content

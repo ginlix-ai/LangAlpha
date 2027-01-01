@@ -11,7 +11,7 @@ import type { ModelProfile, TuningField } from '@/lib/modelTuning';
 import type { Speed } from '@/types/api';
 
 /**
- * `resolveEffort` mirrors `ModelConfig.resolve_reasoning_effort`, which decides
+ * `resolveEffort` mirrors `clamp_reasoning_effort`, which decides
  * the level the server actually runs. Nothing but this file stops the two from
  * drifting, so both read one table: change the rule on either side and the
  * other's suite fails, instead of the UI quietly naming a level that is not
