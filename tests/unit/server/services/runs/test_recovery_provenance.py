@@ -469,3 +469,15 @@ async def test_a_failed_runs_error_frame_is_kept_as_its_finalize_keeps_it(
     finalized = handler.record().error_frame
     assert finalized["error"] == "boom"
     assert record.error_frame == (finalized if kept else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
+async def test_a_frame_whose_text_holds_a_unicode_line_break_is_read_whole(separator):
+    source = {**_source("tc-1", "https://one.test"), "title": f"One{separator}two"}
+    wire = f"event: provenance\ndata: {json.dumps(source, ensure_ascii=False)}\n\n".encode()
+
+    record, quality = await _salvage([(b"1-0", {b"event": wire})], _reader(_SAVED_STATE), status="interrupted")
+
+    assert record.provenance == [{"event": "provenance", "data": source}]
+    assert quality == "salvaged"

@@ -281,7 +281,7 @@ def is_response(message: Any) -> bool:
 _SSE_LINE_END = re.compile(r"\r\n|\r|\n")
 
 
-def _messages(body: bytes) -> list[Any]:
+def messages(body: bytes) -> list[Any]:
     """Each JSON message a reply carries, in order: every SSE event's, its
     ``data:`` lines joined as an SSE reader joins them, or the body's own
     when it has none."""
@@ -299,23 +299,23 @@ def _messages(body: bytes) -> list[Any]:
             data.append(line[5:].removeprefix(" "))
     if data:
         payloads.append("\n".join(data))
-    messages = []
+    found = []
     for raw in payloads if framed else [text]:
         try:
-            messages.append(json.loads(raw))
+            found.append(json.loads(raw))
         except ValueError:
             continue
-    return messages
+    return found
 
 
 def answers(body: bytes) -> bool:
     """Whether a reply, or one SSE event of it, holds an answer to a request."""
-    return any(is_response(message) for message in _messages(body))
+    return any(is_response(message) for message in messages(body))
 
 
 def _reply_result(body: bytes) -> Any:
     """The last ``result`` in a reply, SSE-framed or not; None without one."""
-    for message in reversed(_messages(body)):
+    for message in reversed(messages(body)):
         if isinstance(message, dict) and "result" in message:
             return message["result"]
     return None
@@ -330,7 +330,7 @@ def asks_for_input(body: bytes, request_id: Any) -> bool:
     Matched on the id, type included, so no other message on the stream can
     stand in for the call's own answer.
     """
-    for message in reversed(_messages(body)):
+    for message in reversed(messages(body)):
         if not is_response(message):
             continue
         answer_id = message.get("id")

@@ -43,6 +43,7 @@ from src.server.models.mcp_server import (
     ProbeTool,
     ProbeVerdict,
 )
+from src.server.services.egress.jsonrpc import messages
 from src.server.services.mcp_identity import bounded_identity
 from src.server.services.mcp_oauth.http import (
     DISCOVERY_MAX_BYTES,
@@ -505,17 +506,7 @@ def _handshake_refusal(body: bytes) -> str | None:
     handshake reply or anything unreadable. Uncapped, since the message may
     quote the key it refused: ``probe_remote_server`` caps after the scrub.
     """
-    text = body[:8192].decode("utf-8", errors="replace")
-    candidates = [text]
-    # An SSE answer carries the message on its data lines.
-    candidates += [
-        line[5:].strip() for line in text.splitlines() if line.startswith("data:")
-    ]
-    for candidate in candidates:
-        try:
-            message = json.loads(candidate)
-        except ValueError:
-            continue
+    for message in messages(body[:8192]):
         if not isinstance(message, dict):
             continue
         error = message.get("error")
