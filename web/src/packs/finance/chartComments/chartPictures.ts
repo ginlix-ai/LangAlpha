@@ -7,8 +7,9 @@
  */
 import type { ArtifactCommentRegionBox, ChartMark } from '@/types/artifacts';
 import { chartParts } from '@/lib/bars/chartId';
+import { inTurns } from '@/lib/inTurns';
 import {
-  inTurns, PICTURES_AT_ONCE, saveToken, stampOf, writePicture, type PictureSource, type PictureWriter,
+  PICTURES_AT_ONCE, saveToken, stampOf, writePicture, type PictureSource, type PictureWriter,
 } from '@/pages/ChatAgent/components/viewers/comments/region/regionPictures';
 import { boxOn, onArea, type ChartPlane } from './chartSpots';
 

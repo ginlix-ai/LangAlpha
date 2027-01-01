@@ -7,6 +7,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import { registerAuthReset } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
+import { safeLocalStorage } from '@/lib/utils';
 import { getPortfolio, listWatchlistItems, listWatchlists } from '@/pages/Dashboard/utils/api';
 
 export interface WatchlistItem {
@@ -29,31 +30,9 @@ interface WatchlistItemsData {
 // exact sequential path runs as before.
 const LAST_WATCHLIST_ID_KEY = 'watchlist_last_id';
 
-function readLastWatchlistId(): string | null {
-  try {
-    return localStorage.getItem(LAST_WATCHLIST_ID_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function storeLastWatchlistId(id: string): void {
-  try {
-    localStorage.setItem(LAST_WATCHLIST_ID_KEY, id);
-  } catch {
-    // localStorage unavailable — every fetch stays sequential, as before
-  }
-}
-
 // The speculative id outlives React and is account-scoped: after an account
 // switch it would aim the parallel prefetch at the previous user's watchlist.
-registerAuthReset(() => {
-  try {
-    localStorage.removeItem(LAST_WATCHLIST_ID_KEY);
-  } catch {
-    // localStorage unavailable — nothing was persisted to clear
-  }
-});
+registerAuthReset(() => safeLocalStorage.removeItem(LAST_WATCHLIST_ID_KEY));
 
 /**
  * The watchlist's membership alone, for a reader that needs what is on the
@@ -65,7 +44,7 @@ registerAuthReset(() => {
 export const watchlistItemsQuery = queryOptions({
   queryKey: ['watchlistData'],
   queryFn: async ({ client }): Promise<WatchlistItemsData> => {
-    const speculativeId = readLastWatchlistId();
+    const speculativeId = safeLocalStorage.getItem(LAST_WATCHLIST_ID_KEY);
     const speculative = speculativeId
       ? (listWatchlistItems(speculativeId) as Promise<{ items?: WatchlistItem[] }>).catch(() => null)
       : null;
@@ -74,7 +53,7 @@ export const watchlistItemsQuery = queryOptions({
     // startup shares this request without waiting for the items.
     const [first] = await client.fetchQuery({ ...watchlistsQuery(), staleTime: 0 });
     const watchlistId = first?.id || 'default';
-    storeLastWatchlistId(watchlistId);
+    safeLocalStorage.setItem(LAST_WATCHLIST_ID_KEY, watchlistId);
 
     let items: WatchlistItem[] | undefined;
     if (speculative && speculativeId === watchlistId) {

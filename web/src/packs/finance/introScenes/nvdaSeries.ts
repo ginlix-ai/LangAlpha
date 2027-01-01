@@ -1,3 +1,5 @@
+import { calculateMA, calculateRSI, type TimeValuePoint } from '@/pages/MarketView/utils/chartHelpers';
+
 /* NVDA's last ten weeks as the market scenes and the thread's chart tab
    draw them: daily bars made up to move on four pieces of news, the averages
    and RSI the chart derives from them, the quote the stock header prints,
@@ -57,31 +59,6 @@ function toBars(
   });
 }
 
-/** The simple moving average of `closes`, from index `from` on. */
-function sma(closes: number[], period: number, from: number): number[] {
-  return closes.slice(from).map((_, k) => {
-    const end = from + k + 1;
-    const win = closes.slice(Math.max(0, end - period), end);
-    return win.reduce((a, b) => a + b, 0) / win.length;
-  });
-}
-
-/** Wilder's RSI of `closes`, from index `from` on. */
-function rsiOf(closes: number[], period: number, from: number): number[] {
-  let gain = 0;
-  let loss = 0;
-  const out: number[] = [];
-  for (let i = 1; i < closes.length; i++) {
-    const d = closes[i] - closes[i - 1];
-    // the first `period` moves average plainly, then each folds in at 1/period
-    const keep = i <= period ? 1 : (period - 1) / period;
-    gain = gain * keep + Math.max(d, 0) / period;
-    loss = loss * keep + Math.max(-d, 0) / period;
-    if (i >= from) out.push(loss === 0 ? 100 : 100 - 100 / (1 + gain / loss));
-  }
-  return out;
-}
-
 /** A series from its history (for the averages and RSI) and its visible closes. */
 function seriesOf(
   sym: string,
@@ -91,16 +68,16 @@ function seriesOf(
   salt: number,
   fixed: Record<number, Partial<Ohlc>> = {}
 ): Series {
-  const all = [...prior, ...closes];
-  const from = prior.length;
+  const all = [...prior, ...closes].map((close, time) => ({ close, time }));
+  const shown = (line: TimeValuePoint[]) => line.slice(-closes.length).map((p) => p.value);
   return {
     sym,
-    bars: toBars(closes, prior[from - 1], volume, salt, fixed),
+    bars: toBars(closes, prior[prior.length - 1], volume, salt, fixed),
     ma: [
-      { color: '#fbbf24', values: sma(all, 20, from) },
-      { color: '#3b82f6', values: sma(all, 50, from) },
+      { color: '#fbbf24', values: shown(calculateMA(all, 20)) },
+      { color: '#3b82f6', values: shown(calculateMA(all, 50)) },
     ],
-    rsi: rsiOf(all, 14, from),
+    rsi: shown(calculateRSI(all, 14).data),
   };
 }
 

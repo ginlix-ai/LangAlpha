@@ -1,4 +1,5 @@
 import { registerAuthReset } from '@/lib/authResets';
+import { sameFields } from '@/lib/sameFields';
 import type { CallDraft, PendingToolCallChunk } from '@/types/chat';
 import { MESSAGE_TOOL } from '../../session/stream/toolCallChunks';
 import { isRetainedCard } from '../charts/InlineArtifactCards';
@@ -78,15 +79,6 @@ function foldRole(block: RenderBlock): FoldRole {
   if (block.type === 'compact_artifact' && block.card && isRetainedCard(block.card.type)) return 'retain';
   if (block.type === 'notification' && retainsNotice(block.segment)) return 'retain';
   return 'process';
-}
-
-function sameFields(a: object, b: object): boolean {
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  for (const key of keys) {
-    if ((a as Record<string, unknown>)[key] !== (b as Record<string, unknown>)[key]) return false;
-  }
-  return true;
 }
 
 function shareItems(next: ActivityItem[], prev: ActivityItem[]): ActivityItem[] {

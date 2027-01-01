@@ -16,6 +16,7 @@
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
 import type { ChartKey } from '@/lib/bars/chartId';
+import { createValueStore } from '@/lib/valueStore';
 
 export interface ShowLayersRequest {
   key: ChartKey;
@@ -46,21 +47,10 @@ interface State {
 
 const initial = (): State => ({ hidden: new Map(), show: null, seq: 0 });
 
-let state: State = initial();
-const listeners = new Set<() => void>();
-
-function set(next: State): void {
-  state = next;
-  for (const listener of listeners) listener();
-}
+const store = createValueStore(initial());
 
 /** Hear every change to the viewer's layer state. Returns the unsubscribe. */
-export function subscribeLayerView(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeLayerView = store.subscribe;
 
 /** `hidden` with `key`'s ids replaced, the oldest chart evicted past the cap. */
 function withHidden(
@@ -78,19 +68,21 @@ function withHidden(
 
 /** Hide or show a layer, or set it outright with `hidden`. */
 export function setLayerHidden(key: ChartKey, layerId: string, hidden?: boolean): void {
+  const state = store.get();
   const current = state.hidden.get(key) ?? NO_IDS;
   const want = hidden ?? !current.has(layerId);
   if (want === current.has(layerId)) return;
   const ids = new Set(current);
   if (want) ids.add(layerId);
   else ids.delete(layerId);
-  set({ ...state, hidden: withHidden(state.hidden, key, ids) });
+  store.set({ ...state, hidden: withHidden(state.hidden, key, ids) });
 }
 
 /** Show these layers of a chart: un-hide them, then switch to and frame them. */
 export function requestShowLayers(key: ChartKey, layerIds: readonly string[]): void {
   const ids = layerIds.filter(Boolean);
   if (ids.length === 0) return;
+  const state = store.get();
   let { hidden } = state;
   const held = hidden.get(key);
   if (held && ids.some((id) => held.has(id))) {
@@ -99,22 +91,23 @@ export function requestShowLayers(key: ChartKey, layerIds: readonly string[]): v
     hidden = withHidden(hidden, key, left);
   }
   const seq = state.seq + 1;
-  set({ hidden, seq, show: { key, layerIds: ids, at: Date.now(), seq } });
+  store.set({ hidden, seq, show: { key, layerIds: ids, at: Date.now(), seq } });
 }
 
 /** Clear the request once taken; a newer one (another `seq`) stays. */
 export function clearShowRequest(seq: number): void {
+  const state = store.get();
   if (state.show?.seq !== seq) return;
-  set({ ...state, show: null });
+  store.set({ ...state, show: null });
 }
 
 /** The ids hidden on this chart; the set keeps its identity until they change. */
 export function getHiddenLayers(key: ChartKey | null): ReadonlySet<string> {
-  return (key && state.hidden.get(key)) || NO_IDS;
+  return (key && store.get().hidden.get(key)) || NO_IDS;
 }
 
 export function getShowLayersRequest(): ShowLayersRequest | null {
-  return state.show;
+  return store.get().show;
 }
 
 export function useHiddenLayers(key: ChartKey | null): ReadonlySet<string> {
@@ -127,8 +120,8 @@ export function useShowLayersRequest(): ShowLayersRequest | null {
 
 /** Test-only. */
 export function resetLayerViewForTesting(): void {
-  set(initial());
+  store.set(initial());
 }
 
 // What the last account hid and asked to see goes with it.
-registerAuthReset(() => set(initial()));
+registerAuthReset(() => store.set(initial()));
