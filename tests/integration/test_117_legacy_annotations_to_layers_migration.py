@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -26,7 +27,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 #: Its own database: this test downgrades the schema, which the shared
 #: session-scoped one cannot survive.
-SCRATCH_DB = "langalpha_migration_116"
+#: Named after the test database, so two runs on one server keep apart.
+SCRATCH_DB = f"{os.getenv('TEST_DB_NAME', 'langalpha_test')}_migration_116"
 
 USER = "user-117"
 WS_A = str(uuid.uuid4())
@@ -51,20 +53,37 @@ async def _alembic(uri: str, action: str, revision: str) -> None:
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "migrations"))
     cfg.set_main_option("sqlalchemy.url", uri.replace("postgresql://", "postgresql+psycopg://", 1))
-    await asyncio.to_thread({"upgrade": command.upgrade, "downgrade": command.downgrade}[action], cfg, revision)
+    run = {
+        "upgrade": command.upgrade,
+        "downgrade": command.downgrade,
+        "stamp": command.stamp,
+    }[action]
+    await asyncio.to_thread(run, cfg, revision)
+
+
+async def _execute(uri: str, statements: list[tuple[str, tuple]]) -> None:
+    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
+        for sql, params in statements:
+            await conn.execute(sql, params)
+
+
+async def _fetch(uri: str, sql: str, params: tuple = ()) -> list[tuple]:
+    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
+        cur = await conn.execute(sql, params)
+        return await cur.fetchall()
+
+
+async def _recreate(dbname: str, create: bool) -> None:
+    """Drop a scratch database, and create it again unless tearing down."""
+    async with await psycopg.AsyncConnection.connect(_uri("postgres"), autocommit=True) as c:
+        await c.execute(f'DROP DATABASE IF EXISTS "{dbname}"')
+        if create:
+            await c.execute(f'CREATE DATABASE "{dbname}"')
 
 
 @pytest_asyncio.fixture
 async def scratch():
-    admin = _uri("postgres")
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
+    await _recreate(SCRATCH_DB, create=True)
     try:
         with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
             # Earlier migrations read the bundled servers; keep them as shipped.
@@ -73,7 +92,7 @@ async def scratch():
             mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
             yield _uri(SCRATCH_DB)
     finally:
-        await _recreate(create=False)
+        await _recreate(SCRATCH_DB, create=False)
 
 
 def _legacy(n: int, symbol: str, timeframe: str, **fields) -> tuple[str, dict]:

@@ -9,16 +9,20 @@ query), upgrades, and reads back each thread's model.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
-from pathlib import Path
-from urllib.parse import urlparse, urlunparse
 
-import psycopg
 import pytest
 import pytest_asyncio
+
+from tests.integration.test_117_legacy_annotations_to_layers_migration import (
+    _alembic,
+    _execute,
+    _fetch,
+    _recreate,
+    _uri,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -26,40 +30,6 @@ SCRATCH_DB = "langalpha_migration_059"
 USER = "user-059"
 WORKSPACE = str(uuid.uuid4())
 A, C = "model-a", "model-c"
-
-
-def _uri(dbname: str) -> str:
-    from tests.integration.conftest import _build_db_uri
-
-    parts = urlparse(_build_db_uri())
-    return urlunparse(parts._replace(path=f"/{dbname}"))
-
-
-async def _upgrade(uri: str, revision: str) -> None:
-    """Threaded, as the suite's upgrade helper is: a migration calls
-    ``asyncio.run`` internally."""
-    from alembic import command
-    from alembic.config import Config
-
-    root = Path(__file__).resolve().parent.parent.parent
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.set_main_option(
-        "sqlalchemy.url", uri.replace("postgresql://", "postgresql+psycopg://", 1)
-    )
-    await asyncio.to_thread(command.upgrade, cfg, revision)
-
-
-async def _execute(uri: str, statements: list[tuple[str, tuple]]) -> None:
-    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
-        for sql, params in statements:
-            await conn.execute(sql, params)
-
-
-async def _fetch(uri: str, sql: str, params: tuple = ()) -> list[tuple]:
-    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
-        cur = await conn.execute(sql, params)
-        return await cur.fetchall()
 
 
 def _at(minute: int) -> str:
@@ -194,20 +164,13 @@ def _seed() -> _Seed:
 
 @pytest_asyncio.fixture(scope="module")
 async def models() -> AsyncIterator[dict[str, str | None]]:
-    admin, uri = _uri("postgres"), _uri(SCRATCH_DB)
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
+    uri = _uri(SCRATCH_DB)
+    await _recreate(SCRATCH_DB, create=True)
     try:
-        await _upgrade(uri, "058")
+        await _alembic(uri, "upgrade", "058")
         seed = _seed()
         await _execute(uri, seed.statements)
-        await _upgrade(uri, "059")
+        await _alembic(uri, "upgrade", "059")
         label = {v: k for k, v in seed.threads.items()}
         rows = await _fetch(
             uri,
@@ -215,7 +178,7 @@ async def models() -> AsyncIterator[dict[str, str | None]]:
         )
         yield {label[thread_id]: model for thread_id, model in rows}
     finally:
-        await _recreate(create=False)
+        await _recreate(SCRATCH_DB, create=False)
 
 
 class TestSeed:

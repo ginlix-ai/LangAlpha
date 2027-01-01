@@ -11,12 +11,10 @@ held past its lock timeout.
 
 from __future__ import annotations
 
-import importlib.util
 import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -25,21 +23,13 @@ from sqlalchemy.pool import NullPool
 
 from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
 from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.unit.migrations.test_173_thread_handles import _load as _migration
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-_VERSIONS = Path(__file__).resolve().parents[2] / "migrations" / "versions"
 
 MAYA = "u-173-maya"
 #: A starter whose account is gone: in ``created_by``, with no ``users`` row.
 GONE = "u-173-gone"
-
-
-def _migration():
-    spec = importlib.util.spec_from_file_location("migration_173", _VERSIONS / "173_thread_handles.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 async def _seed(c) -> dict[str, str]:
