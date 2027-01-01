@@ -7,11 +7,6 @@ import * as z from 'zod/mini';
  *
  * Centralizing schemas in one file keeps the contract visible: schema
  * changes here are intentional, not buried in 30 widget files.
- *
- * Enum tuples are exported `as const` so settings dialogs can derive their
- * dropdown options from the same source of truth and never drift from the
- * schema (Zod v4's `.options` is hidden after `catch` is applied, so keep
- * the const around).
  */
 
 // TV symbol grammar: prefix:base, dots in tickers (BRK.B), futures (`!`),
@@ -54,11 +49,6 @@ export const TickerTapeConfigSchema = z.object({
   displayMode: z.catch(z.enum(TICKER_TAPE_DISPLAY_MODES), 'adaptive'),
 });
 
-export const STOCK_HEATMAP_DATA_SOURCES = [
-  'SPX500', 'NASDAQ100', 'DOW30', 'AllUSA', 'Asia', 'Europe', 'crypto',
-] as const;
-export const STOCK_HEATMAP_BLOCK_SIZES = ['market_cap_basic', 'volume', 'number_of_employees'] as const;
-export const STOCK_HEATMAP_BLOCK_COLORS = ['change', 'Perf.W', 'Perf.1M', 'Perf.YTD', 'Perf.Y'] as const;
 export const StockHeatmapConfigSchema = z.object({
   dataSource: looseString('SPX500'),
   blockSize: looseString('market_cap_basic'),
@@ -78,9 +68,8 @@ export const ETFHeatmapConfigSchema = z.object({
   grouping: looseString('asset_class'),
 });
 
-// Mirror of DEFAULT_CURRENCIES in ForexHeatmapWidget — kept here so the
-// schema's whole-array fallback matches the widget's defaultConfig (a
-// single-currency catch produces a useless cross-rate widget).
+// Also ForexHeatmapWidget's defaultConfig. The schema falls back to the whole
+// list because a single-currency catch produces a useless cross-rate widget.
 export const FOREX_DEFAULT_CURRENCIES = [
   'USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD', 'CNY',
 ] as const;
@@ -216,25 +205,17 @@ export const RecentThreadsConfigSchema = z.object({
 });
 
 export const EARNINGS_WINDOWS = ['1w', '2w', '1m'] as const;
-export const EARNINGS_TICKERS = ['all', 'portfolio'] as const;
 export const EarningsConfigSchema = z.object({
   window: optCatch(z.enum(EARNINGS_WINDOWS), '2w'),
-  tickers: optCatch(z.enum(EARNINGS_TICKERS), 'all'),
 });
 
-export const INSIGHT_BRIEF_VARIANTS = ['latest', 'personalized'] as const;
-export const InsightBriefConfigSchema = z.object({
-  variant: optCatch(z.enum(INSIGHT_BRIEF_VARIANTS), 'latest'),
-});
+export const InsightBriefConfigSchema = z.catch(z.object({}), {});
 
 export const ConversationConfigSchema = z.catch(z.object({}), {});
 
-export const MarketsOverviewConfigSchema = z.object({
-  indices: optCatch(z.array(nonEmpty()), []),
-});
+export const MarketsOverviewConfigSchema = z.catch(z.object({}), {});
 
 export const NEWS_FEED_SOURCES = ['top', 'market', 'portfolio', 'watchlist'] as const;
 export const NewsFeedConfigSchema = z.object({
   source: optCatch(z.enum(NEWS_FEED_SOURCES), 'market'),
-  limit: optCatch(intInRange(50, 1, 200), 50),
 });

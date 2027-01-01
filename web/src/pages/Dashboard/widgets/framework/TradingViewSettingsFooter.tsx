@@ -3,7 +3,7 @@ import { HelpCircle } from 'lucide-react';
 
 /**
  * Shared attribution block at the bottom of every TradingView widget's
- * settings dialog. One edit changes all 10.
+ * settings dialog. One edit changes them all.
  */
 export function TradingViewSettingsFooter() {
   const { t } = useTranslation();

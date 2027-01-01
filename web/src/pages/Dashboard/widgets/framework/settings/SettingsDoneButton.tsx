@@ -2,15 +2,13 @@ import { useTranslation } from 'react-i18next';
 
 interface Props {
   onClick: () => void;
-  /** Override the default "Done" copy when the dialog has a different commit verb. */
-  label?: string;
 }
 
 /**
  * Shared "Done" button for widget settings dialogs. One change here updates
  * focus-visible / hover / disabled states across every settings panel.
  */
-export function SettingsDoneButton({ onClick, label }: Props) {
+export function SettingsDoneButton({ onClick }: Props) {
   const { t } = useTranslation();
   return (
     <div className="flex justify-end pt-1">
@@ -24,7 +22,7 @@ export function SettingsDoneButton({ onClick, label }: Props) {
           outlineColor: 'var(--color-focus-ring)',
         }}
       >
-        {label ?? t('dashboard:widgets.settings.doneButton')}
+        {t('dashboard:widgets.settings.doneButton')}
       </button>
     </div>
   );

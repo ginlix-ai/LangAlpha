@@ -11,10 +11,9 @@ interface Props {
   value: string;
   onChange: (next: string) => void;
   options: Option[];
-  helper?: string;
 }
 
-export function EnumField({ label, value, onChange, options, helper }: Props) {
+export function EnumField({ label, value, onChange, options }: Props) {
   return (
     <label className="block">
       <span className="term-label dash-form-label">
@@ -27,11 +26,6 @@ export function EnumField({ label, value, onChange, options, helper }: Props) {
           </option>
         ))}
       </Select>
-      {helper && (
-        <span className="dash-form-help">
-          {helper}
-        </span>
-      )}
     </label>
   );
 }

@@ -98,7 +98,6 @@
   gap: 14px;
   min-width: 0;
   overflow: hidden;
-  padding-top: 2px;
   border-top: 1px solid color-mix(in srgb, var(--color-border-muted) 60%, transparent);
   margin-top: 2px;
   padding-block-start: 14px;
@@ -200,8 +199,3 @@
   .conversation-widget__watermark svg { width: 140px; height: 140px; }
   .conversation-widget__date { display: none; }
 }
-
-/* When the enclosing widget-frame is NOT in edit mode, the body has no padding,
-   so the card sits edge-to-edge with the cell (hero look). In edit mode the
-   body adds 12px padding — the border-muted outline above makes that inset
-   visible and consistent with other widgets' child cards. */

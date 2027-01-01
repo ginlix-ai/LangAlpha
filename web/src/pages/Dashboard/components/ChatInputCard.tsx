@@ -87,7 +87,7 @@ function ChatInputCard() {
             Only mount when focused so they stay out of the DOM, a11y tree,
             and tab order otherwise. */}
         {focused && (
-          <div className="dashboard-suggestion-bubbles visible">
+          <div className="dashboard-suggestion-bubbles">
             {SUGGESTION_CHIPS.map((label, i) => (
               <button
                 key={label}

@@ -13,7 +13,7 @@ import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { MarketsOverviewConfigSchema } from '../framework/configSchemas';
 import type { WidgetRenderProps } from '../types';
 
-type MarketsOverviewConfig = { indices?: string[] };
+type MarketsOverviewConfig = Record<string, never>;
 
 // The tiles share one row, five across. Below this width a tile is too narrow
 // to keep its name beside its symbol in the edge, and the swipe stack reads
@@ -101,5 +101,3 @@ registerWidget<MarketsOverviewConfig>({
   maxSize: { w: 12, h: 12 },
   singleton: true,
 });
-
-export default MarketsOverviewWidget;

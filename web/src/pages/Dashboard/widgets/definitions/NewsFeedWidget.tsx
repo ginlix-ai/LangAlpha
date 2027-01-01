@@ -28,7 +28,7 @@ import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import type { WidgetRenderProps } from '../types';
 
 type NewsFeedSource = 'top' | 'market' | 'portfolio' | 'watchlist';
-type NewsFeedConfig = { source?: NewsFeedSource; limit?: number };
+type NewsFeedConfig = { source?: NewsFeedSource };
 
 const SOURCE_KEY: Record<NewsFeedSource, string> = {
   top: 'dashboard:widgets.newsFeed.tab_top',

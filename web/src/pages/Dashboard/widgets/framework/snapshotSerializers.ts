@@ -92,18 +92,6 @@ export interface NewsItem {
   summary?: string;
 }
 
-export function serializeNewsItemToMarkdown(item: NewsItem): string {
-  const lines: string[] = [`**${item.title}**`];
-  const meta: string[] = [];
-  if (item.source) meta.push(item.source);
-  if (item.publishedAt) meta.push(item.publishedAt);
-  if (item.tickers && item.tickers.length) meta.push(item.tickers.join(', '));
-  if (meta.length) lines.push(meta.join(' · '));
-  if (item.url) lines.push(`URL: ${item.url}`);
-  if (item.summary) lines.push('', item.summary);
-  return lines.join('\n');
-}
-
 export interface NewsArticleDetail {
   title: string;
   description?: string;
@@ -172,9 +160,6 @@ export interface QuoteRow {
   price?: number;
   change?: number;
   changePercent?: number;
-  preMarket?: number;
-  postMarket?: number;
-  volume?: number;
   /** ISO code the row is quoted in. Null quotes a level in points (an index),
    *  printed bare; absent is a row from before currencies, in dollars. */
   currency?: string | null;
@@ -194,20 +179,15 @@ export function serializeQuoteRowToMarkdown(row: QuoteRow): string {
     bits.push(`${sign}${row.change.toFixed(2)} (${sign}${row.changePercent.toFixed(2)}%)`);
   }
   if (bits.length) lines.push(bits.join(' '));
-  if (row.preMarket !== undefined) lines.push(`pre-market ${formatQuoteAmount(row.preMarket, row.currency)}`);
-  if (row.postMarket !== undefined) lines.push(`post-market ${formatQuoteAmount(row.postMarket, row.currency)}`);
-  if (row.volume !== undefined) lines.push(`vol ${row.volume}`);
   return lines.join('\n');
 }
 
 export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
   if (!rows.length) return '_no symbols_';
-  const includeVol = rows.some((r) => r.volume !== undefined);
   const includeCurrency = rows.some((r) => r.currency != null);
   const headers = ['symbol'];
   if (includeCurrency) headers.push('currency');
   headers.push('price', 'change', 'change%');
-  if (includeVol) headers.push('volume');
   const lines: string[] = [`| ${headers.join(' | ')} |`, `| ${headers.map(() => '---').join(' | ')} |`];
   rows.forEach((r) => {
     const cells = [
@@ -217,7 +197,6 @@ export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
       r.change !== undefined ? r.change.toFixed(2) : '',
       r.changePercent !== undefined ? `${r.changePercent.toFixed(2)}%` : '',
     ];
-    if (includeVol) cells.push(r.volume !== undefined ? String(r.volume) : '');
     lines.push(`| ${cells.join(' | ')} |`);
   });
   return lines.join('\n');

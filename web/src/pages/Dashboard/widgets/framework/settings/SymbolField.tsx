@@ -7,7 +7,6 @@ interface Props {
   value: string;
   onChange: (next: string) => void;
   placeholder?: string;
-  helper?: string;
 }
 
 /**
@@ -15,7 +14,7 @@ interface Props {
  * list could come later; for now we accept any user-entered symbol because
  * TradingView resolves them server-side anyway.
  */
-export function SymbolField({ label, value, onChange, placeholder, helper }: Props) {
+export function SymbolField({ label, value, onChange, placeholder }: Props) {
   const { t } = useTranslation();
   return (
     <label className="block">
@@ -33,11 +32,6 @@ export function SymbolField({ label, value, onChange, placeholder, helper }: Pro
         className="dash-form-input dash-form-figure border"
         style={{ textTransform: 'uppercase' }}
       />
-      {helper && (
-        <span className="dash-form-help">
-          {helper}
-        </span>
-      )}
     </label>
   );
 }

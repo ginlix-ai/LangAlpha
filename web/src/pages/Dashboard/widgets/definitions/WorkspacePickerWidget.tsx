@@ -19,17 +19,12 @@ import type { WidgetRenderProps } from '../types';
 
 type WorkspacePickerConfig = { limit?: number };
 
-interface WorkspaceRecord extends Workspace {
-  status?: string;
-  is_pinned?: boolean;
-}
-
 function WorkspaceTile({
   workspace,
   index,
   onOpen,
 }: {
-  workspace: WorkspaceRecord;
+  workspace: Workspace;
   index: number;
   onOpen: () => void;
 }) {
@@ -112,7 +107,7 @@ function WorkspacePickerWidget({ instance }: WidgetRenderProps<WorkspacePickerCo
   // slice locally to honor the widget's configured display limit.
   const { data, isLoading } = useWorkspaces({ limit: 100 });
   const displayLimit = instance.config.limit ?? 12;
-  const workspaces: WorkspaceRecord[] = (data?.workspaces ?? []).slice(0, displayLimit);
+  const workspaces = (data?.workspaces ?? []).slice(0, displayLimit);
 
   useWidgetContextExport(instance.id, {
     full: () => {

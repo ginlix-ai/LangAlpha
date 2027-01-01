@@ -59,7 +59,7 @@ export function AddWidgetDialog({ open, onOpenChange, onAdd, existingWidgets }: 
 
   const categoriesSorted = useMemo(
     () => (Object.keys(grouped) as WidgetCategory[]).sort(
-      (a, b) => (CATEGORY_META[a]?.order ?? 99) - (CATEGORY_META[b]?.order ?? 99),
+      (a, b) => CATEGORY_META[a].order - CATEGORY_META[b].order,
     ),
     [grouped],
   );
@@ -146,7 +146,7 @@ export function AddWidgetDialog({ open, onOpenChange, onAdd, existingWidgets }: 
       onAdd={() => handleAdd(def.type)}
     />
   );
-  const categoryLabel = (cat: WidgetCategory) => (CATEGORY_META[cat]?.labelKey ? t(CATEGORY_META[cat].labelKey) : cat);
+  const categoryLabel = (cat: WidgetCategory) => t(CATEGORY_META[cat].labelKey);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -193,9 +193,7 @@ export function AddWidgetDialog({ open, onOpenChange, onAdd, existingWidgets }: 
             <DialogDescription className="dash-gallery-blurb term-t3">
               {searchActive
                 ? t('dashboard:widgets.addDialog.resultCount', { count: matches?.length ?? 0, search })
-                : CATEGORY_META[activeCat]?.blurbKey
-                  ? t(CATEGORY_META[activeCat].blurbKey)
-                  : ''}
+                : t(CATEGORY_META[activeCat].blurbKey)}
             </DialogDescription>
             <span className="term-push term-t3 whitespace-nowrap">
               {t('dashboard:widgets.addDialog.totalCount', { count: allWidgets.length })}
