@@ -22,14 +22,6 @@ const MODIFIER_KEYS = new Set(['Alt', 'AltGraph', 'CapsLock', 'Control', 'Fn', '
  *  `REWARM_AFTER_POWER_MS`, or the click after a stop would restart it. */
 const POWER_CONTROL = '[data-computer-power]';
 
-/** Enter in a form's field presses the form's button, wherever that is drawn. */
-function usesPowerControl(event: Event): boolean {
-  if (!(event.target instanceof Element)) return false;
-  if (event.target.closest(POWER_CONTROL)) return true;
-  return event instanceof KeyboardEvent && event.key === 'Enter' && event.target instanceof HTMLInputElement
-    && Array.from(event.target.form?.elements ?? []).some((control) => control.matches(POWER_CONTROL));
-}
-
 export interface WarmTurn {
   /** False once a power control was used, or the page left, since this warm
    *  was asked for: one still being prepared then must not start anything. */
@@ -58,7 +50,7 @@ export function useWarmOnInteraction(
     let generation = 0;
     let nextWarmAt = warmed ? Date.now() + REWARM_AFTER_MS : -Infinity;
     const onInteraction = (event: Event) => {
-      if (usesPowerControl(event)) {
+      if (event.target instanceof Element && event.target.closest(POWER_CONTROL)) {
         generation += 1;
         nextWarmAt = Date.now() + REWARM_AFTER_POWER_MS;
         return;

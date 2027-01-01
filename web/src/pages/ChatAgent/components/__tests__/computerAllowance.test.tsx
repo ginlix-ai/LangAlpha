@@ -7,13 +7,11 @@ import { renderWithProviders } from '@/test/utils';
 import type { Computer, ComputerAllowance, ComputerProviderOption, WorkspaceQuota } from '@/types/api';
 
 vi.mock('@/config/hostMode', () => ({ HOST_MODE: 'platform', isPlatformMode: true, APP_ENTRY_PATH: '/app' }));
-vi.mock('@/components/ui/use-toast', async (orig) => ({ ...(await orig<object>()), toast: vi.fn() }));
 vi.mock('../../utils/api', () => import('./computersDialogApi').then((m) => m.computersApi()));
 
-import { toast } from '@/components/ui/use-toast';
-import { createComputer, getComputerProviders, getComputers, getWorkspaceQuota, stopComputer } from '../../utils/api';
+import { createComputer, getComputerProviders, getComputers, getWorkspaceQuota } from '../../utils/api';
 import ChangeSpecDialog from '../ChangeSpecDialog';
-import { fitAllowance, stopsFirst } from '../computerAllowance';
+import { fitAllowance } from '../computerAllowance';
 import { openDialog } from './computersDialogHarness';
 
 const PLUS: ComputerAllowance = { vcpu: 4, memory_gib: 8, disk_gib: 50, can_grow: true, automatic_tier: 'performance' };
@@ -29,29 +27,27 @@ describe('fitAllowance', () => {
     box('mine', undefined, { kind: 'ssh' }),
   ];
 
-  it('counts what runs for vCPU and memory, and every computer kept for disk', () => {
-    const fit = fitAllowance(PLUS, held, size(1, 2, 10));
-    expect(fit.uses.map((u) => [u.used, u.adds, u.over])).toEqual([[3, 1, false], [6, 2, false], [35, 10, false]]);
+  it('counts every cloud computer, running or stopped', () => {
+    const fit = fitAllowance({ ...PLUS, vcpu: 8, memory_gib: 16 }, held, size(1, 2, 10));
+    expect(fit.uses.map((u) => [u.used, u.adds, u.over])).toEqual([[7, 1, false], [14, 2, false], [35, 10, false]]);
     expect(fit.block).toBeNull();
   });
 
-  it('names the computer whose stop makes room, Home last', () => {
-    expect(stopsFirst(fitAllowance(PLUS, held, size(2, 2)))?.name).toBe('big');
-    expect(stopsFirst(fitAllowance(PLUS, held.slice(0, 1), size(4, 6)))?.name).toBe('home');
-    // Neither alone frees enough.
-    expect(fitAllowance(PLUS, held, size(4, 4)).block).toEqual({ why: 'running', stop: null });
-  });
-
-  it('says a size or a disk no stop makes room for', () => {
-    expect(fitAllowance(PLUS, held, size(6, 4)).block).toEqual({ why: 'size' });
-    expect(fitAllowance(PLUS, held, size(1, 2, 20)).block).toEqual({ why: 'disk' });
+  it('says whether the size, what is left, or the plan itself is in the way', () => {
+    const two = held.slice(0, 2);
+    expect(fitAllowance(PLUS, two, size(6, 4)).block).toBe('size');
+    expect(fitAllowance(PLUS, two, size(1, 2, 60)).block).toBe('size');
+    expect(fitAllowance(PLUS, two, size(2, 2)).block).toBe('left');
+    expect(fitAllowance(PLUS, two, size(1, 2, 40)).block).toBe('left');
+    expect(fitAllowance(PLUS, held, size(1, 2)).block).toBe('full');
+    // Less left than a Small needs: 3 GB of disk.
+    expect(fitAllowance({ ...PLUS, disk_gib: 28 }, two, size(1, 2)).block).toBe('full');
     expect(fitAllowance({ ...PLUS, vcpu: -1, memory_gib: -1, disk_gib: -1 }, held, size(64, 256, 900)).block).toBeNull();
   });
 
-  it('judges only what a change raises, and a stopped computer by its own size', () => {
-    expect(fitAllowance({ ...PLUS, vcpu: 1, memory_gib: 2, disk_gib: 5 }, held, size(2, 4, 10), held[1]).block).toBeNull();
-    expect(fitAllowance(PLUS, held, size(4, 8, 20), held[2]).block).toBeNull();
-    expect(fitAllowance(PLUS, held, size(4, 4, 20), held[1]).block).toEqual({ why: 'running', stop: held[0] });
+  it('judges only what a change raises, so one over the plan can still get smaller', () => {
+    expect(fitAllowance(PLUS, held, size(2, 4, 10), held[1]).block).toBeNull();
+    expect(fitAllowance(PLUS, held, size(4, 4, 20), held[1]).block).toBe('full');
   });
 });
 
@@ -75,79 +71,21 @@ describe('a form over the plan', () => {
     await waitFor(() => expect(screen.getByTestId('computer-allowance')).toHaveTextContent('CPU3/4'));
   }
 
-  it('stops the one in the way, then creates', async () => {
-    await openCreate();
-    let stopped = () => {};
-    vi.mocked(stopComputer).mockReturnValue(new Promise((resolve) => {
-      stopped = () => resolve({ computer_id: 'Backtest', status: 'stopped', message: '' });
-    }));
-    slide(/CPU/, 2);
-    expect(screen.getByTestId('computer-allowance')).toHaveTextContent('Over your plan while Backtest is running.');
-    await userEvent.click(screen.getByRole('button', { name: 'Stop Backtest and create' }));
-    expect(stopComputer).toHaveBeenCalledWith('Backtest');
-    expect(createComputer).not.toHaveBeenCalled();
-    stopped();
-    await waitFor(() => expect(createComputer).toHaveBeenCalledWith({ spec: size(4, 2) }));
-    expect(toast).toHaveBeenCalledWith({ title: 'Stopped Backtest' });
-  });
-
-  it('does not call a computer stopped that took up work and runs on', async () => {
-    await openCreate();
-    vi.mocked(stopComputer).mockResolvedValue({ computer_id: 'Backtest', status: 'running', message: '' });
-    slide(/CPU/, 2);
-    await userEvent.click(screen.getByRole('button', { name: 'Stop Backtest and create' }));
-    await waitFor(() => expect(createComputer).toHaveBeenCalled());
-    expect(toast).not.toHaveBeenCalled();
-  });
-
-  it('marks the button, so warming the open workspace does not start the one it stops', async () => {
-    await openCreate();
-    expect(screen.getByRole('button', { name: 'Create computer' })).not.toHaveAttribute('data-computer-power');
-    slide(/CPU/, 2);
-    expect(screen.getByRole('button', { name: 'Stop Backtest and create' })).toHaveAttribute('data-computer-power');
-  });
-
-  it('stops nothing for a name that is taken', async () => {
+  it('holds the button where the other computers leave too little, and offers a bigger plan', async () => {
     await openCreate();
     slide(/CPU/, 2);
-    const name = screen.getByRole('textbox', { name: /Name/ });
-    await userEvent.clear(name);
-    await userEvent.type(name, ' backTEST');
-    await userEvent.click(screen.getByRole('button', { name: 'Stop Backtest and create' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('You already have a computer named "Backtest".');
-    expect(stopComputer).not.toHaveBeenCalled();
-    await userEvent.type(name, ' 2');
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('says the next refusal, not the stop refused before it', async () => {
-    await openCreate();
-    vi.mocked(stopComputer).mockRejectedValue(new Error('It is busy.'));
-    slide(/CPU/, 2);
-    await userEvent.click(screen.getByRole('button', { name: 'Stop Backtest and create' }));
-    const first = (await screen.findByRole('alert')).textContent;
-    vi.mocked(createComputer).mockRejectedValue(Object.assign(new Error('x'), {
-      response: { status: 409, data: { detail: { code: 'name_taken', name: 'Taken' } }, headers: {} },
-    }));
-    slide(/CPU/, 0);
+    expect(screen.getByTestId('computer-allowance')).toHaveTextContent('More than your plan has left.');
+    expect(screen.getByRole('button', { name: 'Create computer' })).toBeDisabled();
+    expect(screen.getByTestId('create-computer-plan-cta')).toBeInTheDocument();
+    slide(/CPU/, 1);
     await userEvent.click(screen.getByRole('button', { name: 'Create computer' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('named "Taken"'));
-    expect(first).not.toContain('Taken');
-  });
-
-  it('creates nothing when the stop is refused, and says why', async () => {
-    await openCreate();
-    vi.mocked(stopComputer).mockRejectedValue(new Error('It is busy.'));
-    slide(/CPU/, 2);
-    await userEvent.click(screen.getByRole('button', { name: 'Stop Backtest and create' }));
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(createComputer).not.toHaveBeenCalled();
+    await waitFor(() => expect(createComputer).toHaveBeenCalledWith({ spec: size(2, 2) }));
   });
 
   it('holds the button where only a bigger plan or a smaller size helps', async () => {
     await openCreate();
     slide(/CPU/, 3);
-    expect(screen.getByTestId('computer-allowance')).toHaveTextContent('Larger than your plan runs.');
+    expect(screen.getByTestId('computer-allowance')).toHaveTextContent('Larger than your plan allows.');
     expect(screen.getByRole('button', { name: 'Create computer' })).toBeDisabled();
     expect(screen.getByTestId('create-computer-plan-cta')).toBeInTheDocument();
   });
@@ -162,18 +100,21 @@ describe('a form over the plan', () => {
     expect(screen.getByRole('button', { name: 'Create computer' })).toBeEnabled();
   });
 
-  it('offers the same on a size change', async () => {
+  it('holds a size change the same way', () => {
     const onSubmit = vi.fn();
     const target = box('Research', size(1, 2), { spec_change: null, disk: null });
     renderWithProviders(
       <ChangeSpecDialog target={target} onClose={() => {}} onSubmit={onSubmit} busy={false} provider={E2B}
-        quota={QUOTA} computers={[target, box('Backtest', size(2, 4))]} />,
+        quota={QUOTA} computers={[target, box('Backtest', size(2, 4), { status: 'stopped' })]} />,
     );
     // There before a change, so the first drag adds nothing under the dials.
     expect(screen.getByTestId('computer-allowance')).toHaveTextContent('CPU3/4');
     expect(screen.getByRole('button', { name: 'Change size' })).toBeDisabled();
     slide(/CPU/, 2);
-    await userEvent.click(screen.getByRole('button', { name: 'Stop Backtest and change size' }));
-    expect(onSubmit).toHaveBeenCalledWith(size(4, 2), expect.objectContaining({ computer_id: 'Backtest' }));
+    expect(screen.getByTestId('computer-allowance')).toHaveTextContent('More than your plan has left.');
+    expect(screen.getByRole('button', { name: 'Change size' })).toBeDisabled();
+    slide(/CPU/, 1);
+    fireEvent.click(screen.getByRole('button', { name: 'Change size' }));
+    expect(onSubmit).toHaveBeenCalledWith(size(2, 2));
   });
 });

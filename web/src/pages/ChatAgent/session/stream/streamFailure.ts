@@ -1,7 +1,8 @@
-import { RECONNECT_ACCOUNT_LINK, type StructuredError } from '@/utils/rateLimitError';
+import { buildRateLimitError, RECONNECT_ACCOUNT_LINK, type StructuredError } from '@/utils/rateLimitError';
 import { readUpstreamDetail } from '@/lib/upstreamFailure';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import type { TurnRefusal } from '@/lib/turnRefusal';
+import { PLAN_LIMIT_ERROR_TYPE } from '@/types/sse';
 import type { SSEEvent } from '../types';
 
 /**
@@ -31,6 +32,11 @@ export function readStreamFailure(
   // A rule kept the turn from running, or the account's suspension ended
   // it: nothing broke, and neither a retry nor a resend changes the answer.
   if (refusal?.kind === 'rule' || refusal?.kind === 'suspended') return { message, ruleStop: refusal, runId };
+  // The words and links the same refusal has before the stream begins. Nothing
+  // broke here either, so the turn says it as a limit, not as a failure.
+  if (event.error_type === PLAN_LIMIT_ERROR_TYPE) {
+    return { ...buildRateLimitError({ type: event.limit_type as string | undefined, message }, t), ruleStop: { kind: 'limit' }, runId };
+  }
   const kind = event.error_kind;
   // Worded where it is drawn, from the code and the computer it was: the one
   // the frame names, else the workspace's.

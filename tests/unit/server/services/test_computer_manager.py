@@ -2148,7 +2148,7 @@ class TestRemovingAComputer(_Base):
         mock_get.side_effect = lambda *_a, **_k: dict(row)
         mock_start_get.side_effect = lambda *_a, **_k: dict(row)
         mock_live.return_value = []
-        manager._claim_start_with_capacity = AsyncMock(return_value=None)
+        manager._claim_start = AsyncMock(return_value=None)
 
         await self._refused(manager, "busy")
 
@@ -2157,7 +2157,7 @@ class TestRemovingAComputer(_Base):
         manager._teardown_machine.assert_not_awaited()
         # Another start owning the claim is the only reason it does not start.
         assert await manager._start_machine("comp-1") is None
-        manager._claim_start_with_capacity.assert_awaited_once()
+        manager._claim_start.assert_awaited_once()
 
     @pytest.mark.asyncio
     @patch(f"{_RETIREMENT}.update_computer_status")
@@ -5850,158 +5850,30 @@ def _local_lifecycle_capacity(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("denied", [False, True])
-async def test_capacity_admission_holds_user_lock_through_committed_claim(denied):
+async def test_a_start_asks_the_platform_before_it_claims(denied):
+    """Of a stopped computer alone: one being made or replaced was let in already."""
     from fastapi import HTTPException
 
     manager = _make_manager()
-    connection = object()
-    held = False
-
-    @asynccontextmanager
-    async def capacity_lock(user_id):
-        nonlocal held
-        assert user_id == "user-1"
-        held = True
-        try:
-            yield connection
-        finally:
-            held = False
-
-    async def admit(_user_id):
-        assert held
-        if denied:
-            raise HTTPException(429, "full")
-
-    async def claim(computer_id, **kwargs):
-        assert held and kwargs["conn"] is connection
-        return {"status": "starting"}
-
+    admit = AsyncMock(side_effect=HTTPException(429, "no credits") if denied else None)
     with (
         patch("src.server.services.platform_client.platform_gating_active", return_value=True),
-        patch("src.server.dependencies.usage_limits.enforce_computer_limit", side_effect=admit),
-        patch(f"{_MACHINES}.computer_capacity_lock", capacity_lock),
+        patch(f"{_MACHINES}.computer_allowance.admit_start", admit),
         patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=_make_computer(status="stopped"))),
-        patch(f"{_MACHINES}.try_claim_computer_for_start", AsyncMock(side_effect=claim)) as claimed,
-    ):
-        if denied:
-            with pytest.raises(HTTPException):
-                await manager._claim_start_with_capacity("comp-1", from_status="stopped")
-            claimed.assert_not_awaited()
-        else:
-            assert await manager._claim_start_with_capacity("comp-1", from_status="stopped") == {"status": "starting"}
-    assert not held
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("fits", [True, False])
-async def test_a_start_held_to_totals_never_asks_the_count_of_computers(fits):
-    """Asked under the capacity lock and on its connection, so two starts that
-    fit alone cannot both claim."""
-    from fastapi import HTTPException
-
-    manager = _make_manager()
-    connection = object()
-
-    @asynccontextmanager
-    async def capacity_lock(_user_id):
-        yield connection
-
-    stopped = _make_computer(status="stopped")
-    counted = AsyncMock(side_effect=AssertionError("the count was asked"))
-    with (
-        patch("src.server.services.platform_client.platform_gating_active", return_value=True),
-        patch("src.server.dependencies.usage_limits.enforce_computer_limit", counted),
-        patch(f"{_MACHINES}.computer_allowance.applies", AsyncMock(return_value=True)),
-        patch(f"{_MACHINES}.computer_allowance.outgrown", AsyncMock(return_value=False)),
-        patch(
-            f"{_MACHINES}.computer_allowance.admit",
-            AsyncMock(return_value=True, side_effect=None if fits else HTTPException(429, "over")),
-        ) as admit,
-        patch(f"{_MACHINES}.computer_capacity_lock", capacity_lock),
-        patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=stopped)),
-        patch(f"{_MACHINES}.try_claim_computer_for_start", AsyncMock(return_value=stopped)) as claimed,
-    ):
-        if fits:
-            await manager._claim_start_with_capacity("comp-1", from_status="stopped")
-        else:
-            with pytest.raises(HTTPException):
-                await manager._claim_start_with_capacity("comp-1", from_status="stopped")
-    assert admit.await_args.kwargs == {
-        "computer": stopped, "start": True, "held_to_totals": True, "conn": connection}
-    assert claimed.await_count == int(fits)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("files_fit, room", [(True, True), (True, False), (False, True)])
-async def test_one_larger_than_a_smaller_plan_starts_at_small(files_fit, room):
-    """The start rebuilds it there, so it is that size the plan needs room for.
-    With files too large for it nothing would be rebuilt, and it stays refused."""
-    from fastapi import HTTPException
-
-    from src.server.contracts.computer_errors import DiskTooSmallError
-
-    manager = _make_manager()
-    manager._assert_machine_disk_fits = AsyncMock(
-        side_effect=None if files_fit else DiskTooSmallError("too large"))
-    manager.settings_of = lambda _row: DaytonaConfig()
-    stopped = _make_computer(status="stopped", resource_tier="max")
-    asked = []
-
-    async def admit(_user, _settings_of, size=None, **_kwargs):
-        asked.append(size and (size.cpu, size.memory))
-        if size is None or not room:
-            raise HTTPException(429, "over")
-        return True
-
-    @asynccontextmanager
-    async def capacity_lock(_user_id):
-        yield object()
-
-    with (
-        patch("src.server.services.platform_client.platform_gating_active", return_value=True),
-        patch.multiple(
-            f"{_MACHINES}.computer_allowance", applies=AsyncMock(return_value=True),
-            outgrown=AsyncMock(return_value=True), admit=admit),
-        patch(f"{_MACHINES}.computer_capacity_lock", capacity_lock),
-        patch(f"{_MACHINES}.get_computer", AsyncMock(return_value=stopped)),
-        patch(f"{_MACHINES}.try_claim_computer_for_start", AsyncMock(return_value=stopped)) as claimed,
-    ):
-        if files_fit and room:
-            await manager._claim_start_with_capacity("comp-1", from_status="stopped")
-        else:
-            with pytest.raises(HTTPException):
-                await manager._claim_start_with_capacity("comp-1", from_status="stopped")
-    assert asked == [None, (1, 2)][: 1 + files_fit]
-    assert claimed.await_count == int(files_fit and room)
-
-
-@pytest.mark.asyncio
-async def test_an_owners_machine_claims_its_start_outside_the_plan_cap():
-    """The computer cap counts the machines the deployment provides; one its
-    owner brings starts however many of those are running."""
-    manager = _make_manager()
-    capacity = MagicMock(side_effect=AssertionError("capacity lock taken"))
-    limit = AsyncMock(side_effect=AssertionError("limit read"))
-    with (
-        patch("src.server.services.platform_client.platform_gating_active", return_value=True),
-        patch("src.server.dependencies.usage_limits.enforce_computer_limit", limit),
-        patch(f"{_MACHINES}.computer_capacity_lock", capacity),
-        patch(
-            f"{_MACHINES}.get_computer",
-            AsyncMock(return_value=_make_computer(status="stopped", kind="ssh")),
-        ),
         patch(
             f"{_MACHINES}.try_claim_computer_for_start",
             AsyncMock(return_value={"status": "starting"}),
         ) as claimed,
     ):
-        assert await manager._claim_start_with_capacity(
-            "comp-1", from_status="stopped"
-        ) == {"status": "starting"}
-
-    claimed.assert_awaited_once_with("comp-1", from_status="stopped", guard=None)
-    capacity.assert_not_called()
-    limit.assert_not_awaited()
+        if denied:
+            with pytest.raises(HTTPException):
+                await manager._claim_start("comp-1", from_status="stopped")
+            claimed.assert_not_awaited()
+        else:
+            assert await manager._claim_start("comp-1", from_status="stopped") == {"status": "starting"}
+        admit.assert_awaited_once()
+        assert await manager._claim_start("comp-1", from_status="creating") == {"status": "starting"}
+        admit.assert_awaited_once()
 
 
 @pytest.mark.asyncio

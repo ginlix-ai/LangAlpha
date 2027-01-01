@@ -1,7 +1,7 @@
-/** What a plan runs at once and keeps, with the size picked counted in. */
-import { Trans, useTranslation } from 'react-i18next';
+/** What a plan's computers may add up to, with the size picked counted in. */
+import { useTranslation } from 'react-i18next';
 
-import { shortName, type AllowanceFit, type AllowancePart } from './computerAllowance';
+import type { AllowanceFit, AllowancePart } from './computerAllowance';
 import './specPicker.css';
 
 export function AllowanceMeter({ fit }: { fit: AllowanceFit }) {
@@ -13,30 +13,16 @@ export function AllowanceMeter({ fit }: { fit: AllowanceFit }) {
   const label: Record<AllowancePart, string> = {
     cpu: t('computers:computer.spec.cpu', 'CPU'),
     memory_gib: t('computers:computer.spec.memory', 'Memory'),
-    disk_gib: t('computers:computer.allowance.disk', 'All disks'),
+    disk_gib: t('computers:computer.spec.disk', 'Disk'),
   };
-  const stop = block?.why === 'running' ? block.stop : null;
   return (
     <div className="spec-allowance" data-over={!!block || undefined} data-testid="computer-allowance">
       {/* One line whichever it says, so the form holds still as a size goes over. */}
       <p role="status">
-        {!block ? (
-          t('computers:computer.allowance.label', 'Your plan, with this one counted in')
-        ) : block.why === 'size' ? (
-          t('computers:computer.allowance.size', 'Larger than your plan runs. Choose a smaller size.')
-        ) : block.why === 'disk' ? (
-          t('computers:computer.allowance.diskOver', 'More disk than your plan keeps. Choose less.')
-        ) : stop ? (
-          <Trans
-            t={t}
-            i18nKey="computers:computer.allowance.stopOne"
-            defaults="Over your plan while <b>{{name}}</b> is running."
-            values={{ name: shortName(stop.name) }}
-            components={{ b: <b /> }}
-          />
-        ) : (
-          t('computers:computer.allowance.stopSome', 'Too much is running. Stop some computers first.')
-        )}
+        {!block ? t('computers:computer.allowance.label', 'Your plan, with this one counted in')
+          : block === 'size' ? t('computers:computer.allowance.size', 'Larger than your plan allows. Choose a smaller size.')
+            : block === 'left' ? t('computers:computer.allowance.left', 'More than your plan has left. Choose a smaller size.')
+              : t('computers:computer.allowance.full', 'Your plan is full. Remove a computer to make room.')}
       </p>
       <div className="spec-allowance-parts">
         {limited.map(({ part, used, adds, limit, over }) => {

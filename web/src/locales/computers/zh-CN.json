@@ -295,16 +295,11 @@
     },
     "allowance": {
       "label": "套餐用量（含这一台）",
-      "disk": "全部磁盘",
       "of": "{{n}}/{{limit}}",
       "ofGb": "{{n}}/{{limit}} GB",
-      "size": "超出套餐可运行的配置，请选择更小的配置。",
-      "diskOver": "超出套餐可保留的磁盘，请选小一些。",
-      "stopOne": "<b>{{name}}</b> 正在运行，加上这台会超出套餐。",
-      "stopSome": "正在运行的计算机太多，请先停止几台。",
-      "stopAndCreate": "停止 {{name}} 并创建",
-      "stopAndChange": "停止 {{name}} 并更改配置",
-      "stopped": "已停止 {{name}}"
+      "size": "超出套餐上限，请选择更小的配置。",
+      "left": "超出套餐剩余额度，请选择更小的配置。",
+      "full": "套餐额度已用完，请先移除一台计算机。"
     },
     "disk": {
       "label": "存储",
@@ -559,7 +554,6 @@
       "nowhere": "没有其他计算机可以迁移。",
       "needs": "需要 {{size}}",
       "tooSmall": "空间不足",
-      "stopAndContinue": "停止 {{name}} 并继续",
       "stillRunning": "仍在运行",
       "stopChats_one": "停止 {{count}} 个对话并继续",
       "stopChats_other": "停止 {{count}} 个对话并继续",

@@ -436,6 +436,53 @@ class TestHandleWorkflowErrorHTTPException:
         assert not any("admission_conflict" in ev for ev in events)
 
     @pytest.mark.asyncio
+    async def test_a_plan_limit_is_told_in_the_quota_services_words(self):
+        """The computer's start is refused once the response has begun, so no
+        429 can carry it. Its words decide nothing: "connection" in them is no
+        network failure to try again at once."""
+        from fastapi import HTTPException
+
+        from src.server.handlers.chat.error_handling import handle_workflow_error
+        from src.server.services.history.replay.items import _error_item
+
+        words = "No credits. Your connection to files stays."
+        exc = HTTPException(
+            status_code=429,
+            detail={"message": words, "type": "computer_credit_limit", "remaining": 0},
+        )
+        coordinator = AsyncMock()
+        run_handle = MagicMock(
+            finalized=False, run_id="r-1", workspace_id="w-1", user_id="u-1"
+        )
+        handler = self._handler()
+        with patch(self.TC) as mock_coord_cls:
+            mock_coord_cls.get_instance.return_value = coordinator
+            async for _ in handle_workflow_error(
+                exc,
+                thread_id="t-1",
+                user_id="u-1",
+                workspace_id="w-1",
+                handler=handler,
+                token_callback=None,
+                scope=self._scope(run_handle),
+                start_time=0.0,
+                request=self._request(),
+                is_byok=False,
+            ):
+                pass
+
+        (event, frame), _ = handler._format_sse_event.call_args
+        assert event == "error"
+        told = {"error": words, "error_type": "plan_limit", "limit_type": "computer_credit_limit"}
+        assert told.items() <= frame.items() and frame["recovery"]
+
+        # A reload tells it the same from the row.
+        outcome = coordinator.finalize_run.await_args.args[1]
+        replayed = _error_item(
+            "t-1", {"status": "error", "errors": outcome.errors, "metadata": outcome.metadata})
+        assert told.items() <= replayed["data"].items()
+
+    @pytest.mark.asyncio
     async def test_409_without_admission_code_is_finalized_as_error(self):
         """The skip path is keyed on the admission-conflict CODE, not the bare
         409 status. A 409 raised elsewhere in the generator (no structured

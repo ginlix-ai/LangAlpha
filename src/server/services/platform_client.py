@@ -48,6 +48,10 @@ _VALIDATE_RETRY_WINDOW = 8.0  # seconds from the first attempt
 # client which honours it does not look hung.
 SERVICE_UNAVAILABLE_RETRY_AFTER = 15  # seconds
 
+#: What a turn fails with, on its frame and its row, where this service refused
+#: its computer. ``PLAN_LIMIT_ERROR_TYPE`` in web/src/types/sse.ts.
+PLAN_LIMIT_ERROR_TYPE = "plan_limit"
+
 # -- the declared surface other modules call this one through ------------------
 # Three names are the whole of how this service talks to the quota service:
 # whose client (``get_http_client``, kept in ``src.server.utils.http_client``

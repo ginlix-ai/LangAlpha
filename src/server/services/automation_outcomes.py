@@ -31,6 +31,7 @@ from src.server.models.automation import (
 )
 from src.server.services import automation_delivery
 from src.server.services.account import ACCOUNT_SUSPENDED
+from src.server.services.platform_client import PLAN_LIMIT_ERROR_TYPE
 from src.utils.error_text import sanitize_error_text
 
 logger = logging.getLogger(__name__)
@@ -252,7 +253,8 @@ def ledger_outcome(run: Optional[Dict[str, Any]]) -> Optional[Outcome]:
     not ask for is a server stopping, an error
     written by the ledger's recovery is a worker lost, and one the tunnel
     gateway not answering ended is its outage: all are ours. A run
-    the credit gate paused hit a usage limit, and one the Claude plan stopped
+    the credit gate paused, or whose computer the plan refused, hit a usage
+    limit, and one the Claude plan stopped
     (``claude_plan``, ``plan_stop_metadata``) the plan's, and one another
     subscription refused at its limit (``plan_limit``) that one's. A model call refused 401/403
     is our outage when the key was the platform's; a row that does not say
@@ -283,6 +285,8 @@ def ledger_outcome(run: Optional[Dict[str, Any]]) -> Optional[Outcome]:
             return Outcome.INTERRUPTED
         if metadata.get("error_type") == ACCOUNT_SUSPENDED:
             return Outcome.SUSPENDED
+        if metadata.get("error_type") == PLAN_LIMIT_ERROR_TYPE:
+            return Outcome.LIMITED
         if metadata.get(GATEWAY_OUTAGE_META):
             return Outcome.FAILED_OURS
         if metadata.get("claude_plan"):

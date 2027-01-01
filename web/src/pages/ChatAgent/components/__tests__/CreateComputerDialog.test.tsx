@@ -123,7 +123,7 @@ describe('CreateComputerDialog, a first computer', () => {
     expect(radio('Automatic')).not.toBeChecked();
     expect(radio('Small')).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' }, null);
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' });
   });
 
   it('keeps Small when it was clicked before the list answered', async () => {
@@ -189,7 +189,7 @@ describe('CreateComputerDialog, sizes', () => {
     expect(screen.queryByRole('radio', { name: /^Extra Large/ })).not.toBeInTheDocument();
     expect(radio('Small')).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' }, null);
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'standard', kind: 'daytona' });
   });
 
   it('shows the three base sizes by name alone when the server does not list them', async () => {
@@ -459,7 +459,7 @@ describe('CreateComputerDialog, a size on another provider', () => {
     expect(radio('Extra Large')).toBeChecked();
     expect(screen.queryByTestId('create-computer-tier-elsewhere')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' }, null);
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' });
   });
 
   it('takes the size the hint switches to as a pick on a first computer', async () => {
@@ -473,7 +473,7 @@ describe('CreateComputerDialog, a size on another provider', () => {
     expect(radio('Automatic')).not.toBeChecked();
     expect(radio('Extra Large')).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Create computer' }));
-    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' }, null);
+    expect(onSubmit).toHaveBeenCalledWith({ resource_tier: 'xlarge', kind: 'e2b' });
   });
 
   it('keeps the upgrade line when no other provider runs a bigger size the plan allows', async () => {
@@ -545,11 +545,11 @@ describe("CreateComputerDialog, a size of the user's own", () => {
     await user.click(await screen.findByRole('button', { name: 'Medium' }));
     await slide(/Memory/, 2);
     await user.click(create());
-    expect(onSubmit).toHaveBeenLastCalledWith({ spec: { cpu: 2, memory_gib: 6, disk_gib: 10 } }, null);
+    expect(onSubmit).toHaveBeenLastCalledWith({ spec: { cpu: 2, memory_gib: 6, disk_gib: 10 } });
 
     await slide(/Memory/, 3);
     await user.click(create());
-    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'max' }, null);
+    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'max' });
   });
 
   it('takes a named pick to another provider by its name, whose numbers are that provider\'s own', async () => {
@@ -562,7 +562,7 @@ describe("CreateComputerDialog, a size of the user's own", () => {
     await user.click(await screen.findByRole('button', { name: 'Medium' }));
     await user.click(radio('Daytona'));
     await user.click(create());
-    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'performance', kind: 'daytona' }, null);
+    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'performance', kind: 'daytona' });
   });
 
   it('holds a named size the plan keeps closed, however it was reached', async () => {

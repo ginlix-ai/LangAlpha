@@ -79,19 +79,19 @@ const QUOTA = {
     monthly_hours: params.get('hours') === 'others' ? 1.8 : 24.2,
     hours_basis: params.get('hours') === 'others' ? 'others' as const : 'own' as const,
   },
-  // ?allow=fits|over|size|disk|large: a user whose computers are held to totals.
+  // ?allow=fits|left|full|size|large: a user whose computers are held to totals.
   ...(allow ? {
     performance: null, max: null, xlarge: null, computers: null,
     allowance: allow === 'size'
       ? { vcpu: 1, memory_gib: 2, disk_gib: 5, can_grow: true, automatic_tier: 'standard' as const }
       : allow === 'large'
       ? { vcpu: 32, memory_gib: 64, disk_gib: 400, can_grow: false, automatic_tier: 'xlarge' as const }
-      : { vcpu: 8, memory_gib: 16, disk_gib: allow === 'disk' ? 30 : 100, can_grow: true, automatic_tier: 'max' as const },
+      : { vcpu: 8, memory_gib: 16, disk_gib: 100, can_grow: true, automatic_tier: 'max' as const },
   } : {}),
 };
 const HELD = allow === 'size' ? [] : allow ? [
   COMPUTER,
-  { ...COMPUTER, computer_id: 'c2', name: 'Backtest', is_primary: false, spec: { cpu: allow === 'over' ? 4 : 1, memory_gib: 6, disk_gib: 15 } },
+  { ...COMPUTER, computer_id: 'c2', name: 'Backtest', is_primary: false, status: 'stopped', spec: allow === 'full' ? { cpu: 8, memory_gib: 16, disk_gib: 20 } : { cpu: allow === 'left' ? 4 : 1, memory_gib: 6, disk_gib: 15 } },
 ] : [COMPUTER];
 
 window.fetch = async (input) => {

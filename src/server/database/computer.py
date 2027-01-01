@@ -94,7 +94,8 @@ async def _computer_cursor(conn=None):
 
 @asynccontextmanager
 async def computer_capacity_lock(user_id: str):
-    """Keep admission and its committed start claim on one PostgreSQL session."""
+    """One at a time per user, from asking what their plan has room for to the
+    committed create or size that takes it."""
     from src.server.database.session_lock import release_session_lock
 
     key = f"computer-capacity:{user_id}"
@@ -1340,7 +1341,6 @@ async def try_claim_computer_for_start(
     expected_provider_ref: Optional[str] = None,
     require_provider_ref: bool = False,
     guard: sql.Composable | None = None,
-    conn=None,
 ) -> Optional[Dict[str, Any]]:
     """Commit the claim before publishing so subscribers cannot read the pre-claim row.
 
@@ -1374,7 +1374,7 @@ async def try_claim_computer_for_start(
         "from_status": from_status,
         "expected_ref": expected_provider_ref,
     }
-    async with _computer_cursor(conn) as cur:
+    async with _computer_cursor() as cur:
         if guard is not None:
             # As update_computer_status renders it: a bare percent sign would
             # read as a parameter.
@@ -1406,7 +1406,7 @@ async def try_claim_computer_for_start(
         return None
     logger.debug(f"Claimed computer {computer_id} for start (was {from_status})")
     await _publish_shadowed(row, "starting")
-    await _note_usage(row, "starting", conn=conn)
+    await _note_usage(row, "starting")
     return dict(row)
 
 

@@ -296,16 +296,11 @@
     },
     "allowance": {
       "label": "Your plan, with this one counted in",
-      "disk": "All disks",
       "of": "{{n}}/{{limit}}",
       "ofGb": "{{n}}/{{limit}} GB",
-      "size": "Larger than your plan runs. Choose a smaller size.",
-      "diskOver": "More disk than your plan keeps. Choose less.",
-      "stopOne": "Over your plan while <b>{{name}}</b> is running.",
-      "stopSome": "Too much is running. Stop some computers first.",
-      "stopAndCreate": "Stop {{name}} and create",
-      "stopAndChange": "Stop {{name}} and change size",
-      "stopped": "Stopped {{name}}"
+      "size": "Larger than your plan allows. Choose a smaller size.",
+      "left": "More than your plan has left. Choose a smaller size.",
+      "full": "Your plan is full. Remove a computer to make room."
     },
     "disk": {
       "label": "Storage",
@@ -561,7 +556,6 @@
       "nowhere": "There is no other computer to move to.",
       "needs": "{{size}} needed",
       "tooSmall": "Too small",
-      "stopAndContinue": "Stop {{name}} and continue",
       "stillRunning": "Still running",
       "stopChats_one": "Stop {{count}} chat and continue",
       "stopChats_other": "Stop {{count}} chats and continue",

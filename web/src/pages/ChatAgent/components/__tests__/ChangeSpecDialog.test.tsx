@@ -161,7 +161,7 @@ describe('ChangeSpecDialog, after an interrupted change', () => {
       expect(change()).toBeDisabled();
       await userEvent.click('sizes' in more ? screen.getByRole('button', { name: 'Medium' }) : radio('Medium'));
       await userEvent.click(change());
-      expect(onSubmit).toHaveBeenCalledWith('performance', null);
+      expect(onSubmit).toHaveBeenCalledWith('performance');
     });
 
   it('judges the slot by the size the row holds, as the server does', () => {
@@ -345,7 +345,7 @@ describe('ChangeSpecDialog, the slot a larger computer holds', () => {
 
     await userEvent.click(radio('Medium'));
     await userEvent.click(apply());
-    expect(onSubmit).toHaveBeenCalledWith('performance', null);
+    expect(onSubmit).toHaveBeenCalledWith('performance');
   });
 
   it('opens every other larger size on a Max plan to the Medium that holds its slot', () => {
@@ -544,14 +544,14 @@ describe("ChangeSpecDialog, a size of the user's own", () => {
     expect(apply()).toBeDisabled();
     slide(/Disk/, 2);
     await userEvent.click(apply());
-    expect(onSubmit).toHaveBeenCalledWith({ cpu: 2, memory_gib: 6, disk_gib: 20 }, null);
+    expect(onSubmit).toHaveBeenCalledWith({ cpu: 2, memory_gib: 6, disk_gib: 20 });
   });
 
   it('sends the name of a named size', async () => {
     const onSubmit = open(OWN);
     slide(/Memory/, 3);
     await userEvent.click(apply());
-    expect(onSubmit).toHaveBeenCalledWith('max', null);
+    expect(onSubmit).toHaveBeenCalledWith('max');
   });
 
   it.each([['c2-m6-d10', '6 GB'], ['performance', '4 GB']] as const)(

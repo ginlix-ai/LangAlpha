@@ -147,11 +147,12 @@ class ComputerRunningCost(BaseModel):
 
 
 class ComputerAllowance(BaseModel):
-    """The most a user's cloud computers may add up to; -1 is unlimited."""
+    """The most a user's cloud computers may add up to, stopped ones included;
+    -1 is unlimited."""
 
-    vcpu: int = Field(description="Over the computers running at once")
-    memory_gib: int = Field(description="Over the computers running at once")
-    disk_gib: int = Field(description="Over every computer kept, stopped ones included")
+    vcpu: int
+    memory_gib: int
+    disk_gib: int
     can_grow: bool = Field(False, description="Whether a plan the user can move to allows more")
     automatic_tier: Literal["standard", "performance", "max", "xlarge"] = Field(
         "standard", description="The size a computer left to the plan is built at"

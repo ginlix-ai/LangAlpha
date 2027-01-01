@@ -367,7 +367,7 @@ describe('pairing', () => {
     await user.click(screen.getByRole('button', { name: 'Add computer' }));
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({
       ssh: expect.objectContaining({ runtime_profile: 'minimal', reuse_dependencies: false }),
-    }), null);
+    }));
   });
 
   it('shows the machine once ready and adds it with the pinned key, the prefilled name and folder', async () => {
@@ -398,7 +398,7 @@ describe('pairing', () => {
         host_key: 'ssh-ed25519 AAAAC3Nz', root_dir: '/home/me/langalpha',
       },
       files_backup: true,
-    }, null);
+    });
   });
 
   it("says Claude Code models won't run where an organization's Claude Code policy is installed, and still adds the machine", async () => {
@@ -441,7 +441,7 @@ describe('pairing', () => {
 
     await user.click(backup);
     await user.click(screen.getByRole('button', { name: 'Add computer' }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ssh', files_backup: false }), null);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ssh', files_backup: false }));
   });
 
   it('sends the name and folder the user typed', async () => {
@@ -463,7 +463,7 @@ describe('pairing', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       name: 'Lab box',
       ssh: expect.objectContaining({ root_dir: '/srv/agent' }),
-    }), null);
+    }));
   });
 
   it('offers to take over a folder another computer marked, and sends the one it named', async () => {
@@ -488,7 +488,7 @@ describe('pairing', () => {
         root_dir: '/home/me/langalpha',
         take_over: 'dd44d9d0ddb144d6b135d767eaecc5b7',
       }),
-    }), null);
+    }));
   });
 
   it('offers no take-over for any other refusal', async () => {
@@ -670,7 +670,7 @@ describe('by hand', () => {
     await user.click(screen.getByRole('button', { name: 'Add computer' }));
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       ssh: expect.objectContaining({ host: '203.0.113.10', port: 2222, username: 'me' }),
-    }), null);
+    }));
     expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('name');
   });
 

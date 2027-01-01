@@ -1037,6 +1037,10 @@ def _failed_call(status_code, *, owned, **metadata):
         }}, Outcome.SUBSCRIPTION_LIMITED),
         ({"status": "error", "metadata": {"upstream": {"payer": "subscription", "reason": "rate_limited"}}},
          Outcome.FAILED),
+        # The user's plan refused the computer the run was to start.
+        ({"status": "error", "metadata": {
+            "error_type": "plan_limit", "limit_type": "computer_credit_limit",
+        }}, Outcome.LIMITED),
         # A coding plan's key or our credits at a limit is not a subscription's.
         ({"status": "error", "metadata": {"upstream": {"payer": "own_key", "reason": "plan_limit"}}},
          Outcome.FAILED),

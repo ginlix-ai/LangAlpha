@@ -11,12 +11,10 @@ from typing import Any, Dict
 
 from fastapi import HTTPException
 
-from harness.config.core import ResourceTier
 from harness.core.sandbox.providers import provider_class
 from harness.core.sandbox.runtime import SandboxTransientError
 from harness.core.session import Session
 
-from src.server.contracts.computer_errors import DiskTooSmallError
 from src.server.database.computer import (
     computer_capacity_lock,
     get_computer,
@@ -147,28 +145,6 @@ class WorkspaceEntitlementsMixin:
                 )
         return "standard"
 
-    async def _size_to_reclaim_to(
-        self, computer: dict[str, Any], *, conn: Any
-    ) -> ResourceTier | None:
-        """Small, where ``computer``, held to its owner's totals, is larger than
-        their plan runs at all and its files fit there, so that
-        ``_entitled_tier`` takes it there as it starts; None otherwise."""
-        settings = self.settings_of(computer)
-        size, small = settings.size_of(computer.get("resource_tier")), settings.size_of("standard")
-        if (
-            size is None
-            or small is None
-            or not await computer_allowance.outgrown(computer["user_id"], size)
-        ):
-            return None
-        try:
-            await self._assert_machine_disk_fits(
-                str(computer["computer_id"]), small.disk, conn=conn
-            )
-        except DiskTooSmallError:
-            return None
-        return small
-
     async def _first_build_tier(
         self, binding: ComputerBinding, user_id: str
     ) -> str | None:
@@ -212,8 +188,8 @@ class WorkspaceEntitlementsMixin:
                 if tier_rank(planned) is None or planned == held:
                     return None
                 try:
-                    # Already claimed at the size it has, so growing past what
-                    # else runs would take totals the start was not held to.
+                    # It stays as it is where the plan's size does not fit
+                    # beside the user's other computers.
                     await computer_allowance.admit(
                         user_id, self.settings_of, self.settings_of(computer).size_of(planned),
                         computer=computer, held_to_totals=held_to_totals, conn=conn,

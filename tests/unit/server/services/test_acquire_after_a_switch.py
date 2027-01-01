@@ -105,7 +105,7 @@ async def test_a_start_and_its_sync_use_what_the_claim_read(manager):
     manager._core_config_for = lambda binding: binding.provider_config
     manager._compute_sandbox_config_hash = lambda *_a: "hash"
     manager._host_unavailable_policy = MagicMock()
-    manager._claim_start_with_capacity = AsyncMock(
+    manager._claim_start = AsyncMock(
         return_value={**_computer(FULL, status="starting"), "start_claim_id": "claim-1"}
     )
     manager._computer_start_heartbeat = MagicMock()
