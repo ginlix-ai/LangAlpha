@@ -6,7 +6,6 @@ highlights ride inside that price, page summaries would not.
 """
 
 import os
-import time
 from datetime import timezone
 from typing import Any, Dict, List, Optional
 
@@ -20,7 +19,6 @@ from src.tools.web.providers._shared import (
     iso_date,
     missing_key_error,
     provider_key,
-    report_or_empty,
     request_json,
     result_list,
     search_json,
@@ -31,22 +29,15 @@ from src.tools.web.types import (
     FetchRequest,
     FetchResponse,
     FetchResult,
-    ResearchCitation,
-    ResearchRequest,
-    ResearchResult,
     SearchRequest,
     SearchResponse,
     SearchResult,
     WebError,
     WebErrorType,
-    WebToolError,
 )
 
 _BASE_URL = "https://api.exa.ai"
 _TIMEOUT = 30.0
-# Deep search runs the provider's agentic loop synchronously (deep-reasoning
-# takes up to ~50s per docs); give the single HTTP call generous headroom.
-_RESEARCH_TIMEOUT = 180.0
 
 # Exa /contents statuses[].error.tag → normalized taxonomy.
 _CONTENTS_ERROR_TAGS = {
@@ -89,12 +80,10 @@ class ExaAPI:
             raise ValueError("EXA_API_KEY not found in environment variables")
         self.headers = {"x-api-key": self.api_key, "Content-Type": "application/json"}
 
-    async def _post(
-        self, path: str, payload: Dict[str, Any], timeout: Optional[float] = None
-    ) -> Dict[str, Any]:
+    async def _post(self, path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         return await request_json(
             "POST", f"{_BASE_URL}{path}", provider="Exa",
-            headers=self.headers, json_body=payload, timeout=timeout or _TIMEOUT,
+            headers=self.headers, json_body=payload, timeout=_TIMEOUT,
         )
 
     async def contents(
@@ -117,111 +106,6 @@ class ExaAPI:
         if max_age_hours is not None:
             payload["maxAgeHours"] = max_age_hours
         return await self._post("/contents", payload)
-
-    async def research(
-        self,
-        query: str,
-        search_type: str = "deep",
-        output_schema: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """POST /search with a deep type — a synchronous research run.
-
-        Exa only synthesizes (``output.content`` + ``output.grounding``) when
-        an outputSchema is present — without one, deep search returns plain
-        results. A default single-field report schema fills that gap.
-        """
-        payload: Dict[str, Any] = {
-            "query": query,
-            "type": search_type,
-            "outputSchema": output_schema or _DEFAULT_REPORT_SCHEMA,
-        }
-        return await self._post("/search", payload, timeout=_RESEARCH_TIMEOUT)
-
-
-# Applied when the caller passes no output_schema: a single markdown report
-# field, unwrapped back to a plain string by the adapter.
-_DEFAULT_REPORT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "report": {
-            "type": "string",
-            "description": "Comprehensive markdown report answering the query, "
-            "with specific figures, dates, and sources.",
-        }
-    },
-    "required": ["report"],
-}
-
-
-class ExaResearchAdapter:
-    """ResearchAdapter over Exa deep search (sync; type from native_params)."""
-
-    name = "exa"
-
-    async def research(
-        self, req: ResearchRequest, native_params: Dict[str, Any]
-    ) -> ResearchResult:
-        try:
-            api = ExaAPI()
-        except ValueError as e:
-            raise WebToolError(missing_key_error(str(e)))
-
-        start_time = time.time()
-        try:
-            data = await api.research(
-                query=req.query,
-                search_type=native_params.get("search_type", "deep"),
-                output_schema=req.output_schema,
-            )
-        except httpx.HTTPError as e:
-            raise WebToolError(error_from_httpx(e))
-        response_time = time.time() - start_time
-
-        output = data.get("output") or {}
-        content = output.get("content")
-        # Without a caller schema Exa returns a {"report": ...} object; pull the
-        # field out before the shared string/JSON unwrap.
-        if req.output_schema is None and isinstance(content, dict):
-            content = content.get("report") or ""
-        report = report_or_empty(content, "Exa")
-
-        # grounding[] carries per-field citations with confidence; fall back
-        # to the plain results[] source list when it's absent.
-        citations = []
-        for grounding_item in output.get("grounding") or []:
-            confidence = grounding_item.get("confidence")
-            for cite in grounding_item.get("citations") or []:
-                if cite.get("url"):
-                    citations.append(
-                        ResearchCitation(
-                            url=cite["url"],
-                            title=cite.get("title"),
-                            confidence=confidence,
-                        )
-                    )
-        if not citations:
-            citations = [
-                ResearchCitation(
-                    url=item.get("url", ""),
-                    title=item.get("title"),
-                    excerpts=tuple(item.get("highlights") or []),
-                )
-                for item in data.get("results", [])
-                if item.get("url")
-            ]
-
-        return ResearchResult(
-            provider=self.name,
-            report=report,
-            citations=citations,
-            request_id=data.get("requestId"),
-            model=data.get("resolvedSearchType") or native_params.get("search_type"),
-            response_time=round(response_time, 2),
-            usage={
-                "cost_dollars": data.get("costDollars"),
-                "num_searches": data.get("numSearches"),
-            },
-        )
 
 
 class ExaFetchAdapter:

@@ -1,5 +1,4 @@
-"""Tavily provider: web search (/search), fetch (/extract, batch ≤ 20) and
-deep research (/research, async poll).
+"""Tavily provider: web search (/search) and fetch (/extract, batch ≤ 20).
 
 API docs: https://docs.tavily.com — auth via ``Authorization: Bearer``
 (TAVILY_API_KEY). Search bills per request by depth: ultra-fast, fast and
@@ -9,8 +8,7 @@ objective support, so extraction happens through the llm policy).
 
 import logging
 import os
-import time
-from typing import Any, Dict, Tuple
+from typing import Any, Dict
 
 import httpx
 
@@ -23,9 +21,7 @@ from src.tools.web.providers._shared import (
     is_empty_markdown,
     iso_date,
     missing_key_error,
-    poll_until_terminal,
     provider_key,
-    report_or_empty,
     request_json,
     result_list,
     search_json,
@@ -34,15 +30,11 @@ from src.tools.web.types import (
     FetchRequest,
     FetchResponse,
     FetchResult,
-    ResearchCitation,
-    ResearchRequest,
-    ResearchResult,
     SearchRequest,
     SearchResponse,
     SearchResult,
     WebError,
     WebErrorType,
-    WebToolError,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,105 +94,6 @@ class TavilyFetchAdapter:
                 )
 
         return assemble_results(req.urls, by_url, self.name)
-
-
-class TavilyResearchAdapter:
-    """ResearchAdapter over Tavily POST /research (async; model from
-    native_params). Polls GET /research/{request_id} until terminal."""
-
-    name = "tavily"
-
-    async def research(
-        self, req: ResearchRequest, native_params: Dict[str, Any]
-    ) -> ResearchResult:
-        api_key = os.getenv("TAVILY_API_KEY")
-        if not api_key:
-            raise WebToolError(
-                missing_key_error("TAVILY_API_KEY not found in environment variables")
-            )
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
-        payload: Dict[str, Any] = {
-            "input": req.query,
-            "model": native_params.get("model", "mini"),
-        }
-        if req.output_schema:
-            payload["output_schema"] = req.output_schema
-
-        start_time = time.time()
-        try:
-            data = await request_json(
-                "POST",
-                f"{_BASE_URL}/research",
-                provider="Tavily",
-                headers=headers,
-                json_body=payload,
-                timeout=_TIMEOUT,
-            )
-            request_id = data.get("request_id")
-            if not request_id:
-                raise WebToolError(
-                    WebError(
-                        type=WebErrorType.PROVIDER_ERROR,
-                        message=f"Tavily research returned no request_id: "
-                        f"{clip_error(str(data))}",
-                    )
-                )
-
-            async def refresh() -> Tuple[str, Dict[str, Any]]:
-                poll = await request_json(
-                    "GET",
-                    f"{_BASE_URL}/research/{request_id}",
-                    provider="Tavily",
-                    headers=headers,
-                    timeout=_TIMEOUT,
-                )
-                return poll.get("status", ""), poll
-
-            status, data = await poll_until_terminal(
-                refresh,
-                status=data.get("status", "pending"),
-                data=data,
-                max_wait_seconds=req.max_wait_seconds,
-                poll_interval=req.poll_interval,
-                provider=f"Tavily research {request_id}",
-            )
-        except httpx.HTTPError as e:
-            raise WebToolError(error_from_httpx(e))
-        response_time = time.time() - start_time
-
-        if status != "completed":
-            raise WebToolError(
-                WebError(
-                    type=WebErrorType.PROVIDER_ERROR,
-                    message=f"Tavily research {request_id} ended '{status}': "
-                    f"{clip_error(str(data.get('error') or ''))}",
-                )
-            )
-
-        content = data.get("output") or data.get("content") or data.get("answer")
-        report = report_or_empty(content, "Tavily")
-
-        citations = [
-            ResearchCitation(
-                url=src.get("url", ""),
-                title=src.get("title"),
-            )
-            for src in data.get("sources") or data.get("citations") or []
-            if isinstance(src, dict) and src.get("url")
-        ]
-
-        return ResearchResult(
-            provider=self.name,
-            report=report,
-            citations=citations,
-            request_id=request_id,
-            model=data.get("model") or payload["model"],
-            response_time=round(response_time, 2),
-            usage=data.get("usage"),
-        )
 
 
 # --- search -------------------------------------------------------------------
