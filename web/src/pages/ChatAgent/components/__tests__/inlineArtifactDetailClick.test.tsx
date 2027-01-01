@@ -19,6 +19,7 @@ import { renderWithProviders } from '@/test/utils';
 import { ProjectedSegments } from '../messageList/__tests__/projected';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));

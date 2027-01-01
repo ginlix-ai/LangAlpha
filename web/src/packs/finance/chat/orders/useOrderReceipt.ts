@@ -5,7 +5,7 @@ import {
   ORDER_STATUS_STAGED_KEYS,
   vendorNamedEnd,
 } from '@/components/orders/status';
-import { readValuesHidden } from '@/components/orders/valuesHidden';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { useLocale } from '@/hooks/useLocale';
 import { useOrder } from '@/hooks/useOrders';
 import { useServedPacks } from '@/hooks/useServerPacks';
@@ -244,6 +244,7 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
   const frozen = orderReceiptOf(artifact);
   const vendorLabel = useDirectToolVendorLabel(frozen?.vendor || '');
   const locale = useLocale();
+  const [hidden] = useValuesHidden();
   // A public thread never gets here: the share route strips the receipt
   // fragment, `orderReceiptOf` then returns null, and the query stays disabled.
   // A receipt the artifact already froze at a terminal verdict still reads the
@@ -262,7 +263,7 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
   const order = current?.currency && receipt.order
     ? { ...receipt.order, currency: current.currency }
     : receipt.order ?? null;
-  const shown = { hidden: readValuesHidden(), locale };
+  const shown = { hidden, locale };
   const account = text(receipt.account_ref) ?? text(order?.account_ref);
   // Reconciliation may learn an opaque contract's name or the trading currency.
   const reconciled = current?.instrument;

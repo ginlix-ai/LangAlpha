@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 vi.mock('@/lib/marketUtils', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/marketUtils')>()),
   marketStatusQuery: () => ({ queryKey: ['test-market-status'], queryFn: async () => null }),

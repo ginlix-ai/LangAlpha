@@ -9,6 +9,7 @@ import { orderStatusTone } from '@/components/orders/OrderStatusPill';
 import { ORDER_TYPE_KEY, orderWordKey } from '@/components/orders/labels';
 import { ORDER_MODE_KEY } from '@/components/orders/mode';
 import { orderPlanText } from '@/components/orders/plan';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { useLocale } from '@/hooks/useLocale';
 import { orderStatusLabel, orderStatusShortLabel } from '@/components/orders/status';
 import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
@@ -304,6 +305,7 @@ function ReceiptFigures({
 function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.ReactElement | null {
   const { t } = useTranslation();
   const locale = useLocale();
+  const [hidden] = useValuesHidden();
   const { status, mode, vendorLabel, attemptId, actionUrl, vendorNamedEnd, plan } = receipt;
   const { decisionMessage, failure, fill } = receipt.outcome;
   const kept = useOpenKeptFile();
@@ -362,7 +364,7 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
         </p>
       )}
       {kept.dialog}
-      {plan && <p className="order-term-prose term-t2" data-testid="order-plan">{orderPlanText(t, plan, { locale })}</p>}
+      {plan && <p className="order-term-prose term-t2" data-testid="order-plan">{orderPlanText(t, plan, { locale, hidden })}</p>}
       {(reason || code) && (
         // The vendor's own sentence first, since it is what a person can act
         // on; the code is for matching against the broker's documentation.

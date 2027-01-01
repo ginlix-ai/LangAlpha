@@ -24,6 +24,7 @@ import {
 import type { OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import type { OrderOutcome, OrderProposal, OrderReceipt, OrderStatus } from '@/types/sse';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 /** Echoes the key, with `{{name}}` filled in, so an assertion can name both
  *  the sentence that was asked for and what went into it. */
 vi.mock('react-i18next', () => ({

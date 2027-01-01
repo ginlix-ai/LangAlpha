@@ -16,6 +16,7 @@ import type { StoredTradingPlan } from '../types';
 import { tradingPlanKeys } from '../keys';
 import { plan, terms } from './fixtures';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 vi.mock('../api', () => ({
   getTradingPlans: vi.fn(),
   getTradingPlan: vi.fn(),

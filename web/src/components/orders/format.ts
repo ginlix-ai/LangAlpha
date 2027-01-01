@@ -11,8 +11,9 @@ import type { OrderSummary } from '@/types/orders';
 /** What a hidden amount reads as. Same glyphs the account mask uses. */
 export const HIDDEN = '••••';
 
-/** A name with its figures hidden: a plan's often says its price or size. */
-export const hideFigures = (name: string): string => name.replace(/\d[\d.,]*/g, HIDDEN);
+/** A name with its figures hidden: a plan's often says its price or size,
+ *  in the digits of whoever wrote it. */
+export const hideFigures = (name: string): string => name.replace(/\p{Nd}[\p{Nd}.,]*/gu, HIDDEN);
 
 // Intl draws at most 100 fraction digits, so a longer fraction is passed
 // through as text rather than cut.

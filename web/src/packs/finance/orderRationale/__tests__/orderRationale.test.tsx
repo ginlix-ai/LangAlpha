@@ -18,6 +18,7 @@ import type { OrderFile, OrderRationale } from '@/types/orders';
 import { OrderReceiptCard } from '../../chat/orders/OrderReceiptCard';
 import { KEPT_FILE_TAB } from '../keptFileTabName';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 vi.mock('@/hooks/useMcpServers', () => ({ useBrokerages: () => ({ data: [{ name: 'moomoo', label: 'moomoo' }] }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 

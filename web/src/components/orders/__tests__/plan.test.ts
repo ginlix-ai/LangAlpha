@@ -28,6 +28,8 @@ describe('what an order card says of a plan', () => {
       orderPlanText(i18n.getFixedT('en-US'), { plan_id: 'p', name: 'Buy 100 AAPL below $400', miss }, { locale: 'en-US', hidden: true });
     expect(named()).toBe('Under your plan “Buy •••• AAPL below $••••”');
     expect(named({ code: 'side' })).toContain('“Buy •••• AAPL below $••••”');
+    expect(orderPlanText(i18n.getFixedT('en-US'), { plan_id: 'p', name: '每周买入３２１股' }, { locale: 'en-US', hidden: true }))
+      .toBe('Under your plan “每周买入••••股”');
   });
 
   it('still says something of a reason a newer server gives', () => {

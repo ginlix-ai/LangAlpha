@@ -185,8 +185,12 @@ export const MiniChartGridConfigSchema = z.object({
   symbols: dedupedList((v) => v.length > 0, []),
 });
 
+// Written by earlier versions and only read now: amounts hidden in a widget
+// stay hidden under the device's own setting (`useValuesHidden`).
+const hiddenBefore = z.catch(z.optional(z.literal(true)), undefined);
+
 export const PortfolioConfigSchema = z.object({
-  valuesHidden: optCatch(z.boolean(), false),
+  valuesHidden: hiddenBefore,
 });
 
 export const AutomationsConfigSchema = z.object({
@@ -196,7 +200,7 @@ export const AutomationsConfigSchema = z.object({
 export const PW_TAB_KEYS = ['watchlist', 'portfolio'] as const;
 export const PortfolioWatchlistConfigSchema = z.object({
   defaultTab: optCatch(z.enum(PW_TAB_KEYS), 'watchlist'),
-  valuesHidden: optCatch(z.boolean(), false),
+  valuesHidden: hiddenBefore,
 });
 
 export const WatchlistConfigSchema = z.catch(z.object({}), {});

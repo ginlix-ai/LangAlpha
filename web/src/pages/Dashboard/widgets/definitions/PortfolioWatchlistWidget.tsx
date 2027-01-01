@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { AnimatePresence } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Wallet } from 'lucide-react';
@@ -61,7 +62,7 @@ function PortfolioWatchlistWidget({
   } = useDashboardContext();
 
   const activeTab = selectedTab(instance.config);
-  const [valuesHidden, setValuesHidden] = useState(!!instance.config.valuesHidden);
+  const [valuesHidden, toggleHidden] = useValuesHidden();
 
   // Snapshot exporter — full payload reflects whichever tab the user is viewing
   // (the agent should see what the user sees). Per-row attach delegates to the
@@ -166,12 +167,6 @@ function PortfolioWatchlistWidget({
       contentRef.current?.closest('.widget-card__body')?.scrollTo({ top: 0 });
     }
     updateConfig({ defaultTab: tab });
-  };
-
-  const toggleHidden = () => {
-    const next = !valuesHidden;
-    setValuesHidden(next);
-    updateConfig({ valuesHidden: next });
   };
 
   const activeList = activeTab === 'watchlist' ? watchlist : portfolio;
@@ -293,7 +288,7 @@ registerWidget<PortfolioWatchlistConfig>({
   category: 'personal',
   icon: Wallet,
   component: PortfolioWatchlistWidget,
-  defaultConfig: { defaultTab: 'watchlist', valuesHidden: false },
+  defaultConfig: { defaultTab: 'watchlist' },
   configSchema: PortfolioWatchlistConfigSchema,
   defaultSize: { w: 4, h: 18 },
   minSize: { w: 3, h: 10 },
