@@ -354,19 +354,22 @@ async def test_with_teams_off_the_notice_touches_no_hint():
 
 # --- /users/me --------------------------------------------------------------------
 
+_USER_RECORD = {
+    "user": {"user_id": "u", "email": "u@example.com",
+             "created_at": "2026-11-01T00:00:00Z",
+             "updated_at": "2026-11-01T00:00:00Z"},
+    "preferences": None,
+}
+
 
 async def test_users_me_says_suspended_when_only_the_hint_is_known():
     from src.server.app import users
 
     cache = _Hints()
     await _removed_then_down(cache)
-    record = {"user": {"user_id": "u", "email": "u@example.com",
-                       "created_at": "2026-11-01T00:00:00Z",
-                       "updated_at": "2026-11-01T00:00:00Z"},
-              "preferences": None}
     with (
         _deployment(cache, _Down(), door=True),
-        patch.object(users, "get_user_with_preferences", AsyncMock(return_value=record)),
+        patch.object(users, "get_user_with_preferences", AsyncMock(return_value=_USER_RECORD)),
     ):
         answer = await users.get_current_user.__wrapped__("u", refresh_tier=False)
     assert answer.user.access_tier == 2  # the plan on record stands in
@@ -383,13 +386,9 @@ async def test_users_me_says_suspended_with_no_plan_on_record():
 
     cache = _Hints()
     await _removed_then_down(cache, plan_on_record=False)
-    record = {"user": {"user_id": "u", "email": "u@example.com",
-                       "created_at": "2026-11-01T00:00:00Z",
-                       "updated_at": "2026-11-01T00:00:00Z"},
-              "preferences": None}
     with (
         _deployment(cache, _Down(), door=True),
-        patch.object(users, "get_user_with_preferences", AsyncMock(return_value=record)),
+        patch.object(users, "get_user_with_preferences", AsyncMock(return_value=_USER_RECORD)),
     ):
         answer = await users.get_current_user.__wrapped__("u", refresh_tier=False)
     assert answer.user.access_tier == -1
@@ -404,13 +403,9 @@ async def test_users_me_with_nothing_on_record_and_no_hint_is_still_503():
     from src.server.app import users
 
     cache = _Hints()
-    record = {"user": {"user_id": "u", "email": "u@example.com",
-                       "created_at": "2026-11-01T00:00:00Z",
-                       "updated_at": "2026-11-01T00:00:00Z"},
-              "preferences": None}
     with (
         _deployment(cache, _Down(), door=True),
-        patch.object(users, "get_user_with_preferences", AsyncMock(return_value=record)),
+        patch.object(users, "get_user_with_preferences", AsyncMock(return_value=_USER_RECORD)),
         pytest.raises(HTTPException) as refused,
     ):
         await users.get_current_user.__wrapped__("u", refresh_tier=False)

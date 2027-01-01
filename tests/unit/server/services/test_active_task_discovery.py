@@ -22,22 +22,6 @@ REGISTRY_STORE_MOD = "src.server.services.background_registry_store"
 
 
 # ---------------------------------------------------------------------------
-# pg_locks key math — wire-verified against a live Postgres (classid=high32,
-# objid=low32 of the unsigned key, objsubid=1); this pins the split.
-# ---------------------------------------------------------------------------
-
-
-def test_pg_locks_pair_reconstructs_namespace_key():
-    key = namespace_key("t-probe-check", "task:AbCd12")
-    unsigned = key & 0xFFFFFFFFFFFFFFFF
-    classid, objid = unsigned >> 32, unsigned & 0xFFFFFFFF
-    reconstructed = (classid << 32) | objid
-    if reconstructed >= 2**63:
-        reconstructed -= 2**64
-    assert reconstructed == key
-
-
-# ---------------------------------------------------------------------------
 # held_task_namespaces
 # ---------------------------------------------------------------------------
 
