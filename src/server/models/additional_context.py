@@ -212,11 +212,3 @@ AdditionalContext = Annotated[
 def sent_context(contexts: Optional[List[AdditionalContext]]) -> List[AdditionalContext]:
     """What the message itself carried, less the server's note for one try."""
     return [c for c in contexts or () if not getattr(c, "this_try", False)]
-
-
-def format_additional_contexts(contexts: List[AdditionalContextBase]) -> str:
-    """Join multiple context strings into a single markdown section with a separator."""
-    if not contexts:
-        return ""
-
-    return "\n\n---\n\n" + "\n\n".join(contexts)

@@ -28,11 +28,6 @@ from src.server.utils.error_sanitization import validation_error_text
 from src.utils.timezone_utils import zone_or_none
 
 
-# =============================================================================
-# Price Trigger Models
-# =============================================================================
-
-
 class MarketType(str, Enum):
     """Market type for price-triggered automations."""
     STOCK = "stock"
@@ -141,11 +136,6 @@ class PriceTriggerConfig(BaseModel):
         return self
 
 
-# =============================================================================
-# Delivery Config
-# =============================================================================
-
-
 class DeliveryConfig(BaseModel):
     """Delivery configuration — which methods to use for result delivery."""
     methods: List[str] = Field(
@@ -215,11 +205,6 @@ def parse_delivery(value: Any) -> Dict[str, List[str]]:
             "; ".join(f"{_entry_shown(entry)!r}: {why}" for entry, why in overflow)
         )
     return {"methods": methods}
-
-
-# =============================================================================
-# Thread, clock and run time
-# =============================================================================
 
 
 def thread_fields(value: Any, current_thread_id: Optional[str]) -> Dict[str, Any]:
@@ -312,11 +297,6 @@ def future_run(when: datetime, tz_name: Optional[str]) -> datetime:
         f"{on_clock(when, tz_name)} has already passed (it is {on_clock(now, tz_name)} {where}); "
         "set a future time"
     )
-
-
-# =============================================================================
-# Request Models
-# =============================================================================
 
 
 TriggerType = Literal["cron", "once", "price"]
@@ -618,11 +598,6 @@ class AutomationUpdate(_ScheduleFields):
         if "speed" in self.model_fields_set:
             fields["speed"] = self.speed
         return fields
-
-
-# =============================================================================
-# Response Models
-# =============================================================================
 
 
 ExecutionStatus = Literal[
