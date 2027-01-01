@@ -58,9 +58,9 @@ async def test_a_cycle_that_dies_after_a_freeze_is_freed_at_the_next():
 async def test_nothing_is_frozen_while_a_turn_runs():
     executor = SimpleNamespace(runs_started=0, has_live_runs=lambda: True)
     tasks = SimpleNamespace(has_live_tasks=lambda: False)
-    frozen = gc.get_freeze_count()
-    await _settles(executor, tasks, until=lambda: False)
-    assert gc.get_freeze_count() == frozen
+    with patch.object(heap_settle.gc, "freeze") as freeze:
+        await _settles(executor, tasks, until=lambda: False)
+    freeze.assert_not_called()
 
 
 @pytest.mark.asyncio

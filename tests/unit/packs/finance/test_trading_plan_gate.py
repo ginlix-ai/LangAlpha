@@ -334,3 +334,13 @@ async def test_a_card_is_answered_after_the_level_it_was_asked_at_is_left(plans,
     assert last.content == "done" and module.PROPOSE not in resumed.metadata["bound"]
     assert plans.rows["plan-1"]["status"] == ("refused" if answer == "approve" else "rejected")
     assert ("takes no trading plans now" if answer == "approve" else "rejected") in told.content
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_files_are_offered_only_where_they_can_be_kept(monkeypatch, kept):
+    monkeypatch.setattr("src.server.pack_api.files.keeps_files", lambda: kept)
+    tool = _tool(stamp={**STAMP, "preapproval": True})
+    [propose] = TradingPlanGate(
+        [tool], user_id="u", workspace_id="w", thread_id="t", run_id="r"
+    ).tools
+    assert ("files" in propose.args) is kept

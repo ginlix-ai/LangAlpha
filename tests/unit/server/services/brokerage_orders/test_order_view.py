@@ -40,6 +40,11 @@ def test_the_summary_names_side_quantity_symbol_price_and_broker():
     assert "NVDA" in view.summary
 
 
+def test_an_order_sized_by_money_says_how_much():
+    order = equity_limit(qty=None, notional={"amount": "1500", "currency": "USD"}, order_type="market", limit_price=None)
+    assert order_view(attempt(order)).summary == "buy $1,500.00 NVDA, market, at moomoo"
+
+
 def test_the_live_form_puts_the_mode_before_the_broker():
     assert order_view(attempt(equity_limit())).summary_live == (
         "buy 100 NVDA, limit $200.00, live at moomoo"

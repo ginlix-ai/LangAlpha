@@ -137,9 +137,11 @@ class _ApprovedLedger:
 
     def __init__(self) -> None:
         self.proposed: list[dict] = []
+        self.rationales: list[Any] = []
 
-    async def propose(self, message_id, tool_call_id, tool_name, stamp, args) -> Proposed:
+    async def propose(self, message_id, tool_call_id, tool_name, stamp, args, rationale=None) -> Proposed:
         self.proposed.append(dict(args))
+        self.rationales.append(rationale)
         return Proposed(attempt_id=f"att-{tool_call_id}", awaiting_decision=False)
 
     async def find(self, message_id, tool_call_id):
@@ -166,7 +168,8 @@ async def test_an_order_needing_no_decision_leaves_its_call_as_sent(monkeypatch)
 
     order = StructuredTool.from_function(func=place_order, name=ORDER_TOOL)
     order.metadata = {METADATA_KEY: dict(ORDER_STAMP)}
-    args = {"legs": '[{"side": "buy", "ratio": 1}]'}
+    rationale = {"reason": "Add on the dip."}
+    args = {"legs": '[{"side": "buy", "ratio": 1}]', "order_rationale": rationale}
     ledger = _ApprovedLedger()
     wire = Wire([reply(1, tool=(ORDER_TOOL, args)), reply(2, text="Placed."), reply(3, text="Still placed.")])
     wire.install(monkeypatch)
@@ -175,6 +178,7 @@ async def test_an_order_needing_no_decision_leaves_its_call_as_sent(monkeypatch)
 
     assert all_breaks(wire) == []
     assert ledger.proposed == [{"legs": [{"side": "buy", "ratio": 1}]}]
+    assert ledger.rationales == [rationale]
     assert [_tool_inputs(p) for p in wire.payloads] == [[], [args], [args]]
 
 

@@ -284,6 +284,11 @@ describe('a call about another order', () => {
     expect(row('ended')).toHaveTextContent('Change to 12 at $175.00 sent');
     expect(row('ended')).not.toHaveTextContent('Cancellation sent');
   });
+
+  it('says both prices of a change that set both', () => {
+    const row = draw([attempt({ status: 'working', is_open: true, amendments: [amended('replace', { qty: '12', limit_price: '175', stop_price: '176' })] })]);
+    expect(row()).toHaveTextContent('Change to 12 at $175.00 (stop $176.00) sent');
+  });
 });
 
 describe('the order of the list', () => {

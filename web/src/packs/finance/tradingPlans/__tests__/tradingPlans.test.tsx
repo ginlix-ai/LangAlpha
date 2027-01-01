@@ -8,6 +8,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
 import ToolApprovalCard from '@/pages/ChatAgent/components/ToolApprovalCard';
+import { WorkspaceProvider } from '@/pages/ChatAgent/contexts/WorkspaceContext';
 import { buildToolApprovalState } from '@/pages/ChatAgent/session/interrupts/toolApprovalCard';
 import { ApiError } from '@/api/client';
 import type { TradingPermission } from '@/types/api';
@@ -45,11 +46,13 @@ const onReject = vi.fn();
 /** The card as the stream builds it from the gate's interrupt. */
 function draw(proposed: StoredTradingPlan, over: object = {}) {
   return renderWithProviders(
-    <ToolApprovalCard
-      data={{ ...asState(proposed), ...over }}
-      onApprove={onApprove}
-      onReject={onReject}
-    />,
+    <WorkspaceProvider workspaceId="w1" downloadFile={null}>
+      <ToolApprovalCard
+        data={{ ...asState(proposed), ...over }}
+        onApprove={onApprove}
+        onReject={onReject}
+      />
+    </WorkspaceProvider>,
   );
 }
 
@@ -159,12 +162,22 @@ describe('the card that asks', () => {
     expect(screen.getByText('40 shares in total')).toBeInTheDocument();
   });
 
-  it('drops the agent\'s reason once the user has changed the limits it tells of', async () => {
+  it('keeps the thesis once the user has changed the limits, marked as written before', async () => {
     mocked.getTradingPlan.mockResolvedValue(plan({ edited: true, terms: terms({ max_quantity: '40' }) }));
     draw(plan());
     expect(screen.getByText('Room for three buys.')).toBeInTheDocument();
-    expect(await screen.findByText('Limits edited by you.')).toBeInTheDocument();
-    expect(screen.queryByText('Room for three buys.')).toBeNull();
+    expect(await screen.findByText('Written before you changed the limits.')).toBeInTheDocument();
+    expect(screen.getByText('Room for three buys.')).toBeInTheDocument();
+  });
+
+  it('shows the files the plan rests on, before the yes and after it', () => {
+    const files = [{ name: 'Thesis.md', mime_type: 'text/markdown', size: 900, sha256: 'a1', saved_at: '2026-12-31T18:00:00Z', source: 'drive' as const, path: 'Thesis.md', seq: 2, memo: true }];
+    const { unmount } = draw(plan({ files }));
+    expect(screen.getByRole('button', { name: 'Thesis.md Memo · v2' })).toBeInTheDocument();
+    unmount();
+    draw(plan({ files }), { status: 'approved' });
+    fireEvent.click(screen.getByRole('button', { name: /Approved plan/ }));
+    expect(screen.getByRole('button', { name: 'Thesis.md Memo · v2' })).toBeInTheDocument();
   });
 
   it('masks the account where the agent wrote it out', () => {

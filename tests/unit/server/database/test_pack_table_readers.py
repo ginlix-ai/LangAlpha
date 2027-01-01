@@ -111,7 +111,7 @@ def _catalog_answer(sql):
             }
         ]
     if "FROM trading_permissions" in sql:
-        return [{"level": "autonomous", "paper_level": None, "agreement_version": 2}]
+        return [{"level": "autonomous", "paper_level": None, "agreement_version": 2, "rationale_rule": "required", "paper_rationale_rule": None}]
     if "RETURNING user_mcp_server_id" in sql:
         return [{"user_mcp_server_id": uuid.UUID(int=1)}]
     return []
@@ -135,6 +135,8 @@ async def test_a_catalog_row_carries_the_owners_trading_permission_where_finance
         "trading_level",
         "trading_agreement_version",
         "trading_paper_level",
+        "trading_rationale_rule",
+        "trading_paper_rationale_rule",
     ]
     assert (row["trading_level"], row["trading_agreement_version"]) == ("autonomous", 2)
 

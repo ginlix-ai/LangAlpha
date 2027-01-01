@@ -40,7 +40,7 @@ class _Db:
 
 
 STORED = {
-    "level": "approve_each", "agreement_version": None, "paper_level": None,
+    "level": "approve_each", "agreement_version": None, "paper_level": None, "rationale_rule": None, "paper_rationale_rule": None,
     "agreed_at": None, "updated_at": None,
 }
 
