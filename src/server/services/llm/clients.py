@@ -380,6 +380,27 @@ async def resolve_byok_llm_client(
     )
 
 
+def _check_plan(model_name, model_info, plan_type):
+    from fastapi import HTTPException
+
+    # Plan-gated OAuth models (manifest `oauth_plans`): reject early with a
+    # clear message instead of an opaque upstream error. Unknown plan_type
+    # fails open — the upstream backend remains the authority.
+    if not plan_includes(model_info, plan_type):
+        allowed_plans = model_info["oauth_plans"]
+        plan_type = plan_type.lower()
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": (
+                    f"Model '{model_name}' is not available on your connected "
+                    f"'{plan_type}' plan (available on: {', '.join(allowed_plans)})."
+                ),
+                "type": "oauth_plan_unsupported",
+            },
+        )
+
+
 async def resolve_oauth_llm_client(
     user_id: str,
     model_name: str,
@@ -388,6 +409,7 @@ async def resolve_oauth_llm_client(
     cache_key: str | None = None,
     *,
     custom_entry: dict | None = None,
+    model_pref: dict | None = None,
 ):
     """Resolve OAuth-connected LLM client. Independent of BYOK toggle.
 
@@ -411,6 +433,29 @@ async def resolve_oauth_llm_client(
         return None
     subscription, model_info = route.subscription, route.model_info
     provider = model_info["provider"]
+
+    from src.server.services import chatgpt_relay
+
+    local = await chatgpt_relay.selected(user_id, provider, model_pref=model_pref)
+    if local:
+        from src.llms.codex_wire import CODEX_API
+        from src.server.services.chatgpt_relay.transport import RelayTransport
+
+        from . import egress
+
+        if custom_entry and egress.routing_params(custom_entry.get("parameters") or {}):
+            raise HTTPException(400, "ChatGPT on your computer cannot use a custom endpoint.")
+        chatgpt_relay.require_enabled()
+        # An upgrade can happen before the next catalog refresh. The
+        # computer asks ChatGPT with its live account on every request.
+        build = create_llm_from_custom if custom_entry is not None else create_llm
+        return build(
+            custom_entry if custom_entry is not None else model_name,
+            api_key="local", base_url=CODEX_API if local.method == "codex" else "https://api.openai.com/v1",
+            reasoning_effort=reasoning_effort, cache_key=cache_key,
+            chatgpt_route=local.method, egress_transport=lambda _: RelayTransport(user_id, local),
+            **speed_kwargs(speed, provider, model_info),
+        )
 
     try:
         # The client keeps this token for the whole turn, and a persistent
@@ -440,22 +485,7 @@ async def resolve_oauth_llm_client(
             },
         )
 
-    # Plan-gated OAuth models (manifest `oauth_plans`): reject early with a
-    # clear message instead of an opaque upstream error. Unknown plan_type
-    # fails open — the upstream backend remains the authority.
-    if not plan_includes(model_info, token.plan_type):
-        allowed_plans = model_info["oauth_plans"]
-        plan_type = token.plan_type.lower()
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "message": (
-                    f"Model '{model_name}' is not available on your connected "
-                    f"'{plan_type}' plan (available on: {', '.join(allowed_plans)})."
-                ),
-                "type": "oauth_plan_unsupported",
-            },
-        )
+    _check_plan(model_name, model_info, token.plan_type)
 
     if not token.access_token:
         logger.error(f"[CHAT] OAuth token is empty for provider={provider}")
@@ -557,7 +587,7 @@ async def resolve_model_client(
         client = await resolve_oauth_llm_client(
             user_id, model_name, reasoning_effort,
             speed=speed, cache_key=cache_key,
-            custom_entry=custom_entry,
+            custom_entry=custom_entry, model_pref=_pref_cache,
         )
         if client:
             return ResolvedClient(client, source, CredentialSource.OAUTH)

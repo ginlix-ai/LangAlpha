@@ -789,6 +789,11 @@ def machine_id(computer: Mapping[str, Any]) -> str:
     return str(ref or ssh_provider.SSHProvider.sandbox_id_for(str(computer["computer_id"])))
 
 
+def machine_runtime_selection(computer: Mapping[str, Any]) -> str:
+    """Select the runtime of the computer the login actually serves, including an adopted one."""
+    return ssh_provider.runtime_selection(machine_id(computer))
+
+
 async def _unshared_root_dir(
     user_id: str, spec: ComputerSSHSpec, root_dir: str
 ) -> None:

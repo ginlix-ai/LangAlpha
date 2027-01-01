@@ -13,6 +13,10 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from src.config import settings
+from src.llms.codex_wire import CODEX_PROVIDER
 
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
@@ -24,6 +28,22 @@ logger = logging.getLogger(__name__)
 #: Claude Code's setup token, kept here with no refresh token. It pays only for
 #: Claude Code turns, so it never counts as a credential that runs any turn.
 CLAUDE_CODE_PROVIDER = "claude-code"
+RELAY_PRESENT = "model_preference->'chatgpt_relay'->>'computer_id' IS NOT NULL"
+
+
+async def update_relay_plan(user_id: str, previous: dict, plan_type: str) -> bool:
+    """A slow list read must not change a newer choice, even on the same machine."""
+    async with get_db_connection() as conn:
+        result = await conn.execute(
+            """
+            UPDATE user_preferences SET model_preference = jsonb_set(
+                model_preference, '{chatgpt_relay,plan_type}', %s
+            ), updated_at = NOW()
+            WHERE user_id = %s AND jsonb_strip_nulls(model_preference->'chatgpt_relay') = %s
+            """,
+            (Jsonb(plan_type), user_id, Jsonb(previous)),
+        )
+        return result.rowcount == 1
 
 
 # A flag counts only while it is newer than the row's last write. Code from
@@ -215,7 +235,7 @@ async def delete_oauth_tokens(user_id: str, provider: str, conn=None) -> None:
 
 
 async def get_oauth_connection(
-    user_id: str, provider: str
+    user_id: str, provider: str, *, conn=None, include_disabled: bool = False
 ) -> Optional[Dict[str, Any]]:
     """The stored connection without its tokens (no decryption), or None.
 
@@ -223,19 +243,31 @@ async def get_oauth_connection(
         {account_id, email, plan_type, expires_at, needs_reauth_at,
         last_error_code}
     """
-    async with get_db_connection() as conn:
+    async with _connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
+                SELECT model_preference->'chatgpt_relay'->>'account_id' AS account_id,
+                       NULL AS email, model_preference->'chatgpt_relay'->>'plan_type' AS plan_type,
+                       NULL::timestamptz AS expires_at,
+                       NULL::timestamptz AS needs_reauth_at, NULL AS last_error_code,
+                       model_preference->'chatgpt_relay'->>'computer_id' AS computer_id,
+                       COALESCE(model_preference->'chatgpt_relay'->>'method', 'official') AS relay_method
+                FROM user_preferences WHERE user_id = %s AND %s AND {RELAY_PRESENT}
+                UNION ALL
                 SELECT account_id, email, plan_type, expires_at,"""
                 + _LIVE_FLAG
                 + """
-                FROM user_oauth_tokens
+                , NULL AS computer_id, NULL AS relay_method FROM user_oauth_tokens
                 WHERE user_id = %s AND provider = %s
+                ORDER BY computer_id NULLS LAST LIMIT 1
                 """,
-                (user_id, provider),
+                (user_id, provider == CODEX_PROVIDER, user_id, provider),
             )
-            return await cur.fetchone()
+            row = await cur.fetchone()
+            if row and row.get("computer_id") and not (include_disabled or settings.chatgpt_relay_enabled()):
+                return None
+            return row
 
 
 async def mark_oauth_needs_reauth(
@@ -329,12 +361,15 @@ async def flagged_oauth_connection(user_id: str) -> Optional[Dict[str, Any]]:
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 SELECT provider, last_error_code FROM user_oauth_tokens
                 WHERE user_id = %s AND provider <> %s AND needs_reauth_at >= updated_at
+                  AND NOT (provider = %s AND EXISTS (
+                      SELECT 1 FROM user_preferences p WHERE p.user_id = user_oauth_tokens.user_id
+                      AND {RELAY_PRESENT}))
                 ORDER BY needs_reauth_at DESC LIMIT 1
                 """,
-                (user_id, CLAUDE_CODE_PROVIDER),
+                (user_id, CLAUDE_CODE_PROVIDER, CODEX_PROVIDER),
             )
             return await cur.fetchone()
 
@@ -368,10 +403,9 @@ async def expire_oauth_access_token(user_id: str, provider: str) -> bool:
 _OAUTH_ACTIVE_TTL = 600
 
 
-def _active_key(user_id: str) -> str:
-    # v3 since migration 193 deleted the Claude sign-ins past every writer here:
-    # a v2 entry still says yes for one.
-    return f"oauth_active:v3:{user_id}"
+def _active_key(user_id: str, enabled: bool) -> str:
+    # A deployment can disable the relay without a write to any account.
+    return f"oauth_active:v4:{int(enabled)}:{user_id}"
 
 
 async def has_any_oauth_token(user_id: str, providers: Collection[str]) -> bool:
@@ -388,7 +422,8 @@ async def has_any_oauth_token(user_id: str, providers: Collection[str]) -> bool:
     """
     from src.utils.cache.redis_cache import get_cache_client
 
-    cache_key = _active_key(user_id)
+    enabled = settings.chatgpt_relay_enabled()
+    cache_key = _active_key(user_id, enabled)
     cache = get_cache_client()
     if cache.enabled and cache.client:
         try:
@@ -401,9 +436,14 @@ async def has_any_oauth_token(user_id: str, providers: Collection[str]) -> bool:
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT 1 FROM user_oauth_tokens WHERE user_id = %s AND provider = ANY(%s) "
-                "AND NOT COALESCE(needs_reauth_at >= updated_at, FALSE) LIMIT 1",
-                (user_id, list(providers)),
+                f"""
+                WITH relay AS (SELECT 1 FROM user_preferences WHERE user_id = %s AND {RELAY_PRESENT})
+                SELECT 1 FROM user_oauth_tokens WHERE user_id = %s AND provider = ANY(%s)
+                  AND NOT COALESCE(needs_reauth_at >= updated_at, FALSE)
+                  AND NOT (provider = %s AND EXISTS (SELECT 1 FROM relay))
+                UNION ALL SELECT 1 FROM relay WHERE %s LIMIT 1
+                """,
+                (user_id, user_id, list(providers), CODEX_PROVIDER, enabled and CODEX_PROVIDER in providers),
             )
             result = (await cur.fetchone()) is not None
 
@@ -425,7 +465,7 @@ async def invalidate_oauth_active_cache(user_id: str) -> None:
     try:
         cache = get_cache_client()
         if cache.enabled and cache.client:
-            # The v2 key too, for workers still on the code that reads it.
-            await cache.client.delete(_active_key(user_id), f"oauth_active:v2:{user_id}")
+            # Also clear the previous version while older workers are still running.
+            await cache.client.delete(_active_key(user_id, True), _active_key(user_id, False), f"oauth_active:v3:{user_id}")
     except Exception:
         logger.debug("[oauth_tokens] oauth_active invalidation failed", exc_info=True)

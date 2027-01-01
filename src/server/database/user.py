@@ -15,7 +15,7 @@ from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Json
 
 from src.llms.preferences import MOVED_MODEL_KEYS, TuningError
-from src.server.database.oauth_tokens import CLAUDE_CODE_PROVIDER
+from src.server.database.oauth_tokens import CLAUDE_CODE_PROVIDER, RELAY_PRESENT
 from src.server.database.pool import get_db_connection
 from src.server.database.shared_workspaces import HOLDER_PREFIX
 from src.server.database.user_lock import lock_user_profile
@@ -28,8 +28,10 @@ logger = logging.getLogger(__name__)
 
 def _has_oauth(alias: str = "users") -> str:
     return (
-        f"EXISTS (SELECT 1 FROM user_oauth_tokens WHERE user_oauth_tokens.user_id = {alias}.user_id"
-        f" AND user_oauth_tokens.provider <> '{CLAUDE_CODE_PROVIDER}') AS has_oauth_token"
+        f"(EXISTS (SELECT 1 FROM user_oauth_tokens WHERE user_oauth_tokens.user_id = {alias}.user_id"
+        f" AND user_oauth_tokens.provider <> '{CLAUDE_CODE_PROVIDER}')"
+        f" OR EXISTS (SELECT 1 FROM user_preferences WHERE user_preferences.user_id = {alias}.user_id"
+        f" AND {RELAY_PRESENT})) AS has_oauth_token"
     )
 
 

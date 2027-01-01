@@ -9,12 +9,13 @@ import hashlib
 import json
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from src.llms.model_spec import wire_api
 from src.server.services.oauth_providers import SUBSCRIPTIONS
+from src.server.services.oauth_signin import OAuthRefusal
 from src.utils.cache.redis_cache import raw_cache_client as _redis
 
 from .catalog import GatewayCatalog, fetch_section
@@ -24,6 +25,7 @@ from .wire import (
     ENDPOINT_REFUSED,
     OPENAI,
     UNAUTHORIZED,
+    UNREACHABLE,
     ListFetchError,
     build_list_request,
     fetch_list,
@@ -242,16 +244,27 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
         raise UnsupportedProvider(provider)
 
     shape = list_shape(info)
-    try:
-        cred = await _resolve_credential(user_id, provider, mc)
-    except _OAuthUnavailable as e:
-        return filter_others({**build_result(provider, shape, None, mc, reason=e.reason), "cached": False}, q)
+    selection = None
+    if shape == CODEX:
+        from src.server.services import chatgpt_relay
+
+        selection = await chatgpt_relay.selected(user_id, provider)
+    if selection:
+        cred = Credential(api_key=None, holder=provider, account_id=selection.account_id,
+                          plan_type=selection.plan_type)
+    else:
+        try:
+            cred = await _resolve_credential(user_id, provider, mc)
+        except _OAuthUnavailable as e:
+            return filter_others({**build_result(provider, shape, None, mc, reason=e.reason), "cached": False}, q)
 
     match_kwargs = {"holder": cred.holder, "base_url_saved": bool(cred.base_url)}
     if shape == CODEX:
         from src.llms.extension.codex import codex_client_version
 
         extra = [codex_client_version()]
+        if selection:
+            extra.extend([selection.method, str(selection.computer_id)])
     else:
         extra = []
     fingerprint = cred.fingerprint(provider, extra)
@@ -265,17 +278,28 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
             )
             return filter_others({**result, "cached": True}, q)
 
-    req = build_list_request(info, api_key=cred.api_key, base_url=cred.base_url, token_headers=cred.token_headers)
     started = time.monotonic()
     # A gateway's catalog is read beside its list: neither waits on the other.
     catalog_read = asyncio.create_task(_gateway_catalog(provider, info))
     try:
-        # A list on a base URL the user saved goes out as a key test does.
-        try:
-            transport = await egress.user_endpoint_transport(cred.base_url)
-        except egress.EndpointRefused as e:
-            raise ListFetchError(ENDPOINT_REFUSED) from e
-        models = normalize(req.shape, await fetch_list(req, transport=transport))
+        if selection:
+            try:
+                listed = await chatgpt_relay.models(user_id, selection)
+            except OAuthRefusal as exc:
+                login = exc.error["code"] in {"relay_login_required", "relay_account_changed"}
+                raise ListFetchError(NEEDS_REAUTH if login else UNREACHABLE, exc.status_code) from exc
+            if selection.plan_type != cred.plan_type:
+                fingerprint = replace(cred, plan_type=selection.plan_type).fingerprint(provider, extra)
+            models = normalize(shape, {"models": listed})
+        else:
+            req = build_list_request(info, api_key=cred.api_key, base_url=cred.base_url, token_headers=cred.token_headers)
+            shape = req.shape
+            # A list on a base URL the user saved goes out as a key test does.
+            try:
+                transport = await egress.user_endpoint_transport(cred.base_url)
+            except egress.EndpointRefused as e:
+                raise ListFetchError(ENDPOINT_REFUSED) from e
+            models = normalize(shape, await fetch_list(req, transport=transport))
     except ListFetchError as e:
         catalog = await catalog_read
         logger.warning(
@@ -286,7 +310,7 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
         # A token that just passed the refresh check, refused for the plan
         # rather than the sign-in (live-checked on xAI's 403). The message
         # tells the two apart: xAI also answers a stale token with a 403.
-        subscription = SUBSCRIPTIONS.get(provider)
+        subscription = None if selection else SUBSCRIPTIONS.get(provider)
         if subscription is not None and subscription.plan_refused(e.status, e.detail):
             reason = NO_API_ACCESS
         elif subscription is not None and subscription.token_refused(e.status, e.detail):
@@ -296,7 +320,7 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
         # A refused key runs none of a gateway's models, so its catalog does
         # not stand in for the list then.
         result = build_result(
-            provider, req.shape, None, mc, reason=reason,
+            provider, shape, None, mc, reason=reason,
             catalog=catalog if reason != UNAUTHORIZED else None, **match_kwargs,
         )
         return filter_others({**result, "cached": False}, q)
@@ -308,9 +332,9 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
     fetched_at = datetime.now(timezone.utc).isoformat()
     await _cache_write(
         user_id, provider,
-        {"fingerprint": fingerprint, "shape": req.shape, "models": models, "fetched_at": fetched_at},
+        {"fingerprint": fingerprint, "shape": shape, "models": models, "fetched_at": fetched_at},
     )
-    result = build_result(provider, req.shape, models, mc, fetched_at=fetched_at, catalog=catalog, **match_kwargs)
+    result = build_result(provider, shape, models, mc, fetched_at=fetched_at, catalog=catalog, **match_kwargs)
     if result["status"] == "fallback":
         logger.warning(
             "[provider_models] falling back to the manifest provider=%s user_id=%s reason=%s listed=%d",

@@ -26,7 +26,7 @@ from typing import Any, Literal, NamedTuple, cast, get_args
 from harness.core.claude_code_managed import claude_code_managed_sh, parse_managed
 from harness.core.paths import CLAUDE_CODE_TOKEN_DIR, LANGALPHA_CONFIG_DIR
 from harness.core.sandbox.providers._ssh_transport import Link
-from harness.core.sandbox.providers.ssh import IS_MUSL_SH
+from harness.core.sandbox.providers.ssh import IS_MUSL_SH, runtime_selection
 from src.llms.claude_code import is_token_text
 
 #: Run by the login shell: reads one line of stdin as a script and runs it,
@@ -117,12 +117,10 @@ def word(s: str) -> str:
 def exchange_command(script: str, url: str, *, ssh_id: str | None) -> str:
     """Run isolated from the workspace's imports. An SSH login's PATH
     does not include the Python that LangAlpha prepared for this computer."""
-    from harness.core.sandbox.providers._ssh_bootstrap import COMPUTERS, RUNS_ON_SH
-
     args = f"-IB -c {word(script)} {word(url)}"
     if ssh_id is None:
         return f"exec python3 {args} 2>/dev/null"
-    select = f'D="$HOME/{COMPUTERS}/"{shlex.quote(ssh_id)}\n{RUNS_ON_SH}'
+    select = runtime_selection(ssh_id)
     command = select + f'[ -n "$r" ] || exit 127; exec "$r/venv/bin/python" {args}'
     return f"exec bash --noprofile --norc -c {word(command)} 2>/dev/null"
 

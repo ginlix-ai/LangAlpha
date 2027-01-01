@@ -19,7 +19,8 @@ from fastapi import APIRouter, HTTPException
 from src.server.database.oauth_tokens import connection_change, delete_oauth_tokens, get_oauth_connection
 from src.server.models.oauth import OAuthStatus
 from src.server.models.plan_use import SubscriptionUsage
-from src.server.services import codex_oauth, grok_oauth
+from src.config import settings
+from src.server.services import chatgpt_relay, codex_oauth, grok_oauth
 from src.server.services.oauth_health import connection_changed, store_tokens
 from src.server.services.oauth_protocol import (
     SLOW_DOWN_STEP,
@@ -285,7 +286,23 @@ async def _poll_once(cache, flow: DeviceFlow, user_id: str) -> dict:
 async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
     """The connection's status, read without decrypting its tokens."""
     provider = _device_flow(key).provider
-    return OAuthStatus.from_row(await get_oauth_connection(user_id, provider), provider)
+    status = OAuthStatus.from_row(await get_oauth_connection(user_id, provider, include_disabled=True), provider)
+    status.relay_enabled = key == "codex" and settings.chatgpt_relay_enabled()
+    return status
+
+
+@router.post("/codex/relay")
+async def change_chatgpt_computer(user_id: CurrentUserId, change: chatgpt_relay.Change):
+    if change.action in ("prepare", "select"):
+        (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
+    return await chatgpt_relay.manage(user_id, change)
+
+
+@router.delete("/codex/relay")
+async def use_chatgpt_server(user_id: CurrentUserId):
+    """Restore the server route without signing out on the machine."""
+    await chatgpt_relay.use_server(user_id)
+    return {"success": True}
 
 
 @router.get("/{key}/usage", response_model=SubscriptionUsage | None)
@@ -296,6 +313,10 @@ async def oauth_usage(key: str, user_id: CurrentUserId) -> SubscriptionUsage | N
     not answer, so a client keeps the reading it has."""
     flow = _device_flow(key)
     try:
+        if local := await chatgpt_relay.selected(user_id, flow.provider):
+            if local.method == "official":
+                return None
+            return await subscription_usage(user_id, flow.provider, relay=local)
         return await subscription_usage(user_id, flow.provider)
     except UsageUnavailable:
         raise OAuthRefusal(
@@ -315,6 +336,10 @@ async def oauth_disconnect(key: str, user_id: CurrentUserId):
 
     cache = get_cache_client()
     async with connection_change(user_id, flow.provider) as conn:
+        if flow.provider == codex_oauth.CODEX_PROVIDER:
+            current = await get_oauth_connection(user_id, flow.provider, conn=conn, include_disabled=True)
+            if current and current.get("computer_id"):
+                raise OAuthRefusal(409, "computer_in_use", "Switch to the server before removing the server sign-in.")
         if cache.enabled and cache.client:
             await cache.client.delete(f"{flow.redis_key}:{user_id}")
         await delete_oauth_tokens(user_id, flow.provider, conn=conn)

@@ -15,8 +15,6 @@ from typing import Any, Awaitable, Callable, Literal, Optional
 
 import httpx
 
-from src.server.services.oauth_refresh_wait import token_expiry
-
 
 @dataclass(frozen=True)
 class TokenSet:
@@ -28,9 +26,12 @@ class TokenSet:
     account_id: str = ""
     email: Optional[str] = None
     plan_type: Optional[str] = None
+    subject: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_row(cls, row: dict) -> "TokenSet":
+        from src.server.services.oauth_refresh_wait import token_expiry
+
         return cls(
             access_token=row["access_token"],
             refresh_token=row["refresh_token"],
