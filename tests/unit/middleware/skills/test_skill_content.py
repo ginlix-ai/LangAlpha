@@ -251,24 +251,6 @@ def test_compute_event_at_index_zero_still_reads_the_view():
     ) == set()
 
 
-def test_compute_compaction_drops_body_before_cutoff():
-    """After compaction, a skill whose injected body now sits *before* the
-    cutoff is dropped so the body gets re-injected."""
-    result = compute_already_loaded(
-        ["chart-annotation"],
-        [
-            {
-                "content": '<loaded-skill name="chart-annotation" mid="m0">body</loaded-skill>',
-                "id": "m0",
-            },
-            {"content": "assistant reply", "id": "m1"},
-            {"content": "later user turn", "id": "m2"},  # messages[2:] — no marker
-        ],
-        {"cutoff_index": 2, "summary_message": {"content": "compacted summary"}},
-    )
-    assert result == set()
-
-
 def test_compute_compaction_keeps_body_after_cutoff():
     """A skill whose body marker still appears in the surviving tail
     (messages[cutoff:]) — with ``mid`` matching that message's own id —

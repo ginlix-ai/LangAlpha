@@ -387,7 +387,7 @@ def test_a_skills_instructions_are_never_published(tmp_path, in_blocks, already_
             already_loaded={"brief"} if already_loaded else None,
         )
         return _page_of(
-            _append_body_to_last_human([message], skill.content)["content"], _query(query) if query else None
+            _append_body_to_last_human([HumanMessage(message["content"])], skill.content).content, _query(query) if query else None
         )[1]
 
     for hidden in (False, True):

@@ -29,14 +29,7 @@ def test_registered_as_a_tool_less_skill():
     assert not skill.hidden
     assert skill.command == "market-watch"
     assert skill.feature == "market_watch"
-
-
-@finance
-def test_resolves_when_enabled():
-    skill = get_skill("market-watch")
-    assert skill is not None
-    assert skill.tool_names == ()
-    assert skill.command == "market-watch"
+    assert get_skill("market-watch") is skill
     assert "market-watch" in get_skill_registry()
 
 

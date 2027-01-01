@@ -110,24 +110,13 @@ async def test_already_loaded_skips_loaded_skills_keeps_instruction():
 
 
 @pytest.mark.asyncio
-async def test_no_skill_contexts_is_noop_injection():
+@pytest.mark.parametrize("config", [_config(), None])
+async def test_no_skill_contexts_is_noop_injection(config):
     mw = SkillsMiddleware()
     state = {"messages": [HumanMessage(content="hi", id="u1")]}
 
     with patch(f"{MW}.build_skill_content") as bsc:
-        out = await mw.abefore_agent(state, MagicMock(), config=_config())
-
-    bsc.assert_not_called()
-    assert out == {"discovered_skills": []}
-
-
-@pytest.mark.asyncio
-async def test_config_none_is_noop_injection():
-    mw = SkillsMiddleware()
-    state = {"messages": [HumanMessage(content="hi", id="u1")]}
-
-    with patch(f"{MW}.build_skill_content") as bsc:
-        out = await mw.abefore_agent(state, MagicMock(), config=None)
+        out = await mw.abefore_agent(state, MagicMock(), config=config)
 
     bsc.assert_not_called()
     assert out == {"discovered_skills": []}
@@ -275,12 +264,6 @@ class TestAppendBodyToLastHuman:
             [HumanMessage(content=[image, text], id="u1")], self.BODY
         )
         assert out.content == [image, text, {"type": "text", "text": self.BODY}]
-
-    def test_dict_message_str_content_gets_separator(self):
-        out = _append_body_to_last_human(
-            [{"role": "user", "content": "hello", "id": "u1"}], self.BODY
-        )
-        assert out["content"] == f"hello\n\n{self.BODY}"
 
     def test_non_human_last_message_returns_none(self):
         assert (
