@@ -177,7 +177,7 @@ def calculate_infrastructure_credits(
 
     Args:
         tool_usage: Dict mapping tool names to usage counts
-            Example: {"TavilySearchTool": 5, "cache_operations": 1000}
+            Example: {"TavilySearchTool": 5}
         pricing_config: Optional custom pricing config (defaults to INFRASTRUCTURE_PRICING)
 
     Returns:
@@ -213,20 +213,7 @@ def calculate_infrastructure_credits(
             )
             continue
 
-        # Calculate credits based on pricing type
-        if "credits_per_use" in pricing:
-            # Per-use pricing (e.g., Tavily search)
-            credits_per_use = pricing["credits_per_use"]
-            tool_credits = count * credits_per_use
-        elif "credits_per_1k_ops" in pricing:
-            # Per-1k-ops pricing (e.g., cache operations)
-            credits_per_1k = pricing["credits_per_1k_ops"]
-            tool_credits = (count / 1000.0) * credits_per_1k
-        elif "credits_per_op" in pricing:
-            # Per-op pricing (e.g., filesystem operations)
-            credits_per_op = pricing["credits_per_op"]
-            tool_credits = count * credits_per_op
-        else:
+        if "credits_per_use" not in pricing:
             _warn_once(
                 f"format:{tool_name}",
                 f"[InfrastructureCosts] Unknown pricing format for {tool_name}. "
@@ -234,6 +221,8 @@ def calculate_infrastructure_credits(
             )
             continue
 
+        credits_per_use = pricing["credits_per_use"]
+        tool_credits = count * credits_per_use
         total_credits += tool_credits
 
         # Map tool name to service name. Depth-qualified keys share a service
@@ -250,11 +239,8 @@ def calculate_infrastructure_credits(
         # Add pricing details for transparency. When depth-qualified keys with
         # different rates land on one service, omit the per-use figure rather
         # than report whichever key iterated last.
-        if "credits_per_use" in pricing:
-            if prior.get("usage_count", 0) == 0:
-                service_entry["credits_per_use"] = pricing["credits_per_use"]
-            elif prior.get("credits_per_use") == pricing["credits_per_use"]:
-                service_entry["credits_per_use"] = pricing["credits_per_use"]
+        if prior.get("usage_count", 0) == 0 or prior.get("credits_per_use") == credits_per_use:
+            service_entry["credits_per_use"] = credits_per_use
 
         services[service] = service_entry
 

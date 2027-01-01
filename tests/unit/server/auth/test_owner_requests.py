@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, WebSocketException
 from fastapi.testclient import TestClient
 
 from src.server.auth import owner_requests
-from src.server.auth.jwt_bearer import get_current_auth_info, verify_jwt_token
+from src.server.auth.jwt_bearer import get_current_auth_info
 from src.server.auth.ws_auth import authenticate_websocket
 from src.server.utils.api import get_current_user_id, get_optional_user_id
 
@@ -23,10 +23,6 @@ def _client() -> TestClient:
 
     @app.get("/user")
     async def user(user_id: str = Depends(get_current_user_id)):
-        return user_id
-
-    @app.get("/jwt")
-    async def jwt(user_id: str = Depends(verify_jwt_token)):
         return user_id
 
     @app.get("/info")
@@ -51,7 +47,7 @@ def oss():
         yield
 
 
-@pytest.mark.parametrize("path", ["/user", "/jwt", "/info"])
+@pytest.mark.parametrize("path", ["/user", "/info"])
 def test_the_owner_fallback_answers_only_the_app(oss, monkeypatch, path):
     monkeypatch.setenv(owner_requests.OWNER_SECRET_ENV, SECRET)
     client = _client()
@@ -62,7 +58,7 @@ def test_the_owner_fallback_answers_only_the_app(oss, monkeypatch, path):
         assert refused.json() == {"detail": owner_requests.refusal()}
 
 
-@pytest.mark.parametrize("path", ["/user", "/jwt", "/info"])
+@pytest.mark.parametrize("path", ["/user", "/info"])
 def test_with_no_secret_set_every_request_is_the_owner(oss, monkeypatch, path):
     monkeypatch.delenv(owner_requests.OWNER_SECRET_ENV, raising=False)
     monkeypatch.delenv("LANGALPHA_DESKTOP_APP", raising=False)
@@ -129,10 +125,10 @@ def test_a_refusal_at_the_computers_host_is_logged_and_others_are_not(oss, monke
     client = _client()
     client.get("/user", headers={"Host": "localhost:8080"})
     assert not [r for r in caplog.records if r.getMessage().startswith("[guard:")]
-    client.get("/jwt", headers={"Host": "sandbox.example.com", **FROM_APP})
+    client.get("/info", headers={"Host": "sandbox.example.com", **FROM_APP})
     (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
     assert line.startswith("[guard:owner.sandbox_host]")
-    assert "sandbox.example.com" in line and "SERVER_SANDBOX_URL" in line and "/jwt" in line
+    assert "sandbox.example.com" in line and "SERVER_SANDBOX_URL" in line and "/info" in line
 
 
 @pytest.mark.parametrize(
