@@ -24,7 +24,7 @@ SPEED_KEY = "speed"
 
 
 def copy_client(client: Any, **update: Any) -> Any:
-    """The ChatAnthropic ``client`` with ``update``, on connections of its own.
+    """The ChatAnthropic ``client`` with ``update``, on SDK clients of its own.
 
     A copy carries the SDK clients its source has built, with the settings they
     were built on, so those are dropped. The ones built in their place read the
