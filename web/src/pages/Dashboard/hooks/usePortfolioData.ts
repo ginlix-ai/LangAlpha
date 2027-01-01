@@ -224,7 +224,8 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
         {
           quantity: q,
           average_cost: ac,
-          notes: editForm.notes.trim() || undefined,
+          // Sent even when empty: the server keeps the old notes where the field is missing.
+          notes: editForm.notes.trim(),
         } as PortfolioHoldingUpdatePayload
       );
       setEditRow(null);

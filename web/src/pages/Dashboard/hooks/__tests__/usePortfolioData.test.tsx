@@ -16,7 +16,7 @@ vi.mock('../../utils/api', () => ({
 
 vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: vi.fn() }));
 
-import { deletePortfolioHolding, getPortfolio } from '../../utils/api';
+import { deletePortfolioHolding, getPortfolio, updatePortfolioHolding } from '../../utils/api';
 import { fetchSnapshotBatch } from '@/lib/quotes/snapshotApi';
 
 const mockGetPortfolio = getPortfolio as Mock;
@@ -134,5 +134,12 @@ describe('usePortfolioData', () => {
     const result = await editing({ average_cost: 10 });
     await act(() => result.current.handleDelete('1').onConfirm());
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', title: 'Cannot remove holding' }));
+  });
+
+  it('sends emptied notes, which the server would otherwise keep', async () => {
+    const result = await editing({ average_cost: 10, notes: 'old' });
+    act(() => result.current.setEditForm({ ...result.current.editForm, notes: '  ' }));
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { quantity: 2, average_cost: 10, notes: '' });
   });
 });
