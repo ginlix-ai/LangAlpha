@@ -48,6 +48,7 @@ from harness.core.paths import BACKUP_EXCLUDE_DIRS, SandboxLayout, lexical_path,
 from harness.core.path_fold import BACKUP_EXCLUDE_AGENT_SUBDIRS, THREAD_INDEX
 from harness.core.project_context import project_bound
 from src.observability.private_errors import failure
+from src.utils.byte_sizes import byte_size
 
 logger = structlog.get_logger(__name__)
 
@@ -208,23 +209,13 @@ class _Payload:
     entries: int = 1
 
 
-def _size(n: int) -> str:
-    if n < 1024:
-        return f"{n} bytes"
-    if n < _MB:
-        return f"{n / 1024:.1f} KB"
-    if n < 1024 * _MB:
-        return f"{n / _MB:.1f} MB"
-    return f"{n / (1024 * _MB):.1f} GB"
-
-
 def _detail(result: dict[str, Any]) -> str:
     return (result.get("stderr") or result.get("stdout") or "no answer").strip()[:300]
 
 
 def _over_cap(spelled: str, measured: str, cap: int = COPY_MAX_BYTES) -> str:
     return (
-        f"{spelled} {measured}, and CopyFile carries up to {_size(cap)} between these "
+        f"{spelled} {measured}, and CopyFile carries up to {byte_size(cap)} between these "
         "computers. Copy it in pieces, or compress it with Bash first."
     )
 
@@ -678,7 +669,7 @@ async def _by_store(
         )
     except ShipmentTooLarge as e:
         raise ComputerUnreachable(
-            _over_cap(what.path, f"holds {_size(e.size)}", COPY_MAX_BYTES_VIA_STORE)
+            _over_cap(what.path, f"holds {byte_size(e.size)}", COPY_MAX_BYTES_VIA_STORE)
         ) from None
     return None if shipped is None else _stored(shipped, what)
 
@@ -790,9 +781,9 @@ async def copy_file(
             if payload.size > COPY_MAX_BYTES:
                 # A pack stops one byte past the cap.
                 measured = (
-                    f"packs to more than {_size(COPY_MAX_BYTES)}"
+                    f"packs to more than {byte_size(COPY_MAX_BYTES)}"
                     if what.folder
-                    else f"is {_size(payload.size)}"
+                    else f"is {byte_size(payload.size)}"
                 )
                 raise ComputerUnreachable(_over_cap(source_path, measured))
             landed = await _land(
@@ -805,10 +796,10 @@ async def copy_file(
 
     origin = f'{what.path} on computer "{source.name}"'
     if not what.folder:
-        return f"Copied {_size(landed.size)} from {origin} to {landing} on {where}."
+        return f"Copied {byte_size(landed.size)} from {origin} to {landing} on {where}."
     files = f"{landed.files} file{'' if landed.files == 1 else 's'}"
     verb, onto = ("Merged", "into") if there == "dir" else ("Copied", "to")
-    return f"{verb} the folder {origin} ({files}, {_size(landed.size)}) {onto} {landing} on {where}."
+    return f"{verb} the folder {origin} ({files}, {byte_size(landed.size)}) {onto} {landing} on {where}."
 
 
 def create_copy_file_tool(reach: ComputerReach) -> BaseTool:
