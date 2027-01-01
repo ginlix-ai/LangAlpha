@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '../../../../test/utils';
 import { usePortfolioData } from '../usePortfolioData';
 
-vi.mock('@/components/ui/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
-}));
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
+vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 vi.mock('../../utils/api', () => ({
   addPortfolioHolding: vi.fn(),
@@ -17,7 +16,7 @@ vi.mock('../../utils/api', () => ({
 
 vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: vi.fn() }));
 
-import { getPortfolio } from '../../utils/api';
+import { deletePortfolioHolding, getPortfolio, updatePortfolioHolding } from '../../utils/api';
 import { fetchSnapshotBatch } from '@/lib/quotes/snapshotApi';
 
 const mockGetPortfolio = getPortfolio as Mock;
@@ -117,5 +116,68 @@ describe('usePortfolioData', () => {
       marketValue: 40140,
       unrealizedPlPercent: null,
     });
+  });
+
+  async function editing(holding: Record<string, unknown>) {
+    mockGetPortfolio.mockResolvedValue({
+      holdings: [{ user_portfolio_id: '1', symbol: 'AAPL', quantity: 2, currency: 'USD', ...holding }],
+    });
+    mockFetchSnapshotBatch.mockResolvedValue({ snapshots: [] });
+    const { result } = renderHookWithProviders(() => usePortfolioData());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.openEdit(result.current.rows[0]));
+    return result;
+  }
+
+  it('says so when a holding could not be removed', async () => {
+    (deletePortfolioHolding as Mock).mockRejectedValue(new Error('Network Error'));
+    const result = await editing({ average_cost: 10 });
+    await act(() => result.current.handleDelete('1').onConfirm());
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', title: 'Cannot remove holding' }));
+  });
+
+  it('sends emptied notes, which the server would otherwise keep', async () => {
+    const result = await editing({ average_cost: 10, notes: 'old' });
+    act(() => result.current.setEditForm({ ...result.current.editForm, notes: '  ' }));
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { notes: '' });
+  });
+
+  it('sends only what was edited, so a change made elsewhere meanwhile stays', async () => {
+    const result = await editing({ average_cost: '12.34567890123456789', notes: 'old' });
+    act(() => result.current.setEditForm({ ...result.current.editForm, quantity: '3' }));
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { quantity: 3 });
+  });
+
+  it('closes without a request when nothing was edited', async () => {
+    const result = await editing({ average_cost: 10 });
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).not.toHaveBeenCalled();
+    expect(result.current.editRow).toBeNull();
+  });
+
+  it('saves a holding that has no cost without asking for one', async () => {
+    const result = await editing({ average_cost: null });
+    act(() => result.current.setEditForm({ ...result.current.editForm, quantity: '3' }));
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { quantity: 3 });
+    expect(result.current.editRow).toBeNull();
+  });
+
+  it.each([
+    ['a saved cost cleared', 10, { averageCost: '' }, {}, { averageCost: 'Please enter average cost.' }],
+    ['a cost of zero', null, { averageCost: '0' }, {}, { averageCost: 'Please enter a valid average cost greater than 0.' }],
+    ['cost text the browser cannot read', null, { averageCost: '' }, { costUnreadable: true }, { averageCost: 'Please enter a valid average cost greater than 0.' }],
+    ['no quantity', 10, { quantity: '' }, {}, { quantity: 'Please enter quantity.' }],
+    ['quantity text the browser cannot read', 10, { quantity: '' }, { quantityUnreadable: true }, { quantity: 'Please enter a valid quantity greater than 0.' }],
+  ])('names the field to fix for %s, until the form changes', async (_, average_cost, patch, unreadable, errors) => {
+    const result = await editing({ average_cost });
+    act(() => result.current.setEditForm({ ...result.current.editForm, ...patch }));
+    await act(() => result.current.handleUpdate(unreadable));
+    expect(updatePortfolioHolding).not.toHaveBeenCalled();
+    expect(result.current.editErrors).toEqual(errors);
+    act(() => result.current.setEditForm({ ...result.current.editForm, quantity: '3', averageCost: '5' }));
+    expect(result.current.editErrors).toEqual({});
   });
 });

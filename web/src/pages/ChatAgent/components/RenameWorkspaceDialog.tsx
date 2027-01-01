@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { isImeComposing } from '@/lib/ime';
 import type { Workspace } from '@/types/api';
 import { clampWorkspaceName } from '../utils/workspaceName';
 
@@ -46,7 +47,7 @@ function RenameWorkspaceDialog({ target, onClose, onSubmit, busy }: RenameWorksp
           placeholder={t('workspace.workspaceName')}
           aria-label={t('workspace.rename')}
           autoFocus
-          onKeyDown={(e) => { if (e.key === 'Enter' && !busy) { e.preventDefault(); onSubmit(trimmed); } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !busy && !isImeComposing(e)) { e.preventDefault(); onSubmit(trimmed); } }}
         />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={busy}>

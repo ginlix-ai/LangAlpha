@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { Field, FieldError } from '@/components/mcp/McpPrimitives';
+import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { refusalMessage } from '@/pages/Plugins/components/RefusalView';
@@ -416,7 +417,7 @@ export function McpServerModal({
           }}
           onBlur={() => dispatch({ type: 'commit' })}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') dispatch({ type: 'commit' });
+            if (e.key === 'Enter' && !isImeComposing(e)) dispatch({ type: 'commit' });
           }}
           placeholder={t('mcp:modal.entryPlaceholder')}
           spellCheck={false}

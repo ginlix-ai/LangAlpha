@@ -24,12 +24,13 @@ function Where() {
   return <output data-testid="where">{useLocation().pathname}</output>;
 }
 
-function renderPhoneHeader(bot: Bot | undefined = makeBot({ name: 'Maximilianne', handle: 'maximilianne' }), { side, name = bot?.name ?? 'Sage' }: { side?: BotSide; name?: string } = {}) {
+/** `bot` is null where the list does not hold it, since undefined would take the default. */
+function renderPhoneHeader(bot: Bot | null = makeBot({ name: 'Maximilianne', handle: 'maximilianne' }), { side, name = bot?.name ?? 'Sage' }: { side?: BotSide; name?: string } = {}) {
   return render(
     <QueryClientProvider client={botsClient({ bots: bot ? [bot] : [] })}>
       <MemoryRouter initialEntries={['/chat/t/t-bot']}>
-        <BotChatTitle threadId="t-bot" running={false} waiting={false} bot={bot} name={name} isMobile onScrollToTop={() => {}} side={side} />
-        <BotHeaderMenu bot={bot} name={name} threadId="t-bot" workspaceId="ws-home" side={side} />
+        <BotChatTitle threadId="t-bot" running={false} waiting={false} bot={bot ?? undefined} name={name} isMobile onScrollToTop={() => {}} side={side} />
+        <BotHeaderMenu bot={bot ?? undefined} name={name} threadId="t-bot" workspaceId="ws-home" side={side} />
         <Routes><Route path="*" element={<Where />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -190,8 +191,9 @@ describe("a workspace bot's chat header", () => {
 
 describe('a bot chat whose bot the list does not hold yet', () => {
   it('offers no settings, which may be a workspace bot\'s that the reader may not change', () => {
-    renderPhoneHeader(undefined);
-    expect(screen.queryByRole('button', { name: 'Options for Sage' })).toBeNull();
+    renderPhoneHeader(null);
+    expect(screen.getByRole('heading', { name: 'Sage' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Options for/ })).toBeNull();
     render(<MemoryRouter><BotSettingsButton bot={undefined} /></MemoryRouter>);
     expect(screen.queryByRole('button', { name: 'Bot settings' })).toBeNull();
   });

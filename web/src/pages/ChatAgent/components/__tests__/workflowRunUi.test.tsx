@@ -6,6 +6,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import type { TFunction } from 'i18next';
+import i18n from '@/i18n';
 import {
   formatRunDuration,
   summarizeRun,
@@ -23,32 +25,16 @@ import { createWorkflowRunState } from '../../session/subagents/workflowRunState
 
 describe('formatRunDuration', () => {
   it('returns null for a missing or non-finite duration', () => {
-    expect(formatRunDuration(null)).toBeNull();
-    expect(formatRunDuration(undefined)).toBeNull();
-    expect(formatRunDuration(NaN)).toBeNull();
-    expect(formatRunDuration(Infinity)).toBeNull();
+    expect(formatRunDuration(null, i18n.t)).toBeNull();
+    expect(formatRunDuration(undefined, i18n.t)).toBeNull();
+    expect(formatRunDuration(NaN, i18n.t)).toBeNull();
+    expect(formatRunDuration(Infinity, i18n.t)).toBeNull();
   });
 
-  it('renders one decimal of seconds under a minute', () => {
-    expect(formatRunDuration(0)).toBe('0.0s');
-    expect(formatRunDuration(0.44)).toBe('0.4s');
-    expect(formatRunDuration(12.34)).toBe('12.3s');
-    expect(formatRunDuration(59.4)).toBe('59.4s');
-  });
-
-  it('renders zero-padded minutes and seconds at or above a minute', () => {
-    expect(formatRunDuration(60)).toBe('1m 00s');
-    expect(formatRunDuration(61.2)).toBe('1m 01s');
-    expect(formatRunDuration(127.4)).toBe('2m 07s');
-  });
-
-  it('carries a rounded-up remainder into the minute instead of printing 60s', () => {
-    // Rounding the remainder independently of the minutes lets it reach 60,
-    // which reads as an impossible `1m 60s` for any duration in the top half
-    // second of a minute.
-    expect(formatRunDuration(119.6)).toBe('2m 00s');
-    expect(formatRunDuration(119.5)).toBe('2m 00s');
-    expect(formatRunDuration(3599.7)).toBe('60m 00s');
+  it("says a duration in the chat's own words, in the reader's language", async () => {
+    const said = (t: TFunction) => [0.44, 12.34, 127.4, 4500].map((seconds) => formatRunDuration(seconds, t));
+    expect(said(i18n.getFixedT('en-US'))).toEqual(['<1s', '12s', '2m 7s', '1h 15m']);
+    expect(said(i18n.getFixedT('zh-CN'))).toEqual(['不到 1 秒', '12 秒', '2 分 7 秒', '1 小时 15 分']);
   });
 });
 
@@ -187,7 +173,7 @@ describe('summarizeRun', () => {
   });
 
   it('reports empty totals for a run that has not reported yet', () => {
-    expect(summarizeRun(undefined)).toEqual({
+    expect(summarizeRun(undefined, i18n.t)).toEqual({
       children: [],
       doneCount: 0,
       agentCount: 0,
@@ -203,15 +189,16 @@ describe('summarizeRun', () => {
         child({ seq: 2, status: 'cancelled' }),
         child({ seq: 3, status: 'running' }),
       ]),
+      i18n.t,
     );
     expect(summary.doneCount).toBe(3);
     expect(summary.agentCount).toBe(4);
   });
 
   it('prefers the run\'s promised total over the children dispatched so far', () => {
-    const summary = summarizeRun(withChildren([child()], { childrenTotal: 9, durationS: 61.2 }));
+    const summary = summarizeRun(withChildren([child()], { childrenTotal: 9, durationS: 61.2 }), i18n.t);
     expect(summary.agentCount).toBe(9);
-    expect(summary.duration).toBe('1m 01s');
+    expect(summary.duration).toBe('1m 1s');
   });
 });
 

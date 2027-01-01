@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { BOT_DESCRIPTION_MAX, BOT_NAME_MAX, isValidBotHandle, keepsDescription } from '@/lib/bots';
+import { isImeComposing } from '@/lib/ime';
 import type { Bot } from '@/types/bots';
 import { SettingRow, SettingsCardBody } from '@/pages/Settings/components/SettingsLayout';
 import { HandleInput, HandleNote } from '@/pages/ChatAgent/components/bots/botFields';
@@ -38,6 +39,7 @@ function useCommitField(saved: string, { commit, onEscape }: {
     value: draft,
     onBlur: commitDraft,
     onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
+      if (isImeComposing(e)) return;
       if (e.key === 'Enter') { e.preventDefault(); commitDraft(); }
       if (e.key === 'Escape') { setDraft(saved); onEscape?.(); }
     },

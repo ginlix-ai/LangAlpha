@@ -6,6 +6,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/components/ui/use-toast';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 import { isImeComposing } from '@/lib/ime';
 import { focusWithoutRing } from '@/lib/inputModality';
@@ -16,7 +17,6 @@ import './SelectionQuote.css';
 const NOTE_MAX_HEIGHT = 200;
 /** More than two lines of the popover's width hold; they clamp it. */
 const QUOTE_PREVIEW_CHARS = 400;
-const COPIED_MS = 1500;
 
 const canHighlight = () => typeof CSS !== 'undefined' && 'highlights' in CSS;
 
@@ -50,14 +50,8 @@ export function SelectionToolbar<A extends TextAnchor>({
   const { t } = useTranslation();
   const { toast } = useToast();
   const ref = useRef<HTMLDivElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopied();
   const { position, offscreen } = useAnchoredPosition(anchor, ref, boundsRef, place, onLost);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   return (
     <OverlayPortal>
@@ -98,7 +92,7 @@ export function SelectionToolbar<A extends TextAnchor>({
           aria-label={copied ? t('context.quote.copied') : t('context.quote.copy')}
           onClick={() => {
             copyText(anchor.text).then(
-              () => setCopied(true),
+              markCopied,
               () => toast({ variant: 'destructive', title: t('context.quote.copyFailed') }),
             );
           }}

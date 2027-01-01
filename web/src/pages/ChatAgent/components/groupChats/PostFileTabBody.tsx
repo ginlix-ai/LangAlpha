@@ -13,7 +13,7 @@
 import { useContext, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Download, FolderInput, FolderOpen } from 'lucide-react';
 import { savePostFile } from '@/api/threadPosts';
 import { ToastAction } from '@/components/ui/toast';
@@ -185,13 +185,8 @@ function PostFileBar({ tab, fileRef, tools }: { tab: PostFileTab; fileRef: PostF
   const download = async () => {
     if (downloading) return;
     setDownloading(true);
-    try {
-      await downloadPostFile(qc, fileRef);
-    } catch {
-      toast({ variant: 'destructive', title: t('bots:postFiles.openFailed', { name: tab.file.name }) });
-    } finally {
-      setDownloading(false);
-    }
+    await saveOrSay(qc, fileRef, t);
+    setDownloading(false);
   };
 
   const line = (
@@ -264,6 +259,13 @@ function PostFileBar({ tab, fileRef, tools }: { tab: PostFileTab; fileRef: PostF
   );
 }
 
+/** Downloads the file, saying so where it cannot be read. */
+function saveOrSay(qc: QueryClient, fileRef: PostFileRef, t: TFunction): Promise<void> {
+  return downloadPostFile(qc, fileRef).catch(() => {
+    toast({ variant: 'destructive', title: t('bots:postFiles.openFailed', { name: fileRef.file.name }) });
+  });
+}
+
 /** Where in the workspace the file is: as a save or the feed said it since,
  *  by the file's id, else as the post said it when the tab was opened. */
 function useFilePlace(file: PostFileTab['file']): string | null {
@@ -309,6 +311,7 @@ function PostFileViewer({ fileRef, body, failure, onRetry, comments }: {
   onRetry: () => void;
   comments: ViewerCommentsTarget | null;
 }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   return (
     <HeldFileViewer
@@ -317,7 +320,7 @@ function PostFileViewer({ fileRef, body, failure, onRetry, comments }: {
       body={body}
       failure={failure}
       onRetry={onRetry}
-      onDownload={() => void downloadPostFile(qc, fileRef).catch(() => {})}
+      onDownload={() => void saveOrSay(qc, fileRef, t)}
       comments={comments}
     />
   );

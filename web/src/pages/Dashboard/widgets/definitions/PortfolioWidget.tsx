@@ -1,6 +1,6 @@
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { AnimatePresence } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Briefcase } from 'lucide-react';
@@ -30,7 +30,7 @@ import {
 
 type PortfolioConfig = { valuesHidden?: boolean };
 
-function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<PortfolioConfig>) {
+function PortfolioWidget({ instance }: WidgetRenderProps<PortfolioConfig>) {
   const { t } = useTranslation();
   const locale = useLocale();
   const { portfolio, portfolioHandlers, marketStatus } = useDashboardContext();
@@ -74,13 +74,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
       };
     },
   });
-  const [valuesHidden, setValuesHidden] = useState(!!instance.config.valuesHidden);
-
-  const toggleHidden = () => {
-    const next = !valuesHidden;
-    setValuesHidden(next);
-    updateConfig({ valuesHidden: next });
-  };
+  const [valuesHidden, toggleHidden] = useValuesHidden();
 
   const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('portfolio', portfolio);
   const hasRealHoldings = portfolio.hasRealHoldings;
@@ -142,7 +136,7 @@ registerWidget<PortfolioConfig>({
   category: 'personal',
   icon: Briefcase,
   component: PortfolioWidget,
-  defaultConfig: { valuesHidden: false },
+  defaultConfig: {},
   configSchema: PortfolioConfigSchema,
   defaultSize: { w: 4, h: 18 },
   minSize: { w: 3, h: 10 },

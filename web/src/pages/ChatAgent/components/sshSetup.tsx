@@ -20,6 +20,7 @@ import { CheckboxChoice } from '@/components/ui/choice';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { formatBytes } from '@/lib/format';
+import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
@@ -105,7 +106,7 @@ function AddressField({
   const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined;
   // Enter connects rather than submitting the dialog, which is closed until then anyway.
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || isImeComposing(e)) return;
     e.preventDefault();
     onConnect();
   };

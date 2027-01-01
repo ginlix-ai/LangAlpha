@@ -817,7 +817,7 @@ body.drive-resizing iframe { pointer-events: none; }
    shown, it takes the bridged frame's own ground (BridgedFrame.css), the
    page's or the theme's, which is what the bridge set its text against. */
 .drive-html-page:not(.is-shown) { background-color: transparent; }
-.drive-file-empty {
+.drive-problem {
   display: flex;
   flex-direction: column;
   align-items: center;

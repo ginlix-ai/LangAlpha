@@ -26,6 +26,7 @@ import type { ToolApprovalState } from '@/types/chat';
 import type { OrderStatus } from '@/types/orders';
 import { ProjectedSegments } from './projected';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 vi.mock('@/hooks/useMcpServers', () => ({
   useBrokerages: () => ({ data: [{ name: 'moomoo', label: 'moomoo' }] }),
 }));

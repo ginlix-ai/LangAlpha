@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { readersSentence } from '@/hooks/useSecretUsage';
 import { useSecretNameInput } from '@/hooks/useSecretNameInput';
+import { isImeComposing } from '@/lib/ime';
 import { normalizeSecretName } from '@/lib/secretNames';
 import { SecretValueInput } from '@/pages/Plugins/components/secrets/SecretValueInput';
 import { formatApiErrorDetail } from '../../utils/api';
@@ -284,7 +285,7 @@ export function VaultSecretPicker({
               labels={{ show: t('mcp:secret.showValue'), hide: t('mcp:secret.hideValue') }}
               onBlur={onSettle}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') onSettle?.();
+                if (e.key === 'Enter' && !isImeComposing(e)) onSettle?.();
               }}
               placeholder={t('mcp:secret.valuePlaceholder')}
               aria-label={label}

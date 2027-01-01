@@ -20,6 +20,7 @@ import { useDownloadState, workspaceDownloadKey } from '../utils/downloadNotice'
 import { exportServedPdf } from './viewers/html/useHtmlActions';
 import { useServedHtml } from './viewers/html/useServedHtml';
 import { useArtifactBinding, useArtifactRecord } from '@/hooks/useArtifact';
+import { useCopied } from '@/hooks/useCopied';
 import { targetFor } from '@/lib/artifactTarget';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import { sameTarget, threadOf } from './artifactComments/destinations';
@@ -126,7 +127,7 @@ function FileHeaderActions({
   const downloadPending = useDownloadState(
     selectedFile ? workspaceDownloadKey(workspaceId, selectedFile) : null,
   ) !== 'idle';
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopied(2000);
   // Server PDF renders take seconds; ignore re-entry while one is in flight.
   const pdfInFlight = useRef(false);
   const [pdfScale, setPdfScale] = useState(1);
@@ -168,8 +169,7 @@ function FileHeaderActions({
       // Fetch full content to avoid copying truncated text for large files
       const { content } = await readFileFullFn(workspaceId, selectedFile);
       await copyText(content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      markCopied();
     } catch {
       toast({ description: t('filePanel:copyFailed'), variant: 'destructive' });
     }

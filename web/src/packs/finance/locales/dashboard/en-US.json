@@ -25,10 +25,10 @@
       "resetMessage": "This replaces your current widgets and layout with the default preset. This action can't be undone.",
       "resetConfirm": "Reset layout",
       "deleteConfirm": "Delete",
-      "quantityLabel": "Quantity *",
+      "quantityLabel": "Quantity",
       "quantityPlaceholder": "e.g. 10.5",
-      "averageCostIn": "Average Cost Per Share ({{currency}}) *",
-      "averageCostLabel": "Average Cost Per Share *",
+      "averageCostIn": "Average Cost Per Share ({{currency}})",
+      "averageCostLabel": "Average Cost Per Share",
       "averageCostPlaceholder": "e.g. 175.50",
       "averageCostPlaceholderMinorUnit": "e.g. 1.75",
       "notesLabel": "Notes",
@@ -745,7 +745,9 @@
     "updateFailed": "Update failed",
     "updateFailedBody": "Something went wrong while saving your portfolio.",
     "removeTitle": "Remove holding",
-    "removeBody": "Remove this holding from your portfolio?"
+    "removeBody": "Remove this holding from your portfolio?",
+    "removeFailed": "Cannot remove holding",
+    "removeFailedBody": "Failed to remove holding. Please try again."
   },
   "watchlistToast": {
     "added": "Stock added",
@@ -753,7 +755,9 @@
     "duplicate": "Already in watchlist",
     "duplicateBody": "{{symbol}} is already in your watchlist.",
     "addFailed": "Cannot add stock",
-    "addFailedBody": "Failed to add to watchlist. Please try again."
+    "addFailedBody": "Failed to add to watchlist. Please try again.",
+    "removeFailed": "Cannot remove stock",
+    "removeFailedBody": "Failed to remove from watchlist. Please try again."
   },
   "saveFailed": "Couldn’t save dashboard",
   "saveFailedBody": "Your latest change didn’t sync. We restored the last saved layout.",

@@ -6,7 +6,9 @@ import type { MessageRecord } from './types';
 
 /** Screen-reader announcer for tool-call completions (carved out of ChatView,
  * 5.9c). Returns the string for ChatView's polite aria-live region. `root` is
- * the computer's, which a path-aware title reads its paths under. */
+ * the computer's, which a path-aware title reads its paths under. What ended
+ * before the reader came is not news: the history a thread opens on, and the
+ * backlog a reconnect catches up on. */
 export function useToolCallAnnouncer(messages: readonly MessageRecord[], root?: string | null): string {
   const { t } = useTranslation();
 
@@ -17,6 +19,7 @@ export function useToolCallAnnouncer(messages: readonly MessageRecord[], root?: 
   // SSE tick doesn't collapse to "only the last one" — screen readers
   // re-utter each one with a brief silence in between.
   const announcedToolCallIdsRef = useRef<Set<string>>(new Set());
+  const runningToolCallIdsRef = useRef<Set<string>>(new Set());
   const announcementClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementQueueRef = useRef<Array<{ label: string; failed: boolean }>>([]);
   const [recentlyCompletedAnnouncement, setRecentlyCompletedAnnouncement] = useState('');
@@ -52,6 +55,7 @@ export function useToolCallAnnouncer(messages: readonly MessageRecord[], root?: 
   // by `pumpAnnouncements`. Each tool-call id is announced at most once.
   useEffect(() => {
     const seen = announcedToolCallIdsRef.current;
+    const running = runningToolCallIdsRef.current;
     let enqueued = 0;
 
     for (const m of messages) {
@@ -60,7 +64,10 @@ export function useToolCallAnnouncer(messages: readonly MessageRecord[], root?: 
       if (!procs) continue;
       for (const [id, proc] of Object.entries(procs)) {
         if (!proc) continue;
-        if (proc.isInProgress) continue;
+        if (proc.isInProgress) {
+          running.add(id);
+          continue;
+        }
         // Only announce once per tool-call id.
         if (seen.has(id)) continue;
         // Only announce real terminal states (completed or failed). Skip
@@ -69,6 +76,9 @@ export function useToolCallAnnouncer(messages: readonly MessageRecord[], root?: 
         const isCompleted = proc.isComplete === true || proc.toolCallResult != null;
         if (!isFailed && !isCompleted) continue;
         seen.add(id);
+        // A fast call starts and ends within one render, so it was never drawn
+        // running. Its result is stamped only when it arrived live.
+        if (!running.has(id) && proc._settledAt == null) continue;
         const toolName = (proc.toolName as string) || '';
         const toolCall = proc.toolCall as { args?: Record<string, unknown> } | undefined;
         const baseTitle = getCompletedRowTitle(toolName, toolCall, t, { record: proc as ToolCallOutcome, root });

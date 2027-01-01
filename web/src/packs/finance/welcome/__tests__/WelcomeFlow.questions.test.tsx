@@ -355,6 +355,9 @@ describe('WelcomeFlow: the questions and their save', () => {
     expect(turn('markets')).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: 'Enter', shiftKey: true });
     expect(turn('markets')).toBeInTheDocument();
+    // An input method's Enter in a text field, as Safari reports it.
+    fireEvent.keyDown(document.body, { key: 'Enter', keyCode: 229 });
+    expect(turn('markets')).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: 'Enter' });
     expect(turn('style')).toBeInTheDocument();
   });

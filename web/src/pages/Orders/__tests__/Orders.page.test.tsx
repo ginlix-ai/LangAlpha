@@ -42,6 +42,7 @@ const MOOMOO: Brokerage = {
 // fixtures here.
 let catalogServers: CatalogServer[] = [];
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 // Mocked at the module, not the barrel: the broker check imports these clients
 // itself, when its queries run.
 vi.mock('@/packs/finance/tradingPlans/api', () => ({ getTradingPlans: vi.fn(async () => []) }));

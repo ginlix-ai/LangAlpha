@@ -11,17 +11,17 @@
  * sits at the end), never past the list's edges nor over the line that
  * names a message's file.
  */
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, MessageSquare, Quote } from 'lucide-react';
 import { toast } from '@/components/ui/use-toast';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 import '../selectionQuote/SelectionQuote.css';
 import { POST_ABOUT, POST_BODY, POST_FILES } from './postRows';
 import type { ActionTarget } from './usePostActions';
 import './PostActions.css';
 
-const COPIED_MS = 1500;
 /** How far the bar reaches down over the bubble's top padding. */
 const OVERLAP = 8;
 const EDGE = 4;
@@ -42,7 +42,7 @@ export function PostActionsBar({ target, end, onQuote, onComment, copyText: text
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopied();
   const words = target.via === 'selection' ? target.words ?? null : null;
 
   const measure = useEffectEvent(() => {
@@ -104,12 +104,6 @@ export function PostActionsBar({ target, end, onQuote, onComment, copyText: text
     };
   }, [target]);
 
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
   return (
     <div
       ref={ref}
@@ -145,7 +139,7 @@ export function PostActionsBar({ target, end, onQuote, onComment, copyText: text
         aria-label={copied ? t('context.quote.copied') : t('context.quote.copy')}
         onClick={() => {
           copyText(words ?? text).then(
-            () => setCopied(true),
+            markCopied,
             () => toast({ variant: 'destructive', title: t('context.quote.copyFailed') }),
           );
         }}

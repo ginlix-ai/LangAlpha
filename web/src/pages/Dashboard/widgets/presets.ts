@@ -48,7 +48,7 @@ function makePrefs(
 export function morningBriefPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 'version'> {
   const markets = { id: newId('mo'), type: 'markets.overview', config: {} };
   const brief = { id: newId('br'), type: 'insight.brief', config: { variant: 'latest' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'market' } };
   const earnings = { id: newId('er'), type: 'calendar.earnings', config: {} };
 
@@ -74,7 +74,7 @@ export function researcherPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' |
   const agent = { id: newId('ag'), type: 'agent.conversation', config: {} };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'market' } };
   const brief = { id: newId('br'), type: 'insight.brief', config: { variant: 'latest' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
   const earnings = { id: newId('er'), type: 'calendar.earnings', config: { window: '2w', tickers: 'all' } };
 
   const widgets = [markets, agent, news, brief, holdings, earnings];
@@ -103,7 +103,7 @@ export function traderPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 've
   const nvdaWeek = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'NVDA', interval: '30min', chartType: 'candle' } };
   const nvdaQuarter = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'NVDA', interval: '1day', chartType: 'area' } };
   const spyQuarter = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'SPY', interval: '1day', chartType: 'area' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'market' } };
 
   const widgets = [markets, nvdaDay, nvdaWeek, nvdaQuarter, spyQuarter, holdings, news];
@@ -161,7 +161,7 @@ export function traderTvPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | '
 export function portfolioStewardPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 'version'> {
   const markets = { id: newId('mo'), type: 'markets.overview', config: {} };
   const topHolding = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'NVDA', interval: '1day', chartType: 'candle' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
   const agent = { id: newId('ag'), type: 'agent.conversation', config: {} };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'portfolio' } };
   const threads = { id: newId('th'), type: 'threads.recent', config: { workspaceId: 'all', limit: 15 } };
@@ -192,7 +192,7 @@ export function agentDeskPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 
   const picker = { id: newId('ws'), type: 'workspace.picker', config: { limit: 12 } };
   const threads = { id: newId('th'), type: 'threads.recent', config: { limit: 10 } };
   const automations = { id: newId('au'), type: 'automations.list', config: { limit: 8 } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
 
   const widgets = [brief, convo, picker, threads, automations, holdings];
   const layouts: RGLItem[] = [

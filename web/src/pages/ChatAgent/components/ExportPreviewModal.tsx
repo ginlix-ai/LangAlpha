@@ -217,7 +217,7 @@ export default function ExportPreviewModal({
   const renderGenRef = useRef(0);
   // Before paint: Save must not show as ready between the file and its preview.
   useLayoutEffect(() => {
-    if (!fullContent || loading || error) return;
+    if (fullContent === null || loading || error) return;
     const sourceEl = printRef.current;
     const container = pagedContainerRef.current;
     if (!sourceEl || !container) return;
@@ -602,7 +602,7 @@ export default function ExportPreviewModal({
       ) : (
         <>
           {/* Skeleton overlay — shown during fetch AND Paged.js rendering */}
-          {(loading || !fullContent || rendering) && (
+          {(loading || fullContent === null || rendering) && (
             <div className="export-preview-skeleton">
               {[80, 60, 90, 40, 75].map((w, i) => (
                 <div

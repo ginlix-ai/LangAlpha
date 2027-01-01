@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ChipGroup } from '@/components/ui/chip-group';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { isImeComposing } from '@/lib/ime';
 import { BotCharacter } from './BotCharacter';
 import {
   accessoriesFor, BOT_EYES, BOT_KITS, BOT_SHAPES, BOT_SHOWN_STATES, huesFor, seededLook, shuffledLook, withKit,
@@ -207,7 +208,7 @@ export function BotStudio({ look, onChange, name, photoUpload, previewSize = 168
                       setNoMatch(null);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                      if (e.key !== 'Enter' || isImeComposing(e)) return;
                       e.preventDefault();
                       apply();
                     }}

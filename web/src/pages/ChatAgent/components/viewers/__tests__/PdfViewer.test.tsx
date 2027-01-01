@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import i18n from '@/i18n';
 import { isStale, type RangedFile } from '@/lib/rangedFile';
@@ -97,6 +97,22 @@ describe('PdfViewer', () => {
     act(() => doc.onLoadSuccess!(copy(8)));
 
     expect(screen.getByLabelText('Page number')).toHaveValue('6');
+  });
+
+  it('keeps an Escape in the page field from the file panel, also one that cancels a candidate', () => {
+    const onPanelKey = vi.fn();
+    render(<div onKeyDown={onPanelKey}><PdfViewer data={new Uint8Array([1])} /></div>);
+    act(() => doc.onLoadSuccess!({
+      numPages: 3,
+      loadingParams: { disableAutoFetch: false },
+      loadingTask: { destroyed: false },
+      getOutline: () => Promise.resolve(null),
+      getPage: () => new Promise(() => {}),
+    }));
+    const field = screen.getByLabelText('Page number');
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(onPanelKey).not.toHaveBeenCalled();
   });
 
   describe('a slice that fails', () => {

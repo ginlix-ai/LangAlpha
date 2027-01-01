@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 vi.mock('@/lib/marketUtils', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/marketUtils')>()),
   marketStatusQuery: () => ({ queryKey: ['test-market-status'], queryFn: async () => null }),
@@ -48,5 +49,18 @@ describe('QuoteList holdings rows', () => {
     expect(within(row).getByText('-2.44%')).toHaveClass('quote-list-down');
     expect(within(row).getByText('+20.00%')).toHaveClass('quote-list-up');
     expect(within(row).getByText('$1,200')).toBeInTheDocument();
+  });
+
+  it('hides what the holdings are worth, and keeps the moves, while amounts are hidden', () => {
+    localStorage.setItem('portfolio_values_hidden', 'true');
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <QuoteList activeSymbol={null} onPick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Holdings/ }));
+    expect(container.innerHTML).not.toContain('1,200');
+    expect(container).toHaveTextContent('+20.00%');
+    localStorage.clear();
   });
 });

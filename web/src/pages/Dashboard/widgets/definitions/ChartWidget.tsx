@@ -20,6 +20,7 @@ import {
   LineSeries,
 } from 'lightweight-charts';
 import { useSymbolSearch } from '@/hooks/useSymbolSearch';
+import { isImeComposing } from '@/lib/ime';
 import { normalizeSymbolInput, readTypedTicker } from '@/lib/marketUtils';
 import {
   getChartTheme,
@@ -1152,6 +1153,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
               value={symbolDraft}
               onChange={(e) => setSymbolDraft(e.target.value.toUpperCase())}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === 'Enter') {
                   // Prefer the top search hit so users can type "nvid" and
                   // land on NVDA. Neither the hit nor the draft is taken while
@@ -1377,7 +1379,7 @@ export function ChartSettings({ config, onChange, onClose }: WidgetSettingsProps
           }}
           value={draft.symbol}
           onChange={(e) => setDraft((p) => ({ ...p, symbol: e.target.value.toUpperCase() }))}
-          onKeyDown={(e) => e.key === 'Enter' && save()}
+          onKeyDown={(e) => e.key === 'Enter' && !isImeComposing(e) && save()}
         />
       </div>
       <div>

@@ -25,10 +25,10 @@
       "resetMessage": "这将用默认预设替换当前的小组件和布局。此操作无法撤销。",
       "resetConfirm": "重置布局",
       "deleteConfirm": "删除",
-      "quantityLabel": "数量 *",
+      "quantityLabel": "数量",
       "quantityPlaceholder": "例如：10.5",
-      "averageCostIn": "每股平均成本（{{currency}}） *",
-      "averageCostLabel": "每股平均成本 *",
+      "averageCostIn": "每股平均成本（{{currency}}）",
+      "averageCostLabel": "每股平均成本",
       "averageCostPlaceholder": "例如：175.50",
       "averageCostPlaceholderMinorUnit": "例如：1.75",
       "notesLabel": "备注",
@@ -745,7 +745,9 @@
     "updateFailed": "更新失败",
     "updateFailedBody": "保存投资组合时出错了。",
     "removeTitle": "移除持仓",
-    "removeBody": "要把这笔持仓从投资组合中移除吗？"
+    "removeBody": "要把这笔持仓从投资组合中移除吗？",
+    "removeFailed": "无法移除持仓",
+    "removeFailedBody": "移除持仓失败，请重试。"
   },
   "watchlistToast": {
     "added": "已添加自选股",
@@ -753,7 +755,9 @@
     "duplicate": "已在自选股中",
     "duplicateBody": "{{symbol}} 已经在你的自选股中。",
     "addFailed": "无法添加自选股",
-    "addFailedBody": "添加自选股失败，请重试。"
+    "addFailedBody": "添加自选股失败，请重试。",
+    "removeFailed": "无法移除自选股",
+    "removeFailedBody": "移除自选股失败，请重试。"
   },
   "saveFailed": "仪表盘保存失败",
   "saveFailedBody": "最近的改动没有同步，已恢复上次保存的布局。",

@@ -146,10 +146,17 @@ describe('mcpSchemas — URL policy', () => {
     ['short-dotted loopback', 'https://127.1/mcp'],
     ['decimal-int metadata', 'https://2852039166/mcp'],
     ['ipv6 loopback', 'https://[::1]/mcp'],
+    ['ipv4-mapped loopback', 'https://[::ffff:127.0.0.1]/mcp'],
+    ['ipv4-mapped metadata', 'https://[::ffff:169.254.169.254]/'],
+    ['ipv4-mapped private, in hex', 'https://[::ffff:a00:5]/mcp'],
     ['vault smuggle', 'https://example.com/${vault:TOKEN}'],
   ])('rejects %s', (_label, url) => {
     expect(remoteUrlProblem(url)).not.toBeNull();
     expect(validateMcpServer(http({ url })).ok).toBe(false);
+  });
+
+  it('accepts an ipv4-mapped public address', () => {
+    expect(remoteUrlProblem('https://[::ffff:8.8.8.8]/mcp')).toBeNull();
   });
 
   it('rejects the GCP/AWS metadata IP specifically (169.254.169.254)', () => {

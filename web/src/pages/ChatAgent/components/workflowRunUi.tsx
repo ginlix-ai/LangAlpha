@@ -4,6 +4,7 @@ import {
   AlertCircle, Check, ChevronRight, StopCircle, type LucideIcon,
 } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { formatTook, type TFn } from '@/lib/elapsed';
 import type {
   WorkflowChild, WorkflowChildStatus, WorkflowRunState,
 } from '../session/subagents/workflowRunState';
@@ -16,17 +17,9 @@ export const SECTION_LABEL_STYLE: React.CSSProperties = {
   textTransform: 'uppercase',
 };
 
-/** Elapsed seconds as `12.3s` under a minute, `2m 07s` above it. */
-export function formatRunDuration(seconds: number | null | undefined): string | null {
-  if (seconds == null || !Number.isFinite(seconds)) return null;
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
-  // Round the total before splitting: rounding the remainder on its own lets
-  // it reach 60 and print an impossible `1m 60s` for anything in the top
-  // half-second of a minute.
-  const total = Math.round(seconds);
-  const minutes = Math.floor(total / 60);
-  const rest = total % 60;
-  return `${minutes}m ${String(rest).padStart(2, '0')}s`;
+/** How long a run or a child took, or null where that is not known. */
+export function formatRunDuration(seconds: number | null | undefined, t: TFn): string | null {
+  return seconds == null || !Number.isFinite(seconds) ? null : formatTook(seconds * 1000, t);
 }
 
 /**
@@ -111,7 +104,7 @@ export function WorkflowChildStatusIcon({
 
 /** The run totals both surfaces put in their band: how many children have
  *  settled, how many were promised, and how long the run took. */
-export function summarizeRun(run: WorkflowRunState | undefined): {
+export function summarizeRun(run: WorkflowRunState | undefined, t: TFn): {
   children: WorkflowChild[];
   doneCount: number;
   agentCount: number;
@@ -124,7 +117,7 @@ export function summarizeRun(run: WorkflowRunState | undefined): {
     // `childrenTotal` is the script's promise, `children.length` what has been
     // dispatched so far — the promise wins once the run reports it.
     agentCount: run?.childrenTotal ?? children.length,
-    duration: formatRunDuration(run?.durationS),
+    duration: formatRunDuration(run?.durationS, t),
   };
 }
 
@@ -268,7 +261,7 @@ export function WorkflowChildRow({
           textAlign: 'right',
         }}
       >
-        {formatRunDuration(child.durationS)
+        {formatRunDuration(child.durationS, t)
           ?? (ui.namesStatusWhenUnfinished ? t(workflowChildLabelKey(child.status)) : '')}
       </span>
       {onOpen && (

@@ -15,6 +15,7 @@ import {
 import { providerLabel } from '@/lib/providerLabels';
 import { queryKeys } from '@/lib/queryKeys';
 import { overdueSince, quoteKey, quoteQueryOptions, type QuoteRow } from '@/lib/quotes';
+import { localDayStart } from '@/lib/format';
 import { localDateStr } from '@/lib/utils';
 import {
   fetchEarningsCalendar,
@@ -309,7 +310,7 @@ export function parseEarnings(params: Params): EarningsArgs {
   const now = Date.now();
   return {
     from: date(params, 'from') ?? localDateStr(now),
-    to: date(params, 'to') ?? localDateStr(now + 7 * 86_400_000),
+    to: date(params, 'to') ?? localDateStr(localDayStart(now, 7)),
     symbols: params.symbols === undefined ? null : symbols(params.symbols, 200),
     limit: limit(params, 200, 500),
   };

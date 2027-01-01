@@ -168,9 +168,14 @@ export function useWatchlistData({ followTicks }: Pick<UseQuotesOptions, 'follow
       } catch (e: unknown) {
         const err = e as ApiError;
         console.error('Delete watchlist item failed:', err?.response?.status, err?.response?.data, err?.message);
+        toast({
+          variant: 'destructive',
+          title: t('dashboard:watchlistToast.removeFailed'),
+          description: t('dashboard:watchlistToast.removeFailedBody'),
+        });
       }
     },
-    [currentWatchlistId, queryClient]
+    [currentWatchlistId, queryClient, toast, t]
   );
 
   return {

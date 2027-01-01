@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { TickerLogo } from '@/components/TickerLogo';
+import { HIDDEN } from '@/components/orders/format';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import type { DeleteConfirmConfig } from '@/pages/Dashboard/hooks/usePortfolioData';
 import { formatMoney } from '@/lib/bars';
@@ -46,6 +48,7 @@ export function QuoteList({ activeSymbol, onPick }: QuoteListProps): React.React
   const { t } = useTranslation();
   const locale = useLocale();
   const q = useQuoteList();
+  const [hidden] = useValuesHidden();
   const { watchlist, portfolio } = q;
   const isWatchlist = q.tab === 'watchlist';
   const [confirm, setConfirm] = useState<DeleteConfirmConfig | null>(null);
@@ -63,6 +66,7 @@ export function QuoteList({ activeSymbol, onPick }: QuoteListProps): React.React
   // Whole units, shortened (`HK$1.2M`) where the full figure would outrun its column.
   const money = (v: number | null, currency: string | null) => {
     if (v == null) return DASH;
+    if (hidden) return HIDDEN;
     const full = formatMoney(v, currency, locale, { decimals: 0 });
     return full.length > MONEY_CHARS ? formatMoney(v, currency, locale, { decimals: 0, upTo: 1, compact: true }) : full;
   };

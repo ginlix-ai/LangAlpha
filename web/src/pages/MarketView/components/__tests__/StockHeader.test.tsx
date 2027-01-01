@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
@@ -524,6 +526,22 @@ describe('StockHeader volume cell', () => {
     render(<Header inputs={{ realTimePrice: { price: 118, change: null, changePercent: -1.5 } as never }} />);
     const value = screen.getByText('-1.50%');
     expect(value.className).toContain('negative');
+  });
+
+  it.each([
+    ['a gain', 1.5, '+1.50%', 'var(--color-profit)'],
+    ['a loss', -1.5, '-1.50%', 'var(--color-loss)'],
+    ['no change', 0, null, 'var(--color-text-primary)'],
+    ['no quote', null, null, 'var(--color-text-primary)'],
+  ])('paints Change % for %s', (_, changePercent, printed, color) => {
+    const sheet = document.createElement('style');
+    sheet.textContent = readFileSync(resolve(import.meta.dirname, '../StockHeader.css'), 'utf8');
+    document.head.append(sheet);
+    render(<Header inputs={{ realTimePrice: { price: 118, change: null, changePercent } as never }} />);
+    const value = screen.getByText('Change %').nextElementSibling!;
+    if (printed) expect(value).toHaveTextContent(printed);
+    expect(getComputedStyle(value).color).toBe(color);
+    sheet.remove();
   });
 });
 

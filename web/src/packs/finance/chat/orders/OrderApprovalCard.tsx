@@ -36,7 +36,7 @@ import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDi
  * rather than one card being replaced by another.
  *
  * Unlike the receipt, the card draws sizes and prices even while
- * `readValuesHidden` says to hide them: a person approving an order has to see
+ * `useValuesHidden` says to hide them: a person approving an order has to see
  * the size and prices they are approving.
  *
  * What the order rests on is in full under it, for the same reason: it is

@@ -19,6 +19,7 @@ const sent = vi.hoisted(() => ({
   brokerages: [] as { name: string; label: string; url: string }[],
 }));
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
 vi.mock('@/api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/client')>();
   original.api.get = vi.fn(async (url: string) => {

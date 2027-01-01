@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SCRIPT = resolve(import.meta.dirname, '../../../scripts/product-env.mjs');
@@ -29,6 +29,15 @@ function lines(config: string): Record<string, string> {
 }
 
 describe('product-env.mjs', () => {
+  it('prints the same run through a symlinked folder', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'product-env-'));
+    writeFileSync(join(dir, 'config.yaml'), 'packs: []\n');
+    symlinkSync(dirname(SCRIPT), join(dir, 'scripts'));
+    const run = execFileSync(process.execPath, [join(dir, 'scripts/product-env.mjs'), join(dir, 'config.yaml')], { encoding: 'utf8' });
+    expect(run).toBe(printed('packs: []\n'));
+    expect(run).toContain('VITE_BRAND_NAME=');
+  });
+
   // config.yaml's own keys as committed: finance listed, the product block
   // only in comments. The web reads no file outside web/, so they are copied.
   it('prints LangAlpha with finance for the committed config.yaml', () => {

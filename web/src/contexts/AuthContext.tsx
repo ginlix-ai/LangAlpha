@@ -116,7 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 // Module-level — deduplicates concurrent syncUser calls within the same tab
-let _syncPromise: Promise<void> | null = null;
+let _sync: { account: number; done: Promise<void> } | null = null;
 
 /** Inner provider that uses hooks — only rendered when Supabase auth is enabled. */
 function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
@@ -135,11 +135,13 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
   /** Sync user on actual sign-in: create/migrate + backfill fields. Seed React Query cache. */
   const syncUser = useCallback(async (sess: Session) => {
     if (!sess) return;
-    if (_syncPromise) return _syncPromise;
-    _syncPromise = (async () => {
+    // The next account to come in does its own, and a late answer is not its.
+    const account = authGeneration();
+    if (_sync?.account === account) return _sync.done;
+    const done = (async () => {
       // Outside the API client, so the stale-build reload a section switch
       // takes would not wait for it, and a load after sign-in does not sync.
-      const settle = trackRequest(authGeneration());
+      const settle = trackRequest(account);
       try {
         const token = sess.access_token;
         const meta = sess.user?.user_metadata ?? {};
@@ -166,7 +168,7 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
           // access_tier, and seeding would overwrite the correct value
           // from the GET /users/me fetch already in-flight (triggered
           // by invalidateQueries in the getSession() handler).
-          if (data.preferences !== undefined) {
+          if (data.preferences !== undefined && account === authGeneration()) {
             queryClient.setQueryData(queryKeys.user.preferences(), data.preferences ?? null);
           }
         }
@@ -174,10 +176,11 @@ function SupabaseAuthProvider({ children }: { children: React.ReactNode }) {
         console.error('[auth] syncUser failed:', err);
       } finally {
         settle();
-        _syncPromise = null;
+        if (_sync?.account === account) _sync = null;
       }
     })();
-    return _syncPromise;
+    _sync = { account, done };
+    return done;
   }, [queryClient]);
 
   // Bootstrap: read existing session and listen for auth changes.

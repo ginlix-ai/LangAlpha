@@ -306,9 +306,9 @@ function isDisallowedIp(host: string): boolean {
     if (h === '::1' || h === '::') return true;
     if (h.startsWith('fc') || h.startsWith('fd')) return true;
     if (h.startsWith('fe80')) return true;
-    // IPv4-mapped (::ffff:a.b.c.d) — re-check the embedded v4.
-    const mapped = h.match(/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-    if (mapped) return isDisallowedIp(mapped[1]);
+    // IPv4-mapped (::ffff:a.b.c.d), which URL writes in hex: re-check the embedded v4.
+    const mapped = h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mapped) return isDisallowedIp(mapped.slice(1).map((part) => parseInt(part, 16)).flatMap((n) => [n >> 8, n & 255]).join('.'));
     return false;
   }
   return false;

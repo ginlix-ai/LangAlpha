@@ -1,13 +1,15 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { CheckCircle2 } from 'lucide-react';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { SetupFooter } from '../SetupFooter';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useApiKeys } from '@/hooks/useApiKeys';
-import type { ByokProvider } from '@/components/model/types';
+import { useClaudeCodeSetup } from '@/hooks/useClaudeCode';
+import { useConfiguredProviders } from '@/hooks/useConfiguredProviders';
 import { useTranslation } from 'react-i18next';
 import { useModelName } from '@/hooks/useModelName';
+import { CLAUDE_CODE_CONNECTION, claudeCodeConnected } from '@/lib/claudeCode';
+import { DASH } from '@/lib/format';
 import { modelPrefs } from '@/lib/modelPreferences';
 import { useModelSlotCopy } from '@/components/model/useModelSlotCopy';
 import { useWelcomeOffer } from '@/pages/Onboarding/welcome/useWelcomeOffer';
@@ -23,7 +25,8 @@ export default function DoneStep() {
   const navigate = useNavigate();
   const opening = openingPathFor(useServerPacks());
   const { preferences } = usePreferences();
-  const { apiKeys } = useApiKeys();
+  const { providers, isLoading: providersLoading, unread: providersUnread } = useConfiguredProviders();
+  const { setup: claudeCode, isLoading: claudeCodeLoading, unread: claudeCodeUnread } = useClaudeCodeSetup();
   const { t } = useTranslation();
   const copy = useModelSlotCopy();
   const modelName = useModelName();
@@ -44,18 +47,11 @@ export default function DoneStep() {
   // Derive summary data
   // ---------------------------------------------------------------------------
 
-  const configuredProviderNames = useMemo<string[]>(() => {
-    if (!apiKeys) return [];
-    const keys = apiKeys as Record<string, unknown>;
-    if (Array.isArray(keys.providers)) {
-      return (keys.providers as ByokProvider[])
-        .filter((p) => p.has_key !== false)
-        .map((p) => p.display_name || p.provider);
-    }
-    return Object.entries(keys)
-      .filter(([, v]) => v && typeof v === 'object')
-      .map(([k, v]) => (v as Record<string, unknown>).display_name as string ?? k);
-  }, [apiKeys]);
+  const configuredProviderNames = [
+    // One waiting to be signed in again runs nothing yet.
+    ...providers.filter((p) => p.state === 'connected').map((p) => p.display_name),
+    ...(claudeCodeConnected(claudeCode) ? [CLAUDE_CODE_CONNECTION.display_name] : []),
+  ];
 
   const modelPref = modelPrefs(preferences);
   const primaryModel = modelPref.preferred_model
@@ -66,7 +62,8 @@ export default function DoneStep() {
     : t('setup:notSet');
   const providerLabel = configuredProviderNames.length > 0
     ? configuredProviderNames.join(', ')
-    : t('setup:notConfigured');
+    // "Not configured" only once every read has said so.
+    : providersLoading || providersUnread || claudeCodeLoading || claudeCodeUnread ? DASH : t('setup:notConfigured');
 
   // ---------------------------------------------------------------------------
   // Render

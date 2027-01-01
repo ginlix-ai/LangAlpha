@@ -10,7 +10,7 @@ export function PaneProblem({ line, onRetry, onBack, onOpen }: {
 }) {
   const { t } = useTranslation();
   return (
-    <div className="drive-file-empty">
+    <div className="drive-problem">
       <p>{line}</p>
       {onRetry && <HeaderButton onClick={onRetry}>{t('common.retry')}</HeaderButton>}
       {onOpen && <HeaderButton onClick={onOpen}>{t('drive:saveCopy.open')}</HeaderButton>}
