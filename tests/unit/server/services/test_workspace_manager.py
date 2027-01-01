@@ -6289,11 +6289,17 @@ class TestStatusRoutesToDbFallback:
     503 storm from the original incident (or, for public, a denial-of-wallet)."""
 
     @pytest.mark.parametrize("status", ["stopped", "stopping", "starting"])
-    def test_non_running_statuses_are_served_from_the_mirror(self, status):
+    def test_workspace_files_route_to_the_mirror(self, status):
+        from src.server.app.workspace_files import crud
         from src.server.models.workspace import served_from_mirror
+        import inspect
 
         assert served_from_mirror(status)
         assert not served_from_mirror("running")
+        # The authenticated routes decide through the one shared predicate.
+        source = inspect.getsource(crud)
+        assert 'served_from_mirror(workspace.get("status"))' in source
+        assert '"stopped", "stopping", "starting"' not in source
 
     def test_public_routes_never_acquire_a_session(self):
         """The unauthenticated shared file routes must read only a warm
