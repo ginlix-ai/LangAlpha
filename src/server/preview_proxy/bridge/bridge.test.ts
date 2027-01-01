@@ -39,6 +39,31 @@ const TEXT = 'The quarter ended 26 July with the company’s best текст res
 const open: PageWindow[] = [];
 afterEach(() => open.splice(0).forEach((w) => w.close()));
 
+/** Hands the page a message as the browser would, from `source`. */
+function deliver(w: PageWindow, source: unknown, data: unknown) {
+  const e = new w.Event('message');
+  Object.defineProperties(e, {
+    source: { value: source },
+    origin: { value: 'https://app.example.com' },
+    data: { value: data },
+  });
+  w.dispatchEvent(e);
+}
+
+/** innerText, which jsdom lacks: it breaks a line at each block's edges, as a browser's does. */
+function stubInnerText(win: PageWindow) {
+  const rendered = (node: Node): string => {
+    if (node.nodeType === 3) return (node as Text).data;
+    if (node.nodeType !== 1) return '';
+    const inner = Array.from(node.childNodes, rendered).join('');
+    return /^(div|p|section|li|ul|h[1-6])$/.test((node as Element).localName) ? `\n${inner}\n` : inner;
+  };
+  Object.defineProperty(win.HTMLElement.prototype, 'innerText', {
+    configurable: true,
+    get(this: HTMLElement) { return rendered(this); },
+  });
+}
+
 function page() {
   const sent: Record<string, unknown>[] = [];
   const viewer = { postMessage: (message: unknown) => sent.push(JSON.parse(JSON.stringify(message))) };
@@ -63,13 +88,7 @@ function page() {
   );
   open.push(w);
   // The viewer names itself with its first message; nothing is sent before.
-  const hello = new w.Event('message');
-  Object.defineProperties(hello, {
-    source: { value: viewer },
-    origin: { value: 'https://app.example.com' },
-    data: { value: { type: 'page:theme', css: '' } },
-  });
-  w.dispatchEvent(hello);
+  deliver(w, viewer, { type: 'page:theme', css: '' });
 
   const node = w.document.getElementById('t')!.firstChild!;
   return async function select(from: number, to: number) {
@@ -131,15 +150,7 @@ function positions(body: string, anchor: Record<string, unknown>) {
     },
   });
   open.push(w);
-  const send = (data: unknown) => {
-    const e = new w.Event('message');
-    Object.defineProperties(e, {
-      source: { value: viewer },
-      origin: { value: 'https://app.example.com' },
-      data: { value: data },
-    });
-    w.dispatchEvent(e);
-  };
+  const send = (data: unknown) => deliver(w, viewer, data);
   send({ type: 'page:theme', css: '' });
   send({ type: 'page:anchors', items: [{ id: 'c1', anchor: { kind: 'element', label: 'x', ...anchor } }] });
   const last = sent.filter((m) => m.type === 'page:positions').pop() as { items: { id: string; rect: unknown }[] };
@@ -156,33 +167,15 @@ function commentPage(body: string) {
     pretendToBeVisual: true,
     beforeParse(win) {
       Object.defineProperty(win, 'parent', { value: viewer, configurable: true });
-      // jsdom lays nothing out: every element is drawn, and innerText, which
-      // it lacks, breaks a line at each block's edges as a browser's does.
+      // jsdom lays nothing out: every element is drawn.
       const box = { x: 1, y: 2, left: 1, top: 2, right: 31, bottom: 12, width: 30, height: 10, toJSON: () => ({}) };
       win.Element.prototype.getBoundingClientRect = () => box;
       win.Element.prototype.getClientRects = () => [box] as unknown as DOMRectList;
-      const rendered = (node: Node): string => {
-        if (node.nodeType === 3) return (node as Text).data;
-        if (node.nodeType !== 1) return '';
-        const inner = Array.from(node.childNodes, rendered).join('');
-        return /^(div|p|section|li|ul|h[1-6])$/.test((node as Element).localName) ? `\n${inner}\n` : inner;
-      };
-      Object.defineProperty(win.HTMLElement.prototype, 'innerText', {
-        configurable: true,
-        get(this: HTMLElement) { return rendered(this); },
-      });
+      stubInnerText(win);
     },
   });
   open.push(w);
-  const send = (data: unknown) => {
-    const e = new w.Event('message');
-    Object.defineProperties(e, {
-      source: { value: viewer },
-      origin: { value: 'https://app.example.com' },
-      data: { value: data },
-    });
-    w.dispatchEvent(e);
-  };
+  const send = (data: unknown) => deliver(w, viewer, data);
   send({ type: 'page:theme', css: '' });
   send({ type: 'page:comment-mode', on: true });
   return { w, sent, send };
@@ -448,28 +441,11 @@ function laidOutPage(body: string, { glyphs = false, highlights, noSegmenter = f
         };
       }
       if (noSegmenter) Object.defineProperty(win.Intl, 'Segmenter', { value: undefined, configurable: true });
-      const rendered = (node: Node): string => {
-        if (node.nodeType === 3) return (node as Text).data;
-        if (node.nodeType !== 1) return '';
-        const inner = Array.from(node.childNodes, rendered).join('');
-        return /^(div|p|section|li|ul|h[1-6])$/.test((node as Element).localName) ? `\n${inner}\n` : inner;
-      };
-      Object.defineProperty(win.HTMLElement.prototype, 'innerText', {
-        configurable: true,
-        get(this: HTMLElement) { return rendered(this); },
-      });
+      stubInnerText(win);
     },
   });
   open.push(w);
-  const send = (data: unknown) => {
-    const e = new w.Event('message');
-    Object.defineProperties(e, {
-      source: { value: viewer },
-      origin: { value: 'https://app.example.com' },
-      data: { value: data },
-    });
-    w.dispatchEvent(e);
-  };
+  const send = (data: unknown) => deliver(w, viewer, data);
   send({ type: 'page:theme', css: '' });
   send({ type: 'page:comment-mode', on: true });
 
@@ -1393,15 +1369,7 @@ function served(url: string, body = '', prepare?: (win: PageWindow) => void) {
     },
   });
   open.push(w);
-  const from = (source: unknown, data: unknown) => {
-    const e = new w.Event('message');
-    Object.defineProperties(e, {
-      source: { value: source },
-      origin: { value: 'https://app.example.com' },
-      data: { value: data },
-    });
-    w.dispatchEvent(e);
-  };
+  const from = (source: unknown, data: unknown) => deliver(w, source, data);
   return {
     w,
     viewer,
