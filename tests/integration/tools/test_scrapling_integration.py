@@ -51,17 +51,6 @@ class TestScraplingCrawlerLive:
         # example.com has a known title
         assert "example" in output.title.lower(), f"Expected 'example' in title, got: {output.title}"
 
-    async def test_tier1_returns_markdown_string(self):
-        from src.tools.web.inhouse.scrapling_crawler import ScraplingCrawler
-
-        crawler = ScraplingCrawler()
-        markdown = await crawler.crawl(_TEST_URL)
-
-        assert isinstance(markdown, str)
-        assert len(markdown) > 50
-        # example.com contains "Example Domain" in its content
-        assert "example" in markdown.lower()
-
     async def test_tier1_httpbin_html(self):
         from src.tools.web.inhouse.scrapling_crawler import ScraplingCrawler
 

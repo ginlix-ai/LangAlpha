@@ -70,6 +70,9 @@ _TERMINAL_BLOCK_STATUSES = (401, 451)
 # and large EDGAR PDFs comfortably.
 _TIER1_TIMEOUT_MS = 15000
 
+# What each browser tier gives a page to load.
+_BROWSER_TIMEOUT_MS = 30000
+
 
 def _log_close_failure(exc: BaseException, post_cancel: bool) -> None:
     """``fetch_with_session``'s teardown-failure sink.
@@ -183,26 +186,16 @@ class ScraplingCrawler:
 
     def __init__(
         self,
-        timeout: int = 30000,
-        disable_resources: bool = True,
-        network_idle: bool = True,
+        *,
         http_concurrency: int = 20,
         browser_concurrency: int = 6,
     ):
-        self.timeout = timeout
-        self.disable_resources = disable_resources
-        self.network_idle = network_idle
         # Stage-level semaphores. Tier 1 (curl_cffi) is cheap so its cap is high;
         # Tier 2/3 (Chromium/Camoufox) bound RAM at ~browser_concurrency * 400MB.
         # Critically: Tier 1 releases its semaphore before any browser wait, so a
         # burst of stuck browser calls cannot block fast HTTP calls.
         self._http_sem = asyncio.Semaphore(http_concurrency)
         self._browser_sem = asyncio.Semaphore(browser_concurrency)
-
-    async def crawl(self, url: str) -> str:
-        """Crawl and return markdown."""
-        output = await self.crawl_with_metadata(url)
-        return output.markdown
 
     async def crawl_with_metadata(self, url: str) -> CrawlOutput:
         """Crawl with tiered fallback, return CrawlOutput with status + failure_kind."""
@@ -265,9 +258,6 @@ class ScraplingCrawler:
                 host,
                 key=host,
             )
-        except ImportError:
-            # curl_cffi not installed — skip Tier 1 (scrapling without [fetchers])
-            logger.debug(f"Tier 1 unavailable (curl_cffi not installed), using Tier 2 for {url}")
         except Exception as e:
             logger.debug(f"Tier 1 failed for {url}: {e}, escalating to Tier 2")
 
@@ -330,12 +320,8 @@ class ScraplingCrawler:
                 failure_kind=failure_kind,
             )
         except Exception:
-            # Re-raise so SafeCrawlerWrapper._classify_exception can distinguish
-            # host-specific errors (DNS, connection refused) from genuinely
-            # cross-cutting infra failures (browser crash). Blanket-classifying
-            # as "infra_error" here would trip the global breaker on a few bad
-            # hostnames and starve all crawls — the exact bug this PR set out
-            # to fix.
+            # Logged here because SafeCrawlerWrapper._classify_exception, which
+            # turns the exception into a result, keeps no traceback.
             logger.debug(f"Tier 3 failed for {url}", exc_info=True)
             raise
 
@@ -382,11 +368,7 @@ class ScraplingCrawler:
         proxy refused an address: a redirect to a non-public one."""
         async with self._browser_sem, egress_proxy() as proxy:
             session = make_session(
-                "browser",
-                timeout_ms=self.timeout,
-                disable_resources=self.disable_resources,
-                network_idle=self.network_idle,
-                proxy=proxy.url,
+                "browser", timeout_ms=_BROWSER_TIMEOUT_MS, proxy=proxy.url
             )
             return await self._fetch_through(proxy, session, url)
 
@@ -396,10 +378,7 @@ class ScraplingCrawler:
         Raises as ``_tier2_fetch`` does."""
         async with self._browser_sem, egress_proxy() as proxy:
             session = make_session(
-                "stealth",
-                timeout_ms=self.timeout,
-                network_idle=self.network_idle,
-                proxy=proxy.url,
+                "stealth", timeout_ms=_BROWSER_TIMEOUT_MS, proxy=proxy.url
             )
             return await self._fetch_through(
                 proxy, session, url, solve_cloudflare=solve_cloudflare
@@ -433,7 +412,3 @@ class ScraplingCrawler:
         return await fetch_with_session(
             session, url, on_close_error=_log_close_failure, **fetch_kwargs
         )
-
-    async def shutdown(self) -> None:
-        """No persistent resources to clean up (sessions are per-fetch)."""
-        pass

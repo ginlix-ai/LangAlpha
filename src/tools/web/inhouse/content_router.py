@@ -11,11 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 class ContentRouter:
-    """
-    Routes URLs to specialised extractors, with ScraplingCrawler as fallback.
-
-    Satisfies the CrawlerBackend protocol.
-    """
+    """Routes URLs to specialised extractors, with ScraplingCrawler as fallback."""
 
     def __init__(
         self,
@@ -48,15 +44,3 @@ class ContentRouter:
                 logger.warning(f"Extractor '{extractor.name}' unexpected error for {url}: {e}")
 
         return await self._fallback.crawl_with_metadata(url)
-
-    async def crawl(self, url: str) -> str:
-        output = await self.crawl_with_metadata(url)
-        return output.markdown
-
-    async def shutdown(self) -> None:
-        for extractor in get_extractor_registry().values():
-            try:
-                await extractor.shutdown()
-            except Exception as e:
-                logger.debug(f"Error shutting down extractor '{extractor.name}': {e}")
-        await self._fallback.shutdown()
