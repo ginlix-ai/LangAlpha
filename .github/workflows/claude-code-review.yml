@@ -70,7 +70,7 @@ jobs:
 
             Review this PR.
 
-            SCOPE RULE: ONLY review code that is part of this PR's diff. Do NOT flag issues in unchanged code, even if you notice them. If you find a real bug in unchanged code, create a separate GitHub issue for it using `gh issue create` instead of mentioning it in the review.
+            SCOPE RULE: ONLY review code that is part of this PR's diff. Do NOT flag issues in unchanged code, even if you notice them. If you find a real bug in unchanged code, create a separate GitHub issue for it using `gh issue create --title "Bug: <description>" --body "<details>"` instead of mentioning it in the review.
 
             ISSUE CLASSIFICATION: Every issue MUST be labeled as one of:
             - 🚫 **Blocking** — must fix before merge (bugs, security, data loss, significant perf issues)
@@ -121,7 +121,7 @@ jobs:
             6. Pattern Violations
                - Breaks established patterns in the codebase:
                  * Backend: async-first handlers, raw psycopg3 (no ORM), middleware-driven agent architecture
-                 * Frontend: React Query for server state, Ant Design components, page-level api.js for API calls
+                 * Frontend: the Conventions and Working principles in web/AGENTS.md
                - Inconsistent with architecture in similar existing files
                - Deviates from conventions without justification
 
@@ -137,8 +137,6 @@ jobs:
 
             If no blocking issues found: lead with "No blocking issues." then list any non-blocking suggestions.
             If no issues at all: Simply comment "LGTM — no issues found."
-
-            OUT-OF-SCOPE BUGS: If you notice a real bug in code NOT changed by this PR, do NOT include it in the review. Instead create a separate issue: `gh issue create --title "Bug: <description>" --body "<details>"`.
 
             Use `gh pr comment ${{ github.event.pull_request.number }}` to post your review.
 

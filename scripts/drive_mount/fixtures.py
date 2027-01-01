@@ -29,6 +29,8 @@ TOP = f"{LINK}/personal"
 TOKEN = "lfs1.harness.secret"
 USER = "workspace"
 SPACE = "personal"
+#: The large volume's files, each with its digest in a ``.sha256`` beside it.
+DATA = "/var/tmp/drive_large/data"
 
 #: Daemon settings every start in this run adds (``--settings``).
 EXTRA_SETTINGS: dict = {}
@@ -347,6 +349,34 @@ def wait_for(pred, timeout: float = 5.0, step: float = 0.01):
         if value or time.monotonic() > deadline:
             return value
         time.sleep(step)
+
+
+def data_sha(name: str) -> str:
+    """The digest beside a file of the large volume's ``data``."""
+    with open(f"{DATA}/{name}.sha256") as f:
+        return f.read().split()[0]
+
+
+def daemon_ops(env: Env) -> dict:
+    return (env.mount.status() or {}).get("ops") or {}
+
+
+def hash_as_user(path: str, delay: float = 0.0, chunk: int = 4 << 20) -> subprocess.Popen:
+    """A reader hashing ``path`` as the computer's user, ``delay`` seconds
+    between chunks; prints the digest, or the error."""
+    code = (
+        "import hashlib,time\n"
+        "h=hashlib.sha256()\n"
+        "try:\n"
+        f"  with open({path!r},'rb') as f:\n"
+        f"    while b:=f.read({chunk}):\n"
+        f"      h.update(b); time.sleep({delay})\n"
+        "  print(h.hexdigest())\n"
+        "except OSError as e:\n"
+        "  print('error', e.errno)\n"
+    )
+    return subprocess.Popen(["runuser", "-u", USER, "--", "python3", "-c", code],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def read_file(path: str) -> bytes | None:

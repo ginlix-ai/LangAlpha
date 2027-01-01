@@ -1,49 +1,18 @@
-"""Terminal rendering. Uses ``rich`` when it happens to be installed.
-
-The probe is a diagnostic tool run by hand, so the table is the product; plain
-aligned text is the contract and rich is a cosmetic upgrade, never a dependency.
-"""
+"""Terminal rendering of the probe's cells and rulesets."""
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, Sequence
+
+from rich.console import Console
+from rich.table import Table
 
 from market_protocol.routing.ruleset import Cell, ProbedProvider, Ruleset
 
 
-def _rich_console() -> Optional[Any]:
-    try:
-        from rich.console import Console
-    except ImportError:
-        return None
-    return Console()
-
-
-def render_table(headers: Sequence[str], rows: Iterable[Sequence[str]], title: str = "") -> str:
-    """Aligned plain-text table (the fallback, and what the tests read)."""
-    body = [[("" if c is None else str(c)) for c in row] for row in rows]
-    widths = [len(h) for h in headers]
-    for row in body:
-        for i, cell in enumerate(row):
-            widths[i] = max(widths[i], len(cell))
-    lines = []
-    if title:
-        lines.append(title)
-    lines.append("  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)).rstrip())
-    lines.append("  ".join("-" * w for w in widths).rstrip())
-    for row in body:
-        lines.append("  ".join(row[i].ljust(widths[i]) for i in range(len(headers))).rstrip())
-    return "\n".join(lines)
-
-
 def print_table(headers: Sequence[str], rows: Iterable[Sequence[str]], title: str = "") -> None:
     rows = [list(r) for r in rows]
-    console = _rich_console()
-    if console is None:
-        print(render_table(headers, rows, title))
-        return
-    from rich.table import Table
-
+    console = Console()
     table = Table(title=title or None, header_style="bold")
     for h in headers:
         # Never wrap: a cell name split across four lines is less readable than

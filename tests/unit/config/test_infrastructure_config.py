@@ -117,7 +117,6 @@ class TestInfrastructureConfigComplete:
     def test_full_config_yaml_shape(self):
         """Test loading a dict that mirrors real config.yaml structure."""
         data = {
-            "debug": True,
             "workflow_timeout": 1600,
             "sse_keepalive_interval": 30,
             "allowed_origins": ["http://localhost:3000"],
@@ -144,7 +143,6 @@ class TestInfrastructureConfigComplete:
             },
         }
         cfg = InfrastructureConfig(**data)
-        assert cfg.debug is True
         assert cfg.workflow_timeout == 1600
         assert cfg.background_execution.subagent_collector_timeout == 60
         assert len(cfg.market_data.providers) == 2
@@ -169,11 +167,6 @@ class TestSettingsBackwardCompat:
         from src.config.settings import get_workflow_timeout
         with self._patch_infra_config(workflow_timeout=999):
             assert get_workflow_timeout() == 999
-
-    def test_get_debug_mode(self):
-        from src.config.settings import get_debug_mode
-        with self._patch_infra_config(debug=True):
-            assert get_debug_mode() is True
 
     def test_get_allowed_origins(self):
         from src.config.settings import get_allowed_origins

@@ -255,7 +255,6 @@ class ReplaySnapshot:
     turns: set[int] = field(default_factory=set)
     stamped: dict[int, str] = field(default_factory=dict)  # turn_index -> run_id
     task_status: dict[str, str] = field(default_factory=dict)  # task_id -> stamped status
-    events: int = 0
 
     @property
     def stamped_run_ids(self) -> set[str]:
@@ -272,7 +271,6 @@ def replay_snapshot(env: Env, tid: str) -> ReplaySnapshot:
         with c.stream("GET", f"/api/v1/threads/{tid}/messages/replay") as resp:
             resp.raise_for_status()
             for fr in iter_frames(resp):
-                snap.events += 1
                 if fr.event == "user_message":
                     ti = fr.data.get("turn_index")
                     if isinstance(ti, int):
@@ -352,12 +350,6 @@ def mux_capture(
     except httpx.TimeoutException:
         pass
     return cap
-
-
-def mux_probe(env: Env, tid: str, window_s: float = 3.0) -> tuple[set[str], dict[str, str]]:
-    """Lane discovery only: (open lanes, run->close outcome)."""
-    cap = mux_capture(env, tid, None, window_s)
-    return cap.open_lanes, cap.closes
 
 
 def mux_resume_check(env: Env, tid: str, label: str, window_s: float = 5.0) -> None:
@@ -445,12 +437,12 @@ def refresh_mock(env: Env, tid: str, label: str, status_reads: int = 6) -> dict:
 
     active = set(status.get("active_tasks") or [])
     if active:
-        lanes, closes = mux_probe(env, tid)
-        task_lanes = {ln.split("task:", 1)[1] for ln in lanes if ln.startswith("task:")}
+        cap = mux_capture(env, tid, None, 3.0)
+        task_lanes = {ln.split("task:", 1)[1] for ln in cap.open_lanes if ln.startswith("task:")}
         check(
             f"[{label}] mux lanes cover active tasks",
             active <= task_lanes,
-            f"active={sorted(active)} lanes={sorted(task_lanes)} closes={closes or '—'}",
+            f"active={sorted(active)} lanes={sorted(task_lanes)} closes={cap.closes or '—'}",
         )
     else:
         observe(f"[{label}] no active tasks — mux lane check skipped")

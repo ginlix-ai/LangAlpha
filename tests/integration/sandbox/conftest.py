@@ -131,7 +131,7 @@ def _make_core_config(
             allowed_imports=[],
             blocked_patterns=[],
         ),
-        mcp=MCPConfig(servers=[], tool_discovery_enabled=False),
+        mcp=MCPConfig(servers=[]),
         logging=LoggingConfig(),
         filesystem=FilesystemConfig(
             working_directory=working_directory,

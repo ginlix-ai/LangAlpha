@@ -217,12 +217,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=3,
         help="Max concurrent sub-agent tasks. Default: 3",
     )
-    p.add_argument(
-        "--max-iterations",
-        type=int,
-        default=15,
-        help="Max iterations for general subagent. Default: 15",
-    )
 
     # Output
     p.add_argument(

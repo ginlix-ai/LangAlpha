@@ -129,7 +129,7 @@ async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) ->
     sandbox = create_sandbox_config(config_data, autodetect=True, in_reach=in_reach)
     search_api = default_engine(config_data)
     mcp = config_mcp_before = config.mcp
-    if changed and config_data.get("mcp"):
+    if changed and isinstance(config_data.get("mcp"), dict):
         try:
             built = create_mcp_config(config_data["mcp"])
         except ConfigRefused as e:

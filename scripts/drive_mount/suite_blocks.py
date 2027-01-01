@@ -34,35 +34,27 @@ import time
 from collections.abc import Callable
 
 from checks import Results, case
-from fixtures import BLOB, DRIVE_RECLAIMABLE, PRIVATE, TOP, USER, Env, as_user, drop_caches, log, sh, wait_for
+from fixtures import (
+    BLOB,
+    DATA,
+    DRIVE_RECLAIMABLE,
+    PRIVATE,
+    TOP,
+    USER,
+    Env,
+    as_user,
+    daemon_ops,
+    data_sha,
+    drop_caches,
+    hash_as_user,
+    log,
+    sh,
+    wait_for,
+)
 from fixtures import blob as _blob
 
-DATA = "/var/tmp/drive_large/data"
 GiB = 1 << 30
 MiB = 1 << 20
-
-
-def _sha(name: str) -> str:
-    with open(f"{DATA}/{name}.sha256") as f:
-        return f.read().split()[0]
-
-
-def _hash_as_user(path: str, delay: float = 0.0, chunk: int = 4 * MiB) -> subprocess.Popen:
-    """A reader hashing ``path`` as the computer's user, ``delay`` seconds
-    between chunks; prints the digest, or the error."""
-    code = (
-        "import hashlib,sys,time\n"
-        f"h=hashlib.sha256()\n"
-        "try:\n"
-        f"  with open({path!r},'rb') as f:\n"
-        f"    while b:=f.read({chunk}):\n"
-        f"      h.update(b); time.sleep({delay})\n"
-        "  print(h.hexdigest())\n"
-        "except OSError as e:\n"
-        "  print('error', e.errno)\n"
-    )
-    return subprocess.Popen(["runuser", "-u", USER, "--", "python3", "-c", code],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def _allocated(folder: str) -> int:
@@ -88,10 +80,6 @@ def _restart(env: Env, settings: dict) -> None:
     env.mount.stop()
     sh(["sh", "-c", f"rm -rf {PRIVATE}/store/*"])
     env.mount.start({"warm": False, **settings}, wait_ready=True)
-
-
-def _ops(env: Env) -> dict:
-    return (env.mount.status() or {}).get("ops") or {}
 
 
 def _blocks(env: Env) -> dict:
@@ -142,13 +130,13 @@ def big_file_small_disk(r: Results, env: Env) -> None:
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
         t0 = time.monotonic()
-        reader = _hash_as_user(f"{TOP}/blocks/big.bin")
+        reader = hash_as_user(f"{TOP}/blocks/big.bin")
         out = reader.communicate(timeout=1800)[0].strip()
         took = time.monotonic() - t0
         stop.set()
         watcher.join()
-        ops = _ops(env)
-        r.pin("5 GiB read whole through a 3 GiB disk", out == _sha("big.bin"),
+        ops = daemon_ops(env)
+        r.pin("5 GiB read whole through a 3 GiB disk", out == data_sha("big.bin"),
               f"{out[:16]} in {took:.0f}s ({5 * GiB / took / 1e6:.0f} MB/s)")
         r.pin("the store disk never filled", peak["used"] < 3 * GiB - 64 * MiB,
               f"peak {peak['used'] / 1e6:.0f} MB of {3 * GiB / 1e6:.0f}")
@@ -182,7 +170,7 @@ def ahead_cancelled(r: Results, env: Env) -> None:
     drop_caches()
     sh(["runuser", "-u", USER, "--", "sh", "-c", f"head -c {64 * MiB} {TOP}/blocks/big.bin > /dev/null"])
     time.sleep(6)
-    ops = _ops(env)
+    ops = daemon_ops(env)
     b = _blocks(env)
     r.pin("read-ahead cancelled when its reader stopped", ops.get("fetch_cancelled", 0) > 0,
           f"{ops.get('fetch_cancelled')} cancelled, {ops.get('fetch_ahead')} ahead")
@@ -204,15 +192,15 @@ def cut_fetch_leaves_nothing(r: Results, env: Env) -> None:
     wait_for(lambda: os.path.exists(f"{TOP}/blocks/v1.bin"), 30, 0.2)
     _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0, "cut_after": 3 * MiB, "cuts": 100})
     drop_caches()
-    out = _hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)[0].strip()
+    out = hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)[0].strip()
     stats = _blob("GET", "/admin/stats")
     _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0, "cut_after": 0, "cuts": 0})
-    again = _hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)[0].strip()
+    again = hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)[0].strip()
     b = _blocks(env)
     used = _binaries_allocated(f"{PRIVATE}/store/objects")
     r.pin("fetches were cut", stats.get("cut", 0) >= 20, f"{stats.get('cut')} cut")
-    r.pin("the file read right through the cuts", out == _sha("v1.bin"), out[:40])
-    r.pin("read again with the fault cleared, the file is whole", again == _sha("v1.bin"), again[:40])
+    r.pin("the file read right through the cuts", out == data_sha("v1.bin"), out[:40])
+    r.pin("read again with the fault cleared, the file is whole", again == data_sha("v1.bin"), again[:40])
     r.pin("nothing of a cut fetch is held", abs(used - (b.get("held") or 0)) <= 8 * MiB and b.get("claimed") == 0,
           f"disk {used / 1e6:.0f} MB, counted {(b.get('held') or 0) / 1e6:.0f} MB, claimed {b.get('claimed')}")
 
@@ -228,18 +216,18 @@ def version_held_for_readers(r: Results, env: Env) -> None:
     path = f"{TOP}/blocks/ver.bin"
     wait_for(lambda: os.path.exists(path), 30, 0.2)
     drop_caches()
-    slow = _hash_as_user(path, delay=0.1)  # 64 chunks of 4 MiB: about 7 s
+    slow = hash_as_user(path, delay=0.1)  # 64 chunks of 4 MiB: about 7 s
     time.sleep(1.5)
     _import(env, "blocks/ver.bin", "v2.bin")
     time.sleep(1.5)
-    joined = _hash_as_user(path)
+    joined = hash_as_user(path)
     first, second = slow.communicate(timeout=300)[0].strip(), joined.communicate(timeout=300)[0].strip()
-    r.pin("the reader partway through got the old version whole", first == _sha("v1.bin"), first[:40])
-    r.pin("a reader starting meanwhile got the old version too", second == _sha("v1.bin"), second[:40])
+    r.pin("the reader partway through got the old version whole", first == data_sha("v1.bin"), first[:40])
+    r.pin("a reader starting meanwhile got the old version too", second == data_sha("v1.bin"), second[:40])
     shown = wait_for(lambda: os.path.getsize(path) == os.path.getsize(f"{DATA}/v2.bin")
-                     and _hash_as_user(path).communicate()[0].strip() == _sha("v2.bin"), 200, 2.0)
+                     and hash_as_user(path).communicate()[0].strip() == data_sha("v2.bin"), 200, 2.0)
     r.pin("once the readers were done the new version shows", bool(shown),
-          json.dumps({k: v for k, v in _ops(env).items() if k.startswith("pin_")}))
+          json.dumps({k: v for k, v in daemon_ops(env).items() if k.startswith("pin_")}))
 
 
 def _pause_reader(path: str, flag: str, pause: float) -> subprocess.Popen:
@@ -293,13 +281,13 @@ def a_quiet_reader_of_a_removed_or_moved_file(r: Results, env: Env) -> None:
     mv = sh(["runuser", "-u", USER, "--", "mv", f"{TOP}/blocks/mvq.bin", f"{TOP}/blocks/mvq-moved.bin"])
     _import(env, "blocks/mvq.bin", "v2.bin")
     out = {n: p.communicate(timeout=600)[0].strip() for n, p in readers.items()}
-    ops = _ops(env)
+    ops = daemon_ops(env)
     detail = json.dumps({k: v for k, v in ops.items() if k.startswith("pin_")})
     r.pin("removed partway, then quiet past the idle time: the file whole or an error",
-          rm.returncode == 0 and (out["rmq.bin"] == _sha("v1.bin") or out["rmq.bin"].startswith("error")),
+          rm.returncode == 0 and (out["rmq.bin"] == data_sha("v1.bin") or out["rmq.bin"].startswith("error")),
           f"{out['rmq.bin'][:40]}; {detail}")
     r.pin("moved and replaced partway, then quiet: the reader gets the file it opened",
-          mv.returncode == 0 and out["mvq.bin"] == _sha("v1.bin"), f"{out['mvq.bin'][:40]}; {detail}")
+          mv.returncode == 0 and out["mvq.bin"] == data_sha("v1.bin"), f"{out['mvq.bin'][:40]}; {detail}")
 
 
 @case("blocks")
@@ -365,13 +353,13 @@ def gone_version_fails(r: Results, env: Env) -> None:
     path = f"{TOP}/blocks/gone.bin"
     wait_for(lambda: os.path.exists(path), 30, 0.2)
     drop_caches()
-    slow = _hash_as_user(path, delay=0.15)
+    slow = hash_as_user(path, delay=0.15)
     time.sleep(1.5)
     _import(env, "blocks/gone.bin", "v2.bin")
-    env.server.admin("GET", "purge", {"sha256": _sha("v1.bin")})
+    env.server.admin("GET", "purge", {"sha256": data_sha("v1.bin")})
     out = slow.communicate(timeout=300)[0].strip()
     r.pin("a purged version's read fails", out.startswith("error"), out[:40])
-    r.pin("it never read the other version", out not in (_sha("v2.bin"),), out[:40])
+    r.pin("it never read the other version", out not in (data_sha("v2.bin"),), out[:40])
     _import(env, "blocks/gone.bin", "v1.bin")  # put the bytes back for later cases
 
 
@@ -386,9 +374,9 @@ def link_runs_out(r: Results, env: Env) -> None:
     path = f"{TOP}/blocks/link.bin"
     wait_for(lambda: os.path.exists(path), 30, 0.2)
     drop_caches()
-    out = _hash_as_user(path).communicate(timeout=600)[0].strip()
-    ops = _ops(env)
-    r.pin("a read across expiring links is right", out == _sha("v1.bin"), out[:40])
+    out = hash_as_user(path).communicate(timeout=600)[0].strip()
+    ops = daemon_ops(env)
+    r.pin("a read across expiring links is right", out == data_sha("v1.bin"), out[:40])
     r.pin("links were asked for again", (ops.get("source") or 0) > 1,
           f"source {ops.get('source')}, refused 403 {ops.get('link_403', 0)}")
     _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0})
@@ -396,9 +384,9 @@ def link_runs_out(r: Results, env: Env) -> None:
     _restart(env, {"binary_budget": 2 * GiB})
     wait_for(lambda: os.path.exists(path), 30, 0.2)
     drop_caches()
-    out = _hash_as_user(path).communicate(timeout=600)[0].strip()
-    ops = _ops(env)
-    r.pin("the server's route serves the same bytes", out == _sha("v1.bin") and (ops.get("api_bytes") or 0) > 0,
+    out = hash_as_user(path).communicate(timeout=600)[0].strip()
+    ops = daemon_ops(env)
+    r.pin("the server's route serves the same bytes", out == data_sha("v1.bin") and (ops.get("api_bytes") or 0) > 0,
           f"{out[:16]} api {ops.get('api_bytes')}")
     _links(env, True, life=900)
     log("  blocks: done")
@@ -428,7 +416,7 @@ def link_runs_out_while_a_reader_waits(r: Results, env: Env) -> None:
         "print(first, bad)\n")
     p = subprocess.run(["runuser", "-u", USER, "--", "python3", "-c", code], capture_output=True, text=True)
     out = (p.stdout + p.stderr).strip()
-    ops = _ops(env)
+    ops = daemon_ops(env)
     refused = {k: v for k, v in ops.items() if k.startswith("link_") and k[5:].isdigit()}
     r.pin("a read after the link ran out is right", out == "True 0", out[-300:] + "\n" + env.mount.log_tail()[-1500:])
     r.pin("the old link was refused and a fresh one asked for", bool(refused) and ops.get("source", 0) >= 2,
@@ -475,7 +463,7 @@ def the_cache_gives_way_to_another_program(r: Results, env: Env) -> None:
         env.mount.start({"warm": False}, wait_ready=True)
         wait_for(lambda: os.path.exists(f"{TOP}/blocks/big.bin"), 30, 0.2)
         drop_caches()
-        first = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        first = hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
         full = _blocks(env)
         wrote = _write_beside(store, 3 * GiB, 300e6)
         after = _blocks(env)
@@ -483,8 +471,8 @@ def the_cache_gives_way_to_another_program(r: Results, env: Env) -> None:
         r.pin("another program's 3 GiB fit beside it", wrote == "wrote all", wrote)
         r.pin("the cache gave its room back", (after["held"] or 0) < (full["held"] or 0) - GiB, json.dumps(after))
         drop_caches()
-        again = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
-        r.pin("the file reads right before and after", first == again == _sha("big.bin"), f"{first[:16]} {again[:16]}")
+        again = hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        r.pin("the file reads right before and after", first == again == data_sha("big.bin"), f"{first[:16]} {again[:16]}")
         wait_for(lambda: _reclaimable() == 0, 10, 0.5)
         r.pin("a cache on another disk frees nothing for the computer's", _reclaimable() == 0, f"{_reclaimable()}")
     finally:
@@ -512,14 +500,14 @@ def a_file_being_checked_gives_way(r: Results, env: Env) -> None:
         wait_for(lambda: os.path.exists(f"{TOP}/blocks/big.bin"), 30, 0.2)
         drop_caches()
         daemon = sh("pgrep -f drive-serve").stdout.split()
-        out = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        out = hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
         cpu = str(min(os.sched_getaffinity(0)))
         for pid in daemon:
             sh(["taskset", "-acp", cpu, pid], check=True)
         hogs = [subprocess.Popen(["taskset", "-c", cpu, "sh", "-c", "while :; do :; done"]) for _ in range(6)]
-        before, held = _ops(env).get("promoted", 0), _blocks(env)["held"]
+        before, held = daemon_ops(env).get("promoted", 0), _blocks(env)["held"]
         wrote = _write_beside(store, 6 * GiB, 600e6)
-        ops = _ops(env)
+        ops = daemon_ops(env)
         # Every block here and the file not whole yet: only the check is left.
         r.pin("the file was still being checked when the program began, the CPU shared",
               before == 0 and held == 5 * GiB and all(hog.poll() is None for hog in hogs),
@@ -528,8 +516,8 @@ def a_file_being_checked_gives_way(r: Results, env: Env) -> None:
         r.pin("the cache gave room back", ops.get("yielded_bytes", 0) > 0, f"{ops.get('yielded_bytes')}")
         for hog in hogs:
             hog.kill()
-        again = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
-        r.pin("the file reads right before and after its check", out == again == _sha("big.bin"),
+        again = hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        r.pin("the file reads right before and after its check", out == again == data_sha("big.bin"),
               f"{out[:16]} {again[:16]}")
     finally:
         for hog in hogs:
@@ -549,7 +537,7 @@ def a_disk_reading_sees_the_cache(r: Results, env: Env) -> None:
     _import(env, "blocks/v1.bin", "v1.bin")
     _restart(env, {"binary_budget": 2 * GiB})
     wait_for(lambda: os.path.exists(f"{TOP}/blocks/v1.bin"), 30, 0.2)
-    _hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)
+    hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)
     wait_for(lambda: (_reclaimable() or 0) >= 256 * MiB, 10, 0.5)
     r.pin("the computer's user reads the cache's size", (_reclaimable() or 0) >= 256 * MiB, f"{_reclaimable()}")
 
@@ -565,7 +553,7 @@ def a_store_busy_for_seconds(r: Results, env: Env) -> None:
     path = f"{TOP}/blocks/busy.bin"
     wait_for(lambda: os.path.exists(path), 30, 0.2)
     drop_caches()
-    reader = _hash_as_user(path)
+    reader = hash_as_user(path)
     going = []
     for _ in range(2):
         time.sleep(2)
@@ -573,9 +561,9 @@ def a_store_busy_for_seconds(r: Results, env: Env) -> None:
         _blob("POST", "/admin/net", {"busy_until": time.time() + 4})
         time.sleep(4)
     out = reader.communicate(timeout=600)[0].strip()
-    ops = _ops(env)
+    ops = daemon_ops(env)
     r.pin("the read met the busy store", bool(ops.get("link_503")), f"{ops.get('link_503')} answers, {going}")
-    r.pin("a store busy for seconds fails no read", out == _sha("v1.bin"), out[:40])
+    r.pin("a store busy for seconds fails no read", out == data_sha("v1.bin"), out[:40])
     _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0, "busy_until": 0})
 
 
@@ -590,16 +578,16 @@ def a_server_down_when_a_link_is_due(r: Results, env: Env) -> None:
     path = f"{TOP}/blocks/away.bin"
     wait_for(lambda: os.path.exists(path), 30, 0.2)
     drop_caches()
-    reader = _hash_as_user(path, delay=2.0)  # 64 chunks of 4 MiB: about 130 s
+    reader = hash_as_user(path, delay=2.0)  # 64 chunks of 4 MiB: about 130 s
     time.sleep(20)
     env.server.admin("POST", "limits", body=json.dumps({"source_down": True}).encode())
     time.sleep(55)
     env.server.admin("POST", "limits", body=json.dumps({"source_down": False}).encode())
     out = reader.communicate(timeout=600)[0].strip()
-    ops = _ops(env)
+    ops = daemon_ops(env)
     r.pin("a renewal failed, and a later one did not", ops.get("source_failed", 0) > 0 and ops.get("source", 0) >= 2,
           f"source {ops.get('source')} failed {ops.get('source_failed')}")
-    r.pin("a server down when a link is due fails no read", out == _sha("v1.bin"), out[:40])
+    r.pin("a server down when a link is due fails no read", out == data_sha("v1.bin"), out[:40])
     _links(env, True, life=900)
 
 
@@ -619,7 +607,7 @@ def a_replaced_daemon_serves_on(r: Results, env: Env) -> None:
     paths = [f"{TOP}/blocks/on{n}.bin" for n in (1, 2, 3)]
     wait_for(lambda: all(os.path.exists(p) for p in paths), 30, 0.2)
     drop_caches()
-    _hash_as_user(paths[0]).communicate(timeout=600)
+    hash_as_user(paths[0]).communicate(timeout=600)
     wait_for(lambda: _reclaimable() == 256 * MiB, 15, 0.5)
     before = _reclaimable()
     code = ("import hashlib,sys\n"
@@ -666,7 +654,7 @@ def a_replaced_daemon_serves_on(r: Results, env: Env) -> None:
     time.sleep(62)  # what was used within the last minute is not evicted for the budget's sake
     r.pin("the old daemon serves on beside the new one", serving() and env.mount.pid() != old)
     digest = go()
-    r.pin("the file open on it reads right", digest == _sha("part.bin"), digest[:24])
+    r.pin("the file open on it reads right", digest == data_sha("part.bin"), digest[:24])
     ok, detail = says(whole)
     r.pin("the number is what the disk holds after the old one evicted and stored",
           ok and before == 256 * MiB and whole() == 200 * MiB,
@@ -718,7 +706,7 @@ def the_drive_goes_off_while_files_are_open(r: Results, env: Env) -> None:
     during, said = held(), _reclaimable()
     reader.wait(60)
     r.pin("files open when the Drive goes off are read to their end",
-          [opened, first, second] == ["open", _sha("v1.bin"), _sha("v2.bin")], f"{first[:24]} {second[:24]}")
+          [opened, first, second] == ["open", data_sha("v1.bin"), data_sha("v2.bin")], f"{first[:24]} {second[:24]}")
     r.pin("it says no more what the cache would give back", said is None, f"{said}")
     ended = wait_for(lambda: env.mount.pid() is None, 30, 0.1)
     r.pin("nothing is left in the store once its daemon ends", bool(ended) and during > 0 and held() == 0,

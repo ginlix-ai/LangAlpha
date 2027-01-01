@@ -62,6 +62,7 @@ from subagent_wire_pass import (  # noqa: E402
     check,
     iter_frames,
     observe,
+    pick_workspace,
     read_env_file,
 )
 
@@ -134,11 +135,8 @@ def run_turn(env: Env, place: str, workspace_id: str, model: str | None) -> str 
 
 
 def langsmith_checks(project: str, since: datetime, threads: list[str]) -> None:
-    try:
-        from langsmith import Client
-    except ImportError:
-        observe("langsmith SDK not installed — attribution checks skipped")
-        return
+    from langsmith import Client
+
     if not os.environ.get("LANGSMITH_API_KEY"):
         observe("LANGSMITH_API_KEY unset — attribution checks skipped")
         return
@@ -284,10 +282,6 @@ def langsmith_checks(project: str, since: datetime, threads: list[str]) -> None:
         f"engines={engines or 'none'} depths={depths or 'none'}",
     )
 
-    if len(threads) > 1:
-        observe(f"attribution covers {len(fetches)} fetch / {len(searches)} search runs "
-                f"across {len(threads)} turns")
-
 
 # ---------------------------------------------------------------------------
 # Phase 3 — breaker classification (in-process, live network)
@@ -418,17 +412,6 @@ def home_workspace(env: Env) -> str:
         r = c.post("/api/v1/workspaces/home")
         r.raise_for_status()
         return str(r.json()["workspace_id"])
-
-
-def pick_workspace(env: Env) -> str:
-    with env.client() as c:
-        r = c.get("/api/v1/workspaces")
-        r.raise_for_status()
-        items = r.json().get("workspaces") or []
-    for ws in items:
-        if ws.get("status") not in ("archived", "error"):
-            return str(ws["workspace_id"])
-    sys.exit("No usable workspace for this user — pass --workspace explicitly.")
 
 
 def main() -> int:

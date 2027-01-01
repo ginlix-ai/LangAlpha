@@ -342,7 +342,7 @@ async def _plan(
     async def read_writes() -> Writes:
         return await _read_writes(conn, thread_id, loader.serde)
 
-    replay = Replayer(thread_id, tree, loader, read_blob, read_writes)
+    replay = Replayer(tree, loader, read_blob, read_writes)
     anchors, _ = await loader.reader.aget_turn_anchors(thread_id, tip_id)
     protected: dict[str, str] = {cid: "branch tip" for cid in tree.leaves()}
     protected[tip_id] = "current tip"

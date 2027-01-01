@@ -202,10 +202,9 @@ RUN python3 -IS /opt/langalpha/toolset_runtime converge --strict
 # agent_config.yaml (default: /home/workspace).
 RUN useradd -m -s /bin/bash -d /home/workspace workspace
 
-# Copy browser caches from root to workspace user so scrapling can find them
+# Copy the browser cache from root to workspace user so scrapling can find it
 RUN mkdir -p /home/workspace/.cache \
     && cp -r /root/.cache/camoufox /home/workspace/.cache/camoufox 2>/dev/null || true \
-    && cp -r /root/.cache/ms-playwright /home/workspace/.cache/ms-playwright 2>/dev/null || true \
     && chown -R workspace:workspace /home/workspace/.cache
 
 USER workspace

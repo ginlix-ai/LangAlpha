@@ -93,7 +93,9 @@ DAYTONA_REQUIRED_FIELDS = [
     "python_version",
 ]
 
-MCP_REQUIRED_FIELDS = ["tool_discovery_enabled"]
+# Settings of an older release that nothing reads. Installs still carry them in
+# their config, so the loader ignores them rather than refuse to start.
+MCP_RETIRED_FIELDS = frozenset({"tool_discovery_enabled", "lazy_load", "cache_duration"})
 
 LOGGING_REQUIRED_FIELDS = ["level", "file"]
 
@@ -297,12 +299,11 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
     )
     from harness.config.plugins import absent_server_names, read_bundled_servers
 
-    validate_section_fields(data, MCP_REQUIRED_FIELDS, "mcp")
     # A key the models do not know would otherwise be dropped without a word,
     # so a setting misspelt, or one this build does not have, would look
     # applied while the server ran without it.
     for key in data:
-        if key not in MCPConfig.model_fields:
+        if key not in MCPConfig.model_fields and key not in MCP_RETIRED_FIELDS:
             raise ConfigRefused(
                 f"agent_config.yaml mcp.{key} is not an MCP setting; the section "
                 f"takes {', '.join(MCPConfig.model_fields)}"
@@ -431,9 +432,6 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         MCPConfig,
         {
             "servers": mcp_servers,
-            "tool_discovery_enabled": data["tool_discovery_enabled"],
-            "lazy_load": data.get("lazy_load", True),
-            "cache_duration": data.get("cache_duration"),
             "tool_exposure_mode": data.get("tool_exposure_mode", "summary"),
             "private_networks": data.get("private_networks") or [],
         },

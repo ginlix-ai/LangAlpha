@@ -274,11 +274,6 @@ mcp:
   private_networks:
     - "127.0.0.1/32"
 
-  # Tool discovery settings
-  tool_discovery_enabled: true
-  lazy_load: true # Load tools on-demand
-  cache_duration: 300 # Cache tool metadata for 5 minutes
-
 filesystem:
   # Filesystem access configuration for first-class filesystem tools.
   # These tools provide direct file and directory operations without code generation.

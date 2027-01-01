@@ -24,9 +24,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from harness.core.paths import (  # noqa: E402
     AGENT_SYSTEM_DIRS,
-    LEGACY_ROOT_CODE_DIR,
     LEGACY_ROOT_DIRS,
-    LEGACY_ROOT_TOOLS_DIR,
     MEMORY_INDEX_FILENAME,
     AUTOMATION_FILE_NAME,
     DRIVE_PERSONAL,
@@ -77,11 +75,7 @@ def _casefold_exceptions() -> list[tuple[str, str]]:
 
 
 def render() -> str:
-    layout = SandboxLayout.default()
     out = [_HEADER, "\n"]
-
-    out.append("/** Working directory of the stock sandbox image. */\n")
-    out.append(f"export const SANDBOX_ROOT = '{layout.root}';\n\n")
 
     out.append(
         "/** Every root a sandbox path may be spelled with, current one first.\n"
@@ -106,9 +100,7 @@ def render() -> str:
         ("AUTOMATIONS_DIR", SandboxLayout, "AUTOMATIONS_DIR"),
         ("USER_AGENTS_DIR", SandboxLayout, "USER_AGENTS_DIR"),
         ("SKILLS_DIR", WorkspaceLayout, "SKILLS_DIR"),
-        ("THREADS_DIR", WorkspaceLayout, "THREADS_DIR"),
         ("LARGE_TOOL_RESULTS_DIR", WorkspaceLayout, "LARGE_TOOL_RESULTS_DIR"),
-        ("AGENTS_DIR", SandboxLayout, "AGENTS_DIR"),
         ("INTERNAL_DIR", SandboxLayout, "INTERNAL_DIR"),
         ("DRIVE_DIR", SandboxLayout, "DRIVE_DIR"),
     ):
@@ -169,8 +161,6 @@ def render() -> str:
         " *  v4, `code` under `.system` in v2. A name-based filter needs them\n"
         " *  alongside AGENT_SYSTEM_DIRS. */\n"
     )
-    out.append(f"export const LEGACY_ROOT_TOOLS_DIR = '{LEGACY_ROOT_TOOLS_DIR}';\n")
-    out.append(f"export const LEGACY_ROOT_CODE_DIR = '{LEGACY_ROOT_CODE_DIR}';\n")
     out.append(_string_list("LEGACY_ROOT_DIRS", LEGACY_ROOT_DIRS))
     out.append("\n")
 

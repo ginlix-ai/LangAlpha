@@ -325,9 +325,9 @@ def main() -> None:
 
     if args.apply:
         for k, s, i in matched:
-            if "speed" in write_fields:
+            if "speed" in write_fields and s is not None:
                 manifest[k]["speed"] = s
-            if "intelligence" in write_fields:
+            if "intelligence" in write_fields and i is not None:
                 manifest[k]["intelligence"] = i
         for k, ov in overrides.items():
             for f in ("speed", "intelligence"):

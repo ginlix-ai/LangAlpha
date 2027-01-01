@@ -69,8 +69,8 @@ check-all: ## Run every backend and web unit test the same way
 test: ## Run backend unit tests, on four processes as CI does
 	uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short
 
-test-sandbox: _sandbox-prepare ## Run sandbox integration tests (PROVIDER=memory|docker|daytona|daytona_v2|e2b)
-	SANDBOX_TEST_PROVIDER=$(PROVIDER) uv run pytest tests/integration/sandbox/ -v --tb=short
+test-sandbox: _sandbox-prepare ## Run sandbox integration tests, in memory by default (PROVIDER=docker|daytona|daytona_v2|e2b)
+	SANDBOX_TEST_PROVIDER=$(or $(PROVIDER),memory) uv run pytest tests/integration/sandbox/ -m integration -v --tb=short
 
 e2b-templates: ## Build the E2B sandbox templates for every resource tier
 	uv run python scripts/e2b_templates.py

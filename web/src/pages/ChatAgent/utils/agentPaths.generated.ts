@@ -3,9 +3,6 @@
 // unit test tests/unit/core/test_sandbox_layout.py regenerates and diffs this
 // file, so an edit here fails CI rather than silently diverging.
 
-/** Working directory of the stock sandbox image. */
-export const SANDBOX_ROOT = '/home/workspace';
-
 /** Every root a sandbox path may be spelled with, current one first.
  *  Rootless form (no leading slash), callers strip that first. */
 export const SANDBOX_ROOT_PREFIXES = [
@@ -19,9 +16,7 @@ export const MEMORY_WORKSPACE_DIR = '.agents/memory';
 export const AUTOMATIONS_DIR = '.agents/user/automations';
 export const USER_AGENTS_DIR = '.agents/user/agents';
 export const SKILLS_DIR = '.agents/skills';
-export const THREADS_DIR = '.agents/threads';
 export const LARGE_TOOL_RESULTS_DIR = '.agents/large_tool_results';
-export const AGENTS_DIR = '.agents';
 export const INTERNAL_DIR = '_internal';
 export const DRIVE_DIR = '.agents/drive';
 
@@ -70,8 +65,6 @@ export const AGENT_SYSTEM_DIRS = [
  *  reused across its migration: `tools` moved under `_internal` in
  *  v4, `code` under `.system` in v2. A name-based filter needs them
  *  alongside AGENT_SYSTEM_DIRS. */
-export const LEGACY_ROOT_TOOLS_DIR = 'tools';
-export const LEGACY_ROOT_CODE_DIR = 'code';
 export const LEGACY_ROOT_DIRS = [
   'code',
   'tools',

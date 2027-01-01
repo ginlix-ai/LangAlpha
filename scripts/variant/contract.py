@@ -363,15 +363,11 @@ def _describe(key: str, value: object) -> Iterator[str]:
     elif callable(value) and (inspect.isfunction(inspect.unwrap(value)) or inspect.isbuiltin(value)):
         yield f"{key}: {_def(value)}"
     elif typing.get_origin(value) is not None or type(value).__module__ == "typing":
-        yield f"{key}: alias {_alias(value)}"
+        yield f"{key}: alias {_annotation(value)}"
     else:
         shown = _literal(value)
         tail = "" if shown is None else f" = {shown}"
         yield f"{key}: constant {type(value).__name__}{tail}"
-
-
-def _alias(value: object) -> str:
-    return _annotation(value)
 
 
 def _defined_here(module: ModuleType) -> list[str]:

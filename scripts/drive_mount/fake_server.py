@@ -81,7 +81,7 @@ def is_text(data: bytes) -> bool:
 
 #: What ``/admin/limits`` may set on a ``Drive``, with how it reads each value.
 KNOBS = {
-    "quota": int, "file_cap": int, "busy_writes": int, "drop_writes": int, "drop_after": int,
+    "quota": int, "file_cap": int, "busy_writes": int, "drop_writes": int,
     "status_writes": list, "stall_writes": float, "stall_content": float, "answer_delay": float,
     "feed_hold": bool, "notices_down": bool, "blob_base": str, "link_life": int, "link_told": int, "source_down": bool,
     "part_size": int, "verify_s": float, "upload_cap": int, "abort_verifying": bool, "status_fails": int,
@@ -143,12 +143,11 @@ class Drive:
         #: Saves still to answer as the server with no room for them yet.
         self.busy_writes = 0
         #: Failure knobs (``/admin/limits``): saves to cut off unanswered
-        #: before or after they apply, saves to answer with a status of a
+        #: before they apply, saves to answer with a status of a
         #: proxy or the token check (``[status, count]``), seconds a save or
         #: a content read stalls, seconds a save's answer waits after it
         #: applied, and the feed held (answering nothing new).
         self.drop_writes = 0
-        self.drop_after = 0
         self.status_writes: list = [0, 0]
         self.stall_writes = 0.0
         self.stall_content = 0.0
@@ -266,10 +265,7 @@ class Drive:
             self.contents.pop(sha, None)
 
     def bytes_of(self, sha: str) -> bytes:
-        found = self.contents.get(sha)
-        if found is None:
-            raise DriveError("not_found", "no such content")
-        with open(found[0], "rb") as f:
+        with open(self.file_of(sha)[0], "rb") as f:
             return f.read()
 
     def usage(self) -> dict:
@@ -337,13 +333,7 @@ class Drive:
             raise DriveError("too_large", f"A file is at most {self.file_cap} bytes", path)
         sha = hashlib.sha256(data).hexdigest()
         with self.lock:
-            found = self.get(path)
-            if found is not None and found["kind"] == "folder":
-                raise DriveError("is_folder", f"{path} is a folder", path)
-            if if_none_match and found is not None:
-                raise DriveError("exists", f"{path} exists", path)
-            if if_match is not None and (found is None or found["sha256"] != if_match):
-                raise DriveError("changed", f"{path} changed since it was read", path)
+            found = self._precondition(path, if_match, if_none_match)
             if sha not in self.contents and self.usage()["bytes"] + len(data) > self.quota:
                 raise DriveError("over_quota", "The Drive is full; empty the trash or remove files", path)
             if found is not None and found["sha256"] == sha:
@@ -804,7 +794,6 @@ class Handler(BaseHTTPRequestHandler):
                 with drive.lock:
                     busy, drive.busy_writes = drive.busy_writes > 0, max(0, drive.busy_writes - 1)
                     drop, drive.drop_writes = drive.drop_writes > 0, max(0, drive.drop_writes - 1)
-                    drop_after, drive.drop_after = drive.drop_after > 0, max(0, drive.drop_after - 1)
                     code, left = drive.status_writes
                     if left:
                         drive.status_writes = [code, left - 1]
@@ -823,8 +812,6 @@ class Handler(BaseHTTPRequestHandler):
                 match = self.headers.get("If-Match")
                 answer = endpoint.write(q["path"], body, match.strip('"') if match else None,
                                         self.headers.get("If-None-Match") == "*", call)
-                if drop_after:
-                    return self._cut()
                 if drive.answer_delay:
                     time.sleep(drive.answer_delay)
                 return self._json(200, answer)
@@ -882,8 +869,6 @@ class Handler(BaseHTTPRequestHandler):
             if action == "write":
                 entry = drive.write(q["path"], self._body(), None, False)
                 return self._json(200, wire(entry))
-            if action == "mkdir":
-                return self._json(200, wire(drive.mkdir(q["path"])))
             if action == "move":
                 entry, _ = drive.move(q["from"], q["to"], q.get("replace") == "1")
                 return self._json(200, wire(entry))

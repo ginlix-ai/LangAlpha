@@ -16,6 +16,7 @@ import time
 
 from checks import Results, case
 from fake_server import Upload
+from fixtures import wait_for
 from local import Daemon, Runtime, server
 
 W = os.O_CREAT | os.O_WRONLY
@@ -405,15 +406,6 @@ def shared_maps_walked_while_others_change_them(r: Results, rt: Runtime) -> None
         sys.setswitchinterval(switch)
 
 
-def _wait(pred, timeout: float) -> bool:
-    deadline = time.monotonic() + timeout
-    while not pred():
-        if time.monotonic() > deadline:
-            return False
-        time.sleep(0.05)
-    return True
-
-
 @case("races")
 def a_rename_or_delete_never_waits_on_a_save_in_parts(r: Results, rt: Runtime) -> None:
     """Files saved in parts, each read back by the server for seconds: an
@@ -428,7 +420,7 @@ def a_rename_or_delete_never_waits_on_a_save_in_parts(r: Results, rt: Runtime) -
     _new(fs, "/personal/gone.bin", gone)
     _new(fs, "/personal/moved.bin", moved)
     saves = [d.save_in_background("/personal/gone.bin"), d.save_in_background("/personal/moved.bin")]
-    verifying = _wait(lambda: sum(u.state == "verifying" for u in s.drive.uploads.values()) == 2, 20)
+    verifying = wait_for(lambda: sum(u.state == "verifying" for u in s.drive.uploads.values()) == 2, 20)
     took: dict = {}
 
     def timed(name, fn, *args) -> None:
@@ -452,7 +444,7 @@ def a_rename_or_delete_never_waits_on_a_save_in_parts(r: Results, rt: Runtime) -
         d.tick()
         return not s.has("gone.bin") and not s.has("moved.bin") and s.bytes("there.bin") == moved
 
-    r.pin("the server ends as a disk would: one gone, the other at its new name", _wait(settled, 30),
+    r.pin("the server ends as a disk would: one gone, the other at its new name", wait_for(settled, 30, 0.05),
           f"gone {s.has('gone.bin')}, moved {s.has('moved.bin')}, there {s.has('there.bin')}")
 
 
@@ -467,7 +459,7 @@ def _settle_saves(d: Daemon, until, timeout: float = 20) -> bool:
         d.age()
         d.tick()
         return until()
-    return _wait(done, timeout)
+    return wait_for(done, timeout, 0.05)
 
 
 @case("races")
@@ -485,9 +477,9 @@ def a_take_back_never_trashes_a_newer_edit(r: Results, rt: Runtime) -> None:
     edited = threading.Event()
     s.on("upload_status", "*", lambda: edited.wait(20))
     save = d.save_in_background("/personal/a.bin")
-    verifying = _wait(lambda: any(u.state == "verifying" for u in s.drive.uploads.values()), 20)
+    verifying = wait_for(lambda: any(u.state == "verifying" for u in s.drive.uploads.values()), 20)
     renamed = _err(fs.rename, "/personal/a.bin", "/personal/b.bin")
-    landed = _wait(lambda: any(u.state == "done" for u in s.drive.uploads.values()), 20)
+    landed = wait_for(lambda: any(u.state == "done" for u in s.drive.uploads.values()), 20)
     s.put("a.bin", edit)
     edited.set()
     save.join(30)
@@ -510,8 +502,8 @@ def a_removal_after_a_failed_status_read_still_ends_the_upload(r: Results, rt: R
     _new(fs, "/personal/gone.bin", os.urandom(3 << 20))
     s.drive.status_fails = 1
     save = d.save_in_background("/personal/gone.bin")
-    verifying = _wait(lambda: any(u.state == "verifying" for u in s.drive.uploads.values()), 20)
-    _wait(lambda: s.drive.status_fails == 0, 10)
+    verifying = wait_for(lambda: any(u.state == "verifying" for u in s.drive.uploads.values()), 20)
+    wait_for(lambda: s.drive.status_fails == 0, 10)
     removed = _err(fs.unlink, "/personal/gone.bin")
     save.join(40)
     time.sleep(2.5)
@@ -534,10 +526,7 @@ def a_rename_of_a_large_file_whose_save_went_unanswered(r: Results, rt: Runtime)
         raise OSError(errno.ECONNRESET, "the answer was lost")
 
     s.on("upload_complete", "*", lost)
-    try:
-        d.save("/personal/old.bin")
-    except OSError:
-        pass
+    _err(d.save, "/personal/old.bin")
     s.clear()
     renamed = _err(fs.rename, "/personal/old.bin", "/personal/new.bin")
     saved = _settle_saves(d, lambda: s.bytes("new.bin") == big)
@@ -563,10 +552,7 @@ def a_rename_of_a_large_file_whose_complete_landed_but_its_answer_was_lost(r: Re
         raise OSError(errno.ECONNRESET, "the answer was lost")
 
     s.on("upload_complete", "*", lost)
-    try:
-        d.save("/personal/old.bin")
-    except OSError:
-        pass
+    _err(d.save, "/personal/old.bin")
     s.clear()
     renamed = _err(fs.rename, "/personal/old.bin", "/personal/new.bin")
     saved = _settle_saves(d, lambda: s.bytes("new.bin") == big)
@@ -590,10 +576,7 @@ def a_save_answered_by_no_drive_handler_is_kept_and_told(r: Results, rt: Runtime
         raise s.Refused(404, b"<html>not found</html>")
 
     s.on("write", "kept.txt", codeless)
-    try:
-        d.save("/personal/kept.txt")
-    except OSError:
-        pass
+    _err(d.save, "/personal/kept.txt")
     told = [n for n in d.notices.peek() if n["kind"] == "unsaved" and n.get("call") == "call-codeless"]
     kept = d.pending("/personal/kept.txt") and d.pending_bytes("/personal/kept.txt") == b"keep me\n"
     s.clear()
@@ -645,7 +628,7 @@ def a_save_whose_file_went_while_it_was_read_back(r: Results, rt: Runtime) -> No
     trashed = threading.Event()
     s.on("upload_status", "*", lambda: trashed.wait(20))
     save = d.save_in_background("/personal/went.bin")
-    landed = _wait(lambda: any(u.state == "done" for u in s.drive.uploads.values()), 20)
+    landed = wait_for(lambda: any(u.state == "done" for u in s.drive.uploads.values()), 20)
     s.drive.trash_entry("went.bin", "file", False)
     trashed.set()
     save.join(30)
@@ -690,10 +673,7 @@ def an_upload_ended_under_a_save_begins_again(r: Results, rt: Runtime) -> None:
             s.refuse("upload_ended")
 
     s.on("upload_part", "*", once)
-    try:
-        d.save("/personal/ended.bin")
-    except OSError:
-        pass
+    _err(d.save, "/personal/ended.bin")
     s.clear()
     saved = _settle_saves(d, lambda: s.bytes("ended.bin") == big)
     r.pin("the file is saved, not dropped", saved, f"pending {d.pending('/personal/ended.bin')}")
@@ -712,10 +692,7 @@ def a_save_whose_store_failed_at_the_end_is_kept(r: Results, rt: Runtime) -> Non
         d.set_call(f"call-end-{kind}")
         big = os.urandom(3 << 20)
         _new(d.fs, f"/personal/{kind}.bin", big)
-        try:
-            d.save(f"/personal/{kind}.bin")
-        except OSError:
-            pass
+        _err(d.save, f"/personal/{kind}.bin")
         kept = d.pending(f"/personal/{kind}.bin")
         for p in d.names.writing():
             p.retry_at = 0.0
@@ -751,7 +728,7 @@ def nine_large_saves_at_once_all_land(r: Results, rt: Runtime) -> None:
             d.tick()
             return all(s.bytes(path[len("/personal/"):]) == data for path, data in files.items())
 
-        landed = _wait(all_landed, 120)
+        landed = wait_for(all_landed, 120, 0.05)
         dropped = [p for p in files if not d.pending(p) and s.bytes(p[len("/personal/"):]) != files[p]]
         r.pin(f"beside {browser} browser uploads: all nine land, none dropped", landed and not dropped,
               f"dropped {dropped}; refusals {sorted(set(s.refusals))}")
@@ -786,17 +763,11 @@ def a_save_that_never_lands_fails_for_good_and_its_bytes_are_kept(r: Results, rt
     p = d.names.pending("/personal/never.bin")
     for _ in range(3):
         p.retry_at = 0.0
-        try:
-            d.fs.saves.save(p, None)
-        except OSError:
-            pass
+        _err(d.fs.saves.save, p, None)
     r.pin("a file unchanged is hashed once across its tries", hashed["n"] == 1, f"{hashed['n']} hashes")
     p.failing_since -= rt.writes.GIVE_UP_S
     p.retry_at = 0.0
-    try:
-        d.fs.saves.save(p, None)
-    except OSError:
-        pass
+    _err(d.fs.saves.save, p, None)
     lost = [n for n in d.notices.peek() if n["kind"] == "lost" and n.get("call") == "call-never"]
     reads = d.fs.read("/personal/never.bin", 1 << 20, 0, 0)
     r.pin("tries stop and the command is told where its bytes are kept", p.gave_up and bool(lost),
@@ -809,7 +780,7 @@ def a_save_that_never_lands_fails_for_good_and_its_bytes_are_kept(r: Results, rt
     if hasattr(type(p), "kept_until"):
         p.kept_until = 0.0
     d.tick()
-    _wait(lambda: not d.pending("/personal/never.bin"), 10)
+    wait_for(lambda: not d.pending("/personal/never.bin"), 10)
     gone = [n for n in d.notices.peek() if n["kind"] == "lost" and "are gone" in n.get("reason", "")]
     r.pin("once kept long enough the bytes go, told", not d.pending("/personal/never.bin") and bool(gone))
 
@@ -820,10 +791,7 @@ def _fail_for_good(rt: Runtime, d: Daemon, path: str) -> None:
     for back in (0.0, rt.writes.GIVE_UP_S):
         p.failing_since -= back
         p.retry_at = 0.0
-        try:
-            d.fs.saves.save(p, None)
-        except OSError:
-            pass
+        _err(d.fs.saves.save, p, None)
 
 
 @case("races")
@@ -869,7 +837,7 @@ def a_save_failed_for_good_keeps_trying_and_ends_told_right(r: Results, rt: Runt
     if hasattr(type(p), "kept_until"):
         p.kept_until = 0.0
     d.tick()
-    _wait(lambda: not d.pending("/personal/landed.txt"), 10)
+    wait_for(lambda: not d.pending("/personal/landed.txt"), 10)
     told = [(n["kind"], n.get("reason", "")) for n in d.notices.peek() if n.get("call") == "call-landed"]
     r.pin("kept time over for a save that had landed: told saved, not gone",
           not d.pending("/personal/landed.txt") and told and told[-1][0] == "saved"
@@ -886,10 +854,7 @@ def a_save_failed_for_good_keeps_trying_and_ends_told_right(r: Results, rt: Runt
     s.on("write", "newer.txt", a_lands_then_lost)
     p = d.names.pending("/personal/newer.txt")
     p.retry_at = 0.0
-    try:
-        d.fs.saves.save(p, None)
-    except OSError:
-        pass
+    _err(d.fs.saves.save, p, None)
     s.on("write", "newer.txt", codeless)
     d.fs.truncate("/personal/newer.txt", 0)
     d.fs.write("/personal/newer.txt", b"version b, never sent\n", 0, 0)
@@ -899,7 +864,7 @@ def a_save_failed_for_good_keeps_trying_and_ends_told_right(r: Results, rt: Runt
     if hasattr(type(p), "kept_until"):
         p.kept_until = 0.0
     d.tick()
-    _wait(lambda: not d.pending("/personal/newer.txt"), 10)
+    wait_for(lambda: not d.pending("/personal/newer.txt"), 10)
     told = [(n["kind"], n.get("reason", "")) for n in d.notices.peek() if n.get("call") == "call-newer"]
     r.pin("kept time over after an older save landed: the newer edit is told gone, not saved",
           told and told[-1][0] == "lost", json.dumps(told)[-300:])
@@ -911,10 +876,7 @@ def a_save_failed_for_good_keeps_trying_and_ends_told_right(r: Results, rt: Runt
     _fail_for_good(rt, d, "/personal/rm.bin")
     records = lambda: [n for n in os.listdir(d.journal.root) if not n.startswith(".")]  # noqa: E731
     held = records()
-    try:
-        d.fs.unlink("/personal/rm.bin")
-    except OSError:
-        pass
+    _err(d.fs.unlink, "/personal/rm.bin")
     r.pin("removing a file failed for good frees its journal bytes at once",
           bool(held) and not records() and not d.pending("/personal/rm.bin"), f"before {held}, after {records()}")
     s.clear()
@@ -966,10 +928,7 @@ def a_large_save_hands_the_cache_only_the_bytes_it_saved(r: Results, rt: Runtime
     saves._commit = commit_then_written_and_let_go
     p = d.names.pending("/personal/swap.bin")
     p.retry_at = 0.0
-    try:
-        saves.save(p, None)
-    except OSError:
-        pass
+    _err(saves.save, p, None)
     saves._commit = real
     held = None
     if d.store.has(sha):
@@ -1002,7 +961,7 @@ def cleanup_with_the_server_stalled_never_holds_up_saves(r: Results, rt: Runtime
     d.tick()
     took = time.monotonic() - started
     r.pin("a stalled upload end does not hold up the saver's turn", took < 1.0, f"turn took {took:.2f}s")
-    landed = _wait(lambda: s.bytes("due.txt") == b"due now\n", 5)
+    landed = wait_for(lambda: s.bytes("due.txt") == b"due now\n", 5)
     r.pin("and the due save goes", landed)
     s.clear()
 
@@ -1023,7 +982,7 @@ def cleanup_with_the_server_stalled_never_holds_up_saves(r: Results, rt: Runtime
         d.tick()
         return not s.has("left.bin")
 
-    r.pin("a take-back that failed once is tried again until the file goes", _wait(gone, 10) and failed["n"] == 1,
+    r.pin("a take-back that failed once is tried again until the file goes", wait_for(gone, 10, 0.05) and failed["n"] == 1,
           f"still there: {s.has('left.bin')}")
     s.clear()
 
@@ -1044,10 +1003,7 @@ def an_unsaved_notice_goes_to_the_command_that_wrote_last(r: Results, rt: Runtim
         raise OSError(errno.ECONNRESET, "lost")
 
     s.on("write", "two.txt", b_writes_then_lost)
-    try:
-        d.save("/personal/two.txt")
-    except OSError:
-        pass
+    _err(d.save, "/personal/two.txt")
     s.clear()
     told = [(n["kind"], n.get("call")) for n in d.notices.peek()]
     saved = _settle_saves(d, lambda: s.bytes("two.txt") == b"from b\n")
@@ -1071,10 +1027,7 @@ def a_rename_whose_upload_end_went_unanswered_still_ends_it(r: Results, rt: Runt
         raise OSError(errno.ECONNRESET, "the answer was lost")
 
     s.on("upload_complete", "*", lost)
-    try:
-        d.save("/personal/was.bin")
-    except OSError:
-        pass
+    _err(d.save, "/personal/was.bin")
     s.clear()
     s.on("upload_cancel", "*", lost)
     renamed = _err(d.fs.rename, "/personal/was.bin", "/personal/now.bin")
@@ -1107,10 +1060,7 @@ def an_append_while_a_reader_holds_the_old_version(r: Results, rt: Runtime) -> N
     shown = fs.getattr("/personal/held.bin")["st_size"]
     d.set_call("call-append-held")
     fs.write("/personal/held.bin", b"tail\n", shown, 0)
-    try:
-        d.save("/personal/held.bin")
-    except OSError:
-        pass
+    _err(d.save, "/personal/held.bin")
     filed = s.drive.outcomes.get("call-append-held") or []
     r.pin("a reader partway on the old version still sees it", first == v1[: 1 << 20] and shown == len(v1),
           f"shown {shown}")

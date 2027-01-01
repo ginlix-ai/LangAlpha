@@ -143,8 +143,6 @@ class TestMCPConfig:
     def test_defaults(self):
         cfg = MCPConfig()
         assert cfg.servers == []
-        assert cfg.tool_discovery_enabled is True
-        assert cfg.lazy_load is True
 
 
 # ---------------------------------------------------------------------------

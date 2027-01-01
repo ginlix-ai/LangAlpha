@@ -79,12 +79,6 @@ if __name__ == "__main__":
     # Prevent duplicate logs by not propagating to root logger
     sse_logger.propagate = False
 
-
-    # Determine reload setting
-    reload = False
-    if args.reload:
-        reload = True
-
     # Uvicorn never exposes the worker count to the app, so hand it over via
     # env: the lifespan refuses --workers>1 when the WriterGuard fence cannot
     # activate (non-Postgres checkpointer or split app/checkpoint databases).
@@ -104,7 +98,7 @@ if __name__ == "__main__":
     # Prompt templates are re-read on change only where the code reloads too:
     # checking each one's mtime on every render costs a stat per template
     # per turn on the event loop.
-    os.environ["LANGALPHA_RELOAD"] = "1" if reload else "0"
+    os.environ["LANGALPHA_RELOAD"] = "1" if args.reload else "0"
     # edgartools rate-limits SEC requests per process at 9/s, under SEC's 10/s
     # per client, so N workers share that budget rather than multiply it. Its
     # rate is a whole number per second, so past 9 workers the floor of 1/s
@@ -128,7 +122,7 @@ if __name__ == "__main__":
     # worker would. --reload runs one worker whatever --workers says, and on
     # Windows a signal to the supervisor kills it outright.
     refusals = None
-    if args.workers > 1 and not reload and os.name == "posix":
+    if args.workers > 1 and not args.reload and os.name == "posix":
         fd, refusals = tempfile.mkstemp(prefix="langalpha-startup-refusals-")
         os.close(fd)
         os.environ["LANGALPHA_STARTUP_REFUSALS"] = refusals
@@ -139,7 +133,7 @@ if __name__ == "__main__":
             "src.server.app:app",
             host=args.host,
             port=args.port,
-            reload=reload,
+            reload=args.reload,
             workers=args.workers,
             log_level=args.log_level,
             timeout_keep_alive=300,  # 5 minutes - for long-running workflows

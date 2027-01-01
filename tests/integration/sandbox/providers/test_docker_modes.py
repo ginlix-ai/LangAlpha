@@ -1,7 +1,7 @@
 """Docker-specific integration tests for tar vs bind-mount modes.
 
 Requires Docker daemon running + langalpha-sandbox:latest image.
-Run: SANDBOX_TEST_PROVIDER=docker uv run pytest tests/integration/sandbox/test_docker_modes.py -v
+Run: SANDBOX_TEST_PROVIDER=docker uv run pytest tests/integration/sandbox/providers/test_docker_modes.py -m integration -v
 """
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ from harness.core.sandbox.providers.docker import DockerProvider, DockerRuntime
 from harness.core.sandbox.runtime import RuntimeState
 
 pytestmark = [
-    pytest.mark.asyncio,
+    pytest.mark.integration,
+    # The fixtures' Docker client lives on the class's loop.
+    pytest.mark.asyncio(loop_scope="class"),
     pytest.mark.skipif(
         "docker" not in os.getenv(
             "SANDBOX_TEST_PROVIDERS",
@@ -113,6 +115,8 @@ class TestBindMountMode:
     @pytest_asyncio.fixture(scope="class", loop_scope="class")
     async def runtime_and_dir(self, tmp_path_factory):
         host_dir = str(tmp_path_factory.mktemp("bind_sandbox"))
+        # The image's user is not this one, and pytest's folders are private.
+        os.chmod(host_dir, 0o777)
         provider = DockerProvider(DockerConfig(
             image=os.environ.get("DOCKER_SANDBOX_IMAGE", "langalpha-sandbox:latest"),
             dev_mode=True,

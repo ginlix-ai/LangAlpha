@@ -1157,9 +1157,6 @@ class MCPConfig(BaseModel):
     """
 
     servers: list[MCPServerConfig] = Field(default_factory=list)
-    tool_discovery_enabled: bool = True
-    lazy_load: bool = True
-    cache_duration: int | None = None
     tool_exposure_mode: ToolExposureMode = "summary"
     # Networks (CIDR) where the relay, and discovery, may dial a built-in
     # that sets ``relay``, over http as well as https. Anywhere else it dials public addresses only, over

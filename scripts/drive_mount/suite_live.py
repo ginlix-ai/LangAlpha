@@ -26,9 +26,23 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from checks import Results, case
-from fixtures import PRIVATE, TOP, USER, Env, Failure, as_user, drop_caches, log, sh, wait_for
+from fixtures import (
+    DATA,
+    PRIVATE,
+    TOP,
+    USER,
+    Env,
+    Failure,
+    as_user,
+    daemon_ops,
+    data_sha,
+    drop_caches,
+    hash_as_user,
+    log,
+    sh,
+    wait_for,
+)
 
-DATA = "/var/tmp/drive_large/data"
 PYLIB = "/var/tmp/drive_large/pylib"
 DIR = "mtlive"
 MiB = 1 << 20
@@ -39,11 +53,6 @@ CALLS = {"save": "call-mtlive-save", "over": "call-mtlive-over", "room": "call-m
 PARQUET = "live.parquet"
 #: What DuckDB answers over ``live.parquet``: count(*), sum(g).
 PARQUET_ANSWER = [84000000, 41958000000]
-
-
-def _sha(name: str) -> str:
-    with open(f"{DATA}/{name}.sha256") as f:
-        return f.read().split()[0]
 
 
 def _hwm_mb(pid: int | None) -> float:
@@ -67,10 +76,6 @@ def _cpu_s(pid: int | None) -> float:
         return 0.0
 
 
-def _ops(env: Env) -> dict:
-    return (env.mount.status() or {}).get("ops") or {}
-
-
 def _restart(env: Env, settings: dict | None = None) -> None:
     """A daemon with an empty store, so reads go to the network."""
     env.mount.stop()
@@ -85,7 +90,7 @@ def _upload(env: Env, rel: str, local: str) -> dict:
     """A file put on the Drive from elsewhere, through the person's uploads
     routes on the relay: the entry it became."""
     size = os.path.getsize(local)
-    sha = _sha(os.path.basename(local))
+    sha = data_sha(os.path.basename(local))
     status, data = env.server._rest("POST", "uploads", json_body={
         "path": rel, "size": size, "sha256": sha, "route": "relay"})
     begun = json.loads(data or b"{}")
@@ -136,19 +141,6 @@ def _user_py(code: str, env: dict | None = None) -> subprocess.Popen:
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
-def _hash_as_user(path: str, delay: float = 0.0, chunk: int = 4 * MiB) -> subprocess.Popen:
-    return _user_py(
-        "import hashlib,time\n"
-        "h=hashlib.sha256()\n"
-        "try:\n"
-        f"  with open({path!r},'rb') as f:\n"
-        f"    while b:=f.read({chunk}):\n"
-        f"      h.update(b); time.sleep({delay})\n"
-        "  print(h.hexdigest())\n"
-        "except OSError as e:\n"
-        "  print('error', e.errno)\n")
-
-
 def _ranges(path: str, local: str, count: int, size: int, seed: int, lo: int = 0) -> subprocess.Popen:
     """``count`` reads of ``size`` bytes at random offsets from ``lo``, each
     checked against the same range of the local copy: prints the mismatches."""
@@ -177,7 +169,7 @@ def save_in_parts(r: Results, env: Env) -> None:
     p = as_user(f"cp {local} {TOP}/{rel}", env={"LIVEFS_CALL_ID": CALLS["save"]}, settle=False, check=False)
     copied = time.monotonic() - t0
     r.pin("the 2 GB copy into the mount ends without error", p.returncode == 0, p.stderr[-200:])
-    want = _sha(PARQUET)
+    want = data_sha(PARQUET)
     peak = {"mb": 0.0}
     done = threading.Event()
 
@@ -191,7 +183,7 @@ def save_in_parts(r: Results, env: Env) -> None:
     done.set()
     watcher.join()
     took = time.monotonic() - t0
-    ops = _ops(env)
+    ops = daemon_ops(env)
     r.pin("the server holds the file under its own sha256", bool(landed), f"{_server_sha(env, rel)}")
     r.pin("the daemon's memory stayed small while it saved", 0 < peak["mb"] < 400, f"peak {peak['mb']:.0f} MB")
     size = os.path.getsize(local)
@@ -214,7 +206,7 @@ def resume_after_a_crash(r: Results, env: Env) -> None:
         want = hashlib.file_digest(f, "sha256").hexdigest()
     _restart(env)
     as_user(f"cp {local} {TOP}/{rel}", env={"LIVEFS_CALL_ID": CALLS["save"]}, settle=False, check=False)
-    sent = wait_for(lambda: _ops(env).get("upload_relay_bytes", 0) + _ops(env).get("upload_direct_bytes", 0)
+    sent = wait_for(lambda: daemon_ops(env).get("upload_relay_bytes", 0) + daemon_ops(env).get("upload_direct_bytes", 0)
                     >= 128 * MiB, 600, 0.5)
     # A crash, not a stop: a stopped daemon finishes the saves under way.
     sh(["kill", "-9", str(env.mount.pid())])
@@ -222,7 +214,7 @@ def resume_after_a_crash(r: Results, env: Env) -> None:
     env.mount.stop()
     env.mount.start({"warm": False}, wait_ready=True)
     landed = wait_for(lambda: _server_sha(env, rel) == want, 1200, 2.0)
-    ops = _ops(env)
+    ops = daemon_ops(env)
     r.pin("a save cut off by a crash lands after the restart", bool(sent) and bool(landed),
           f"sent before {bool(sent)}, server {_server_sha(env, rel)}")
     r.pin("the restarted save sent only the parts not held", ops.get("upload_parts_held", 0) >= 8,
@@ -242,7 +234,7 @@ def over_allowance_not_saved(r: Results, env: Env) -> None:
     r.pin("a save over the allowance is refused and not kept", p.returncode == 0 and bool(gone) and _server_sha(env, rel) is None,
           f"settled {json.dumps(settled)[:300]}, refused {gone}")
     env.report.setdefault("live", {})["over"] = {"settled": settled, "ops": {
-        k: v for k, v in _ops(env).items() if "refus" in k or k.startswith("upload")}}
+        k: v for k, v in daemon_ops(env).items() if "refus" in k or k.startswith("upload")}}
 
 
 @case("live")
@@ -320,10 +312,10 @@ def _read_checks(r: Results, env: Env, label: str) -> None:
     r.pin(f"{label}: 200 random 1 MiB ranges match the file", bad == "0", bad[-200:])
     drop_caches()
     t0 = time.monotonic()
-    out = _hash_as_user(path).communicate(timeout=3600)[0].strip()
+    out = hash_as_user(path).communicate(timeout=3600)[0].strip()
     whole = time.monotonic() - t0
     size = os.path.getsize(local)
-    r.pin(f"{label}: the 2 GB file read whole is right", out == _sha(PARQUET), f"{out[:24]} in {whole:.0f}s")
+    r.pin(f"{label}: the 2 GB file read whole is right", out == data_sha(PARQUET), f"{out[:24]} in {whole:.0f}s")
     drop_caches()
     t0 = time.monotonic()
     duck = _user_py(
@@ -336,7 +328,7 @@ def _read_checks(r: Results, env: Env, label: str) -> None:
     except (ValueError, IndexError):
         answer = duck[-300:]
     r.pin(f"{label}: DuckDB over the file answers right", answer == PARQUET_ANSWER, str(answer))
-    ops = _ops(env)
+    ops = daemon_ops(env)
     r.pin(f"{label}: the bytes came by the {label} route", _route(ops) == label, f"route {_route(ops)}")
     env.report.setdefault("live", {})[label] = {
         "route": _route(ops), "ranges_s": round(ranged, 1), "whole_s": round(whole, 1),
@@ -366,21 +358,21 @@ def replaced_while_reading(r: Results, env: Env) -> None:
     path = f"{TOP}/{rel}"
     r.pin("v1 shows on the mount", _shown(rel, os.path.getsize(f"{DATA}/v1.bin")))
     drop_caches()
-    slow = _hash_as_user(path, delay=0.4)  # 64 chunks: about 26 s
+    slow = hash_as_user(path, delay=0.4)  # 64 chunks: about 26 s
     time.sleep(3)
     replaced_at = time.monotonic()
     _upload(env, rel, f"{DATA}/v2.bin")
-    r.pin("the server took v2 at once", _server_sha(env, rel) == _sha("v2.bin"),
+    r.pin("the server took v2 at once", _server_sha(env, rel) == data_sha("v2.bin"),
           f"{time.monotonic() - replaced_at:.1f}s")
-    seen = wait_for(lambda: _ops(env).get("pin_held_read", 0) > 0, 30, 0.5)
-    joined = _hash_as_user(path)
+    seen = wait_for(lambda: daemon_ops(env).get("pin_held_read", 0) > 0, 30, 0.5)
+    joined = hash_as_user(path)
     first, second = slow.communicate(timeout=600)[0].strip(), joined.communicate(timeout=600)[0].strip()
-    r.pin("the reader partway through got v1 whole", first == _sha("v1.bin"), first[:40])
-    r.pin("a reader starting meanwhile got v1 too", second == _sha("v1.bin"), f"{second[:40]} held {bool(seen)}")
+    r.pin("the reader partway through got v1 whole", first == data_sha("v1.bin"), first[:40])
+    r.pin("a reader starting meanwhile got v1 too", second == data_sha("v1.bin"), f"{second[:40]} held {bool(seen)}")
     t0 = time.monotonic()
-    shown = wait_for(lambda: _hash_as_user(path).communicate()[0].strip() == _sha("v2.bin"), 400, 5.0)
+    shown = wait_for(lambda: hash_as_user(path).communicate()[0].strip() == data_sha("v2.bin"), 400, 5.0)
     r.pin("once they were done v2 shows", bool(shown), f"after {time.monotonic() - t0:.0f}s; "
-          + json.dumps({k: v for k, v in _ops(env).items() if k.startswith("pin_")}))
+          + json.dumps({k: v for k, v in daemon_ops(env).items() if k.startswith("pin_")}))
 
 
 @case("live")
@@ -394,15 +386,15 @@ def append_while_a_reader_holds_the_old_version(r: Results, env: Env) -> None:
     path = f"{TOP}/{rel}"
     r.pin("held: v1 shows on the mount", _shown(rel, os.path.getsize(f"{DATA}/v1.bin")))
     drop_caches()
-    slow = _hash_as_user(path, delay=0.4)
+    slow = hash_as_user(path, delay=0.4)
     time.sleep(3)
     _upload(env, rel, f"{DATA}/v2.bin")
-    held = wait_for(lambda: _ops(env).get("pin_held_read", 0) > 0, 30, 0.5)
+    held = wait_for(lambda: daemon_ops(env).get("pin_held_read", 0) > 0, 30, 0.5)
     p = as_user(f"echo tail >> {path}", env={"LIVEFS_CALL_ID": CALLS["held"]}, check=False)
     settled = env.mount.run("drive-settle", "--call", CALLS["held"])
     first = slow.communicate(timeout=600)[0].strip()
-    r.pin("held: the reader partway through got v1 whole", first == _sha("v1.bin") and bool(held), first[:40])
-    r.pin("held: the server still holds v2, not v1 with the append", _server_sha(env, rel) == _sha("v2.bin"),
+    r.pin("held: the reader partway through got v1 whole", first == data_sha("v1.bin") and bool(held), first[:40])
+    r.pin("held: the server still holds v2, not v1 with the append", _server_sha(env, rel) == data_sha("v2.bin"),
           f"server {_server_sha(env, rel)}; append {p.returncode} {p.stderr[-200:]}")
     env.report.setdefault("live", {})["held_append"] = {"settled": settled, "append_rc": p.returncode}
     log(f"  held: collect {CALLS['held']} on the server; settled {json.dumps(settled)[:300]}")
@@ -445,7 +437,7 @@ def a_fresh_2gb_save(r: Results, env: Env) -> None:
     landed = wait_for(lambda: _server_sha(env, rel) == want, 2400, 3.0)
     done.set()
     took = time.monotonic() - t0
-    ops = _ops(env)
+    ops = daemon_ops(env)
     sent = ops.get("upload_relay_bytes", 0) + ops.get("upload_direct_bytes", 0)
     r.pin("fresh: the server holds the 2 GiB file under its own sha256", bool(landed))
     r.pin("fresh: every part was sent, and memory stayed small", sent >= 2048 * MiB and 0 < peak["mb"] < 400,
@@ -466,14 +458,14 @@ def a_take_back_keeps_a_newer_edit(r: Results, env: Env) -> None:
     want = _random_file(local, 400)
     _restart(env)
     as_user(f"cp {local} {TOP}/{rel}", env={"LIVEFS_CALL_ID": CALLS["save"]}, settle=False, check=False)
-    completed = wait_for(lambda: _ops(env).get("upload_completed", 0) >= 1, 900, 0.2)
+    completed = wait_for(lambda: daemon_ops(env).get("upload_completed", 0) >= 1, 900, 0.2)
     mv = as_user(f"mv {TOP}/{rel} {TOP}/{moved}", settle=False, check=False)
     landed = wait_for(lambda: _server_sha(env, rel) == want, 120, 0.1)
     edit = b"the person's edit\n"
     env.server.write(rel, edit)
     at_new = wait_for(lambda: _server_sha(env, moved) == want, 900, 2.0)
     time.sleep(5)
-    ops = _ops(env)
+    ops = daemon_ops(env)
     r.pin("m1: the rename during the read-back answers", bool(completed) and mv.returncode == 0, mv.stderr[-200:])
     r.pin("m1: the edit at the old name survives", _server_sha(env, rel) == hashlib.sha256(edit).hexdigest(),
           f"landed first {bool(landed)}, server {_server_sha(env, rel)}")
@@ -487,7 +479,7 @@ def a_take_back_keeps_a_newer_edit(r: Results, env: Env) -> None:
 def a_reader_keeps_the_file_it_opened(r: Results, env: Env) -> None:
     """A reader partway through a large file while it is replaced by a small
     one, or deleted and made again: it reads what it began on."""
-    v1 = _sha("v1.bin")
+    v1 = data_sha("v1.bin")
     for how in ("small", "recreated"):
         rel = f"{DIR}/m2-{how}.bin"
         _upload(env, rel, f"{DATA}/v1.bin")
@@ -495,7 +487,7 @@ def a_reader_keeps_the_file_it_opened(r: Results, env: Env) -> None:
         path = f"{TOP}/{rel}"
         r.pin(f"m2 {how}: v1 shows", _shown(rel, os.path.getsize(f"{DATA}/v1.bin")))
         drop_caches()
-        slow = _hash_as_user(path, delay=0.3)
+        slow = hash_as_user(path, delay=0.3)
         time.sleep(3)
         if how == "recreated":
             env.server._rest("POST", "trash", json_body={"path": rel})
@@ -667,7 +659,7 @@ def descriptors_while_many_large_files_are_read(r: Results, env: Env) -> None:
     during = len(os.listdir(f"/proc/{pid}/fd"))
     alive = os.path.exists(f"/proc/{pid}")
     sh(["prlimit", f"--pid={pid}", f"--nofile={soft}:{soft}"])
-    again = _hash_as_user(f"{TOP}/{DIR}/fd/f000.bin").communicate(timeout=300)[0].strip()
+    again = hash_as_user(f"{TOP}/{DIR}/fd/f000.bin").communicate(timeout=300)[0].strip()
     ok = sum(1 for n in got if n == MiB)
     errors = sorted({n for n in got if n < 0})
     r.pin("fd: the daemon's limit is read", soft.isdigit() or soft == "unlimited", soft)
@@ -706,15 +698,15 @@ def a_reader_served_from_the_page_cache_past_the_idle_time(r: Results, env: Env)
         "  h.update(b); at+=len(b)\n"
         "print(h.hexdigest(), at)\n")
     first = reader.stdout.readline().strip()
-    ops0 = _ops(env).get("read", 0)
+    ops0 = daemon_ops(env).get("read", 0)
     _upload(env, rel, f"{DATA}/v2.bin")
     time.sleep(140)
-    quiet = _ops(env).get("read", 0) - ops0
+    quiet = daemon_ops(env).get("read", 0) - ops0
     out = reader.communicate(timeout=900)[0].strip().split()
     r.pin("pc: the reader read half, then went on from the kernel's cache", first == "half" and quiet < 8,
           f"{quiet} reads reached the daemon in 140 s")
-    r.pin("pc: once its reads reach the daemon again they get v1", out and out[0] == _sha("v1.bin"),
-          " ".join(out)[:80] + "; " + json.dumps({k: v for k, v in _ops(env).items() if k.startswith("pin_")}))
+    r.pin("pc: once its reads reach the daemon again they get v1", out and out[0] == data_sha("v1.bin"),
+          " ".join(out)[:80] + "; " + json.dumps({k: v for k, v in daemon_ops(env).items() if k.startswith("pin_")}))
 
 
 @case("live")
@@ -726,16 +718,16 @@ def one_dropped_put_does_not_send_the_rest_through_the_server(r: Results, env: E
     want = _random_file(local, 600)
     _restart(env)
     as_user(f"cp {local} {TOP}/{rel}", env={"LIVEFS_CALL_ID": CALLS["save"]}, settle=False, check=False)
-    started = wait_for(lambda: _ops(env).get("upload_direct_bytes", 0) >= 128 * MiB, 600, 0.2)
+    started = wait_for(lambda: daemon_ops(env).get("upload_direct_bytes", 0) >= 128 * MiB, 600, 0.2)
     if not started:
-        raise Failure(f"no part went straight to the store: {_ops(env)}")
+        raise Failure(f"no part went straight to the store: {daemon_ops(env)}")
     # Every connection to the store reset for a moment: the PUTs under way fail once.
     rule = ["OUTPUT", "-p", "tcp", "--dport", "443", "-j", "REJECT", "--reject-with", "tcp-reset"]
     cut = sh(["iptables", "-I", *rule])
     time.sleep(1.5)
     sh(["iptables", "-D", *rule])
     landed = wait_for(lambda: _server_sha(env, rel) == want, 1200, 2.0)
-    ops = _ops(env)
+    ops = daemon_ops(env)
     relay, direct = ops.get("upload_relay_bytes", 0), ops.get("upload_direct_bytes", 0)
     r.pin("blip: the file lands", bool(landed))
     failed = sum(v for k, v in ops.items() if k.startswith("upload_put_"))
@@ -767,7 +759,7 @@ def nine_large_saves_beside_the_browsers_uploads(r: Results, env: Env) -> None:
     for rel, (local, _) in files.items():
         as_user(f"cp {local} {TOP}/{rel}", env={"LIVEFS_CALL_ID": CALLS["save"]}, settle=False, check=False)
     landed = wait_for(lambda: all(_server_sha(env, rel) == want for rel, (_, want) in files.items()), 1200, 3.0)
-    ops = _ops(env)
+    ops = daemon_ops(env)
     missing = [rel for rel, (_, want) in files.items() if _server_sha(env, rel) != want]
     for upload in held:
         env.server._rest("DELETE", f"uploads/{upload}")

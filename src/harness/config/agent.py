@@ -854,8 +854,6 @@ class AgentConfig(BaseModel):
         # Create MCP config
         mcp_config = MCPConfig(
             servers=mcp_servers or [],
-            tool_discovery_enabled=kwargs.pop("tool_discovery_enabled", True),
-            lazy_load=kwargs.pop("lazy_load", True),
             tool_exposure_mode=kwargs.pop("tool_exposure_mode", "summary"),
         )
 

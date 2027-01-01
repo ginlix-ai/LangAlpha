@@ -31,8 +31,7 @@ rows, numbers a chart's layers past the ``earlier-annotations`` ones it
 already has, and deletes a chart's annotation rows only once its layers are
 written. During a rolling deploy a worker of the previous build can still
 write annotation rows after this commits; the server's reads skip them (a
-layer id has no ``_``), and a later migration sweeps them by calling
-``convert_legacy`` again.
+layer id has no ``_``), and nothing converts them afterwards.
 
 Rollback: ``alembic downgrade 116``; it changes nothing, and it is lossy for
 the legacy drawings: their annotation rows are not restored, and the previous

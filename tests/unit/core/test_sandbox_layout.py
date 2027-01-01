@@ -1178,8 +1178,6 @@ class TestGeneratedFrontendModule:
             # Root directories an earlier layout owned. A sandbox reused
             # across its migration still has them, so the file panel filters
             # on them by name.
-            "export const LEGACY_ROOT_TOOLS_DIR = 'tools';",
-            "export const LEGACY_ROOT_CODE_DIR = 'code';",
             "export const LEGACY_ROOT_DIRS = [\n  'code',\n  'tools',\n] as const;",
         ):
             assert literal in text, literal
