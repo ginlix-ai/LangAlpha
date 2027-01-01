@@ -315,7 +315,7 @@ def _qualify_file_paths(
     return _map_outside_code(text, lambda prose: _MD_LINK_RE.sub(_rewrite, prose))
 
 
-def _parse_sse_string(raw: str) -> tuple[str, dict] | None:
+def parse_sse_string(raw: str) -> tuple[str, dict] | None:
     """Parse a raw SSE string into (event_type, data_dict).
 
     Raw SSE format: "id: 42\\nevent: message_chunk\\ndata: {...}\\n\\n"
@@ -607,7 +607,7 @@ async def _extract_from_redis(thread_id: str, run_id: str) -> str:
             raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else raw
         except UnicodeDecodeError:
             continue
-        parsed = _parse_sse_string(raw_str)
+        parsed = parse_sse_string(raw_str)
         if parsed is None:
             continue
         event_type, data = parsed

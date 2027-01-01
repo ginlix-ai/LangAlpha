@@ -671,6 +671,17 @@ async def test_a_refusal_quoting_the_key_alone_is_scrubbed_wherever_it_was_sent(
     )
 
 
+def test_a_refusal_holding_a_unicode_line_break_is_read_whole():
+    import json
+
+    from src.server.services.mcp_probe import _handshake_refusal
+
+    message = "key expired\u2028renew it"
+    error = json.dumps({"error": {"code": -32001, "message": message}}, ensure_ascii=False)
+
+    assert _handshake_refusal(f"event: message\r\ndata: {error}\r\n\r\n".encode()) == message
+
+
 def test_a_real_handshake_reply_is_not_a_refusal():
     from src.server.services.mcp_probe import _handshake_refusal
 

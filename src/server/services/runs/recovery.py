@@ -22,7 +22,6 @@ keeps its locks until the database gives its sessions up.
 """
 
 import asyncio
-import json
 import logging
 import random
 from datetime import datetime, timedelta, timezone
@@ -35,6 +34,7 @@ from src.server.database.runs import subagent_runs as sr_db
 from src.server.database.runs import lifecycle as tl_db
 from src.server.services.answer_model import ReplyModel, reply_model_fields
 from src.server.services.runs import fence_presence
+from src.server.services.thread_output import parse_sse_string
 
 logger = logging.getLogger(__name__)
 
@@ -836,26 +836,13 @@ class RecoveryScanner:
     def _parse_wire_frame(wire: Any) -> Optional[Tuple[str, Dict[str, Any]]]:
         if wire is None:
             return None
-        try:
-            text = (
-                wire.decode("utf-8", errors="replace")
-                if isinstance(wire, (bytes, bytearray))
-                else str(wire)
-            )
-            event_type: Optional[str] = None
-            data: Optional[Dict[str, Any]] = None
-            for line in text.splitlines():
-                if event_type is None and line.startswith("event: "):
-                    event_type = line[7:].strip()
-                elif data is None and line.startswith("data: "):
-                    parsed = json.loads(line[6:])
-                    if isinstance(parsed, dict):
-                        data = parsed
-            if event_type and data is not None:
-                return event_type, data
-        except Exception:
-            return None
-        return None
+        text = (
+            wire.decode("utf-8", errors="replace")
+            if isinstance(wire, (bytes, bytearray))
+            else str(wire)
+        )
+        frame = parse_sse_string(text)
+        return frame if frame and isinstance(frame[1], dict) else None
 
     # ------------------------------------------------------------ legacy heal
 

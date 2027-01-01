@@ -344,7 +344,7 @@ def test_every_organization_feature_is_granted_by_the_organization():
 def test_what_is_read_moves_the_contract_version():
     assert ACCOUNT_CONTRACT in READABLE, (
         f"ACCOUNT_CONTRACT is {ACCOUNT_CONTRACT} but no shape is pinned for it: "
-        "add READABLE[{ACCOUNT_CONTRACT}] with what this version reads"
+        f"add READABLE[{ACCOUNT_CONTRACT}] with what this version reads"
     )
     assert _readable_now() == READABLE[ACCOUNT_CONTRACT], (
         "What langalpha reads from the account changed (a block, a policy key "

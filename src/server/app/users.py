@@ -16,7 +16,7 @@ from src.llms.preferences import (
     validate_tuning,
 )
 from src.utils.refusals import refused
-from src.utils.storage import get_public_url, upload_bytes
+from src.utils.storage import MAX_UPLOAD_SIZE, get_public_url, upload_bytes
 
 from src.server.auth.jwt_bearer import get_current_auth_info, AuthInfo
 from src.server.database.onboarding_progress import (
@@ -75,6 +75,7 @@ from src.server.models.user import (
     UserUpdate,
     UserWithPreferencesResponse,
 )
+from src.server.utils.uploads import read_capped
 from src.server.utils.api import (
     AnyStateServiceUserId,
     AnyStateUserId,
@@ -1017,7 +1018,7 @@ async def upload_avatar(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=f"Invalid file type: {file.content_type}")
 
-    content = await file.read()
+    content = await read_capped(file, MAX_UPLOAD_SIZE)
 
     # Generate R2 key: avatars/{user_id}.{ext}
     ext = file.filename.split(".")[-1] if file.filename and "." in file.filename else "png"

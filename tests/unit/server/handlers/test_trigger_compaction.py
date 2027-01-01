@@ -1059,6 +1059,32 @@ class TestMutationFence:
         assert runner.released == [("thread-1", "compact")]
 
     @pytest.mark.asyncio
+    async def test_an_offload_failure_is_answered_without_the_credentials_its_text_carried(self, base_config):
+        from fastapi import HTTPException
+
+        from src.server.handlers.thread_maintenance import trigger_offload
+
+        failure = ConnectionError(
+            "no route to https://u:hunter2@store.test/blob?X-Amz-Signature=deadbeefcafe"
+        )
+        with (
+            patch("src.server.runtime.agent_config", base_config),
+            patch(f"{HANDLER}._thread_agent", new=_stub_thread_agent()),
+            patch(
+                "harness.agent.middleware.compaction.offload_tool_args",
+                new=AsyncMock(side_effect=failure),
+            ),
+            patch(RUNNER_GET_INSTANCE, return_value=_fake_runner()),
+            pytest.raises(HTTPException) as caught,
+        ):
+            await trigger_offload("thread-1")
+
+        assert caught.value.status_code == 500
+        assert caught.value.detail.startswith("Failed to trigger offload: no route to https://")
+        assert "hunter2" not in caught.value.detail
+        assert "deadbeefcafe" not in caught.value.detail
+
+    @pytest.mark.asyncio
     async def test_compact_cancelled_surfaces_clean_http(self, base_config):
         """A user Stop (/cancel → runner.request_stop) cancels this request
         task, often mid model call. ``CancelledError`` is a

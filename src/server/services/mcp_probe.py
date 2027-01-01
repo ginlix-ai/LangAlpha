@@ -43,6 +43,7 @@ from src.server.models.mcp_server import (
     ProbeTool,
     ProbeVerdict,
 )
+from src.server.services.egress.jsonrpc import messages
 from src.server.services.mcp_identity import bounded_identity
 from src.server.services.mcp_oauth.http import (
     DISCOVERY_MAX_BYTES,
@@ -505,17 +506,7 @@ def _handshake_refusal(body: bytes) -> str | None:
     handshake reply or anything unreadable. Uncapped, since the message may
     quote the key it refused: ``probe_remote_server`` caps after the scrub.
     """
-    text = body[:8192].decode("utf-8", errors="replace")
-    candidates = [text]
-    # An SSE answer carries the message on its data lines.
-    candidates += [
-        line[5:].strip() for line in text.splitlines() if line.startswith("data:")
-    ]
-    for candidate in candidates:
-        try:
-            message = json.loads(candidate)
-        except ValueError:
-            continue
+    for message in messages(body[:8192]):
         if not isinstance(message, dict):
             continue
         error = message.get("error")
@@ -553,6 +544,7 @@ async def probe_remote_server(
     headers: Mapping[str, str] | None = None,
     *,
     timeout_s: float = DISCOVERY_TIMEOUT_S,
+    deadline: float | None = None,
     credential: bool | None = None,
     vault_values: Iterable[str] = (),
 ) -> ProbeOutcome:
@@ -560,6 +552,8 @@ async def probe_remote_server(
 
     Never raises: every failure is an outcome with an ``error`` a user can
     read and an ``auth`` verdict as far as the wire allowed one.
+    ``deadline``, in the event loop's time, is where ``timeout_s`` ends for a
+    caller that had spent part of it already; None starts it here.
     ``credential`` is ``sends_credential`` of the headers as configured, for a
     caller that resolved vault refs out of them; None reads the headers given.
     ``vault_values`` are what those refs resolved to, which the headers alone
@@ -575,7 +569,7 @@ async def probe_remote_server(
         credential = sends_credential(sent)
     secrets = sent_secrets(url, sent, vault_values)
     outcome = await _probe(
-        url, sent, credential=credential, timeout_s=timeout_s, secrets=secrets
+        url, sent, credential=credential, timeout_s=timeout_s, deadline=deadline, secrets=secrets
     )
     return replace(
         outcome,
@@ -607,16 +601,21 @@ async def bounded_probe(
     The wait for the gate is inside the budget, not before it: a fan-out that
     fills the ceiling is exactly when a caller's deadline matters, and a queue
     outside it made ``timeout_s`` a promise about the network alone while the
-    request hung for as long as the queue took.
+    request hung for as long as the queue took. Past the gate the probe keeps
+    the same deadline itself: one that cut it off from out here would lose why
+    its first dial failed.
     """
     try:
-        async with asyncio.timeout(timeout_s):
+        async with asyncio.timeout(timeout_s) as budget:
             async with _background_lane if background else contextlib.nullcontext():
                 async with _gate:
+                    deadline = budget.when()
+                    budget.reschedule(None)
                     return await probe_remote_server(
                         url,
                         headers,
                         timeout_s=timeout_s,
+                        deadline=deadline,
                         credential=credential,
                         vault_values=vault_values,
                     )
@@ -694,6 +693,7 @@ async def _probe(
     credential: bool,
     timeout_s: float,
     secrets: tuple[str, ...],
+    deadline: float | None = None,
 ) -> ProbeOutcome:
     from harness.core.mcp_schema import client_identity, list_all_tools
     from src.server.services.mcp_app_meta import apps_extension
@@ -702,8 +702,10 @@ async def _probe(
     # The first attempt's failure, when it never connected and a second one
     # is under way: the reason to report if that one runs out of budget.
     unconnected: BaseException | None = None
+    if deadline is None:
+        deadline = asyncio.get_running_loop().time() + timeout_s
     try:
-        async with asyncio.timeout(timeout_s):
+        async with asyncio.timeout_at(deadline):
             # Pinned inside the deadline, not before it: pinning resolves DNS
             # through an unbounded getaddrinfo, and a stalling resolver is the
             # one way a probe outruns the budget its caller was promised.

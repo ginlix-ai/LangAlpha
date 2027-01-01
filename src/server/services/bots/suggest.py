@@ -256,7 +256,7 @@ async def pooled_bot_names(
     pool = STYLE_POOLS[style]
     drawn = secrets.SystemRandom().sample(pool, len(pool))
     # A name the person already uses comes last, numbered only if needed.
-    drawn.sort(key=lambda name: name.lower() in taken)
+    drawn.sort(key=lambda name: whole_handle_from(name) in taken)
     names = [_SuggestedName(name=name, handle=name.lower()) for name in drawn]
     return BotSuggestOut(suggestions=checked_suggestions(names, taken, avoid))
 

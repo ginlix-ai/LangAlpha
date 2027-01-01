@@ -649,23 +649,30 @@ async def users_with_feature_override(key: str) -> list[str]:
 
 async def invalidate_user_prefs_cache(user_id: str) -> None:
     """Delete the cached ``get_user_preferences`` result so the next call hits the DB."""
+    await _invalidate(_user_prefs_cache_keys(user_id), _USER_PREFS_TTL, "preferences", user_id)
+
+
+async def _invalidate(keys: tuple[str, str], ttl: int, what: str, user_id: str) -> None:
+    """Delete a cache entry and advance its generation, so no read a save
+    overtook can put it back. Asks twice; a second failure is logged, not
+    raised, since the write it follows has committed."""
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
     if not cache.enabled or not cache.client:
         return
-    key, epoch_key = _user_prefs_cache_keys(user_id)
-    # A lost reply can mean the first bump committed. Advancing twice is
-    # safe: readers only check whether the generation is unchanged.
+    key, epoch_key = keys
     for attempt in range(2):
         try:
-            await cache.bump(epoch_key, _USER_PREFS_TTL, also_delete=(key,))
+            # A lost reply can mean the first bump committed. Advancing twice is
+            # safe: readers only check whether the generation is unchanged.
+            await cache.bump(epoch_key, ttl, also_delete=(key,))
             return
         except Exception as exc:
             if attempt:
                 logger.error(
-                    "Failed to invalidate preferences after two attempts for user_id=%s (%s)",
-                    user_id, type(exc).__name__,
+                    "Failed to invalidate %s after two attempts for user_id=%s (%s)",
+                    what, user_id, type(exc).__name__,
                 )
 
 
@@ -1039,8 +1046,10 @@ _USER_PROFILE_TTL = 86400  # 24h, kept fresh by explicit invalidation
 _USER_PROFILE_SHAPE = 2
 
 
-def _user_profile_cache_key(user_id: str) -> str:
-    return f"user_profile_prompt:v{_USER_PROFILE_SHAPE}:{user_id}"
+def _user_profile_cache_keys(user_id: str) -> tuple[str, str]:
+    """The entry and the generation that fences its fill. The entry holds the
+    bare profile, which workers of an earlier release read and delete too."""
+    return f"user_profile_prompt:v{_USER_PROFILE_SHAPE}:{user_id}", f"user_profile_epoch:{user_id}"
 
 
 async def get_user_profile_for_prompt(user_id: str) -> Optional[Dict[str, Any]]:
@@ -1050,21 +1059,19 @@ async def get_user_profile_for_prompt(user_id: str) -> Optional[Dict[str, Any]]:
     Returns None on DB error; callers silently omit the profile block.
     """
     import json as _json
+    from src.utils.cache.redis_cache import get_cache_client
 
-    cache_key = _user_profile_cache_key(user_id)
-    try:
-        from src.utils.cache.redis_cache import get_cache_client
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            try:
-                cached = await cache.client.get(cache_key)
-                if cached is not None:
-                    return _json.loads(cached) if cached != b"null" else None
-            except Exception:
-                pass
-    except Exception:
-        cache = None
+    cache_key, epoch_key = _user_profile_cache_keys(user_id)
+    cache = get_cache_client()
+    epoch = None
+    if cache.enabled and cache.client:
+        try:
+            cached, generation = await cache.client.mget([cache_key, epoch_key])
+            epoch = int(generation or 0)
+            if cached is not None:
+                return _json.loads(cached)
+        except Exception:
+            pass  # Without a generation, read Postgres but skip the cache fill.
 
     profile = None
     try:
@@ -1086,29 +1093,17 @@ async def get_user_profile_for_prompt(user_id: str) -> Optional[Dict[str, Any]]:
         logger.warning(f"Failed to fetch user profile for {user_id}: {e}")
         return None
 
-    if cache and cache.enabled and cache.client:
-        try:
-            await cache.client.set(
-                cache_key,
-                _json.dumps(profile) if profile else b"null",
-                ex=_USER_PROFILE_TTL,
-            )
-        except Exception:
-            pass
-
+    if epoch is not None:
+        await cache.set_many_fenced(
+            [(cache_key, profile, _USER_PROFILE_TTL)],
+            counter=(epoch_key, epoch, _USER_PROFILE_TTL),
+        )
     return profile
 
 
 async def invalidate_user_profile_cache(user_id: str) -> None:
     """Delete the cached ``get_user_profile_for_prompt`` result."""
-    try:
-        from src.utils.cache.redis_cache import get_cache_client
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            await cache.client.delete(_user_profile_cache_key(user_id))
-    except Exception:
-        pass
+    await _invalidate(_user_profile_cache_keys(user_id), _USER_PROFILE_TTL, "profile", user_id)
 
 
 async def names_of(user_ids: list[str]) -> dict[str, Optional[str]]:

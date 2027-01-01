@@ -46,6 +46,7 @@ from src.server.utils.checkpoint_helpers import (
     turn_base_checkpoint_id,
     update_at_commit,
 )
+from src.utils.error_text import sanitize_error_text
 
 # The process handles the lifespan sets at startup
 from src.server import runtime
@@ -708,8 +709,6 @@ async def trigger_compaction(
         # CancelledError (user Stop / client disconnect) is handled by the
         # @cancellation_as_http wrapper, which sees it after the mutation
         # fence releases.
-        from src.utils.error_text import sanitize_error_text
-
         logger.exception(f"Error triggering compaction for thread {thread_id}: {e}")
         raise HTTPException(
             status_code=500, detail=f"Failed to trigger compaction: {sanitize_error_text(str(e))}"
@@ -837,7 +836,7 @@ async def trigger_offload(thread_id: str, *, user_id: str | None = None) -> dict
         # fence releases.
         logger.exception(f"Error triggering offload for thread {thread_id}: {e}")
         raise HTTPException(
-            status_code=500, detail=f"Failed to trigger offload: {str(e)}"
+            status_code=500, detail=f"Failed to trigger offload: {sanitize_error_text(str(e))}"
         )
 
 

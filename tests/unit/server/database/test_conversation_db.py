@@ -687,7 +687,8 @@ async def test_get_latest_turn_index_read_failure_is_none(mock_db_connection, mo
 
     mock_cursor.execute.side_effect = RuntimeError("connection lost")
 
-    assert await get_latest_turn_index("t-1") is None
+    assert await get_latest_turn_index("11111111-1111-1111-1111-111111111111") is None
+    mock_cursor.execute.assert_awaited_once()
 
 
 # ===========================================================================

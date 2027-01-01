@@ -514,6 +514,17 @@ async def test_a_redraw_from_a_fixed_list_skips_shown_names_until_it_runs_out(st
 
 
 @pytest.mark.asyncio
+async def test_a_name_in_use_is_drawn_last_from_a_fixed_list_whatever_its_length():
+    pool = suggest.STYLE_POOLS["role"]
+    taken = {suggest.whole_handle_from(name) for name in pool[:-3]}
+    assert "deal-tracker" in taken
+    with patch.object(suggest.bots_db, "list_handles", AsyncMock(return_value=taken)):
+        out = await suggest.pooled_bot_names(USER, style="role")
+
+    assert {s.name for s in out.suggestions} == set(pool[-3:])
+
+
+@pytest.mark.asyncio
 async def test_a_note_with_no_description_asks_the_model_with_no_workspaces():
     llm = SimpleNamespace(
         complete=AsyncMock(

@@ -36,6 +36,7 @@ from fastapi import HTTPException
 from src.server.contracts.run_times import epoch_ms
 from src.server.services.shared_workspaces.access import ThreadWatch
 from src.server.services.thread_control_stream import control_stream_key
+from src.server.utils.pg_sanitize import normalize_uuid
 from src.utils.cache.redis_cache import get_cache_client, is_pool_exhaustion
 from src.utils.cache import stream_pool
 
@@ -88,6 +89,11 @@ _PROBE_MIN_INTERVAL_S = 5.0
 # Must exceed the rescan interval so a run that both spawned and settled
 # between rescans is seen at least once.
 _RECENT_TERMINAL_SEED_S = 60
+# First wait before asking the ledger again for a cursor whose lookup failed,
+# doubled up to the rescan interval while it stays unreadable, and how many
+# are asked about at once: each holds a pooled connection.
+_LOOKUP_RETRY_S = 2.0
+_LOOKUPS_AT_ONCE = 4
 # Clock slack between the app's attach moment and Postgres finalized_at.
 _ATTACH_GRACE_S = 5
 # Abuse bound on the client-declared ?since_age_s knowledge-horizon lag.
@@ -202,6 +208,10 @@ class _RunChan:
     @property
     def name(self) -> str:
         return f"run:{self.run_id}"
+
+
+def _unknown_run_frame(run_id: str) -> str:
+    return _control("chan_close", {"chan": f"run:{run_id}", "reason": "unknown_run"})
 
 
 def _run_stream_key(thread_id: str, chan_lane: str, run_id: str) -> bytes:
@@ -427,7 +437,11 @@ async def _resolve_lane(
     thread_id: str, run_id: str
 ) -> Optional[tuple[str, Optional[float]]]:
     """(lane, started_ms) for a client-cursor run the seed didn't cover
-    (settled runs)."""
+    (settled runs), None when the thread has no such run.
+
+    Raises on a failed read: the client forgets a run it is told is unknown."""
+    if normalize_uuid(run_id) != run_id:
+        return None  # not as the server writes an id, and may fail every read
     try:
         from src.server.database.runs import subagent_runs as sr_db
 
@@ -443,6 +457,7 @@ async def _resolve_lane(
         logger.warning(
             "[mux2] lane resolve failed for %s", run_id, exc_info=True
         )
+        raise
     return None
 
 
@@ -524,22 +539,29 @@ async def stream_thread_mux_v2(
             "[mux2] control snapshot failed for %s", thread_id, exc_info=True
         )
 
-    def _open(
-        run_id: str,
-        lane: str,
-        cursor: bytes,
-        started_ms: Optional[float] = None,
+    def _chan(
+        run_id: str, lane: str, cursor: bytes, started_ms: Optional[float]
     ) -> _RunChan:
-        chan = _RunChan(
+        return _RunChan(
             run_id=run_id,
             lane=lane,
             stream_key=_run_stream_key(thread_id, lane, run_id),
             cursor=cursor,
             started_ms=started_ms,
         )
-        channels[run_id] = chan
+
+    def _register(chan: _RunChan) -> _RunChan:
+        channels[chan.run_id] = chan
         new_chan_evt.set()
         return chan
+
+    def _open(
+        run_id: str,
+        lane: str,
+        cursor: bytes,
+        started_ms: Optional[float] = None,
+    ) -> _RunChan:
+        return _register(_chan(run_id, lane, cursor, started_ms))
 
     def _chan_open_frame(chan: _RunChan, mode: str) -> str:
         payload: dict = {"chan": chan.name, "lane": chan.lane, "mode": mode}
@@ -552,24 +574,63 @@ async def stream_thread_mux_v2(
             "chan_close", {"chan": chan.name, "reason": reason, **extra}
         )
 
+    async def _check_head(chan: _RunChan) -> list[str]:
+        """Closes a resumed channel whose cursor can't be read on from, and
+        returns the frames that say so.
+
+        On an immutable stream the head is the run's first frame forever, so
+        head > cursor means entries at or below a once-real cursor were lost
+        externally (expiry): resync, never gap-and-continue. An absent stream
+        with a terminal row aged out after its grace window: close, replay owns
+        the transcript."""
+        try:
+            head = await cache.client.xrange(chan.stream_key, count=1)
+        except Exception:
+            return []  # transient: the pump reads onward
+        if not head:
+            close = await _run_row_close(chan.run_id, chan.lane)
+            if close is None:
+                return []
+            chan.closed = True
+            return [_chan_close_frame(chan, "terminal", **close)]
+        if _entry_after(head[0][0], chan.cursor.decode()):
+            chan.closed = True
+            return [
+                _control("resync_required", {"chan": chan.name}),
+                _chan_close_frame(chan, "resync_required"),
+            ]
+        return []
+
     def _open_count() -> int:
         # The cap bounds concurrent XREAD fan-out, so it counts open channels
         # only: closed ones stay in the map purely as the admission dedup and
-        # must not starve later runs on a long-lived socket.
-        return sum(1 for c in channels.values() if not c.closed)
+        # must not starve later runs on a long-lived socket. An owed cursor
+        # holds a place: the client sends it again beside every open channel,
+        # and a request past the cap is refused.
+        return len(owed) + sum(1 for c in channels.values() if not c.closed)
+
+    def _has(run_id: str) -> bool:
+        return run_id in channels or run_id in owed
 
     # ---- attach ----------------------------------------------------------
     pending_admissions: dict[str, str] = {}
-    # Resume positions for cap-deferred cursor admissions (socket-local: the
-    # next socket's client re-sends its cursors on attach, so only this
-    # socket's rescan needs them). Popped when the channel finally opens.
-    pending_cursors: dict[str, str] = {}
+    # Cursors whose ledger lookup failed. Nothing is said of them, as the client
+    # forgets a run it is told is unknown; ``_resume_owed`` opens each one beside
+    # the read pump, so the other channels never wait.
+    owed: dict[str, str] = {}
     seeds = await _seed_channels(thread_id)
     seeded_root = next((rid for rid, lane, _ in seeds if lane == "main"), None)
+    # Every incoming cursor has a place before a run new to the client takes one:
+    # the client keeps them all, and is refused past the cap.
+    unopened = set(cursor_map)
     for run_id, lane, started_ms in seeds:
-        if _open_count() >= _MAX_CHANNELS:
-            break
+        unopened.discard(run_id)
         cursor = cursor_map.get(run_id)
+        if cursor is None and _open_count() + len(unopened) >= _MAX_CHANNELS:
+            # It may settle before the rescan, past every list that names it.
+            pending_admissions[run_id] = lane
+            await _store_pending(cache, thread_id, run_id, lane)
+            continue
         mode = "resume" if cursor is not None else "replay"
         chan = _open(run_id, lane, (cursor or "0").encode(), started_ms)
         attach_frames.append(_chan_open_frame(chan, mode))
@@ -577,26 +638,20 @@ async def stream_thread_mux_v2(
     for run_id, entry_id in cursor_map.items():
         if run_id in channels:
             continue
-        resolved = await _resolve_lane(thread_id, run_id)
+        if owed:
+            owed[run_id] = entry_id  # each failed read can take a whole timeout
+            continue
+        try:
+            resolved = await _resolve_lane(thread_id, run_id)
+        except Exception:
+            owed[run_id] = entry_id
+            continue
         if resolved is None:
-            attach_frames.append(
-                _control(
-                    "chan_close",
-                    {"chan": f"run:{run_id}", "reason": "unknown_run"},
-                )
-            )
+            attach_frames.append(_unknown_run_frame(run_id))
             continue
         # Settled run the client is still behind on: drain the retained
         # stream to its run_end; an expired stream closes via the row probe.
         lane, started_ms = resolved
-        if _open_count() >= _MAX_CHANNELS:
-            # Over-budget cursor debt defers to the rescan/pending path —
-            # a resume cursor is recovery state and must never be dropped,
-            # and its position rides along so the deferred admission keeps
-            # resume + head-gap semantics instead of a blind from-0 drain.
-            pending_admissions[run_id] = lane
-            pending_cursors[run_id] = entry_id
-            continue
         chan = _open(run_id, lane, entry_id.encode(), started_ms)
         attach_frames.append(_chan_open_frame(chan, "drain"))
 
@@ -624,11 +679,15 @@ async def stream_thread_mux_v2(
         )
     for run in recent:
         run_id = str(run["task_run_id"])
-        if run_id in channels or _open_count() >= _MAX_CHANNELS:
+        if _has(run_id):
             continue
-        chan = _open(
-            run_id, f"task:{run['task_id']}", b"0", _row_started_ms(run)
-        )
+        lane = f"task:{run['task_id']}"
+        if _open_count() >= _MAX_CHANNELS:
+            # Durable: the next socket's horizon may be past this run.
+            pending_admissions[run_id] = lane
+            await _store_pending(cache, thread_id, run_id, lane)
+            continue
+        chan = _open(run_id, lane, b"0", _row_started_ms(run))
         attach_frames.append(_chan_open_frame(chan, "drain"))
 
     open_turn_runs = (
@@ -646,7 +705,7 @@ async def stream_thread_mux_v2(
     open_turn_served = open_turn_runs is not None
     for run in open_turn_runs or []:
         run_id = str(run["task_run_id"])
-        if run_id in channels:
+        if _has(run_id):
             continue
         lane = f"task:{run['task_id']}"
         if _open_count() >= _MAX_CHANNELS:
@@ -670,7 +729,7 @@ async def stream_thread_mux_v2(
     inherited = await _load_pending(cache, thread_id)
     pending_synced = inherited is not None
     for run_id, lane in (inherited or {}).items():
-        if run_id in channels:
+        if _has(run_id):
             continue
         if _open_count() >= _MAX_CHANNELS:
             pending_admissions[run_id] = lane
@@ -685,30 +744,9 @@ async def stream_thread_mux_v2(
             _chan_open_frame(chan, "drain" if settled else "replay")
         )
 
-    # Head probe for every resumed cursor. On an immutable stream the head
-    # is the run's first frame forever, so head > cursor means entries at or
-    # below a once-real cursor were lost externally (expiry) — resync, never
-    # gap-and-continue. An absent stream with a terminal row aged out after
-    # its grace window: close, replay owns the transcript.
     for chan in list(channels.values()):
-        if chan.cursor in (b"0", b"$") or chan.closed:
-            continue
-        try:
-            head = await cache.client.xrange(chan.stream_key, count=1)
-        except Exception:
-            continue
-        if not head:
-            close = await _run_row_close(chan.run_id, chan.lane)
-            if close is not None:
-                chan.closed = True
-                attach_frames.append(_chan_close_frame(chan, "terminal", **close))
-            continue
-        if _entry_after(head[0][0], chan.cursor.decode()):
-            chan.closed = True
-            attach_frames.append(
-                _control("resync_required", {"chan": chan.name})
-            )
-            attach_frames.append(_chan_close_frame(chan, "resync_required"))
+        if chan.cursor not in (b"0", b"$"):
+            attach_frames.extend(await _check_head(chan))
 
     if open_turn and open_turn_served:
         attach_frames.append(_control("attached", {}))
@@ -739,9 +777,8 @@ async def stream_thread_mux_v2(
         started_ms: Optional[float] = None,
     ) -> bool:
         """False only when the run is neither open nor durably deferred."""
-        if run_id in channels:
+        if _has(run_id):
             pending_admissions.pop(run_id, None)
-            pending_cursors.pop(run_id, None)
             return True
         if watch and not await watch.ok(force=True):
             raise _AccessEnded
@@ -769,33 +806,6 @@ async def stream_thread_mux_v2(
         # Local retirement only — the durable field expires by TTL. Deleting
         # it here would erase a debt other sockets' clients still owe.
         pending_admissions.pop(run_id, None)
-        cursor = pending_cursors.pop(run_id, None)
-        if cursor:
-            # Cap-deferred resume: open at the preserved position and run the
-            # same head-gap probe the attach path applies — a trimmed head
-            # means resync_required, never a silent skip.
-            chan = _open(run_id, lane, cursor.encode(), started_ms)
-            await out_q.put(
-                (
-                    "frame",
-                    _chan_open_frame(chan, "drain" if settled else "resume"),
-                )
-            )
-            try:
-                head = await cache.client.xrange(chan.stream_key, count=1)
-            except Exception:
-                return True  # transient probe failure — the pump reads onward
-            if not head:
-                close = await _run_row_close(run_id, lane)
-                if close is not None:
-                    await _close(chan, "terminal", **close)
-                return True
-            if _entry_after(head[0][0], cursor):
-                await out_q.put(
-                    ("frame", _control("resync_required", {"chan": chan.name}))
-                )
-                await _close(chan, "resync_required")
-            return True
         chan = _open(run_id, lane, b"0", started_ms)
         await out_q.put(
             ("frame", _chan_open_frame(chan, "drain" if settled else "replay"))
@@ -807,6 +817,36 @@ async def stream_thread_mux_v2(
             return
         chan.closed = True
         await out_q.put(("frame", _chan_close_frame(chan, reason, **extra)))
+
+    asking = asyncio.Semaphore(_LOOKUPS_AT_ONCE)
+
+    async def _resume_owed(run_id: str, entry_id: str) -> None:
+        """Opens an owed run at its cursor once the ledger answers for it.
+
+        The pump must not wait on the ledger, so every read is made here, and
+        the run joins ``channels`` only when its opening frames are queued."""
+        delay = _LOOKUP_RETRY_S
+        while True:
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, _RESCAN_INTERVAL_S)
+            try:
+                async with asking:
+                    resolved = await _resolve_lane(thread_id, run_id)
+                break
+            except Exception:
+                continue
+        if resolved is None:
+            await out_q.put(("frame", _unknown_run_frame(run_id)))
+            del owed[run_id]
+            return
+        lane, started_ms = resolved
+        chan = _chan(run_id, lane, entry_id.encode(), started_ms)
+        async with asking:
+            frames = [_chan_open_frame(chan, "drain"), *await _check_head(chan)]
+        for frame in frames:
+            await out_q.put(("frame", frame))
+        del owed[run_id]
+        _register(chan)
 
     async def _read_pump() -> None:
         nonlocal control_cursor, pending_synced, open_turn_served
@@ -1060,6 +1100,7 @@ async def stream_thread_mux_v2(
     pumps = [
         asyncio.create_task(_guarded_read_pump()),
         asyncio.create_task(_watch_pump()),
+        *(asyncio.create_task(_resume_owed(*item)) for item in owed.items()),
     ]
     try:
         while True:

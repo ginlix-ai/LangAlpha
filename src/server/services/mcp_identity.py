@@ -38,7 +38,8 @@ def _largest(sizes: object) -> int:
         if entry.strip().lower() == _ANY:
             return 1 << 16
         head, _, tail = entry.lower().partition("x")
-        if not (head.isdigit() and tail.isdigit()):
+        # Not ``isdigit``, which takes digits ``int`` refuses ("²").
+        if not (head.isdecimal() and tail.isdecimal()):
             continue
         if max(len(head), len(tail)) > _MAX_DIMENSION_DIGITS:
             # Claims nothing rather than claiming everything: an unreadable

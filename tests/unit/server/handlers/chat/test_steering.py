@@ -7,9 +7,12 @@ MarketView sends carry ``platform`` too, so "platform set" is not the test.
 
 from __future__ import annotations
 
-import pytest
+from unittest.mock import AsyncMock, patch
 
-from src.server.handlers.chat.steering import is_chat_app, steer_payload
+import pytest
+from fastapi import HTTPException
+
+from src.server.handlers.chat.steering import is_chat_app, steer_payload, steer_subagent
 
 
 @pytest.mark.parametrize(
@@ -176,3 +179,18 @@ class TestOpeningMessageRef:
     async def test_a_message_that_could_not_be_numbered_opens_the_turn_without_an_id(self, again):
         ref, _, _ = await self._ref(self._request(), numbered=None, again=again)
         assert ref is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_task_steer_is_answered_without_its_text():
+    failure = ConnectionError("no route to redis://u:hunter2@cache.test/0")
+    with (
+        patch(
+            "src.server.services.report_back.task_steer.live_task_run",
+            AsyncMock(side_effect=failure),
+        ),
+        pytest.raises(HTTPException) as caught,
+    ):
+        await steer_subagent("t-1", "abc", "hello", "u-1")
+
+    assert (caught.value.status_code, caught.value.detail) == (500, "Failed to steer subagent")
