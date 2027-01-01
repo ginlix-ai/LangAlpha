@@ -11,3 +11,9 @@ describe('the retry a stopped turn of a bot offers', () => {
     expect(botTurnEnd(true, undefined, true, offered, retry, regenerate).onRetry).toBe(regenerate);
   });
 });
+
+it("leaves a plan's limit to its card, which has the links that lift it", () => {
+  const limit = { message: 'No credits.', ruleStop: { kind: 'limit' as const } };
+  const offered = { retry: false, regenerate: false };
+  expect(botTurnEnd(true, limit, undefined, offered, undefined, undefined).failure).toBeNull();
+});

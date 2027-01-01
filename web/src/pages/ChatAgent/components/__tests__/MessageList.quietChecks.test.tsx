@@ -295,3 +295,12 @@ describe('checks a plan limit stopped', () => {
     expect(stoppedFolds(container)).toEqual(['2']);
   });
 });
+
+describe('the Retry of a turn a limit or a rule kept from running', () => {
+  it.each([['limit', 1], ['suspended', 0]] as const)('%s', (kind, offered) => {
+    const [opener, reply] = stoppedTurn(1);
+    const failed = { ...reply, structuredError: { message: 'Server words.', ruleStop: { kind } } };
+    const { queryAllByTitle } = renderList([...opening, opener, failed], false, { onRetry: vi.fn() });
+    expect(queryAllByTitle('chatView:chat.actions.retry')).toHaveLength(offered);
+  });
+});

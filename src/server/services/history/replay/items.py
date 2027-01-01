@@ -313,7 +313,7 @@ def _error_item(
         "error": _sanitize_error_text(str(last)) if last and kind != "internal" else "",
         "type": "workflow_error",
     }
-    for key in ("error_type", "error_class"):
+    for key in ("error_type", "error_class", "limit_type"):
         if metadata.get(key):
             data[key] = metadata[key]
     if kind in COMPUTER_KINDS:

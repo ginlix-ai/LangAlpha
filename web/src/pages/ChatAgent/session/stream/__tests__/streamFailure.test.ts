@@ -4,6 +4,7 @@
  * other keeps the server's.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { buildRateLimitError } from '@/utils/rateLimitError';
 import { readStreamFailure } from '../streamFailure';
 
 // The self-hosted wording: a build with no plan page, whatever the run's host mode.
@@ -129,6 +130,15 @@ describe('readStreamFailure: a machine that did not answer', () => {
     };
     expect(readStreamFailure(frame, '', null, 'ws-1', t)).toMatchObject({
       kind: 'computer_unreachable', computer: { code: 'timeout', id: 'comp-mac', name: 'mini' }, runId: 'run-2',
+    });
+  });
+});
+
+describe('readStreamFailure: a limit of the plan', () => {
+  it("says the quota service's words, with where that limit is lifted, as a limit and not a failure", () => {
+    const frame = { event: 'error', error_type: 'plan_limit', limit_type: 'computer_credit_limit', run_id: 'run-1' } as never;
+    expect(readStreamFailure(frame, 'No credits.', null, 'ws-1', t)).toEqual({
+      ...buildRateLimitError({ type: 'computer_credit_limit', message: 'No credits.' }, t), ruleStop: { kind: 'limit' }, runId: 'run-1',
     });
   });
 });

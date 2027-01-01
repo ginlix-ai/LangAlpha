@@ -29,6 +29,7 @@ from src.config.settings import get_max_workflow_retries
 from src.llms.provider_errors import is_terminal_refusal
 from src.server.contracts.computer_errors import ComputerUnavailableError
 from src.server.database import conversation as qr_db
+from src.server.services.platform_client import PLAN_LIMIT_ERROR_TYPE
 from src.server.services.runs.stream_errors import (
     classify_stream_exception,
     computer_failure,
@@ -91,6 +92,13 @@ def _error_text(e: Exception, prefix: str = "") -> str:
     if isinstance(e, ComputerUnavailableError):
         return str(e)
     return f"{prefix}{type(e).__name__}: {str(e)}"
+
+
+def _plan_refusal(e: Exception) -> dict | None:
+    """The detail of a 429 that carries words for the user, None for any other."""
+    if not isinstance(e, HTTPException) or e.status_code != 429:
+        return None
+    return e.detail if isinstance(e.detail, dict) and e.detail.get("message") else None
 
 
 def classify_error(e: Exception) -> dict:
@@ -673,6 +681,32 @@ async def handle_workflow_error(
         }
         error_payload.update(run_named)
         yield _emit_sse_error(handler, error_payload)
+        return
+
+    # The user's plan refused the turn's computer, after the response had begun.
+    # It reads as a 429 before it does: the quota service's words, and which
+    # limit, for the client to say where that is lifted. It may be lifted, so
+    # the turn can be tried again, but not at once.
+    if (limit := _plan_refusal(e)) is not None:
+        await scope.release_slot()
+        fields = {
+            "error_type": PLAN_LIMIT_ERROR_TYPE,
+            "error_class": type(e).__name__,
+            "limit_type": limit.get("type"),
+        }
+        if await _finalize_error(limit["message"], fields):
+            return  # durable cancel won: no failure surface
+        yield _emit_sse_error(
+            handler,
+            {
+                "thread_id": thread_id,
+                "error": limit["message"],
+                "type": "workflow_error",
+                **fields,
+                "recovery": recovery,
+                **run_named,
+            },
+        )
         return
 
     MAX_RETRIES = get_max_workflow_retries()

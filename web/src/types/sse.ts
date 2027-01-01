@@ -20,6 +20,11 @@ import type { WakeNotice } from './wakeups';
  */
 export const CREDIT_STOP_ERROR_TYPE = 'credit_stop';
 
+/** A turn a limit of the user's plan refused once its stream had begun: the
+ *  frame has the quota service's words, and which limit as `limit_type`.
+ *  Mirrors PLAN_LIMIT_ERROR_TYPE in src/server/services/platform_client.py. */
+export const PLAN_LIMIT_ERROR_TYPE = 'plan_limit';
+
 export type SSEEventType =
   | 'metadata'
   | 'reasoning_signal'

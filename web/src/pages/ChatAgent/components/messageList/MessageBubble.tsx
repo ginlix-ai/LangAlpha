@@ -335,8 +335,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   const ownTurn = turnSettled && !borrowedFrom;
   const ownActions = ownTurn && !isLoading;
   // Retry reruns the thread's latest attempt. A rule's refusal gets the same
-  // answer however often it is sent, so it has none.
-  const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite;
+  // answer however often it is sent, so it has none; a limit can be lifted.
+  const ruled = !!failure?.ruleStop && failure.ruleStop.kind !== 'limit';
+  const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !ruled && shared.canRewrite;
   const planStop = !!failure && !!planStopOf(failure);
   // The message waited for its computer and was never sent: the tail offers to
   // send it again, in place of the row for a reply there is none of.

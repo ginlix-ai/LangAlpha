@@ -115,6 +115,16 @@ function AgentWords({ text, content, className, onOpenFile, streaming }: {
   return <Markdown variant="chat" content={content} className={className} onOpenFile={onOpenFile} streaming={streaming} rehypeAfter={handleLinks} />;
 }
 
+/** Where a failure's links lead, in a row; undefined for one without any. */
+function errorLinks(err: StructuredError): React.ReactNode {
+  return err.links?.map((l, i) => (
+    <React.Fragment key={errorLinkKey(l)}>
+      {i > 0 && <span aria-hidden="true"> · </span>}
+      <ErrorLink {...l} />
+    </React.Fragment>
+  ));
+}
+
 /**
  * Why a turn failed, drawn once in its bubble after whatever it streamed. The
  * kind is the server's classification, so a classified failure gets its
@@ -129,7 +139,7 @@ function TurnErrorCard({ err, actions }: { err: StructuredError; actions?: TurnE
   const stop = planStopOf(err);
   if (stop) return <PlanStopRow stop={stop} actions={actions} />;
   if (err.kind === 'notice') return <NoticeLine message={err.message} className="py-1.5" />;
-  if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} />;
+  if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} links={errorLinks(err)} />;
   if (err.kind === 'upstream') return <StructuredErrorDisplay err={err} />;
   if (err.kind === 'computer_unreachable') return <ComputerUnreachableCard err={err} onRetry={actions?.retry} />;
   if (err.kind === 'computer_not_ready') return <ComputerNotReadyCard err={err} onRetry={actions?.retry} />;
@@ -150,10 +160,10 @@ function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (mod
 }
 
 /** Failures a bot's chat keeps as their card rather than a line: a plan's
- *  limit, which offers a choice, and a computer that could not run it, which
- *  says what to do. */
+ *  limit, which offers a choice or says where it is lifted, and a computer
+ *  that could not run it, which says what to do. */
 function failureKeepsCard(err: StructuredError): boolean {
-  return !!planStopOf(err) || isComputerFailure(err);
+  return !!planStopOf(err) || err.ruleStop?.kind === 'limit' || isComputerFailure(err);
 }
 
 interface ErrorDisplayProps {
@@ -211,16 +221,7 @@ function StructuredErrorDisplay({ err }: StructuredErrorDisplayProps): React.Rea
     <NoticePanel icon={CircleAlert} tone={failureTone(err)} title={headline}>
       {source && <div>{source}</div>}
       {detail && <div>{detail}</div>}
-      {err.links && err.links.length > 0 && (
-        <div className="text-xs">
-          {err.links.map((l, i) => (
-            <React.Fragment key={errorLinkKey(l)}>
-              {i > 0 && <span aria-hidden="true"> · </span>}
-              <ErrorLink {...l} />
-            </React.Fragment>
-          ))}
-        </div>
-      )}
+      {!!err.links?.length && <div className="text-xs">{errorLinks(err)}</div>}
       {err.hints && err.hints.length > 0 && <FailureHints hints={err.hints} />}
       {alsoTried.length > 0 && (
         <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
