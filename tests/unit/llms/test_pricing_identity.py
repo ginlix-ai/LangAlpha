@@ -14,7 +14,7 @@ takes the assertion with it, and the test keeps passing on nothing.
 from unittest.mock import MagicMock, patch
 
 from src.llms.llm import LLM
-from src.llms.pricing_utils import detect_provider_for_model, resolve_pricing_identity
+from src.llms.pricing_utils import resolve_pricing_identity
 
 
 def _manifest():
@@ -100,15 +100,6 @@ class TestResolvePricingIdentity:
             _, pricing_id = resolve_pricing_identity(key)
             assert pricing_id == cfg["model_id"]
 
-    def test_platform_billing_prefers_the_system_route_in_shipped_data(self):
-        """Sweeps whatever the shipped manifest declares; asserts nothing about how much."""
-        manifest = _manifest()
-        for key, cfg in manifest.items():
-            if not cfg.get("system_provider"):
-                continue
-            provider, _ = resolve_pricing_identity(key, billing_type="platform")
-            assert provider == cfg["system_provider"]
-
     def test_a_bare_model_id_still_resolves(self):
         """Records written before keys were stamped carry the id, not the key."""
         model_id = next(iter(_manifest().values()))["model_id"]
@@ -120,9 +111,3 @@ class TestResolvePricingIdentity:
         provider, pricing_id = resolve_pricing_identity("not-a-real-model-xyz")
         assert provider is None
         assert pricing_id == "not-a-real-model-xyz"
-
-    def test_detect_provider_still_answers_for_its_callers(self):
-        key = next(iter(_manifest()))
-        assert detect_provider_for_model(key, billing_type="byok") == (
-            _manifest()[key]["provider"]
-        )

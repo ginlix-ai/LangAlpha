@@ -138,32 +138,6 @@ def resolve_pricing_identity(
     return None, model_name
 
 
-def detect_provider_for_model(model_name: str, billing_type: str = "platform") -> Optional[str]:
-    """
-    Detect provider by reverse-looking up models.json, with billing-type awareness.
-
-    Thin wrapper over resolve_pricing_identity for callers that only need the provider.
-    Prefer the resolver directly when the pricing id is needed too — a manifest key and
-    its model_id differ for most entries.
-
-    Args:
-        model_name: Model name from token usage (e.g., "MiniMax-M2", "gpt-5-0905")
-        billing_type: "platform", "byok", or "oauth" (default: "platform")
-
-    Returns:
-        Provider name if found in models.json, None otherwise
-
-    Examples:
-        >>> detect_provider_for_model("glm-5", billing_type="platform")
-        "z-ai-dashscope"
-        >>> detect_provider_for_model("glm-5", billing_type="byok")
-        "z-ai"
-        >>> detect_provider_for_model("gpt-5")
-        "openai"
-    """
-    return resolve_pricing_identity(model_name, billing_type)[0]
-
-
 def find_model_pricing(model_name: str, provider: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
     Find pricing information for a model with provider-aware lookup and fallback strategies.
@@ -217,16 +191,11 @@ def find_model_pricing(model_name: str, provider: Optional[str] = None) -> Optio
         logger.warning("Model manifest is empty or missing 'models' key")
         return None
 
-    # Normalize for case-insensitive comparison
-    model_name_lower = model_name.lower()
-
     # Normalize punctuation (dots ↔ hyphens) for fuzzy matching.
     # Some providers return model IDs with hyphens (e.g., "doubao-seed-2-0-pro")
     # while providers.json uses dots (e.g., "doubao-seed-2.0-pro").
     def _normalize(s: str) -> str:
         return s.lower().replace('.', '-')
-
-    model_name_normalized = _normalize(model_name)
 
     # Determine which providers to search (provider → parent → global)
     if provider:
@@ -248,43 +217,18 @@ def find_model_pricing(model_name: str, provider: Optional[str] = None) -> Optio
         # Global search across all providers
         providers_to_search = list(manifest['models'].items())
 
-    # STEP 1 & 2: Exact ID and alias matching (case-insensitive)
-    for prov, models in providers_to_search:
-        for model in models:
-            # Check exact ID match (case-insensitive)
-            model_id = model.get('id', '')
-            if model_id.lower() == model_name_lower:
-                logger.debug(f"Found pricing for '{model_name}' via exact ID match in provider '{prov}'")
-                return model.get('pricing')
-
-            # Check aliases (case-insensitive)
-            aliases = model.get('alias', [])
-            if isinstance(aliases, list):
-                for alias in aliases:
-                    if alias.lower() == model_name_lower:
+    # STEP 1 & 2: ID then alias, case-insensitive. Every provider is tried exactly
+    # before any is tried with dots and hyphens read as one.
+    for kind, key in (("exact", str.lower), ("normalized", _normalize)):
+        wanted = key(model_name)
+        for prov, models in providers_to_search:
+            for model in models:
+                model_id = model.get('id', '')
+                aliases = model.get('alias', [])
+                for name in (model_id, *(aliases if isinstance(aliases, list) else ())):
+                    if key(name) == wanted:
                         logger.debug(
-                            f"Found pricing for '{model_name}' via alias '{alias}' "
-                            f"(model_id: {model_id}) in provider '{prov}'"
-                        )
-                        return model.get('pricing')
-
-    # STEP 2.5: Normalized matching (dots ↔ hyphens)
-    for prov, models in providers_to_search:
-        for model in models:
-            model_id = model.get('id', '')
-            if _normalize(model_id) == model_name_normalized:
-                logger.debug(
-                    f"Found pricing for '{model_name}' via normalized match "
-                    f"(model_id: {model_id}) in provider '{prov}'"
-                )
-                return model.get('pricing')
-
-            aliases = model.get('alias', [])
-            if isinstance(aliases, list):
-                for alias in aliases:
-                    if _normalize(alias) == model_name_normalized:
-                        logger.debug(
-                            f"Found pricing for '{model_name}' via normalized alias '{alias}' "
+                            f"Found pricing for '{model_name}' via {kind} match on '{name}' "
                             f"(model_id: {model_id}) in provider '{prov}'"
                         )
                         return model.get('pricing')
