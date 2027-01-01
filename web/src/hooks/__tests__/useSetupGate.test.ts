@@ -44,40 +44,16 @@ describe('useSetupGate', () => {
     forgetSetup();
   });
 
-  it('returns needsSetup=false when user has_api_key=true', () => {
-    mockUseUser.mockReturnValue({
-      user: { user_id: 'u-1', email: 'a@b.com', has_api_key: true, has_oauth_token: false, access_tier: -1 },
-      isLoading: false,
-    });
+  it.each([
+    ['has_api_key=true', { has_api_key: true, has_oauth_token: false, access_tier: -1 }],
+    ['has_oauth_token=true', { has_api_key: false, has_oauth_token: true, access_tier: -1 }],
+    ['has platform access (access_tier >= 0)', { has_api_key: false, has_oauth_token: false, access_tier: 0 }],
+  ])('returns needsSetup=false when user %s', (_name, access) => {
+    mockUseUser.mockReturnValue({ user: { user_id: 'u-1', email: 'a@b.com', ...access }, isLoading: false });
 
     const { result } = renderHookWithProviders(() => useSetupGate());
 
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.needsSetup).toBe(false);
-  });
-
-  it('returns needsSetup=false when user has_oauth_token=true', () => {
-    mockUseUser.mockReturnValue({
-      user: { user_id: 'u-1b', email: 'oauth@b.com', has_api_key: false, has_oauth_token: true, access_tier: -1 },
-      isLoading: false,
-    });
-
-    const { result } = renderHookWithProviders(() => useSetupGate());
-
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.needsSetup).toBe(false);
-  });
-
-  it('returns needsSetup=false when user has platform access (access_tier >= 0)', () => {
-    mockUseUser.mockReturnValue({
-      user: { user_id: 'u-2', email: 'b@c.com', has_api_key: false, has_oauth_token: false, access_tier: 0 },
-      isLoading: false,
-    });
-
-    const { result } = renderHookWithProviders(() => useSetupGate());
-
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.needsSetup).toBe(false);
+    expect(result.current).toEqual({ isLoading: false, needsSetup: false });
   });
 
   it('lets a self-hosted user through when the deployment key runs the default model', () => {

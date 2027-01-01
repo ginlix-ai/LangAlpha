@@ -62,14 +62,6 @@ describe('useOrder and the nav gate', () => {
     // The nav's own answer already holds a row, so that one is left alone.
     expect(queryClient.getQueryState(queryKeys.orders.any())?.isInvalidated).toBe(false);
   });
-
-  it('leaves an answer that already has a row alone', async () => {
-    const queryClient = clientRemembering([ROW]);
-    const { result } = renderHookWithProviders(() => useOrder('a-1'), { queryClient });
-
-    await waitFor(() => expect(result.current.data).toEqual(ROW));
-    expect(queryClient.getQueryState(queryKeys.orders.any())?.isInvalidated).toBe(false);
-  });
 });
 
 // The Brokerages section draws nothing until this answers.

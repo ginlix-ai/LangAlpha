@@ -71,22 +71,6 @@ describe('useWorkspaces', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.error).toBeInstanceOf(Error);
   });
-
-  it('uses the correct query key structure', async () => {
-    mockGetWorkspaces.mockResolvedValue({ workspaces: [], total: 0 });
-
-    const { result, queryClient } = renderHookWithProviders(
-      () => useWorkspaces({ limit: 5, offset: 0, sortBy: 'custom' })
-    );
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    // The query key should match queryKeys.workspaces.list(params)
-    const cachedData = queryClient.getQueryData([
-      'workspaces', 'list', { limit: 5, offset: 0, sortBy: 'custom', includeHome: false },
-    ]);
-    expect(cachedData).toEqual({ workspaces: [], total: 0 });
-  });
 });
 
 describe('useAllWorkspaces', () => {

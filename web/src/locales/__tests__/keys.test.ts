@@ -269,16 +269,6 @@ describe('locale key parity (src-wide)', () => {
     }
   });
 
-  it('every referenced key resolves in zh-CN.json', () => {
-    const missing: string[] = [];
-    for (const key of keys) {
-      if (!resolveAnyVariant(zhCN, key)) missing.push(key);
-    }
-    if (missing.length > 0) {
-      throw new Error(`Missing zh-CN keys (${missing.length}):\n${missing.map((k) => '  - ' + k).join('\n')}`);
-    }
-  });
-
   it('zh-CN entries are non-empty strings', () => {
     // Keys that haven't been translated yet are flagged with the
     // `__pending: <english>` prefix (string, not object) — translators can

@@ -2,7 +2,7 @@ import { beforeAll, describe, it, expect, vi } from 'vitest';
 import { createElement, useEffect, type ComponentType, type ReactNode } from 'react';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import i18n from '@/i18n';
@@ -989,7 +989,6 @@ async function offeredTables(packs: string[]) {
 }
 
 async function filePanelTables() {
-  const { renderHook } = await import('@testing-library/react');
   const { useFileTabs, threadTabsStorageKey } = await import('@/pages/ChatAgent/components/filePanel/useFileTabs');
   const { lastChartStorageKey, chartTicker } = await import('@/packs/finance/chat/chartTabKind');
   const { panelWidthFor, panelWidthKind } = await import('@/pages/ChatAgent/components/filePanel/panelWidths');
@@ -1207,7 +1206,6 @@ async function onboardingSources() {
 
 async function onboardingTables() {
   const { registry, scenes, welcome } = await onboardingSources();
-  const { renderHook } = await import('@testing-library/react');
 
   const stepOf = (s: { id: string; visual: string; platformOnly?: boolean }) => ({
     id: s.id, visual: s.visual, platformOnly: s.platformOnly ?? false,
@@ -1436,7 +1434,6 @@ async function settingsTables() {
 
   // The palette's settings rows, as the palette's own hook builds them.
   const { useLocalSources } = await import('@/components/CommandPalette/useLocalSources');
-  const { renderHook } = await import('@testing-library/react');
   const palette: Record<string, unknown> = {};
   for (const featuresOn of [false, true]) {
     probe.features = featuresOn ? [{ key: 'shared_workspaces_member_context', enabled: true }] : [];
@@ -1815,9 +1812,6 @@ async function reportCardsOf(projected: { message: Record_; turnIndex: number | 
     omitOf: (message: Record_) => plan.leftByMessage.get(message),
   };
 }
-async function chartSurfaceContext() {
-  return (await import('@/packs/finance/chat/ChartSurfaceContext')).ChartSurfaceContext;
-}
 
 function cardShape(card: LayerCard) {
   return {
@@ -2001,14 +1995,12 @@ async function replayedLayers() {
     { event: 'tool_call_result', data: { ...at, turn_index: 1, tool_call_id: 'c3', content: 'SUCCESS', status: 'success', artifact: { chart_layers: [layerEntry('NVDA', '1day', 'bt', 'Backtest band, final'), layerEntry('AMD', '1day', 'a', 'AMD trend')] } } },
   ];
   const { rt, read } = buildRuntime();
-  const api = await import('@/pages/ChatAgent/utils/api');
   replayProbe.replay = replayOf(events);
   try {
     await loadConversationHistory(rt, makeDeps());
   } finally {
     replayProbe.replay = null;
   }
-  void api;
   return read() as unknown as Record_[];
 }
 
@@ -2067,14 +2059,13 @@ async function blockTables() {
 
 /** The transcript drawn whole, and what each layer card's button opens, through this build's right panel. */
 async function drawnLayers(replayed: Record_[]) {
-  const { renderHook } = await import('@testing-library/react');
   const { default: MessageList } = await import('@/pages/ChatAgent/components/MessageList');
   const { MessageActionsProvider } = await import('@/pages/ChatAgent/components/messageList/MessageActionsContext');
   const { WorkspaceProvider } = await import('@/pages/ChatAgent/contexts/WorkspaceContext');
   const { TranscriptDisplayContext } = await import('@/lib/transcriptDisplay');
   const { useRightPanel } = await import('@/pages/ChatAgent/components/chatView/useRightPanel');
   const { getShowLayersRequest, resetLayerViewForTesting } = await import('@/pages/MarketView/stores/layerViewStore');
-  const Surface = await chartSurfaceContext();
+  const { ChartSurfaceContext: Surface } = await import('@/packs/finance/chat/ChartSurfaceContext');
   const messages = [...replayed, blockSamples().layers, blockSamples().layersNoWorkspace];
   const out: Record<string, unknown> = {};
   const hosts = {
@@ -2171,7 +2162,6 @@ async function commentAnchorTables() {
   const { commentFileTitle } = await import('@/pages/ChatAgent/components/artifactComments/artifactCommentSend');
   const { commentRef } = await import('@/pages/ChatAgent/components/artifactComments/artifactCommentReply');
   const { useRightPanel } = await import('@/pages/ChatAgent/components/chatView/useRightPanel');
-  const { renderHook } = await import('@testing-library/react');
   const t = i18n.t.bind(i18n) as unknown as import('i18next').TFunction;
   const anchors = Object.fromEntries(Object.entries(ANCHOR_SAMPLES).map(([name, raw]) => {
     const anchor = raw as unknown as import('@/types/api').ArtifactCommentAnchor;
@@ -2209,7 +2199,6 @@ async function commentAnchorTables() {
 
 /** A chart's comments on its ticker's other timeframes, as the comment list reads them. */
 async function elsewhereSamples() {
-  const { renderHook } = await import('@testing-library/react');
   const { useOtherTimeframes } = await import('@/pages/ChatAgent/components/artifactComments/useOtherTimeframes');
   const { queryKeys } = await import('@/lib/queryKeys');
   const record = (path: string, unread: number) => ({ artifact_id: `art-${path}`, kind: 'chart', path, unread, workspace_id: PANEL_WS });
@@ -2666,7 +2655,6 @@ async function wakeupKindTables() {
 
 /** Whether the listing is read again on a short pace while each sample stands, as the hook asks the query. */
 async function wakeupRereadTable() {
-  const { renderHook } = await import('@testing-library/react');
   const { useThreadWakeups } = await import('@/pages/ChatAgent/hooks/useWakeups');
   const { queryKeys } = await import('@/lib/queryKeys');
   const before = probe.features;
@@ -2737,10 +2725,43 @@ async function wakeNoticeTable() {
   return { coerced, rows };
 }
 
-/** Which re-read a result's artifact sets off, whichever tool returned it. */
-async function artifactRefreshTable() {
+/** Which re-reads one call's result sets off, as the stream runs it. */
+async function refreshesAfter(tool: string, artifact?: unknown): Promise<string[]> {
   const { createStreamEventProcessor } = await import('@/pages/ChatAgent/session/stream/processStreamEvent');
   type P = Parameters<typeof createStreamEventProcessor>;
+  const called: string[] = [];
+  const deps = new Proxy({}, {
+    get: (_target, key) => (key === 'refreshWorkspaceFolder' ? null : () => {
+      if (typeof key === 'string' && key.startsWith('refresh')) called.push(key);
+    }),
+  });
+  let messages = [{
+    id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 0, contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {},
+  }] as unknown[];
+  const setMessages = (updater: (prev: unknown[]) => unknown[]) => {
+    messages = updater(messages);
+  };
+  const rt = {
+    setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
+    currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, threadIdRef: { current: 'thread-1' },
+    pendingAnalystBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
+  };
+  const refs = {
+    contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },
+    subagentStateRefs: {}, steeringAtOrderRef: { current: null }, isReconnect: false,
+  };
+  const run = createStreamEventProcessor(rt as unknown as P[0], deps as unknown as P[1], 'a1', refs as unknown as P[3], () => null);
+  try {
+    run({ event: 'tool_calls', tool_calls: [{ id: 'tc-1', name: tool, args: {} }], _eventId: 1 } as never);
+    run({ event: 'tool_call_result', tool_call_id: 'tc-1', content: 'ok', artifact, _eventId: 2 } as never);
+    return called;
+  } catch (error) {
+    return [`<threw ${(error as Error).message}>`];
+  }
+}
+
+/** Which re-read a result's artifact sets off, whichever tool returned it. */
+async function artifactRefreshTable() {
   const samples: Record<string, [string, unknown]> = {
     orderWakeup: ['place_order', { order_wakeup: { wakeup_id: 'w1' } }],
     orderWakeupOtherTool: ['get_quote', { order_wakeup: { wakeup_id: 'w1' } }],
@@ -2750,85 +2771,21 @@ async function artifactRefreshTable() {
     noArtifact: ['place_order', undefined],
   };
   const out: Record<string, string[]> = {};
-  for (const [name, [tool, artifact]] of Object.entries(samples)) {
-    const called: string[] = [];
-    const deps = new Proxy({}, {
-      get: (_target, key) => (key === 'refreshWorkspaceFolder' ? null : () => {
-        if (typeof key === 'string' && key.startsWith('refresh')) called.push(key);
-      }),
-    });
-    let messages = [{
-      id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 0, contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {},
-    }] as unknown[];
-    const setMessages = (updater: (prev: unknown[]) => unknown[]) => {
-      messages = updater(messages);
-    };
-    const rt = {
-      setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
-      currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, threadIdRef: { current: 'thread-1' },
-      pendingAnalystBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
-    };
-    const refs = {
-      contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },
-      subagentStateRefs: {}, steeringAtOrderRef: { current: null }, isReconnect: false,
-    };
-    const run = createStreamEventProcessor(rt as unknown as P[0], deps as unknown as P[1], 'a1', refs as unknown as P[3], () => null);
-    try {
-      run({ event: 'tool_calls', tool_calls: [{ id: `tc-${name}`, name: tool, args: {} }], _eventId: 1 } as never);
-      run({ event: 'tool_call_result', tool_call_id: `tc-${name}`, content: 'ok', artifact, _eventId: 2 } as never);
-      out[name] = called;
-    } catch (error) {
-      out[name] = [`<threw ${(error as Error).message}>`];
-    }
-    void messages;
-  }
+  for (const [name, [tool, artifact]] of Object.entries(samples)) out[name] = await refreshesAfter(tool, artifact);
   return out;
 }
 
-/** Which re-read a call's result sets off, by tool, as the stream runs it. */
+/** Which re-read a call's result sets off, by tool. */
 async function refreshOnResultTable() {
-  const { createStreamEventProcessor } = await import('@/pages/ChatAgent/session/stream/processStreamEvent');
-  type P = Parameters<typeof createStreamEventProcessor>;
-  const tools = ['watch_market', 'schedule_wakeup', 'ThreadStatus', 'get_quote', 'place_order', 'unknown_tool'];
   const out: Record<string, string[]> = {};
-  for (const tool of tools) {
-    const called: string[] = [];
-    const deps = new Proxy({}, {
-      get: (_target, key) => (key === 'refreshWorkspaceFolder' ? null : (...args: unknown[]) => {
-        if (typeof key === 'string' && key.startsWith('refresh')) called.push(key);
-        void args;
-      }),
-    });
-    let messages = [{
-      id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 0, contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {},
-    }] as unknown[];
-    const setMessages = (updater: (prev: unknown[]) => unknown[]) => {
-      messages = updater(messages);
-    };
-    const rt = {
-      setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
-      currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, threadIdRef: { current: 'thread-1' },
-      pendingAnalystBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
-    };
-    const refs = {
-      contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },
-      subagentStateRefs: {}, steeringAtOrderRef: { current: null }, isReconnect: false,
-    };
-    const run = createStreamEventProcessor(rt as unknown as P[0], deps as unknown as P[1], 'a1', refs as unknown as P[3], () => null);
-    try {
-      run({ event: 'tool_calls', tool_calls: [{ id: `tc-${tool}`, name: tool, args: {} }], _eventId: 1 } as never);
-      run({ event: 'tool_call_result', tool_call_id: `tc-${tool}`, content: 'ok', _eventId: 2 } as never);
-      out[tool] = called;
-    } catch (error) {
-      out[tool] = [`<threw ${(error as Error).message}>`];
-    }
+  for (const tool of ['watch_market', 'schedule_wakeup', 'ThreadStatus', 'get_quote', 'place_order', 'unknown_tool']) {
+    out[tool] = await refreshesAfter(tool);
   }
   return out;
 }
 
 /** Where a click on a call's row in the chat lands, by call and whether the thread is watching. */
 async function toolClickTable() {
-  const { renderHook } = await import('@testing-library/react');
   const { useRightPanel } = await import('@/pages/ChatAgent/components/chatView/useRightPanel');
   const call = (id: string, name: string, args?: Record<string, unknown>) => ({
     toolName: name, toolCall: { id, name, args }, toolCallResult: { content: 'ok' }, isComplete: true,
@@ -3003,7 +2960,6 @@ async function pageActionTables() {
   const { PreviewCrumbs } = await import('@/pages/ChatAgent/components/filePanel/PreviewCrumbs');
   const { InlinePreviewCard } = await import('@/pages/ChatAgent/components/charts/InlinePreviewCard');
   const { WorkspaceProvider } = await import('@/pages/ChatAgent/contexts/WorkspaceContext');
-  const WS = '11111111-2222-4333-8444-555555555555';
   const out: Record<string, unknown> = {};
 
   // The crumb row's tools beside a framed page: each element's component and its data props, nested lists flattened.
@@ -3024,12 +2980,12 @@ async function pageActionTables() {
   };
   function Harness({ file, onRead }: { file: string; onRead: (comments: { tools: unknown }) => void }) {
     onRead(useFileComments({
-      workspaceId: WS, tabId: 'tab-1', file, commentViewer: 'html', source: false, active: true, readAt: null,
+      workspaceId: PANEL_WS, tabId: 'tab-1', file, commentViewer: 'html', source: false, active: true, readAt: null,
       ui: fakeUi, threadId: 'thread-1', dismissSelection: () => {},
     }));
     return null;
   }
-  const inWorkspace = (child: ReactNode) => withShell(createElement(WorkspaceProvider, { workspaceId: WS, downloadFile: null } as never, child), '/chat/t/thread-1');
+  const inWorkspace = (child: ReactNode) => withShell(createElement(WorkspaceProvider, { workspaceId: PANEL_WS, downloadFile: null } as never, child), '/chat/t/thread-1');
   let pageTools: unknown = null;
   for (const file of ['reports/q3.html', 'notes.md']) {
     render(inWorkspace(createElement(Harness, { file, onRead: hold })));
@@ -3051,8 +3007,8 @@ async function pageActionTables() {
   // A running app's crumb row, the owner's, a read-only one, and one with no workspace.
   const entry = { port: 3000, title: 'App', path: '/timeline.html', loading: false } as never;
   for (const [name, props] of Object.entries({
-    owner: { entry, onRefresh: () => {}, workspaceId: WS, threadId: 'thread-1' },
-    readOnly: { entry, onRefresh: () => {}, workspaceId: WS, threadId: 'thread-1', readOnly: true },
+    owner: { entry, onRefresh: () => {}, workspaceId: PANEL_WS, threadId: 'thread-1' },
+    readOnly: { entry, onRefresh: () => {}, workspaceId: PANEL_WS, threadId: 'thread-1', readOnly: true },
     noWorkspace: { entry, onRefresh: () => {} },
   })) {
     const { container } = render(withShell(createElement(PreviewCrumbs, props as never), '/chat/t/thread-1'));
@@ -3063,7 +3019,7 @@ async function pageActionTables() {
   // An app's card in the transcript, its menu opened.
   const artifact = { type: 'preview_url', url: 'https://preview.example.com/', port: 3000, command: 'npm run dev', title: 'App', path: '/timeline.html' };
   const { container } = render(withShell(
-    createElement(WorkspaceProvider, { workspaceId: WS, downloadFile: null } as never, createElement(InlinePreviewCard, { artifact, onClick: () => {} })),
+    createElement(WorkspaceProvider, { workspaceId: PANEL_WS, downloadFile: null } as never, createElement(InlinePreviewCard, { artifact, onClick: () => {} })),
     '/chat/t/thread-1',
   ));
   const card = stableIds(container.innerHTML);
@@ -3233,13 +3189,18 @@ function PaletteLocation() {
   return null;
 }
 
-/** Real time passes for the searches' debounces, then the promises they started settle. */
-async function paletteSettle(waits: number) {
-  for (let i = 0; i < waits; i += 1) {
+/** Real time passes, `ms` a round, each round's updates drawn. */
+async function settle(rounds: number, ms: number) {
+  for (let i = 0; i < rounds; i += 1) {
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, ms));
     });
   }
+}
+
+/** Real time passes for the searches' debounces, then the promises they started settle. */
+async function paletteSettle(waits: number) {
+  await settle(waits, 300);
   await flush();
 }
 
@@ -3501,13 +3462,7 @@ const MENUBAR_VIEWS: Record<string, Record<string, unknown>> = {
   }),
 };
 
-async function menubarSettle() {
-  for (let i = 0; i < 8; i += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    });
-  }
-}
+const menubarSettle = () => settle(8, 25);
 
 /** The calls kept since `from`, as the bridge got them. */
 function menubarCallsSince(from: number) {
@@ -3741,19 +3696,10 @@ function automationAnswer(method: string, url: URL): { status: number; body: unk
   return { status: 404, body: { detail: 'not here' } };
 }
 
-async function autoSettle(rounds = 6) {
-  for (let i = 0; i < rounds; i += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-  }
-}
+const autoSettle = (rounds = 6) => settle(rounds, 20);
 
 /** React's ids numbered by first use, and a crossfade caught mid-way read as one value. */
 const autoHtml = (html: string) => stableIds(html).replace(/opacity: 0\.\d+(e-\d+)?;/g, 'opacity: <fading>;');
-
-/** A bare automation the form reads, without what only the list carries. */
-const formOf = <T,>(form: T) => form;
 
 async function automationTables() {
   const { default: Automations } = await vi.importActual<typeof import('@/pages/Automations/Automations')>('@/pages/Automations/Automations');
@@ -3933,20 +3879,20 @@ async function automationTables() {
       oncePast: { ...base, trigger_type: 'once', next_run_at: '2026-07-14T10:00:00Z' },
       onceAhead: { ...base, trigger_type: 'once', next_run_at: '2026-07-16T10:00:00Z' },
       priceEmpty: { ...base, trigger_type: 'price' } as Form,
-      priceAbove: formOf({ ...base, trigger_type: 'price', price_symbol: ' aapl ', price_value: '250' } as Form),
-      priceBadSymbol: formOf({ ...base, trigger_type: 'price', price_symbol: 'TOO LONG SYM', price_value: '250' } as Form),
-      priceZero: formOf({ ...base, trigger_type: 'price', price_symbol: 'AAPL', price_value: '0' } as Form),
-      priceIndexPct: formOf({
+      priceAbove: { ...base, trigger_type: 'price', price_symbol: ' aapl ', price_value: '250' } as Form,
+      priceBadSymbol: { ...base, trigger_type: 'price', price_symbol: 'TOO LONG SYM', price_value: '250' } as Form,
+      priceZero: { ...base, trigger_type: 'price', price_symbol: 'AAPL', price_value: '0' } as Form,
+      priceIndexPct: {
         ...base, trigger_type: 'price', price_symbol: '^spx', price_condition_type: 'pct_change_below', price_value: '2',
         price_reference: 'day_open', price_retrigger_mode: 'recurring', price_cooldown_minutes: '300',
-      } as Form),
-      priceShortCooldown: formOf({
+      } as Form,
+      priceShortCooldown: {
         ...base, trigger_type: 'price', price_symbol: 'NVDA', price_condition_type: 'pct_change_above', price_value: '5',
         price_retrigger_mode: 'recurring', price_cooldown_minutes: '30',
-      } as Form),
-      priceNoCooldown: formOf({ ...base, trigger_type: 'price', price_symbol: 'NVDA', price_value: '5', price_retrigger_mode: 'recurring' } as Form),
+      } as Form,
+      priceNoCooldown: { ...base, trigger_type: 'price', price_symbol: 'NVDA', price_value: '5', price_retrigger_mode: 'recurring' } as Form,
       cronUnfilledSymbol: { ...base, trigger_type: 'cron', instruction: 'Why did {symbol} move?' },
-      cronFilledSymbol: formOf({ ...base, trigger_type: 'cron', instruction: 'Why did {symbol} move?', price_symbol: 'msft' } as Form),
+      cronFilledSymbol: { ...base, trigger_type: 'cron', instruction: 'Why did {symbol} move?', price_symbol: 'msft' } as Form,
       noPlace: { ...base, place: '' },
       allWorkspaces: { ...base, place: form.ALL_WORKSPACES },
       zz: { ...base, trigger_type: 'zz_probe' } as Form,
@@ -4227,13 +4173,7 @@ function BridgeLocation() {
   return null;
 }
 
-async function bridgeSettle(rounds = 8) {
-  for (let i = 0; i < rounds; i += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    });
-  }
-}
+const bridgeSettle = (rounds = 8) => settle(rounds, 25);
 
 /** What the frame was sent, the kit's strings counted rather than copied. */
 function bridgeMessage(msg: Record<string, unknown>): Record<string, unknown> {
