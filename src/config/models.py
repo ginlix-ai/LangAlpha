@@ -58,19 +58,7 @@ class BackgroundExecutionConfig(BaseModel):
         default=120, description="Initial subagent collector timeout in seconds"
     )
 
-    # Streaming & queue settings
-    subagent_task_max_wait: int = Field(
-        default=30, description="Max seconds to wait for subagent task to appear in registry"
-    )
-
     # Subagent event capture
-    in_memory_event_tail_max_events: int = Field(
-        default=1000,
-        description=(
-            "Max captured-event records held in the in-memory hot tail per subagent task. "
-            "Older events spill to Redis."
-        ),
-    )
     spill_subagent_events_to_redis: bool = Field(
         default=True,
         description=(
