@@ -88,12 +88,6 @@ dependencies = [
     "yfinance>=1.9.0",
     "matplotlib",
     "mplfinance==0.12.10b0",
-    "tabulate",
-    "scikit-learn",
-    "scipy",
-    "statsmodels",
-    "seaborn",
-    "plotly",
     "alibabacloud_oss_v2",
     "aiofiles==24.1.0",
     "setuptools",
@@ -101,7 +95,6 @@ dependencies = [
     "redis>=5.0.0",
     "langchain-qwq>=0.3.0",
     "edgartools>=5.62.1",
-    "langsmith-fetch>=0.3.1",
     "structlog",
     # Floor at 0.6.11: that release made the messages delta reducer non-minting
     # (our vendored copy in harness.agent.state matches it — see the parity test)
