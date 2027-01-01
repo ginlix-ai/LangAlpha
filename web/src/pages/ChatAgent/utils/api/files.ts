@@ -65,11 +65,6 @@ export async function resolveWorkspaceFile(
   return data as FileRefResolution;
 }
 
-/**
- * Read a text file from workspace sandbox
- * @param {string} workspaceId
- * @param {string} filePath - e.g. "results/report.md"
- */
 export async function readWorkspaceFile(workspaceId: string, filePath: string): Promise<TextRead> {
   const { data } = await api.get(`/api/v1/workspaces/${workspaceId}/files/read`, {
     params: { path: filePath, ...BACKUP_OK },
@@ -107,12 +102,7 @@ async function downloadWorkspaceBlob(
   return { blob: response.data as Blob, from: readFromHeaders(response.headers) };
 }
 
-/**
- * Download a file from workspace sandbox as ArrayBuffer (for client-side parsing)
- * @param {string} workspaceId
- * @param {string} filePath
- * @returns {Promise<ArrayBuffer>}
- */
+/** A workspace file whole, for parsing on the client. */
 export async function downloadWorkspaceFileAsArrayBuffer(workspaceId: string, filePath: string): Promise<BytesRead> {
   const response = await api.get(`/api/v1/workspaces/${workspaceId}/files/download`, {
     params: { path: filePath, ...BACKUP_OK },
@@ -133,11 +123,6 @@ export async function openWorkspaceFileRanged(workspaceId: string, filePath: str
   return opened.kind === 'bytes' ? { buffer: opened.buffer, from } : { ranged: opened.file, from };
 }
 
-/**
- * Trigger file download in browser
- * @param {string} workspaceId
- * @param {string} filePath
- */
 export function triggerFileDownload(workspaceId: string, filePath: string): Promise<void> {
   const fileName = filePath.split('/').pop() || 'download';
   return withDownloadNotice(workspaceDownloadKey(workspaceId, filePath), fileName, (report, current) =>
@@ -239,8 +224,6 @@ export async function deleteWorkspaceFiles(workspaceId: string, paths: string[])
   });
   return data;
 }
-
-// --- Sandbox ---
 
 /** Sends the file in one request through the backend; `beginWorkspaceUpload` says when this is the path. */
 export async function uploadWorkspaceFile(
@@ -351,5 +334,3 @@ export function cancelWorkspaceUploadOnUnload(
     /* best effort: the row still expires */
   }
 }
-
-// --- Vault Secrets ---

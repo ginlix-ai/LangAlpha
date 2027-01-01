@@ -726,12 +726,6 @@ export function watchThread(
  * When ``runId`` is provided, the backend targets the exact per-run Redis
  * stream key (``workflow:stream:{tid}:{rid}``). When omitted, the backend
  * falls back to the latest run on the thread.
- *
- * @param {string} threadId - The thread ID to reconnect to
- * @param {string|null} runId - The specific run to target; null = latest
- * @param {number|null} lastEventId - Last received event ID for deduplication
- * @param {Function} onEvent - Callback for each SSE event
- * @param {AbortSignal|null} signal - Abort the reader on a user stop
  */
 export async function reconnectToWorkflowStream(
   threadId: string,

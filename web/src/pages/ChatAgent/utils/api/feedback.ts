@@ -83,5 +83,3 @@ export async function followUpFeedback(
   }, { timeout: REPORT_REQUEST_TIMEOUT_MS });
   return data;
 }
-
-// --- File uploads ---

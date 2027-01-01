@@ -351,5 +351,3 @@ export async function streamWorkspaceEvents(
     signal,
   );
 }
-
-// --- Threads ---

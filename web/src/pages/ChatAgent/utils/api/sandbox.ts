@@ -285,5 +285,3 @@ export async function checkPreviewHealth(workspaceId: string, port: number, inUs
   const { data } = await api.post(`/api/v1/workspaces/${workspaceId}/sandbox/preview-health`, { port, in_use: inUse });
   return data as { reachable: boolean; checked_at: number };
 }
-
-// --- Thread Sharing ---
