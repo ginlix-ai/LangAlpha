@@ -29,13 +29,7 @@ from src.server.contracts.group_chat import (
     message_address,
 )
 from src.server.contracts.message_refs import NotQuotable
-from src.tools.messaging.tools import (
-    MAX_FILES,
-    MAX_PATH_CHARS,
-    MAX_TEXT_CHARS,
-    status_text,
-    text_too_long,
-)
+from src.tools.messaging.tools import past_send_limits, status_text
 
 logger = logging.getLogger(__name__)
 
@@ -165,17 +159,8 @@ async def post_to_group(
         )
     if not text.strip() and not paths:
         return _failed("invalid_request", "Nothing to send: pass the message as text.")
-    if len(text) > MAX_TEXT_CHARS:
-        return _failed("invalid_request", text_too_long(text))
-    if len(paths) > MAX_FILES:
-        return _failed(
-            "invalid_request", f"{len(paths)} files given; a message carries at most {MAX_FILES}."
-        )
-    if too_long := [p for p in paths if len(p) > MAX_PATH_CHARS]:
-        return _failed(
-            "invalid_request",
-            f"A file path is {len(too_long[0])} characters; the limit is {MAX_PATH_CHARS}.",
-        )
+    if over := past_send_limits(text, paths):
+        return _failed("invalid_request", over)
     try:
         reached = await reach(bot, target)
         quoted = await _quoted(bot, reached, quote) if quote else None

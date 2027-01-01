@@ -21,7 +21,7 @@ from typing import Annotated, Any, NamedTuple
 
 import httpx
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 
 from harness.agent.roles import AgentRole
 from harness.agent.tools.computer_reach import (
@@ -33,11 +33,6 @@ from harness.agent.tools.turn_tool import input_schema
 from src.config import env
 from src.config.settings import channel_gateway_configured
 from src.server.services.shared_workspaces.access import shared_org_of
-
-try:
-    from langchain.tools import InjectedToolCallId
-except ImportError:  # pragma: no cover - older langchain
-    from langchain_core.tools import InjectedToolCallId
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +161,19 @@ def text_too_long(text: str) -> str:
     )
 
 
+def past_send_limits(text: str, paths: Sequence[str]) -> str | None:
+    """The refusal of a send past what one message carries, wherever it posts;
+    None for one within the limits."""
+    if len(text) > MAX_TEXT_CHARS:
+        return text_too_long(text)
+    if len(paths) > MAX_FILES:
+        return f"{len(paths)} files given; a message carries at most {MAX_FILES}."
+    for path in paths:
+        if len(path) > MAX_PATH_CHARS:
+            return f"A file path is {len(path)} characters; the limit is {MAX_PATH_CHARS}."
+    return None
+
+
 def _refusal(
     status: str, code: str | None, message: str, *, shown: str | None = None
 ) -> tuple[str, dict[str, Any]]:
@@ -178,11 +186,6 @@ def _refusal(
         {"status": status, "code": code, "message": shown or message}
     )
     return status_text(status, code, message), artifact
-
-
-def send_result(data: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """The gateway's delivery answer: what the model reads, and the artifact."""
-    return format_send_result(data), send_artifact(data)
 
 
 def format_send_result(data: dict[str, Any]) -> str:
@@ -446,21 +449,8 @@ async def send(
         return _refusal(
             "failed", "invalid_request", "Nothing to send: pass text, files, or both."
         )
-    if len(text) > MAX_TEXT_CHARS:
-        return _refusal("failed", "invalid_request", text_too_long(text))
-    if len(paths) > MAX_FILES:
-        return _refusal(
-            "failed",
-            "invalid_request",
-            f"{len(paths)} files given; a message carries at most {MAX_FILES}.",
-        )
-    too_long = [p for p in paths if len(p) > MAX_PATH_CHARS]
-    if too_long:
-        return _refusal(
-            "failed",
-            "invalid_request",
-            f"A file path is {len(too_long[0])} characters; the limit is {MAX_PATH_CHARS}.",
-        )
+    if over := past_send_limits(text, paths):
+        return _refusal("failed", "invalid_request", over)
     files_workspace_id = (files_workspace_id or "").strip() or None
     if files_workspace_id is not None:
         # The messaging service fetches each file from this workspace by its
