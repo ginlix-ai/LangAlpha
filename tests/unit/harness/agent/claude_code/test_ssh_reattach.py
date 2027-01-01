@@ -313,18 +313,15 @@ async def test_a_wait_asks_the_machine_on_the_clis_connection_and_closes_one_tha
     closed = []
     monkeypatch.setattr(link, "close", lambda: closed.append(True), raising=False)
     assert await transport._answers() is True
-    grace = ssh_launcher.EXIT_GRACE_S
-    monkeypatch.setattr(ssh_launcher, "EXIT_GRACE_S", 0.1)
-
-    async def kill_running(s: float) -> None:
-        async with link.kill_slot:
-            await asyncio.sleep(s)
-
-    killing = asyncio.ensure_future(kill_running(0.5))
-    await asyncio.sleep(0)
-    assert await asyncio.wait_for(transport._answers(), 5) is True, "a kill holding the slot past the probe's time is waited out"
-    await killing
-    monkeypatch.setattr(ssh_launcher, "EXIT_GRACE_S", grace)
+    # Hold the slot past the shortened probe budget, then restore the real
+    # budget before the local shell starts. Its launch can take over 200 ms.
+    async with link.kill_slot:
+        with monkeypatch.context() as short:
+            short.setattr(ssh_launcher, "EXIT_GRACE_S", 0.1)
+            probe = asyncio.create_task(transport._answers())
+            done, _ = await asyncio.wait({probe}, timeout=0.5)
+            assert not done, "the probe must wait for the kill slot"
+    assert await asyncio.wait_for(probe, 5) is True
     monkeypatch.setattr(ssh_launcher, "RECONNECT_WAIT_S", 0.2)
     async with link.kill_slot:
         assert await transport._answers() is True, "a connection its kills keep busy is one that answers"
