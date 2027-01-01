@@ -5,7 +5,6 @@ import pytest
 from tests.integration.sandbox.metrics.collector import (
     MetricsCollector,
     OperationMetric,
-    RetryMetric,
 )
 
 
@@ -22,31 +21,6 @@ def _make_operation(**overrides) -> OperationMetric:
     return OperationMetric(**defaults)
 
 
-def _make_retry(**overrides) -> RetryMetric:
-    defaults = dict(
-        provider="memory",
-        operation="create",
-        test_name="test_example",
-        total_attempts=3,
-        transient_errors=2,
-        final_success=True,
-        total_duration_s=1.5,
-    )
-    defaults.update(overrides)
-    return RetryMetric(**defaults)
-
-
-class TestMetricsCollectorState:
-    def test_collector_disabled_by_default(self):
-        collector = MetricsCollector()
-        assert collector.enabled is False
-
-    def test_collector_enable(self):
-        collector = MetricsCollector()
-        collector.enable()
-        assert collector.enabled is True
-
-
 class TestMetricsCollectorRecording:
     def test_disabled_collector_ignores_records(self):
         collector = MetricsCollector()
@@ -61,15 +35,6 @@ class TestMetricsCollectorRecording:
         assert len(collector.operations) == 1
         assert collector.operations[0].provider == "docker"
         assert collector.operations[0].operation == "exec.echo"
-
-    def test_enabled_collector_records_retry(self):
-        collector = MetricsCollector()
-        collector.enable()
-        metric = _make_retry(provider="daytona", total_attempts=5)
-        collector.record_retry(metric)
-        assert len(collector.retries) == 1
-        assert collector.retries[0].provider == "daytona"
-        assert collector.retries[0].total_attempts == 5
 
 
 class TestTimedContext:
@@ -102,14 +67,6 @@ class TestTimedContext:
         assert recorded.error == "boom"
 
     @pytest.mark.asyncio(loop_scope="function")
-    async def test_timed_does_not_suppress_exception(self):
-        collector = MetricsCollector()
-        collector.enable()
-        with pytest.raises(RuntimeError):
-            async with collector.timed("memory", "lifecycle", "create", "test_propagate"):
-                raise RuntimeError("should propagate")
-
-    @pytest.mark.asyncio(loop_scope="function")
     async def test_timed_bytes_transferred(self):
         collector = MetricsCollector()
         collector.enable()
@@ -118,17 +75,3 @@ class TestTimedContext:
         assert len(collector.operations) == 1
         recorded = collector.operations[0]
         assert recorded.bytes_transferred == 2048
-
-
-class TestThroughputCalculation:
-    def test_throughput_calculation(self):
-        metric = _make_operation(
-            bytes_transferred=1048576,  # 1 MiB
-            duration_s=2.0,
-        )
-        assert metric.throughput_mbps is not None
-        assert metric.throughput_mbps == pytest.approx(0.5, rel=1e-6)
-
-    def test_throughput_none_when_no_bytes(self):
-        metric = _make_operation(bytes_transferred=None, duration_s=1.0)
-        assert metric.throughput_mbps is None

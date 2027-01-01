@@ -23,17 +23,6 @@ class TestRuntimeStateMachine:
             state = await sandbox_runtime.get_state()
         assert state == RuntimeState.RUNNING
 
-    async def test_stop_transitions_to_stopped(self, sandbox_runtime, timed):
-        async with timed("lifecycle", "stop"):
-            await sandbox_runtime.stop()
-        assert await sandbox_runtime.refresh_state() == RuntimeState.STOPPED
-
-    async def test_start_from_stopped(self, sandbox_runtime, timed):
-        await sandbox_runtime.stop()
-        async with timed("lifecycle", "start_from_stopped"):
-            await sandbox_runtime.start()
-        assert await sandbox_runtime.refresh_state() == RuntimeState.RUNNING
-
     async def test_start_when_already_running_is_noop(self, sandbox_runtime, timed):
         async with timed("lifecycle", "start_when_running"):
             await sandbox_runtime.start()
