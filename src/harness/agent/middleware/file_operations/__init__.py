@@ -8,7 +8,6 @@ This module provides middleware for intercepting file operations:
 
 from harness.agent.middleware.file_operations.sse_middleware import (
     FileOperationMiddleware,
-    FileOperationState,
 )
 from harness.agent.middleware.file_operations.multimodal import MultimodalMiddleware
 from harness.agent.middleware.file_operations.multimodal_strip import (
@@ -17,7 +16,6 @@ from harness.agent.middleware.file_operations.multimodal_strip import (
 
 __all__ = [
     "FileOperationMiddleware",
-    "FileOperationState",
     "MultimodalMiddleware",
     "MultimodalStripMiddleware",
 ]

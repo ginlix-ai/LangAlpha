@@ -209,11 +209,6 @@ from harness.agent.turn import build_model_resilience_middleware, turn_model
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Launcher
 
-try:
-    from langgraph.types import Checkpointer
-except ImportError:
-    Checkpointer = None  # type: ignore[misc,assignment]
-
 logger = structlog.get_logger(__name__)
 
 
@@ -341,8 +336,6 @@ class AgentBuilder:
             ),
             max_concurrent_task_units=DEFAULT_MAX_CONCURRENT_TASK_UNITS,
             ask_user_enabled=ask_user_enabled,
-            include_examples=True,
-            include_anti_patterns=True,
             thread_id=thread_id or "",
             memory_enabled=memory_enabled,
             user_memory_enabled=user_memory_enabled,
@@ -914,7 +907,7 @@ class AgentBuilder:
         for tool_set in placed_tool_sets[LEAD]:
             shared_tools.extend(tool_set.tools)
 
-        # Create custom filesystem tools (override deepagents middleware tools).
+        # Create custom filesystem tools.
         # `filesystem_backend` is the composite when a store is wired; otherwise
         # it's the plain sandbox backend. Tools see a uniform rich-method
         # surface either way.
@@ -925,13 +918,13 @@ class AgentBuilder:
             agent_md=agent_md,
         )
         search_tools = [
-            create_glob_tool(filesystem_backend),  # overrides middleware glob
-            create_grep_tool(filesystem_backend),  # overrides middleware grep
+            create_glob_tool(filesystem_backend),
+            create_grep_tool(filesystem_backend),
         ]
         filesystem_tools = [
-            read_file,  # overrides middleware read_file
-            write_file,  # overrides middleware write_file
-            edit_file,  # overrides middleware edit_file
+            read_file,
+            write_file,
+            edit_file,
             *search_tools,
         ]
         shared_tools.extend(filesystem_tools)

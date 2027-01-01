@@ -38,14 +38,6 @@ class RowCarrierMiddleware(AgentMiddleware):
     pins is the true tail of the request.
     """
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
-
     async def awrap_model_call(
         self,
         request: ModelRequest,

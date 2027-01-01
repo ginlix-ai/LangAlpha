@@ -48,6 +48,14 @@ def wakeup(command: str) -> tuple[str, dict]:
 
 
 @tool("schedule_wakeup", response_format="content_and_artifact")
+def wakeups(command: str) -> tuple[str, dict]:
+    """Set a wakeup or end a wake turn."""
+    if command == "quiet":
+        return "Ended without a reply.", {"quiet": True, "changed": True, ENDS_TURN: True}
+    return f"Set {command}.", {"changed": True}
+
+
+@tool("schedule_wakeup", response_format="content_and_artifact")
 def refused(command: str) -> tuple[str, dict]:
     """End a wake turn."""
     return "quiet only ends a turn a wakeup started.", {"quiet": False, "changed": False}
@@ -420,13 +428,6 @@ async def test_a_result_that_comes_back_after_the_credit_gate_stopped_stops_at_t
 async def test_a_wakeup_call_beside_a_quiet_end_in_its_batch_still_runs_before_the_turn_ends():
     """As a langalpha turn runs every call of the round before quiet ends it,
     a quiet beside another wakeup call (which quiet allows) included."""
-    @tool("schedule_wakeup", response_format="content_and_artifact")
-    def wakeups(command: str) -> tuple[str, dict]:
-        """Set a wakeup or end a wake turn."""
-        if command == "quiet":
-            return "Ended without a reply.", {"quiet": True, "changed": True, ENDS_TURN: True}
-        return f"Set {command}.", {"changed": True}
-
     tools = [wakeups]
     graph = new_graph(tools)
     async with FakeMessagesAPI() as api:
@@ -452,13 +453,6 @@ async def test_a_turn_that_stops_at_a_tool_result_keeps_the_compaction_rules_it_
 async def test_a_quiet_end_past_the_credit_boundary_still_runs_the_wakeup_calls_beside_it_and_ends_the_turn():
     """The gate stops the next request, which no batch that ends the turn makes,
     as a langalpha turn runs a round's calls and stops at its next model call."""
-    @tool("schedule_wakeup", response_format="content_and_artifact")
-    def wakeups(command: str) -> tuple[str, dict]:
-        """Set a wakeup or end a wake turn."""
-        if command == "quiet":
-            return "Ended without a reply.", {"quiet": True, "changed": True, ENDS_TURN: True}
-        return f"Set {command}.", {"changed": True}
-
     tools = [wakeups]
     graph = new_graph(tools, pause=[("credit", credit)])
     lease = CreditLease(recorded_as="u", sender="u", run_ref="r", port=None)

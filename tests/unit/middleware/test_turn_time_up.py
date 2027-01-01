@@ -192,11 +192,6 @@ class TestToolStop:
         assert result.name == "bash"
         assert result.additional_kwargs == {REFUSAL_KEY: "time_up"}
 
-    def test_the_turn_row_no_longer_wraps_tools(self):
-        """The stop left the row middleware, which sits inside the Task
-        interceptor and the file-op stream in every stack."""
-        assert "awrap_tool_call" not in vars(TurnContextMiddleware)
-
 
 class TestShortClock:
     def test_a_twelve_minute_clock_asks_at_four_and_stops_at_two(self, middleware):

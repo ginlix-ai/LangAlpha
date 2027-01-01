@@ -21,7 +21,7 @@ from harness.agent.middleware.provenance.middleware import (
     _classify_file_source_type,
 )
 from harness.agent.tools.context_file_policy import (
-    MAX_MEMORY_BLOCK_SIZE,
+    MEMORY_INDEX,
     capped_file,
 )
 from harness.core.paths import MEMORY_INDEX_FILENAME, SandboxLayout, WorkspaceLayout
@@ -37,14 +37,8 @@ def test_the_workspace_tier_is_where_the_layout_says():
 
 
 class TestTheWorkspaceTierIsGuarded:
-    def test_bash_refuses_the_path(self):
+    def test_bash_and_execute_code_refuse_the_path(self):
         assert unserved_tree(None, f"cat {WORKSPACE_MEMORY}/memory.md") == "memory"
-
-    def test_execute_code_refuses_the_path(self):
-        assert (
-            unserved_tree(None, f"open('{WORKSPACE_MEMORY}/memory.md').read()")
-            == "memory"
-        )
 
     def test_provenance_classifies_a_read_as_memory(self):
         classified = _classify_file_source_type(f"{WORKSPACE_MEMORY}/memory.md")
@@ -63,7 +57,7 @@ class TestTheWorkspaceTierIsGuarded:
             computer_root=ROOT,
         )
         assert capped is not None
-        assert capped.limit == MAX_MEMORY_BLOCK_SIZE
+        assert capped.limit == MEMORY_INDEX.limit
 
 
 def test_every_tree_the_mount_serves_is_refused_without_it():

@@ -96,9 +96,7 @@ def _union_loaded_skills(left: list[str], right: list[str]) -> list[str]:
 
 
 def _is_human_message(message: Any) -> bool:
-    """True if ``message`` is a user/human turn (LangChain object or raw dict)."""
-    if isinstance(message, dict):
-        return message.get("role") == "user" or message.get("type") == "human"
+    """True if ``message`` is a user/human turn."""
     return getattr(message, "type", None) == "human"
 
 
@@ -110,7 +108,7 @@ def _join_body(base: str, text: str) -> str:
     return f"{base}\n\n{text}" if base else text
 
 
-def _append_body_to_last_human(messages: list, text: str) -> BaseMessage | dict | None:
+def _append_body_to_last_human(messages: list, text: str) -> BaseMessage | None:
     """Return a copy of the last user message with ``text`` appended to its content.
 
     Preserves the message ``id`` so ``add_messages`` replaces it in place rather
@@ -125,15 +123,6 @@ def _append_body_to_last_human(messages: list, text: str) -> BaseMessage | dict 
     last = messages[-1]
     if not _is_human_message(last):
         return None
-
-    if isinstance(last, dict):
-        content = last.get("content")
-        new = dict(last)
-        if isinstance(content, list):
-            new["content"] = content + [{"type": "text", "text": text}]
-        else:
-            new["content"] = _join_body(content if isinstance(content, str) else "", text)
-        return new
 
     content = getattr(last, "content", "")
     if isinstance(content, list):
@@ -317,15 +306,7 @@ class SkillsMiddleware(AgentMiddleware):
             return None
 
         skills = [
-            SkillRequest(
-                name=(c.get("name") if isinstance(c, dict) else getattr(c, "name", ""))
-                or "",
-                instruction=(
-                    c.get("instruction")
-                    if isinstance(c, dict)
-                    else getattr(c, "instruction", None)
-                ),
-            )
+            SkillRequest(name=c.get("name") or "", instruction=c.get("instruction"))
             for c in raw_contexts
         ]
         skills = [s for s in skills if s.name]
@@ -465,14 +446,6 @@ class SkillsMiddleware(AgentMiddleware):
                 return skill_name
         return None
 
-    def wrap_tool_call(
-        self,
-        request: Any,
-        handler: Callable[[Any], Any],
-    ) -> Any:
-        """Sync pass-through: auto-load needs the async path, which returns the state update."""
-        return handler(request)
-
     async def awrap_tool_call(
         self,
         request: Any,
@@ -547,31 +520,7 @@ class SkillsMiddleware(AgentMiddleware):
         Returns:
             ModelRequest with filtered tools list (and possibly updated system message)
         """
-        # Get loaded skills from state
-        state = request.state
-        loaded_skills: set[str] = set()
-
-        logger.debug(
-            "Filtering tools - checking state",
-            state_type=type(state).__name__,
-            state_keys=list(state.keys()) if hasattr(state, "keys") else "N/A",
-        )
-
-        # Try to get loaded_skills from state
-        raw_skills = None
-        if state and hasattr(state, "get"):
-            raw_skills = state.get(LOADED_SKILLS_KEY)
-
-        if raw_skills:
-            if isinstance(raw_skills, (list, tuple, set, frozenset)):
-                loaded_skills = set(raw_skills)
-            else:
-                loaded_skills = {raw_skills}
-
-            logger.debug(
-                "Found loaded skills in state",
-                loaded_skills=list(loaded_skills),
-            )
+        loaded_skills = set(request.state.get(LOADED_SKILLS_KEY) or ())
 
         # Filter tools: keep non-skill tools + tools from loaded skills
         original_tools = request.tools or []

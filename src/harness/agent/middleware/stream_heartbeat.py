@@ -65,14 +65,6 @@ class StreamHeartbeatMiddleware(AgentMiddleware):
     compaction, so a summary call beats as well as the model call.
     """
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelCallResult:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
-
     async def awrap_model_call(
         self,
         request: ModelRequest,

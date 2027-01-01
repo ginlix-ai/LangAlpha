@@ -15,7 +15,6 @@ import pytest
 from harness.agent.middleware.background_subagent import run_executor
 from harness.agent.middleware.background_subagent.outcomes import (
     Outcome,
-    is_restart_stop,
 )
 from harness.agent.middleware.background_subagent.registry import (
     RESTART_CANCEL,
@@ -76,7 +75,7 @@ async def test_a_restart_stops_every_running_subagent_resumably():
     assert writer in stopping
     result = await asyncio.wait_for(writer, 2)
 
-    assert is_restart_stop(result)
+    assert result["error_type"] == RESTART_STOP_ERROR_TYPE
     assert ledger.statuses == ["cancelled"]
     assert ledger.failures == [Outcome.restart_stop().as_failure()]
     assert ledger.failures[0]["error_type"] == RESTART_STOP_ERROR_TYPE
@@ -147,9 +146,7 @@ def test_the_restart_stop_settles_neutral_and_resumable():
     outcome = Outcome.restart_stop()
     assert outcome.status == "cancelled"
     assert outcome.error_type == RESTART_STOP_ERROR_TYPE
-    assert is_restart_stop(outcome.as_result())
-    assert not is_restart_stop({"error_type": "credit_stop"})
-    assert not is_restart_stop(None)
+    assert outcome.as_result()["error_type"] == RESTART_STOP_ERROR_TYPE
 
 
 @pytest.mark.asyncio

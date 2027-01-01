@@ -149,14 +149,6 @@ class TestFailSafeDefault:
         assert resolve_prompt_guidance("_scored") == "detailed"
 
 
-class TestTemplateVars:
-    def test_detailed_level(self):
-        assert guidance_template_vars("detailed") == {"guidance": "detailed"}
-
-    def test_lean_level(self):
-        assert guidance_template_vars("lean") == {"guidance": "lean"}
-
-
 class TestFenceExpressions:
     """Fences compare a level by name, so a typo in the *value* is a silent
     no-op — the block vanishes from both tiers and the subset invariant still
@@ -205,12 +197,6 @@ class TestFenceExpressions:
 
 class TestLeanIsSubsetOfDetailed:
     """One template body, expansions gated — not two copies that can drift."""
-
-    def test_lean_prompt_is_shorter(self):
-        loader = init_loader()
-        detailed = loader.get_system_prompt(**guidance_template_vars("detailed"))
-        lean = loader.get_system_prompt(**guidance_template_vars("lean"))
-        assert len(lean) < len(detailed)
 
     def test_default_render_is_detailed(self):
         """A render that forgets to pass the flag must not silently go lean."""

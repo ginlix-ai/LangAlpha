@@ -12,21 +12,21 @@ sends. Each test writes its own thread.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections import Counter
 
 import pytest
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, Send, interrupt
+from langgraph.graph import START, StateGraph
+from langgraph.types import Command, interrupt
 
 from harness.agent.main_state import MainAgentState
 from harness.agent.state import DeltaAgentState
+from tests.unit.harness.agent.test_delta_channel_branches import _tools
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -61,41 +61,6 @@ async def _input_checkpoints(saver, thread) -> list:
     return [
         cp async for cp in saver.alist(thread) if cp.metadata.get("source") == "input"
     ]
-
-
-def _two_tool_step(saver, fail_once: dict):
-    """An agent step that calls two tools as parallel tasks, then answers."""
-
-    def agent(state):
-        if state["messages"][-1].type == "tool":
-            return {"messages": [AIMessage("done", id=str(uuid.uuid4()))]}
-        calls = [{"name": n, "args": {}, "id": f"{n}-{uuid.uuid4()}"} for n in "ab"]
-        return {"messages": [AIMessage("", tool_calls=calls, id=str(uuid.uuid4()))]}
-
-    def route(state):
-        calls = getattr(state["messages"][-1], "tool_calls", None) or []
-        return [Send(f"tool_{c['name']}", c) for c in calls] or END
-
-    def tool_a(call):
-        return {"messages": [ToolMessage("result a", tool_call_id=call["id"])]}
-
-    async def tool_b(call):
-        if fail_once.pop("b", False):
-            await asyncio.sleep(0.05)  # tool_a stores its result first
-            raise RuntimeError("upstream timeout")
-        return {"messages": [ToolMessage("result b", tool_call_id=call["id"])]}
-
-    return (
-        StateGraph(DeltaAgentState)
-        .add_node("agent", agent)
-        .add_node("tool_a", tool_a)
-        .add_node("tool_b", tool_b)
-        .add_edge(START, "agent")
-        .add_conditional_edges("agent", route, ["tool_a", "tool_b", END])
-        .add_edge("tool_a", "agent")
-        .add_edge("tool_b", "agent")
-        .compile(checkpointer=saver)
-    )
 
 
 async def _fail_with_a_finished_sibling(graph, saver, thread):
@@ -157,7 +122,7 @@ async def test_a_regenerate_of_a_resumed_turn_stores_each_tool_result_once(
 
 async def test_a_retry_stores_the_finished_sibling_tool_result_once(test_db_pool):
     saver = AsyncPostgresSaver(test_db_pool)
-    graph = _two_tool_step(saver, {"b": True})
+    graph = _tools(saver, {"fail": True})
     thread = _thread()
     tip = await _fail_with_a_finished_sibling(graph, saver, thread)
 
@@ -173,7 +138,7 @@ async def test_a_retry_after_an_update_on_the_failed_step_stores_each_result_onc
     """Compacting or offloading a failed turn writes a state update on its tip
     before the retry runs from it."""
     saver = AsyncPostgresSaver(test_db_pool)
-    graph = _two_tool_step(saver, {"b": True})
+    graph = _tools(saver, {"fail": True})
     thread = _thread()
     tip = await _fail_with_a_finished_sibling(graph, saver, thread)
     record = {"type": "ui", "id": "ui-note", "name": "note", "props": {}, "metadata": {}}

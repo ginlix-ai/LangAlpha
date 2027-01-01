@@ -1255,10 +1255,7 @@ async def astream_agent_workflow(
                 f"checkpoint_id={request.checkpoint_id} (regenerate/retry)"
             )
         else:
-            input_state = {
-                "messages": messages,
-                "current_agent": "main",  # For FileOperationMiddleware SSE events
-            }
+            input_state = {"messages": messages}
             # Skill tools auto-load via SkillsMiddleware (sets loaded_skills in state).
         # A step another model's graph left is one Claude Code's cannot carry
         # on: the turn opens afresh on the history there, on the brief, as a

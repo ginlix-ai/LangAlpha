@@ -50,13 +50,6 @@ async def store_bodies(items: list[tuple]) -> None:
         )
 
 
-async def store_body(
-    sha256: str, body: str, byte_len: int, content_type: str
-) -> None:
-    """Write one body row to the content-addressed store (never raises)."""
-    await store_bodies([(sha256, body, byte_len, content_type)])
-
-
 def _consume(task: asyncio.Task[None]) -> None:
     """Retrieve a finished write's result so its exception is never orphaned."""
     try:
@@ -64,16 +57,9 @@ def _consume(task: asyncio.Task[None]) -> None:
     except asyncio.CancelledError:
         logger.debug("[PROVENANCE] background body write cancelled")
     except Exception:
-        # store_bodies/store_body already swallow; belt-and-suspenders so a
+        # store_bodies already swallows; belt-and-suspenders so a
         # background task can't surface as "exception never retrieved".
         logger.warning("[PROVENANCE] background body write failed", exc_info=True)
-
-
-def _reap(tasks: set[asyncio.Task[None]]) -> None:
-    for task in tuple(tasks):
-        if task.done():
-            tasks.discard(task)
-            _consume(task)
 
 
 def _on_done(tasks: set[asyncio.Task[None]], task: asyncio.Task[None]) -> None:
@@ -95,7 +81,6 @@ async def schedule_body_write(
     saturated, waits for one in-flight write to drain before scheduling — the only
     inline wait on the common path.
     """
-    _reap(tasks)
     while len(tasks) >= max_tasks:
         done, _ = await asyncio.wait(
             tasks,
@@ -129,7 +114,6 @@ async def drain_body_writes(tasks: set[asyncio.Task[None]]) -> None:
     stop) mid-transaction. Writes scheduled after entry stay tracked for the next
     drain.
     """
-    _reap(tasks)
     pending = tuple(tasks)
     if not pending:
         return
@@ -148,5 +132,3 @@ async def drain_body_writes(tasks: set[asyncio.Task[None]]) -> None:
             BODY_WRITE_WAIT_TIMEOUT,
             len(pending),
         )
-    finally:
-        _reap(tasks)

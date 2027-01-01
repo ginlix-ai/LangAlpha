@@ -72,7 +72,7 @@ async def _resolve_task_run_id(thread_id: str, task_id: str) -> Optional[str]:
                 try:
                     registry = await registry_store.get_registry(thread_id)
                     if registry is not None:
-                        local = await registry.get_task_by_task_id(task_id)
+                        local = await registry.get_by_task_id(task_id)
                 except Exception:
                     local = None
                 run_id = getattr(local, "task_run_id", None)

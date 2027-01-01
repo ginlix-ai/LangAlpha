@@ -79,8 +79,6 @@ def _abandon(
     """Each guard's drop of the calls a later run cut off, in order."""
     if not guards:
         return None
-    if len(guards) == 1:
-        return guards[0].abandon
 
     async def abandon(message: Any, calls: Sequence[Mapping[str, Any]]) -> None:
         for guard in guards:

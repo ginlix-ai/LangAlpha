@@ -32,10 +32,13 @@ from harness.agent.middleware.runtime_context.baseline import BaselineContextMid
 from harness.agent.middleware.runtime_context.frozen_prompt import STATE_SYSTEM_PIN, SystemPinMiddleware
 from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
 from tests.unit.harness.agent.prefix_stability import (
+    NotesSandbox,
     Wire,
     all_breaks,
     anthropic_model,
+    compaction_reply,
     kept_breaks,
+    measured,
     reply,
     thinking_count,
 )
@@ -280,24 +283,6 @@ async def test_a_thread_with_no_thinking_in_view_takes_the_new_build(monkeypatch
 THRESHOLD = 10_000
 
 
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {
-        "input_tokens": input_tokens,
-        "output_tokens": 50,
-        "total_tokens": input_tokens + 50,
-    }
-    return message
-
-
-def _compaction(payload: dict) -> AIMessage:
-    return AIMessage(
-        content=[{"type": "compaction", "content": "The user asked for help.", "signature": "cmp-1"}],
-        id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
-        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-    )
-
-
 def _compacting() -> CompactionMiddleware:
     return CompactionMiddleware(
         Summarizer(GenericFakeChatModel(messages=iter([])), limit=100_000),
@@ -316,15 +301,15 @@ async def test_a_compaction_that_keeps_thinking_restates_the_block_and_keeps_the
     tool result that follows the kept turns."""
     wire = Wire(
         [
-            _measured(reply(1, text="Hello."), 2_000),
-            _measured(reply(2, text="Noted."), 7_000),
-            _measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
-            _measured(reply(4, tool=("get_data", {"query": "b"})), 7_200),
-            _measured(reply(5, tool=("get_data", {"query": "c"})), 9_990),
-            _compaction,
-            _measured(reply(7, tool=("get_data", {"query": "d"})), 4_000),
-            _measured(reply(8, text="Done."), 4_100),
-            _measured(reply(9, text="Still done."), 4_200),
+            measured(reply(1, text="Hello."), 2_000),
+            measured(reply(2, text="Noted."), 7_000),
+            measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
+            measured(reply(4, tool=("get_data", {"query": "b"})), 7_200),
+            measured(reply(5, tool=("get_data", {"query": "c"})), 9_990),
+            compaction_reply,
+            measured(reply(7, tool=("get_data", {"query": "d"})), 4_000),
+            measured(reply(8, text="Done."), 4_100),
+            measured(reply(9, text="Still done."), 4_200),
         ]
     ).install(monkeypatch)
     saver = InMemorySaver()
@@ -351,19 +336,6 @@ async def test_a_compaction_that_keeps_thinking_restates_the_block_and_keeps_the
     assert "tool_result" in json.dumps(after[-2])
     assert "third purpose" in _messages(wire.payloads[8])
 
-class _Notes:
-    """A sandbox whose notes folder holds one note, so a summary carries the
-    pointer to it."""
-
-    livefs = None
-    transcripts = None
-
-    def normalize_path(self, path: str) -> str:
-        return path
-
-    async def aglob(self, pattern: str, path: str = "/"):
-        return SimpleNamespace(matches=[{"path": f"{path}/nvda.md"}], error=None)
-
 
 POINTER = "Your checkpoint notes for this thread are in"
 
@@ -382,15 +354,15 @@ async def test_the_answer_from_a_summary_reads_its_note_once_and_later_calls_kee
     )
     wire = Wire(
         [
-            _measured(reply(1, text="Hello."), 2_000),
-            _measured(reply(2, text="Noted."), 7_000),
-            _measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
-            _measured(reply(4, tool=("get_data", {"query": "b"})), 7_200),
-            _measured(reply(5, tool=("get_data", {"query": "c"})), 9_990),
-            _compaction,
-            _measured(reply(7, tool=("get_data", {"query": "d"})), 4_000),
-            _measured(reply(8, text="Done."), 4_100),
-            _measured(reply(9, text="Still done."), 4_200),
+            measured(reply(1, text="Hello."), 2_000),
+            measured(reply(2, text="Noted."), 7_000),
+            measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
+            measured(reply(4, tool=("get_data", {"query": "b"})), 7_200),
+            measured(reply(5, tool=("get_data", {"query": "c"})), 9_990),
+            compaction_reply,
+            measured(reply(7, tool=("get_data", {"query": "d"})), 4_000),
+            measured(reply(8, text="Done."), 4_100),
+            measured(reply(9, text="Still done."), 4_200),
         ]
     ).install(monkeypatch)
     saver = InMemorySaver()
@@ -407,7 +379,7 @@ async def test_the_answer_from_a_summary_reads_its_note_once_and_later_calls_kee
             token_threshold=THRESHOLD,
             keep_tokens=THRESHOLD // 3,
             claude_keep_tokens=THRESHOLD // 3,
-            backend=_Notes(),
+            backend=NotesSandbox(),
         ).with_scratchpad_notes(scratchpad.notes_dir)
         await _agent(saver, Sources(agent_md), compaction=compaction).ainvoke(
             {"messages": [HumanMessage(text)]}, _cfg()
@@ -443,10 +415,10 @@ async def test_a_rebuild_for_a_changed_configuration_pins_the_new_block_with_it(
 
     wire = Wire(
         [
-            _measured(reply(1, text="Hello."), 2_000),
-            _compaction,
-            _measured(reply(3, text="Done."), 2_100),
-            _measured(reply(4, text="Again."), 2_200),
+            measured(reply(1, text="Hello."), 2_000),
+            compaction_reply,
+            measured(reply(3, text="Done."), 2_100),
+            measured(reply(4, text="Again."), 2_200),
         ]
     ).install(monkeypatch)
     saver = InMemorySaver()

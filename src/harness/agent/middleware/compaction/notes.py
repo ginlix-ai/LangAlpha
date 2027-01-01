@@ -344,10 +344,6 @@ class NotesDueMiddleware(AgentMiddleware):
             update["messages"] = [build_update_message(row)]
         return update or None
 
-    def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
-
     async def _fill(self, state: Any, view: list[Any]) -> float:
         """The context's share of the threshold as the summary trigger reads
         it (``context_tokens``), over ``view``, the view compaction sends,
@@ -384,7 +380,7 @@ class NotesDueMiddleware(AgentMiddleware):
 
     def _check_in(self, state: Any) -> DurableUpdate | None:
         folder = self._notes_folder
-        since_asked = _calls_since_notes(messages_in_view(state), folder, rows_end=True)
+        since_asked, _ = _count_back(messages_in_view(state), folder, rows_end=True)
         if since_asked < NOTES_CHECK_IN_CALLS:
             return None
         count = _calls_since_write(
@@ -527,18 +523,6 @@ def _notes_row(message: Any) -> DurableUpdate | None:
     return update if update is not None and update.kind in _NOTES_ROW_KINDS else None
 
 
-def _calls_since_notes(messages: Sequence[Any], folder: re.Pattern[str], *, rows_end: bool) -> int:
-    """The tool calls after the latest write to the notes, or with ``rows_end``
-    after the latest write or notes row.
-
-    Rows end the count that times a check-in, so the next one is due a full run
-    of calls after the last ask rather than on the call after it. The count a
-    check-in reports runs from the last write alone, since that is what its
-    text claims.
-    """
-    return _count_back(messages, folder, rows_end=rows_end)[0]
-
-
 def _calls_since_write(messages: Sequence[Any], folder: re.Pattern[str], carried: int) -> int:
     """The tool calls after the latest write to the notes, ``carried`` being
     the count the window kept for the messages it trimmed before these."""
@@ -549,8 +533,15 @@ def _calls_since_write(messages: Sequence[Any], folder: re.Pattern[str], carried
 def _count_back(
     messages: Sequence[Any], folder: re.Pattern[str], *, rows_end: bool
 ) -> tuple[int, bool]:
-    """``_calls_since_notes``, and whether a write (or row) ended the count
-    rather than the start of ``messages``."""
+    """The tool calls after the latest write to the notes, or with ``rows_end``
+    after the latest write or notes row, and whether one of those ended the
+    count rather than the start of ``messages``.
+
+    Rows end the count that times a check-in, so the next one is due a full run
+    of calls after the last ask rather than on the call after it. The count a
+    check-in reports runs from the last write alone, since that is what its
+    text claims.
+    """
     count = 0
     failed: set[str] = set()
     for message in reversed(messages):

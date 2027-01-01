@@ -39,6 +39,7 @@ from harness.agent.tools.computer_reach import (
     ComputerUnreachable,
     ran_elsewhere,
 )
+from harness.agent.tools.file_ops import VISUAL_EXTENSIONS
 from harness.core.project_context import project_bound
 from harness.core.sandbox.files import FileOverCap
 from src.utils.guarded_fetch import (
@@ -50,15 +51,6 @@ from src.utils.guarded_fetch import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Supported image extensions
-IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
-
-# Supported document extensions
-DOCUMENT_EXTENSIONS = frozenset({".pdf"})
-
-# Combined visual extensions
-VISUAL_EXTENSIONS = IMAGE_EXTENSIONS | DOCUMENT_EXTENSIONS
 
 # The most pages one Read attaches, and how many it attaches unasked. A
 # provider reads each page as its text and an image of it, a few thousand

@@ -8,7 +8,7 @@ import asyncio
 import time
 from dataclasses import replace
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import structlog
 from langchain.agents.middleware import AgentMiddleware
@@ -16,6 +16,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 
+from harness.agent.middleware.background_subagent.context import steer_resume_for
 from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
@@ -43,19 +44,6 @@ OTHER_MODEL_TASK_REFUSAL = (
     "another model wrote its last reply, which Claude Code's session does not hold. "
     "To go on with it on Claude Code, launch a new task and give it the task's assignment "
     "and what it found so far, since the new task starts with none of it"
-)
-
-if TYPE_CHECKING:
-    pass
-
-
-# Re-exported for compatibility: every consumer historically imported these
-# ContextVars from this module, and identity must be preserved.
-from harness.agent.middleware.background_subagent.context import (  # noqa: E402, F401
-    current_background_agent_id,
-    current_background_token_tracker,
-    current_background_tool_call_id,
-    steer_resume_for,
 )
 
 logger = structlog.get_logger(__name__)
@@ -119,14 +107,6 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
         self.tools = [
             create_task_output_tool(self),
         ]
-
-    def wrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
-        """Sync path: no background spawn, falls back to blocking execution."""
-        return handler(request)
 
     async def _admit_followup(
         self, task: "BackgroundTask", prompt: str, *, input_id: str | None = None
@@ -680,17 +660,3 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
         if not self.enabled or request.tool_call.get("name", "") != "Task":
             return await handler(request)
         return await task_actions.handle_task_action(self, request, handler)
-
-    def clear_registry(self) -> None:
-        """Clear the task registry; called by the orchestrator after all tasks are handled."""
-        self.registry.clear()
-        logger.debug("Cleared background task registry")
-
-    async def cancel_all_tasks(self, *, force: bool = False) -> int:
-        """Cancel all pending background tasks; returns the number cancelled."""
-        return await self.registry.cancel_all(force=force)
-
-    @property
-    def pending_task_count(self) -> int:
-        """Get the number of pending background tasks."""
-        return self.registry.pending_count

@@ -427,9 +427,6 @@ def extract_result_content(result: dict[str, Any] | Any) -> tuple[bool, str]:
     Handles various result types including raw values, dicts with success/error,
     objects with .content attribute, and Command types with .update.messages.
 
-    Args:
-        result: The task result (dict, Command, or raw value)
-
     Returns:
         Tuple of (success: bool, content: str)
     """
@@ -459,14 +456,7 @@ def extract_result_content(result: dict[str, Any] | Any) -> tuple[bool, str]:
 
 
 def _format_result(result: dict[str, Any] | Any) -> str:
-    """Format a single task result for display.
-
-    Args:
-        result: The task result dict
-
-    Returns:
-        Formatted string
-    """
+    """Format a single task result for display."""
     success, content = extract_result_content(result)
     if success:
         return content
@@ -484,14 +474,7 @@ def _fmt_ago(ts: float) -> str:
 
 
 def _format_task_progress(task: BackgroundTask) -> str:
-    """Format progress info for a single task.
-
-    Args:
-        task: The BackgroundTask to format
-
-    Returns:
-        Formatted progress string
-    """
+    """Format progress info for a single task."""
     elapsed = time.time() - task.created_at
 
     # Tool call summary (always show, even if 0)
@@ -507,8 +490,7 @@ def _format_task_progress(task: BackgroundTask) -> str:
     if not task.completed and task.current_tool:
         activity = f"\n  Currently executing: `{task.current_tool}`"
 
-    # Staleness summary: how long since anything meaningful changed (see
-    # Part 5 in plan).
+    # Staleness summary: how long since anything meaningful changed.
     staleness = f"\n  _last changed {_fmt_ago(task.last_updated_at)}_"
 
     return (

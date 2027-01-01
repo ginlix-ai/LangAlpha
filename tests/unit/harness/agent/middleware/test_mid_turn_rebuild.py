@@ -17,7 +17,6 @@ from types import SimpleNamespace
 
 import pytest
 from langchain.agents import create_agent
-from langchain.agents.middleware.types import AgentMiddleware
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -43,12 +42,17 @@ from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
 from harness.agent.prompts import release
 from harness.core.paths import WorkspaceLayout
 from tests.unit.harness.agent.prefix_stability import (
+    RowAfterTools,
     Wire,
     anthropic_model,
     api_drops,
+    compaction_instructions,
+    compaction_reply,
     is_compaction_request,
+    measured,
     refusal,
     reply,
+    system_texts,
 )
 
 THRESHOLD = 10_000
@@ -329,23 +333,6 @@ def get_data(query: str) -> str:
     return f"data for {query}"
 
 
-class _Rows(AgentMiddleware):
-    """Writes a row after each tool result, as a steer or a notice lands
-    between two calls of a run."""
-
-    def before_model(self, state, runtime):
-        return self._row(state)
-
-    async def abefore_model(self, state, runtime):
-        return self._row(state)
-
-    @staticmethod
-    def _row(state):
-        if isinstance(state["messages"][-1], ToolMessage):
-            return {"messages": [HumanMessage("<market-watch>AAPL 190.12</market-watch>")]}
-        return None
-
-
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch):
     monkeypatch.setattr(mw_module, "get_stream_writer", lambda: lambda payload: None)
@@ -387,7 +374,7 @@ def _agent(saver: InMemorySaver, system: str, *, notes: bool = True, rows: bool 
             compaction.with_turn_start_rebuilds(TurnStartRebuilds(0)),
             AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore"),
             ToolSurfaceMiddleware(),
-            *([_Rows()] if rows else []),
+            *([RowAfterTools()] if rows else []),
             RowCarrierMiddleware(),
             SystemPinMiddleware(),
             ReasoningCompatibilityMiddleware(),
@@ -395,28 +382,6 @@ def _agent(saver: InMemorySaver, system: str, *, notes: bool = True, rows: bool 
         checkpointer=saver,
         state_schema=MainAgentState,
     )
-
-
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 50, "total_tokens": input_tokens + 50}
-    return message
-
-
-def _compaction(payload: dict) -> AIMessage:
-    return AIMessage(
-        content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
-        id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
-        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-    )
-
-
-def _system(payload: dict) -> str:
-    return json.dumps([block["text"] for block in payload["system"]])
-
-
-def _instructions(payload: dict) -> str:
-    return payload["extra_body"]["compaction"]["instructions"]
 
 
 def _messages(payload: dict) -> str:
@@ -432,9 +397,9 @@ def _last_results(payload: dict) -> list[str]:
 #: The turn before the deploy, then the call that opens the next one and
 #: crosses the threshold with its result.
 OPENING = [
-    _measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
-    _measured(reply(2, text="Here it is."), 2_100),
-    _measured(reply(3, tool=("get_data", {"query": "b"})), 9_995),
+    measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
+    measured(reply(2, text="Here it is."), 2_100),
+    measured(reply(3, tool=("get_data", {"query": "b"})), 9_995),
 ]
 NOTE = ("get_data", {"query": f"{NOTES_SUBDIR}/prices.md: b fetched, c next"})
 #: Prompts with the scratchpad section, as every build with the notes on sends.
@@ -466,17 +431,17 @@ async def test_with_notes_on_the_agent_takes_a_step_on_its_notes_then_the_summar
     caplog.set_level("INFO")
     wire, saver = await _run(
         monkeypatch,
-        _measured(reply(4, tool=NOTE), 3_000),
-        _compaction,
-        _measured(reply(6, text="Done."), 1_500),
+        measured(reply(4, tool=NOTE), 3_000),
+        compaction_reply,
+        measured(reply(6, text="Done."), 1_500),
     )
 
     step, summary, after = wire.payloads[3], wire.payloads[4], wire.payloads[5]
-    assert not is_compaction_request(step) and ASK in _messages(step) and "Prompt A." in _system(step)
-    assert is_compaction_request(summary) and "Prompt A." in _system(summary)
-    assert _instructions(summary) == summary_prompt("native", False, notes=True, carried=True)
+    assert not is_compaction_request(step) and ASK in _messages(step) and "Prompt A." in system_texts(step)
+    assert is_compaction_request(summary) and "Prompt A." in system_texts(summary)
+    assert compaction_instructions(summary) == summary_prompt("native", False, notes=True, carried=True)
     assert _last_results(summary) == ["toolu_04"]
-    assert "Prompt B." in _system(after) and after["messages"][0]["role"] == "assistant"
+    assert "Prompt B." in system_texts(after) and after["messages"][0]["role"] == "assistant"
     assert _role_of(after, CARRY) == "user"
     carried = _messages(after)
     assert CARRY in carried and '<tool_call tool=\\"get_data\\" id=\\"toolu_04\\">' in carried
@@ -491,12 +456,12 @@ async def test_with_notes_on_the_agent_takes_a_step_on_its_notes_then_the_summar
 @pytest.mark.asyncio
 async def test_with_notes_off_the_summary_runs_on_the_call_that_crossed(monkeypatch, caplog, shape):
     caplog.set_level("INFO")
-    wire, _ = await _run(monkeypatch, _compaction, _measured(reply(5, text="Done."), 1_500), notes=False)
+    wire, _ = await _run(monkeypatch, compaction_reply, measured(reply(5, text="Done."), 1_500), notes=False)
 
     summary, after = wire.payloads[3], wire.payloads[4]
-    assert _instructions(summary) == summary_prompt("native", False, notes=False, carried=True)
+    assert compaction_instructions(summary) == summary_prompt("native", False, notes=False, carried=True)
     assert _last_results(summary) == ["toolu_03"]
-    assert "Prompt B." in _system(after) and _role_of(after, CARRY) == "user"
+    assert "Prompt B." in system_texts(after) and _role_of(after, CARRY) == "user"
     assert "toolu_03" in _messages(after) and ASK not in _messages(after)
     assert api_drops(wire) == {}
     assert "rebuild=yes reason=mid_turn" in caplog.text and "notes_step" not in caplog.text
@@ -507,50 +472,50 @@ async def test_a_thread_pinned_to_a_prompt_without_the_notes_is_summarized_on_th
     """A prompt from before the scratchpad was on explains no notes, so the
     thread is treated as notes off; the new prompt the summary installs does."""
     caplog.set_level("INFO")
-    wire, _ = await _run(monkeypatch, _compaction, _measured(reply(5, text="Done."), 1_500), pinned="Prompt A.")
+    wire, _ = await _run(monkeypatch, compaction_reply, measured(reply(5, text="Done."), 1_500), pinned="Prompt A.")
 
     summary, after = wire.payloads[3], wire.payloads[4]
     assert is_compaction_request(summary) and _last_results(summary) == ["toolu_03"]
     assert ASK not in json.dumps(wire.payloads) and "rebuild_notes" not in json.dumps(wire.payloads)
-    assert "Prompt B." in _system(after) and _role_of(after, CARRY) == "user"
+    assert "Prompt B." in system_texts(after) and _role_of(after, CARRY) == "user"
     assert "rebuild=yes reason=mid_turn" in caplog.text and "notes_step" not in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_a_step_on_the_notes_refused_as_too_long_is_summarized_at_once(monkeypatch):
     wire, saver = await _run(
-        monkeypatch, refusal("prompt is too long", status=413), _compaction, _measured(reply(6, text="Done."), 1_500)
+        monkeypatch, refusal("prompt is too long", status=413), compaction_reply, measured(reply(6, text="Done."), 1_500)
     )
 
     assert len(wire.payloads) == 6
     summary, after = wire.payloads[4], wire.payloads[5]
     assert ASK in _messages(wire.payloads[3])
-    assert _instructions(summary) == summary_prompt("native", False, notes=True, carried=True)
+    assert compaction_instructions(summary) == summary_prompt("native", False, notes=True, carried=True)
     assert ASK not in _messages(summary) and ASK not in _messages(after)
-    assert "Prompt B." in _system(after) and "toolu_03" in _messages(after)
+    assert "Prompt B." in system_texts(after) and "toolu_03" in _messages(after)
     assert (await _state(saver)).get("_rebuild_armed") is None
 
 
 @pytest.mark.asyncio
 async def test_a_step_on_the_notes_that_ends_the_turn_leaves_the_summary_to_the_next_turn_start(monkeypatch, caplog):
     caplog.set_level("INFO")
-    wire, saver = await _run(monkeypatch, _measured(reply(4, text="Still on it: b is in, c next."), 3_000))
+    wire, saver = await _run(monkeypatch, measured(reply(4, text="Still on it: b is in, c next."), 3_000))
     assert (await _state(saver)).get("_rebuild_armed") is not None
 
-    wire.push(_compaction, _measured(reply(6, text="Done."), 1_500))
+    wire.push(compaction_reply, measured(reply(6, text="Done."), 1_500))
     await _agent(saver, PROMPT_B).ainvoke({"messages": [HumanMessage("Go on.")]}, CFG)
 
     summary, after = wire.payloads[4], wire.payloads[5]
-    assert _instructions(summary) == summary_prompt("native", False, notes=True)
-    assert "Prompt B." in _system(after) and CARRY not in _messages(after)
+    assert compaction_instructions(summary) == summary_prompt("native", False, notes=True)
+    assert "Prompt B." in system_texts(after) and CARRY not in _messages(after)
     assert api_drops(wire) == {}
     assert "rebuild=yes reason=armed" in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_a_step_that_already_wrote_the_notes_is_summarized_without_another(monkeypatch):
-    opening = [*OPENING[:2], _measured(reply(3, tool=NOTE), 9_995)]
-    wire = Wire([*opening, _compaction, _measured(reply(5, text="Done."), 1_500)]).install(monkeypatch)
+    opening = [*OPENING[:2], measured(reply(3, tool=NOTE), 9_995)]
+    wire = Wire([*opening, compaction_reply, measured(reply(5, text="Done."), 1_500)]).install(monkeypatch)
     saver = InMemorySaver()
     await _agent(saver, PROMPT_A).ainvoke({"messages": [HumanMessage("Get a.")]}, CFG)
     _deploy(monkeypatch)
@@ -564,9 +529,9 @@ async def test_a_step_that_already_wrote_the_notes_is_summarized_without_another
 async def test_what_lands_after_the_step_stays_after_the_summary_word_for_word(monkeypatch, shape):
     wire, _ = await _run(
         monkeypatch,
-        _measured(reply(4, tool=NOTE), 10_400),
-        _compaction,
-        _measured(reply(6, text="Done."), 1_500),
+        measured(reply(4, tool=NOTE), 10_400),
+        compaction_reply,
+        measured(reply(6, text="Done."), 1_500),
         rows=True,
     )
 

@@ -37,7 +37,7 @@ from harness.agent.middleware.utils import configurable as run_configurable
 from harness.agent.middleware.provenance.body_store import (
     drain_body_writes,
     schedule_body_write,
-    store_body,
+    store_bodies,
 )
 from harness.agent.middleware.runtime_context import (
     RUNTIME_UPDATE_SOURCE,
@@ -215,10 +215,6 @@ class MarketWatchMiddleware(AgentMiddleware):
         self._last_fetch_ts: str | None = None
         self._last_body_sha: str | None = None
         self._body_tasks: set = set()
-
-    def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
 
     async def abefore_model(
         self, state: Any, runtime: Any = None
@@ -423,8 +419,8 @@ class MarketWatchMiddleware(AgentMiddleware):
         self._last_body_sha = sha256
         await schedule_body_write(
             self._body_tasks,
-            store_body(
-                sha256, body, len(body.encode("utf-8")), "text/plain; charset=utf-8"
+            store_bodies(
+                [(sha256, body, len(body.encode("utf-8")), "text/plain; charset=utf-8")]
             ),
             name="market_watch_body",
         )

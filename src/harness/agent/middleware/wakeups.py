@@ -39,11 +39,6 @@ logger = logging.getLogger(__name__)
 _READ_TIMEOUT_S = 2.0
 
 
-def _messages(state: Any) -> Sequence[Any]:
-    messages = state.get("messages") if isinstance(state, dict) else None
-    return messages or ()
-
-
 # ---------------------------------------------------------------------------
 # Quiet
 # ---------------------------------------------------------------------------
@@ -119,7 +114,7 @@ def _told_ids(state: Any) -> set[str]:
     """Wakeup ids the agent's history has told it of: the rows in state,
     compacted ones too, and those the window trimmed."""
     trimmed = state_get(state, "_wakeup_cancels_trimmed") or ()
-    return _row_ids(_messages(state)) | {str(i) for i in trimmed}
+    return _row_ids(state_get(state, "messages") or ()) | {str(i) for i in trimmed}
 
 
 def wakeup_cancels_window_carry(

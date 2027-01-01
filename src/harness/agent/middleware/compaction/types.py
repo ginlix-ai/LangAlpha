@@ -51,7 +51,6 @@ class CompactionEvent(TypedDict):
 
     cutoff_index: int
     summary_message: HumanMessage
-    file_path: str | None
     anchor_message_id: NotRequired[str | None]
 
 

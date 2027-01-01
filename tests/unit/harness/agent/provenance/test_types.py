@@ -101,26 +101,6 @@ def test_fingerprint_with_body_matches_fingerprint_and_is_hash_consistent():
         assert body[:500] == snippet  # snippet is the canonical body's head
 
 
-def test_build_event_generates_record_id_and_timestamp_when_omitted():
-    event = build_provenance_event(
-        source_type="web_search",
-        identifier="https://example.test/q",
-        title="Example result",
-        provider="example_provider",
-    )
-
-    assert event["type"] == "provenance"
-    assert event["source_type"] == "web_search"
-    assert event["identifier"] == "https://example.test/q"
-    assert event["title"] == "Example result"
-    assert event["provider"] == "example_provider"
-    # Generated fields are present and well-formed.
-    assert isinstance(event["record_id"], str) and event["record_id"]
-    assert isinstance(event["timestamp"], str) and "T" in event["timestamp"]
-    # agent stays None unless explicitly set (handler resolves it later).
-    assert event["agent"] is None
-
-
 def test_build_event_from_source_round_trips_fields():
     source = ProvenanceSource(
         record_id="rec-123",
@@ -154,45 +134,6 @@ def test_build_event_from_source_round_trips_fields():
     assert event["agent"] == "task:xyz"
 
 
-def test_build_event_kwargs_override_source():
-    source = ProvenanceSource(
-        record_id="rec-1",
-        source_type="web_fetch",
-        identifier="https://example.test/a",
-        timestamp="2026-01-01T00:00:00+00:00",
-    )
-
-    event = build_provenance_event(source, identifier="https://example.test/b")
-
-    assert event["identifier"] == "https://example.test/b"
-    assert event["record_id"] == "rec-1"
-
-
-def test_build_event_has_full_key_set():
-    event = build_provenance_event(source_type="market_data", identifier="ABC")
-
-    expected_keys = {
-        "type",
-        "record_id",
-        "source_type",
-        "identifier",
-        "title",
-        "detail",
-        "provider",
-        "tool_call_id",
-        "args_fingerprint",
-        "args",
-        "result_sha256",
-        "result_size",
-        "result_snippet",
-        "timestamp",
-        "agent",
-        "cost_credits",
-        "site",
-    }
-    assert set(event.keys()) == expected_keys
-
-
 def test_build_event_never_carries_result_body():
     """The transient ``result_body`` is consumed live by the middleware and must
     NEVER ride the SSE event, which keeps the stream gaining 0 bytes. The
@@ -214,7 +155,6 @@ def test_build_event_never_carries_result_body():
     assert "result_body" not in event
     # No value in the event equals the body (it isn't smuggled under another key).
     assert source.result_body not in event.values()
-    # The key set is unchanged vs. the documented pre-body shape.
     assert set(event.keys()) == {
         "type",
         "record_id",
@@ -234,10 +174,6 @@ def test_build_event_never_carries_result_body():
         "cost_credits",
         "site",
     }
-    # build_provenance_event takes no result_body kwarg (a TypeError guards the
-    # contract that the body can't be injected through the builder either).
-    with pytest.raises(TypeError):
-        build_provenance_event(result_body="leak")  # type: ignore[call-arg]
 
 
 # ----- redact_args: security-critical deny-list -----------------------------

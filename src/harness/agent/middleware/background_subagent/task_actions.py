@@ -137,14 +137,10 @@ async def handle_task_action(
         )
     if action == "update":
         if ask:
-            return ToolMessage(
-                content=(
-                    "Error: model and effort apply to init and resume; a running "
-                    "task keeps both."
-                ),
-                tool_call_id=tool_call_id,
-                name="Task",
-                status="error",
+            return _refusal(
+                "Error: model and effort apply to init and resume; a running "
+                "task keeps both.",
+                tool_call_id,
             )
         return await _handle_update(
             mw,
@@ -268,14 +264,10 @@ async def _hand_off_steers(
     )
     await mw._abort_admitted_run(task, error)
     _settle_resume_failure(task, error)
-    return ToolMessage(
-        content=(
-            f"Error: could not resume {task.display_id}: its messages could "
-            f"not be handed to the new run. Try again."
-        ),
-        tool_call_id=tool_call_id,
-        name="Task",
-        status="error",
+    return _refusal(
+        f"Error: could not resume {task.display_id}: its messages could "
+        f"not be handed to the new run. Try again.",
+        tool_call_id,
     )
 
 
@@ -318,17 +310,13 @@ async def _spawn_writer(
             ),
         )
     except SpawnSetupError:
-        return ToolMessage(
-            content=(
-                f"Error: could not resume {task.display_id} — setup "
-                f"failed before the subagent spawned. Try again."
-                if resume
-                else f"Error: could not start {task.display_id} — setup "
-                f"failed before the subagent spawned. Try again."
-            ),
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: could not resume {task.display_id} — setup "
+            f"failed before the subagent spawned. Try again."
+            if resume
+            else f"Error: could not start {task.display_id} — setup "
+            f"failed before the subagent spawned. Try again.",
+            tool_call_id,
         )
     except SpawnStoppedError:
         return ToolMessage(
@@ -383,40 +371,30 @@ async def _handle_update(
     task = resolved
 
     if task.cancelled:
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} was cancelled and cannot be updated.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} was cancelled and cannot be updated.",
+            tool_call_id,
         )
 
     if task.terminal_status == "never_started":
-        return ToolMessage(
-            content=(
-                f"Error: Task-{target_task_id} never started "
-                f"({task.error}) — there is no running subagent to instruct. "
-                f"Dispatch it again with action='init'."
-            ),
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} never started "
+            f"({task.error}) — there is no running subagent to instruct. "
+            f"Dispatch it again with action='init'.",
+            tool_call_id,
         )
 
     # Validate subagent_type if explicitly provided
     if subagent_type and subagent_type != task.subagent_type:
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} is a '{task.subagent_type}' agent, not '{subagent_type}'.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} is a '{task.subagent_type}' agent, not '{subagent_type}'.",
+            tool_call_id,
         )
 
     if not task.is_pending:
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} is not running. Use action='resume' to resume a completed or stopped task.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} is not running. Use action='resume' to resume a completed or stopped task.",
+            tool_call_id,
         )
 
     state, detail = await mw._admit_followup(task, prompt, input_id=input_id)
@@ -446,23 +424,17 @@ async def _handle_update(
         )
     if state == "not_running" and detail:
         # The run ended between the liveness check above and admission.
-        return ToolMessage(
-            content=(
-                f"Error: Task-{target_task_id} finished "
-                f"({detail}) before the follow-up could be "
-                f"delivered. Read its result with "
-                f"TaskOutput(task_id='{target_task_id}'), or use action='resume' to "
-                f"continue it with new instructions."
-            ),
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} finished "
+            f"({detail}) before the follow-up could be "
+            f"delivered. Read its result with "
+            f"TaskOutput(task_id='{target_task_id}'), or use action='resume' to "
+            f"continue it with new instructions.",
+            tool_call_id,
         )
-    return ToolMessage(
-        content=f"Error: Could not deliver follow-up to {task.display_id} -- message queue not available.",
-        tool_call_id=tool_call_id,
-        name="Task",
-        status="error",
+    return _refusal(
+        f"Error: Could not deliver follow-up to {task.display_id} -- message queue not available.",
+        tool_call_id,
     )
 
 
@@ -573,15 +545,11 @@ async def _handle_resume(
     # would re-admit a ledger row for work that has to go back through init
     # (a refused workflow run task would come back as an unknown subagent).
     if task.terminal_status == "never_started":
-        return ToolMessage(
-            content=(
-                f"Error: Task-{target_task_id} never started "
-                f"({task.error}) — there is nothing to resume. Dispatch it "
-                f"again with action='init'."
-            ),
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} never started "
+            f"({task.error}) — there is nothing to resume. Dispatch it "
+            f"again with action='init'.",
+            tool_call_id,
         )
 
     # A workflow run's task is a driver entry, not a subagent. Resuming it
@@ -592,24 +560,18 @@ async def _handle_resume(
     # before admission for the same reason `never_started` is: the damage is
     # the row, not the spawn.
     if task.subagent_type == WORKFLOW_SUBAGENT_TYPE:
-        return ToolMessage(
-            content=(
-                f"Error: Task-{target_task_id} is a workflow run and cannot be "
-                f'resumed. Use TaskOutput(task_id="{target_task_id}") for its '
-                f"result, or RunWorkflow to start a new run."
-            ),
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} is a workflow run and cannot be "
+            f'resumed. Use TaskOutput(task_id="{target_task_id}") for its '
+            f"result, or RunWorkflow to start a new run.",
+            tool_call_id,
         )
 
     # Validate subagent_type if explicitly provided
     if subagent_type and subagent_type != task.subagent_type:
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} is a '{task.subagent_type}' agent, not '{subagent_type}'.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} is a '{task.subagent_type}' agent, not '{subagent_type}'.",
+            tool_call_id,
         )
 
     # The Task tool refuses a type it has no graph for, but a resume reaches
@@ -623,35 +585,29 @@ async def _handle_resume(
             _unknown_type_refusal,
         )
 
-        return ToolMessage(
-            content=_unknown_type_refusal(
+        return _refusal(
+            _unknown_type_refusal(
                 task.subagent_type, sorted(mw.subagent_types), resuming=True
             ),
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+            tool_call_id,
         )
 
     locally_live = (
         task.asyncio_task is not None and not task.asyncio_task.done()
     )
     if locally_live:
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} is still running. Use action='update' to send instructions to a running task.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} is still running. Use action='update' to send instructions to a running task.",
+            tool_call_id,
         )
     # Claim the resume before the first await: two parallel resume
     # calls in one model step would otherwise both observe not-live
     # and double-spawn writers for one namespace (the session fence
     # is idempotent for this run and admits both).
     if task.task_id in mw._resume_claims:
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} is already being resumed. Use action='update' to send instructions to it.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+        return _refusal(
+            f"Error: Task-{target_task_id} is already being resumed. Use action='update' to send instructions to it.",
+            tool_call_id,
         )
     mw._resume_claims.add(task.task_id)
     try:
@@ -687,24 +643,18 @@ async def _handle_resume(
             # safe to resume even if a stale meta/hydration said
             # "running".
             if not await mw._acquire_task_ns(task.task_id):
-                return ToolMessage(
-                    content=(
-                        f"Error: Task-{target_task_id} is still running "
-                        f"(its writer is live elsewhere). Use "
-                        f"action='update' to send instructions to it."
-                    ),
-                    tool_call_id=tool_call_id,
-                    name="Task",
-                    status="error",
+                return _refusal(
+                    f"Error: Task-{target_task_id} is still running "
+                    f"(its writer is live elsewhere). Use "
+                    f"action='update' to send instructions to it.",
+                    tool_call_id,
                 )
         elif task.is_pending:
             # No fence available (single-writer deployment): a pending
             # task here means a registered-but-unstarted local writer.
-            return ToolMessage(
-                content=f"Error: Task-{target_task_id} is still running. Use action='update' to send instructions to a running task.",
-                tool_call_id=tool_call_id,
-                name="Task",
-                status="error",
+            return _refusal(
+                f"Error: Task-{target_task_id} is still running. Use action='update' to send instructions to a running task.",
+                tool_call_id,
             )
 
         logger.info(
@@ -740,12 +690,10 @@ async def _handle_resume(
                 steer_resume_busy(task.task_id)
             elif refusal.final:
                 steer_resume_final(task.task_id)
-            return ToolMessage(
-                content=refusal.reason if refusal.whole
+            return _refusal(
+                refusal.reason if refusal.whole
                 else f"Error: could not start {task.display_id} — {refusal.reason}.",
-                tool_call_id=tool_call_id,
-                name="Task",
-                status="error",
+                tool_call_id,
             )
 
         # This run owns the writer now: rebind run ownership so its
@@ -939,12 +887,10 @@ async def _handle_init(
         # Nothing will ever run under this entry, so leave it inert — no
         # collector claims it and no scanner retries it.
         task.mark_never_started(refusal.settle_reason)
-        return ToolMessage(
-            content=refusal.reason if refusal.whole
+        return _refusal(
+            refusal.reason if refusal.whole
             else f"Error: could not start {task.display_id} — {refusal.reason}.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
+            tool_call_id,
         )
     task.task_run_id = admitted or None
 

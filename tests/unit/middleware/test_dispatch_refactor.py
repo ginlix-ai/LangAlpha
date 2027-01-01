@@ -270,6 +270,18 @@ async def test_run_subagent_graph_returns_command_with_final_text():
     assert cmd.update["scratch"] == "kept"
 
 
+def test_a_subagent_that_left_no_messages_is_reported():
+    from harness.agent.middleware.background_subagent.subagent import (
+        return_command_with_state_update,
+    )
+
+    with pytest.raises(ValueError) as refused:
+        return_command_with_state_update({"scratch": "kept"}, "tc-1")
+    assert str(refused.value) == (
+        "The subagent ended with no state containing a 'messages' key."
+    )
+
+
 def test_a_run_that_ends_on_refusals_hands_back_what_the_subagent_said():
     """The repeat guard ends a run on refused calls with no closing reply, so
     its last message is a refusal: the answer is the last thing the subagent
@@ -357,7 +369,7 @@ async def test_dispatch_unknown_type_raises_and_registers_nothing():
     msg = str(exc_info.value)
     assert "Unknown subagent type 'wizard'" in msg
     assert "general-purpose, research" in msg  # sorted available
-    assert mw.registry.task_count == 0
+    assert mw.registry._tasks == {}
 
 
 @pytest.mark.asyncio
@@ -383,7 +395,7 @@ async def test_dispatch_success_registers_task_and_runs_to_completion():
     )
 
     # --- registration invariants ---
-    assert mw.registry.task_count == 1
+    assert len(mw.registry._tasks) == 1
     assert task.owner_task_id == "owner-1"
     assert task.spawned_run_id == "run-xyz"
     assert task.tool_call_id.startswith("dispatch-")

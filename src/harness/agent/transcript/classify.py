@@ -63,10 +63,6 @@ EMPTY_CALL_RETRY_SOURCE = "empty_call_retry"
 # re-invokes the agent for pending steering, and background-task notices.
 # Checkpoints from before the stamp carry only the message name.
 ORCHESTRATOR_SOURCE = "orchestrator"
-#: The steering trigger's whole text for the user's steers, and every
-#: trigger's text before it named the sender. It only routes the graph back to
-#: the agent; the steering message that follows it carries the words.
-STEERING_TRIGGER = "User sent additional instructions."
 #: The trigger when all that is waiting is a market target's notice, which
 #: nobody sent.
 MARKET_TARGET_TRIGGER = "A market alert arrived."
@@ -82,6 +78,9 @@ REENTRY_TRIGGERS: Mapping[str, str] = MappingProxyType(
     {WAKEUP_SENDER: WAKE_TRIGGER, MARKET_ALERT_SENDER: MARKET_TARGET_TRIGGER}
 )
 _NOTICE_TRIGGERS = frozenset(REENTRY_TRIGGERS.values())
+# What a steering trigger says after the senders' names. Before it named the
+# sender, every trigger said "User". It only routes the graph back to the
+# agent; the steering message that follows it carries the words.
 _TRIGGER_TAIL = " sent additional instructions."
 _TRIGGER_NAMES = {"user": "User", "chief_of_staff": "Chief of Staff"}
 

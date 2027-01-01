@@ -70,7 +70,6 @@ from harness.core.sandbox.search_found import GlobListing, GrepFound
 
 logger = structlog.get_logger(__name__)
 
-# Type alias for operation callback
 OperationCallback = Callable[[dict[str, Any]], None]
 
 # Seconds to wait for the create-only existence pre-check (`test -e`). Generous
@@ -123,7 +122,6 @@ class SandboxBackend(SandboxBackendProtocol):
         sandbox: Sandbox,
         root_dir: str | None = None,
         *,
-        virtual_mode: bool = True,
         operation_callback: OperationCallback | None = None,
         preview_owner: str | None = None,
         history: HistoryFiles | None = None,
@@ -138,7 +136,6 @@ class SandboxBackend(SandboxBackendProtocol):
                       relative path resolves against when it is passed
                       explicitly. Defaults to
                       ``sandbox.config.filesystem.working_directory``.
-            virtual_mode: If True, treat non-absolute paths as relative to `root_dir`.
             operation_callback: Optional callback invoked on file operations (write, edit).
                                 Receives a dict with operation details for persistence/logging.
             preview_owner: Workspace allowed to reuse preview ports started by
@@ -161,12 +158,11 @@ class SandboxBackend(SandboxBackendProtocol):
         self.sandbox = sandbox
         self._pinned_root = root_dir.rstrip("/") if root_dir else None
         self.root_dir = (root_dir or sandbox.config.filesystem.working_directory).rstrip("/")
-        self.virtual_mode = virtual_mode
         self.operation_callback = operation_callback
         self.preview_owner = preview_owner
         self._history = history
         self._transcript_origin = transcript_origin
-        logger.debug("Initialized SandboxBackend", root_dir=self.root_dir, virtual_mode=self.virtual_mode)
+        logger.debug("Initialized SandboxBackend", root_dir=self.root_dir)
 
     @property
     def id(self) -> str:
@@ -235,7 +231,7 @@ class SandboxBackend(SandboxBackendProtocol):
         """
         return self.sandbox.layout.root
 
-    def _normalize_path(self, path: str) -> str:
+    def normalize_path(self, path: str) -> str:
         """Normalize a path into an absolute sandbox path.
 
         The sandbox decides the tier unless a caller pinned a root: one backend
@@ -244,9 +240,6 @@ class SandboxBackend(SandboxBackendProtocol):
         produced it, and a relative name that spells a computer subtree (the
         store-backed user mounts) has to keep folding onto the root either way.
         """
-        if not self.virtual_mode:
-            return path
-
         if self._pinned_root is None:
             return self.sandbox.normalize_path(path)
 
@@ -311,7 +304,7 @@ class SandboxBackend(SandboxBackendProtocol):
 
     async def als(self, path: str = ".") -> LsResult:
         """List directory contents as `LsResult`."""
-        normalized_path = self._normalize_path(path)
+        normalized_path = self.normalize_path(path)
         try:
             entries = await self.sandbox.als_directory(normalized_path)
         except Exception as exc:
@@ -333,7 +326,7 @@ class SandboxBackend(SandboxBackendProtocol):
         Uses `Sandbox.aread_file_range` (server-side sed) to avoid
         downloading the full file when only a slice is requested.
         """
-        normalized_path = self._normalize_path(file_path)
+        normalized_path = self.normalize_path(file_path)
         try:
             content = await self.sandbox.aread_file_range(normalized_path, offset, limit)
         except Exception as exc:
@@ -370,7 +363,7 @@ class SandboxBackend(SandboxBackendProtocol):
         """
         if self.saves_nothing:
             return WriteResult(error=SAVES_NOTHING)
-        normalized_path = self._normalize_path(file_path)
+        normalized_path = self.normalize_path(file_path)
 
         if not overwrite:
             reserved = await self._areserve_new_file(normalized_path)
@@ -409,7 +402,7 @@ class SandboxBackend(SandboxBackendProtocol):
         """Edit a file by exact-string replacement."""
         if self.saves_nothing:
             return EditResult(error=SAVES_NOTHING)
-        normalized_path = self._normalize_path(file_path)
+        normalized_path = self.normalize_path(file_path)
         try:
             result = await self.sandbox.aedit_file_text(
                 normalized_path,
@@ -447,33 +440,10 @@ class SandboxBackend(SandboxBackendProtocol):
         )
         return EditResult(path=normalized_path, occurrences=occurrences)
 
-    def _parse_grep_matches(self, raw: Any) -> list[GrepMatch]:
-        """Parse sandbox grep output into deepagents `GrepMatch` TypedDicts."""
-        if not raw:
-            return []
-
+    def _parse_grep_matches(self, entries: list[str]) -> list[GrepMatch]:
+        """Parse a content-mode grep's entries into deepagents `GrepMatch` TypedDicts."""
         matches: list[GrepMatch] = []
-        raw_items: list[Any]
-        if isinstance(raw, str):
-            raw_items = [line for line in raw.strip().split("\n") if line]
-        elif isinstance(raw, list):
-            raw_items = raw
-        else:
-            return []
-
-        for item in raw_items:
-            if not item:
-                continue
-            if isinstance(item, dict):
-                matches.append(
-                    cast(GrepMatch, {
-                        "path": item.get("path", ""),
-                        "line": int(item.get("line", 0) or 0),
-                        "text": item.get("text", ""),
-                    })
-                )
-                continue
-
+        for item in entries:
             if isinstance(item, GrepLine):
                 # The path is held apart, as it may hold a `:` itself.
                 rest = item[len(item.path) + 1 :] if item.named else str(item)
@@ -486,7 +456,7 @@ class SandboxBackend(SandboxBackendProtocol):
                     matches.append(cast(GrepMatch, {"path": item.path, "line": 0, "text": rest}))
                 continue
 
-            if isinstance(item, str) and ":" in item:
+            if ":" in item:
                 parts = item.split(":", 2)
                 if len(parts) >= 3:
                     try:
@@ -511,7 +481,7 @@ class SandboxBackend(SandboxBackendProtocol):
         conforming to literal-only would break existing behavior. Callers that
         need literal matching can regex-escape their pattern.
         """
-        search_path = self._normalize_path(path) if path else self.root_dir
+        search_path = self.normalize_path(path) if path else self.root_dir
         try:
             raw = await self.sandbox.agrep_content(
                 pattern=pattern,
@@ -529,7 +499,7 @@ class SandboxBackend(SandboxBackendProtocol):
 
     async def aglob(self, pattern: str, path: str = "/") -> GlobResult:
         """Return files matching `pattern` under `path`."""
-        normalized_path = self._normalize_path(path)
+        normalized_path = self.normalize_path(path)
         try:
             listing = await self.sandbox.aglob_files(
                 pattern, normalized_path, hide_history=True
@@ -545,7 +515,7 @@ class SandboxBackend(SandboxBackendProtocol):
         """Batch-download files from the sandbox."""
 
         async def _download_one(p: str) -> FileDownloadResponse:
-            normalized = self._normalize_path(p)
+            normalized = self.normalize_path(p)
             try:
                 content = await self.sandbox.adownload_file_bytes(normalized)
                 if content is None:
@@ -566,7 +536,7 @@ class SandboxBackend(SandboxBackendProtocol):
             return [FileUploadResponse(path=path, error=SAVES_NOTHING) for path, _ in files]
 
         async def _upload_one(path: str, content: bytes) -> FileUploadResponse:
-            normalized = self._normalize_path(path)
+            normalized = self.normalize_path(path)
             try:
                 ok = await self.sandbox.aupload_file_bytes(normalized, content)
                 if ok:
@@ -621,15 +591,6 @@ class SandboxBackend(SandboxBackendProtocol):
     # ---------------------------------------------------------------------
 
     # --- Path helpers (sync, pure delegation) ---
-
-    def normalize_path(self, path: str) -> str:
-        """Convert a virtual/relative path to an absolute sandbox path.
-
-        Honors a pinned root like the file ops that resolve privately; the
-        text reads and writes go through here, and a pinned backend reading
-        from the ambient tier while it writes to its pin misses its own files.
-        """
-        return self._normalize_path(path)
 
     def virtualize_path(self, path: str) -> str:
         """Strip the working-directory prefix to produce an agent-visible path."""

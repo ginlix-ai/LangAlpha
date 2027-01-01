@@ -2,7 +2,7 @@
 
 The body handed to ``store_result_bodies`` is the ``canonical`` string from
 ``fingerprint_result_with_body(value)`` — the exact string hashed into
-``result_sha256`` — after passing through ``_redact_body``. So for content carrying NO secret value and NO
+``result_sha256`` — after passing through ``_redact``. So for content carrying NO secret value and NO
 ``gxsa_/gxsr_`` sandbox token (fetched pages, search hits, SEC filings,
 market-data snapshots, static docs —
 the very content the GLOBAL dedup store exists to share across users/threads),
@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -30,6 +29,8 @@ import pytest
 from harness.agent.middleware.provenance import ProvenanceMiddleware
 from harness.agent.middleware.tool.leak_detection import LeakDetectionMiddleware
 from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
+from tests.unit.harness.agent.middleware.provenance.test_middleware import _make_request, _result
+from tests.unit.harness.agent.middleware.provenance.test_middleware_result_body import _stored_items
 
 _WRITER_PATH = (
     "harness.agent.middleware.provenance.middleware.get_stream_writer"
@@ -67,16 +68,6 @@ def _canonical(value) -> str:
     return str(value)
 
 
-def _make_request(name, args, tool_call_id="call-1"):
-    return SimpleNamespace(
-        tool_call={"name": name, "args": args, "id": tool_call_id}
-    )
-
-
-def _result(content="", artifact=None):
-    return SimpleNamespace(content=content, artifact=artifact)
-
-
 async def _run(middleware, request, result):
     """Run awrap_tool_call with patched writer + store; return (emitted, store)."""
     emitted: list = []
@@ -93,15 +84,6 @@ async def _run(middleware, request, result):
         # store_result_bodies import resolves to the mock.
         await middleware._drain_body_flushes()
     return emitted, store
-
-
-def _stored(store):
-    """[(sha, body, size, content_type), ...] handed to the batched store call."""
-    return [
-        item
-        for c in store.await_args_list
-        for item in (c.args[0] if c.args else [])
-    ]
 
 
 # --- realistic, secret-free payloads (the frequent dedup path) -------------
@@ -200,7 +182,7 @@ async def test_a_document_body_hashes_to_sha(document):
     """A small document (no secrets): the body persisted under `sha` hashes to `sha`."""
     _, store = await _run(_armed_middleware(), *document(_SEC_TEXT))
 
-    calls = _stored(store)
+    calls = _stored_items(store)
     assert len(calls) == 1
     sha, body, size, content_type = calls[0]
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() == sha
@@ -215,7 +197,7 @@ async def test_a_record_body_hashes_to_sha(carrier, record):
     """A JSON record (no secrets): stored body is the canonical record and hashes to `sha`."""
     _, store = await _run(_armed_middleware(), *carrier(record))
 
-    sha, body, size, _ = _stored(store)[0]
+    sha, body, size, _ = _stored_items(store)[0]
     assert body == _canonical(record)
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() == sha
     assert "[REDACTED" not in body
@@ -232,7 +214,7 @@ async def test_a_large_document_full_body_hashes_to_sha(document):
 
     _, store = await _run(_armed_middleware(), *document(big_text))
 
-    sha, body, size, _ = _stored(store)[0]
+    sha, body, size, _ = _stored_items(store)[0]
     # Full body handed off (not a 64 KiB head) and still hash-consistent.
     assert len(body.encode("utf-8")) > RESULT_BODY_MAX_BYTES
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() == sha
@@ -253,8 +235,8 @@ async def test_same_static_doc_dedups_to_one_sha_across_turns(document):
     # Independently-constructed identical content (fresh dict, different turn).
     _, s2 = await _run(_armed_middleware(), *document(_SEC_TEXT, "turn-2"))
 
-    sha1, body1, _, _ = _stored(s1)[0]
-    sha2, body2, _, _ = _stored(s2)[0]
+    sha1, body1, _, _ = _stored_items(s1)[0]
+    sha2, body2, _, _ = _stored_items(s2)[0]
     assert sha1 == sha2
     assert body1 == body2
 
@@ -268,7 +250,7 @@ async def test_different_content_gets_different_sha(document):
         _armed_middleware(),
         *document(_SEC_TEXT + " Subsequent event: a cash dividend was declared."),
     )
-    assert _stored(sa)[0][0] != _stored(sb)[0][0]
+    assert _stored_items(sa)[0][0] != _stored_items(sb)[0][0]
 
 
 @pytest.mark.parametrize("carrier, record", _RECORDS)
@@ -280,7 +262,7 @@ async def test_dict_key_order_does_not_change_sha(carrier, record):
 
     _, s1 = await _run(_armed_middleware(), *carrier(record))
     _, s2 = await _run(_armed_middleware(), *carrier(shuffled))
-    assert _stored(s1)[0][0] == _stored(s2)[0][0]
+    assert _stored_items(s1)[0][0] == _stored_items(s2)[0][0]
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +278,7 @@ async def test_sandbox_token_in_body_is_redacted_and_diverges(document):
     text = _SEC_TEXT + " internal token=gxsa_abc123DEF456ghi789"
     _, store = await _run(_armed_middleware(), *document(text))
 
-    sha, body, _, _ = _stored(store)[0]
+    sha, body, _, _ = _stored_items(store)[0]
     assert "gxsa_abc123DEF456ghi789" not in body
     assert "[REDACTED:SANDBOX_TOKEN]" in body
     # By design: sha is over the RAW content (with the token); body is redacted.
@@ -310,7 +292,7 @@ async def test_configured_secret_value_in_body_is_redacted_and_diverges(document
     text = _SEC_TEXT + f" debug apikey={secret} end"
     _, store = await _run(_armed_middleware(), *document(text))
 
-    sha, body, _, _ = _stored(store)[0]
+    sha, body, _, _ = _stored_items(store)[0]
     assert secret not in body
     assert "[REDACTED:FMP_API_KEY]" in body
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() != sha

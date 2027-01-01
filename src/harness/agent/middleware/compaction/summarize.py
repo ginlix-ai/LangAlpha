@@ -36,7 +36,6 @@ from src.llms.api_call import standard_instead
 from src.llms.client_copy import at_standard_speed, standard_model_id
 from src.llms.content_utils import format_llm_content
 from src.llms.model_identity import api_model_id
-from harness.agent.middleware.compaction.model import max_input_tokens
 from harness.agent.middleware.compaction.summary_request import render_history, trim_for_summary
 from harness.agent.middleware.compaction.types import _DEFAULT_FALLBACK_MESSAGE_COUNT
 from harness.agent.middleware.compaction.utils import (
@@ -44,6 +43,7 @@ from harness.agent.middleware.compaction.utils import (
     provider_only,
     summary_source,
 )
+from harness.agent.middleware.utils import max_input_tokens
 from harness.agent.transcript.classify import (
     human_kind,
     is_run_boundary_message,

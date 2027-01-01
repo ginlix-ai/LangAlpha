@@ -54,11 +54,9 @@ def _patch_capture(registry: BackgroundTaskRegistry, task) -> None:
     The production path spills to Redis; the registry under test has no
     thread_id so the spill no-ops, and the deque it used to write to is
     gone. The patched method preserves the bookkeeping side-effects
-    (seq counter, count, last_updated_at) and exposes the records on
+    (seq counter, count) and exposes the records on
     ``task._test_records`` so assertions can read them.
     """
-    import time as _time
-
     task._test_records: list[dict] = []
 
     async def recording_append(tool_call_id, event):
@@ -79,11 +77,6 @@ def _patch_capture(registry: BackgroundTaskRegistry, task) -> None:
                 record["ts"] = ts
             t.captured_event_count = seq
             t._test_records.append(record)
-            if (
-                event.get("event") == "message_chunk"
-                and (event.get("data") or {}).get("content_type") == "text"
-            ):
-                t.last_updated_at = _time.time()
 
     registry.append_captured_event = recording_append  # type: ignore[method-assign]
 
@@ -368,7 +361,7 @@ async def test_arun_subagent_streaming_emits_error_event_on_exception(monkeypatc
     on task.error.
     """
     from harness.agent.middleware.background_subagent import subagent as sa
-    from harness.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent.context import (
         current_background_tool_call_id,
     )
 
@@ -563,7 +556,7 @@ async def test_atask_pipeline_forwards_messages_chunks_to_registry(monkeypatch):
     each ``messages``-mode chunk lands as a captured-event record on the
     registry — i.e. on the per-task SSE stream the frontend will read."""
     from harness.agent.middleware.background_subagent import subagent as sa
-    from harness.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent.context import (
         current_background_tool_call_id,
     )
 
@@ -825,7 +818,7 @@ async def test_atask_pipeline_forwards_custom_events_to_registry(monkeypatch):
     Task-tool driver routes it through ``forward_custom`` so the per-task
     buffer carries it for SSE replay."""
     from harness.agent.middleware.background_subagent import subagent as sa
-    from harness.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent.context import (
         current_background_tool_call_id,
     )
 

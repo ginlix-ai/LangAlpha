@@ -955,6 +955,7 @@ async def test_run_timeout_cancels_children_and_fails_run() -> None:
         await driver.run()
 
     assert dispatcher.tasks[0].cancelled is True
+    assert "timed out" in (dispatcher.tasks[0].error or "")
     status = json.loads(backend.writes[f"{driver.base_rel}/status.json"])
     assert status["status"] == "failed"
     terminal = registry.events[-1]
@@ -1023,23 +1024,6 @@ async def test_cancel_children_leaves_a_finished_writer_to_settle_as_itself() ->
     assert child.completed is False
     assert child.cancelled is False
     assert child.error is None
-
-
-@pytest.mark.asyncio
-async def test_cancel_children_cancels_live_ones_with_the_run_s_reason() -> None:
-    started = asyncio.Event()
-    driver, _, dispatcher, _ = await _make_driver(
-        _script("return await agent('park');"),
-        behaviors=[Hang(started)],
-        caps=_caps(run_timeout=0.3),
-    )
-
-    with pytest.raises(WorkflowRunError, match="timed out"):
-        await driver.run()
-
-    child = dispatcher.tasks[0]
-    assert child.cancelled is True
-    assert "timed out" in (child.error or "")
 
 
 @pytest.mark.asyncio

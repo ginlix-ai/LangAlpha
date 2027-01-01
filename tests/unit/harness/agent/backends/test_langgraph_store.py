@@ -190,66 +190,6 @@ class TestWriteRead:
         assert ok is True
 
 
-class TestConcurrency:
-    @pytest.mark.asyncio
-    async def test_parallel_writes_do_not_lose_data(self, store, sandbox_backend):
-        """Two concurrent writers should both complete without data loss.
-
-        Exercises the module-level per-namespace lock — without it, the
-        last-writer still wins (store aput is atomic per-call) but the
-        created_at preservation read-modify-write would race.
-        """
-        import asyncio
-
-        backend = _make_backend(store, sandbox_backend)
-        path = USER_PREFIX + "concurrent.md"
-
-        results = await asyncio.gather(
-            backend.awrite_text(path, "A"),
-            backend.awrite_text(path, "B"),
-        )
-        assert all(results)
-        final = await backend.aread_text(path)
-        assert final in ("A", "B")
-
-    @pytest.mark.asyncio
-    async def test_multiple_backend_instances_share_a_lock(
-        self, store, sandbox_backend
-    ):
-        """Two ``StoreBackend`` instances pointing at the same namespace
-        must serialize writes against each other — simulates two concurrent
-        turns that each build a fresh agent (the real prod scenario).
-
-        If the lock were per-instance, the two RMW cycles could overlap and
-        produce a ``created_at`` mismatch. With a shared namespace-keyed lock,
-        only one write is in-flight at a time and the second correctly sees
-        the first's ``created_at``.
-        """
-        import asyncio
-
-        backend_a = _make_backend(store, sandbox_backend)
-        backend_b = _make_backend(store, sandbox_backend)
-        assert backend_a is not backend_b
-        path = USER_PREFIX + "shared.md"
-
-        # First write establishes created_at
-        assert await backend_a.awrite_text(path, "v1")
-        item = await store.aget(("user_abc", "memory"), "shared.md")
-        original_created_at = item.value["created_at"]
-
-        # Two concurrent writes from DIFFERENT backend instances on the same
-        # namespace. With module-level locking, created_at stays stable.
-        results = await asyncio.gather(
-            backend_a.awrite_text(path, "v2"),
-            backend_b.awrite_text(path, "v3"),
-        )
-        assert all(results)
-
-        final_item = await store.aget(("user_abc", "memory"), "shared.md")
-        assert final_item.value["created_at"] == original_created_at
-        assert final_item.value["content"] in ("v2", "v3")
-
-
 class TestEdit:
     @pytest.mark.asyncio
     async def test_edit_single_replacement(self, store, sandbox_backend):
@@ -446,10 +386,7 @@ class TestNamespaceFactory:
             await workspace.aread_text(workspace_prefix + "memory.md") == "WORKSPACE"
         )
         # Cross-tier reads return nothing
-        assert (
-            await user.aread_text(workspace_prefix + "memory.md") is None
-            or True  # out-of-prefix returns None by design
-        )
+        assert await user.aread_text(workspace_prefix + "memory.md") is None
 
 
 class TestReadOnly:

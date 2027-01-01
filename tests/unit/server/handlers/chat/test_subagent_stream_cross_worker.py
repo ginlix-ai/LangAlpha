@@ -80,7 +80,7 @@ class TestWaitForSubagentTask:
     async def test_local_task_returned(self):
         task = SimpleNamespace(task_id="aaa111")
         registry = MagicMock()
-        registry.get_task_by_task_id = AsyncMock(return_value=task)
+        registry.get_by_task_id = AsyncMock(return_value=task)
         with patch(
             f"{_MOD}.BackgroundRegistryStore.get_instance",
             return_value=_store_with(registry),

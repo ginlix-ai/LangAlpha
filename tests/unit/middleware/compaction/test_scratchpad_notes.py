@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from harness.agent.middleware.compaction import CompactionMiddleware
 from harness.agent.middleware.compaction import compact as compact_module
@@ -411,7 +411,6 @@ async def test_the_summarizer_never_reads_the_reminder():
     kept = _summarizable([HumanMessage("go"), row])
 
     assert kept == [HumanMessage("go")]
-    assert not any(isinstance(m, SystemMessage) for m in kept)
 
 
 @pytest.mark.asyncio

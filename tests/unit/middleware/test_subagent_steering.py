@@ -21,16 +21,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from harness.agent.middleware.background_subagent import (
-    middleware as bg_middleware,
-)
-from harness.agent.middleware.background_subagent import (
-    redis_stream,
-    run_executor,
+from harness.agent.middleware.background_subagent.context import (
+    current_background_tool_call_id,
 )
 from harness.agent.middleware.background_subagent.middleware import (
     BackgroundSubagentMiddleware,
-    current_background_tool_call_id,
 )
 from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
@@ -231,15 +226,6 @@ class TestTake:
         get_cache_client.assert_not_called()
 
 
-def test_the_redis_queue_and_its_sweep_are_gone():
-    """The ledger settles a run's unread steers when it ends; a run-scoped
-    Redis queue alongside it would hand the same input in twice."""
-    assert not hasattr(run_executor, "_return_unconsumed_steering")
-    assert not hasattr(redis_stream, "steering_queue_key")
-    assert not hasattr(redis_stream, "parse_steering_payload")
-    assert not hasattr(bg_middleware.BackgroundSubagentMiddleware, "_queue_followup_to_redis")
-
-
 class TestConfirm:
     @staticmethod
     async def _call(registry, messages, handler=None):
@@ -370,11 +356,6 @@ class TestResumeOpener:
         assert self._opener(None).additional_kwargs == {}
         other = {"task_id": "other1", "delivered": self._DELIVERED, "held_jobs": self._HELD}
         assert self._opener(other).additional_kwargs == {}
-
-    def test_the_launching_turn_no_longer_confirms_for_the_run(self):
-        from harness.agent.middleware.background_subagent import context
-
-        assert not hasattr(context, "confirm_steer_resume")
 
 
 class TestServerPort:

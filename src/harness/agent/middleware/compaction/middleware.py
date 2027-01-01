@@ -70,7 +70,7 @@ from src.llms.provider_compaction import (
 )
 
 from harness.agent.state import ensure_message_ids
-from harness.agent.middleware.utils import run_ids, unstreamed
+from harness.agent.middleware.utils import max_input_tokens, run_ids, unstreamed
 from harness.agent.middleware.model_resilience import FALLBACK_KEY
 from harness.agent.middleware.compaction.between_turns import (
     Ask,
@@ -104,7 +104,6 @@ from harness.agent.middleware.compaction.measure import (
     sent_ahead,
     stamp_context_growth,
 )
-from harness.agent.middleware.compaction.model import max_input_tokens
 from harness.agent.middleware.compaction.parts import ahead_parts
 from harness.agent.middleware.runtime_context.baseline import block_of
 from harness.agent.middleware.runtime_context.state import answering_from_rebuild
@@ -373,10 +372,6 @@ class CompactionMiddleware(AgentMiddleware):
             page_tokens=page_tokens,
             large_results_dir=large_results_dir,
         )
-
-    # =========================================================================
-    # Tier 2: every model call, summarizing first at the threshold
-    # =========================================================================
 
     @override
     async def awrap_model_call(
@@ -964,12 +959,10 @@ class CompactionMiddleware(AgentMiddleware):
         """Stamp the summary on the response that answered from it, for
         replay to show where it fired: live, its signal comes right before
         this response streams."""
-        for msg in reversed(response.result or ()):
-            if isinstance(msg, AIMessage):
-                stamp_compaction_summary(
-                    msg, compaction.event["summary_message"].id, _summary_fields(compaction)
-                )
-                return
+        if (msg := _last_ai(response)) is not None:
+            stamp_compaction_summary(
+                msg, compaction.event["summary_message"].id, _summary_fields(compaction)
+            )
 
     def _answered(
         self,
@@ -1055,10 +1048,6 @@ class CompactionMiddleware(AgentMiddleware):
         if fields is not None:
             self._emit_context_signal("token_usage", "complete", **fields)
         return (msg, input_tokens, output_tokens)
-
-    # =========================================================================
-    # Tier 1: trimming old tool args and Read results after a long pause
-    # =========================================================================
 
     @override
     async def abefore_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:
@@ -1229,10 +1218,6 @@ class CompactionMiddleware(AgentMiddleware):
             configurable.get("thread_id"),
             str(configurable.get("checkpoint_ns") or ""),
         )
-
-    # =========================================================================
-    # Events
-    # =========================================================================
 
     def _emit_context_signal(self, action: str, signal: str, **kwargs: Any) -> None:
         """Emit a context_window event via the stream writer.

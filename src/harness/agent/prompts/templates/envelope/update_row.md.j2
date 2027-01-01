@@ -169,8 +169,6 @@ The file mount is serving again on this computer.
 {% elif update.kind.startswith("memory_changed:") %}
 {% set subject = (update.kind.split(":", 1)[1] | capitalize) ~ " memory index" %}
 {% set block = "<memory>" %}
-{% elif update.kind == "profile_changed" %}
-{% set subject = "profile" %}
 {% else %}
 {% set subject = none %}
 {% endif %}

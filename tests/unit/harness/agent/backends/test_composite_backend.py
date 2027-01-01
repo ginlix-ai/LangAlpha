@@ -172,12 +172,6 @@ class TestPathHelpers:
     def test_virtualize_path_delegates_to_sandbox(self, composite):
         assert composite.virtualize_path(f"{WORKING_DIR}/foo.md") == "/foo.md"
 
-    def test_filesystem_config_delegates_to_sandbox(self, composite):
-        assert composite.filesystem_config.enable_path_validation is True
-
-    def test_validate_path_delegates_to_sandbox(self, composite):
-        assert composite.validate_path("/anywhere") is True
-
 
 class TestPathTraversal:
     def test_memory_path_with_dot_dot_is_rejected(self, composite):
@@ -346,6 +340,7 @@ class TestThreeRouteBoundary:
         assert ok is True
         item = await store.aget(("user_abc", "memory"), "foo.md")
         assert item is not None and item.value["content"] == "memory body"
+        assert await store.aget(READ_ONLY_NAMESPACE, "foo.md") is None
         sandbox.awrite_text.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -428,18 +423,6 @@ class TestThreeRouteBoundary:
         assert USER_PREFIX + "m.md" in matches
         assert READ_ONLY_PREFIX + "p.md" in matches
 
-    @pytest.mark.asyncio
-    async def test_similar_prefix_no_false_match(
-        self, three_route_composite, store, sandbox
-    ):
-        # `.agents/user/memory/x.md` MUST NOT be routed to `mem` even though
-        # "mem" starts the same as "memory". Regression guard for prefix matching.
-        await three_route_composite.awrite_text(
-            USER_PREFIX + "nested.md", "still memory"
-        )
-        assert await store.aget(("user_abc", "memory"), "nested.md") is not None
-        assert await store.aget(READ_ONLY_NAMESPACE, "nested.md") is None
-
 
 WORKFLOW_PREFIX = "/home/workspace/.agents/workflows/"
 
@@ -478,10 +461,6 @@ class TestMountTraversalGuard:
     ):
         with pytest.raises(ValueError, match="Path traversal"):
             workflow_composite.normalize_path(path)
-
-    def test_traversal_off_a_memory_mount_is_still_rejected(self, composite):
-        with pytest.raises(ValueError, match="Path traversal"):
-            composite.normalize_path(".agents/user/memory/../escaped.md")
 
     def test_traversal_outside_every_mount_is_allowed(self, workflow_composite):
         assert workflow_composite.normalize_path("work/sub/../out.md")

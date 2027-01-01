@@ -657,8 +657,12 @@ async def test_execute_code_coerces_malformed_result_size(middleware):
     assert [e["result_size"] for e in emitted] == [None, None, None, 4096]
 
 
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [("ExecuteCode", {"code": "..."}), ("Bash", {"command": "python analysis.py"})],
+)
 @pytest.mark.asyncio
-async def test_execute_code_strips_mcp_trace_from_artifact(middleware):
+async def test_mcp_trace_is_stripped_from_the_artifact(middleware, tool, args):
     """mcp_trace must not survive on the artifact (it would ride tool_call_result)."""
     artifact = {
         "mcp_trace": [
@@ -675,7 +679,7 @@ async def test_execute_code_strips_mcp_trace_from_artifact(middleware):
     }
     result = await _run(
         middleware,
-        _make_request("ExecuteCode", {"code": "..."}, tool_call_id="ec-1"),
+        _make_request(tool, args, tool_call_id="call-1"),
         _result(content="SUCCESS", artifact=artifact),
         [],
     )
@@ -874,10 +878,18 @@ async def test_web_fetch_failed_prose_is_recorded(middleware):
     assert emitted[0]["identifier"] == "https://x.test/y"
 
 
+@pytest.mark.parametrize(
+    ("tool", "args", "content"),
+    [
+        ("ExecuteCode", {"code": "..."}, "ERROR: boom in user code"),
+        ("Bash", {"command": "python analysis.py"}, "ERROR: Command failed (exit code 1)"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_execute_code_records_despite_error_content(middleware):
-    # ExecuteCode is exempt: its code may error while individual in-sandbox MCP
-    # calls succeeded — those guarded trace entries must still be recorded.
+async def test_a_code_run_records_despite_error_content(middleware, tool, args, content):
+    # Both are exempt from the error-result skip: the code may error while
+    # individual in-sandbox MCP calls succeeded, and those guarded trace
+    # entries must still be recorded.
     artifact = {
         "mcp_trace": [
             {
@@ -893,8 +905,8 @@ async def test_execute_code_records_despite_error_content(middleware):
     emitted = []
     await _run(
         middleware,
-        _make_request("ExecuteCode", {"code": "..."}, tool_call_id="ec-1"),
-        _result(content="ERROR: boom in user code", artifact=artifact),
+        _make_request(tool, args, tool_call_id="call-1"),
+        _result(content=content, artifact=artifact),
         emitted,
     )
     assert len(emitted) == 1
@@ -933,59 +945,6 @@ async def test_bash_extracts_mcp_trace_like_execute_code(middleware):
     assert emitted[0]["identifier"] == "marketdata:quote"
     assert emitted[0]["source_type"] == "mcp_tool"
     assert emitted[0]["tool_call_id"] == "bash-1"
-
-
-@pytest.mark.asyncio
-async def test_bash_records_despite_error_content(middleware):
-    # Bash is exempt from the error-result skip like ExecuteCode: the command may
-    # exit non-zero (ERROR content) after an in-sandbox MCP call already succeeded.
-    artifact = {
-        "mcp_trace": [
-            {
-                "server": "finance",
-                "tool": "get_prices",
-                "args": {"symbol": "TST"},
-                "result_sha256": "abc",
-                "result_size": 10,
-                "result_snippet": "ok",
-            }
-        ]
-    }
-    emitted = []
-    await _run(
-        middleware,
-        _make_request("Bash", {"command": "python analysis.py"}, tool_call_id="bash-1"),
-        _result(content="ERROR: Command failed (exit code 1)", artifact=artifact),
-        emitted,
-    )
-    assert len(emitted) == 1
-    assert emitted[0]["source_type"] == "mcp_tool"
-
-
-@pytest.mark.asyncio
-async def test_bash_strips_mcp_trace_from_artifact(middleware):
-    """mcp_trace must not survive on the Bash artifact (it would ride tool_call_result)."""
-    artifact = {
-        "mcp_trace": [
-            {
-                "server": "marketdata",
-                "tool": "quote",
-                "args": {"symbol": "TST"},
-                "result_sha256": "a" * 64,
-                "result_size": 12,
-                "result_snippet": "snip",
-            }
-        ],
-        "other": "kept",
-    }
-    result = await _run(
-        middleware,
-        _make_request("Bash", {"command": "python analysis.py"}, tool_call_id="bash-1"),
-        _result(content="done", artifact=artifact),
-        [],
-    )
-    assert "mcp_trace" not in result.artifact
-    assert result.artifact["other"] == "kept"
 
 
 # ----- host-side caps on the untrusted in-sandbox trace ----------------------

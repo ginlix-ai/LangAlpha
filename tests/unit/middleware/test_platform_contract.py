@@ -30,7 +30,6 @@ from harness.agent.middleware.runtime_context import (
     TurnContextMiddleware,
     is_known_surface,
     parse_surface,
-    split_surface,
 )
 
 NOW = datetime(2026, 9, 8, 15, 2, tzinfo=UTC)
@@ -99,9 +98,6 @@ class TestParseSurface:
         """Parsing is not admission control; the allowlist only decides logging."""
         assert parse_surface("carrier_pigeon:AAPL") == Surface("carrier_pigeon", "AAPL")
         assert is_known_surface("carrier_pigeon") is False
-
-    def test_the_older_name_still_unpacks_as_a_tuple(self):
-        assert split_surface("market_view:AAPL") == ("market_view", "AAPL")
 
 
 class TestThePointerReachesTheModel:

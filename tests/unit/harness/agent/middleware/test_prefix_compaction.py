@@ -30,12 +30,14 @@ from harness.agent.middleware.compaction.middleware import CompactionMiddleware
 from harness.agent.middleware.compaction.notes import NotesDueMiddleware, ThreadScratchpad
 from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
 from tests.unit.harness.agent.prefix_stability import (
+    NotesSandbox,
     Wire,
     anthropic_model,
     api_drops,
     is_compaction_request,
     kept_breaks,
     left_out,
+    measured,
     reply,
     thinking_count,
 )
@@ -91,29 +93,6 @@ def view_chart(name: str) -> list:
     ]
 
 
-class _Notes:
-    """A sandbox whose notes folder holds one note, so a summary carries the
-    pointer to it."""
-
-    livefs = None
-    transcripts = None
-
-    def normalize_path(self, path: str) -> str:
-        return path
-
-    async def aglob(self, pattern: str, path: str = "/"):
-        return SimpleNamespace(matches=[{"path": f"{path}/nvda.md"}], error=None)
-
-
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {
-        "input_tokens": input_tokens,
-        "output_tokens": 50,
-        "total_tokens": input_tokens + 50,
-    }
-    return message
-
-
 def _compaction(n: int):
     def answer(payload: dict) -> AIMessage:
         return AIMessage(
@@ -138,7 +117,7 @@ def _agent(saver: InMemorySaver, system: str, notes: bool):
         token_threshold=THRESHOLD,
         keep_tokens=THRESHOLD // 3,
         claude_keep_tokens=THRESHOLD // 3,
-        backend=_Notes() if notes else None,
+        backend=NotesSandbox() if notes else None,
     ).with_scratchpad_notes(SCRATCHPAD.notes_dir)
     return create_agent(
         model=model,
@@ -165,13 +144,13 @@ async def _thread(
     default."""
     wire = Wire(
         [
-            _measured(reply(1, text="Hello."), 200),
+            measured(reply(1, text="Hello."), 200),
             # The paste the summary replaces, measured here.
-            _measured(reply(2, text="Read it."), 7_000),
-            _measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
-            _measured(reply(4, tool=("view_chart", {"name": "nvda"})), 7_200),
-            _measured(reply(5, tool=("get_data", {"query": "b"})), 8_600),
-            _measured(reply(6, tool=("get_data", {"query": "c"})), 9_990),
+            measured(reply(2, text="Read it."), 7_000),
+            measured(reply(3, tool=("get_data", {"query": "a"})), 7_100),
+            measured(reply(4, tool=("view_chart", {"name": "nvda"})), 7_200),
+            measured(reply(5, tool=("get_data", {"query": "b"})), 8_600),
+            measured(reply(6, tool=("get_data", {"query": "c"})), 9_990),
             *(summary or [_compaction(1)]),
             *after_summary,
         ]
@@ -197,9 +176,9 @@ async def test_the_turns_a_summary_keeps_are_sent_as_they_were(monkeypatch, note
         system=_system(190),
         notes=notes,
         after_summary=[
-            _measured(reply(8, text="Done."), 4_000),
-            _measured(reply(9, tool=("get_data", {"query": "d"})), 4_100),
-            _measured(reply(10, text="Still done."), 4_200),
+            measured(reply(8, text="Done."), 4_000),
+            measured(reply(9, tool=("get_data", {"query": "d"})), 4_100),
+            measured(reply(10, text="Still done."), 4_200),
         ],
     )
 
@@ -218,9 +197,9 @@ async def test_an_image_the_kept_turns_cannot_fit_goes_into_the_summary(monkeypa
         monkeypatch,
         system=_system(1_080),
         after_summary=[
-            _measured(reply(8, text="Done."), 9_000),
-            _measured(reply(9, tool=("get_data", {"query": "d"})), 9_100),
-            _measured(reply(10, text="Still done."), 9_200),
+            measured(reply(8, text="Done."), 9_000),
+            measured(reply(9, tool=("get_data", {"query": "d"})), 9_100),
+            measured(reply(10, text="Still done."), 9_200),
         ],
     )
 
@@ -241,10 +220,10 @@ async def test_an_image_measured_over_the_threshold_goes_into_the_next_summary(m
         monkeypatch,
         system=_system(190),
         after_summary=[
-            _measured(reply(8, text="Done."), 14_000),
+            measured(reply(8, text="Done."), 14_000),
             _compaction(2),
-            _measured(reply(10, tool=("get_data", {"query": "d"})), 3_000),
-            _measured(reply(11, text="Still done."), 3_100),
+            measured(reply(10, tool=("get_data", {"query": "d"})), 3_000),
+            measured(reply(11, text="Still done."), 3_100),
         ],
     )
 
@@ -266,14 +245,14 @@ async def test_a_summary_written_on_the_client_leaves_the_kept_thinking_out(monk
         monkeypatch,
         system=_system(190),
         summary=[
-            _measured(reply(7, text="No summary here."), 9_990),
+            measured(reply(7, text="No summary here."), 9_990),
             # The summarizer falls back to the agent's model.
-            _measured(AIMessage("The user said hello and pasted a filing.", id="msg_sum"), 3_000),
+            measured(AIMessage("The user said hello and pasted a filing.", id="msg_sum"), 3_000),
         ],
         after_summary=[
-            _measured(reply(8, text="Done."), 4_000),
-            _measured(reply(9, tool=("get_data", {"query": "d"})), 4_100),
-            _measured(reply(10, text="Still done."), 4_200),
+            measured(reply(8, text="Done."), 4_000),
+            measured(reply(9, tool=("get_data", {"query": "d"})), 4_100),
+            measured(reply(10, text="Still done."), 4_200),
         ],
     )
 

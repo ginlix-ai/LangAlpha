@@ -42,16 +42,12 @@ class FakeMiddleware:
 
     def __init__(self, registry: BackgroundTaskRegistry) -> None:
         self.registry = registry
-        self.namespace_owner = None
         self.checkpointer = None
         self.admissions: list[dict[str, Any]] = []
 
     async def admit_task_run(self, task: Any, **kwargs: Any) -> str:
         self.admissions.append({"task": task, **kwargs})
         return ""
-
-    async def _append_run_opener(self, task: Any, prompt: str) -> None:
-        pass
 
 
 class FakeDispatcher:
@@ -512,14 +508,10 @@ async def test_ledgered_thread_without_a_checkpointer_refuses_to_run() -> None:
 async def test_run_cap_counts_open_ledger_rows_across_workers() -> None:
     """The ledger is the cross-worker authority: an empty local registry
     must not admit a run when other workers hold the thread's quota."""
-    dispatcher = FakeDispatcher()
     ledger = FakeRunLedger(
         rows=[{"task_id": "task_aaa111"}, {"task_id": "task_bbb222"}]
     )
-    dispatcher.registry.run_ledger = ledger
-    # A ledgered run must be able to archive its result, so the two travel
-    # together — a ledger without a checkpointer is refused at admission.
-    dispatcher.middleware.checkpointer = object()
+    dispatcher = _ledgered(ledger)
     workflow_tool = _make_tool(FakeBackend(), dispatcher=dispatcher)
 
     message = await workflow_tool.coroutine(script=_script())
@@ -568,10 +560,8 @@ async def test_run_cap_ledger_read_failure_refuses_instead_of_counting_locally()
     admit a fresh quota. Admission is the one place refusing is cheap — the
     re-read is the caller's next message, not a stuck state.
     """
-    dispatcher = FakeDispatcher()
     ledger = FakeRunLedger(error=RuntimeError("db down"))
-    dispatcher.registry.run_ledger = ledger
-    dispatcher.middleware.checkpointer = object()
+    dispatcher = _ledgered(ledger)
     workflow_tool = _make_tool(FakeBackend(), dispatcher=dispatcher)
 
     message = await workflow_tool.coroutine(script=_script())
@@ -604,16 +594,9 @@ async def test_every_refusal_reads_as_a_failure_to_the_launch_card(
     card spinning "Running" for the life of the thread, live and on reload,
     so the rule is asserted over every refusal rather than the newest one.
     """
-
-    class _FailingStore:
-        async def aget(self, *_: Any) -> Any:
-            raise RuntimeError("store down")
-
-    capped = FakeDispatcher()
-    capped.registry.run_ledger = FakeRunLedger(
-        rows=[{"task_id": "task_aaa111"}, {"task_id": "task_bbb222"}]
+    capped = _ledgered(
+        FakeRunLedger(rows=[{"task_id": "task_aaa111"}, {"task_id": "task_bbb222"}])
     )
-    capped.middleware.checkpointer = object()
     uncheckpointed = FakeDispatcher()
     uncheckpointed.registry.run_ledger = FakeRunLedger()
 
@@ -625,7 +608,7 @@ async def test_every_refusal_reads_as_a_failure_to_the_launch_card(
             FakeBackend(), prebuilt=FakePrebuilt({})
         ).coroutine(workflow="missing"),
         "unreadable store": _make_tool(
-            FakeBackend(), store=_FailingStore()
+            FakeBackend(), store=_DownStore()
         ).coroutine(workflow="named"),
         "managed script_path": plain.coroutine(
             script_path=f"{MEMORY_USER_DIR}/x.js"
@@ -799,6 +782,8 @@ class _DownStore:
 
 
 def _ledgered(ledger: FakeRunLedger) -> FakeDispatcher:
+    """A ledgered run must be able to archive its result, so a ledger with no
+    checkpointer is refused at admission: the two travel together."""
     dispatcher = FakeDispatcher()
     dispatcher.registry.run_ledger = ledger
     dispatcher.middleware.checkpointer = object()

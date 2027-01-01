@@ -238,9 +238,17 @@ def _name_bindings(tree: ast.AST) -> dict[str, str]:
     invisible to a sweep that only reads the call site, which is how a
     constructed failure escapes. Names are not scoped here: a collision would
     only widen the sweep, and a false candidate is caught by its own status.
+
+    A failure handed to ``_refusal`` is bound to its ``content`` parameter, so
+    the one message that helper builds answers for every call to it.
     """
     bindings: dict[str, str] = {}
     for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args and getattr(node.func, "id", "") == "_refusal":
+            text = _constant_text(node.args[0])
+            if _reads_as_failure(text):
+                bindings["content"] = text
+            continue
         targets = []
         if isinstance(node, ast.Assign):
             targets = node.targets

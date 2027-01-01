@@ -19,12 +19,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from langchain.agents import create_agent
-from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
-from pydantic import Field
 
 from harness.agent.backends import user_memory_namespace
 from harness.agent.backends.composite import CompositeFilesystemBackend
@@ -40,10 +37,9 @@ from harness.agent.middleware.runtime_context import RowCarrierMiddleware
 from harness.agent.middleware.sender_naming import SenderNamingMiddleware
 from harness.agent.tools.grep import create_grep_tool
 from harness.agent.transcript.render import render_segment
-from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 from harness.core.paths import WorkspaceLayout
+from tests.unit.middleware.member_fakes import ANA, RecordingModel, says, turn
 
-ANA = "a0000000-0000-4000-8000-000000000001"
 BO = "b0000000-0000-4000-8000-000000000002"
 ROOT = "/home/workspace"
 LAYOUT = WorkspaceLayout(ROOT, "")
@@ -84,6 +80,13 @@ def _sandbox() -> MagicMock:
     return sb
 
 
+def _mount(store: InMemoryStore):
+    """The member's memory in ``store``, mounted over a sandbox of its own."""
+    sandbox = _sandbox()
+    files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
+    return member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT)
+
+
 async def _files(sandbox: MagicMock | None = None):
     store = InMemoryStore()
     await store.aput(user_memory_namespace(ANA), "memory.md", {"content": "- [Code word](codeword.md)"})
@@ -109,10 +112,6 @@ async def _call(middleware, tools, name: str, args: dict, call_id: str) -> ToolM
     return await middleware.awrap_tool_call(request, handler)
 
 
-def _says(text: str, user_id: str = ANA, name: str = "Ana", *, mid: str) -> HumanMessage:
-    return HumanMessage(content=text, id=mid, additional_kwargs={MEMBER_SENDER_KEY: {"user_id": user_id, "name": name}})
-
-
 def _read_round(call_id: str, stub: ToolMessage) -> list[Any]:
     return [AIMessage("", tool_calls=[{"id": call_id, "name": "Read", "args": {"file_path": FILE}}]), stub]
 
@@ -128,7 +127,7 @@ class TestAReadIsStoredAsAStub:
         }
         assert SECRET not in repr(stub.model_dump())
 
-        history = [_says("what is my code word?", mid="m1"), *_read_round("c1", stub)]
+        history = [says("what is my code word?", mid="m1"), *_read_round("c1", stub)]
         sent = await middleware.compose(history)
         assert SECRET in sent[-1].content
         assert MEMBER_READ_KEY not in sent[-1].additional_kwargs
@@ -139,7 +138,7 @@ class TestAReadIsStoredAsAStub:
     async def test_a_later_turn_of_the_streak_reads_it_again_to_the_same_bytes(self):
         middleware, tools, _ = await _files()
         stub = await _call(middleware, tools, "Read", {"file_path": FILE}, "c1")
-        history = [_says("one", mid="m1"), *_read_round("c1", stub), AIMessage("done"), _says("two", mid="m2")]
+        history = [says("one", mid="m1"), *_read_round("c1", stub), AIMessage("done"), says("two", mid="m2")]
         first = await middleware.compose(history)
         later, _, _ = await _files()
         assert await later.compose(history) == first
@@ -148,11 +147,11 @@ class TestAReadIsStoredAsAStub:
     async def test_another_members_turn_sees_only_the_stub(self):
         middleware, tools, _ = await _files()
         stub = await _call(middleware, tools, "Read", {"file_path": FILE}, "c1")
-        history = [_says("one", mid="m1"), *_read_round("c1", stub), AIMessage("done"),
-                   _says("what is Ana's code word?", BO, "Bo", mid="m2")]
+        history = [says("one", mid="m1"), *_read_round("c1", stub), AIMessage("done"),
+                   says("what is Ana's code word?", BO, "Bo", mid="m2")]
         assert await middleware.compose(history) is None
         # Nor does a new streak of Ana's after Bo fill a read from before him.
-        history.append(_says("again", mid="m3"))
+        history.append(says("again", mid="m3"))
         sent = await middleware.compose(history)
         assert sent[2].content == STUB
 
@@ -160,7 +159,7 @@ class TestAReadIsStoredAsAStub:
     async def test_a_read_that_fails_again_leaves_the_stub(self):
         middleware, tools, _ = await _files()
         stub = await _call(middleware, tools, "Read", {"file_path": FILE}, "c1")
-        history = [_says("one", mid="m1"), *_read_round("c1", stub), AIMessage("done"), _says("two", mid="m2")]
+        history = [says("one", mid="m1"), *_read_round("c1", stub), AIMessage("done"), says("two", mid="m2")]
         # A later turn, the file since renamed: its old alias reads nothing.
         later, _, _ = await _files()
         gone = FILE.replace("/memory/", "/memory/missing-")
@@ -211,7 +210,7 @@ class TestAReadIsStoredAsAStub:
         middleware, tools, _ = await _files()
         stub = await _call(middleware, tools, "Glob", {"pattern": "*.md", "path": FOLDER}, "c1")
         assert stub.content.startswith("[Listed Ana's memory.")
-        history = [_says("one", mid="m1"),
+        history = [says("one", mid="m1"),
                    AIMessage("", tool_calls=[{"id": "c1", "name": "Glob", "args": {"pattern": "*.md", "path": FOLDER}}]),
                    stub]
         listed = (await middleware.compose(history))[-1].content
@@ -224,7 +223,7 @@ class TestAReadIsStoredAsAStub:
         first = await _call(middleware, tools, "Read", {"file_path": FILE}, "c1")
         second = await _call(middleware, tools, "Read", {"file_path": notes}, "c1")
         history = [
-            _says("one", mid="m1"), *_read_round("c1", first),
+            says("one", mid="m1"), *_read_round("c1", first),
             AIMessage("", tool_calls=[{"id": "c1", "name": "Read", "args": {"file_path": notes}}]), second,
         ]
         for composer in (middleware, MemberContextMiddleware(MEMBER, mount=middleware._mount)):
@@ -424,7 +423,7 @@ class TestEveryEntryGoesByAnAlias:
         notes = f"{FOLDER}{alias_of(KEY, MEMBER, NOTES)}"
         stub = await _call(middleware, tools, "Read", {"file_path": notes}, "c1")
         assert stub.additional_kwargs[MEMBER_READ_KEY]["args"] == {"file_path": notes}
-        history = [_says("one", mid="m1"),
+        history = [says("one", mid="m1"),
                    AIMessage("", tool_calls=[{"id": "c1", "name": "Read", "args": {"file_path": notes}}]), stub]
         text = (await middleware.compose(history))[-1].content
         assert f"See {ALIAS} before the launch." in text and "codeword" not in text
@@ -434,9 +433,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_folder_named_on_its_own_is_sent_its_alias(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "taxes/2026/return.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         top, year = alias_of(KEY, MEMBER, "taxes/2026/return.md").split("/")[:2]
         text = await memory.aliased_text(
             "See taxes/ and ./taxes/2026/ (taxes/2026/receipts.md is gone). Taxes are due."
@@ -450,9 +447,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         for key in ("plans/taxes.pdf", "plans/q3/notes.md", "work/notes.md", "top.md"):
             await store.aput(user_memory_namespace(ANA), key, {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         taxes = alias_of(KEY, MEMBER, "plans/taxes.pdf").split("/")[1]
         q3, notes = alias_of(KEY, MEMBER, "plans/q3/notes.md").split("/")[1:]
         text = await memory.aliased_text("See taxes.pdf, ../taxes.pdf, q3/notes.md and notes.md.")
@@ -469,9 +464,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_link_to_a_folder_without_a_slash_is_sent_its_alias(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "plans/q3/launch.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         plans, q3 = alias_of(KEY, MEMBER, "plans/q3/launch.md").split("/")[:2]
         text = await memory.aliased_text('[Plans](plans), [Q3](./plans/q3 "t") and my plans.\n[p]: <plans>')
         # Only a link's target: the bare word elsewhere is the member's prose.
@@ -481,9 +474,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_percent_encoded_link_is_sent_its_alias(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "tax returns/2026 é.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         alias = alias_of(KEY, MEMBER, "tax returns/2026 é.md")
         for written in ("tax%20returns/2026%20%C3%A9.md", "tax%20returns/2026 %c3%a9.md", "tax returns/2026 é.md",
                         "%74ax returns/2026 é%2Emd"):
@@ -495,9 +486,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         for key in held:
             await store.aput(user_memory_namespace(ANA), key, {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         text = await memory.aliased_text(
             "- [Plan](secret-plan.md) and [Q](<q3 secret/notes.md>)\n"
             "[old]: ./gone/secret.md\n"
@@ -519,9 +508,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         for key in ("taxes(2026).md", "tax%20plan notes.md"):
             await store.aput(user_memory_namespace(ANA), key, {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         taxes, plan = alias_of(KEY, MEMBER, "taxes(2026).md"), alias_of(KEY, MEMBER, "tax%20plan notes.md")
         # Escaped and balanced parentheses, and a literal ``%20`` beside an
         # encoded space, each find the entry they spell.
@@ -539,9 +526,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_an_html_character_reference_spells_the_name_too(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "plans/taxes&returns.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         alias = alias_of(KEY, MEMBER, "plans/taxes&returns.md")
         for written in ("plans&#47;taxes&amp;returns.md", "plans&#x2F;taxes&#38;returns.md", "plans&sol;taxes&amp;returns.md"):
             assert await memory.aliased_text(f"See {written} now.") == f"See {alias} now.", written
@@ -551,9 +536,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_reference_for_two_characters_spells_the_name_too(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "reports/\u223e\u0333 fjord.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         alias = alias_of(KEY, MEMBER, "reports/\u223e\u0333 fjord.md")
         for written in ("reports/&acE; &fjlig;ord.md", "reports/\u223e\u0333 fjord.md"):
             assert await memory.aliased_text(f"See {written} now.") == f"See {alias} now.", written
@@ -562,9 +545,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_raw_html_link_or_image_is_read_as_a_link(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "kept.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         kept = alias_of(KEY, MEMBER, "kept.md")
         text = await memory.aliased_text(
             '<a href="old-secret.md">x</a> <img src=\'pics/secret.png\'> <a HREF="kept.md">k</a>'
@@ -579,9 +560,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_url_keeps_a_name_in_its_query(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "report.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         report = alias_of(KEY, MEMBER, "report.md")
         text = await memory.aliased_text(
             "[src](https://example.com/get?file=report.md#report.md) and https://x.io/?f=report.md, see report.md"
@@ -596,9 +575,7 @@ class TestEveryEntryGoesByAnAlias:
         await store.aput(user_memory_namespace(ANA), "a.md", {"content": "x"})
         body = "\n".join("a.md " * 15 for _ in range(500))  # ~38k raw, ~5x once aliased
         await store.aput(user_memory_namespace(ANA), "big.md", {"content": body})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        mount = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT)
+        mount = _mount(store)
         path = f"{FOLDER}{alias_of(KEY, MEMBER, 'big.md')}"
         args = {"file_path": path}
         read = await mount.aliased("Read", args, await mount.read.ainvoke(args))
@@ -616,9 +593,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         for n in range(1000):
             await store.aput(user_memory_namespace(ANA), f"d{n}/e{n}.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        mount = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT)
+        mount = _mount(store)
         args = {"pattern": "**/*.md", "path": FOLDER}
         listed = await mount.aliased("Glob", args, await mount.glob.ainvoke(args))
         assert len(listed) <= MEMORY_READ_CHARS
@@ -667,9 +642,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         for key in ("notes.md", "work/notes.md", "work/index.md"):
             await store.aput(user_memory_namespace(ANA), key, {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         root, (work, sibling) = alias_of(KEY, MEMBER, "notes.md"), alias_of(KEY, MEMBER, "work/notes.md").split("/")
         assert await memory.aliased_text("[N](notes.md)", source="work/index.md") == f"[N]({sibling})"
         assert await memory.aliased_text("[N](../notes.md)", source="work/index.md") == f"[N](../{root})"
@@ -681,9 +654,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         for key in ("notes.md", "work/notes.md", "work/index.md"):
             await store.aput(user_memory_namespace(ANA), key, {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         root, sibling = alias_of(KEY, MEMBER, "notes.md"), alias_of(KEY, MEMBER, "work/notes.md").split("/")[1]
         src = "work/index.md"
         assert await memory.aliased_text("[N](./reports/../notes.md)", source=src) == f"[N](./{sibling})"
@@ -694,9 +665,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_reference_definition_in_a_block_quote_is_hidden_too(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "kept.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         kept = alias_of(KEY, MEMBER, "kept.md")
         text = await memory.aliased_text(
             "> [old]: deleted-secret.md\n>> [k]: kept.md\n     3\t> [n]:\n     4\t> gone-secret.md\n"
@@ -710,9 +679,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         for key in ("notes.md", "work/notes.md", "work/index.md"):
             await store.aput(user_memory_namespace(ANA), key, {"content": "[N](notes.md)"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        mount = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT)
+        mount = _mount(store)
         index = f"{FOLDER}{alias_of(KEY, MEMBER, 'work/index.md')}"
         text = await mount.memory.aread_text(f"{ROOT}/{index}")
         await store.adelete(user_memory_namespace(ANA), "work/index.md")
@@ -723,16 +690,13 @@ class TestEveryEntryGoesByAnAlias:
     @pytest.mark.asyncio
     async def test_a_label_with_an_escaped_bracket_and_a_network_path(self):
         store = InMemoryStore()
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         assert await memory.aliased_text("[old\\]]: secret-plan.md") == "[old\\]]: [a name in their memory]"
         kept = "[source](//example.com/report.md)"
         assert await memory.aliased_text(kept) == kept
 
     @pytest.mark.asyncio
     async def test_a_large_memory_file_is_read_a_window_at_a_time(self):
-        from harness.agent.middleware.member_context.files import MEMORY_READ_CHARS
         from harness.agent.middleware.member_context.middleware import FILL_BUDGET_CHARS
 
         store = InMemoryStore()
@@ -751,9 +715,7 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_memory_md_beside_the_source_is_not_the_index(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "work/memory.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         nested = alias_of(KEY, MEMBER, "work/memory.md").split("/")[1]
         assert await memory.aliased_text("[M](memory.md)", source="work/index.md") == f"[M]({nested})"
         assert await memory.aliased_text("[I](memory.md)", source="memory.md") == "[I](memory.md)"
@@ -762,9 +724,7 @@ class TestEveryEntryGoesByAnAlias:
     @pytest.mark.asyncio
     async def test_a_reference_whose_destination_is_on_the_next_line_is_hidden(self):
         store = InMemoryStore()
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         assert await memory.aliased_text("[old]:\n  deleted-note.md\n") == "[old]:\n  [a name in their memory]\n"
         assert await memory.aliased_text("     1\t[old]:\n     2\t  deleted-note.md") == (
             "     1\t[old]:\n     2\t  [a name in their memory]"
@@ -775,18 +735,14 @@ class TestEveryEntryGoesByAnAlias:
     async def test_a_reference_in_reads_numbered_output_is_hidden_too(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "kept.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         text = await memory.aliased_text("     1\t# Index\n     2\t[old]: ./gone/secret plan.md \"t\"\n")
         assert text == '     1\t# Index\n     2\t[old]: [a name in their memory] "t"\n'
 
     @pytest.mark.asyncio
     async def test_an_entry_added_mid_turn_is_sent_its_alias(self):
         store = InMemoryStore()
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         await memory.keys()  # the turn has listed the memory once already
         await store.aput(user_memory_namespace(ANA), "new secret.md", {"content": "x"})
         assert await memory.aliased_text("see new secret.md") == f"see {alias_of(KEY, MEMBER, 'new secret.md')}"
@@ -796,9 +752,7 @@ class TestEveryEntryGoesByAnAlias:
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "memory.md", {"content": "- [Gone](gone secret.md)"})
         await store.aput(user_memory_namespace(ANA), "gone secret.md", {"content": "x"})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        memory = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT).memory
+        memory = _mount(store).memory
         text = await memory.aread_text(f"{ROOT}/{FOLDER}memory.md")
         await store.adelete(user_memory_namespace(ANA), "gone secret.md")  # between read and listing
         gone = alias_of(KEY, MEMBER, "gone secret.md")
@@ -810,32 +764,10 @@ class TestEveryEntryGoesByAnAlias:
     async def test_an_image_or_pdf_entry_is_read_as_the_text_it_is(self):
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "scan.PDF", {"content": SECRET})
-        sandbox = _sandbox()
-        files = CompositeFilesystemBackend(sandbox=sandbox, routes=[])
-        mount = member_memory(MEMBER, store=store, files=files, sandbox=sandbox, layout=LAYOUT)
+        mount = _mount(store)
         alias = alias_of(KEY, MEMBER, "scan.PDF")
         assert "." not in alias and "." not in alias_of(KEY, MEMBER, "chart.png")
         assert SECRET in await mount.read.ainvoke({"file_path": f"{FOLDER}{alias}"})
-
-
-class _Recording(BaseChatModel):
-    script: list[AIMessage] = Field(default_factory=list)
-    requests: list[list[AnyMessage]] = Field(default_factory=list)
-
-    @property
-    def _llm_type(self) -> str:
-        return "recording"
-
-    def bind_tools(self, tools: Any, **kwargs: Any) -> _Recording:
-        return self
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
-        self.requests.append(list(messages))
-        return ChatResult(generations=[ChatGeneration(message=self.script.pop(0))])
-
-
-def _turn(text: str, user_id: str = ANA, name: str = "Ana", *, mid: str) -> dict:
-    return {"messages": [{"role": "user", "content": text, "id": mid, MEMBER_SENDER_KEY: {"user_id": user_id, "name": name}}]}
 
 
 class TestThroughAGraph:
@@ -844,7 +776,7 @@ class TestThroughAGraph:
     @pytest.mark.asyncio
     async def test_nothing_of_the_file_is_stored_streamed_or_summarized(self):
         notes = f"{FOLDER}{alias_of(KEY, MEMBER, NOTES)}"
-        model = _Recording(script=[
+        model = RecordingModel(script=[
             AIMessage("", tool_calls=[{"id": "c0", "name": "Glob", "args": {"pattern": "**/*", "path": FOLDER}}]),
             AIMessage("", tool_calls=[{"id": "c1", "name": "Read", "args": {"file_path": FILE}}]),
             AIMessage("", tool_calls=[{"id": "c2", "name": "Read", "args": {"file_path": notes}}]),
@@ -859,14 +791,14 @@ class TestThroughAGraph:
         graph = create_agent(
             model, tools=[tools["Read"], tools["Glob"]], middleware=[SenderNamingMiddleware(), ana, RowCarrierMiddleware()], checkpointer=saver
         )
-        async for event in graph.astream(_turn("what is my code word?", mid="m1"), config, stream_mode=["messages", "updates"]):
+        async for event in graph.astream(turn("what is my code word?", mid="m1"), config, stream_mode=["messages", "updates"]):
             events.append(event)
         # Bo's turn, built as the server builds it for him: no member context.
         _, bo_tools, _ = await _files()
         bo = create_agent(
             model, tools=[bo_tools["Read"], bo_tools["Glob"]], middleware=[SenderNamingMiddleware(), RowCarrierMiddleware()], checkpointer=saver
         )
-        async for event in bo.astream(_turn("what is Ana's code word?", BO, "Bo", mid="m2"), config, stream_mode=["messages", "updates"]):
+        async for event in bo.astream(turn("what is Ana's code word?", BO, "Bo", mid="m2"), config, stream_mode=["messages", "updates"]):
             events.append(event)
 
         sent = [repr([m.content for m in request]) for request in model.requests]
@@ -946,7 +878,7 @@ class TestASummaryIsWrittenFromTheStubs:
 
         middleware, tools, _ = await _files()
         stub = await _call(middleware, tools, "Read", {"file_path": FILE}, "c1")
-        history = [*(history_head or []), _says("what is my code word?", mid="m1"), *_read_round("c1", stub)]
+        history = [*(history_head or []), says("what is my code word?", mid="m1"), *_read_round("c1", stub)]
         sent: list[Any] = []
 
         async def model(request):

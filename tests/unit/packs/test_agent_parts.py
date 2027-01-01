@@ -1523,11 +1523,11 @@ def _prompt_part(name: str, folder: Path | None = None, **fields: Any) -> AgentP
 
 @finance
 def test_finances_defaults_reach_a_component_rendered_on_its_own():
-    guide = get_loader().get_component("tool_guide")
+    guide = get_loader().render("components/tool_guide.md.j2")
 
     assert "## Financial Tools (Direct)" in guide
     assert "| watch_market |" in guide
-    assert "chart layer" in get_loader().get_component("visualizations")
+    assert "chart layer" in get_loader().render("components/visualizations.md.j2")
 
 
 @pytest.mark.parametrize(
@@ -1570,9 +1570,9 @@ def test_with_no_part_installed_the_guides_name_no_finance_and_still_render(
 ):
     installing(())
 
-    guide = get_loader().get_component("tool_guide", finance_enabled=True)
-    visuals = get_loader().get_component(
-        "visualizations", chart_annotation_enabled=True
+    guide = get_loader().render("components/tool_guide.md.j2", finance_enabled=True)
+    visuals = get_loader().render(
+        "components/visualizations.md.j2", chart_annotation_enabled=True
     )
 
     assert "Financial" not in guide and "get_quote" not in guide
@@ -1616,7 +1616,7 @@ def test_a_slot_renders_each_parts_file_in_part_order(installing, tmp_path):
         )
     )
 
-    visuals = get_loader().get_component("visualizations")
+    visuals = get_loader().render("components/visualizations.md.j2")
 
     assert visuals.endswith("SKILL.md`).\ntwo\none\n")
 

@@ -152,7 +152,7 @@ class TestBuildSummaryRequest:
     def test_orchestrator_rows_are_not_rendered_as_the_user(self):
         """The steering trigger is dropped, so the summary never reports an
         instruction still to come; a task notice is relabelled as System."""
-        from harness.agent.transcript.classify import ORCHESTRATOR_SOURCE, STEERING_TRIGGER
+        from harness.agent.transcript.classify import ORCHESTRATOR_SOURCE, steering_trigger
 
         def orchestrator(content: str) -> HumanMessage:
             return HumanMessage(
@@ -163,14 +163,14 @@ class TestBuildSummaryRequest:
 
         trimmed = [
             HumanMessage(content="what is AAPL?", id="h1"),
-            orchestrator(STEERING_TRIGGER),
+            orchestrator(steering_trigger(["user"])),
             HumanMessage(content="[Steering from User]\nAlso chart it.", id="s1"),
             orchestrator("Background task 1 completed."),
         ]
 
         history = _build_summary_request("irrelevant system prompt", trimmed)[1].content
 
-        assert STEERING_TRIGGER not in history
+        assert steering_trigger(["user"]) not in history
         assert "Also chart it." in history
         assert "System: Background task 1 completed." in history
         assert "Human: Background task" not in history
@@ -1038,7 +1038,6 @@ class TestTrimForSummary:
         from langchain_core.messages import AIMessage
 
         from harness.agent.middleware.compaction.summary_request import trim_for_summary
-        from harness.agent.middleware.compaction.utils import count_tokens_tiktoken
 
         msgs = [HumanMessage(content="build the model", id="req")]
         for i in range(10):
@@ -1055,7 +1054,6 @@ class TestTrimForSummary:
         from langchain_core.messages import AIMessage
 
         from harness.agent.middleware.compaction.summary_request import trim_for_summary
-        from harness.agent.middleware.compaction.utils import count_tokens_tiktoken
 
         msgs = [HumanMessage(content="build the model", id="req")]
         for i in range(10):
@@ -1083,8 +1081,6 @@ class TestTrimForSummary:
     def test_a_call_kept_as_a_content_block_too_counts_once(self):
         # Anthropic keeps each call as a tool_use block beside tool_calls.
         from langchain_core.messages import AIMessage
-
-        from harness.agent.middleware.compaction.utils import count_tokens_tiktoken
 
         args = {"content": "x" * 4_000}
         call = {"name": "Write", "id": "c1", "args": args}

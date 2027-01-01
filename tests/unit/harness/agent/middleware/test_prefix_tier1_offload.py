@@ -30,9 +30,11 @@ from harness.config.agent import CompactionConfig
 from tests.unit.harness.agent.prefix_stability import (
     Wire,
     anthropic_model,
+    compaction_reply,
     is_compaction_request,
     kept_breaks,
     left_out,
+    measured,
     reply,
     thinking_count,
 )
@@ -144,32 +146,18 @@ async def test_tier1_turned_on_never_cuts_ahead_of_claude_thinking(monkeypatch):
     assert not any("context_management" in p for p in wire.payloads)
 
 
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 50, "total_tokens": input_tokens + 50}
-    return message
-
-
-def _compaction(payload: dict) -> AIMessage:
-    return AIMessage(
-        content=[{"type": "compaction", "content": "Summary.", "signature": "cmp-1"}],
-        id="msg_cmp1",
-        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
-        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-    )
-
-
 @pytest.mark.asyncio
 async def test_a_compaction_request_with_read_bound_carries_no_context_editing(monkeypatch):
     """The API refuses ``context_management`` beside a compaction request, and
     the main agent always binds Read."""
     wire = Wire(
         [
-            _measured(reply(1, text="Hello."), 200),
-            _measured(reply(2, tool=("Read", {"file_path": "notes.md"})), 7_000),
-            _measured(reply(3, tool=("Read", {"file_path": "plan.md"})), 8_500),
-            _measured(reply(4, text="Read both."), 9_990),
-            _compaction,
-            _measured(reply(6, text="Done."), 4_000),
+            measured(reply(1, text="Hello."), 200),
+            measured(reply(2, tool=("Read", {"file_path": "notes.md"})), 7_000),
+            measured(reply(3, tool=("Read", {"file_path": "plan.md"})), 8_500),
+            measured(reply(4, text="Read both."), 9_990),
+            compaction_reply,
+            measured(reply(6, text="Done."), 4_000),
         ]
     ).install(monkeypatch)
     cfg = {"configurable": {"thread_id": "t-compact", "user_id": "u-1"}}

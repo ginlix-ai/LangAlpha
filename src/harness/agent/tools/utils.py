@@ -1,9 +1,7 @@
 """Shared utilities for agent tools."""
 
 import asyncio
-import functools
-from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from typing import Any
 
 import structlog
 
@@ -19,8 +17,6 @@ from src.observability import (
 )
 
 logger = structlog.get_logger(__name__)
-
-T = TypeVar("T")
 
 # 137 is any SIGKILL (128+9), not only the kernel OOM killer's, so the count
 # it feeds is an upper bound on OOM kills.
@@ -108,30 +104,3 @@ def stamp_sandbox_served(backend: Any, path: str) -> None:
     stamp_tool_channel(channel)
     if channel != IN_PROCESS_CHANNEL:
         stamp_tool_provider(backend.provider)
-
-
-def tool_error_handler(operation_name: str) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[str]]]:
-    """Decorator for consistent tool error handling.
-
-    Args:
-        operation_name: Human-readable name of the operation for logging
-
-    Usage:
-        @tool_error_handler("file read")
-        async def my_tool(...):
-            ...
-    """
-    def decorator(func: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[str]]:
-        @functools.wraps(func)
-        async def wrapper(*args: Any, **kwargs: Any) -> str:
-            try:
-                return await func(*args, **kwargs)
-            except Exception as e:
-                logger.error(
-                    f"{operation_name} failed",
-                    error=str(e),
-                    exc_info=True
-                )
-                return f"ERROR: {operation_name} failed - {e!s}"
-        return wrapper
-    return decorator

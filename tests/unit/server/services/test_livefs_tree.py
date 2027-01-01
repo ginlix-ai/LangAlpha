@@ -514,14 +514,14 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
     when a listing names a version it holds, and takes a listed file's
     content in place of a read, so each route has to agree with its read."""
     from src.server.agent_files.user_data import UserDataBackend
-    from harness.agent.backends.workflows import build_workflow_value
+    from harness.agent.backends.langgraph_store import build_stored_value
     from src.server.services.livefs import cache as livefs_cache
 
     big = "é" * (INLINE_MAX_BYTES // 2 + 1)
     store.put((USER, "memory"), "notes.md", {"content": "résumé 市场"})
     store.put((USER, "memory"), "big.md", {"content": big})
     store.put((USER, "workspaces", HERE, "memory"), "plan.md", {"content": "计划"})
-    store.put((USER, "workflows"), "daily.js", build_workflow_value("run('✓')", None))
+    store.put((USER, "workflows"), "daily.js", build_stored_value("run('✓')", None))
 
     def profile(filename: str) -> SimpleNamespace:
         return SimpleNamespace(
@@ -720,7 +720,7 @@ SHIPPED = "shipped\n"
 def racing(tree, monkeypatch):
     """The mount over a yielding store holding a memory file and a saved
     workflow, beside a shipped workflow no save has forked yet."""
-    from harness.agent.backends.workflows import build_workflow_value
+    from harness.agent.backends.langgraph_store import build_stored_value
 
     monkeypatch.setattr(
         "src.config.settings.get_workflow_orchestration_config",
@@ -732,7 +732,7 @@ def racing(tree, monkeypatch):
     )
     store = _YieldingStore()
     store.put((USER, "memory"), "notes.md", {"content": "base"})
-    store.put((USER, "workflows"), "brief.js", build_workflow_value("base", None))
+    store.put((USER, "workflows"), "brief.js", build_stored_value("base", None))
     return LivefsTree(LivefsIdentity(COMPUTER, USER, ROOT), store)
 
 

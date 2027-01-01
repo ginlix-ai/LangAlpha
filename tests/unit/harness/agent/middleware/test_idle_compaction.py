@@ -7,7 +7,6 @@ only on the request the turn cached.
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -37,10 +36,14 @@ from src.server.services.idle_compaction import plan_firing
 from tests.unit.harness.agent.prefix_stability import (
     Wire,
     anthropic_model,
+    compaction_instructions,
+    compaction_reply,
     hour_cache_model,
     is_compaction_request,
+    measured,
     refusal,
     reply,
+    system_texts,
 )
 
 THRESHOLD = 10_000
@@ -237,11 +240,6 @@ def _agent(
     )
 
 
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 50, "total_tokens": input_tokens + 50}
-    return message
-
-
 def _later(clock: _Clock, message: AIMessage, seconds: float = 10.0):
     """``message`` as an answer that takes ``seconds``, so the call after it
     starts that much later."""
@@ -253,32 +251,15 @@ def _later(clock: _Clock, message: AIMessage, seconds: float = 10.0):
     return answer
 
 
-def _compaction(payload: dict) -> AIMessage:
-    return AIMessage(
-        content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
-        id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
-        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-    )
-
-
 def _turn(clock: _Clock, last_tokens: int) -> list:
     return [
-        _later(clock, _measured(reply(1, tool=("get_data", {"query": "a"})), 2_000)),
-        _later(clock, _measured(reply(2, text="Here it is."), last_tokens)),
+        _later(clock, measured(reply(1, tool=("get_data", {"query": "a"})), 2_000)),
+        _later(clock, measured(reply(2, text="Here it is."), last_tokens)),
     ]
 
 
 async def _state(agent) -> dict:
     return (await agent.aget_state(CFG)).values
-
-
-def _instructions(payload: dict) -> str:
-    return payload["extra_body"]["compaction"]["instructions"]
-
-
-def _system(payload: dict) -> str:
-    return json.dumps([block["text"] for block in payload["system"]])
 
 
 @pytest.mark.asyncio
@@ -313,7 +294,7 @@ async def test_for_a_user_not_opted_in_an_answer_is_neither_stamped_nor_leaves_a
 async def test_the_arm_reads_the_idle_threshold_the_turn_resolved(monkeypatch, clock, idle, kind):
     """cold_tokens (9,500) is never reached here; the idle threshold alone
     decides whether the summary keeping the tail arms."""
-    Wire([*_turn(clock, 8_000), _later(clock, _measured(reply(3, text="Done."), 8_100))]).install(monkeypatch)
+    Wire([*_turn(clock, 8_000), _later(clock, measured(reply(3, text="Done."), 8_100))]).install(monkeypatch)
     saver = InMemorySaver()
     for text in ("Get a.", "Get b."):
         await _agent(saver, "Prompt A.", cold=9_500, idle=idle).ainvoke({"messages": [HumanMessage(text)]}, CFG)
@@ -338,7 +319,7 @@ async def test_no_clock_is_left_by_a_subagent_or_a_turn_that_ended_on_a_tool_cal
     Wire(
         [
             *_turn(clock, 6_000),
-            _measured(reply(3, tool=("get_data", {"query": "b"})), 6_100),
+            measured(reply(3, tool=("get_data", {"query": "b"})), 6_100),
             refusal("upstream failed"),
         ]
     ).install(monkeypatch)
@@ -379,7 +360,7 @@ def _armed(values: dict):
 async def test_a_turn_sent_with_skip_arms_no_summary_keeping_the_tail(monkeypatch, clock, skip, kind):
     """The user chose the whole context over that summary; the next send
     can choose again. Only a rebuild, which a deploy may force, is armed."""
-    Wire([*_turn(clock, 8_000), _later(clock, _measured(reply(3, text="Done."), 8_100))]).install(monkeypatch)
+    Wire([*_turn(clock, 8_000), _later(clock, measured(reply(3, text="Done."), 8_100))]).install(monkeypatch)
     saver = InMemorySaver()
     await _agent(saver, "Prompt A.", cold=COLD).ainvoke({"messages": [HumanMessage("Get a.")]}, CFG)
     await _agent(saver, "Prompt A.", cold=COLD, skip=skip).ainvoke({"messages": [HumanMessage("Get b.")]}, CFG)
@@ -393,7 +374,7 @@ async def test_a_turn_sent_with_skip_arms_no_summary_keeping_the_tail(monkeypatc
 async def test_a_deploy_after_a_turn_sent_with_skip_still_rebuilds_idle(monkeypatch, clock, caplog):
     """A send never skips a deploy's rebuild."""
     caplog.set_level("INFO")
-    wire = Wire([*_turn(clock, 8_000), _compaction]).install(monkeypatch)
+    wire = Wire([*_turn(clock, 8_000), compaction_reply]).install(monkeypatch)
     saver = InMemorySaver()
     await _agent(saver, "Prompt A.", cold=COLD, skip=True).ainvoke({"messages": [HumanMessage("Get a.")]}, CFG)
     assert _armed(await _state(_agent(saver, "Prompt A."))).kind == "I1"
@@ -402,14 +383,14 @@ async def test_a_deploy_after_a_turn_sent_with_skip_still_rebuilds_idle(monkeypa
 
     compaction = await _idle_ask(_agent(saver, "Prompt B.", cold=COLD))
 
-    assert _instructions(wire.payloads[2]) == NO_TAIL
+    assert compaction_instructions(wire.payloads[2]) == NO_TAIL
     assert compaction.preserved == []
     assert "idle=fire kind=I1" in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_from_cold_tokens_the_clock_places_the_entry_at_the_tails_cut(monkeypatch, clock):
-    Wire([*_turn(clock, 8_000), _later(clock, _measured(reply(3, text="Done."), 8_100))]).install(monkeypatch)
+    Wire([*_turn(clock, 8_000), _later(clock, measured(reply(3, text="Done."), 8_100))]).install(monkeypatch)
     agent = _agent(InMemorySaver(), "Prompt A.", cold=COLD)
     await agent.ainvoke({"messages": [HumanMessage("Get a.")]}, CFG)
     await agent.ainvoke({"messages": [HumanMessage("Get b.")]}, CFG)
@@ -436,15 +417,15 @@ async def _deployed_after_a_turn(monkeypatch, clock, *after) -> tuple[Wire, InMe
 @pytest.mark.asyncio
 async def test_a_deployed_thread_is_rebuilt_from_its_warm_cache_keeping_no_turns(monkeypatch, clock, caplog):
     caplog.set_level("INFO")
-    wire, saver = await _deployed_after_a_turn(monkeypatch, clock, _compaction)
+    wire, saver = await _deployed_after_a_turn(monkeypatch, clock, compaction_reply)
     clock.now += 2_700
 
     compaction = await _idle_ask(_agent(saver, "Prompt B."))
 
     summary = wire.payloads[2]
     assert is_compaction_request(summary)
-    assert _instructions(summary) == NO_TAIL
-    assert "Prompt A." in _system(summary)
+    assert compaction_instructions(summary) == NO_TAIL
+    assert "Prompt A." in system_texts(summary)
     assert compaction.preserved == []
     assert "idle=fire kind=I1" in caplog.text and "rebuild=yes reason=idle" in caplog.text
 
@@ -452,14 +433,14 @@ async def test_a_deployed_thread_is_rebuilt_from_its_warm_cache_keeping_no_turns
 @pytest.mark.asyncio
 async def test_a_large_thread_that_is_not_due_keeps_its_tail(monkeypatch, clock, caplog):
     caplog.set_level("INFO")
-    wire = Wire([*_turn(clock, 8_000), _later(clock, _measured(reply(3, text="Done."), 8_100)), _compaction]).install(monkeypatch)
+    wire = Wire([*_turn(clock, 8_000), _later(clock, measured(reply(3, text="Done."), 8_100)), compaction_reply]).install(monkeypatch)
     agent = _agent(InMemorySaver(), "Prompt A.", cold=COLD)
     await agent.ainvoke({"messages": [HumanMessage("Get a.")]}, CFG)
     await agent.ainvoke({"messages": [HumanMessage("Get b.")]}, CFG)
 
     compaction = await _idle_ask(agent)
 
-    assert _instructions(wire.payloads[3]) == KEEPS_TAIL
+    assert compaction_instructions(wire.payloads[3]) == KEEPS_TAIL
     assert compaction.preserved
     assert "idle=fire kind=I2" in caplog.text
 

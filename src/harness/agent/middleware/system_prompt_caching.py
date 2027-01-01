@@ -32,10 +32,6 @@ class SystemPromptCacheMiddleware(AgentMiddleware):
     """
 
     @staticmethod
-    def _marker(request: ModelRequest) -> tuple[str, dict[str, Any]] | None:
-        return static_prefix_marker(request.model)
-
-    @staticmethod
     def _tag_system_message(
         system_message: SystemMessage | None, key: str, marker: dict[str, Any]
     ) -> SystemMessage | None:
@@ -57,7 +53,7 @@ class SystemPromptCacheMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], ModelResponse],
     ) -> ModelResponse:
-        marker = self._marker(request)
+        marker = static_prefix_marker(request.model)
         if marker is None:
             return handler(request)
         return handler(self._apply(request, marker))
@@ -67,7 +63,7 @@ class SystemPromptCacheMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        marker = self._marker(request)
+        marker = static_prefix_marker(request.model)
         if marker is None:
             return await handler(request)
         return await handler(self._apply(request, marker))

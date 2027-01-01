@@ -15,7 +15,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from harness.agent.state import DeltaAgentState, ensure_message_ids
+from harness.agent.state import DeltaAgentState
 
 
 def _build_graph(saver):
@@ -64,25 +64,3 @@ def test_idless_injection_dedups_on_full_rewrite():
 
     _full_rewrite(graph, config)
     assert _ids(graph, config) == ids, "an injected message must not duplicate"
-
-
-def test_stamped_injection_is_stable_and_dedups_on_rewrite():
-    """With `ensure_message_ids` the injected message carries a stable id,
-    reconstructs deterministically, and a full-list re-write does not duplicate."""
-    graph = _build_graph(InMemorySaver())
-    config = {"configurable": {"thread_id": "stamped-inject"}}
-
-    graph.update_state(
-        config,
-        {"messages": ensure_message_ids([HumanMessage(content="hi")])},
-        as_node="noop",
-    )
-
-    ids_a = _ids(graph, config)
-    assert ids_a[0] is not None
-    assert _ids(graph, config) == ids_a  # deterministic across reconstruction
-
-    _full_rewrite(graph, config)
-    assert _ids(graph, config) == ids_a, (
-        "stamped injection must dedup on full-list re-write"
-    )

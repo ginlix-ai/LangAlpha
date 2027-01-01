@@ -672,38 +672,8 @@ class TestFallbackChain:
         assert exc_info.value is overflow
         assert tried == ["primary-model", "fallback-large"]
 
-    def test_a_sync_overflow_moves_on_to_a_larger_window_too(self, events):
-        client = self._windowed("primary-model", 200_000)
-        large = self._windowed("fallback-large", 1_000_000)
-        mw = _make_middleware(client, fallbacks=[("fallback-large", large)], compacts_overflow=True)
-        tried = []
-
-        def handler(req):
-            tried.append(req.model.model)
-            if req.model is large:
-                return "answered"
-            raise _status_error("prompt is too long", status=400)
-
-        assert mw.wrap_model_call(_FakeRequest(client), handler) == "answered"
-        assert tried == ["primary-model", "fallback-large"]
-
-    def test_a_sync_overflow_is_not_retried_either(self, events):
-        client = _FakeModel("primary-model")
-        mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))], compacts_overflow=True)
-        tried = []
-
-        def handler(req):
-            tried.append(req.model.model)
-            raise _status_error("prompt is too long", status=400)
-
-        with pytest.raises(Exception, match="prompt is too long"):
-            mw.wrap_model_call(_FakeRequest(client), handler)
-        assert tried == ["primary-model"]
-
     @staticmethod
     def _built(compaction_enabled: bool, client, fallback):
-        from types import SimpleNamespace
-
         from harness.agent.turn import TurnModel, build_model_resilience_middleware
 
         cfg = SimpleNamespace(
@@ -755,20 +725,6 @@ class TestFallbackChain:
 
         mw = self._built(False, client, fb)
         assert await mw.awrap_model_call(_FakeRequest(client), handler) == "answered"
-        assert tried == ["primary-model", "fallback-a"]
-
-    def test_without_compaction_a_sync_overflow_still_moves_to_a_fallback(self, events):
-        client, fb = _FakeModel("primary-model"), _FakeModel("fallback-a")
-        tried = []
-
-        def handler(req):
-            tried.append(req.model.model)
-            if req.model is client:
-                raise _status_error("prompt is too long", status=400)
-            return "answered"
-
-        mw = self._built(False, client, fb)
-        assert mw.wrap_model_call(_FakeRequest(client), handler) == "answered"
         assert tried == ["primary-model", "fallback-a"]
 
     @pytest.mark.asyncio
@@ -824,36 +780,6 @@ class TestRobustness:
 
         await mw.awrap_model_call(_FakeRequest(sub_client), handler)
         assert events[0]["model"] == "subagent-model"
-
-    def test_sync_wrap_model_call_parity(self, events):
-        client = _FakeModel("primary-model")
-        fb = _FakeModel("fallback-a")
-        mw = _make_middleware(client, fallbacks=[("fallback-a", fb)])
-
-        def handler(req):
-            if req.model is client:
-                raise _status_error("bad request", status=400)
-            return "ok"
-
-        assert mw.wrap_model_call(_FakeRequest(client), handler) == "ok"
-        assert [p["to_model"] for p in _fallback_props(events)] == ["fallback-a"]
-
-    def test_sync_retry_loop_parity(self, events):
-        client = _FakeModel("primary-model")
-        mw = _make_middleware(client)
-        attempts = []
-
-        def handler(req):
-            attempts.append(req)
-            if len(attempts) < 3:
-                raise _status_error("upstream 500", status=500)
-            return "ok"
-
-        assert mw.wrap_model_call(_FakeRequest(client), handler) == "ok"
-        assert len(attempts) == 3
-        assert [e["type"] for e in events] == ["model_retry", "model_retry"]
-        assert events[0]["attempt"] == 1
-        assert events[1]["attempt"] == 2
 
     def test_calculate_delay_backoff(self):
         mw = ModelResilienceMiddleware(
@@ -1092,8 +1018,6 @@ class TestReasoningPayloadEscalation:
 
     @staticmethod
     def _block_types(req):
-        from langchain_core.messages import AIMessage
-
         return [
             b["type"]
             for m in req.messages

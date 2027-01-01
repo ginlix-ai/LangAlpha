@@ -25,7 +25,7 @@ from langgraph.constants import TAG_NOSTREAM
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 
-from harness.agent.middleware.background_subagent.middleware import current_background_tool_call_id
+from harness.agent.middleware.background_subagent.context import current_background_tool_call_id
 from harness.agent.middleware.background_subagent.registry import BackgroundTaskRegistry
 from src.llms.reasoning_payload import is_unfinished_reply
 from src.llms.content_normalizer import normalize_text_content, tool_result_fields
@@ -183,14 +183,6 @@ class SubagentEventCaptureMiddleware(AgentMiddleware):
                     error=str(e),
                 )
 
-    def wrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
-        """Synchronous wrap_tool_call - no tracking in sync mode."""
-        return handler(request)
-
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,
@@ -227,14 +219,6 @@ class SubagentToolResultCaptureMiddleware(AgentMiddleware):
         super().__init__()
         self.tools = []
         self.registry = registry
-
-    def wrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
-        """Synchronous wrap_tool_call - no capture in sync mode."""
-        return handler(request)
 
     async def awrap_tool_call(
         self,

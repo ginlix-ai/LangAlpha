@@ -150,12 +150,6 @@ class TestCarrierShapes:
         assert result[-1].additional_kwargs["lc_source"] == RUNTIME_UPDATE_SOURCE
         assert result[2].content == "result"
 
-    def test_reminder_stands_alone_after_an_assistant_turn(self):
-        result = self._carried([AIMessage(content="done")])
-
-        assert len(result) == 2
-        assert isinstance(result[-1], HumanMessage)
-
     def test_reminder_stands_alone_on_an_empty_history(self):
         result = self._carried([])
 

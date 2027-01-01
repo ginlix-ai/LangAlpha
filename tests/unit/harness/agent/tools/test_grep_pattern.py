@@ -70,3 +70,13 @@ async def test_a_whole_search_reads_as_it_always_did():
     result = await create_grep_tool(backend).ainvoke({"pattern": "needle"})
 
     assert result == "Found matches in 2 file(s):\n/w/a\n/w/b"
+
+
+@pytest.mark.asyncio
+async def test_no_output_mode_lists_the_files():
+    backend = _backend(_grep_answer(GrepFound(["/w/a", "/w/b"]), "files_with_matches"))
+
+    result = await create_grep_tool(backend).ainvoke({"pattern": "needle", "output_mode": None})
+
+    assert result.startswith("Found matches in 2 file(s):\n/w/a\n/w/b")
+    assert backend.agrep_rich.await_args.kwargs["output_mode"] == "files_with_matches"

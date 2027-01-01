@@ -30,3 +30,20 @@ async def test_ids_that_start_alike_keep_their_own_files():
     messages = [_image(b"one", "lc_711e652a"), _image(b"two", "lc_711e6e15")]
     await aoffload_base64_content(backend, messages, thread_id="t")
     assert sorted(backend.files.values()) == [b"one", b"two"]
+
+
+@pytest.mark.asyncio
+async def test_a_pdf_that_cannot_be_saved_keeps_its_own_name():
+    class _Full(_Backend):
+        async def aupload_files(self, files):
+            raise OSError("disk full")
+
+    pdf = {
+        "type": "file",
+        "filename": "report.pdf",
+        "base64": base64.b64encode(b"%PDF").decode(),
+        "mime_type": "application/pdf",
+    }
+    message = HumanMessage(content=[pdf], id="lc_1")
+    [left] = await aoffload_base64_content(_Full(), [message], thread_id="t")
+    assert left.content == [{"type": "text", "text": "[PDF: report.pdf]"}]

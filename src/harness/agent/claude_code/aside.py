@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from claude_agent_sdk import ClaudeSDKClient, RateLimitEvent
@@ -25,6 +25,7 @@ from harness.agent.claude_code.compaction import (
     meter,
     session_usage,
 )
+from harness.agent.claude_code.launcher import _no_prompt
 from harness.agent.claude_code.session import CheckpointSessionStore, SessionPin, SessionRecords
 from harness.agent.claude_code.tools_bridge import SERVER, ToolResults
 from harness.agent.middleware.compaction import CacheCold, Replied, warm
@@ -65,9 +66,11 @@ async def ask(
     """Claude's answer to ``question``, "" when it gave none: a refused
     request, or one that called a tool. A used-up plan stops the launch as it
     stops a turn's."""
+    # Resumed on no prompt, it waits; on ``None`` it would carry on an
+    # interrupted turn.
     prepared, client, _ = await launch(
         spec, pin, launcher, thread_key=thread_key, identity=identity, records=records,
-        store=CheckpointSessionStore(), results=ToolResults(), query=_nothing(), plan=plan,
+        store=CheckpointSessionStore(), results=ToolResults(), query=_no_prompt(), plan=plan,
     )
     heard = asyncio.create_task(_hear(client, plan))
     try:
@@ -87,13 +90,6 @@ async def ask(
     text = "" if answer.get("synthetic") else str(answer.get("response") or "").strip()
     logger.info("[ClaudeCode] aside: %d in, %d cached", sent, read)
     return Replied(text, sent, read)
-
-
-async def _nothing() -> AsyncIterator[dict[str, Any]]:
-    """No prompt: the CLI resumes the session and waits. ``None`` would have
-    it carry on an interrupted turn."""
-    return
-    yield {}  # pragma: no cover
 
 
 async def _tools_there(client: ClaudeSDKClient, count: int) -> None:

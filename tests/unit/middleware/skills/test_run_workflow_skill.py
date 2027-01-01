@@ -51,7 +51,6 @@ def test_skill_registered_as_name_gated_skill():
     skill = builtin_skills()[SKILL_NAME]
     assert skill.name == SKILL_NAME
     assert skill.tool_names == (TOOL_NAME,)
-    assert skill.tool_names == (TOOL_NAME,)
     assert skill.skill_md_path == f"skills/{SKILL_NAME}/SKILL.md"
     assert not skill.hidden
     assert SKILL_NAME in get_skill_registry()

@@ -95,24 +95,6 @@ class ProtectedPathMiddleware(AgentMiddleware):
             result.content += _OUTPUT_WARNING
         return result
 
-    # -- sync --
-
-    def wrap_tool_call(self, request, handler):
-        tool_name = request.tool_call.get("name", "")
-        args = request.tool_call.get("args", {})
-
-        if self._args_reference_protected(args):
-            return self._make_blocked(request.tool_call["id"], tool_name)
-
-        result = handler(request)
-
-        if isinstance(result, ToolMessage):
-            result = self._maybe_warn_output(result, tool_name)
-
-        return result
-
-    # -- async --
-
     async def awrap_tool_call(self, request, handler):
         tool_name = request.tool_call.get("name", "")
         args = request.tool_call.get("args", {})

@@ -73,6 +73,14 @@ PNG = base64.b64encode(bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082"
 )).decode()
 PDF = base64.b64encode(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF").decode()
+
+
+class Due(CompactionRules):
+    """Repins a session whose system prompt is no longer the current one."""
+
+    def repin_plan(self, records, current, now, pending=0):
+        return (True, "due") if records["pinned"]["system_prompt"] != current["system_prompt"] else None
+
 #: Past the SDK's default line limit (1 MiB) once the CLI writes it base64.
 BIG_PDF = base64.b64encode(b"%PDF-1.4\n%" + b"x" * 1_200_000 + b"\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF").decode()
 
@@ -227,10 +235,6 @@ async def test_a_session_keeps_the_prompt_and_tools_it_started_on_across_a_deplo
     """Turn 2 runs on a build whose prompt and tools changed (a deploy between
     turns): it still sends turn 1's system bytes and tool list, which Claude's
     thinking is bound to. A new thread takes the new build's."""
-    import dataclasses
-
-    from langchain_core.tools import tool
-
     @tool("Grep")
     async def grep(pattern: str) -> str:
         """Search files."""
@@ -512,12 +516,7 @@ async def test_each_reply_carries_and_streams_the_threshold_the_cli_compacts_at(
 async def test_a_turn_start_compaction_shows_one_divider_on_reload_whether_or_not_its_launch_fails(monkeypatch):
     """It rides the prompt it followed, saved with the compaction, so a turn
     whose launch then fails shows it too, and the retry shows no second."""
-    from harness.agent.claude_code import runtime
     from src.server.services.history.projector import messages_to_history_events
-
-    class Due(CompactionRules):
-        def repin_plan(self, records, current, now, pending=0):
-            return (True, "due") if records["pinned"]["system_prompt"] != current["system_prompt"] else None
 
     fails = [0]
     real_start = runtime._Run.start.__func__
@@ -571,10 +570,6 @@ async def test_a_session_due_a_new_pin_compacts_under_its_old_one_and_runs_the_t
     async def grep(pattern: str) -> str:
         """Search files."""
         return ""
-
-    class Due(CompactionRules):
-        def repin_plan(self, records, current, now, pending=0):
-            return (True, "due") if records["pinned"]["system_prompt"] != current["system_prompt"] else None
 
     deployed = dataclasses.replace(SPEC, system_prompt="You are the redeployed test agent. Reply tersely.", tools=[*SPEC.tools, grep])
     graph = build_claude_code_graph(ToolNode([*SPEC.tools, grep]), checkpointer=InMemorySaver())

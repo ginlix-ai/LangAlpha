@@ -169,21 +169,8 @@ class TestAwrapToolCall:
         assert result.content == "x" * 10000
 
     @pytest.mark.asyncio
-    async def test_async_eviction(self):
-        backend = _make_backend()
-        limit = 10
-        mw = LargeResultEvictionMiddleware(backend=backend, tool_token_limit_before_evict=limit)
-        request = _make_tool_request("CustomTool")
-        large_content = "x" * (NUM_CHARS_PER_TOKEN * limit + 100)
-        msg = ToolMessage(content=large_content, tool_call_id="call_1", name="CustomTool")
-        handler = AsyncMock(return_value=msg)
-        result = await mw.awrap_tool_call(request, handler)
-        assert isinstance(result, ToolMessage)
-        assert "saved in the filesystem" in result.content
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("tool", ["Glob", "Grep"])
-    async def test_search_result_is_evicted_when_large(self, tool):
+    @pytest.mark.parametrize("tool", ["CustomTool", "Glob", "Grep"])
+    async def test_large_result_is_evicted(self, tool):
         """Glob and Grep are off the exclusion list, so a pathological result must be
         evicted to the filesystem instead of reaching the model (each caps the common
         case, Glob by match count and Grep by line length; eviction is the backstop)."""
@@ -201,12 +188,7 @@ class TestAwrapToolCall:
 
 
 class TestAinterceptCommandBranch:
-    """Tests for `_aintercept_large_tool_result` handling pre-wrapped Commands.
-
-    Previously exercised indirectly via the sync `wrap_tool_call` path; after the
-    sync path was deleted, this Command-branch handling (tools that return a
-    Command with ToolMessages inside `update['messages']`) had no explicit test.
-    """
+    """`_aintercept_large_tool_result` on a Command with ToolMessages in `update['messages']`."""
 
     @pytest.mark.asyncio
     async def test_large_tool_message_inside_command_is_evicted(self):
@@ -219,7 +201,7 @@ class TestAinterceptCommandBranch:
         large_content = "x" * (NUM_CHARS_PER_TOKEN * limit + 100)
         large_msg = ToolMessage(content=large_content, tool_call_id="c1", name="CustomTool")
         cmd = Command(update={"messages": [large_msg], "files": {}})
-        result = await mw._aintercept_large_tool_result(cmd, runtime=MagicMock())
+        result = await mw._aintercept_large_tool_result(cmd)
         assert isinstance(result, Command)
         assert result.update is not None
         # The large message inside the Command is evicted
@@ -239,7 +221,7 @@ class TestAinterceptCommandBranch:
         large_msg = ToolMessage(content=large_content, tool_call_id="c1", name="X")
         other_msg = AIMessage(content="some ai response")
         cmd = Command(update={"messages": [other_msg, large_msg], "files": {}})
-        result = await mw._aintercept_large_tool_result(cmd, runtime=MagicMock())
+        result = await mw._aintercept_large_tool_result(cmd)
         assert isinstance(result, Command)
         # AIMessage passes through untouched
         assert result.update["messages"][0] is other_msg
@@ -255,6 +237,6 @@ class TestAinterceptCommandBranch:
         )
         # Command with no update dict should pass through unchanged
         cmd = Command(update=None)
-        result = await mw._aintercept_large_tool_result(cmd, runtime=MagicMock())
+        result = await mw._aintercept_large_tool_result(cmd)
         assert result is cmd
         backend.awrite.assert_not_called()

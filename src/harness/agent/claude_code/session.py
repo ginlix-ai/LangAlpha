@@ -191,10 +191,6 @@ def session_records_reducer(
     return out
 
 
-def _snapshot(entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    return _attached(entry, _PROMPT_SNAPSHOT)
-
-
 def same_pin(a: SessionPin, b: SessionPin) -> bool:
     """Whether two pins send the same prefix, whichever build recorded them."""
     return a["system_prompt"] == b["system_prompt"] and a["tools"] == b["tools"]
@@ -210,7 +206,7 @@ def records_pin(entry: Mapping[str, Any]) -> bool:
     """Whether a record is the CLI's record of the prompt and tools a launch
     runs on, the one a moved pin waits for: the snapshot it writes as a
     launch opens names the prompt alone, and a later one the tools too."""
-    snapshot = _snapshot(entry)
+    snapshot = _attached(entry, _PROMPT_SNAPSHOT)
     return snapshot is not None and "tools" in snapshot
 
 
@@ -224,7 +220,7 @@ def unpinned(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     start = _last_boundary(entries)
     if start is None:
         return [dict(e) for e in entries]
-    return _without(entries, {i for i, e in enumerate(entries) if i > start and _snapshot(e) is not None})
+    return _without(entries, {i for i, e in enumerate(entries) if i > start and _attached(e, _PROMPT_SNAPSHOT) is not None})
 
 
 def unstopped(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

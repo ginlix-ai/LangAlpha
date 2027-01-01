@@ -97,13 +97,6 @@ class SkillLockEntry(TypedDict):
     sync: NotRequired[SkillSyncState]
 
 
-class SkillsLockFile(TypedDict):
-    """Top-level lock file structure."""
-
-    version: int
-    skills: dict[str, SkillLockEntry]
-
-
 # --- Builders ---
 
 
@@ -196,52 +189,3 @@ def parse_skills_lock(content: str) -> dict[str, SkillLockEntry]:
         return {}
 
     return skills
-
-
-# --- Merging ---
-
-
-def merge_lock_files(
-    authoritative_entries: dict[str, SkillLockEntry],
-    existing_lock: dict[str, SkillLockEntry] | None,
-) -> SkillsLockFile:
-    """Merge server-authoritative entries into an existing lock file.
-
-    Rules:
-    - Authoritative entries (platform + server-managed user tier) overwrite
-      their existing counterparts.
-    - Agent-installed and linked (two-way synced workspace) entries are always
-      preserved — the reconciler is the sole writer of linked entries, and the
-      physical delivery view keeps workspace names out of the authoritative
-      set, so the two can never collide.
-    - Stale authoritative entries (present in existing lock but not in
-      ``authoritative_entries``) are purged — for a managed user skill this is
-      exactly when its row was deleted or disabled in the DB.
-
-    Args:
-        authoritative_entries: Current platform + managed skills (authoritative).
-        existing_lock: Previously downloaded lock entries, or None for fresh sandbox.
-
-    Returns:
-        Complete SkillsLockFile ready to write.
-    """
-    merged: dict[str, SkillLockEntry] = {}
-
-    # Preserve agent-installed and reconciler-owned skills from existing lock
-    if existing_lock:
-        for name, entry in existing_lock.items():
-            if is_agent_installed(entry) or is_linked(entry):
-                merged[name] = entry
-
-    # Add/overwrite all current authoritative entries
-    merged.update(authoritative_entries)
-
-    return SkillsLockFile(version=LOCK_FILE_VERSION, skills=merged)
-
-
-# --- Serialization ---
-
-
-def serialize_skills_lock(lock: SkillsLockFile) -> str:
-    """Serialize a lock file to deterministic JSON (sorted keys, 2-space indent)."""
-    return json.dumps(lock, sort_keys=True, indent=2, ensure_ascii=False) + "\n"

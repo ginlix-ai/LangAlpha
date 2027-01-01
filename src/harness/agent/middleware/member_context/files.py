@@ -615,10 +615,6 @@ class MemberMount:
     glob: Any
 
     @property
-    def index_path(self) -> str:
-        return self.memory.index_path
-
-    @property
     def folder(self) -> str:
         return self.member.folder
 
@@ -642,7 +638,7 @@ class MemberMount:
         """The index with every file it names under its alias, None when it
         could not be read."""
         async def aliased() -> str | None:
-            text = await self.memory.aread_text(self.index_path)
+            text = await self.memory.aread_text(self.memory.index_path)
             return await self.memory.aliased_text(text, source=MEMORY_INDEX_FILENAME) if text else text
 
         try:

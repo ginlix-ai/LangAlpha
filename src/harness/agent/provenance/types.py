@@ -11,9 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
 # Canonical snippet cap. Single source of truth: imported by the host-side
 # ProvenanceMiddleware and interpolated into the in-sandbox MCP client template
@@ -206,85 +204,24 @@ def redact_args(args: object) -> dict | None:
         return None
 
 
-def build_provenance_event(
-    source: ProvenanceSource | None = None,
-    *,
-    record_id: str | None = None,
-    source_type: str | None = None,
-    identifier: str | None = None,
-    timestamp: str | None = None,
-    title: str | None = None,
-    detail: str | None = None,
-    provider: str | None = None,
-    tool_call_id: str | None = None,
-    args_fingerprint: dict | None = None,
-    args: dict | None = None,
-    result_sha256: str | None = None,
-    result_size: int | None = None,
-    result_snippet: str | None = None,
-    agent: str | None = None,
-    cost_credits: float | None = None,
-    site: str | None = None,
-) -> dict:
-    """Build the internal ``{"type": "provenance", ...}`` custom stream event.
-
-    Accepts a ``ProvenanceSource`` or the individual fields (kwargs override the
-    source). ``record_id`` and ``timestamp`` are generated when omitted.
-    """
-    if source is not None:
-        record_id = record_id if record_id is not None else source.record_id
-        source_type = source_type if source_type is not None else source.source_type
-        identifier = identifier if identifier is not None else source.identifier
-        timestamp = timestamp if timestamp is not None else source.timestamp
-        title = title if title is not None else source.title
-        detail = detail if detail is not None else source.detail
-        provider = provider if provider is not None else source.provider
-        tool_call_id = (
-            tool_call_id if tool_call_id is not None else source.tool_call_id
-        )
-        args_fingerprint = (
-            args_fingerprint
-            if args_fingerprint is not None
-            else source.args_fingerprint
-        )
-        args = args if args is not None else source.args
-        result_sha256 = (
-            result_sha256 if result_sha256 is not None else source.result_sha256
-        )
-        result_size = (
-            result_size if result_size is not None else source.result_size
-        )
-        result_snippet = (
-            result_snippet
-            if result_snippet is not None
-            else source.result_snippet
-        )
-        agent = agent if agent is not None else source.agent
-        cost_credits = (
-            cost_credits if cost_credits is not None else source.cost_credits
-        )
-        site = site if site is not None else source.site
-
+def build_provenance_event(source: ProvenanceSource) -> dict:
+    """Build the internal ``{"type": "provenance", ...}`` custom stream event."""
     return {
         "type": "provenance",
-        "record_id": record_id if record_id is not None else str(uuid.uuid4()),
-        "source_type": source_type,
-        "identifier": identifier,
-        "title": title,
-        "detail": detail,
-        "provider": provider,
-        "tool_call_id": tool_call_id,
-        "args_fingerprint": args_fingerprint,
-        "args": args,
-        "result_sha256": result_sha256,
-        "result_size": result_size,
-        "result_snippet": result_snippet,
-        "timestamp": (
-            timestamp
-            if timestamp is not None
-            else datetime.now(timezone.utc).isoformat()
-        ),
-        "agent": agent,
-        "cost_credits": cost_credits,
-        "site": site,
+        "record_id": source.record_id,
+        "source_type": source.source_type,
+        "identifier": source.identifier,
+        "title": source.title,
+        "detail": source.detail,
+        "provider": source.provider,
+        "tool_call_id": source.tool_call_id,
+        "args_fingerprint": source.args_fingerprint,
+        "args": source.args,
+        "result_sha256": source.result_sha256,
+        "result_size": source.result_size,
+        "result_snippet": source.result_snippet,
+        "timestamp": source.timestamp,
+        "agent": source.agent,
+        "cost_credits": source.cost_credits,
+        "site": source.site,
     }

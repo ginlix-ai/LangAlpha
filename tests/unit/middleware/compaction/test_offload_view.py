@@ -301,8 +301,6 @@ def test_legacy_merged_id_sets_only_hit_their_own_tool():
 
 
 def test_recorded_offloads_count_each_id_once_in_the_totals():
-    from harness.agent.middleware.compaction.offloading import record_offloads
-
     state = {
         "_offloaded_tool_call_ids": {"a"},
         "_offloaded_args_total": 4,

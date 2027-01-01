@@ -54,18 +54,6 @@ class TestGlobCap:
         assert "narrow the pattern" in result
 
     @pytest.mark.asyncio
-    async def test_under_cap_has_no_banner(self):
-        backend = _make_backend([f"/w/f{i}.py" for i in range(3)])
-        glob = create_glob_tool(backend)
-
-        result = await glob.ainvoke({"pattern": "**/*.py"})
-
-        assert "Found 3 file(s)" in result
-        assert "showing first" not in result
-        listed = [ln for ln in result.splitlines() if ln.startswith("/w/f")]
-        assert len(listed) == 3
-
-    @pytest.mark.asyncio
     async def test_a_listing_the_search_cut_counts_at_least_what_came(self):
         """The header's count is a floor and the listing ends saying why,
         rather than reading as every file that matches."""

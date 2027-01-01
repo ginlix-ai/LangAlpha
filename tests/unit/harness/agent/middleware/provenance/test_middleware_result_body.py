@@ -22,6 +22,7 @@ import pytest
 
 from harness.agent.middleware.provenance import ProvenanceMiddleware
 from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
+from tests.unit.harness.agent.middleware.provenance.test_middleware import _make_request, _result
 
 _WRITER_PATH = (
     "harness.agent.middleware.provenance.middleware.get_stream_writer"
@@ -34,16 +35,6 @@ _STORE_PATH = "src.server.database.provenance_bodies.store_result_bodies"
 
 #: SEC filings and market data are finance's sources (its provenance extractors).
 finance = pytest.mark.pack("finance")
-
-
-def _make_request(name, args, tool_call_id="call-1"):
-    return SimpleNamespace(
-        tool_call={"name": name, "args": args, "id": tool_call_id}
-    )
-
-
-def _result(content="", artifact=None):
-    return SimpleNamespace(content=content, artifact=artifact)
 
 
 def _canonical(value) -> str:
@@ -343,28 +334,8 @@ async def test_result_body_not_on_emitted_event(middleware):
     )
     assert len(emitted) == 1
     event = emitted[0]
-    # The body is intentionally absent from the emitted event...
+    # The body is intentionally absent from the emitted event.
     assert "result_body" not in event
-    # ...and the event key set is exactly the pre-body shape (no new keys).
-    assert set(event.keys()) == {
-        "type",
-        "record_id",
-        "source_type",
-        "identifier",
-        "title",
-        "detail",
-        "provider",
-        "tool_call_id",
-        "args_fingerprint",
-        "args",
-        "result_sha256",
-        "result_size",
-        "result_snippet",
-        "timestamp",
-        "agent",
-        "cost_credits",
-        "site",
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +376,9 @@ async def test_body_redacted_before_store_and_emit_unaffected():
     items = _stored_items(store)
     assert len(items) == 1
     stored_sha, stored_body = items[0][0], items[0][1]
-    assert stored_sha == emitted[0]["result_sha256"]
+    # A host-computed sha is trusted, so it stays though the redacted body no
+    # longer hashes to it.
+    assert stored_sha and stored_sha == emitted[0]["result_sha256"]
     assert secret not in stored_body
     assert "[REDACTED]" in stored_body
 
@@ -534,32 +507,6 @@ async def test_mcp_truncated_body_cannot_verify_and_is_dropped():
     )
     assert _stored_items(store) == []
     assert emitted[0].get("result_sha256") is None
-
-
-@pytest.mark.asyncio
-async def test_host_path_sha_trusted_even_when_body_diverges():
-    """Host-computed shas (web/sec/market) are NOT subject to the gate: a redacted
-    web_fetch body diverges from its sha by design, yet it is still stored and the
-    record keeps its (trusted) sha."""
-    secret = "Bearer host-secret-token"
-    mw = ProvenanceMiddleware(
-        redactor=lambda s: s.replace(secret, "[REDACTED]") if s else s
-    )
-    content = f"prefix {secret} suffix body"
-    store = AsyncMock()
-    emitted = []
-    await _run(
-        mw,
-        _make_request("WebFetch", {"url": "https://docs.test/x"}),
-        _result(content=content),
-        emitted,
-        store=store,
-    )
-    items = _stored_items(store)
-    assert len(items) == 1
-    assert secret not in items[0][1] and "[REDACTED]" in items[0][1]
-    # Host sha is trusted and survives even though the stored body was redacted.
-    assert emitted[0]["result_sha256"] and items[0][0] == emitted[0]["result_sha256"]
 
 
 def test_body_item_byte_len_ignores_result_size(middleware):

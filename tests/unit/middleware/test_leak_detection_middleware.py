@@ -214,10 +214,7 @@ class TestScan:
 class TestWrapToolCall:
     """Verify sync wrap_tool_call redacts secrets."""
 
-    def _make_mw(self, secrets: dict[str, str]) -> LeakDetectionMiddleware:
-        mw = LeakDetectionMiddleware.__new__(LeakDetectionMiddleware)
-        mw._secrets = sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True)
-        return mw
+    _make_mw = TestScan._make_mw
 
     def test_redacts_tool_message_content(self):
         mw = self._make_mw({"API_KEY": "secret_value_123"})
@@ -281,8 +278,7 @@ class TestAwrapToolCall:
         handler = AsyncMock(return_value=msg)
         result = await mw.awrap_tool_call(MagicMock(), handler)
 
-        # ToolMessage may auto-convert content; just verify no crash
-        assert result.content is not None
+        assert result.content == ["list", "content"]
 
 
 class TestVaultRefresh:

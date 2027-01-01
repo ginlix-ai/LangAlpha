@@ -29,7 +29,7 @@ from harness.core.sandbox.runtime import ExecResult
 from harness.core.project_context import ProjectContext
 from src.server.services.persistence import blobs, runtime_call, ship
 from src.server.services.persistence.ship import StoreUnreachable, ship_via_store
-from tests.unit.sandbox_call_fakes import FakeSandboxCalls
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls, LocalBash
 
 USER = "user-ship"
 
@@ -108,7 +108,7 @@ def store(bucket, monkeypatch):
     return bucket
 
 
-class Machine(FakeSandboxCalls):
+class Machine(LocalBash, FakeSandboxCalls):
     """A computer's sandbox calls, served from a local folder, the transfer
     runtime run as the python3 subprocess a computer runs."""
 
@@ -159,22 +159,6 @@ class Machine(FakeSandboxCalls):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_bytes(content)
         return True
-
-    async def execute_bash_command(self, command, working_dir=None, timeout=60):
-        done = await asyncio.to_thread(
-            subprocess.run,
-            ["bash", "-c", command],
-            cwd=working_dir,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        return {
-            "success": done.returncode == 0,
-            "stdout": done.stdout,
-            "stderr": done.stderr,
-            "exit_code": done.returncode,
-        }
 
 
 def _computer(computer_id: str, name: str, root: Path) -> ComputerTarget:

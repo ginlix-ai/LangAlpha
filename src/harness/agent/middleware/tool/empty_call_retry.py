@@ -89,18 +89,6 @@ class EmptyToolCallRetryMiddleware(AgentMiddleware):
             return response
         return dataclasses.replace(response, result=[*injected, *response.result])
 
-    def wrap_model_call(self, request, handler):
-        injected: list = []
-        for attempt in range(1 + self.max_retries):
-            response = handler(request)
-            ai_msg = response.result[0]
-            if not self._should_retry(ai_msg):
-                return self._keep_injected(response, injected)
-            self._log_retry(ai_msg, attempt)
-            if not injected:
-                injected = self._inject_hint(request, ai_msg)
-        return self._keep_injected(response, injected)  # last response even if still broken
-
     async def awrap_model_call(self, request, handler):
         injected: list = []
         for attempt in range(1 + self.max_retries):

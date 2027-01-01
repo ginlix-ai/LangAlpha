@@ -14,7 +14,6 @@ work of a subagent that had already succeeded.
 
 from __future__ import annotations
 
-import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -104,13 +103,6 @@ async def _spill_one(monkeypatch, cache: MagicMock):
 )
 def test_classification_table(exc: BaseException, verdict: str) -> None:
     assert redis_stream._classify_v2_write_failure(exc) == verdict
-
-
-def test_redis_timeout_is_not_builtin_timeout() -> None:
-    """The pre-existing ``except asyncio.TimeoutError`` probe branch never saw a
-    socket timeout — ``redis.exceptions.TimeoutError`` is a ``RedisError``."""
-    assert not isinstance(SOCKET_TIMEOUT, asyncio.TimeoutError)
-    assert redis_stream._classify_v2_write_failure(SOCKET_TIMEOUT) == "ambiguous"
 
 
 # ------------------------------------------------------------- pre-send legs

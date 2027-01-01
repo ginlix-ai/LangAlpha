@@ -58,31 +58,6 @@ async def test_invalidate_specific_key_only_clears_that_entry() -> None:
 
 
 @pytest.mark.asyncio
-async def test_invalidate_namespace_drops_every_key_in_namespace() -> None:
-    ns = ("user1", "memory")
-    other_ns = ("user2", "memory")
-    store = _CountingStore({
-        (ns, "memory.md"): "v1",
-        (ns, "doc.md"): "v2",
-        (other_ns, "memory.md"): "v3",
-    })
-    cache = RequestScopedStoreCache()
-
-    await cache.aget(store, ns, "memory.md")
-    await cache.aget(store, ns, "doc.md")
-    await cache.aget(store, other_ns, "memory.md")
-    assert len(store.calls) == 3
-
-    cache.invalidate(ns)  # key=None → namespace-wide drop
-
-    # ns entries refetch; other_ns sibling is untouched.
-    await cache.aget(store, ns, "memory.md")
-    await cache.aget(store, ns, "doc.md")
-    await cache.aget(store, other_ns, "memory.md")
-    assert len(store.calls) == 5
-
-
-@pytest.mark.asyncio
 async def test_none_value_is_cached_so_missing_key_lookup_doesnt_repeat() -> None:
     """Caching ``None`` (key absent) saves the second negative lookup."""
     ns = ("user1", "memory")

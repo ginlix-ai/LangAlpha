@@ -93,7 +93,7 @@ async def test_with_no_ledger_a_command_brings_no_trace(hosting):
 async def test_with_no_provenance_store_bodies_drop_and_the_relay_is_never_read(hosting):
     """As a failed write and a failed read do: the sources still show, the
     sandbox trace stands, and the model call waits on nothing."""
-    from harness.agent.middleware.provenance.body_store import store_body
+    from harness.agent.middleware.provenance.body_store import store_bodies
     from harness.agent.middleware.provenance.command_trace import (
         await_relay_settled,
         collect_relayed,
@@ -111,7 +111,7 @@ async def test_with_no_provenance_store_bodies_drop_and_the_relay_is_never_read(
             return_value=True,
         ),
     ):
-        await store_body("sha", "body", 4, "text/plain")
+        await store_bodies([("sha", "body", 4, "text/plain")])
         assert await collect_relayed("u-1", "call-a") == RelayBatch()
         await await_relay_settled("u-1", ["call-a"])
 

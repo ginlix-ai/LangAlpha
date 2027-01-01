@@ -1,6 +1,18 @@
 from types import SimpleNamespace
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+
+
+def six_messages() -> list:
+    return [
+        HumanMessage("q0", id="h0"),
+        AIMessage("r0", id="a0"),
+        HumanMessage("q1", id="h1"),
+        AIMessage("r1", id="a1"),
+        HumanMessage("q2", id="h2"),
+        AIMessage("r2", id="a2"),
+    ]
 
 
 @pytest.fixture(autouse=True)

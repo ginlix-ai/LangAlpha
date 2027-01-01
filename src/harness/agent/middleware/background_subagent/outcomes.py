@@ -152,14 +152,6 @@ def is_credit_stop(result: Any) -> bool:
     )
 
 
-def is_restart_stop(result: Any) -> bool:
-    """Whether a settled task was stopped by a graceful restart, with its
-    checkpoint intact for a resume."""
-    return (
-        isinstance(result, dict) and result.get("error_type") == RESTART_STOP_ERROR_TYPE
-    )
-
-
 def _settle_status(e: BaseException) -> str:
     """A credit stop settles terminal-neutral, like a cancel and unlike a
     failure: the turn ran out of budget, nothing malfunctioned. Status is the

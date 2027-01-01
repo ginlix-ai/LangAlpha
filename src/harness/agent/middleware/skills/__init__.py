@@ -17,10 +17,7 @@ from harness.agent.middleware.skills.content import (
     resolve_skill_dir,
 )
 from harness.agent.middleware.skills.discovery import SkillMetadata
-from harness.agent.middleware.skills.lock import (
-    SkillLockEntry,
-    SkillsLockFile,
-)
+from harness.agent.middleware.skills.lock import SkillLockEntry
 from harness.agent.middleware.skills.registry import (
     SkillDefinition,
     absent_skills,
@@ -42,7 +39,6 @@ __all__ = [
     "SkillDefinition",
     "SkillLockEntry",
     "SkillMetadata",
-    "SkillsLockFile",
     "SkillPrefixResult",
     "SkillRequest",
     "SkillsMiddleware",

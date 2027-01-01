@@ -250,10 +250,7 @@ async def spill_task_records(
             get_max_stream_bytes_per_run,
             is_subagent_event_redis_spill_enabled,
         )
-    except Exception:
-        return
 
-    try:
         if not is_subagent_event_redis_spill_enabled():
             return
     except Exception:
@@ -691,7 +688,7 @@ async def append_task_sentinel(thread_id: str, task: "BackgroundTask") -> None:
     # released and a queued content spill will write its XADD *after* the
     # sentinel — at which point the consumer has already exited on the
     # sentinel and that late event is lost. Best-effort by design; the
-    # sub-500-ms window makes it astronomically unlikely under normal
+    # millisecond acks of a healthy Redis make it very unlikely under normal
     # load, and the fallback (``terminal_check`` closes the stream once
     # the asyncio task finishes) still fires on the next BLOCK timeout.
     try:

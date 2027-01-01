@@ -9,18 +9,13 @@ from typing import Annotated
 
 from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.messages import ToolMessage
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, InjectedToolCallId
 from langgraph.types import Command, interrupt
 
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.wire import USER_REPLIED, rejection_feedback
 
 TOOL_NAME = "AskUserQuestion"
-
-try:
-    from langchain.tools import InjectedToolCallId
-except ImportError:
-    from langchain_core.tools import InjectedToolCallId
 
 
 class AskUserMiddleware(AgentMiddleware):

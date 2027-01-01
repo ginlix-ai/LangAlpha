@@ -20,7 +20,6 @@ from types import SimpleNamespace
 
 import pytest
 from langchain.agents import create_agent
-from langchain.agents.middleware.types import AgentMiddleware
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -48,13 +47,18 @@ from harness.agent.middleware.runtime_context.frozen_prompt import STATE_SYSTEM_
 from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
 from harness.agent.prompts import release
 from tests.unit.harness.agent.prefix_stability import (
+    RowAfterTools,
     Wire,
     anthropic_model,
-    hour_cache_model,
     api_drops,
+    compaction_instructions,
+    compaction_reply,
+    hour_cache_model,
     is_compaction_request,
+    measured,
     refusal,
     reply,
+    system_texts,
 )
 
 THRESHOLD = 10_000
@@ -228,23 +232,6 @@ def get_data(query: str) -> str:
     return f"data for {query}"
 
 
-class _Rows(AgentMiddleware):
-    """Writes a row after each tool result, as market watch and the notes
-    rows do in the middle of a run."""
-
-    def before_model(self, state, runtime):
-        return self._row(state)
-
-    async def abefore_model(self, state, runtime):
-        return self._row(state)
-
-    @staticmethod
-    def _row(state):
-        if isinstance(state["messages"][-1], ToolMessage):
-            return {"messages": [HumanMessage("<market-watch>AAPL 190.12</market-watch>")]}
-        return None
-
-
 class _Clock:
     def __init__(self) -> None:
         self.now = 1_000_000.0
@@ -280,31 +267,13 @@ def _agent(saver: InMemorySaver, system: str, *, floor: int = 0, rows: bool = Fa
             compaction,
             AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore"),
             ToolSurfaceMiddleware(),
-            *([_Rows()] if rows else []),
+            *([RowAfterTools()] if rows else []),
             SystemPinMiddleware(),
             ReasoningCompatibilityMiddleware(),
         ],
         checkpointer=saver,
         state_schema=MainAgentState,
     )
-
-
-def _measured(message: AIMessage, input_tokens: int) -> AIMessage:
-    message.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 50, "total_tokens": input_tokens + 50}
-    return message
-
-
-def _compaction(payload: dict) -> AIMessage:
-    return AIMessage(
-        content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
-        id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
-        usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-    )
-
-
-def _system(payload: dict) -> str:
-    return json.dumps([block["text"] for block in payload["system"]])
 
 
 def _last_tool_only(payload: dict) -> bool:
@@ -317,18 +286,14 @@ def _last_tool_only(payload: dict) -> bool:
     )
 
 
-def _instructions(payload: dict) -> str:
-    return payload["extra_body"]["compaction"]["instructions"]
-
-
 async def _first_turn(saver: InMemorySaver) -> None:
     await _agent(saver, "Prompt A.").ainvoke({"messages": [HumanMessage("Get a.")]}, CFG)
 
 
 def _script(last_tokens: int, *after) -> list:
     return [
-        _measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
-        _measured(reply(2, text="Here it is."), last_tokens),
+        measured(reply(1, tool=("get_data", {"query": "a"})), 2_000),
+        measured(reply(2, text="Here it is."), last_tokens),
         *after,
     ]
 
@@ -344,7 +309,7 @@ async def test_a_deploy_while_idle_is_rebuilt_by_the_threshold_summary_on_the_fi
     """The pin is not stale yet on that call: only the digest says it is due.
     A warm cache gives the summary the history from it; a cold one writes
     only the tools, which the call after it reads back."""
-    wire = Wire(_script(9_995, _compaction, _measured(reply(4, text="Done."), 1_500))).install(monkeypatch)
+    wire = Wire(_script(9_995, compaction_reply, measured(reply(4, text="Done."), 1_500))).install(monkeypatch)
     saver = InMemorySaver()
     await _first_turn(saver)
     _deploy(monkeypatch)
@@ -353,10 +318,10 @@ async def test_a_deploy_while_idle_is_rebuilt_by_the_threshold_summary_on_the_fi
 
     summary, after = wire.payloads[2], wire.payloads[3]
     assert is_compaction_request(summary)
-    assert _instructions(summary) == NO_TAIL
-    assert "Prompt A." in _system(summary)
+    assert compaction_instructions(summary) == NO_TAIL
+    assert "Prompt A." in system_texts(summary)
     assert _last_tool_only(summary) is cold and not _last_tool_only(after)
-    assert "Prompt B." in _system(after) and [m["role"] for m in after["messages"]] == ["assistant", "user"]
+    assert "Prompt B." in system_texts(after) and [m["role"] for m in after["messages"]] == ["assistant", "user"]
     assert api_drops(wire) == {}
     pin = await _pin(saver)
     assert pin.get("stale") is None and pin["source_digest"] == "the next deploy"
@@ -368,10 +333,10 @@ async def test_the_run_after_a_turn_that_ended_on_tool_results_starts_a_turn(mon
     once its calls are answered: the next run's first call still cuts there."""
     wire = Wire(
         [
-            _measured(reply(1, tool=("get_data", {"query": "a"})), 9_995),
+            measured(reply(1, tool=("get_data", {"query": "a"})), 9_995),
             refusal("upstream failed", status=400),
-            _compaction,
-            _measured(reply(4, text="Done."), 1_500),
+            compaction_reply,
+            measured(reply(4, text="Done."), 1_500),
         ]
     ).install(monkeypatch)
     saver = InMemorySaver()
@@ -380,8 +345,8 @@ async def test_the_run_after_a_turn_that_ended_on_tool_results_starts_a_turn(mon
     _deploy(monkeypatch)
     await _agent(saver, "Prompt B.").ainvoke({"messages": [HumanMessage("Get b.")]}, CFG)
 
-    assert _instructions(wire.payloads[2]) == NO_TAIL
-    assert "Prompt B." in _system(wire.payloads[3])
+    assert compaction_instructions(wire.payloads[2]) == NO_TAIL
+    assert "Prompt B." in system_texts(wire.payloads[3])
     assert api_drops(wire) == {}
 
 
@@ -393,9 +358,9 @@ async def test_mid_run_a_row_after_tool_results_is_no_turn_start(monkeypatch, cl
     wire = Wire(
         _script(
             2_100,
-            _measured(reply(3, tool=("get_data", {"query": "b"})), 9_995),
-            _compaction,
-            _measured(reply(5, text="Done."), 4_000),
+            measured(reply(3, tool=("get_data", {"query": "b"})), 9_995),
+            compaction_reply,
+            measured(reply(5, text="Done."), 4_000),
         )
     ).install(monkeypatch)
     saver = InMemorySaver()
@@ -405,8 +370,8 @@ async def test_mid_run_a_row_after_tool_results_is_no_turn_start(monkeypatch, cl
 
     summary, after = wire.payloads[3], json.dumps(wire.payloads[4]["messages"])
     assert "market-watch" in after and "Your last step" in after
-    assert _instructions(summary) == summary_prompt("native", False, notes=False, carried=True)
-    assert "Prompt B." in _system(wire.payloads[4])
+    assert compaction_instructions(summary) == summary_prompt("native", False, notes=False, carried=True)
+    assert "Prompt B." in system_texts(wire.payloads[4])
     assert api_drops(wire) == {}
     assert "rebuild=yes reason=mid_turn" in caplog.text
 
@@ -414,7 +379,7 @@ async def test_mid_run_a_row_after_tool_results_is_no_turn_start(monkeypatch, cl
 @pytest.mark.parametrize(("idle", "rebuilt"), [(600.0, True), (60.0, False)], ids=["cold", "warm"])
 @pytest.mark.asyncio
 async def test_a_deploy_rebuilds_a_large_thread_under_its_threshold_once_the_cache_expired(monkeypatch, clock, idle, rebuilt):
-    after = [_compaction, _measured(reply(4, text="Done."), 1_500)] if rebuilt else [_measured(reply(3, text="Done."), 6_100)]
+    after = [compaction_reply, measured(reply(4, text="Done."), 1_500)] if rebuilt else [measured(reply(3, text="Done."), 6_100)]
     wire = Wire(_script(6_000, *after)).install(monkeypatch)
     saver = InMemorySaver()
     await _first_turn(saver)
@@ -424,26 +389,26 @@ async def test_a_deploy_rebuilds_a_large_thread_under_its_threshold_once_the_cac
 
     assert is_compaction_request(wire.payloads[2]) is rebuilt
     assert _last_tool_only(wire.payloads[2]) is rebuilt
-    assert ("Prompt B." in _system(wire.payloads[-1])) is rebuilt
+    assert ("Prompt B." in system_texts(wire.payloads[-1])) is rebuilt
     assert not _last_tool_only(wire.payloads[-1])
     assert api_drops(wire) == {}
 
 
 @pytest.mark.asyncio
 async def test_an_input_that_changed_the_prompt_waits_for_a_summary_that_runs_anyway(monkeypatch, clock):
-    wire = Wire(_script(6_000, _measured(reply(3, text="Done."), 6_100))).install(monkeypatch)
+    wire = Wire(_script(6_000, measured(reply(3, text="Done."), 6_100))).install(monkeypatch)
     saver = InMemorySaver()
     await _first_turn(saver)
     clock.now += 600
     await _agent(saver, "Prompt B.", floor=FLOOR).ainvoke({"messages": [HumanMessage("Get b.")]}, CFG)
 
     assert not is_compaction_request(wire.payloads[2])
-    assert "Prompt A." in _system(wire.payloads[2])
+    assert "Prompt A." in system_texts(wire.payloads[2])
 
 
 @pytest.mark.asyncio
 async def test_a_manual_compaction_of_a_due_thread_keeps_no_turns(monkeypatch, clock):
-    wire = Wire(_script(2_100, _compaction)).install(monkeypatch)
+    wire = Wire(_script(2_100, compaction_reply)).install(monkeypatch)
     saver = InMemorySaver()
     await _first_turn(saver)
     agent = _agent(saver, "Prompt B.")
@@ -452,8 +417,8 @@ async def test_a_manual_compaction_of_a_due_thread_keeps_no_turns(monkeypatch, c
     compaction = await ask_between_turns(agent, state.values, Compact(), thread_id=CFG["configurable"]["thread_id"])
 
     assert compaction.preserved == []
-    assert _instructions(wire.payloads[2]) == NO_TAIL
-    assert "Prompt A." in _system(wire.payloads[2])
+    assert compaction_instructions(wire.payloads[2]) == NO_TAIL
+    assert "Prompt A." in system_texts(wire.payloads[2])
 
 
 @pytest.mark.asyncio
@@ -461,7 +426,7 @@ async def test_a_manual_compaction_after_a_cancel_mid_tool_keeps_its_tail(monkey
     """The open call is answered only at the next turn's start, so a summary
     of all of the view could not be sent; this one keeps the tail."""
     caplog.set_level("INFO")
-    wire = Wire(_script(9_995, _compaction)).install(monkeypatch)
+    wire = Wire(_script(9_995, compaction_reply)).install(monkeypatch)
     saver = InMemorySaver()
     await _first_turn(saver)
     agent = _agent(saver, "Prompt B.")
@@ -471,7 +436,7 @@ async def test_a_manual_compaction_after_a_cancel_mid_tool_keeps_its_tail(monkey
     compaction = await ask_between_turns(agent, state.values, Compact(), thread_id=CFG["configurable"]["thread_id"])
 
     assert compaction.preserved
-    assert _instructions(wire.payloads[2]) == KEEPS_TAIL
+    assert compaction_instructions(wire.payloads[2]) == KEEPS_TAIL
     assert "rebuild=deferred reason=unanswered_tool_call" in caplog.text
 
 
@@ -740,7 +705,7 @@ def _marked(payload: dict) -> dict:
 @pytest.mark.asyncio
 async def test_a_cold_thread_over_cold_tokens_keeps_its_tail_under_its_prompt(monkeypatch, clock, caplog, idle, summarized):
     caplog.set_level("INFO")
-    after = [_compaction, _measured(reply(4, text="Done."), 4_000)] if summarized else [_measured(reply(3, text="Done."), 8_100)]
+    after = [compaction_reply, measured(reply(4, text="Done."), 4_000)] if summarized else [measured(reply(3, text="Done."), 8_100)]
     wire = Wire(_script(8_000, *after)).install(monkeypatch)
     saver = InMemorySaver()
     await _first_turn(saver)
@@ -751,9 +716,9 @@ async def test_a_cold_thread_over_cold_tokens_keeps_its_tail_under_its_prompt(mo
     assert bool(re.search(rf"trigger=cold tokens=\d+ threshold={COLD} ", caplog.text)) is summarized
     if summarized:
         summary, answer = wire.payloads[2], wire.payloads[3]
-        assert _instructions(summary) == KEEPS_TAIL
+        assert compaction_instructions(summary) == KEEPS_TAIL
         assert _marked(summary) == {"top": False, "system": True, "tools": True, "messages": False}
-        assert "Prompt A." in _system(answer)
+        assert "Prompt A." in system_texts(answer)
         assert any(block.get("type") == "thinking" for m in answer["messages"] for block in m["content"] if isinstance(block, dict))
     assert api_drops(wire) == {}
 
@@ -761,7 +726,7 @@ async def test_a_cold_thread_over_cold_tokens_keeps_its_tail_under_its_prompt(mo
 @pytest.mark.asyncio
 async def test_a_send_that_keeps_the_full_context_skips_the_cold_summary_and_says_so(monkeypatch, clock, caplog):
     caplog.set_level("INFO")
-    wire = Wire(_script(8_000, _measured(reply(3, text="Done."), 8_100))).install(monkeypatch)
+    wire = Wire(_script(8_000, measured(reply(3, text="Done."), 8_100))).install(monkeypatch)
     saver = InMemorySaver()
     await _first_turn(saver)
     clock.now += 600.0
