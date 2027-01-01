@@ -133,16 +133,18 @@ class LangAlphaDataSource:
         trading dates, and a US trading date starts at the overnight open the
         evening before, so a window reaching the venue's today must reach the
         trading date in progress: ``to=<Monday>`` asked at 22:00 Monday would
-        leave out the night's bars, which are Tuesday's.
+        leave out the night's bars, which are Tuesday's. The lookback ends at
+        ``to`` when that is already past.
         """
         clock = clock_for(symbol, is_index)
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         today = datetime.fromtimestamp(now_ms / 1000, clock.tz).date().isoformat()
         trading = clock.trading_date_of(now_ms)
+        end = min(to_date[:10], today) if to_date else today
         if to_date is None or to_date[:10] >= today:
             to_date = max(to_date or trading, trading)
         if from_date is None:
-            from_date = (date.fromisoformat(today) - timedelta(days=lookback_days)).isoformat()
+            from_date = (date.fromisoformat(end) - timedelta(days=lookback_days)).isoformat()
         return from_date, to_date
 
     async def get_intraday(
