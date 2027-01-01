@@ -84,12 +84,12 @@ class TestTheRootOwnerReachesTheSync:
         return manager
 
     @staticmethod
-    async def _sync(manager, workspace_id, computer) -> dict:
+    async def _sync(manager, workspace_id, computer, folders=FOLDERS) -> dict:
         sandbox = MagicMock()
         sandbox.sync_sandbox_assets = AsyncMock(
             return_value=SimpleNamespace(layout_version=4)
         )
-        folder = AsyncMock(side_effect=lambda wid, **kw: FOLDERS.get(str(wid)))
+        folder = AsyncMock(side_effect=lambda wid, **kw: folders.get(str(wid)))
         with (
             patch(f"{_PROVISIONING}.get_computer", AsyncMock(return_value=computer)),
             patch(f"{_PROVISIONING}.db_get_workspace_dir_name", folder),
@@ -116,6 +116,20 @@ class TestTheRootOwnerReachesTheSync:
         # Its own folder still drives the tool overlay and the mkdir; only the
         # move's target belongs to the machine rather than to the caller.
         assert kwargs["project"].dir_name == FOLDERS[SIBLING_ID]
+
+    @pytest.mark.asyncio
+    async def test_a_tombstoned_origin_still_owns_the_root(self):
+        """Its folder read ignores the tombstone on purpose: an orphaned folder
+        can be recovered, files merged into a living sibling cannot."""
+        deleted = "44444444-4444-4444-8444-444444444444"
+        kwargs = await self._sync(
+            self._manager(),
+            SIBLING_ID,
+            _machine(origin_workspace_id=deleted),
+            folders={**FOLDERS, deleted: "gone-ef56"},
+        )
+
+        assert kwargs["root_owner_dir_name"] == "gone-ef56"
 
     @pytest.mark.asyncio
     async def test_a_machine_with_no_origin_moves_into_the_callers_folder(self):
@@ -151,39 +165,6 @@ class TestTheRootOwnerReachesTheSync:
         )
 
         assert kwargs["root_owner_dir_name"] == FOLDERS[ORIGIN_ID]
-
-    @pytest.mark.asyncio
-    async def test_a_tombstoned_origin_still_owns_the_root(self):
-        """Its folder read ignores the tombstone on purpose: an orphaned folder
-        can be recovered, files merged into a living sibling cannot."""
-        manager = self._manager()
-        deleted_origin = "44444444-4444-4444-8444-444444444444"
-
-        sandbox = MagicMock()
-        sandbox.sync_sandbox_assets = AsyncMock(
-            return_value=SimpleNamespace(layout_version=4)
-        )
-        folder = AsyncMock(
-            side_effect=lambda wid, **kw: (
-                "gone-ef56" if str(wid) == deleted_origin else FOLDERS.get(str(wid))
-            )
-        )
-        with (
-            patch(
-                f"{_PROVISIONING}.get_computer",
-                AsyncMock(return_value=_machine(origin_workspace_id=deleted_origin)),
-            ),
-            patch(f"{_PROVISIONING}.db_get_workspace_dir_name", folder),
-            patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", folder),
-            patch(
-                f"{_PROVISIONING}.sandbox_skill_sync_params",
-                AsyncMock(return_value={}),
-            ),
-        ):
-            await manager._sync_project_assets(_binding(SIBLING_ID), "user-1", sandbox)
-
-        kwargs = sandbox.sync_sandbox_assets.await_args.kwargs
-        assert kwargs["root_owner_dir_name"] == "gone-ef56"
 
     @pytest.mark.asyncio
     async def test_the_owner_is_read_once_per_machine(self):
