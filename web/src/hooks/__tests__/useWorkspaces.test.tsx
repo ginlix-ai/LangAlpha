@@ -40,18 +40,16 @@ describe('useWorkspaces', () => {
     expect(mockGetWorkspaces).toHaveBeenCalledWith(10, 5, 'name', false);
   });
 
-  it('asks for Home under its own key when includeHome is set', async () => {
-    mockGetWorkspaces.mockResolvedValue({ workspaces: [], total: 0 });
+  it('keeps a list with Home and one without it apart', async () => {
+    mockGetWorkspaces.mockImplementation(async (...args: unknown[]) => ({ workspaces: [], total: args[3] ? 1 : 0 }));
 
-    const { result, queryClient } = renderHookWithProviders(
-      () => useWorkspaces({ includeHome: true })
+    const { result } = renderHookWithProviders(
+      () => ({ home: useWorkspaces({ includeHome: true }), rest: useWorkspaces({ includeHome: false }) })
     );
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(mockGetWorkspaces).toHaveBeenCalledWith(20, 0, 'custom', true);
-    expect(queryClient.getQueryData([
-      'workspaces', 'list', { limit: 20, offset: 0, sortBy: 'custom', includeHome: true },
-    ])).toEqual({ workspaces: [], total: 0 });
+    await waitFor(() => expect(result.current.home.isSuccess && result.current.rest.isSuccess).toBe(true));
+    expect(result.current.home.data).toEqual({ workspaces: [], total: 1 });
+    expect(result.current.rest.data).toEqual({ workspaces: [], total: 0 });
   });
 
   it('does not fetch when enabled is false', () => {
