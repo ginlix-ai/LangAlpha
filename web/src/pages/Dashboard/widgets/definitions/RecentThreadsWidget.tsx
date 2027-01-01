@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
-import { clockTime, shortMonthDay, shortWeekday } from '@/lib/format';
+import { clockTime, localDayStart, shortMonthDay, shortWeekday } from '@/lib/format';
 import { useNow } from '@/hooks/useNow';
 import { MessagesSquare, ArrowUpRight, MessageSquareText } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -33,12 +33,9 @@ const BUCKET_KEY: Record<BucketKey, string> = {
 };
 
 function bucketFor(date: Date, now: number): BucketKey {
-  const today = new Date(now);
-  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  const dayMs = 86_400_000;
   const t = date.getTime();
-  if (t >= startOfToday) return 'today';
-  if (t >= startOfToday - 6 * dayMs) return 'week';
+  if (t >= localDayStart(now)) return 'today';
+  if (t >= localDayStart(now, -6)) return 'week';
   return 'older';
 }
 

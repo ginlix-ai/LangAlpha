@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { shortMonthDay, shortWeekday } from '@/lib/format';
+import { localDayStart, shortMonthDay, shortWeekday } from '@/lib/format';
 import { localDateStr } from '@/lib/utils';
 import { CalendarDays } from 'lucide-react';
 import { SwapCell } from '@/components/ui/crossfade';
@@ -60,14 +60,12 @@ function toDate(dateStr: string): Date {
 }
 
 function bucketFor(dateStr: string, now: number): BucketKey {
-  const today = new Date(now);
-  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const d = toDate(dateStr).getTime();
-  const dayMs = 86_400_000;
-  if (d >= startOfToday && d < startOfToday + dayMs) return 'today';
-  if (d >= startOfToday + dayMs && d < startOfToday + 2 * dayMs) return 'tomorrow';
-  if (d >= startOfToday + 2 * dayMs && d < startOfToday + 7 * dayMs) return 'week';
-  if (d >= startOfToday + 7 * dayMs && d < startOfToday + 14 * dayMs) return 'next';
+  const from = (days: number) => localDayStart(now, days);
+  if (d >= from(0) && d < from(1)) return 'today';
+  if (d >= from(1) && d < from(2)) return 'tomorrow';
+  if (d >= from(2) && d < from(7)) return 'week';
+  if (d >= from(7) && d < from(14)) return 'next';
   return 'later';
 }
 
@@ -160,7 +158,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   // date string does.
   const now = useNow();
   const todayStr = localDateStr(now);
-  const toStr = localDateStr(now + windowDays * 86_400_000);
+  const toStr = localDateStr(localDayStart(now, windowDays));
 
   const { data: earnings = [], isLoading: loading, isLoadingError } = useQuery<EarningsEntry[]>({
     retry: false,

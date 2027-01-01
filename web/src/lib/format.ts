@@ -279,11 +279,13 @@ export const monthDayClockTime = createDateFormatter({ month: 'short', day: 'num
 const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const fullDateTime = createDateFormatter({ dateStyle: 'full', timeStyle: 'long' });
 
-/** Midnight of the local day `ms` falls on: two times share a day when these match. */
-export function localDayStart(ms: number): number {
+/** Midnight of the local day `ms` falls on, or of the one `days` after it: two
+ *  times share a day when these match. By the calendar, since a day the clocks
+ *  change on is 23 or 25 hours long. */
+export function localDayStart(ms: number, days = 0): number {
   const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  // Built at midnight: moving the date with its hour kept can land in an hour the clocks skip, a day out.
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
 }
 
 const dayOfMonth = createDateFormatter({ day: 'numeric' });
