@@ -4354,23 +4354,184 @@ class TestSandboxRecovery:
         # Broken session not left in the cache.
         assert manager._cached_session(_STUB_COMPUTER_ID) is None
 
+    def _lazy_start_here(self, session):
+        """A manager whose worker owns an unpromoted lazy start of *session*."""
+        manager = self._make_manager()
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        machine.session = session
+        machine.lazy_start_claim = "claim-1"
+        machine.phase2_event = asyncio.Event()
+        return manager, machine
+
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace")
-    async def test_cache_hit_still_initializing_returns(self, mock_get_ws):
-        """Sandbox still initializing → returns session immediately, no recovery."""
-        manager = self._make_manager()
+    async def test_an_acquire_during_a_lazy_start_gets_its_own_servers(self, mock_get_ws):
+        """It waits for the start in progress and resolves this workspace's own
+        servers, so its turn is not built with the built-in ones only."""
         ws_id = str(uuid.uuid4())
-        workspace = _make_workspace(workspace_id=ws_id, status="running")
-        mock_get_ws.return_value = workspace
-
+        starting = _make_workspace(workspace_id=ws_id, status="starting")
+        running = _make_workspace(
+            workspace_id=ws_id, status="running", mcp_config_version=3
+        )
+        mock_get_ws.return_value = starting
         session = self._make_initializing_session()
+        manager, machine = self._lazy_start_here(session)
+        manager._apply_session_mcp = AsyncMock(return_value=None)
+        manager._sync_or_catch_up = AsyncMock()
+        promoted = _patch_identity(running)
+
+        async def _promoted(_ws_id):
+            manager._apply_session_mcp.assert_not_awaited()
+            mock_get_ws.return_value = running
+            promoted.start()
+            session.sandbox.is_ready.return_value = True
+            machine.lazy_start_claim = None
+            manager._release_phase2_gate(_STUB_COMPUTER_ID, machine.phase2_event)
+            return running
+
+        manager._wait_for_start_completion = AsyncMock(side_effect=_promoted)
+
+        with _patch_identity(starting):
+            try:
+                got = await manager._acquire_session(ws_id, user_id="user-1")
+            finally:
+                promoted.stop()
+
+        assert got is session
+        manager._wait_for_start_completion.assert_awaited_once_with(ws_id)
+        manager._apply_session_mcp.assert_awaited_once()
+        assert manager._apply_session_mcp.await_args.kwargs["ws_version"] == 3
+
+    @pytest.mark.asyncio
+    @cm_patch("db_get_workspace")
+    async def test_an_acquire_never_returns_a_handle_the_start_dropped(self, mock_get_ws):
+        """The start found its sandbox gone and emptied the session while this
+        acquire read the row, which still reads 'starting' until the recovery
+        binds: it waits for that, rather than hand out the emptied session."""
+        ws_id = str(uuid.uuid4())
+        starting = _make_workspace(workspace_id=ws_id, status="starting")
+        session = self._make_initializing_session()
+        manager, _ = self._lazy_start_here(session)
+
+        async def _read(_ws_id):
+            session.sandbox = None
+            manager._drop_session(_STUB_COMPUTER_ID)
+            return starting
+
+        mock_get_ws.side_effect = _read
+        recovered = _make_mock_session()
+        manager._await_in_flight_start = AsyncMock(return_value=recovered)
+
+        with _patch_identity(starting):
+            assert await manager._acquire_session(ws_id, user_id="user-1") is recovered
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("during", ["the use", "the read"])
+    @pytest.mark.parametrize("ready", [False, True], ids=["initializing", "ready"])
+    @cm_patch("db_get_workspace")
+    async def test_an_acquire_starts_again_when_the_start_ended_under_it(
+        self, mock_get_ws, ready, during
+    ):
+        """The start was reverted while this acquire recorded its use or read
+        the row: it claims a start of its own. Finishing the one that ended, with no claim left to
+        promote, would hand out a session whose computer reads stopped."""
+        ws_id = str(uuid.uuid4())
+        session = self._make_initializing_session()
+        session.sandbox.is_ready.return_value = ready
+        manager, machine = self._lazy_start_here(session)
+        stopped = _make_workspace(workspace_id=ws_id, status="stopped")
+
+        def _ends(here):
+            async def _await(*_args, **_kwargs):
+                if here == during:
+                    machine.lazy_start_claim = None
+                    manager._release_phase2_gate(
+                        _STUB_COMPUTER_ID, machine.phase2_event
+                    )
+                return stopped if here == "the read" else True
+
+            return _await
+
+        mock_get_ws.side_effect = _ends("the read")
+        manager._record_use = AsyncMock(side_effect=_ends("the use"))
+
+        class Claimed(Exception):
+            pass
+
+        manager._claim_and_restart = AsyncMock(side_effect=Claimed)
+        manager._complete_phase2_sync = AsyncMock()
+
+        with (
+            _patch_identity(_make_workspace(workspace_id=ws_id, status="starting")),
+            pytest.raises(Claimed),
+        ):
+            await manager._acquire_session(ws_id, user_id="user-1")
+        assert manager._claim_and_restart.await_args.kwargs["from_status"] == "stopped"
+        manager._complete_phase2_sync.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("transient", [True, False])
+    @cm_patch("db_get_workspace")
+    async def test_a_sandbox_that_never_came_up_is_not_handed_out(
+        self, mock_get_ws, transient
+    ):
+        """A failed sync on a running computer leaves its session usable, but
+        not one whose sandbox ran out its wait to be ready: no servers were
+        resolved for the turn it would be built into."""
+        error = SandboxTransientError if transient else RuntimeError
+        ws_id = str(uuid.uuid4())
+        running = _make_workspace(workspace_id=ws_id, status="running")
+        mock_get_ws.return_value = running
+        manager = self._make_manager()
+        session = self._make_initializing_session()
+        session.sandbox.ensure_sandbox_ready = AsyncMock(
+            side_effect=error("Sandbox is still starting")
+        )
         manager._machine(_STUB_COMPUTER_ID).session = session
 
-        with _patch_identity(workspace):
-            result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
+        with (
+            _patch_identity(running),
+            pytest.raises(error, match="still starting"),
+        ):
+            await manager._acquire_session(ws_id, user_id="user-1")
 
-        # Same session returned, no recovery triggered
-        assert result is session
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("held", [True, False], ids=["losing sandbox", "no session"])
+    @cm_patch("db_get_workspace")
+    async def test_a_joiner_never_returns_a_sandbox_the_row_moved_off(
+        self, mock_get_ws, held
+    ):
+        """Another worker took the start over and runs it on a new sandbox, so
+        the row reads 'running' while this worker holds the losing one or
+        none: the joiner acquires again from the row."""
+        ws_id = str(uuid.uuid4())
+        before = _make_workspace(workspace_id=ws_id, status="starting")
+        after = _make_workspace(
+            workspace_id=ws_id, status="running", sandbox_id="sandbox-new"
+        )
+        session = _make_mock_session()
+        manager, machine = self._lazy_start_here(session)
+        gate = machine.phase2_event
+
+        async def _read(_ws_id):
+            if mock_get_ws.await_count > 1:
+                return after
+            asyncio.get_running_loop().call_soon(_lost)
+            return before
+
+        def _lost():
+            if not held:
+                manager._drop_session(_STUB_COMPUTER_ID)
+            gate.set()
+
+        mock_get_ws.side_effect = _read
+        attached = _make_mock_session()
+        manager._await_in_flight_start = AsyncMock(return_value=attached)
+        manager._apply_session_mcp = AsyncMock(return_value=None)
+
+        with _patch_identity(before):
+            assert await manager._acquire_session(ws_id, user_id="user-1") is attached
+        manager._apply_session_mcp.assert_not_awaited()
 
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace")
@@ -5389,7 +5550,7 @@ class TestAnAttachRestartsTheIdleClock:
             patch(f"{_LIFECYCLE}.stamp_running_computer", AsyncMock(return_value=False)),
             patch(f"{_LIFECYCLE}.update_computer_activity", AsyncMock()) as used,
             computer_cause("turn", client=None),
-            pytest.raises(Joined) if ready else contextlib.nullcontext(),
+            pytest.raises(Joined),
         ):
             await manager._acquire_session(ws_id, user_id="user-1")
         manager._retire_session.assert_not_awaited()

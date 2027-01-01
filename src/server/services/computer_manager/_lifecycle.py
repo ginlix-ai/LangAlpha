@@ -131,7 +131,9 @@ class _JoinedStartStopping(RuntimeError):
 
 class _JoinedStartStarting(RuntimeError):
     """The same-worker start a Phase 2 joiner waited on opened the gate while
-    the row still read 'starting': its release gave up on a row lock."""
+    the row still read 'starting', its release having given up on a row lock,
+    or 'running' on a sandbox this worker does not hold: another worker took
+    the start over. Either way the row is waited on and acquired again."""
 
 
 def _stop_claim_recent(observed: datetime) -> bool:
@@ -342,6 +344,8 @@ class SessionLifecycleMixin:
                 await refuse_if_tunnel_down(
                     binding.computer_id, binding.kind, binding.provider_config
                 )
+                # Read before the awaits below, which that start may end in.
+                starting = machine.pending_lazy_sync
                 if not session.sandbox.is_ready():
                     if session.sandbox.has_failed():
                         init_err = session.sandbox.init_error
@@ -364,14 +368,20 @@ class SessionLifecycleMixin:
                             return recovered
                         session = None
                     else:
-                        # No recreation on this warm path, so no entitlement recheck is needed.
+                        # This workspace's own servers are resolved only once
+                        # the sandbox is ready: a turn built before that runs
+                        # with the built-in ones alone. So a start under way
+                        # here is waited on as another worker's is, by the row
+                        # read below, never on this handle, which that start
+                        # may yet replace.
                         logger.info(
                             f"Sandbox still initializing for {workspace_id}, "
-                            f"skipping sync"
+                            f"waiting for it"
                         )
-                        await self._record_use(computer_id)
-                        safe_add(session_path_counter, 1, {"path": "warm_initializing"})
-                        return session
+                        if await self._record_use(computer_id) and not starting:
+                            needs_sync = True
+                        else:
+                            session = None
                 elif not await self._record_use(computer_id):
                     # A stop on another worker won the row since the session
                     # was checked; the read below waits for it.
@@ -380,7 +390,7 @@ class SessionLifecycleMixin:
                     )
                     session = None
                 else:
-                    needs_deferred_sync = machine.pending_lazy_sync
+                    needs_deferred_sync = starting
                     # Changed skills are non-redundant work and must bypass cooldown.
                     skills_stale = (
                         skills_signature is not None
@@ -435,6 +445,12 @@ class SessionLifecycleMixin:
                     f"Workspace {workspace_id} is in error state. "
                     "Please delete and recreate."
                 )
+
+            if needs_deferred_sync and not machine.pending_lazy_sync:
+                # The start this would have joined has ended since, so the
+                # row says what to do, not the handle it left.
+                session = None
+                needs_sync = needs_deferred_sync = False
 
             if session is None:
                 if status in CLAIMABLE_FOR_START or status == ComputerStatus.STARTING:
@@ -621,8 +637,8 @@ class SessionLifecycleMixin:
                 _wait_by=join_by,
             )
         except _JoinedStartStarting:
-            # The release lands later or the reaper reverts it, so wait on the
-            # row as a cross-worker waiter does.
+            # The release lands later, the reaper reverts it or another worker
+            # runs it, so wait on the row as a cross-worker waiter does.
             return await self._await_in_flight_start(
                 binding,
                 user_id=user_id,
@@ -1105,14 +1121,18 @@ class SessionLifecycleMixin:
                 # Trust the owner's DB status; its cache may remain stale or half-initialized
                 # after failure.
                 ws_after = await db_get_workspace(workspace_id)
-                if ws_after is not None and ws_after["status"] == "running":
+                active = self._cached_session(computer_id)
+                if (
+                    ws_after is not None
+                    and ws_after["status"] == "running"
+                    and active is not None
+                    and self._session_sandbox_id(active) == ws_after.get("sandbox_id")
+                ):
                     # The start it joined is done, so what follows is this
                     # acquire's own sync, which the wait's bound must not fail,
                     # as the owner lifts it at its promotion.
                     if start_deadline is not None:
                         start_deadline.reschedule(None)
-                    cached = self._cached_session(computer_id)
-                    active = cached if cached is not None else session
                     version = int(ws_after.get("mcp_config_version") or 0)
                     resolved_mcp = await self._apply_session_mcp(
                         binding,
@@ -1154,14 +1174,17 @@ class SessionLifecycleMixin:
                     self._record_sync(computer_id, workspace_id)
                     return active
                 message = (
-                    f"Workspace {workspace_id} did not reach 'running' after "
+                    f"Workspace {workspace_id} did not reach 'running' here after "
                     f"Phase 2 (status={ws_after['status'] if ws_after else 'deleted'})"
                 )
                 if ws_after is not None and ws_after["status"] == "stopped":
                     raise _JoinedStartReverted(message)
                 if ws_after is not None and ws_after["status"] == "stopping":
                     raise _JoinedStartStopping(message)
-                if ws_after is not None and ws_after["status"] == "starting":
+                if ws_after is not None and ws_after["status"] in (
+                    "starting",
+                    "running",
+                ):
                     raise _JoinedStartStarting(message)
                 raise RuntimeError(message)
 
@@ -1458,11 +1481,17 @@ class SessionLifecycleMixin:
                 # flag, which a replacement start may have set.
                 was_unpromoted_lazy = binding.start_claim is not None
                 await self._revert_unpromoted_lazy_start(binding, failure=e)
-                if was_unpromoted_lazy or self._cached_session(computer_id) is not session:
+                if (
+                    was_unpromoted_lazy
+                    or self._cached_session(computer_id) is not session
+                    or not synced_sandbox.is_ready()
+                ):
                     # Returning a healthy sandbox after reverting its row to stopped lets
                     # another worker claim and spawn a duplicate; force clean
                     # reacquisition. Nor a session this worker no longer holds,
-                    # which a failed tier reclaim leaves on a destroyed sandbox.
+                    # which a failed tier reclaim leaves on a destroyed sandbox,
+                    # nor one still not ready, which resolved no servers for its
+                    # turn.
                     raise
                 # An already-running sandbox remains usable; retry periodic sync next request.
             except asyncio.CancelledError:
@@ -1483,10 +1512,14 @@ class SessionLifecycleMixin:
                 # flag, which a replacement start may have set.
                 was_unpromoted_lazy = binding.start_claim is not None
                 await self._revert_unpromoted_lazy_start(binding, failure=e)
-                if was_unpromoted_lazy or self._cached_session(computer_id) is not session:
+                if (
+                    was_unpromoted_lazy
+                    or self._cached_session(computer_id) is not session
+                    or not synced_sandbox.is_ready()
+                ):
                     # Never return a half-synced sandbox whose row was reverted to
-                    # stopped, nor one this worker no longer holds; raise so the
-                    # caller reclaims cleanly.
+                    # stopped, nor one this worker no longer holds or that never
+                    # came up; raise so the caller reclaims cleanly.
                     raise
                 # An already-running sandbox remains usable; retry periodic sync next request.
             finally:
