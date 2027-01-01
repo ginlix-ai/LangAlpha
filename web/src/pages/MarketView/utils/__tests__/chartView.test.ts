@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { buildChartView, logicalRangeForTimes } from '../chartView';
 import type { ChartSettings } from '../../types/chartView';
+import { weekdayBarsTo } from '../../stores/__tests__/layerFixture';
 
-const DAY = 86400;
 const MIN = 60;
 
 /** 1min bars 04:00–19:59 (extended session) on each given UTC date. */
@@ -13,15 +13,6 @@ function minuteSessions(dates: string[]): number[] {
   for (const d of dates) {
     const start = Date.parse(`${d}T04:00:00Z`) / 1000;
     for (let k = 0; k < 16 * 60; k++) out.push(start + k * MIN);
-  }
-  return out;
-}
-
-function weekdayBars(count: number, last = Date.UTC(2026, 9, 30) / 1000): number[] {
-  const out: number[] = [];
-  for (let t = last; out.length < count; t -= DAY) {
-    const d = new Date(t * 1000).getUTCDay();
-    if (d !== 0 && d !== 6) out.unshift(t);
   }
   return out;
 }
@@ -48,7 +39,7 @@ describe('buildChartView', () => {
   });
 
   it('round-trips through logicalRangeForTimes', () => {
-    const bars = weekdayBars(300);
+    const bars = weekdayBarsTo(300);
     const range = { from: 120, to: bars.length - 1 + 12 };
     const view = buildChartView({ ...base, interval: '1day', barTimes: bars, range })!;
     expect(view.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -61,19 +52,19 @@ describe('buildChartView', () => {
   });
 
   it('rounds fractional edges to the nearest bar', () => {
-    const bars = weekdayBars(50);
+    const bars = weekdayBarsTo(50);
     const view = buildChartView({ ...base, interval: '1day', barTimes: bars, range: { from: 9.6, to: 20.2 } })!;
     expect(logicalRangeForTimes(bars, '1day', view.from, view.to)).toEqual({ from: 10, to: 20 });
   });
 
   it('keys the timeframe as layers do', () => {
-    const bars = weekdayBars(50);
+    const bars = weekdayBarsTo(50);
     const view = buildChartView({ ...base, interval: '1day', barTimes: bars, range: { from: 0, to: 49 } })!;
     expect(view.timeframe).toBe('1day');
   });
 
   it('is null with nothing to describe', () => {
-    const bars = weekdayBars(50);
+    const bars = weekdayBarsTo(50);
     expect(buildChartView({ ...base, interval: '1day', barTimes: [], range: { from: 0, to: 10 } })).toBeNull();
     expect(buildChartView({ ...base, interval: '1day', barTimes: bars, range: null })).toBeNull();
     expect(buildChartView({ ...base, width: 0, interval: '1day', barTimes: bars, range: { from: 0, to: 10 } })).toBeNull();
@@ -82,7 +73,7 @@ describe('buildChartView', () => {
 
 describe('logicalRangeForTimes', () => {
   it('is null for unreadable times or no bars', () => {
-    const bars = weekdayBars(50);
+    const bars = weekdayBarsTo(50);
     expect(logicalRangeForTimes(bars, '1day', 'nope', '2026-10-30')).toBeNull();
     expect(logicalRangeForTimes([], '1day', '2026-10-01', '2026-10-30')).toBeNull();
   });

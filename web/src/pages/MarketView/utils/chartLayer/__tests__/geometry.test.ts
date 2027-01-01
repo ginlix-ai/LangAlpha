@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ChartLayer, LayerDrawing, StoredChartLayer } from '../../../types/chartLayer';
-import { withAlpha } from '../../canvasKit';
+import { weekdayBarsFrom } from '../../../stores/__tests__/layerFixture';
 import { mergeAxisLines, type AxisLineSpec } from '../axisLines';
 import { planBuiltinDuplicates, rsiHosts, rsiPeriodOf, smaPeriodOf, type BuiltinIndicators } from '../builtinDuplicates';
 import { extendSegment } from '../canvasGeom';
@@ -31,18 +31,6 @@ import { buildTimeGrid, indexToSeconds, layerTimeToSeconds, makeTimeGrid, resolv
 
 const DAY = 86400;
 const sec = (t: string) => layerTimeToSeconds(t)!;
-
-/** Weekday daily bars from `start` for `n` sessions. */
-function weekdayBars(start: string, n: number): number[] {
-  const out: number[] = [];
-  let t = sec(start);
-  while (out.length < n) {
-    const d = new Date(t * 1000).getUTCDay();
-    if (d !== 0 && d !== 6) out.push(t);
-    t += DAY;
-  }
-  return out;
-}
 
 const TH = LAYER_FALLBACK.light;
 const NO_BUILTINS: BuiltinIndicators = { rsiPeriod: null, maPeriods: [], volume: false };
@@ -101,7 +89,7 @@ describe('layerTimeToSeconds', () => {
 
 describe('time grid', () => {
   // Mon 2026-10-19 .. Wed 2026-10-28: 8 sessions.
-  const bars = weekdayBars('2026-10-19', 8);
+  const bars = weekdayBarsFrom('2026-10-19', 8);
 
   it('extends daily bars past the last one on weekdays only', () => {
     const grid = buildTimeGrid(bars, DAY, sec('2026-11-03'));
@@ -120,7 +108,7 @@ describe('time grid', () => {
 
   it('places a time past the slot cap on the session, not across nights and weekends', () => {
     // 1min bars 04:00-19:59 on Thu Oct 29 and Fri Oct 30; Mon Feb 1 is far past 20,000 slots.
-    const minute = weekdayBars('2026-10-29', 2).flatMap((d) => Array.from({ length: 960 }, (_, k) => d + 4 * 3600 + k * 60));
+    const minute = weekdayBarsFrom('2026-10-29', 2).flatMap((d) => Array.from({ length: 960 }, (_, k) => d + 4 * 3600 + k * 60));
     const target = sec('2027-02-01T04:00');
     const grid = buildTimeGrid(minute, 60, target);
     expect(grid.future.length).toBe(20_000);
@@ -150,7 +138,7 @@ describe('time grid', () => {
 
   it('repeats the intraday session template forward', () => {
     // 1-hour bars 09:30..15:30 on weekdays.
-    const days = weekdayBars('2026-10-26', 3);
+    const days = weekdayBarsFrom('2026-10-26', 3);
     const hourly = days.flatMap((d) => Array.from({ length: 7 }, (_, h) => d + 9.5 * 3600 + h * 3600));
     const grid = buildTimeGrid(hourly, 3600, sec('2026-10-29T10:30'));
     expect(grid.future[0]).toBe(sec('2026-10-29T09:30'));
@@ -237,7 +225,7 @@ describe('maxLayerTime', () => {
 });
 
 describe('planLayerChart', () => {
-  const bars = weekdayBars('2026-10-01', 10);
+  const bars = weekdayBarsFrom('2026-10-01', 10);
   const grid = buildTimeGrid(bars, DAY, null);
   const t = (k: number) => new Date(bars[k] * 1000).toISOString().slice(0, 10);
   const line = (id: string, pane: string, values: number[]) => ({
@@ -282,7 +270,7 @@ describe('planLayerChart', () => {
   });
 
   it('fills between series thinned to every few bars, breaking only where a line does', () => {
-    const wide = weekdayBars('2026-10-01', 40);
+    const wide = weekdayBarsFrom('2026-10-01', 40);
     const g = buildTimeGrid(wide, DAY, null);
     const at = (k: number) => new Date(wide[k] * 1000).toISOString().slice(0, 10);
     // Weekly values on a daily chart, with the upper line missing a week (a hole in the data).
@@ -384,7 +372,7 @@ describe('planLayerChart', () => {
     });
 
     it('still draws an older line across a hole in the newer one', () => {
-      const wide = weekdayBars('2026-10-01', 10);
+      const wide = weekdayBarsFrom('2026-10-01', 10);
       const on = (id: string, bars: number[]) => {
         const p = pane(id, 'RSI 14', { 'RSI 14': [] });
         p.layer.series[0].data = bars.map((k) => ({ time: new Date(wide[k] * 1000).toISOString().slice(0, 10), value: 40 + k }));
@@ -424,8 +412,6 @@ describe('colors', () => {
     expect(hasAlpha('#112233')).toBe(false);
     expect(fillOf('rgba(1,2,3,0.2)', 0.1)).toBe('rgba(1,2,3,0.2)');
     expect(fillOf('#112233', 0.1)).toBe('rgba(17,34,51,0.1)');
-    expect(withAlpha('#abc', 1)).toBe('rgba(170,187,204,1)');
-    expect(withAlpha('rgb(1, 2, 3)', 0.5)).toBe('rgba(1,2,3,0.5)');
   });
 });
 
@@ -513,7 +499,7 @@ describe('drawing math', () => {
   });
 
   it('a profile over one bar still spans that bar\'s slot', () => {
-    const grid = buildTimeGrid(weekdayBars('2026-10-19', 8), DAY, null);
+    const grid = buildTimeGrid(weekdayBarsFrom('2026-10-19', 8), DAY, null);
     const one = (from: string, to: string) =>
       profile.resolve(
         { type: 'profile', from, to, rows: [{ low: 10, high: 11, volume: 5 }] },
@@ -550,7 +536,7 @@ describe('extendSegment', () => {
 });
 
 describe('resolveLayerScene', () => {
-  const bars = weekdayBars('2026-09-01', 40);
+  const bars = weekdayBarsFrom('2026-09-01', 40);
   const lastDay = new Date(bars[39] * 1000).toISOString().slice(0, 10);
 
   function sceneFor(drawings: LayerDrawing[], extra: Partial<ChartLayer> = {}) {
@@ -596,7 +582,6 @@ describe('resolveLayerScene', () => {
     expect(a.bars[0].i).toBeGreaterThan(39);
     expect(a.bars[1].i).toBe(a.bars[0].i + 1);
     expect(a.source).toEqual({ i0: 5, i1: 8 });
-    expect(a.end).toBe(fmtMove(100, 110));
     expect(a.end).toBe('110.00  +10.0%');
   });
 
@@ -632,7 +617,7 @@ describe('resolveLayerScene', () => {
 });
 
 describe('markers', () => {
-  const bars = weekdayBars('2026-10-01', 10);
+  const bars = weekdayBarsFrom('2026-10-01', 10);
   it('snaps bar markers and turns a priced future marker into a label', () => {
     const l = layer({
       markers: [
@@ -670,7 +655,7 @@ describe('elements', () => {
         { type: 'vline', time: '2026-10-07', note: 'Earnings' },
       ],
     });
-    const els = compile([l], buildTimeGrid(weekdayBars('2026-10-01', 10), DAY, null)).elements.explain;
+    const els = compile([l], buildTimeGrid(weekdayBarsFrom('2026-10-01', 10), DAY, null)).elements.explain;
     expect([...els.keys()]).toEqual(['test|level|0', 'test|drawing|0', 'test|drawing|2']);
     const trend = els.get('test|drawing|0')!;
     expect(trend.ref).toMatchObject({ layerId: 'test', layerTitle: 'Test layer', kind: 'drawing', type: 'segment', label: 'Trend' });

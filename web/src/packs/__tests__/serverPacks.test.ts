@@ -10,7 +10,7 @@ import { sectionLabelKey } from '@/lib/desktopSettings';
 import { pluginPartsFor } from '@/pages/Plugins/packParts';
 import { kindOfPrefix } from '@/components/CommandPalette/prefixes';
 import { menubarPartsFor, menubarSection } from '@/pages/DesktopMenubar/menubarParts';
-import { triggerChoicesFor } from '@/pages/Automations/utils/triggerKinds';
+import { triggerChoicesFor, triggerKind } from '@/pages/Automations/utils/triggerKinds';
 import { templatesFor } from '@/pages/Automations/utils/templates';
 import { quickPicks } from '@/pages/Automations/utils/quickPicks';
 import { drawsChip } from '@/pages/ChatAgent/components/chatView/trayFaces';
@@ -21,7 +21,6 @@ import { methodEntry } from '@/lib/appBridge/methods';
 import { AFTER_SETUP_PATH, afterSetupPathFor } from '@/pages/Setup/answers/afterSetup';
 import { INLINE_ARTIFACT_MAP } from '@/pages/ChatAgent/components/charts/InlineArtifactCards';
 import { packWakeupKind } from '@/pages/ChatAgent/components/messageList/wakeupKinds';
-import { triggerKind } from '@/pages/Automations/utils/triggerKinds';
 
 /**
  * One finance bundle, two servers: one that runs finance and one that runs no

@@ -1,8 +1,4 @@
 import { describe, it, expect, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createElement } from 'react';
 import { Wrench } from 'lucide-react';
 import i18n from '@/i18n';
 
@@ -18,9 +14,9 @@ vi.mock('virtual:packs/chatTools', () => ({ default: [] }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 
-import { ProjectedSegments } from '@/pages/ChatAgent/components/messageList/__tests__/projected';
+import { drawn, segments } from './drawnMessage';
 import { projectMessageContent } from '@/pages/ChatAgent/components/messageList/contentProjection';
-import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
+import type { MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 import {
   INLINE_ARTIFACT_MAP,
   INLINE_ARTIFACT_TOOLS,
@@ -51,41 +47,6 @@ function settled(toolName: string, args: Record<string, unknown>, artifact: Reco
   } as unknown as ToolCallProcessRecord;
 }
 
-const segments = [
-  { type: 'tool_call', toolCallId: 't1', order: 0 },
-  { type: 'text', content: 'Done.', order: 1 },
-] as ContentSegmentRecord[];
-
-/** The message drawn with its steps opened, React's generated ids numbered by first use. */
-function drawn(proc: ToolCallProcessRecord): string {
-  const { container } = render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(
-        MemoryRouter,
-        null,
-        createElement(ProjectedSegments, {
-          segments,
-          reasoningProcesses: {},
-          toolCallProcesses: { t1: proc },
-          subagentTasks: {},
-          isStreaming: false,
-        }),
-      ),
-    ),
-  );
-  const summary = container.querySelector<HTMLButtonElement>('[aria-controls^="activity-timeline"]');
-  if (summary) fireEvent.click(summary);
-  const seen = new Map<string, string>();
-  const html = container.innerHTML.replace(/_r_[0-9a-z]+_/g, (id) => {
-    if (!seen.has(id)) seen.set(id, `<id${seen.size}>`);
-    return seen.get(id)!;
-  });
-  cleanup();
-  return html;
-}
-
 describe('the chat with no pack', () => {
   it('registers only its own cards and tool gates', () => {
     expect(Object.keys(INLINE_ARTIFACT_MAP).sort()).toEqual(['artifact_comment', 'automations', 'mcp_app', 'message_delivery', 'preview_url', 'thread_post', 'web_search']);
@@ -95,10 +56,10 @@ describe('the chat with no pack', () => {
   });
 
   it("draws a market call's result as the row an unknown tool and type draw", () => {
-    const market = drawn(settled('get_quote', { symbols: ['ACME'] }, QUOTE));
+    const market = drawn(settled('get_quote', { symbols: ['ACME'] }, QUOTE), { opened: true });
     expect(market).not.toContain('term-card');
     expect(market).toContain('get_quote');
-    const unknown = drawn(settled('some_unknown_tool', { symbols: ['ACME'] }, { ...QUOTE, type: 'unknown_type' }));
+    const unknown = drawn(settled('some_unknown_tool', { symbols: ['ACME'] }, { ...QUOTE, type: 'unknown_type' }), { opened: true });
     expect(market.replaceAll('get_quote', 'some_unknown_tool')).toBe(unknown);
 
     const message = {
@@ -121,12 +82,12 @@ describe('the chat with no pack', () => {
   it("still draws the chat's own cards", () => {
     const search = drawn(settled('WebSearch', { query: 'acme' }, {
       type: 'web_search', query: 'acme', results: [{ title: 'Result 1', url: 'https://example1.com/page' }],
-    }));
+    }), { opened: true });
     expect(search).toMatch(/class="term-card"[\s\S]*Result 1/);
     const automations = drawn(settled('check_automations', {}, {
       type: 'automations', mode: 'list', total: 1,
       automations: [{ automation_id: 'a1', name: 'Morning check', status: 'active', trigger_type: 'cron', schedule: '0 9 * * 1-5' }],
-    }));
+    }), { opened: true });
     expect(automations).toMatch(/class="term-card"[\s\S]*Morning check/);
   });
 

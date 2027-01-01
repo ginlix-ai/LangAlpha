@@ -36,48 +36,18 @@ describe('isPriceTriggerConfig', () => {
     expect(isPriceTriggerConfig(cfg)).toBe(true);
   });
 
-  it('returns false for null', () => {
-    expect(isPriceTriggerConfig(null)).toBe(false);
-  });
-
-  it('returns false for undefined', () => {
-    expect(isPriceTriggerConfig(undefined)).toBe(false);
-  });
-
-  it('returns false for a string', () => {
-    expect(isPriceTriggerConfig('AAPL')).toBe(false);
-  });
-
-  it('returns false for a number', () => {
-    expect(isPriceTriggerConfig(42)).toBe(false);
-  });
-
-  it('returns false when symbol is missing', () => {
-    expect(
-      isPriceTriggerConfig({ conditions: [], retrigger: { mode: 'one_shot' } }),
-    ).toBe(false);
-  });
-
-  it('returns false when symbol is not a string', () => {
-    expect(
-      isPriceTriggerConfig({ symbol: 123, conditions: [], retrigger: { mode: 'one_shot' } }),
-    ).toBe(false);
-  });
-
-  it('returns false when conditions is missing', () => {
-    expect(
-      isPriceTriggerConfig({ symbol: 'AAPL', retrigger: { mode: 'one_shot' } }),
-    ).toBe(false);
-  });
-
-  it('returns false when conditions is not an array', () => {
-    expect(
-      isPriceTriggerConfig({ symbol: 'AAPL', conditions: 'bad', retrigger: { mode: 'one_shot' } }),
-    ).toBe(false);
-  });
-
-  it('returns false for an empty object', () => {
-    expect(isPriceTriggerConfig({})).toBe(false);
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['a string', 'AAPL'],
+    ['a number', 42],
+    ['a missing symbol', { conditions: [], retrigger: { mode: 'one_shot' } }],
+    ['a symbol that is not a string', { symbol: 123, conditions: [], retrigger: { mode: 'one_shot' } }],
+    ['missing conditions', { symbol: 'AAPL', retrigger: { mode: 'one_shot' } }],
+    ['conditions that are not an array', { symbol: 'AAPL', conditions: 'bad', retrigger: { mode: 'one_shot' } }],
+    ['an empty object', {}],
+  ])('returns false for %s', (_name, cfg) => {
+    expect(isPriceTriggerConfig(cfg)).toBe(false);
   });
 });
 
@@ -85,16 +55,8 @@ describe('isPriceTriggerConfig', () => {
 /*  formatPriceTrigger                                        */
 /* --------------------------------------------------------- */
 describe('formatPriceTrigger', () => {
-  it('returns fallback for null', () => {
-    expect(formatPriceTrigger(null, en, 'en-US')).toBe('Price alert');
-  });
-
-  it('returns fallback for undefined', () => {
-    expect(formatPriceTrigger(undefined, en, 'en-US')).toBe('Price alert');
-  });
-
-  it('returns fallback for a malformed object', () => {
-    expect(formatPriceTrigger({ foo: 'bar' } as any, en, 'en-US')).toBe('Price alert');
+  it.each([['null', null], ['undefined', undefined], ['a malformed object', { foo: 'bar' } as any]])('returns fallback for %s', (_name, cfg) => {
+    expect(formatPriceTrigger(cfg, en, 'en-US')).toBe('Price alert');
   });
 
   it('returns symbol alert when conditions array is empty', () => {
@@ -220,16 +182,8 @@ describe('the currency of a price alert', () => {
 /*  formatRetriggerMode                                       */
 /* --------------------------------------------------------- */
 describe('formatRetriggerMode', () => {
-  it('returns One-shot for null', () => {
-    expect(formatRetriggerMode(null, en)).toBe('One-shot');
-  });
-
-  it('returns One-shot for undefined', () => {
-    expect(formatRetriggerMode(undefined, en)).toBe('One-shot');
-  });
-
-  it('returns One-shot for a malformed object', () => {
-    expect(formatRetriggerMode({ bad: true } as any, en)).toBe('One-shot');
+  it.each([['null', null], ['undefined', undefined], ['a malformed object', { bad: true } as any]])('returns One-shot for %s', (_name, cfg) => {
+    expect(formatRetriggerMode(cfg, en)).toBe('One-shot');
   });
 
   it('returns One-shot for one_shot mode', () => {

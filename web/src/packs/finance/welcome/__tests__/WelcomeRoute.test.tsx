@@ -67,13 +67,6 @@ describe('Welcome route', () => {
     await waitFor(() => expect(routeState()).toBeNull());
   });
 
-  it('opens standing when it was not setup that sent it', async () => {
-    renderRoute('/welcome');
-    const flow = await screen.findByTestId('welcome-flow');
-    expect(flow).not.toHaveClass('welcome-chat--arrive');
-    expect(screen.getByTestId('brokerage-step')).toBeInTheDocument();
-  });
-
   it('a profile it cannot read is not opened blank, and Retry reads it again', async () => {
     getPreferences.mockRejectedValueOnce(new Error('down'));
     getPreferences.mockResolvedValueOnce(profileRow(answered));

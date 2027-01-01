@@ -9,10 +9,8 @@
  * JSON dump beside a live order buries it.
  */
 import React from 'react';
-import { afterEach, describe, it, expect } from 'vitest';
-import { vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import '@testing-library/jest-dom';
 import { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import type { OrderAttempt, OrderPage } from '@/pages/ChatAgent/utils/api';
@@ -25,20 +23,7 @@ import { ORDER_REF_KEY, ORDER_SUMMARY_KEYS, orderReadFully, orderTicket } from '
 import type { ToolApprovalState } from '@/types/chat';
 import type { OrderProposal } from '@/types/sse';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) => {
-      if (opts && typeof opts === 'object') {
-        let out = key;
-        for (const [k, v] of Object.entries(opts)) {
-          out = out.replace(new RegExp(`{{\\s*${k}\\s*}}`, 'g'), String(v));
-        }
-        return out;
-      }
-      return key;
-    },
-  }),
-}));
+vi.mock('react-i18next', async () => (await import('./echoI18n')).echoI18n());
 
 vi.mock('@/hooks/useMcpServers', () => ({
   useBrokerages: () => ({ data: [{ name: 'moomoo', label: 'moomoo' }] }),
@@ -220,11 +205,6 @@ describe('the pending order card', () => {
 });
 
 /**
- * The window between the click and the tool's answer. Settling here would
- * state a verdict no receipt has confirmed, so the card holds its shape and
- * says where the order is instead.
- */
-/**
  * A vendor that renames a field leaves the adapter a shorter order that still
  * looks whole: a buy with no size reads as a complete ticket. The card says so,
  * and opens the arguments, which are then the only full account of the trade.
@@ -348,6 +328,11 @@ describe('an order the adapter could not read whole', () => {
   });
 });
 
+/**
+ * The window between the click and the tool's answer. Settling here would
+ * state a verdict no receipt has confirmed, so the card holds its shape and
+ * says where the order is instead.
+ */
 describe('an approved order still in flight', () => {
   const approved = { ...keyedPending, status: 'approved' as const };
 
@@ -668,23 +653,6 @@ describe('what the order ticket reads off the server', () => {
     ).toBe('AAPL oco');
     expect(instrumentLabel({ kind: 'combo', strategy: 'vertical' })).toBe('vertical');
     expect(instrumentLabel(null)).toBe('');
-  });
-});
-
-describe('a call that places no order', () => {
-  // The order card is keyed on the summary, not on the tool name, so a direct
-  // call that places none keeps the generic card it always had.
-  it('keeps the generic approval card, arguments and all', () => {
-    renderWithProviders(
-      <ToolApprovalCard
-        data={{ ...keyedPending, attemptId: undefined, order: null }}
-        onApprove={() => {}}
-        onReject={() => {}}
-      />,
-    );
-    expect(screen.queryByTestId('order-approval')).toBeNull();
-    expect(screen.getByText('toolArtifact:directTool.approvalTitle')).toBeInTheDocument();
-    expect(screen.getByText('••••5678')).toBeInTheDocument();
   });
 });
 

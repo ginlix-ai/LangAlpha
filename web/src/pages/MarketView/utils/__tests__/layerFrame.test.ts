@@ -2,23 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { defaultBarsView } from '@/lib/bars/chartDataLoaders';
 import type { LayerDrawing } from '../../types/chartLayer';
-import { makeLayer } from '../../stores/__tests__/layerFixture';
+import { makeLayer, weekdayBarsTo } from '../../stores/__tests__/layerFixture';
 import { DEFAULT_POSITION_BARS } from '../chartLayer/kinds/position';
 import { layerTimeExtent } from '../chartLayer/layerTimes';
 import { FRAME_FUTURE_GUTTER, FRAME_PAD, layerFrame } from '../layerFrame';
 import { TARGET_BAR_SPACING } from '../chartConstants';
-
-const DAY = 86400;
-
-/** `count` weekday daily bars ending on `last` (chart seconds, UTC midnight). */
-function weekdayBars(count: number, last = Date.UTC(2026, 9, 30) / 1000): number[] {
-  const out: number[] = [];
-  for (let t = last; out.length < count; t -= DAY) {
-    const d = new Date(t * 1000).getUTCDay();
-    if (d !== 0 && d !== 6) out.unshift(t);
-  }
-  return out;
-}
 
 const day = (secs: number) => new Date(secs * 1000).toISOString().slice(0, 10);
 
@@ -61,7 +49,7 @@ describe('layerTimeExtent', () => {
 });
 
 describe('layerFrame', () => {
-  const bars = weekdayBars(400);
+  const bars = weekdayBarsTo(400);
   const n = bars.length;
   const at = (k: number) => day(bars[k]);
 
@@ -119,7 +107,7 @@ describe('layerFrame', () => {
 
   it('leaves a short history only the room a marker\'s text on the last bar needs', () => {
     // Ten bars are framed whole, so each is drawn far wider than the default view's.
-    const short = weekdayBars(10);
+    const short = weekdayBarsTo(10);
     const last = short.length - 1;
     const text = '60-day low on 3.4x volume';
     const layer = makeLayer({
@@ -157,7 +145,7 @@ describe('layerFrame', () => {
   });
 
   it('is never wider than the history plus the layer', () => {
-    const short = weekdayBars(30);
+    const short = weekdayBarsTo(30);
     const layer = makeLayer({ drawings: [segment(day(short[10]), day(short[12]))] });
     const frame = layerFrame(layer, short, 1400, '1day')!;
     expect(frame.from).toBeCloseTo(-0.5);

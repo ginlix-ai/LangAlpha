@@ -64,9 +64,12 @@ describe('useChartLayerDrawing against a bar replay', () => {
   });
 
   it('draws nothing for cached layers while the feed is deferred (no bars yet)', () => {
-    const { result } = renderHook(() => useChartLayerDrawing(args(-Infinity)));
-    expect(result.current.visible).toEqual([]);
+    const { result, rerender } = renderHook(() => useChartLayerDrawing(args(-Infinity)));
+    const first = result.current.visible;
+    expect(first).toEqual([]);
     expect(lastDrawn()).toEqual([]);
+    rerender();
+    expect(result.current.visible).toBe(first);
   });
 
   it('draws nothing after an interval switch empties the bars', () => {
@@ -77,14 +80,6 @@ describe('useChartLayerDrawing against a bar replay', () => {
     rerender({ clip: -Infinity });
     expect(result.current.visible).toEqual([]);
     expect(lastDrawn()).toEqual([]);
-  });
-
-  it('draws nothing after a failed load', () => {
-    const { result, rerender } = renderHook(() => useChartLayerDrawing(args(-Infinity)));
-    const first = result.current.visible;
-    rerender();
-    expect(result.current.visible).toBe(first);
-    expect(first).toEqual([]);
   });
 
   it('draws the clipped layers once bars arrive', () => {

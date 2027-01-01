@@ -216,33 +216,18 @@ function Probe() {
 
 function renderPanel(override: Partial<PanelProps> = {}, entry = '/market') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const page = (props: Partial<PanelProps>) => (
-    <>
-      <MarketChatPanel {...baseProps} {...props} />
-      <Probe />
-    </>
-  );
-  const view = render(
+  const tree = (props: Partial<PanelProps>) => (
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[entry]}>
         <Routes>
-          <Route path="/market" element={page(override)} />
+          <Route path="/market" element={<><MarketChatPanel {...baseProps} {...props} /><Probe /></>} />
           <Route path="/chat/t/:threadId" element={<div data-testid="chat-page" />} />
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  const rerender = (next: Partial<PanelProps>) => view.rerender(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[entry]}>
-        <Routes>
-          <Route path="/market" element={page(next)} />
-          <Route path="/chat/t/:threadId" element={<div data-testid="chat-page" />} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-  return { ...view, rerender };
+  const view = render(tree(override));
+  return { ...view, rerender: (next: Partial<PanelProps>) => view.rerender(tree(next)) };
 }
 
 // The transcript's scroll geometry. jsdom has no layout, so the panel's
@@ -263,12 +248,7 @@ function glideOneFrame() {
   for (const cb of due) cb(frameClock);
 }
 function glide() {
-  for (let i = 0; i < 240 && frameQueue.size; i++) {
-    frameClock += 1000 / 60;
-    const due = [...frameQueue.values()];
-    frameQueue.clear();
-    for (const cb of due) cb(frameClock);
-  }
+  for (let i = 0; i < 240 && frameQueue.size; i++) glideOneFrame();
 }
 
 class CapturingResizeObserver {
