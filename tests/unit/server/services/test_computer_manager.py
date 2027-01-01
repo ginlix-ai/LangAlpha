@@ -3660,7 +3660,6 @@ class TestShutdown(_Base):
 
         The record carries the session, its metadata, every flag, the cooldown
         stamp and the machine lock, and shutdown drops the record whole."""
-        mock_session_mgr.stop_all = AsyncMock()
         manager = _make_manager()
         manager._put_session("comp-1", _make_session(), workspace_id="ws-a")
         machine = manager._machine("comp-1")
@@ -3677,7 +3676,6 @@ class TestShutdown(_Base):
     @cm_patch("SessionManager")
     async def test_shutdown_stops_the_catch_ups_this_worker_runs(self, mock_session_mgr):
         """Before the providers they call through are closed."""
-        mock_session_mgr.stop_all = AsyncMock()
         manager = _make_manager()
         running = asyncio.create_task(asyncio.Event().wait())
         manager._machine("comp-1").catch_ups["ws-a"] = [running]

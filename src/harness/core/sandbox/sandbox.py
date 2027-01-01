@@ -83,6 +83,7 @@ from harness.core.sandbox import assets as _assets
 from harness.core.sandbox import skill_delivery as _skill_delivery
 from harness.core.sandbox import execution as _execution
 from harness.core.sandbox import files as _files
+from harness.core.sandbox import text_write as _text_write
 from harness.core.sandbox import path_resolution as _paths
 from harness.core.sandbox import mcp_setup as _mcp_setup
 from harness.core.sandbox import reconnect as _reconnect
@@ -814,17 +815,6 @@ class Sandbox:
 
         assert self.runtime is not None
 
-    async def refresh_tools(self, **kwargs: Any) -> dict[str, Any]:
-        """Force-rebuild all sandbox tool modules and packages.
-
-        Delegates to :meth:`sync_sandbox_assets` with ``force_refresh=True``.
-        Accepts the same keyword arguments as ``sync_sandbox_assets``.
-        """
-        kwargs.setdefault("force_refresh", True)
-        kwargs.setdefault("reusing_sandbox", True)
-        result = await self.sync_sandbox_assets(**kwargs)
-        return {"success": True, "refreshed_modules": result.refreshed_modules}
-
     async def reconnect(
         self,
         sandbox_id: str,
@@ -1198,7 +1188,6 @@ class Sandbox:
 
         return rebind
 
-
     # Bound concurrent discovery so a burst of servers can't exhaust the
     # sandbox; one hung server still can't starve others (each runs isolated).
     _DISCOVERY_CONCURRENCY = 4
@@ -1206,15 +1195,6 @@ class Sandbox:
     # reading and 10s per handshake reply after that; the rest is headroom for
     # tools/list and the JSON write.
     _DISCOVERY_EXEC_TIMEOUT_S = 90
-
-
-    @property
-    def proxy_domain(self) -> str | None:
-        """Hostname of the sandbox proxy, or None if unavailable."""
-        if self.runtime is None:
-            return None
-        return self.runtime.proxy_domain
-
 
     def release_for_removal(self) -> None:
         """Let cleanup delete a sandbox it otherwise keeps: one no reconnect
@@ -1396,7 +1376,6 @@ class Sandbox:
     ) -> tuple[dict[str, Any] | None, set[str]]:
         return await _skill_delivery._upload_skills(self, local_skills_dirs, manifest=manifest, existing_lock=existing_lock, skills=skills or SkillDelivery(), baselines=baselines)
 
-
     # -- mcp_setup --
 
     async def _install_dependencies(self) -> None:
@@ -1454,7 +1433,6 @@ class Sandbox:
 
     async def _install_package(self, package: str) -> bool:
         return await _mcp_setup._install_package(self, package)
-
 
     # -- execution --
 
@@ -1586,12 +1564,12 @@ class Sandbox:
         return await _files.aupload_file_bytes(self, filepath, content, verify=verify)
 
     async def awrite_file_text(self, filepath: str, content: str) -> bool:
-        return await _files.awrite_file_text(self, filepath, content)
+        return await _text_write.awrite_file_text(self, filepath, content)
 
     async def awrite_file_text_guarded(
-        self, filepath: str, content: str, guard: "_files.WriteGuard"
+        self, filepath: str, content: str, guard: _text_write.WriteGuard
     ) -> str | None:
-        return await _files.awrite_file_text_guarded(self, filepath, content, guard)
+        return await _text_write.awrite_file_text_guarded(self, filepath, content, guard)
 
     def path_write_lock(self, normalized_path: str):
         return _files.path_write_lock(self, normalized_path)

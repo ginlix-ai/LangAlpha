@@ -99,8 +99,6 @@ MCP_RETIRED_FIELDS = frozenset({"tool_discovery_enabled", "lazy_load", "cache_du
 
 LOGGING_REQUIRED_FIELDS = ["level"]
 
-FILESYSTEM_REQUIRED_FIELDS: list[str] = []  # all fields derive from working_directory
-
 
 # Factory functions for creating config objects from dictionaries
 
@@ -487,7 +485,6 @@ def create_filesystem_config(data: dict[str, Any]) -> FilesystemConfig:
     """
     from harness.config.core import FilesystemConfig
 
-    validate_section_fields(data, FILESYSTEM_REQUIRED_FIELDS, "filesystem")
     _fs_defaults = FilesystemConfig()
     return FilesystemConfig(
         working_directory=data.get("working_directory", _fs_defaults.working_directory),

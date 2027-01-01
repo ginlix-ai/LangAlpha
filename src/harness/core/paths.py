@@ -545,8 +545,6 @@ class WorkspaceLayout:
         return denied
 
 
-DEFAULT_LAYOUT: SandboxLayout = SandboxLayout.default()
-
 # The folder under the Drive that holds the user's own space. It names a
 # space, not a place on the computer, so it is no part of the layout.
 DRIVE_PERSONAL: str = "personal"

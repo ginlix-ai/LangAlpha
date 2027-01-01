@@ -331,7 +331,6 @@ BRING_REFUSALS: tuple[BringRefusal, ...] = get_args(BringRefusal)
 #: engine has no build for, the engine's download, no free ports, or no
 #: Chrome-family browser to drive.
 InstallRefusal = Literal["unsupported", "engine", "ports", "no_chrome"]
-INSTALL_REFUSALS: tuple[InstallRefusal, ...] = get_args(InstallRefusal)
 #: What installs Xvfb on a Linux machine of the person's own that lacks it, by
 #: the package manager it has, ``other`` for none of these. Without Xvfb its
 #: browser runs headless: no video, and no Google sign-in (``window.on_own_screen``).

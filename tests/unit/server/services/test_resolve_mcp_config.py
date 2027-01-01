@@ -793,7 +793,6 @@ class TestWithheldBuiltinsLeaveTheComposite:
         assert sorted(composite.get_all_tools()) == ["market", "quotes"]
         assert [s.name for s in composite.config.mcp.servers] == ["market", "quotes"]
         assert sorted(composite.connectors) == ["market", "quotes"]
-        assert composite.get_tool_info("crawler", "crawler_tool") is None
         assert "crawler" not in summary
 
 
@@ -867,7 +866,6 @@ class TestAudienceWithholdsBuiltins:
         assert resolved.hidden_builtin_names == {"market", "pictures"}
         assert composite.get_all_tools() == {}
         assert [s.name for s in composite.config.mcp.servers] == []
-        assert composite.get_tool_info("pictures", "pictures_tool") is None
         assert "pictures" not in summary
         assert refs == []
 

@@ -1194,12 +1194,6 @@ class MCPRegistry:
         """Return tools grouped by server name."""
         return {name: c.tools for name, c in self.connectors.items()}
 
-    def get_tool_info(self, server_name: str, tool_name: str) -> MCPToolInfo | None:
-        connector = self.connectors.get(server_name)
-        if not connector:
-            return None
-        return next((t for t in connector.tools if t.name == tool_name), None)
-
     async def __aenter__(self) -> "MCPRegistry":
         """Async context manager entry."""
         await self.connect_all()

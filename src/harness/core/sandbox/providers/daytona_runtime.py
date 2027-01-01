@@ -117,15 +117,6 @@ class DaytonaRuntime(SandboxRuntime):
         return self._sandbox.id
 
     @property
-    def proxy_domain(self) -> str | None:
-        from urllib.parse import urlparse
-
-        url = getattr(self._sandbox, "toolbox_proxy_url", None)
-        if not url:
-            return None
-        return urlparse(url).hostname
-
-    @property
     def image_prebuilt(self) -> bool:
         return self.snapshot_name is not None
 

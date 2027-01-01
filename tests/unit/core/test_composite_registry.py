@@ -143,15 +143,6 @@ def test_pending_server_without_schema_contributes_config_zero_tools():
     assert any(s.name == "pending_srv" for s in composite.config.mcp.servers)
 
 
-def test_get_tool_info_resolves_both_origins():
-    """get_tool_info finds built-in and user-server tools."""
-    reg = _make_builtin_registry()
-    composite = build_composite_registry(reg, [_user_server()], _user_schemas())
-    assert composite.get_tool_info("market", "get_price").name == "get_price"
-    assert composite.get_tool_info("userserver", "do_thing").name == "do_thing"
-    assert composite.get_tool_info("userserver", "missing") is None
-
-
 def test_summary_is_byte_stable_across_two_builds():
     """Two composites from identical inputs produce identical summaries."""
     reg = _make_builtin_registry()
@@ -224,10 +215,10 @@ def test_disabled_builtin_absent_from_summary():
     assert "market" not in summary
 
 
-def test_disabled_builtin_hidden_from_get_tool_info():
-    """get_tool_info returns None for a workspace-disabled built-in."""
+def test_disabled_builtin_is_absent_from_connectors():
+    """A disabled built-in leaves no connector for anything to reach."""
     reg = _make_builtin_registry()
     composite = build_composite_registry(
         reg, [], {}, disabled_builtin_names=frozenset({"market"})
     )
-    assert composite.get_tool_info("market", "get_price") is None
+    assert "market" not in composite.connectors

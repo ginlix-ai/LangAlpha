@@ -1813,11 +1813,6 @@ class CoreConfig(BaseModel):
     filesystem: FilesystemConfig
     config_file_dir: Path | None = Field(default=None, exclude=True)
 
-    @property
-    def daytona(self) -> DaytonaConfig:
-        """Backward-compat shim: config.daytona -> config.sandbox.daytona."""
-        return self.sandbox.daytona
-
     def validate_api_keys(self) -> None:
         """Validate that required API keys are present.
 

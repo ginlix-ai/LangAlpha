@@ -458,11 +458,6 @@ class SandboxRuntime(ABC):
         ...
 
     @property
-    def proxy_domain(self) -> str | None:
-        """Hostname of the sandbox proxy (e.g. 'sandbox-abc123.proxy.example.com'). None if unsupported."""
-        return None
-
-    @property
     def image_prebuilt(self) -> bool:
         """Whether the sandbox was born on an image that already holds the
         dependencies, so setup can skip installing them."""

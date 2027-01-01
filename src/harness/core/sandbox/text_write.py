@@ -1,8 +1,7 @@
 """Text writes: one script on the machine that stages, checks and renames.
 
 Built on the upload, verification and failure classification in
-:mod:`harness.core.sandbox.files`, which keeps these names importable for
-the sandbox's delegators.
+:mod:`harness.core.sandbox.files`.
 """
 
 from __future__ import annotations

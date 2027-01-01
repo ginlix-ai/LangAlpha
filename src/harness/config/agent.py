@@ -593,11 +593,6 @@ class AgentConfig(BaseModel):
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    @property
-    def daytona(self) -> DaytonaConfig:
-        """Backward-compat shim: config.daytona -> config.sandbox.daytona."""
-        return self.sandbox.daytona
-
     def feature_enabled(self, key: str) -> bool:
         """Effective feature flag for this build: the per-user value resolved
         by ``resolve_llm_config`` when present, else the no-user default

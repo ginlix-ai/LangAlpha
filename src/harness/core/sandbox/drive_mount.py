@@ -250,8 +250,3 @@ async def settle(sandbox: Sandbox, call_id: str) -> list[dict[str, Any]] | None:
         "--wait",
         str(drive_protocol.SETTLE_WAIT_S),
     )
-
-
-async def status(sandbox: Sandbox) -> dict[str, Any] | None:
-    """The daemon's own account of itself (``drive-status``)."""
-    return await _answer(sandbox, "drive-status", (), RetryPolicy.SAFE)

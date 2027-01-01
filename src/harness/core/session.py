@@ -353,17 +353,6 @@ class Session:
             f"borrowed_global={not self._owns_mcp_registry}",
         )
 
-    async def get_sandbox(self) -> Sandbox | None:
-        """Get the sandbox for this session (initializes if needed).
-
-        Returns:
-            Sandbox instance
-        """
-        if not self._initialized:
-            await self.initialize()
-
-        return self.sandbox
-
     def refresh_builtin_registry(self) -> MCPRegistry | None:
         """Follow the global snapshot a background reconnect has replaced.
 
@@ -501,39 +490,6 @@ class SessionManager:
     """
 
     _sessions: dict[str, Session] = {}
-
-    @classmethod
-    async def stop_session(cls, session_key: str) -> None:
-        """Stop (but do not delete) a specific session.
-
-        This is intended for graceful shutdown / persistence: it stops the
-        underlying sandbox so it can be reconnected later, but avoids calling
-        Session.cleanup() which deletes the sandbox.
-
-        Args:
-            session_key: The machine whose session to stop.
-        """
-        if session_key in cls._sessions:
-            session = cls._sessions.pop(session_key)
-            await session.stop()
-            logger.info("Session stopped and removed", session_key=session_key)
-
-    @classmethod
-    async def stop_all(cls) -> None:
-        """Stop all active sessions without deleting sandboxes."""
-        logger.info("Stopping all sessions", count=len(cls._sessions))
-
-        for session_key in list(cls._sessions.keys()):
-            try:
-                await cls.stop_session(session_key)
-            except Exception as e:
-                logger.warning(
-                    "Error stopping session",
-                    session_key=session_key,
-                    error=str(e),
-                )
-
-        logger.info("All sessions stopped")
 
     @classmethod
     def detach_all(cls) -> None:
