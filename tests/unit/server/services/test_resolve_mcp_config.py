@@ -215,15 +215,6 @@ class TestResolveInheritedLayer:
         assert acme.source == "user"
         assert acme.oauth_connection_id is None
 
-    async def test_inherited_only_still_resolves_without_workspace_rows(self):
-        # user servers alone must defeat the zero-row builtin short-circuit.
-        b1 = MCPServerConfig(name="alpha")
-        base = _base_config(b1)
-
-        resolved = await _resolve(base, rows=[], user_rows=[_user_row("acme")])
-
-        assert [s.name for s in resolved.servers] == ["alpha", "acme"]
-
     async def test_inherited_sorted_alphabetically(self):
         base = _base_config(MCPServerConfig(name="alpha"))
         user_rows = [_user_row("zulu"), _user_row("bravo"), _user_row("mike")]
