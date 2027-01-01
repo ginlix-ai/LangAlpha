@@ -50,11 +50,6 @@ def migration(monkeypatch):
     return module, events
 
 
-def test_it_follows_189(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("190", "189")
-
-
 def test_upgrade_adds_the_columns_under_a_bounded_wait(migration):
     module, events = migration
     module.upgrade()

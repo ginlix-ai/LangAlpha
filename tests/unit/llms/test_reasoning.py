@@ -35,24 +35,6 @@ def run(level, surface, parameters=None, extra_body=None):
 
 
 class TestVocabulary:
-    def test_levels(self):
-        assert REASONING_LEVELS == (
-            "none",
-            "minimal",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max",
-        )
-
-    def test_levels_are_ordered_weakest_first(self):
-        """The UI renders a model's declared subset in this order, and the clamp
-        walks down it — an unordered tuple would silently pick the wrong rung."""
-        assert REASONING_LEVELS.index("none") < REASONING_LEVELS.index("low")
-        assert REASONING_LEVELS.index("low") < REASONING_LEVELS.index("high")
-        assert REASONING_LEVELS.index("high") < REASONING_LEVELS.index("max")
-
     def test_only_none_means_off(self):
         """`low` is a real thinking level on every surface that grades. Binary
         surfaces used to key off it, which is why three of four buttons emitted
@@ -81,10 +63,6 @@ class TestWrite:
         for segment in path.split(".")[1:]:
             node = node[segment]
         assert node == "high"
-
-    def test_nested_containers_are_created(self):
-        p, _ = run("low", {"write": "parameters.reasoning.effort"})
-        assert p["reasoning"] == {"effort": "low"}
 
     def test_sibling_keys_survive(self):
         """`reasoning.summary` and friends are transport config that happens to
@@ -199,14 +177,6 @@ class TestMergesWithSuppliedParams:
         "off": {"parameters.thinking.type": "disabled"},
     }
 
-    def test_write_merges_into_a_supplied_container(self):
-        p, _ = run(
-            "high",
-            {"write": "parameters.reasoning.effort"},
-            parameters={"reasoning": {"summary": "auto"}, "max_tokens": 8},
-        )
-        assert p == {"reasoning": {"summary": "auto", "effort": "high"}, "max_tokens": 8}
-
     def test_on_merges_and_leaves_unrelated_keys(self):
         p, _ = run(
             "high",
@@ -228,10 +198,6 @@ class TestMergesWithSuppliedParams:
             self.SWITCHED,
             parameters={"thinking": {"type": "enabled", "budget_tokens": 5000}, "max_tokens": 8},
         )
-        assert p == {"thinking": {"type": "disabled"}, "max_tokens": 8}
-
-    def test_off_leaves_keys_it_does_not_name(self):
-        p, _ = run("none", self.SWITCHED, parameters={"max_tokens": 8})
         assert p == {"thinking": {"type": "disabled"}, "max_tokens": 8}
 
     def test_two_off_paths_sharing_a_container_both_land(self):

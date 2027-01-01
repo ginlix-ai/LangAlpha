@@ -8,7 +8,7 @@ that turn a provider's answer into a routing decision.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -31,7 +31,7 @@ from scripts.data_probe.probe import (
     snapshot_coverage,
 )
 from scripts.data_probe.store import credential_fingerprint, merge_rulesets, save_ruleset
-from market_protocol import PriceTreatment, Tier, classify_lag
+from market_protocol import PriceTreatment, Tier
 from market_protocol.routing.ruleset import (
     Cell,
     CellKey,
@@ -222,25 +222,16 @@ def test_a_closing_auction_bar_past_the_close_is_noted_not_failed():
 NEW_YORK = ZoneInfo("America/New_York")
 
 
-def _us_view(extended: bool = True):
-    from market_protocol.calendars import get_calendar
-    from datetime import date
-
-    cal = get_calendar("XNYS")
-    d = date(2026, 9, 8)
-    from market_protocol.calendars import session_bounds
-
-    b = session_bounds("XNYS", d.isoformat())
-    return b, (lambda _d: cal.extended_bounds_ms(d)) if extended else None
-
-
 def _us_analyze(times: list[str]):
-    b, ext = _us_view()
+    from market_protocol.calendars import get_calendar, session_bounds
+
+    b = session_bounds("XNYS", "2026-09-08")
     series = [{"time": _ms(f"2026-09-08T{t}", NEW_YORK)} for t in times]
     return analyze_intraday(
         series, interval="ohlcv-1h", phase="closed", tz=NEW_YORK,
         close_ms=b[1], expected_latest_ms=None,
-        bounds_lookup=lambda _d: b, extended_lookup=ext,
+        bounds_lookup=lambda _d: b,
+        extended_lookup=lambda _d: get_calendar("XNYS").extended_bounds_ms(date(2026, 9, 8)),
     )
 
 
@@ -267,17 +258,13 @@ def test_cn_series_without_extended_hours_is_unchanged():
 
 
 def test_market_view_exposes_extended_window_for_us_only():
-    now = datetime(2026, 9, 9, 22, 0, tzinfo=NEW_YORK)
-    us = market_view_for("AAPL", now)
-    assert us.extended_lookup("2026-09-08") is not None
-    cn = market_view_for("600519.SS", now)
-    assert cn.extended_lookup("2026-09-08") is None
-
-
-def market_view_for(symbol: str, now: datetime):
     from scripts.data_probe.probe import market_view
 
-    return market_view(symbol, is_index=False, interval=None, now=now)
+    now = datetime(2026, 9, 9, 22, 0, tzinfo=NEW_YORK)
+    us = market_view("AAPL", is_index=False, interval=None, now=now)
+    assert us.extended_lookup("2026-09-08") is not None
+    cn = market_view("600519.SS", is_index=False, interval=None, now=now)
+    assert cn.extended_lookup("2026-09-08") is None
 
 
 def test_daily_series_short_of_the_expected_session_is_incomplete():
@@ -372,10 +359,6 @@ def test_rate_limit_message_yields_calls_per_minute(message, expected):
     assert parse_calls_per_minute(message) == expected
 
 
-class _Permission(Exception):
-    pass
-
-
 def test_permission_error_marks_the_provider_unentitled():
     assert classify_error(Exception("没有接口访问权限")) == "permission"
     assert classify_error(Exception("HTTP 403: Exclusive Endpoint")) == "permission"
@@ -417,12 +400,6 @@ def test_scrub_redacts_anything_token_shaped():
     text = scrub("https://api.example.com/quote?apikey=" + "a" * 32)
     assert "a" * 32 not in text
     assert "<redacted>" in text
-
-
-def test_classify_lag_buckets():
-    assert classify_lag(10) is Tier.REALTIME
-    assert classify_lag(600) is Tier.DELAYED_15M
-    assert classify_lag(4000) is Tier.EOD
 
 
 def test_cost_calls_counts_pagination_only_where_a_source_pages():

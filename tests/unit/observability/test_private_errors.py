@@ -20,12 +20,9 @@ def _refused() -> psycopg.Error:
 
 def _raised_from(cause: BaseException) -> RuntimeError:
     try:
-        raise cause
-    except BaseException:
-        try:
-            raise RuntimeError("the save failed") from cause
-        except RuntimeError as error:
-            return error
+        raise RuntimeError("the save failed") from cause
+    except RuntimeError as error:
+        return error
 
 
 def test_a_server_error_is_logged_by_type_and_sqlstate_without_its_traceback():

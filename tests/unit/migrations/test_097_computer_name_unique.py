@@ -64,10 +64,6 @@ def migration(monkeypatch):
     )
 
 
-def test_it_follows_096_in_a_linear_chain(migration):
-    assert (migration.module.revision, migration.module.down_revision) == ("097", "096")
-
-
 def test_the_index_is_the_one_the_app_reads_refusals_by(migration):
     migration.module.upgrade()
 

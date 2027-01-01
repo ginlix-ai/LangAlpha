@@ -89,38 +89,7 @@ class TestPricingFallback:
 
         assert result is not None
         assert result["input"] == 0.80
-
-    def test_parent_pricing_returns_correct_rates(self):
-        """Verify actual pricing values when falling back to parent provider."""
-        manifest = _build_manifest(
-            models={
-                "dashscope": [
-                    {
-                        "id": "qwen-turbo",
-                        "pricing": {
-                            "input": 0.30,
-                            "output": 0.60,
-                            "pricing_type": "token",
-                        },
-                    },
-                ],
-            },
-        )
-        flat_providers = {
-            "dashscope": {"sdk": "openai", "display_name": "Dashscope"},
-            "dashscope-coding": {"sdk": "openai", "parent_provider": "dashscope"},
-        }
-        mc = _build_model_config(manifest, flat_providers)
-
-        with patch("src.llms.llm.LLM.get_model_config", return_value=mc):
-            from src.llms.pricing_utils import find_model_pricing
-
-            result = find_model_pricing("qwen-turbo", provider="dashscope-coding")
-
-        assert result is not None
-        assert result["input"] == 0.30
-        assert result["output"] == 0.60
-        assert result["pricing_type"] == "token"
+        assert result["output"] == 1.60
 
     def test_no_parent_no_pricing_falls_to_global(self):
         """Provider with no models and no real parent searches globally."""

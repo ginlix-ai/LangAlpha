@@ -24,12 +24,9 @@ def test_strip_nul_preserves_delta_snapshot_type():
     cleaned, count = _strip_nul(snap)
 
     # (a) Same NamedTuple type, not flattened to a plain tuple.
-    assert isinstance(cleaned, _DeltaSnapshot)
-    assert type(cleaned).__name__ == "_DeltaSnapshot"
     assert type(cleaned) is _DeltaSnapshot
     # (b) NUL removed from the field; the field is still accessible by name.
     assert cleaned.value == "msgone"
-    assert "\x00" not in cleaned.value
     assert count == 1
 
 

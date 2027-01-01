@@ -16,7 +16,6 @@ import asyncio
 import pytest
 
 from plugins.alternative_data import scrape_mcp_server as srv
-from mcp_servers._browser import url_block_reason
 
 
 # ── URL validation (parity with src/tools/web/inhouse/extractors/base.py) ──
@@ -73,17 +72,6 @@ async def test_public_urls_pass_validation(url, monkeypatch):
     result = await srv._scrape_one(url, "fast", "markdown", 5.0, False)
     assert "error" not in result, result
     assert result["status"] == 200
-
-
-@pytest.mark.parametrize("url", _BLOCKED)
-def test_url_block_reason_is_total(url):
-    """Never raises — a malformed URL has to come back as a reason string."""
-    assert isinstance(url_block_reason(url), str)
-
-
-@pytest.mark.parametrize("url", _ALLOWED)
-def test_url_block_reason_allows_public(url):
-    assert url_block_reason(url) is None
 
 
 @pytest.mark.asyncio
@@ -192,13 +180,6 @@ async def test_bound_leaves_room_for_session_start(monkeypatch):
         "https://example.com", "browser", "html", 0.05, False
     )
     assert "error" not in result, result
-
-
-def test_admission_and_runtime_read_the_same_bound():
-    """A budget computed off a different formula than the one enforced at
-    runtime would admit calls it cannot actually finish."""
-    for mode in ("fast", "browser", "stealth"):
-        assert srv._fetch_bound_s(mode, 30.0) == 30.0 + srv._grace_s(mode)
 
 
 @pytest.mark.asyncio

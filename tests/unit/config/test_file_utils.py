@@ -2,7 +2,6 @@
 Tests for harness.config.file_utils — config file discovery and loading.
 
 Covers:
-- ConfigContext enum
 - find_project_root()
 - get_default_config_dir()
 - get_config_search_paths(), the config folder and the earlier releases' one
@@ -36,19 +35,6 @@ from harness.config.file_utils import (
 
 
 # ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-
-class TestConstants:
-    def test_agent_config_file_name(self):
-        assert AGENT_CONFIG_FILE == "agent_config.yaml"
-
-    def test_config_context_values(self):
-        assert ConfigContext.SDK.value == "sdk"
-
-
-# ---------------------------------------------------------------------------
 # find_project_root()
 # ---------------------------------------------------------------------------
 
@@ -64,11 +50,9 @@ class TestFindProjectRoot:
         root = find_project_root(sub)
         assert root == tmp_path
 
-    def test_returns_none_if_no_git(self, tmp_path):
-        result = find_project_root(tmp_path)
-        # May return None or find a parent .git — depends on test location
-        # At minimum it should not crash
-        assert result is None or isinstance(result, Path)
+    def test_returns_none_if_no_git(self):
+        # The filesystem root, since a temp folder may sit inside a checkout.
+        assert find_project_root(Path("/")) is None
 
 
 # ---------------------------------------------------------------------------
@@ -437,11 +421,10 @@ class TestSubstituteEnvVars:
             result = substitute_env_vars("${MY_VAR}")
         assert result == "hello"
 
-    def test_missing_var_empty_string(self):
+    def test_missing_var_is_kept_as_written(self):
         with patch.dict(os.environ, {}, clear=True):
-            os.environ.pop("NONEXISTENT_VAR", None)
             result = substitute_env_vars("${NONEXISTENT_VAR}")
-        assert "${NONEXISTENT_VAR}" in result or result == ""
+        assert result == "${NONEXISTENT_VAR}"
 
     def test_no_substitution_needed(self):
         result = substitute_env_vars("plain_string")

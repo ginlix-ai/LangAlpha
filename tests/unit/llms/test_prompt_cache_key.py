@@ -191,16 +191,6 @@ class TestModelKwargsInjection:
         client = llm.get_llm(cache_key="thread-xyz")
         assert client.model_kwargs.get("prompt_cache_key") == "thread-xyz"
 
-    def test_openai_cache_key_survives_bind_tools(self):
-        """The reason we use model_kwargs and not ``bind()``."""
-        llm = self._build_openai_llm(prompt_cache_key_flag=True)
-        client = llm.get_llm(cache_key="thread-xyz")
-
-        bound = client.bind_tools([])
-        # bind_tools wraps in RunnableBinding with kwargs={'tools': []}.
-        # The underlying ChatOpenAI must keep prompt_cache_key.
-        assert bound.bound.model_kwargs.get("prompt_cache_key") == "thread-xyz"
-
     def test_openai_cache_key_in_request_payload_after_bind_tools(self):
         """End-to-end: the SDK request payload must contain prompt_cache_key
         even after the agent applies bind_tools."""

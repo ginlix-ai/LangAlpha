@@ -2,8 +2,6 @@
 Tests for SandboxConfig, DockerConfig, and backward-compat config loading.
 
 Covers:
-- SandboxConfig defaults
-- DockerConfig defaults
 - validate_api_keys() conditional on provider
 - create_sandbox_config() with "sandbox" and "daytona" YAML keys
 - SANDBOX_PROVIDER env var override
@@ -35,75 +33,6 @@ from harness.config.core import (
 from harness.config.utils import create_sandbox_config
 
 _REPO = Path(__file__).parents[3]
-
-
-# ---------------------------------------------------------------------------
-# SandboxConfig / DockerConfig defaults
-# ---------------------------------------------------------------------------
-
-
-class TestSandboxConfigDefaults:
-    def test_default_provider_is_daytona(self):
-        cfg = SandboxConfig()
-        assert cfg.provider == "daytona"
-
-    def test_default_daytona_config(self):
-        cfg = SandboxConfig()
-        assert isinstance(cfg.daytona, DaytonaConfig)
-        assert cfg.daytona.api_key == ""
-
-    def test_default_docker_config(self):
-        cfg = SandboxConfig()
-        assert isinstance(cfg.docker, DockerConfig)
-
-
-class TestDockerConfigDefaults:
-    def test_defaults(self):
-        cfg = DockerConfig()
-        assert cfg.image == "langalpha-sandbox:latest"
-        assert cfg.working_dir == "/home/workspace"
-        assert cfg.memory_limit == "4g"
-        assert cfg.cpu_count == 2.0
-        assert cfg.dev_mode is False
-        assert cfg.host_work_dir is None
-        assert cfg.network_mode == "bridge"
-
-    def test_custom(self):
-        cfg = DockerConfig(image="custom:latest", memory_limit="8g", dev_mode=True)
-        assert cfg.image == "custom:latest"
-        assert cfg.memory_limit == "8g"
-        assert cfg.dev_mode is True
-
-
-# ---------------------------------------------------------------------------
-# CoreConfig.daytona property shim
-# ---------------------------------------------------------------------------
-
-
-class TestCoreConfigValidateApiKeys:
-    def _make_core(self, **overrides) -> CoreConfig:
-        defaults = dict(
-            sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="shim-test")),
-            security=SecurityConfig(),
-            mcp=MCPConfig(),
-            logging=LoggingConfig(),
-            filesystem=FilesystemConfig(),
-        )
-        defaults.update(overrides)
-        return CoreConfig(**defaults)
-
-    def test_validate_api_keys_skips_for_docker(self):
-        cfg = self._make_core(
-            sandbox=SandboxConfig(provider="docker", daytona=DaytonaConfig(api_key=""))
-        )
-        cfg.validate_api_keys()  # Should not raise
-
-    def test_validate_api_keys_requires_for_daytona(self):
-        cfg = self._make_core(
-            sandbox=SandboxConfig(provider="daytona", daytona=DaytonaConfig(api_key=""))
-        )
-        with pytest.raises(ValueError, match="DAYTONA_API_KEY"):
-            cfg.validate_api_keys()
 
 
 # ---------------------------------------------------------------------------

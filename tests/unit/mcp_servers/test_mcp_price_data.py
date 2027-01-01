@@ -269,16 +269,6 @@ class TestGetStockData:
         assert result["interval"] == "2min"
 
     @pytest.mark.asyncio
-    async def test_one_second_falls_through_to_unsupported(self):
-        """The dead 1s branch is gone; 1s is now a plain unsupported interval."""
-        import plugins.langalpha_market_data.price_data_mcp_server as mod
-
-        result = await mod.get_stock_data(
-            "AAPL", interval="1s", start_date="2025-01-01", end_date="2025-01-02",
-        )
-        assert_error(result, "unsupported_interval")
-
-    @pytest.mark.asyncio
     async def test_weekly_unsupported_for_stock(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 

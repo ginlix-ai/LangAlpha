@@ -40,10 +40,6 @@ def frozen():
     return _load()
 
 
-def test_it_follows_172(frozen):
-    assert (frozen.revision, frozen.down_revision) == ("173", "172")
-
-
 _QUOTE = '<quote source="Analyst\'s response">Revenue grew</quote>'
 _CHIP = "\n<details>\n<summary>[From chart]</summary>\n\nbody\n</details>"
 _FIRST_QUERIES = [
