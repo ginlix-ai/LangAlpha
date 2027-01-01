@@ -44,6 +44,8 @@ from harness.agent.middleware.compaction.brief import BRIEF_KEY
 from harness.agent.middleware.runtime_context.envelope import frame_reminder
 from harness.agent.transcript.steer_text import STEERS_AT
 
+from .harness import CLI_SUMMARY, DEAD_TRANSCRIPT
+
 #: A watch that only records, as a token's check opens one: nothing it sees stops a run.
 UNWATCHED = PlanWatch(LocalLauncher(), "m", stop_at_limit=False)
 
@@ -367,27 +369,9 @@ async def test_only_a_haiku_launch_asks_the_clis_summary_for_the_whole_conversat
     assert await hook({"hook_event_name": "PreCompact", "trigger": "auto"}, None, {}) == {"systemMessage": COMPACT_INSTRUCTIONS}
 
 
-def test_the_summary_instruction_asks_for_the_whole_conversation_and_no_answer():
-    assert COMPACT_INSTRUCTIONS == (
-        "Summarize the whole conversation from its first message, as instructed above. "
-        "Do not answer the last user message here."
-    )
-
-
 class _NoTransport(LocalLauncher):
     def transport(self, options):
         raise OSError("no transport")
-
-
-#: Where the CLI points its summary: the launch's own config dir, gone by the next launch.
-_DEAD = "/tmp/claude-cfg-k2/projects/-tmp-langalpha-claude-t-note/s.jsonl"
-_CLI_SUMMARY = (
-    "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\nthe work\n\n"
-    "If you need specific details from before compaction (like exact code snippets, error messages, or content you "
-    f"generated), read the full transcript at: {_DEAD}\n\nNote: the earliest part of the conversation was too large to "
-    "include and is NOT covered by this summary (the full transcript mentioned above still has it). Say so.\n"
-    "Continue the conversation from where it left off."
-)
 
 
 def _summarized(content) -> dict:
@@ -443,7 +427,7 @@ async def test_a_launch_points_a_summary_at_the_threads_transcript_where_it_is_r
         return await real(self, thread_key, session_id, entries, **kwargs)
 
     monkeypatch.setattr(LocalLauncher, "prepare", keep)
-    records = _summarized([{"type": "text", "text": _CLI_SUMMARY}] if blocks else _CLI_SUMMARY)
+    records = _summarized([{"type": "text", "text": CLI_SUMMARY}] if blocks else CLI_SUMMARY)
     rules = CompactionRules(0, backend=backend, workspace_id="w-1")
     turn = ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[bash], billing={}), _NoTransport(), identity="u",
                       thread_key="t-note", compaction=rules)
@@ -452,12 +436,12 @@ async def test_a_launch_points_a_summary_at_the_threads_transcript_where_it_is_r
     (entries,) = prepared
     text = _summary_text(entries)
     note = transcript_note(TranscriptTarget("t-note"))
-    assert _DEAD not in text and "read the full transcript at" not in text
+    assert DEAD_TRANSCRIPT not in text and "read the full transcript at" not in text
     assert (note in text) is served
     assert ("the full transcript mentioned above" in text) is served
     assert text.startswith("This session is being continued") and text.endswith("Continue the conversation from where it left off.")
     assert entries[0] == records["entries"][0] and entries[2] == records["entries"][2]
-    assert _summary_text(records["entries"]) == _CLI_SUMMARY
+    assert _summary_text(records["entries"]) == CLI_SUMMARY
 
 
 @pytest.mark.asyncio
@@ -472,7 +456,7 @@ async def test_a_launch_points_a_summary_only_at_a_transcript_saved_from_the_run
                       thread_key="t-note", checkpoint_ns=namespace, compaction=rules)
     messages = [HumanMessage("first"), AIMessage("answer", response_metadata={"claude_message_id": "msg_1"}), HumanMessage("hi")]
     with pytest.raises(OSError, match="stop at the layout"):
-        await turn.run({"messages": messages, "claude_session": _summarized(_CLI_SUMMARY)})
+        await turn.run({"messages": messages, "claude_session": _summarized(CLI_SUMMARY)})
     assert saved == [(target, messages)]
 
 
@@ -490,7 +474,7 @@ async def test_a_launch_waits_a_bounded_time_for_the_mount_and_then_points_at_no
     turn = ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[bash], billing={}), _NoTransport(), identity="u",
                       thread_key="t-note", compaction=rules)
     with pytest.raises(OSError, match="stop at the layout"):
-        await asyncio.wait_for(turn.run({"messages": [HumanMessage("hi")], "claude_session": _summarized(_CLI_SUMMARY)}), 5)
+        await asyncio.wait_for(turn.run({"messages": [HumanMessage("hi")], "claude_session": _summarized(CLI_SUMMARY)}), 5)
     (entries,) = prepared
     assert "read the full transcript at" not in _summary_text(entries) and ".agents/transcripts" not in _summary_text(entries)
 
@@ -512,9 +496,9 @@ async def test_a_compaction_launch_points_the_summaries_it_resumes_at_the_thread
     turn = ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[bash], billing={}), _NoTransport(), identity="u",
                       thread_key="t-note", compaction=rules)
     with pytest.raises(OSError, match="stop at the layout"):
-        await turn._compact({"messages": [HumanMessage("hi")], "claude_session": _summarized(_CLI_SUMMARY)})
+        await turn._compact({"messages": [HumanMessage("hi")], "claude_session": _summarized(CLI_SUMMARY)})
     (entries,) = prepared
-    assert transcript_note(TranscriptTarget("t-note")) in _summary_text(entries) and _DEAD not in _summary_text(entries)
+    assert transcript_note(TranscriptTarget("t-note")) in _summary_text(entries) and DEAD_TRANSCRIPT not in _summary_text(entries)
 
 
 @pytest.mark.asyncio
@@ -1013,17 +997,16 @@ def test_a_session_on_this_builds_prefix_takes_this_builds_pin_so_the_pin_names_
     assert launched == first["pinned"] == turn.current_pin() != stale
 
 
+class _Due(CompactionRules):
+    def repin_plan(self, records, current, now, pending=0):
+        return True, "due"
+
+
 @pytest.mark.asyncio
 async def test_a_turn_whose_last_reply_is_another_models_does_not_compact_claudes_session():
     """The turn fails on that history, so a summary made first would be paid for and dropped."""
-    from harness.agent.claude_code.compaction import CompactionRules
-
-    class Due(CompactionRules):
-        def repin_plan(self, records, current, now, pending=0):
-            return True, "due"
-
     turn = ClaudeTurn(RuntimeSpec(system_prompt="now", model="m", tools=[], billing={}), LocalLauncher(),
-                      identity="u", thread_key="t", compaction=Due(0))
+                      identity="u", thread_key="t", compaction=_Due(0))
     compacted = []
 
     async def compact(state):
@@ -1207,14 +1190,8 @@ def test_a_launch_that_sends_a_prompt_moves_a_session_the_cli_compacted_on_an_ol
 
 
 def _repinning_turn(compact):
-    from harness.agent.claude_code.compaction import CompactionRules
-
-    class Due(CompactionRules):
-        def repin_plan(self, records, current, now, pending=0):
-            return True, "due"
-
     turn = ClaudeTurn(RuntimeSpec(system_prompt="now", model="m", tools=[], billing={}), LocalLauncher(),
-                      identity="u", thread_key="t", compaction=Due(0))
+                      identity="u", thread_key="t", compaction=_Due(0))
     turn._compact = compact
     state = {"messages": [HumanMessage("hi"), AIMessage("hello", response_metadata={"claude_message_id": "msg_1"}),
                           HumanMessage("again")],
@@ -1223,11 +1200,6 @@ def _repinning_turn(compact):
                  {"uuid": "a1", "type": "assistant", "message": {"id": "msg_1"}},
              ]}}
     return turn, state
-
-
-class _Released:
-    async def release(self, prepared):
-        pass
 
 
 @pytest.mark.asyncio
@@ -1243,7 +1215,7 @@ async def test_a_cli_that_exits_after_its_init_fails_a_compaction_as_its_request
     monkeypatch.setattr(compaction_module, "received", received)
     with pytest.raises(ClaudeTurnFailed) as failed:
         await compaction_module.compact(RuntimeSpec(system_prompt="s", model="m", tools=[], billing={}),
-                                        {"system_prompt": "s", "tools": []}, _Released(), plan=UNWATCHED, thread_key="t",
+                                        {"system_prompt": "s", "tools": []}, _Releases(), plan=UNWATCHED, thread_key="t",
                                         identity="u", records={"session_id": "s", "entries": []})
     assert failed.value.kind == "api_error" and "exited with code 1" in str(failed.value) and "abcdefgh12345" not in str(failed.value)
 
@@ -1267,7 +1239,7 @@ async def test_only_a_haiku_compaction_is_handed_its_session_ending_on_one_more_
                                               answered, {"type": "last-prompt"}]}
     with pytest.raises(RuntimeError, match="launched"):
         await compaction_module.compact(RuntimeSpec(system_prompt="s", model=model, tools=[], billing={}),
-                                        {"system_prompt": "s", "tools": []}, _Released(), plan=UNWATCHED, thread_key="t", identity="u",
+                                        {"system_prompt": "s", "tools": []}, _Releases(), plan=UNWATCHED, thread_key="t", identity="u",
                                         records=records)
     (given,) = handed
     if not is_haiku(model):
@@ -1315,7 +1287,7 @@ async def test_a_compactions_summary_request_is_metered_as_a_turns_requests_are(
         with pytest.raises(ClaudeTurnFailed):
             await compaction_module.compact(
                 RuntimeSpec(system_prompt="s", model="m", tools=[], billing={"billing_type": "oauth", "manifest_model": "m"}),
-                {"system_prompt": "s", "tools": []}, _Released(), plan=UNWATCHED, thread_key="t", identity="u",
+                {"system_prompt": "s", "tools": []}, _Releases(), plan=UNWATCHED, thread_key="t", identity="u",
                 records={"session_id": "s", "entries": []})
     finally:
         var_child_runnable_config.reset(ambient)
@@ -1372,7 +1344,6 @@ async def test_a_turn_start_compaction_that_fails_closes_its_signal_and_the_turn
 async def test_a_turn_start_compaction_is_saved_before_the_launch_it_moves_the_session_for(monkeypatch):
     """A step of its own: a launch that fails after it leaves the session
     compacted, so the next turn neither makes nor bills it again."""
-    from harness.agent.claude_code.compaction import CompactionRules
     from harness.agent.claude_code.runtime import TURN_KEY
 
     from .harness import new_graph

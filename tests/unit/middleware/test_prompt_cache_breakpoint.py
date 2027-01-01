@@ -43,6 +43,8 @@ from harness.agent.middleware.runtime_context import (
     TurnContextMiddleware,
 )
 
+from .compose import compose_middleware
+
 
 SKILLS_MANIFEST = "## Available Skills\n\n- **pdf**: read and write PDFs"
 
@@ -91,11 +93,6 @@ def _baseline_middleware() -> BaselineContextMiddleware:
 NOW = datetime(2026, 4, 5, 19, 42, tzinfo=UTC)
 
 
-def _tail_middleware() -> RowCarrierMiddleware:
-    """The real tail middleware, pinned to a fixed instant and guidance level."""
-    return RowCarrierMiddleware()
-
-
 async def _turn_rows(now: datetime = NOW, **kwargs) -> list:
     """The turn's anchor row, exactly as the turn middleware writes it."""
     if isinstance(kwargs.get("origin"), str):
@@ -140,28 +137,6 @@ def _make_model_request(
     )
 
 
-def _compose_middleware(middlewares, final_handler):
-    """Compose middlewares: first in list = outermost = runs first.
-
-    Each middleware wraps the next, producing a single callable that
-    processes the request through the full chain.
-    """
-
-    async def chain(request: ModelRequest) -> ModelResponse:
-        return await final_handler(request)
-
-    # Build from innermost to outermost
-    for mw in reversed(middlewares):
-        outer_handler = chain
-
-        async def wrapper(req, *, _mw=mw, _h=outer_handler):
-            return await _mw.awrap_model_call(req, _h)
-
-        chain = wrapper
-
-    return chain
-
-
 # ---------------------------------------------------------------------------
 # Test
 # ---------------------------------------------------------------------------
@@ -179,7 +154,7 @@ class TestPromptCacheBreakpoint:
         )
 
         baseline_mw = _baseline_middleware()
-        runtime_mw = _tail_middleware()
+        runtime_mw = RowCarrierMiddleware()
 
         # Capture the final request that would go to the model
         captured_request = {}
@@ -189,7 +164,7 @@ class TestPromptCacheBreakpoint:
             return MagicMock()  # dummy response
 
         # Compose: first = outermost = runs first
-        chain = _compose_middleware(
+        chain = compose_middleware(
             [caching_mw, baseline_mw, runtime_mw],
             capture_handler,
         )
@@ -234,6 +209,11 @@ class TestPromptCacheBreakpoint:
         assert block1["cache_control"] == {"type": "ephemeral"}, (
             "Block 1 (baseline) MUST have cache_control, this is breakpoint 3"
         )
+
+        # Nothing per-turn reaches the system message.
+        for block in content:
+            assert ENVELOPE_OPEN not in block["text"]
+            assert "3:42 PM EDT" not in block["text"]
 
         # The turn row rides inside the user's own message as a framed reminder
         # block, and takes breakpoint 4: it is the newest thing here that the
@@ -286,11 +266,11 @@ class TestPromptCacheBreakpoint:
             captured["req"] = req
             return MagicMock()
 
-        chain = _compose_middleware(
+        chain = compose_middleware(
             [
                 AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore"),
                 _baseline_middleware(),
-                _tail_middleware(),
+                RowCarrierMiddleware(),
             ],
             capture,
         )
@@ -329,7 +309,7 @@ class TestPromptCacheBreakpoint:
                 _c["req"] = req
                 return MagicMock()
 
-            chain = _compose_middleware(
+            chain = compose_middleware(
                 [caching_mw, baseline_mw, runtime_mw],
                 capture,
             )
@@ -353,37 +333,3 @@ class TestPromptCacheBreakpoint:
             assert captured_blocks[0][1]["text"] == captured_blocks[i][1]["text"], (
                 f"Run {i}: baseline block should be identical"
             )
-
-    @pytest.mark.asyncio
-    async def test_system_message_carries_no_volatile_block(self):
-        """Nothing per-turn reaches the system message; the row is in history."""
-        caching_mw = AnthropicPromptCachingMiddleware(
-            unsupported_model_behavior="ignore"
-        )
-
-        baseline_mw = _baseline_middleware()
-        runtime_mw = _tail_middleware()
-
-        captured = {}
-
-        async def capture(req):
-            captured["req"] = req
-            return MagicMock()
-
-        chain = _compose_middleware(
-            [caching_mw, baseline_mw, runtime_mw],
-            capture,
-        )
-        await chain(_make_model_request("Static prompt.", rows=await _turn_rows()))
-
-        blocks = captured["req"].system_message.content
-        assert len(blocks) == 2, f"Expected 2 blocks, got {len(blocks)}"
-
-        # No block of the system message carries the stamp; it rides in history.
-        for block in blocks:
-            assert ENVELOPE_OPEN not in block["text"]
-            assert "3:42 PM EDT" not in block["text"]
-
-        # Breakpoints 2 and 3.
-        assert "cache_control" in blocks[0]
-        assert "cache_control" in blocks[1]

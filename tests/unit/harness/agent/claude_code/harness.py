@@ -11,6 +11,16 @@ from harness.agent.claude_code.cli import RuntimeSpec
 from harness.agent.claude_code.compaction import NO_RULES, CompactionRules
 from harness.agent.claude_code.runtime import TURN_KEY, ClaudeTurn, build_claude_code_graph
 
+#: Where the CLI points its summary: the launch's own config dir, gone by the next launch.
+DEAD_TRANSCRIPT = "/tmp/claude-cfg-k2/projects/-tmp-langalpha-claude-t-note/s.jsonl"
+CLI_SUMMARY = (
+    "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\nthe work\n\n"
+    "If you need specific details from before compaction (like exact code snippets, error messages, or content you "
+    f"generated), read the full transcript at: {DEAD_TRANSCRIPT}\n\nNote: the earliest part of the conversation was too large to "
+    "include and is NOT covered by this summary (the full transcript mentioned above still has it). Say so.\n"
+    "Continue the conversation from where it left off."
+)
+
 
 @tool("Bash")
 async def bash(command: str) -> str:

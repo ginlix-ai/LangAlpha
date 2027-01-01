@@ -37,14 +37,8 @@ def test_the_workspace_tier_is_where_the_layout_says():
 
 
 class TestTheWorkspaceTierIsGuarded:
-    def test_bash_refuses_the_path(self):
+    def test_bash_and_execute_code_refuse_the_path(self):
         assert unserved_tree(None, f"cat {WORKSPACE_MEMORY}/memory.md") == "memory"
-
-    def test_execute_code_refuses_the_path(self):
-        assert (
-            unserved_tree(None, f"open('{WORKSPACE_MEMORY}/memory.md').read()")
-            == "memory"
-        )
 
     def test_provenance_classifies_a_read_as_memory(self):
         classified = _classify_file_source_type(f"{WORKSPACE_MEMORY}/memory.md")

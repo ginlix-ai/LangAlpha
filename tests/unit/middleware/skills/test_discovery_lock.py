@@ -1,7 +1,6 @@
 """Tests for lock-aware skill discovery in adiscover_skills().
 
 Verifies that:
-- Cache hits return immediately without downloads.
 - Cache misses use lock entries when available (no SKILL.md download).
 - Cache misses fall back to SKILL.md download when no lock entry exists.
 - A dir with no lock entry is read, and no lock entry is written for it.
@@ -32,22 +31,16 @@ def _make_lock_json(entries: dict) -> str:
     return json.dumps({"version": 1, "skills": entries})
 
 
-def _make_lock_entry(
-    name: str,
-    *,
-    owner: str = "user",
-    description: str = "A test skill",
-    confirmed: bool = True,
-) -> dict:
+def _make_lock_entry(name: str, *, description: str = "A test skill") -> dict:
     """Build a minimal lock entry dict."""
     return {
         "name": name,
         "description": description,
-        "owner": owner,
+        "owner": "user",
         "source": "local",
         "sourceType": "local",
         "computedHash": "sha256:abc123",
-        "confirmed": confirmed,
+        "confirmed": True,
         "license": None,
         "metadata": {},
         "allowed_tools": [],
