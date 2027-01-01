@@ -11,9 +11,9 @@ from src.server.services.brokerage_capabilities import (
     GROUPS,
     CapabilityGroup,
     OrderMode,
-    group_keys_for,
-    order_modes,
+    curated,
 )
+from src.server.services.connector_families import approval_modes
 from src.server.services.egress.naming import fold_tool_name
 from src.server.services.tool_binding import (
     PRESET_COMPUTER_ONLY,
@@ -163,7 +163,7 @@ def test_an_order_tool_is_always_bound_directly(
         preset=preset,
         **({} if approval is None else {"order_approval": approval}),
     )
-    plan = resolve_plan(vendor, group_keys_for(vendor), inputs)
+    plan = resolve_plan(vendor, curated(vendor).group_keys(), inputs)
     resolved = plan.by_tool[tool]
     # ``policy`` whatever the ladder said: the source is what the page reads
     # to decide whether a setting is the user's to change, and this is not.
@@ -313,7 +313,7 @@ def test_a_staged_instruction_is_direct_and_asks_by_default():
     vendor, tool = STAGED_ORDER
     # The staged rung without the live one, so the switch below is the only
     # one asking.
-    granted = [key for key in group_keys_for(vendor) if key != "trading"]
+    granted = [key for key in curated(vendor).group_keys() if key != "trading"]
     plan = resolve_plan(vendor, granted, BindingInputs())
     assert _answer(plan.by_tool[tool]) == ("direct", "policy", True)
     assert tool in _asks(plan) and tool in plan.sandbox_excluded
@@ -334,13 +334,13 @@ def test_ibkr_live_orders_take_the_direct_path_and_ask_beside_its_staged_ones():
     vendor = "ibkr"
     live = {t for t, e in _ORDER_TOOLS[vendor].items() if e.mode is OrderMode.LIVE}
     assert live == {"submit_order", "modify_order", "cancel_order", "answer_order_question"}
-    plan = resolve_plan(vendor, group_keys_for(vendor), BindingInputs())
+    plan = resolve_plan(vendor, curated(vendor).group_keys(), BindingInputs())
     for tool in live:
         assert _answer(plan.by_tool[tool]) == ("direct", "policy", True), tool
         assert tool in plan.sandbox_excluded
     off = resolve_plan(
         vendor,
-        group_keys_for(vendor),
+        curated(vendor).group_keys(),
         BindingInputs(
             order_approval={**UNTOUCHED, "live": False}, trading=TradingPermission.PLAN_FIRST
         ),
@@ -359,11 +359,11 @@ def test_an_untouched_row_asks_for_real_money_and_not_for_paper():
 
 @finance
 def test_only_the_modes_a_vendor_has_are_offered():
-    assert order_modes(MOOMOO) == (OrderMode.LIVE, OrderMode.PAPER)
-    assert order_modes("robinhood") == (OrderMode.LIVE,)
-    assert order_modes("ibkr") == (OrderMode.LIVE, OrderMode.STAGED)
-    assert order_modes("webull") == (OrderMode.STAGED,)
-    assert order_modes(None) == ()
+    assert approval_modes(MOOMOO) == (OrderMode.LIVE, OrderMode.PAPER)
+    assert approval_modes("robinhood") == (OrderMode.LIVE,)
+    assert approval_modes("ibkr") == (OrderMode.LIVE, OrderMode.STAGED)
+    assert approval_modes("webull") == (OrderMode.STAGED,)
+    assert approval_modes(None) == ()
 
 
 @finance
@@ -725,7 +725,7 @@ class TestUnclassifiedAtACuratedVendor:
         plan entirely rather than leaving it a sandbox binding to argue about,
         and the refusal must not call it unclassified: this module's whole
         point is that the two absences do not collapse into one sentence."""
-        plan = resolve_plan("ibkr", group_keys_for("ibkr"), BindingInputs())
+        plan = resolve_plan("ibkr", curated("ibkr").group_keys(), BindingInputs())
         assert "provide_customer_feedback" not in plan.by_tool
         reason = validate_overrides("ibkr", {"provide_customer_feedback": "direct"})
         assert reason and "we classify" not in reason

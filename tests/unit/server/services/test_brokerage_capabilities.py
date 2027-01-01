@@ -21,16 +21,10 @@ from src.server.services.brokerage_capabilities import (
     OrderAction,
     OrderMode,
     OrderTool,
-    denied_tools,
-    effective_capabilities,
-    group_keys_for,
-    group_of_tool,
+    curated,
     groups_for,
-    is_always_denied,
-    order_modes,
     order_tool,
     required_groups,
-    tools_for,
 )
 from src.packs.finance.brokerage_curation import CURATION, UNCURATED
 from src.server.services.brokerage_orders import ibkr, moomoo, robinhood, webull
@@ -78,19 +72,19 @@ def test_curation_covers_exactly_the_shipped_brokerages() -> None:
 
 @pytest.mark.parametrize("vendor", VENDORS)
 def test_granting_everything_is_the_whole_curation(vendor: str) -> None:
-    every = tools_for(vendor, group_keys_for(vendor))
+    every = curated(vendor).tools_for(curated(vendor).group_keys())
     assert every == frozenset().union(*CURATION[vendor].values())
 
 
 @pytest.mark.parametrize("vendor", VENDORS)
 def test_granting_nothing_permits_nothing(vendor: str) -> None:
     """Empty is a real answer, and it is not the same as None."""
-    assert tools_for(vendor, []) == frozenset()
+    assert curated(vendor).tools_for([]) == frozenset()
 
 
 def test_a_server_we_curate_nothing_for_has_no_policy() -> None:
     """None means "not ours to police", which the relay reads as no allowlist."""
-    assert tools_for("some_users_own_server", ["market_data"]) is None
+    assert curated("some_users_own_server").tools_for(["market_data"]) is None
 
 
 def test_a_shipped_brokerage_we_have_not_curated_yet_is_a_policy_with_no_rules(
@@ -127,18 +121,18 @@ def test_a_shipped_brokerage_we_have_not_curated_yet_is_a_policy_with_no_rules(
     )
 
     assert shipped.name not in CURATION
-    assert tools_for(shipped.name, []) == frozenset()
-    assert tools_for(shipped.name, ["market_data", "trading"]) == frozenset()
+    assert curated(shipped.name).tools_for([]) == frozenset()
+    assert curated(shipped.name).tools_for(["market_data", "trading"]) == frozenset()
     # No toggles to offer, which is what keeps the consent dialog away.
-    assert group_keys_for(shipped.name) == ()
+    assert curated(shipped.name).group_keys() == ()
     # And what the gate reads: nothing is classified, so nothing is refused.
     # The affirmative set being empty is why the two must not be swapped there.
-    assert denied_tools(shipped.name, []) == frozenset()
+    assert curated(shipped.name).denied_tools([]) == frozenset()
 
 
 @pytest.mark.parametrize("vendor", sorted(UNCURATED))
 def test_uncurated_tools_are_in_no_group(vendor: str) -> None:
-    every = tools_for(vendor, group_keys_for(vendor))
+    every = curated(vendor).tools_for(curated(vendor).group_keys())
     for tool in UNCURATED[vendor]:
         assert tool not in every
 
@@ -153,16 +147,16 @@ def test_uncurated_tools_are_refused_however_much_is_granted(vendor: str) -> Non
     denied explicitly or the list that exists to block a tool becomes the thing
     that lets it through.
     """
-    everything = denied_tools(vendor, group_keys_for(vendor))
+    everything = curated(vendor).denied_tools(curated(vendor).group_keys())
     for tool in UNCURATED[vendor]:
         assert tool in everything
 
 
 def test_the_two_tools_a_prefix_rule_misfiles() -> None:
     """Both read like reads and are not, which is why curation is by hand."""
-    quotes = tools_for("moomoo", ["market_data"])
+    quotes = curated("moomoo").tools_for(["market_data"])
     assert "quote_modify_user_security" not in quotes
-    assert "quote_modify_user_security" in tools_for("moomoo", ["watchlists"])
+    assert "quote_modify_user_security" in curated("moomoo").tools_for(["watchlists"])
 
     # IBKR's feedback tool submits a message to the broker in the user's name.
     assert "provide_customer_feedback" in UNCURATED["ibkr"]
@@ -172,7 +166,7 @@ def test_a_tool_sits_with_the_objects_it_reads_or_changes() -> None:
     """Saved things are granted as a whole: reading an alert and changing one
     are one switch, and a chart's indicators and drawings go with its layout."""
     for tool in ("get_alert_log", "mark_alerts_read", "update_alert"):
-        assert group_of_tool("robinhood", tool) == "alerts"
+        assert curated("robinhood").group_of_tool(tool) == "alerts"
     for tool in (
         "get_legend_layouts",
         "set_legend_chart_settings",
@@ -180,14 +174,14 @@ def test_a_tool_sits_with_the_objects_it_reads_or_changes() -> None:
         "delete_legend_drawing",
         "update_legend_custom_indicator",
     ):
-        assert group_of_tool("robinhood", tool) == "charts"
+        assert curated("robinhood").group_of_tool(tool) == "charts"
     # A whole combo order in, the margin it would use out: a what-if, which the
     # single-leg capacity read beside it is not.
-    assert group_of_tool("moomoo", "account_combo_trading_info") == "order_preview"
-    assert group_of_tool("moomoo", "account_trading_info") == "account"
+    assert curated("moomoo").group_of_tool("account_combo_trading_info") == "order_preview"
+    assert curated("moomoo").group_of_tool("account_trading_info") == "account"
     # Today's paper orders: ungrouped, it passed a connection that declined
     # paper trading and stayed a sandbox wrapper beside the direct paper reads.
-    assert group_of_tool("moomoo", "sim_trade_order_list") == "paper_trading"
+    assert curated("moomoo").group_of_tool("sim_trade_order_list") == "paper_trading"
 
 
 def test_bank_and_card_activity_is_refused_until_it_is_chosen() -> None:
@@ -199,9 +193,9 @@ def test_bank_and_card_activity_is_refused_until_it_is_chosen() -> None:
         "get_credit_card_account",
         "get_credit_transactions",
     }
-    before = [k for k in group_keys_for("robinhood") if k != "banking"]
-    assert banking <= denied_tools("robinhood", before)
-    assert not banking & denied_tools("robinhood", ["banking"])
+    before = [k for k in curated("robinhood").group_keys() if k != "banking"]
+    assert banking <= curated("robinhood").denied_tools(before)
+    assert not banking & curated("robinhood").denied_tools(["banking"])
     # Off until chosen, with live orders the only other one that is.
     off = [g.key for g in groups_for("robinhood") if not g.default_on]
     assert off == ["banking", "trading"]
@@ -218,25 +212,25 @@ def test_placing_an_order_takes_the_trading_group() -> None:
         # It releases a submit, a modify or a cancel to the market.
         ("ibkr", "answer_order_question"),
     ):
-        without = [k for k in group_keys_for(vendor) if k != "trading"]
-        assert tool not in tools_for(vendor, without)
-        assert tool in tools_for(vendor, ["account", "trading"])
+        without = [k for k in curated(vendor).group_keys() if k != "trading"]
+        assert tool not in curated(vendor).tools_for(without)
+        assert tool in curated(vendor).tools_for(["account", "trading"])
 
 
 def test_a_broker_whose_order_tools_we_hold_back_is_never_asked_about_trading() -> None:
     """Every Webull order tool stages, so the live toggle would grant nothing
     and would read as though it did."""
-    assert "trading" not in group_keys_for("webull")
+    assert "trading" not in curated("webull").group_keys()
 
 
 def test_ibkr_offers_live_orders_beside_its_staged_ones() -> None:
     """IBKR's live tools read back through ``get_order_status``, in account,
     so they file under the gated live rung with account access beside them."""
-    assert {"staged_orders", "trading"} <= set(group_keys_for("ibkr"))
+    assert {"staged_orders", "trading"} <= set(curated("ibkr").group_keys())
     assert required_groups("ibkr", "trading") == ("account",)
     for tool in ("submit_order", "modify_order", "cancel_order", "answer_order_question"):
-        assert group_of_tool("ibkr", tool) == "trading"
-        assert not is_always_denied("ibkr", tool)
+        assert curated("ibkr").group_of_tool(tool) == "trading"
+        assert not curated("ibkr").is_always_denied(tool)
     assert UNCURATED["ibkr"] == ("provide_customer_feedback",)
 
 
@@ -248,8 +242,7 @@ def test_webull_stops_at_staged() -> None:
     publishes is a staged one.
     """
     rungs = {g.key for g in GROUPS if g.rung}
-    assert rungs & set(group_keys_for("webull")) == {"staged_orders"}
-    assert order_modes("webull") == (OrderMode.STAGED,)
+    assert rungs & set(curated("webull").group_keys()) == {"staged_orders"}
 
 
 @pytest.mark.parametrize("vendor", VENDORS)
@@ -259,8 +252,8 @@ def test_a_tool_no_group_names_is_never_denied(vendor: str) -> None:
     Stated against a name the vendor has not published, which is what a tool
     added between our releases looks like to this map.
     """
-    for granted in ([], list(group_keys_for(vendor))):
-        assert "a_tool_the_vendor_added_later" not in denied_tools(vendor, granted)
+    for granted in ([], list(curated(vendor).group_keys())):
+        assert "a_tool_the_vendor_added_later" not in curated(vendor).denied_tools(granted)
 
 
 @pytest.mark.parametrize("vendor", VENDORS)
@@ -270,25 +263,25 @@ def test_denial_is_the_complement_of_the_grant(vendor: str) -> None:
     UNCURATED sits outside that split on purpose: it is in neither the grant nor
     the curation, and is denied regardless, so it is excluded before comparing.
     """
-    curated = frozenset().union(*CURATION[vendor].values())
+    classified = frozenset().union(*CURATION[vendor].values())
     uncurated = frozenset(UNCURATED.get(vendor, ()))
-    for granted in ([], ["market_data"], list(group_keys_for(vendor))):
-        allowed = tools_for(vendor, granted)
-        refused = denied_tools(vendor, granted) - uncurated
+    for granted in ([], ["market_data"], list(curated(vendor).group_keys())):
+        allowed = curated(vendor).tools_for(granted)
+        refused = curated(vendor).denied_tools(granted) - uncurated
         assert allowed & refused == frozenset()
-        assert allowed | refused == curated
+        assert allowed | refused == classified
 
 
 @pytest.mark.parametrize("vendor", VENDORS)
 def test_granting_everything_denies_only_what_we_set_aside(vendor: str) -> None:
-    assert denied_tools(vendor, group_keys_for(vendor)) == frozenset(
+    assert curated(vendor).denied_tools(curated(vendor).group_keys()) == frozenset(
         UNCURATED.get(vendor, ())
     )
 
 
 def test_a_server_we_curate_nothing_for_has_no_denial() -> None:
     """None, not empty: the relay reads it as no policy, same as before."""
-    assert denied_tools("some_users_own_server", ["market_data"]) is None
+    assert curated("some_users_own_server").denied_tools(["market_data"]) is None
 
 
 def test_declining_trading_still_refuses_the_tools_that_place_orders() -> None:
@@ -299,9 +292,9 @@ def test_declining_trading_still_refuses_the_tools_that_place_orders() -> None:
         ("robinhood", "place_crypto_order"),
         ("ibkr", "submit_order"),
     ):
-        without = [k for k in group_keys_for(vendor) if k != "trading"]
-        assert tool in denied_tools(vendor, without)
-        assert tool not in denied_tools(vendor, group_keys_for(vendor))
+        without = [k for k in curated(vendor).group_keys() if k != "trading"]
+        assert tool in curated(vendor).denied_tools(without)
+        assert tool not in curated(vendor).denied_tools(curated(vendor).group_keys())
 
 
 @pytest.mark.parametrize("vendor", ["ibkr", "moomoo", "robinhood"])
@@ -312,11 +305,11 @@ def test_live_orders_stored_without_account_access_are_not_in_force(
     order tools are refused, and account access stays declined."""
     stored = ["market_data", "trading"]
 
-    assert effective_capabilities(vendor, stored) == ("market_data",)
-    denied = denied_tools(vendor, stored)
+    assert curated(vendor).effective_capabilities(stored) == ("market_data",)
+    denied = curated(vendor).denied_tools(stored)
     assert set(CURATION[vendor]["trading"]) <= denied
     assert set(CURATION[vendor]["account"]) <= denied
-    assert effective_capabilities(vendor, ["trading", "account"]) == (
+    assert curated(vendor).effective_capabilities(["trading", "account"]) == (
         "trading",
         "account",
     )
@@ -339,11 +332,11 @@ def test_the_catalog_annotation_reads_a_name_the_way_the_relay_does() -> None:
     while the detail view still reported it as unclassified, which the client
     draws as callable.
     """
-    assert group_of_tool("moomoo", " Trading_Order_Place ") == "trading"
-    assert is_always_denied("ibkr", "Provide_Customer_Feedback\u00a0") is True
+    assert curated("moomoo").group_of_tool(" Trading_Order_Place ") == "trading"
+    assert curated("ibkr").is_always_denied("Provide_Customer_Feedback\u00a0") is True
     # Folding widens what matches; it must not invent a match.
-    assert group_of_tool("moomoo", "trading_order_place_v2") is None
-    assert is_always_denied("ibkr", "provide_customer_feedback_v2") is False
+    assert curated("moomoo").group_of_tool("trading_order_place_v2") is None
+    assert curated("ibkr").is_always_denied("provide_customer_feedback_v2") is False
 
 
 def test_a_groups_default_path_is_always_one_it_allows() -> None:
@@ -380,11 +373,11 @@ def test_every_order_tool_is_curated_under_a_rung(vendor: str) -> None:
     on the row and the switch in the consent dialog would read as an ordinary
     read while the tool moves money.
     """
-    curated = CURATION[vendor]
+    classified = CURATION[vendor]
     for tool in _ORDER_TOOLS[vendor]:
-        key = group_of_tool(vendor, tool)
+        key = curated(vendor).group_of_tool(tool)
         assert key is not None, f"{vendor}.{tool} is in no capability group"
-        assert tool in curated[key]
+        assert tool in classified[key]
         assert _BY_KEY[key].rung, f"{vendor}.{tool} is filed under {key!r}"
 
 
@@ -433,10 +426,10 @@ def test_no_grant_passes_an_order_it_cannot_settle(vendor: str) -> None:
     grant, so a grant that passes an order tool must pass the read that settles
     it, or the attempt stays unsettled for good. Every subset is checked, not
     only those the consent write accepts, because older stored grants remain."""
-    keys = group_keys_for(vendor)
+    keys = curated(vendor).group_keys()
     for size in range(len(keys) + 1):
         for granted in combinations(keys, size):
-            denied = denied_tools(vendor, granted)
+            denied = curated(vendor).denied_tools(granted)
             for tool, entry in _ORDER_TOOLS[vendor].items():
                 for read in _status_reads(vendor, tool, entry):
                     assert tool in denied or read not in denied, (
@@ -458,8 +451,8 @@ def test_robinhood_advanced_orders_and_approvals_are_gated_orders():
         OrderAction.CANCEL, OrderMode.LIVE
     )
     for tool in ("place_advanced_order", "cancel_advanced_order", "decline_trade_approval"):
-        assert group_of_tool("robinhood", tool) == "trading"
-        assert not is_always_denied("robinhood", tool)
+        assert curated("robinhood").group_of_tool(tool) == "trading"
+        assert not curated("robinhood").is_always_denied(tool)
     for tool in ("get_advanced_orders", "get_trade_approvals", "get_trade_approval_setting"):
-        assert group_of_tool("robinhood", tool) == "account"
-    assert group_of_tool("robinhood", "review_advanced_order") == "order_preview"
+        assert curated("robinhood").group_of_tool(tool) == "account"
+    assert curated("robinhood").group_of_tool("review_advanced_order") == "order_preview"

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.config.models import McpDescriptionsConfig
-from src.server.services.brokerage_capabilities import group_keys_for
+from src.server.services.brokerage_capabilities import curated
 from src.server.services.brokerages import brokerage_by_name
 from src.server.services.mcp_descriptions import jobs, worker
 from src.server.services.mcp_descriptions.keys import Scope, dial_identity, server_digest
@@ -23,7 +23,7 @@ WEBULL = brokerage_by_name("webull").url
 MINE = "https://mcp.example.com/mcp"
 #: A brokerage's shared description and the tools its grant refuses are finance's.
 finance = pytest.mark.pack("finance")
-EVERY_GROUP = Scope.at_brokerage("webull", group_keys_for("webull"))
+EVERY_GROUP = Scope.at_brokerage("webull", curated("webull").group_keys())
 
 
 class FakeDB:
@@ -57,7 +57,7 @@ class FakeDB:
             connection = {"server_url": WEBULL, "granted_capabilities": granted}
             return {"user_id": user_id, "name": "webull", "url": WEBULL, "connection": connection}
 
-        return [row("u1", list(group_keys_for("webull"))), row("u2", ["market_data"])]
+        return [row("u1", list(curated("webull").group_keys())), row("u2", ["market_data"])]
 
 
 class FakeLLM:

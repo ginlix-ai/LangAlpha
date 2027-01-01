@@ -62,7 +62,6 @@ Keys are facts and the words for them belong to the client, the same contract
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -420,120 +419,15 @@ def groups_for(brokerage: str | None) -> tuple[CapabilityGroup, ...]:
     return tuple(_BY_KEY[g.key] for g in curated(brokerage).groups_for())
 
 
-def group_keys_for(brokerage: str | None) -> tuple[str, ...]:
-    """Every group key a brokerage offers, in display order."""
-    return curated(brokerage).group_keys()
-
-
 def required_groups(brokerage: str | None, key: str) -> tuple[str, ...]:
     """The groups this brokerage must also grant for ``key`` to be in force."""
     return curated(brokerage).required_groups(key)
-
-
-def effective_capabilities(
-    brokerage: str | None, granted: Iterable[str]
-) -> tuple[str, ...]:
-    """The granted groups in force: each one whose requirements are granted too.
-
-    A stored grant of live orders without account access, written before the
-    two were linked, reads as no live orders rather than as account access
-    nobody chose; the user reconnects to change it.
-    """
-    return curated(brokerage).effective_capabilities(granted)
-
-
-def tools_for(brokerage: str | None, granted: Iterable[str]) -> frozenset[str] | None:
-    """The tools a grant of these groups permits, or None if we curate no policy.
-
-    **Not the gate**, which reads ``denied_tools``: reaching for this at a
-    gate would refuse every tool a vendor publishes between our releases.
-    """
-    return curated(brokerage).tools_for(granted)
-
-
-def denied_tools(brokerage: str | None, granted: Iterable[str]) -> frozenset[str] | None:
-    """The curated tools this grant refuses. What enforcement actually reads.
-
-    Every other harness a user could connect these brokers to grants the
-    whole tool list, and a connector that silently stops working when the
-    vendor ships an update is a worse failure than one carrying a tool we have
-    not classified yet, so a tool in no group passes. ``UNCURATED`` is the
-    other kind of absence, read and refused at every grant.
-    """
-    return curated(brokerage).denied_tools(granted)
-
-
-def group_of_tool(brokerage: str | None, tool: str) -> str | None:
-    """The group a tool belongs to, or None if no group names it.
-
-    None does not say whether the tool is reachable: an ``UNCURATED`` tool is
-    refused at every grant, one we never classified passes at every grant, and
-    the detail view once labelled both unreachable. Ask
-    :func:`is_always_denied`.
-    """
-    return curated(brokerage).group_of_tool(tool)
-
-
-def group_for_tool(brokerage: str | None, tool: str) -> CapabilityGroup | None:
-    """The group itself, for a caller that reads what it says rather than its name.
-
-    Same lookup and same folding as :func:`group_of_tool`; the split is only that
-    a key is what a JSON payload carries and the group is what a policy reads.
-    """
-    key = group_of_tool(brokerage, tool)
-    return _BY_KEY.get(key) if key is not None else None
-
-
-def trading_rule_withholds(brokerage: str | None, tool: str) -> bool:
-    """Whether the ``trading`` policy rule withholds this tool.
-
-    Every tool of a known brokerage (a server whose address
-    :func:`vendor_for_url` matches to a shipped one) except those classified
-    into a group that places no live order. Unlike :func:`denied_tools`, a
-    tool nobody classified is withheld here: one a vendor adds between
-    releases may well place orders, and a restriction is not lifted by our
-    not knowing.
-    """
-    return curated(brokerage).rule_withholds(tool)
 
 
 def order_tool(brokerage: str | None, tool: str) -> OrderTool | None:
     """The order this tool mutates, or None if it mutates none.
 
     The predicate the binder, the gate and the stamp all read, so "is this an
-    order" is answered once. Folded for the reason :func:`group_of_tool` gives.
+    order" is answered once. Folded for the reason ``Curated.group_of_tool`` gives.
     """
     return curated(brokerage).governed_action(tool)  # type: ignore[return-value]
-
-
-def order_modes(brokerage: str | None) -> tuple[OrderMode, ...]:
-    """The order modes this brokerage actually has, in declaration order.
-
-    What the connection's approval switches are offered for: moomoo has live
-    and paper, robinhood live, IBKR live and staged, and Webull staged.
-    """
-    policy = curation(brokerage)
-    if not policy:
-        return ()
-    modes = {t.mode for t in policy.actions.values()}
-    return tuple(m for m in OrderMode if m in modes)
-
-
-def curates(brokerage: str | None) -> bool:
-    """Whether we hold a capability map for this brokerage at all.
-
-    The difference between a tool nobody classified at a vendor we curate,
-    which stays in the sandbox, and one on a server we have no map for, which
-    the row is free to bind however it likes.
-    """
-    return curated(brokerage).curates()
-
-
-def is_always_denied(brokerage: str | None, tool: str) -> bool:
-    """Whether a tool is refused whatever the user granted.
-
-    True only for ``UNCURATED``: a tool we read and deliberately put in no
-    group. A tool we simply have not classified is not one of these, and saying
-    so is the difference between describing the policy and inverting it.
-    """
-    return curated(brokerage).is_always_denied(tool)

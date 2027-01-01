@@ -14,7 +14,7 @@ from tests.unit.server.policy_standing import standing_under
 from src.config.models import PolicyLayer
 from src.server.services.brokerage_capabilities import (
     LIVE_ORDER_GROUPS,
-    trading_rule_withholds,
+    curated,
 )
 from src.server.services.egress import direct_tools
 from src.server.services.egress.errors import RelayError, RelayRejection
@@ -57,7 +57,7 @@ async def test_the_withheld_groups_are_the_live_order_tools():
         ("robinhood", "decline_trade_approval"),
         ("ibkr", "answer_order_question"),
     ):
-        assert trading_rule_withholds(vendor, tool), tool
+        assert curated(vendor).rule_withholds(tool), tool
     for vendor, tool in (
         ("moomoo", "sim_trade_input_order"),
         ("robinhood", "review_equity_order"),
@@ -65,17 +65,17 @@ async def test_the_withheld_groups_are_the_live_order_tools():
         ("webull", "place_stock_instruction"),
         ("moomoo", "account_funds"),
     ):
-        assert not trading_rule_withholds(vendor, tool), tool
+        assert not curated(vendor).rule_withholds(tool), tool
 
 
 async def test_a_tool_no_group_classifies_at_a_known_brokerage_is_withheld():
     """A tool a broker adds after our classification may place orders, so the
     rule holds it until it is classified into a group known to place none.
     A server that is not a known brokerage carries no orders the rule sees."""
-    assert trading_rule_withholds("moomoo", "a_tool_added_later")
-    assert trading_rule_withholds("ibkr", "provide_customer_feedback")  # UNCURATED
-    assert not trading_rule_withholds(None, "place_order")
-    assert not trading_rule_withholds("not_a_brokerage", "place_order")
+    assert curated("moomoo").rule_withholds("a_tool_added_later")
+    assert curated("ibkr").rule_withholds("provide_customer_feedback")  # UNCURATED
+    assert not curated(None).rule_withholds("place_order")
+    assert not curated("not_a_brokerage").rule_withholds("place_order")
 
 
 async def test_the_rule_merges_strictly_and_is_reported():
