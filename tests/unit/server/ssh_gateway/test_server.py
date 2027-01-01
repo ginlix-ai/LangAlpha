@@ -38,6 +38,8 @@ from tests.unit.server.ssh_gateway.gateway_fakes import (
     _settled,
     _serve,
     _serving,
+    _gateway,
+    _login,
     _machines_address,
     _stranger,
     _liveness,
@@ -307,14 +309,6 @@ class TestWhichAddressTakesWhichLogin:
     machines' address, so a copy of the dialer key is no use from outside;
     without one, one address takes both."""
 
-    @pytest.fixture
-    def keys(self, tunnels: _TunnelsDb):
-        dialer, machine = (generate_client_key(c) for c in ("dialer", "machine"))
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": machine.public_key}
-        }
-        return dialer, machine
-
     @staticmethod
     async def _accepted(login: Login, username: str, public_key: str) -> bool:
         await login.begin_auth(username)
@@ -347,11 +341,8 @@ class TestWhichAddressTakesWhichLogin:
         )
 
 
-class TestWhatALoginMayHold:
-    """Anyone may attempt a login and a tunnel's key may open many, so each
-    is bounded: a cap on connections not logged in yet, one lookup per
-    connection, a share of the pool for lookups, a few logins per tunnel,
-    and none left open without a forward."""
+class _MachineKeyAsGenerated:
+    """``machine`` as the pair it was generated as, not the imported key."""
 
     @pytest.fixture
     def machine(self, tunnels: _TunnelsDb):
@@ -360,6 +351,13 @@ class TestWhatALoginMayHold:
             TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}
         }
         return key
+
+
+class TestWhatALoginMayHold(_MachineKeyAsGenerated):
+    """Anyone may attempt a login and a tunnel's key may open many, so each
+    is bounded: a cap on connections not logged in yet, one lookup per
+    connection, a share of the pool for lookups, a few logins per tunnel,
+    and none left open without a forward."""
 
     @staticmethod
     async def _logged_in(gateway: Gateway) -> tuple[Login, _Conn]:
@@ -854,18 +852,10 @@ class TestEncryptionKeyAtStart:
         assert "publicly known" in caplog.text
 
 
-class TestSupersede:
+class TestSupersede(_MachineKeyAsGenerated):
     """A machine that paired again logs in with its old tunnel's key one last
     time and runs ``supersede``, and a dial to that tunnel then says the
     machine paired elsewhere instead of that it is not connected."""
-
-    @pytest.fixture
-    def machine(self, tunnels: _TunnelsDb):
-        key = generate_client_key("machine")
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}
-        }
-        return key
 
     @asynccontextmanager
     async def _machine_login(self, key):
@@ -1018,14 +1008,6 @@ class TestWhyALoginEnded:
     as a machine's clean disconnect."""
 
     @pytest.fixture
-    def machine(self, tunnels: _TunnelsDb) -> asyncssh.SSHKey:
-        key = generate_client_key("machine")
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}
-        }
-        return asyncssh.import_private_key(key.private_key)
-
-    @pytest.fixture
     def events(self, monkeypatch: pytest.MonkeyPatch) -> list[dict]:
         seen: list[dict] = []
 
@@ -1038,38 +1020,10 @@ class TestWhyALoginEnded:
         monkeypatch.setattr(endings, "write_event", write_event)
         return seen
 
-    @asynccontextmanager
-    async def _gateway(self):
-        gateway = Gateway(object())  # type: ignore[arg-type]
-        async with _serving(gateway):
-            acceptor = await gateway._listen(
-                asyncssh.generate_private_key("ssh-ed25519"),
-                GatewayAddress("127.0.0.1", 0),
-                KEX,
-                dialer=False,
-            )
-            try:
-                yield gateway, acceptor.get_port()
-            finally:
-                acceptor.close()
-
-    @staticmethod
-    async def _login(port: int, key: asyncssh.SSHKey) -> asyncssh.SSHClientConnection:
-        return await asyncssh.connect(
-            "127.0.0.1",
-            port,
-            username=TUNNEL,
-            known_hosts=None,
-            client_keys=[key],
-            agent_path=None,
-            config=None,
-            connect_timeout=5,
-        )
-
     async def _forwarding(
         self, gateway: Gateway, port: int, key: asyncssh.SSHKey
     ) -> asyncssh.SSHClientConnection:
-        conn = await self._login(port, key)
+        conn = await _login(port, key)
         await conn.create_server(lambda *_: _Session(), "langalpha", 22)
         await asyncio.wait_for(
             _until(lambda: any(f.ready for f in gateway._forwards.get(TUNNEL, ()))), 2
@@ -1089,7 +1043,7 @@ class TestWhyALoginEnded:
     async def test_a_clean_disconnect_is_the_machines_close(
         self, tunnels, machine, events
     ):
-        async with self._gateway() as (gateway, port):
+        async with _gateway() as (gateway, port):
             conn = await self._forwarding(gateway, port, machine)
             conn.close()
 
@@ -1105,7 +1059,7 @@ class TestWhyALoginEnded:
     async def test_a_connection_cut_without_a_disconnect_is_dropped(
         self, tunnels, machine, events
     ):
-        async with self._gateway() as (gateway, port):
+        async with _gateway() as (gateway, port):
             conn = await self._forwarding(gateway, port, machine)
             conn._transport.abort()
 
@@ -1120,7 +1074,7 @@ class TestWhyALoginEnded:
         self, tunnels, machine, events, monkeypatch
     ):
         monkeypatch.setattr(server, "KEEPALIVE_INTERVAL_S", 0.05)
-        async with self._gateway() as (gateway, port):
+        async with _gateway() as (gateway, port):
             conn = await self._forwarding(gateway, port, machine)
             conn._transport.pause_reading()
 
@@ -1135,9 +1089,9 @@ class TestWhyALoginEnded:
         self, tunnels, machine, events, monkeypatch
     ):
         monkeypatch.setattr(server, "MAX_CONNECTIONS_PER_TUNNEL", 1)
-        async with self._gateway() as (gateway, port):
+        async with _gateway() as (gateway, port):
             await self._forwarding(gateway, port, machine)
-            async with await self._login(port, machine):
+            async with await _login(port, machine):
                 ended = await self._until_disconnected(events)
 
         assert ended["cause"] == Ending.EVICTED
@@ -1147,9 +1101,9 @@ class TestWhyALoginEnded:
     async def test_a_tunnel_closed_after_its_machine_paired_again_was_superseded(
         self, tunnels, machine, events
     ):
-        async with self._gateway() as (gateway, port):
+        async with _gateway() as (gateway, port):
             conn = await self._forwarding(gateway, port, machine)
-            async with await self._login(port, machine) as other:
+            async with await _login(port, machine) as other:
                 assert (await other.run("supersede")).exit_status == 0
             conn.close()
 
@@ -1168,7 +1122,7 @@ class TestWhyALoginEnded:
             return set()
 
         monkeypatch.setattr(tunnels, "gateway_beat", gateway_beat)
-        async with self._gateway() as (gateway, port):
+        async with _gateway() as (gateway, port):
             await self._forwarding(gateway, port, machine)
 
             assert (await self._until_disconnected(events))["cause"] == (
@@ -1180,7 +1134,7 @@ class TestWhyALoginEnded:
     async def test_a_gateway_that_stops_ends_each_tunnel_with_its_cause(
         self, tunnels, machine, events
     ):
-        async with self._gateway() as (gateway, port):
+        async with _gateway() as (gateway, port):
             await self._forwarding(gateway, port, machine)
 
         assert self._disconnects(events) == [

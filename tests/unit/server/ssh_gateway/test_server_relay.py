@@ -18,11 +18,9 @@ from src.server.ssh_gateway.server import Gateway
 from tests.unit.server.ssh_gateway.gateway_fakes import (
     TUNNEL,
     KEX,
-    _TunnelsDb,
     _Conn,
     _serving,
     _Session,
-    _Speaker,
     _Channel,
     _Sshd,
     sessions_lost,
@@ -94,7 +92,7 @@ class TestTheMachineSpeaksFirst:
         }
         machine = TestMachinesOverSSH()
         async with machine._tunnel(
-            asyncssh.import_private_key(key.private_key), lambda h, p: _Speaker()
+            asyncssh.import_private_key(key.private_key), lambda h, p: _Sshd()
         ) as (gateway, _conn):
             worker_end = await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
             # The banner lands with nobody joined yet, held by the machine's end.
@@ -148,14 +146,6 @@ class TestARelayEndToEnd:
     as the dialer and opens a channel to the tunnel, the machine answers it
     through its ``-R`` forward. Pins the relay to asyncssh's real channel
     order, so an upgrade that changes it fails here rather than in a login."""
-
-    @pytest.fixture
-    def keys(self, tunnels: _TunnelsDb):
-        dialer, machine = (generate_client_key(c) for c in ("dialer", "machine"))
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": machine.public_key}
-        }
-        return dialer, machine
 
     @asynccontextmanager
     async def _relay(self, keys, session_factory):
@@ -352,14 +342,6 @@ class TestARelayEndToEnd:
 class TestMachinesOverSSH:
     """The same over a real machine login, as the helper makes it."""
 
-    @pytest.fixture
-    def machine_key(self, tunnels: _TunnelsDb) -> asyncssh.SSHKey:
-        key = generate_client_key("machine")
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}
-        }
-        return asyncssh.import_private_key(key.private_key)
-
     @asynccontextmanager
     async def _tunnel(self, key: asyncssh.SSHKey, session_factory):
         gateway = Gateway(object())  # type: ignore[arg-type]
@@ -396,7 +378,7 @@ class TestMachinesOverSSH:
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
     async def test_a_late_answer_keeps_the_tunnel_and_its_channel_is_closed(
-        self, tunnels, machine_key, monkeypatch
+        self, tunnels, machine, monkeypatch
     ):
         monkeypatch.setattr(relay, "GATEWAY_CHANNEL_OPEN_TIMEOUT_S", 0.1)
         answer, sessions = asyncio.Event(), []
@@ -406,7 +388,7 @@ class TestMachinesOverSSH:
             sessions.append(_Session())
             return sessions[-1]
 
-        async with self._tunnel(machine_key, accept) as (gateway, conn):
+        async with self._tunnel(machine, accept) as (gateway, conn):
             with pytest.raises(asyncssh.ChannelOpenError) as raised:
                 await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
             assert raised.value.reason == relay.GATEWAY_NO_ANSWER
@@ -420,14 +402,14 @@ class TestMachinesOverSSH:
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
     async def test_a_machine_that_answers_nothing_is_dropped_by_keepalives(
-        self, tunnels, machine_key, monkeypatch
+        self, tunnels, machine, monkeypatch
     ):
         monkeypatch.setattr(server, "KEEPALIVE_INTERVAL_S", 0.05)
 
         async def accept(orig_host: str, orig_port: int) -> _Session:
             return _Session()
 
-        async with self._tunnel(machine_key, accept) as (gateway, conn):
+        async with self._tunnel(machine, accept) as (gateway, conn):
             assert TUNNEL in gateway._forwards
             conn._transport.pause_reading()  # asleep: TCP up, nothing answered
 
@@ -437,7 +419,7 @@ class TestMachinesOverSSH:
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
     async def test_a_machine_busy_sending_outlives_its_unanswered_keepalives(
-        self, tunnels, machine_key, monkeypatch
+        self, tunnels, machine, monkeypatch
     ):
         """Its keepalive replies queue behind its data, and the data is
         proof enough that it is there.
@@ -452,7 +434,7 @@ class TestMachinesOverSSH:
         async def accept(orig_host: str, orig_port: int) -> _Session:
             return _Session()
 
-        async with self._tunnel(machine_key, accept) as (gateway, conn):
+        async with self._tunnel(machine, accept) as (gateway, conn):
             machine_end = gateway._forwards[TUNNEL][-1].conn
             clock = _KeepaliveClock(machine_end, monkeypatch)
             conn._process_keepalive_at_openssh_dot_com_global_request = lambda packet: (

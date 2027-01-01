@@ -165,6 +165,35 @@ async def _machines_address():
         acceptor.close()
 
 
+@asynccontextmanager
+async def _gateway():
+    gateway = Gateway(object())  # type: ignore[arg-type]
+    async with _serving(gateway):
+        acceptor = await gateway._listen(
+            asyncssh.generate_private_key("ssh-ed25519"),
+            GatewayAddress("127.0.0.1", 0),
+            KEX,
+            dialer=False,
+        )
+        try:
+            yield gateway, acceptor.get_port()
+        finally:
+            acceptor.close()
+
+
+async def _login(port: int, key: asyncssh.SSHKey) -> asyncssh.SSHClientConnection:
+    return await asyncssh.connect(
+        "127.0.0.1",
+        port,
+        username=TUNNEL,
+        known_hosts=None,
+        client_keys=[key],
+        agent_path=None,
+        config=None,
+        connect_timeout=5,
+    )
+
+
 async def _stranger(port: int, **options: object) -> None:
     conn = await asyncssh.connect(
         "127.0.0.1",
@@ -192,13 +221,6 @@ class _Session(asyncssh.SSHTCPSession):
 
     def connection_lost(self, exc: Exception | None) -> None:
         self.lost.set()
-
-
-class _Speaker(asyncssh.SSHTCPSession):
-    """A machine's sshd: it speaks first, the moment its channel opens."""
-
-    def connection_made(self, chan) -> None:
-        chan.write(b"SSH-2.0-machine\r\n")
 
 
 class _Channel:
