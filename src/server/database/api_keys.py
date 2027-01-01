@@ -66,12 +66,6 @@ async def key_writes(user_id: str) -> AsyncIterator[Any]:
 
 
 async def set_byok_enabled(user_id: str, enabled: bool, conn=None) -> bool:
-    """
-    Set the global BYOK toggle on the users table.
-
-    Returns:
-        The new byok_enabled value.
-    """
     async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -86,9 +80,6 @@ async def set_byok_enabled(user_id: str, enabled: bool, conn=None) -> bool:
 async def upsert_api_key(
     user_id: str, provider: str, api_key: str, base_url: str | None = None, conn=None
 ) -> None:
-    """
-    Insert or update a single provider key (encrypted) and optional base_url.
-    """
     enc_key = _get_encryption_key()
     async with get_db_connection(conn) as conn:
         async with conn.cursor() as cur:
@@ -107,9 +98,6 @@ async def upsert_api_key(
 
 
 async def delete_api_key(user_id: str, provider: str, conn=None) -> None:
-    """
-    Remove one provider key.
-    """
     async with get_db_connection(conn) as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -241,22 +229,7 @@ async def get_byok_config_for_provider(
     Returns {"api_key": str, "base_url": str | None} otherwise.
     Saves a round-trip vs calling is_byok_active() + get_key_for_provider() separately.
     """
-    enc_key = _get_encryption_key()
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT pgp_sym_decrypt(k.api_key, %s) AS api_key, k.base_url
-                FROM user_api_keys k
-                JOIN users u ON u.user_id = k.user_id
-                WHERE k.user_id = %s AND k.provider = %s AND u.byok_enabled = TRUE
-                """,
-                (enc_key, user_id, provider),
-            )
-            row = await cur.fetchone()
-            if not row:
-                return None
-            return {"api_key": row["api_key"], "base_url": row["base_url"]}
+    return (await get_byok_configs_for_providers(user_id, [provider])).get(provider)
 
 
 async def get_byok_configs_for_providers(

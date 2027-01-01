@@ -69,6 +69,8 @@ def projection_sources() -> list[Path]:
             _SRC / "harness/agent/wire.py",
             _SRC / "server/contracts/run_times.py",
             _SRC / "server/contracts/turn_kinds.py",
+            # The run metadata turn_kinds.py tells a report-back by.
+            _SRC / "server/contracts/handoff_keys.py",
             _SRC / "llms/content_utils.py",
             _SRC / "llms/reply_end.py",
             _SRC / "llms/token_counter.py",

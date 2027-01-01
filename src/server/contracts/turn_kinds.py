@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal, Optional, get_args
 
+from src.server.contracts.handoff_keys import report_back_thread_of
+
 # A report-back posts as ``system``; a wake as its hook's type.
 NOTIFICATION_QUERY_TYPES = frozenset({"system", "market_target", "wakeup"})
 
@@ -106,13 +108,7 @@ def classify_origin(run_meta: Mapping[str, Any], query_type: Optional[str]) -> R
     (``carried_pair``) though the user sent it."""
     if run_meta.get("automation_id"):
         return "automation"
-    if query_type == "system" or (
-        query_type is None
-        and (
-            run_meta.get("report_back_analyst_thread_id")
-            or run_meta.get("report_back_ptc_thread_id")
-        )
-    ):
+    if query_type == "system" or (query_type is None and report_back_thread_of(run_meta)):
         return "report"
     if query_type in WAKE_QUERY_TYPES:
         return query_type
