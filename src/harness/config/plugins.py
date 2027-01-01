@@ -222,7 +222,8 @@ class Bundle:
     @property
     def package(self) -> str | None:
         """The name the manifest gives, which a pack and the API know the
-        bundle by; None when it gives none."""
+        bundle by; None when it gives none. Not the folder's, so moving the
+        files never detaches a user's disable from the package it names."""
         name = self.manifest.get("name")
         return name if isinstance(name, str) and name else None
 

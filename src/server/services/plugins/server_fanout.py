@@ -44,6 +44,8 @@ logger = logging.getLogger(__name__)
 # is the trade the shared gate makes for never opening more sockets than it.
 MAX_PROBED_ENTRIES = 32
 
+SERVER_EXISTS_REASON = "a server with this name already exists; left untouched"
+
 
 @dataclass(frozen=True)
 class _SseProbe:
@@ -187,9 +189,7 @@ async def fan_out_servers(
             user_id,
             existing_names={r["name"] for r in await list_catalog_servers(user_id)},
             persist=persist,
-            exists_message=(
-                "a server with this name already exists; left untouched"
-            ),
+            exists_message=SERVER_EXISTS_REASON,
             # Checked all together before the fan-out lock was taken.
             check=None,
         ),

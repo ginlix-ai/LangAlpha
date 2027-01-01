@@ -34,18 +34,6 @@ logger = logging.getLogger(__name__)
 SOURCE_TYPE = "bundled"
 
 
-def _name(bundle: Bundle) -> str | None:
-    """The name a bundle is known by everywhere off disk.
-
-    The manifest's, not the directory's. The directory is where the files sit;
-    the manifest is what the package calls itself, and it is the name the API
-    answers to. They agree in the tree today, and reading one here keeps a
-    rename of the other from quietly detaching a user's disable, or a mark,
-    from the package it names.
-    """
-    return bundle.package
-
-
 def _text(value: object) -> str | None:
     """A manifest field the wire model types as a string, or None.
 
@@ -167,7 +155,7 @@ def _bundled_agent_plans(
         return ()  # no manifest needs reading without the folder
     out: list[tuple[str, AgentPlan]] = []
     for bundle in bundles():
-        name = _name(bundle)
+        name = bundle.package
         if name is None:
             continue
         out += [(name, plan) for plan in _agent_plans(bundle) if plan.skip_code is None]
@@ -253,7 +241,7 @@ def component_owners() -> ComponentOwners:
     unreadable: set[str] = set()
     anonymous = False
     for bundle in bundles():
-        owner = _name(bundle)
+        owner = bundle.package
         if owner is None:
             anonymous = anonymous or not bundle.readable
             continue
@@ -345,7 +333,7 @@ def _info(
     withheld: Mapping[str, Collection[str]] = MappingProxyType({}),
 ) -> PluginInfo | None:
     manifest: dict[str, Any] = bundle.manifest
-    name = _name(bundle)
+    name = bundle.package
     if name is None:
         logger.warning("bundled plugin: %s has no usable name", bundle.path)
         return None
@@ -414,7 +402,7 @@ def server_icon_source(name: str, server: str) -> str | None:
     """The mark a server bundle ``name`` ships wears: its own ``icon``, else
     the bundle's. None for ours, which the frontend draws itself."""
     for bundle in bundles():
-        if _name(bundle) == name:
+        if bundle.package == name:
             servers = bundle.namespace.get("servers")
             meta = servers.get(server) if isinstance(servers, dict) else None
             icon = meta.get("icon") if isinstance(meta, dict) else None
@@ -426,4 +414,4 @@ def bundled_names() -> frozenset[str]:
     """Every bundle this build ships, by the name the API answers to,
     including those of the packs this deployment does not run: the name is
     the pack's to take back when it runs."""
-    return frozenset(n for b in bundles_on_disk() if (n := _name(b)) is not None)
+    return frozenset(n for b in bundles_on_disk() if (n := b.package) is not None)

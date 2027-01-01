@@ -98,7 +98,7 @@ async def store_skill_archive(
     return None, canonical_zip, None
 
 
-_EXISTS_REASON = "a skill with this name already exists; left untouched"
+SKILL_EXISTS_REASON = "a skill with this name already exists; left untouched"
 _CAP_REASON = (
     f"you already have {MAX_SKILLS_PER_USER} skills, the per-account limit; "
     "delete one and update the plugin to install the rest"
@@ -166,7 +166,7 @@ async def _prepare(
             code="reserved_name",
         )
     if validated.name in account_names:
-        return _Rejected("exists", _EXISTS_REASON, name=validated.name)
+        return _Rejected("exists", SKILL_EXISTS_REASON, name=validated.name)
     # The name is itself a live trigger; per-skill skip on conflict — a
     # plugin install must never 409 whole over one contested trigger.
     try:
@@ -313,7 +313,7 @@ async def fan_out_skills(
             await drop_archive_if_unused(user_id, outcome.archive_key)
             report.components.append(
                 ComponentResult.of(
-                    plan, "exists", name=validated.name, reason=_EXISTS_REASON
+                    plan, "exists", name=validated.name, reason=SKILL_EXISTS_REASON
                 )
             )
             continue
