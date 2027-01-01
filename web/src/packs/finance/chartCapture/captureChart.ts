@@ -17,13 +17,26 @@ export interface ChartCapture {
  */
 type Describe = () => string;
 
+/** When a picture the server asked for stops waiting for panels. The server gives up after 8 seconds, with drawing and sending still to come. */
+const ASKED_MS = 6000;
+/** What a panel gets after a paint that ends late: an answer already on its way. */
+const PANEL_GRACE_MS = 250;
+
 // The installed panels paint their own content inside opaque-origin frames.
 // Accept only a raster image from the frame asked, never markup from it.
-function panelImage(frame: HTMLIFrameElement): Promise<HTMLImageElement | null> {
+// Its time runs from `painted`: painting the page holds up the thread the answer arrives on.
+function panelImage(frame: HTMLIFrameElement, painted: Promise<unknown>, deadline: number): Promise<HTMLImageElement | null> {
   return new Promise(resolve => {
     const id = randomUUID();
-    const timer = window.setTimeout(() => finish(null), PANEL_CAPTURE_MS);
+    let timer = 0;
+    let finished = false;
+    painted.then(() => {
+      if (finished) return;
+      const wait = Math.max(PANEL_GRACE_MS, Math.min(PANEL_CAPTURE_MS, deadline - performance.now()));
+      timer = window.setTimeout(() => finish(null), wait);
+    }, () => finish(null));
     function finish(image: HTMLImageElement | null) {
+      finished = true;
       window.clearTimeout(timer);
       window.removeEventListener('message', receive);
       resolve(image);
@@ -78,8 +91,13 @@ async function paint(root: HTMLElement, options: Parameters<typeof html2canvas>[
  * It is of one instant. html2canvas copies the page and its canvases before it
  * first waits, and a panel answers its messages in order, so what the user does
  * next reaches neither.
+ *
+ * `deadline`, on the clock of `performance.now`, is when the picture is wanted:
+ * a panel still silent near it is left out.
  */
-export async function captureChart(root: HTMLElement, describe: Describe = () => layoutReport(root), retry = true): Promise<ChartCapture> {
+export async function captureChart(
+  root: HTMLElement, describe: Describe = () => layoutReport(root), deadline = Infinity, retry = true,
+): Promise<ChartCapture> {
   const shown = root.closest<HTMLElement>('.market-chart-container') ?? root;
   const scale = Math.min(window.devicePixelRatio || 1, 2);
   await settled();
@@ -95,51 +113,54 @@ export async function captureChart(root: HTMLElement, describe: Describe = () =>
   const header = Array.from(root.querySelectorAll('.layout-pane header'), el => el.getBoundingClientRect())
     .find(rect => rect.top >= bounds.top && rect.bottom <= bounds.bottom);
   let report = describe();
-  const [canvas, images] = await Promise.all([
-    paint(shown, { logging: false, scale, onclone: (doc, clone) => {
-      // Every opening animation starts over in the clone, and the chart's own
-      // holds it blank until it ends.
-      const still = doc.createElement('style');
-      still.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
-      doc.head.appendChild(still);
-      // Left where it stands, for the styles it takes from the page around it,
-      // and held to the size on screen.
-      Object.assign(clone.style, { flex: 'none', width: bounds.width + 'px', height: bounds.height + 'px' });
-      // Preserve the grid tracks while replacing opaque frames with their images.
-      clone.querySelectorAll<HTMLElement>('.layout-pane header span').forEach(span => {
-        if (span.scrollWidth <= span.clientWidth) span.style.overflow = 'visible';
-      });
-      clone.querySelectorAll('iframe').forEach(el => {
-        const placeholder = document.createElement('div');
-        placeholder.className = el.className;
-        if (el.dataset.panel) placeholder.dataset.panel = el.dataset.panel;
-        placeholder.style.gridColumn = getComputedStyle(el).gridColumn;
-        el.replaceWith(placeholder);
-      });
-      // Replacing a frame can reset the scroll around it.
-      clone.querySelectorAll(tracks).forEach((el, i) => { el.scrollTop = scroll[i]; });
-      // A pane can stand part way into a pixel. The screen draws its canvas on
-      // whole ones; drawn where it stands, every thin line would blur.
-      const origin = clone.getBoundingClientRect();
-      const offPixel = (at: number) => Math.round(at * scale) / scale - at;
-      const nudges = Array.from(clone.querySelectorAll('canvas'), el => {
-        const rect = el.getBoundingClientRect();
-        return { el, x: offPixel(rect.left - origin.left), y: offPixel(rect.top - origin.top) };
-      });
-      nudges.forEach(({ el, x, y }) => Object.assign(el.style, { marginLeft: x + 'px', marginTop: y + 'px' }));
-    } }),
-    Promise.all(frames.map(panelImage)),
-  ]);
-  // A panel that was still drawing answers late. One resized or replaced by
-  // then no longer fits the grid copied above.
-  const resized = frames.some((frame, i) => {
-    const img = images[i];
+  const painting = paint(shown, { logging: false, scale, onclone: (doc, clone) => {
+    // Every opening animation starts over in the clone, and the chart's own
+    // holds it blank until it ends.
+    const still = doc.createElement('style');
+    still.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
+    doc.head.appendChild(still);
+    // Left where it stands, for the styles it takes from the page around it,
+    // and held to the size on screen.
+    Object.assign(clone.style, { flex: 'none', width: bounds.width + 'px', height: bounds.height + 'px' });
+    // Preserve the grid tracks while replacing opaque frames with their images.
+    clone.querySelectorAll<HTMLElement>('.layout-pane header span').forEach(span => {
+      if (span.scrollWidth <= span.clientWidth) span.style.overflow = 'visible';
+    });
+    clone.querySelectorAll('iframe').forEach(el => {
+      const placeholder = document.createElement('div');
+      placeholder.className = el.className;
+      if (el.dataset.panel) placeholder.dataset.panel = el.dataset.panel;
+      placeholder.style.gridColumn = getComputedStyle(el).gridColumn;
+      el.replaceWith(placeholder);
+    });
+    // Replacing a frame can reset the scroll around it.
+    clone.querySelectorAll(tracks).forEach((el, i) => { el.scrollTop = scroll[i]; });
+    // A pane can stand part way into a pixel. The screen draws its canvas on
+    // whole ones; drawn where it stands, every thin line would blur.
+    const origin = clone.getBoundingClientRect();
+    const offPixel = (at: number) => Math.round(at * scale) / scale - at;
+    const nudges = Array.from(clone.querySelectorAll('canvas'), el => {
+      const rect = el.getBoundingClientRect();
+      return { el, x: offPixel(rect.left - origin.left), y: offPixel(rect.top - origin.top) };
+    });
+    nudges.forEach(({ el, x, y }) => Object.assign(el.style, { marginLeft: x + 'px', marginTop: y + 'px' }));
+  } });
+  const answers = new Map<HTMLIFrameElement, HTMLImageElement | null>();
+  const panels = Promise.all(frames.map(async frame => {
+    answers.set(frame, await panelImage(frame, painting, deadline));
+  }));
+  const canvas = await painting;
+  // A panel resized or replaced since the grid was copied no longer fits it.
+  const outdated = () => frames.some((frame, i) => {
+    const img = answers.get(frame);
     return img ? img.naturalWidth !== sizes[i][0] || img.naturalHeight !== sizes[i][1] : !frame.isConnected;
   });
-  if (resized) {
-    if (retry && root.isConnected) return captureChart(root, describe, false);
+  const startOver = () => {
+    if (retry && root.isConnected) return captureChart(root, describe, deadline, false);
     throw new Error('MarketView resized during capture');
-  }
+  };
+  // A paint that has to be done again does not wait for its panels.
+  if (outdated()) return startOver();
   const context = canvas.getContext('2d')!;
   context.resetTransform();
   // The DOM clone can paint a blank page during a transition. Check the native
@@ -158,14 +179,17 @@ export async function captureChart(root: HTMLElement, describe: Describe = () =>
           resolve();
         });
       });
-      return captureChart(root, describe, false);
+      return captureChart(root, describe, deadline, false);
     }
   }
+  await panels;
+  if (outdated()) return startOver();
   context.scale(scale, scale);
   context.translate(-bounds.left, -bounds.top);
-  images.forEach((img, i) => {
+  frames.forEach((frame, i) => {
+    const img = answers.get(frame);
     if (!img) {
-      report += '\nPanel unavailable: ' + frames[i].title;
+      report += '\nPanel unavailable: ' + frame.title;
       return;
     }
     const rect = rects[i];
@@ -198,7 +222,7 @@ export async function captureLayout(
 
 /** Answers the server's asks for a picture of the chart it knows as `id`, until the returned function is called. */
 export function listenForCapture(
-  id: string, root: HTMLElement, capture: () => Promise<ChartCapture | null> = () => captureChart(root),
+  id: string, root: HTMLElement, capture: () => Promise<ChartCapture | null> = () => captureChart(root, undefined, performance.now() + ASKED_MS),
 ): () => void {
   const listener = async (event: Event) => {
     const { view_id, request_id } = (event as CustomEvent).detail;
