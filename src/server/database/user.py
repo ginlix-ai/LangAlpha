@@ -33,15 +33,12 @@ def _has_oauth(alias: str = "users") -> str:
     )
 
 
-# Computed columns appended to user SELECT queries for gate logic.
-def _gate_cols(alias: str = "users") -> str:
-    """Return the has_api_key + has_oauth_token EXISTS subqueries for a given table alias."""
-    return (
-        f"EXISTS (SELECT 1 FROM user_api_keys WHERE user_api_keys.user_id = {alias}.user_id) AS has_api_key,\n"
-        f"                    {_has_oauth(alias)}"
-    )
+def _has_api_key(alias: str = "users") -> str:
+    return f"EXISTS (SELECT 1 FROM user_api_keys WHERE user_api_keys.user_id = {alias}.user_id) AS has_api_key"
 
-_HAS_API_KEY = "EXISTS (SELECT 1 FROM user_api_keys WHERE user_api_keys.user_id = users.user_id) AS has_api_key"
+
+# Computed columns appended to user SELECT queries for gate logic.
+_HAS_API_KEY = _has_api_key()
 _HAS_OAUTH = _has_oauth()
 
 
@@ -133,7 +130,7 @@ async def claim_legacy_user(
     row, compared case-insensitively. A row any signed-in account made or used
     is never moved to another. One statement, so of two syncs racing for the
     row one claims it and the other matches nothing. Child rows follow only
-    through ``ON UPDATE CASCADE`` foreign keys, as with ``migrate_user_id``.
+    through ``ON UPDATE CASCADE`` foreign keys.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -217,32 +214,6 @@ async def _note_unclaimed(cur, email: str, user_id: str) -> None:
         reason,
         key=user_id,
     )
-
-
-async def migrate_user_id(old_user_id: str, new_user_id: str) -> Optional[Dict[str, Any]]:
-    """Update a user's PK from old_user_id to new_user_id.
-
-    Requires ON UPDATE CASCADE on all FK constraints so child tables
-    (workspaces among them) update automatically.
-    """
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("""
-                UPDATE users SET user_id = %s, updated_at = NOW()
-                WHERE user_id = %s
-                RETURNING
-                    user_id, email, name, avatar_url, timezone, locale,
-                    onboarding_completed,
-                    COALESCE(personalization_completed, FALSE) AS personalization_completed,
-                    auth_provider,
-                    created_at, updated_at, last_login_at,
-                    """ + _HAS_API_KEY + """,
-                    """ + _HAS_OAUTH + """
-            """, (new_user_id, old_user_id))
-            result = await cur.fetchone()
-            if result:
-                logger.info(f"[user_db] migrate_user_id {old_user_id} -> {new_user_id}")
-            return dict(result) if result else None
 
 
 async def create_user_from_auth(
@@ -493,61 +464,6 @@ async def backfill_user_name(user_id: str, name: str, *, replacing: str | None) 
             (name, user_id, replacing),
         )
         return cur.rowcount > 0
-
-
-async def upsert_user(
-    user_id: str,
-    email: Optional[str] = None,
-    name: Optional[str] = None,
-    avatar_url: Optional[str] = None,
-    timezone: Optional[str] = None,
-    locale: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Create or update user (upsert).
-
-    If user exists, updates their profile. If not, creates a new user.
-
-    Args:
-        user_id: External auth ID
-        email: User email
-        name: User display name
-        avatar_url: URL to user avatar
-        timezone: User timezone
-        locale: User locale
-
-    Returns:
-        User dict (created or updated)
-    """
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("""
-                INSERT INTO users (
-                    user_id, email, name, avatar_url, timezone, locale,
-                    onboarding_completed, created_at, updated_at
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, FALSE, NOW(), NOW())
-                ON CONFLICT (user_id) DO UPDATE
-                SET
-                    email = COALESCE(EXCLUDED.email, users.email),
-                    name = COALESCE(EXCLUDED.name, users.name),
-                    avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
-                    timezone = COALESCE(EXCLUDED.timezone, users.timezone),
-                    locale = COALESCE(EXCLUDED.locale, users.locale),
-                    updated_at = NOW()
-                RETURNING
-                    user_id, email, name, avatar_url, timezone, locale,
-                    onboarding_completed,
-                    COALESCE(personalization_completed, FALSE) AS personalization_completed,
-                    auth_provider,
-                    created_at, updated_at, last_login_at,
-                    """ + _HAS_API_KEY + """,
-                    """ + _HAS_OAUTH + """
-            """, (user_id, email, name, avatar_url, timezone, locale))
-
-            result = await cur.fetchone()
-            logger.info(f"[user_db] upsert_user user_id={user_id}")
-            return dict(result)
 
 
 # ==================== User Preferences Operations ====================
@@ -982,7 +898,8 @@ async def get_user_with_preferences(user_id: str) -> Optional[Dict[str, Any]]:
                     COALESCE(u.personalization_completed, FALSE) AS personalization_completed,
                     u.auth_provider, u.computer_choice,
                     u.created_at, u.updated_at, u.last_login_at,
-                    """ + _gate_cols("u") + """,
+                    """ + _has_api_key("u") + """,
+                    """ + _has_oauth("u") + """,
                     p.user_preference_id, p.risk_preference, p.investment_preference,
                     p.agent_preference, p.other_preference, p.model_preference,
                     p.created_at as pref_created_at, p.updated_at as pref_updated_at
@@ -996,34 +913,20 @@ async def get_user_with_preferences(user_id: str) -> Optional[Dict[str, Any]]:
                 return None
 
             # Split into user and preferences
-            user = {
-                'user_id': result['user_id'],
-                'email': result['email'],
-                'name': result['name'],
-                'avatar_url': result['avatar_url'],
-                'timezone': result['timezone'],
-                'locale': result['locale'],
-                'onboarding_completed': result['onboarding_completed'],
-                'personalization_completed': result['personalization_completed'],
-                'has_api_key': result['has_api_key'],
-                'has_oauth_token': result['has_oauth_token'],
-                'auth_provider': result['auth_provider'],
-                'computer_choice': result['computer_choice'],
-                'created_at': result['created_at'],
-                'updated_at': result['updated_at'],
-                'last_login_at': result['last_login_at'],
-            }
+            user = {key: result[key] for key in (
+                'user_id', 'email', 'name', 'avatar_url', 'timezone', 'locale',
+                'onboarding_completed', 'personalization_completed',
+                'has_api_key', 'has_oauth_token', 'auth_provider', 'computer_choice',
+                'created_at', 'updated_at', 'last_login_at',
+            )}
 
             preferences = None
             if result['user_preference_id']:
-                preferences = {
-                    'user_preference_id': result['user_preference_id'],
-                    'user_id': result['user_id'],
-                    'risk_preference': result['risk_preference'],
-                    'investment_preference': result['investment_preference'],
-                    'agent_preference': result['agent_preference'],
-                    'other_preference': result['other_preference'],
-                    'model_preference': result['model_preference'],
+                preferences = {key: result[key] for key in (
+                    'user_preference_id', 'user_id', 'risk_preference',
+                    'investment_preference', 'agent_preference', 'other_preference',
+                    'model_preference',
+                )} | {
                     'created_at': result['pref_created_at'],
                     'updated_at': result['pref_updated_at'],
                 }
