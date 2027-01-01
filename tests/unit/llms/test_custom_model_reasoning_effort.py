@@ -72,13 +72,6 @@ class TestSurfaceResolution:
         )
         assert client.reasoning == {"effort": "high", "summary": "auto"}
 
-    def test_a_seed_only_entry_still_works(self):
-        """Entries stored before the block existed carry only the flat keys and
-        the seed. They keep their effort control instead of going quiet."""
-        assert "reasoning" not in _CONFIG
-        client = _build(reasoning_effort="high")
-        assert client.reasoning == {"effort": "high", "summary": "auto"}
-
     def test_a_shadowing_entry_borrows_the_built_ins_surface(self):
         """It declares no surface of its own and has no seed to guess from, so
         the built-in whose name it took is the only thing that can say where

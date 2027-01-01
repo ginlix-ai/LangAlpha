@@ -112,37 +112,25 @@ class TestGetStockHistory:
         assert result["price_treatment"] == "raw"
         assert "in_progress" not in result
 
+    @pytest.mark.parametrize(
+        ("params", "echo", "period", "sent"),
+        [
+            pytest.param({"interval": "1month"}, "1month", "1y", "1mo", id="canonical"),
+            pytest.param({"period": "6mo", "interval": "1wk"}, "1week", "6mo", "1wk", id="yfinance-spelling"),
+            pytest.param({"interval": "3mo"}, "3mo", "1y", "3mo", id="yfinance-only"),
+        ],
+    )
     @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
-    def test_canonical_interval_input(self, mock_ticker_cls, mock_history_df):
-        """Canonical vocab in → canonical echo out, mapped to yfinance spelling."""
+    def test_interval_is_echoed_canonical_and_sent_in_yfinance_spelling(
+        self, mock_ticker_cls, mock_history_df, params, echo, period, sent
+    ):
         mock_ticker_cls.return_value.history.return_value = mock_history_df
-        result = get_stock_history("AAPL", interval="1month")
+        result = get_stock_history("AAPL", **params)
 
-        assert_ok_envelope(result, interval="1month")
+        assert_ok_envelope(result, interval=echo)
+        assert result["period"] == period
         mock_ticker_cls.return_value.history.assert_called_once_with(
-            period="1y", interval="1mo"
-        )
-
-    @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
-    def test_custom_params(self, mock_ticker_cls, mock_history_df):
-        mock_ticker_cls.return_value.history.return_value = mock_history_df
-        result = get_stock_history("MSFT", period="6mo", interval="1wk")
-
-        assert_ok_envelope(result, interval="1week")  # yfinance "1wk" → canonical
-        assert result["period"] == "6mo"
-        mock_ticker_cls.return_value.history.assert_called_once_with(
-            period="6mo", interval="1wk"
-        )
-
-    @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
-    def test_native_only_interval_passthrough(self, mock_ticker_cls, mock_history_df):
-        """yfinance-native granularity (3mo) passes through and echoes natively."""
-        mock_ticker_cls.return_value.history.return_value = mock_history_df
-        result = get_stock_history("AAPL", interval="3mo")
-
-        assert_ok_envelope(result, interval="3mo")
-        mock_ticker_cls.return_value.history.assert_called_once_with(
-            period="1y", interval="3mo"
+            period=period, interval=sent
         )
 
     @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")

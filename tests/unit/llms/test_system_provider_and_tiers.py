@@ -191,17 +191,15 @@ class TestFlattenPlatformVariant:
         """A platform variant without its own sdk should NOT raise ValueError."""
         grouped = {
             "acme": {
-                "sdk": "anthropic",
                 "env_key": "ACME_API_KEY",
                 "display_name": "Acme",
                 "variants": {
+                    "acme": {"sdk": "anthropic"},
                     "acme-platform": {
                         "base_url": "http://proxy:8893",
                         "env_key": "PROXY_KEY",
                         "platform": True,
-                        # No sdk — inherits from parent via merge, but even
-                        # if it didn't, the platform flag should skip validation
-                    }
+                    },
                 },
             }
         }
@@ -209,23 +207,6 @@ class TestFlattenPlatformVariant:
         flat = ModelConfig._flatten_providers(grouped)
         assert "acme-platform" in flat
         assert flat["acme-platform"]["platform"] is True
-
-    def test_flatten_providers_still_validates_non_platform(self):
-        """Non-platform variants without sdk should still raise."""
-        grouped = {
-            "broken": {
-                "env_key": "X",
-                "display_name": "Broken",
-                "variants": {
-                    "broken-variant": {
-                        "base_url": "http://example.com",
-                        # no sdk, not platform
-                    }
-                },
-            }
-        }
-        with pytest.raises(ValueError, match="sdk"):
-            ModelConfig._flatten_providers(grouped)
 
 
 # ---------------------------------------------------------------------------

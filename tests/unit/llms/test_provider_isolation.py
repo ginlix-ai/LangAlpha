@@ -745,17 +745,6 @@ async def test_every_stamp_stays_in_the_history(monkeypatch, target):
         assert sent[i][: len(sent[i - 1])] == sent[i - 1], f"call {i + 1} left out a stamp call {i} sent"
 
 
-def _cache_markers(value: Any) -> list[dict]:
-    """Every ``cache_control`` in a request body, except inside a tool call's
-    arguments, which are the model's own bytes."""
-    if isinstance(value, list):
-        return [marker for item in value for marker in _cache_markers(item)]
-    if not isinstance(value, dict):
-        return []
-    own = [value["cache_control"]] if "cache_control" in value else []
-    return own + [marker for key, item in value.items() if key != "input" for marker in _cache_markers(item)]
-
-
 # -- an OpenAI target that binds its reasoning ----------------------------------
 
 
