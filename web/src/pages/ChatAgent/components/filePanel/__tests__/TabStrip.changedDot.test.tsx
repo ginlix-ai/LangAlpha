@@ -13,25 +13,19 @@ import type { FileTab } from '../useFileTabs';
 import type { TranscriptReader } from '../useTranscript';
 import type { WriteEvent } from '../../../utils/fileRefResolver';
 import { createTranscriptStore } from '../transcriptStore';
+import { IDLE_STRIP } from './idleStrip';
 
 const tabs: FileTab[] = [{ id: 'a', kind: 'file', path: 'notes.md', preview: false, location: null, locationSeq: 0 }];
-const noop = () => {};
 
 function Strip({ transcript }: { transcript: TranscriptReader }) {
   const changed = useChangedFiles(transcript, 'ws');
   return (
     <>
       <TabStrip
+        {...IDLE_STRIP}
         tabs={tabs}
         activeId="a"
-        onActivate={noop}
-        onClose={noop}
-        onPin={noop}
-        onNewTab={null}
         hasChanged={changed.hasChanged}
-        treeOpen={false}
-        onToggleTree={null}
-        onPanelClose={null}
       />
       <button type="button" onClick={() => changed.markRead('notes.md')}>read</button>
     </>

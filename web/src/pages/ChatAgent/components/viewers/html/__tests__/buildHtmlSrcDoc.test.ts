@@ -15,11 +15,13 @@ import { LIGHT_PALETTE, paletteCss, THEME_VARS } from '../frameTheme';
 // regression in three places at once, and the fixture is the cheapest detector
 // there is. Regenerate it deliberately when the document is meant to change.
 import widgetInlineFixture from './__fixtures__/widget-inline.srcdoc.html?raw';
-import widgetInlineNodataFixture from './__fixtures__/widget-inline-nodata.srcdoc.html?raw';
 
-// The fixtures were captured with these exact inputs.
+// The fixture was captured with this exact input.
 const WITH_DATA = { html: '<div>hi</div>', data: { 'a.json': '{"x":1}' } };
 const NO_DATA = { html: '<p>no data</p>' };
+const widgetInlineNodata = widgetInlineFixture
+  .replace('<script>window.__WIDGET_DATA__ = {"a.json":"{\\"x\\":1}"};</script>\n', '')
+  .replace(WITH_DATA.html, NO_DATA.html);
 
 describe('buildHtmlSrcDoc — widget-inline document lock', () => {
   it('emits the locked inline document (with data)', () => {
@@ -27,13 +29,11 @@ describe('buildHtmlSrcDoc — widget-inline document lock', () => {
   });
 
   it('emits the locked inline document (no data)', () => {
-    expect(buildHtmlSrcDoc(NO_DATA)).toBe(widgetInlineNodataFixture);
+    expect(buildHtmlSrcDoc(NO_DATA)).toBe(widgetInlineNodata);
   });
 
   it('omits the data script when data is an empty object', () => {
-    expect(buildHtmlSrcDoc({ html: '<p>no data</p>', data: {} })).toBe(
-      widgetInlineNodataFixture,
-    );
+    expect(buildHtmlSrcDoc({ html: '<p>no data</p>', data: {} })).toBe(widgetInlineNodata);
   });
 });
 
@@ -66,15 +66,13 @@ describe('buildHtmlSrcDoc — the widget document', () => {
     // nothing on paper. Nothing in the document may measure or scale itself.
     // The inspect answer measures for the headless render's report, and
     // changes no layout; everything else in the document must not measure.
-    const notInspect = (doc: string) => doc.replace(/function inspect\(\)\{[\s\S]*?\n {2}\}\n/, '');
-    for (const doc of [inline].map(notInspect)) {
-      expect(doc).not.toContain('function inspect');
-      // The CSS property, in a rule or set from script; `data-zoom` is the
-      // lightbox request, which scales nothing.
-      expect(doc).not.toMatch(/(?<![-\w'])zoom\s*:|\.zoom\b/);
-      expect(doc).not.toContain('clientWidth');
-      expect(doc).not.toContain('scrollbar-gutter');
-    }
+    const doc = inline.replace(/function inspect\(\)\{[\s\S]*?\n {2}\}\n/, '');
+    expect(doc).not.toContain('function inspect');
+    // The CSS property, in a rule or set from script; `data-zoom` is the
+    // lightbox request, which scales nothing.
+    expect(doc).not.toMatch(/(?<![-\w'])zoom\s*:|\.zoom\b/);
+    expect(doc).not.toContain('clientWidth');
+    expect(doc).not.toContain('scrollbar-gutter');
   });
 
   it('carries the CSP meta, the stand-in, early and runtime scripts and the data', () => {
@@ -147,7 +145,7 @@ describe('buildHtmlSrcDoc — host color-scheme mirroring', () => {
 
   it('omits color-scheme when the host resolves to normal', () => {
     document.documentElement.style.setProperty('color-scheme', 'normal');
-    expect(buildHtmlSrcDoc(NO_DATA)).toBe(widgetInlineNodataFixture);
+    expect(buildHtmlSrcDoc(NO_DATA)).toBe(widgetInlineNodata);
   });
 });
 

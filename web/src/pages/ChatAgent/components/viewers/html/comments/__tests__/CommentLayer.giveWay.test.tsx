@@ -26,6 +26,7 @@ vi.mock('@/hooks/useArtifact', async (importOriginal) => ({
 }));
 
 import CommentLayer from '../CommentLayer';
+import { fakeBridge, fakeUi } from './fakeBridge';
 
 const RECT = { x: 10, y: 20, width: 100, height: 30 };
 const FIRST: ArtifactCommentAnchor = { kind: 'text', quote: 'revenue grew', point: { x: 0.5, y: 0.5 } };
@@ -33,19 +34,8 @@ const SECOND: ArtifactCommentAnchor = { kind: 'text', quote: 'margins held', poi
 const BLOCK: ArtifactCommentAnchor = { kind: 'element', path: '#a', point: { x: 0.1, y: 0.4 } };
 
 function setup() {
-  let send: (message: PageToViewer) => void = () => {};
-  const post = vi.fn();
-  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn() };
-  const bridge = {
-    session: 's',
-    path: 'r.html',
-    ready: true,
-    post,
-    subscribe: (listener: (message: PageToViewer) => void) => {
-      send = listener;
-      return () => {};
-    },
-  };
+  const { bridge, post, send } = fakeBridge();
+  const ui = fakeUi();
   renderWithProviders(
     <CommentLayer
       tabId="t"

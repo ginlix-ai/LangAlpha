@@ -98,18 +98,18 @@ describe('the browser view with no page to show', () => {
   });
 });
 
-describe('the browser view on a blank page', () => {
-  class FakeSocket {
-    static OPEN = 1;
-    static last: FakeSocket | null = null;
-    readyState = FakeSocket.OPEN;
-    onmessage: ((event: { data: unknown }) => void) | null = null;
-    onclose: ((event: { code: number }) => void) | null = null;
-    constructor() { FakeSocket.last = this; }
-    send() {}
-    close() {}
-  }
+class FakeSocket {
+  static OPEN = 1;
+  static last: FakeSocket | null = null;
+  readyState = FakeSocket.OPEN;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
+  constructor() { FakeSocket.last = this; }
+  send() {}
+  close() {}
+}
 
+describe('the browser view on a blank page', () => {
   const onPage = async (url: string, granted = false) => {
     vi.stubGlobal('WebSocket', FakeSocket);
     try {
@@ -257,16 +257,6 @@ describe('the browser view on a blank page', () => {
 });
 
 describe('dragging on the page', () => {
-  class FakeSocket {
-    static OPEN = 1;
-    static last: FakeSocket | null = null;
-    readyState = FakeSocket.OPEN;
-    onmessage: ((event: { data: unknown }) => void) | null = null;
-    onclose: ((event: { code: number }) => void) | null = null;
-    constructor() { FakeSocket.last = this; }
-    send() {}
-    close() {}
-  }
   class FakeImage {
     naturalWidth = 100;
     naturalHeight = 100;

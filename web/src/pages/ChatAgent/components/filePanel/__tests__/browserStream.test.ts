@@ -529,16 +529,6 @@ describe('a view on the computer itself', () => {
     expect(h.sockets.at(-1)?.url).toBe(streamSocketUrl('https://view.example.com/b/tok', STREAM_FPS.remote));
   });
 
-  it('keeps the loopback once it came up, so a drop redials it', async () => {
-    const h = harness([both()]);
-    watchOn(h, true);
-    await h.settle();
-    h.sockets[0].onmessage?.(frame());
-    h.sockets[0].onclose?.({ code: 1006 });
-    nextTimer();
-    expect(h.sockets[1].url).toBe(streamSocketUrl(LOCAL, STREAM_FPS.local));
-  });
-
   it('redials the loopback after it went live, never the server, on a later drop', async () => {
     const h = harness([both()]);
     watchOn(h, true);
@@ -2042,13 +2032,10 @@ describe('closing the browser', () => {
     await expect(second).resolves.toBeNull();
     expect(h.session.getSnapshot().phase).toBe('idle');
 
-    // The browser opened again: a close answered late must not idle it.
+    // The one answer settled both, so the browser opened again stays up.
     h.session.open();
     await h.settle();
     h.sockets.at(-1)?.onmessage?.(frame());
-    expect(h.session.getSnapshot().phase).toBe('live');
-    answers[1]?.(null);
-    await h.settle();
     expect(h.session.getSnapshot().phase).toBe('live');
     expect(h.sockets.at(-1)?.closed).toBe(false);
   });

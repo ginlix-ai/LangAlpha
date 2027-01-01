@@ -8,15 +8,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
-import type { Wakeup } from '@/types/wakeups';
-import type { PlanStep } from '@/types/chat';
-import type { CommandRun } from '@/types/commands';
 import type { ThreadQuote } from '@/packs/finance/chat/threadQuotesContext';
 import type { TrayLayout } from '../trayDensity';
 import type { TrayFoldPhase } from '../useTrayFold';
 import type { LinkedItem } from '../linkedThreads';
 import type { TrayContents } from '../useTrayContents';
-import type { RosterTask } from '../delegatedWork';
+import { COMMAND, PLAN, priceWakeup, task } from './trayFixtures';
 
 const forced = vi.hoisted(() => ({
   layout: { density: 'full', moved: [] } as TrayLayout,
@@ -81,32 +78,6 @@ function quote(price: number, pct: number): ThreadQuote {
 }
 
 const QUOTES = { NVDA: quote(125.53, -14.01), AMD: quote(400, -13.25) };
-
-function priceWakeup(): Wakeup {
-  return {
-    wakeup_id: 'w-1', short_id: 'w_3f2a', label: null, kind: 'price', state: 'armed',
-    timezone: null, cron: null, at: null, until: null, next_fire_at: null,
-    fires_done: 0, fires_total: 1, ends_at: null, expires_at: '2099-01-02T00:00:00Z', fired_at: null,
-    price: { symbol: 'AMD', kind: 'above', value: 471.6, pct_from: null, armed_price: null, fired_price: null, last: 400, level: 471.6 },
-    order: null, cancellable: true, legacy: false, created_at: '2030-01-01T00:00:00Z',
-  };
-}
-
-const PLAN: PlanStep[] = [
-  { title: 'Pull segment data', status: 'completed' },
-  { title: 'Model margins by segment', status: 'in_progress' },
-  { title: 'Chart the comparison', status: 'pending' },
-];
-
-function task(id: string, running: boolean): RosterTask {
-  return { id, name: `Task-${id}`, description: `Work ${id}`, status: running ? 'active' : 'completed', running };
-}
-
-const COMMAND = {
-  command_id: 'bg-3f9a1c2e7d10', tool: 'Bash', description: 'Run backtest', status: 'running', exit_code: null,
-  failure_reason: null, tool_call_id: 'call_1', log_path: 'x.log', started_at: '2030-01-01T00:00:00Z',
-  handed_off_at: '2030-01-01T00:05:00Z', ended_at: null,
-} as CommandRun;
 
 const TIGHT: TrayLayout = { density: 'tight', moved: [] };
 const REPORT = 'Waiting for subagent results to report back';

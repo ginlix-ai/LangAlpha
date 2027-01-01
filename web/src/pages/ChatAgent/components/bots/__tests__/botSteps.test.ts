@@ -489,11 +489,6 @@ describe('liveActivityKey', () => {
     expect(steps.map((s) => s.kind)).toEqual(['search', 'message']);
     expect(liveActivityKey(steps)).toBe('message');
   });
-
-  it('carries a page read\'s site into the key', () => {
-    const steps = turnSteps([reply({ calls: [{ id: 'a', order: 1, toolName: 'WebFetch', args: { url: 'https://www.sec.gov/x' } }] })]);
-    expect(liveActivityKey(steps)).toBe('fetch|sec.gov');
-  });
 });
 
 

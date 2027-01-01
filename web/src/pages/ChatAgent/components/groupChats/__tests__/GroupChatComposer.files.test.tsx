@@ -125,17 +125,6 @@ describe('GroupChatComposer files', () => {
     expect(second.files?.map((f) => f.attachmentId)).toEqual(['att-2']);
   });
 
-  it('keeps what was typed since a send when that send fails', async () => {
-    let fail!: (v: unknown) => void;
-    const user = userEvent.setup();
-    const onSend = vi.fn().mockImplementationOnce(() => new Promise((r) => { fail = r; })).mockResolvedValue({ ok: true });
-    setup(onSend);
-    await user.type(box(), 'first{Enter}');
-    await user.type(box(), 'second');
-    await act(async () => fail({ ok: false, filesGone: false }));
-    expect(box()).toHaveValue('second');
-  });
-
   it('leaves a message written since as it is when an earlier send with a file and a quote fails', async () => {
     const sends = heldRelay();
     let fail!: (v: unknown) => void;

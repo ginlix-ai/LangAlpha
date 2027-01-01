@@ -9,6 +9,7 @@ import { screen, fireEvent, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import { TabStrip } from '../TabStrip';
 import type { FileTab } from '../useFileTabs';
+import { IDLE_STRIP } from './idleStrip';
 
 const file = (id: string, path: string): FileTab => ({ id, kind: 'file', path, preview: false, location: null, locationSeq: 0 });
 const TABS: FileTab[] = [file('a', 'notes.md'), file('b', 'results/report.html'), file('c', 'data/prices.csv')];
@@ -16,16 +17,11 @@ const TABS: FileTab[] = [file('a', 'notes.md'), file('b', 'results/report.html')
 function strip(onClose = vi.fn(), onActivate = vi.fn()) {
   renderWithProviders(
     <TabStrip
+      {...IDLE_STRIP}
       tabs={TABS}
       activeId="a"
       onActivate={onActivate}
       onClose={onClose}
-      onPin={() => {}}
-      onNewTab={null}
-      hasChanged={() => false}
-      treeOpen={false}
-      onToggleTree={null}
-      onPanelClose={null}
     />,
   );
   return onClose;

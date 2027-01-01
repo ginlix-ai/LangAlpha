@@ -18,7 +18,7 @@ import { useThreadStatusValue } from '../useThreadStatusValue';
 import { awaitsReport, threadWork } from '../threadStatus';
 import type { TrayWork } from '../useTrayContents';
 import type { RosterAnalyst } from '../useAnalystRoster';
-import type { Wakeup } from '@/types/wakeups';
+import { wakeup } from './trayFixtures';
 
 function transcript(...statuses: PlanStep['status'][]): ChatMessage[] {
   return [
@@ -139,18 +139,6 @@ describe('useThreadStatusValue: an owed report is named by whose it is', () => {
     expect(renderStatus({ reportBackOwed: true, hasActiveSubagents: true }).result.current.status.contents?.reportBack).toBeNull();
   });
 });
-
-// Neutral placeholder ticker and a made-up level only.
-function wakeup(over: Partial<Wakeup>): Wakeup {
-  return {
-    wakeup_id: 'w-1', short_id: 'w_3f2a', label: null, kind: 'price', state: 'armed',
-    timezone: null, cron: null, at: null, until: null, next_fire_at: null,
-    fires_done: 0, fires_total: 1, ends_at: null, expires_at: '2030-01-02T00:00:00Z', fired_at: null,
-    price: { symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, armed_price: null, fired_price: null },
-    order: null, cancellable: true, legacy: false, created_at: '2030-01-01T00:00:00Z',
-    ...over,
-  };
-}
 
 function analyst(status: RosterAnalyst['status'], running: boolean): RosterAnalyst {
   return { threadId: `t-${status}`, workspaceId: 'w-1', workspaceName: null, title: null, status, running };

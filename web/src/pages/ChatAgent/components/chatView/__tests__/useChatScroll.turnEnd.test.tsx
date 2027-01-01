@@ -8,20 +8,10 @@
  * check lets a glide finish first.
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { useChatScroll } from '../useChatScroll';
-
-const VIEW_H = 500;
-let contentH = 2000;
-
-const measureViewport = (el: HTMLElement | null) => {
-  if (!el) return;
-  Object.defineProperty(el, 'clientHeight', { value: VIEW_H, configurable: true });
-  Object.defineProperty(el, 'scrollHeight', { get: () => contentH, configurable: true });
-};
-
-let resize: (height: number) => void = () => {};
+import { end, glide, grow, measureViewport, observe, scrollTo, stubScrolling, viewport } from './chatScrollHarness';
 
 function Harness({ isStreaming }: { isStreaming: boolean }) {
   const api = useChatScroll({
@@ -44,49 +34,8 @@ function Harness({ isStreaming }: { isStreaming: boolean }) {
   );
 }
 
-const viewport = () => document.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]')!;
-
-/** Clamped the way a browser clamps, so a request past the end lands on it. */
-function scrollTo(top: number) {
-  const v = viewport();
-  const clamped = Math.max(0, Math.min(top, contentH - VIEW_H));
-  Object.defineProperty(v, 'scrollTop', { value: clamped, writable: true, configurable: true });
-  v.dispatchEvent(new Event('scroll'));
-}
-
-function grow(by: number) {
-  contentH += by;
-  act(() => { resize(contentH); });
-}
-
-/** Long enough for any glide to land. */
-async function glide() {
-  await act(async () => { vi.advanceTimersByTime(1000); });
-}
-
 describe('a reader following a reply as its turn ends', () => {
-  const OriginalRO = window.ResizeObserver;
-
-  beforeEach(() => {
-    contentH = 2000;
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    HTMLElement.prototype.scrollTo = function (this: HTMLElement, opts?: unknown) {
-      const top = (opts as { top?: number } | undefined)?.top;
-      if (typeof top === 'number' && this === viewport()) scrollTo(top);
-    } as HTMLElement['scrollTo'];
-    window.ResizeObserver = class {
-      constructor(cb: ResizeObserverCallback) {
-        resize = (height) => cb([{ contentRect: { height } } as ResizeObserverEntry], this as unknown as ResizeObserver);
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  });
-  afterEach(() => {
-    window.ResizeObserver = OriginalRO;
-    vi.useRealTimers();
-  });
+  stubScrolling();
 
   async function followToTurnEnd() {
     const { rerender } = render(<Harness isStreaming />);
@@ -94,12 +43,12 @@ describe('a reader following a reply as its turn ends', () => {
     // to carry them.
     act(() => {
       viewport().dispatchEvent(new Event('wheel'));
-      scrollTo(contentH - VIEW_H);
+      scrollTo(end());
     });
-    act(() => { resize(contentH); });
+    observe();
     grow(40);
     await glide();
-    expect(viewport().scrollTop).toBe(contentH - VIEW_H);
+    expect(viewport().scrollTop).toBe(end());
     rerender(<Harness isStreaming={false} />);
   }
 
@@ -109,7 +58,7 @@ describe('a reader following a reply as its turn ends', () => {
     await act(async () => { vi.advanceTimersByTime(300); });
     grow(49);
     await glide();
-    expect(viewport().scrollTop).toBe(contentH - VIEW_H);
+    expect(viewport().scrollTop).toBe(end());
   });
 
   it('is left alone once the finished transcript has been quiet', async () => {
@@ -117,7 +66,7 @@ describe('a reader following a reply as its turn ends', () => {
     grow(32);
     await act(async () => { vi.advanceTimersByTime(1600); });
     const settled = viewport().scrollTop;
-    expect(settled).toBe(contentH - VIEW_H);
+    expect(settled).toBe(end());
     grow(200);
     await glide();
     expect(viewport().scrollTop).toBe(settled);
@@ -130,8 +79,8 @@ describe('a reader following a reply as its turn ends', () => {
     await act(async () => { vi.advanceTimersByTime(17); });
     const first = viewport().scrollTop;
     expect(first).toBeGreaterThan(from);
-    expect(first).toBeLessThan(contentH - VIEW_H);
+    expect(first).toBeLessThan(end());
     await glide();
-    expect(viewport().scrollTop).toBe(contentH - VIEW_H);
+    expect(viewport().scrollTop).toBe(end());
   });
 });

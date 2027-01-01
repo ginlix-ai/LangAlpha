@@ -4,6 +4,7 @@ import { renderHook, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
 import { useRightPanel } from '../useRightPanel';
+import { container, drag } from './panelDrag';
 
 vi.mock('../../../utils/api', async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), getPreviewUrl: vi.fn() }));
 
@@ -12,12 +13,6 @@ vi.mock('../../../utils/api', async (importOriginal) => ({ ...(await importOrigi
 const OVERVIEW = { toolName: 'get_company_overview', toolCall: { id: 'tc1', args: {} }, isComplete: true, toolCallResult: { artifact: { type: 'company_overview' } } };
 const READ = { toolName: 'Read', toolCall: { id: 'tc2', args: {} }, isComplete: true, toolCallResult: { content: 'x' } };
 const MESSAGES = [{ id: 'm1', toolCallProcesses: { tc1: OVERVIEW, tc2: READ } }];
-
-function container(width: number): HTMLDivElement {
-  const el = document.createElement('div');
-  Object.defineProperty(el, 'offsetWidth', { value: width });
-  return el;
-}
 
 function open() {
   const { result } = renderHook(() => useRightPanel({
@@ -29,12 +24,6 @@ function open() {
     messages: MESSAGES,
   }), { wrapper: ({ children }) => <MemoryRouter>{children}</MemoryRouter> });
   return result;
-}
-
-function drag(result: ReturnType<typeof open>, by: number) {
-  act(() => result.current.handleDividerMouseDown({ preventDefault: () => {}, clientX: 600 } as unknown as React.MouseEvent));
-  act(() => document.dispatchEvent(new MouseEvent('mousemove', { clientX: 600 - by })));
-  act(() => document.dispatchEvent(new MouseEvent('mouseup')));
 }
 
 // The panel reports the tab in front as it changes; these hooks run without it.

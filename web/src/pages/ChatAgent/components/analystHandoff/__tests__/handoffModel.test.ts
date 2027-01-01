@@ -98,12 +98,9 @@ describe('describeHandoff', () => {
     });
 
     it('is absent for a run that ended with no report in the conversation yet', () => {
-      expect(describeHandoff(PROPOSAL, {}, read('completed')).reportId).toBeUndefined();
+      const state = describeHandoff(PROPOSAL, {}, read('completed'));
+      expect(state.phase).toBe('finished');
+      expect(state.reportId).toBeUndefined();
     });
-  });
-
-  it('reads a completed run as finished whether or not its report is in', () => {
-    expect(describeHandoff(PROPOSAL, {}, read('completed')).phase).toBe('finished');
-    expect(describeHandoff(PROPOSAL, { reportId: 'msg-report' }, read('completed')).phase).toBe('finished');
   });
 });

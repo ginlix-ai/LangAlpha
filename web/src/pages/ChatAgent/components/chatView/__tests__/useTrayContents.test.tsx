@@ -14,13 +14,15 @@ vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => true }));
 
 import { trayContentsOf, useTrayWork, type WorkChips } from '../useTrayContents';
 import { threadWork, trayWorking } from '../threadStatus';
+import { wakeup } from './trayFixtures';
 
 function working(chips: WorkChips): boolean {
   const contents = trayContentsOf({ ...chips, reportBack: null, linked: null }, null);
   return !!contents && trayWorking(contents, threadWork(chips, false));
 }
 
-function readTray(hasActiveSubagents: boolean) {
+/** `useTrayWork` over a thread with nothing in it but what `over` gives. */
+function trayWork(over: Partial<Parameters<typeof useTrayWork>[0]>) {
   const client = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const { result } = renderHook(() => useTrayWork({
@@ -28,16 +30,22 @@ function readTray(hasActiveSubagents: boolean) {
     commands: [],
     wakeups: null,
     cards: {},
-    taskHistory: { 'task:Qm3xLp': { description: 'Pull filings', status: 'completed', messages: [], lastActivityMs: 1_700_000_000_000 } },
+    taskHistory: {},
     getTaskRuns: () => [],
     messages: [],
     isLoading: false,
-    hasActiveSubagents,
+    hasActiveSubagents: false,
     owedThreads: null,
     isHome: false,
+    ...over,
   }), { wrapper });
   return result.current;
 }
+
+const readTray = (hasActiveSubagents: boolean) => trayWork({
+  taskHistory: { 'task:Qm3xLp': { description: 'Pull filings', status: 'completed', messages: [], lastActivityMs: 1_700_000_000_000 } },
+  hasActiveSubagents,
+});
 
 describe('useTrayWork: a running task no row names', () => {
   it('keeps the settled rows and still reads as working', () => {
@@ -53,36 +61,7 @@ describe('useTrayWork: a running task no row names', () => {
   });
 });
 
-// Neutral placeholder ticker and a made-up level only.
-function wakeup(over: Partial<Wakeup>): Wakeup {
-  return {
-    wakeup_id: 'w-1', short_id: 'w_3f2a', label: null, kind: 'price', state: 'armed',
-    timezone: null, cron: null, at: null, until: null, next_fire_at: null,
-    fires_done: 0, fires_total: 1, ends_at: null, expires_at: '2030-01-02T00:00:00Z', fired_at: null,
-    price: { symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, armed_price: null, fired_price: null },
-    order: null, cancellable: true, legacy: false, created_at: '2030-01-01T00:00:00Z',
-    ...over,
-  };
-}
-
-function readWakeups(items: Wakeup[]) {
-  const client = new QueryClient();
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useTrayWork({
-    marketWatch: null,
-    commands: [],
-    wakeups: { items, userTimezone: null },
-    cards: {},
-    taskHistory: {},
-    getTaskRuns: () => [],
-    messages: [],
-    isLoading: false,
-    hasActiveSubagents: false,
-    owedThreads: null,
-    isHome: false,
-  }), { wrapper });
-  return result.current;
-}
+const readWakeups = (items: Wakeup[]) => trayWork({ wakeups: { items, userTimezone: null } });
 
 describe('useTrayWork: wakeups', () => {
   it('keeps the wakeups chip while one is pending, with only the pending ones', () => {
@@ -102,24 +81,7 @@ describe('useTrayWork: wakeups', () => {
 });
 
 describe('useTrayWork: background commands', () => {
-  function readCommands(commands: CommandRun[]) {
-    const client = new QueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    const { result } = renderHook(() => useTrayWork({
-      marketWatch: null,
-      commands,
-      wakeups: null,
-      cards: {},
-      taskHistory: {},
-      getTaskRuns: () => [],
-      messages: [],
-      isLoading: false,
-      hasActiveSubagents: false,
-      owedThreads: null,
-      isHome: false,
-    }), { wrapper });
-    return result.current;
-  }
+  const readCommands = (commands: CommandRun[]) => trayWork({ commands });
 
   const row = (over: Partial<CommandRun>): CommandRun => ({
     command_id: 'bg-3f9a1c2e7d10', tool: 'Bash', description: 'Run 10-year backtest', status: 'running',

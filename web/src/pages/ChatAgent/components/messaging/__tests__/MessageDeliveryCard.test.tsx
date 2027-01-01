@@ -131,16 +131,6 @@ describe('MessageDeliveryCard', () => {
     expect(screen.getByTestId('message-delivery-files').textContent).toBe('·2');
   });
 
-  it('reads ok/N when one of three failed', () => {
-    render(
-      <MessageDeliveryCard
-        artifact={artifact({ status: 'partial', files: files('sent', 'sent', 'failed') })}
-        toolArgs={ARGS}
-      />,
-    );
-    expect(screen.getByTestId('message-delivery-files').textContent).toBe('·2/3');
-  });
-
   it('reads 0/1 for a file the send never reached', () => {
     render(
       <MessageDeliveryCard

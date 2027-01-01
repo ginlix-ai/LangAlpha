@@ -35,19 +35,13 @@ import CommentLayer from '../CommentLayer';
 import { CommentTools } from '../CommentTools';
 import { CommentSurfaceContext, type CommentSurface } from '../commentSurface';
 import { useCommentUi } from '../useCommentUi';
+import { fakeBridge } from './fakeBridge';
 
 const CHART = { kind: 'chart', path: 'NVDA:1day' } as const;
 
 function setup() {
-  let send: (message: PageToViewer) => void = () => {};
+  const { bridge, send } = fakeBridge(CHART.path, 1);
   let showVersion: (key: string) => void = () => {};
-  const bridge = {
-    session: 1, path: CHART.path, ready: true, post: vi.fn(),
-    subscribe: (listener: (message: PageToViewer) => void) => {
-      send = listener;
-      return () => {};
-    },
-  };
   function Surface() {
     const ui = useCommentUi();
     const [key, setKey] = useState('v1');

@@ -4,20 +4,11 @@
  * are not held where the turn put them, so nothing reads them as parked.
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { useChatScroll } from '../useChatScroll';
+import { end, glide, grow, measureViewport, observe, scrollTo, stubScrolling, viewport } from './chatScrollHarness';
 
-const VIEW_H = 500;
-let contentH = 2000;
-
-const measureViewport = (el: HTMLElement | null) => {
-  if (!el) return;
-  Object.defineProperty(el, 'clientHeight', { value: VIEW_H, configurable: true });
-  Object.defineProperty(el, 'scrollHeight', { get: () => contentH, configurable: true });
-};
-
-let resize: (height: number) => void = () => {};
 let scroll: ReturnType<typeof useChatScroll>;
 
 function Harness({ isStreaming }: { isStreaming: boolean }) {
@@ -43,44 +34,13 @@ function Harness({ isStreaming }: { isStreaming: boolean }) {
   );
 }
 
-const viewport = () => document.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]')!;
-
-/** Clamped the way a browser clamps, so a request past the end lands on it. */
-function scrollTo(top: number) {
-  const v = viewport();
-  const clamped = Math.max(0, Math.min(top, contentH - VIEW_H));
-  Object.defineProperty(v, 'scrollTop', { value: clamped, writable: true, configurable: true });
-  v.dispatchEvent(new Event('scroll'));
-}
-
 describe('a reader who stays put and scrolls up into the history mid-turn', () => {
-  const OriginalRO = window.ResizeObserver;
-
-  beforeEach(() => {
-    contentH = 2000;
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    HTMLElement.prototype.scrollTo = function (this: HTMLElement, opts?: unknown) {
-      const top = (opts as { top?: number } | undefined)?.top;
-      if (typeof top === 'number' && this === viewport()) scrollTo(top);
-    } as HTMLElement['scrollTo'];
-    window.ResizeObserver = class {
-      constructor(cb: ResizeObserverCallback) {
-        resize = (height) => cb([{ contentRect: { height } } as ResizeObserverEntry], this as unknown as ResizeObserver);
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  });
-  afterEach(() => {
-    window.ResizeObserver = OriginalRO;
-    vi.useRealTimers();
-  });
+  stubScrolling();
 
   it('is not read as parked when the turn ends below them', async () => {
     const { rerender } = render(<Harness isStreaming />);
-    act(() => { scrollTo(contentH - VIEW_H); });
-    act(() => { resize(contentH); });
+    act(() => { scrollTo(end()); });
+    observe();
     // Their send claims the view, its pin finds no message to land on, and
     // they leave for the history.
     act(() => { scroll.follow.rejoin('send'); });
@@ -102,26 +62,24 @@ describe('a reader who stays put and scrolls up into the history mid-turn', () =
   // go of them. Coming back to its end is the request the jump is.
   it('is carried from the end they scroll back to', async () => {
     render(<Harness isStreaming />);
-    act(() => { scrollTo(contentH - VIEW_H); });
-    act(() => { resize(contentH); });
+    act(() => { scrollTo(end()); });
+    observe();
     act(() => { scroll.follow.rejoin('send'); });
     await act(async () => { vi.advanceTimersByTime(3000); });
     act(() => {
       viewport().dispatchEvent(new Event('wheel'));
       scrollTo(400);
     });
-    contentH += 600;
-    act(() => { resize(contentH); });
+    grow(600);
 
     act(() => {
       viewport().dispatchEvent(new Event('wheel'));
-      scrollTo(contentH - VIEW_H);
+      scrollTo(end());
     });
     expect(scroll.jumpPill.visible).toBe(false);
-    contentH += 300;
-    act(() => { resize(contentH); });
-    await act(async () => { vi.advanceTimersByTime(1000); });
-    expect(viewport().scrollTop).toBe(contentH - VIEW_H);
+    grow(300);
+    await glide();
+    expect(viewport().scrollTop).toBe(end());
     expect(scroll.jumpPill.visible).toBe(false);
   });
 });
