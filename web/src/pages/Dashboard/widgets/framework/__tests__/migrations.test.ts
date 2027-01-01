@@ -306,5 +306,11 @@ describe('migrateDashboardPrefs', () => {
         expect(result.data, `defaultConfig for ${type} after its schema`).toEqual(def.defaultConfig);
       }
     });
+
+    it.each(['1min', '5min', '15min', '30min', '1hour', '1day'])('keeps a chart widget saved on %s', (interval) => {
+      const config = { symbol: 'AAPL', interval, chartType: 'line' };
+      const out = migrate({ widgets: [{ id: 'a', type: 'chart.symbol', config }] });
+      expect(out?.widgets[0].config).toEqual(config);
+    });
   });
 });
