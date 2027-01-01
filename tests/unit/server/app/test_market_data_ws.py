@@ -25,6 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 from src.server.app import market_data_ws as mod
 from src.server.auth.jwt_bearer import AuthInfo
 from tests.unit.server.services.fenced_store import FencedStore
+from tests.unit.server.app.test_egress_relay import _guard_lines
 
 _AM_FRAME = (
     '{"ev":"AM","sym":"AAPL","o":100.0,"h":101.0,"l":99.5,"c":100.5,'
@@ -42,13 +43,6 @@ _USER = AuthInfo(user_id="u1")
 @pytest.fixture(autouse=True)
 def _fresh_refusals(monkeypatch):
     monkeypatch.setattr("src.utils.refusals._seen", {})
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 
 # ---------------------------------------------------------------------------

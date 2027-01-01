@@ -31,7 +31,6 @@ from tests.unit.server.app.test_egress_relay_builtin import (
     _platform_grant,
     _server,
     _serving,
-    _Stack,
 )
 
 env = relay_tests.env
@@ -59,7 +58,7 @@ def warehouse(env, monkeypatch):
     def _declare(**overrides):
         server = _server(**overrides)
         env.grant = _platform_grant(server)
-        return _Stack(_serving(server))
+        return _serving(server)
 
     return _declare
 
@@ -204,7 +203,7 @@ def test_a_paid_hold_counts_as_live_for_the_longest_limit(limit, longest):
     from src.server.services.egress.relay import longest_wall_clock
 
     server = _server(timeout_seconds=limit) if limit else _server()
-    with _Stack(_serving(server)):
+    with _serving(server):
         assert longest_wall_clock() == longest
 
 

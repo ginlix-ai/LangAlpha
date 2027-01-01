@@ -9,6 +9,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
+from tests.unit.server.app.test_egress_relay import _guard_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -125,13 +126,6 @@ async def test_search_query_is_bounded(client):
     assert resp.status_code == 422
     assert too_many.status_code == 422
     search.assert_not_awaited()
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 
 @pytest.mark.parametrize(

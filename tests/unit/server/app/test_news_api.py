@@ -13,6 +13,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
+from tests.unit.server.app.test_egress_relay import _guard_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -34,13 +35,6 @@ ARTICLE = {
 @pytest.fixture(autouse=True)
 def _fresh_refusals(monkeypatch):
     monkeypatch.setattr("src.utils.refusals._seen", {})
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 
 @pytest_asyncio.fixture
