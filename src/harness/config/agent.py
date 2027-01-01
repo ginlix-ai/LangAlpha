@@ -343,25 +343,6 @@ class SubagentsConfig(BaseModel):
         return value
 
 
-class LLMDefinition(BaseModel):
-    """Definition of an LLM for inline configuration in agent_config.yaml.
-
-    This is used when an inline LLM definition is provided instead of
-    referencing models.json by name. Primarily for advanced SDK usage.
-    """
-
-    model_id: str
-    provider: str
-    sdk: str  # e.g., "langchain_anthropic.ChatAnthropic"
-    api_key_env: str  # Name of environment variable containing API key
-    base_url: str | None = None
-    output_version: str | None = None
-    use_previous_response_id: bool | None = (
-        False  # Use only for OpenAI responses api endpoint
-    )
-    parameters: dict[str, Any] = Field(default_factory=dict)
-
-
 class LLMConfig(BaseModel):
     """LLM configuration - references an LLM from models.json."""
 
@@ -604,7 +585,6 @@ class AgentConfig(BaseModel):
         return default_feature_enabled(key)
 
     # Runtime data (not from config files)
-    llm_definition: LLMDefinition | None = Field(default=None, exclude=True)
     llm_client: Any | None = Field(default=None, exclude=True)  # BaseChatModel instance
     # Which credential produced ``llm_client``; set by ``resolve_llm_config``.
     credential_source: CredentialSource = Field(

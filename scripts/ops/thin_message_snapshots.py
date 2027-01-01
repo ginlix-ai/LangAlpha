@@ -535,13 +535,13 @@ async def run(args: argparse.Namespace, conninfo: str) -> int:
             await app_pool.open()
             # Stored lines are keyed by the config the server reads (the
             # compaction threshold), so coverage is judged under it too.
-            from harness.config import ConfigContext, load_from_files
+            from harness.config import load_from_files
             from src.server import runtime
             from src.server.agent_runtime import install_agent_runtime
 
             # The server's config names the subagents its packs add.
             install_agent_runtime()
-            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
+            runtime.agent_config = await load_from_files()
         async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
             await conn.execute(
                 "SELECT set_config('statement_timeout', %s, false)",

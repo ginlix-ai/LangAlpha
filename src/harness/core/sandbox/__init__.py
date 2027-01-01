@@ -13,17 +13,14 @@ from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.unreachable import unanswered_code
 
-# Backward-compat alias: _DaytonaRetryPolicy was renamed to RetryPolicy
-_DaytonaRetryPolicy = RetryPolicy
-
 __all__ = [
+    "RetryPolicy",
     "Sandbox",
     "SkillDelivery",
     "SyncResult",
     "SandboxGoneError",
     "SandboxTransientError",
     "TranscriptSearch",
-    "_DaytonaRetryPolicy",
     "_hash_dict",
     "_resolve_local_path",
     "_sha256_file",

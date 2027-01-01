@@ -25,7 +25,6 @@ from harness.config import (
     AgentConfig,
     CoreConfig,
     LLMConfig,
-    LLMDefinition,
     load_core_from_files,
     load_from_files,
 )
@@ -104,7 +103,6 @@ __all__ = [
     "AgentConfig",
     "CoreConfig",
     "LLMConfig",
-    "LLMDefinition",
     "load_core_from_files",
     "load_from_files",
     # Agent (lazy)

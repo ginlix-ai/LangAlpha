@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 7
+version: 8
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -707,7 +707,6 @@ harness.AgentConfig
 harness.CoreConfig
 harness.DaytonaBackend
 harness.LLMConfig
-harness.LLMDefinition
 harness.MCPRegistry
 harness.MCPToolInfo
 harness.Sandbox
@@ -802,7 +801,6 @@ harness.agent.wire.store_label
 harness.config: module
 harness.config.AgentConfig
 harness.config.CompactionConfig
-harness.config.ConfigContext
 harness.config.ConfigRefused
 harness.config.CoreConfig
 harness.config.DaytonaConfig
@@ -812,7 +810,6 @@ harness.config.E2BConfig
 harness.config.FilesystemConfig
 harness.config.HeaderExpansionError
 harness.config.LLMConfig
-harness.config.LLMDefinition
 harness.config.LoggingConfig
 harness.config.MCPConfig
 harness.config.MCPServerConfig
@@ -827,7 +824,6 @@ harness.config.agent.CredentialPayer
 harness.config.agent.CredentialSource
 harness.config.agent.IdleCompactConfig
 harness.config.agent.LLMConfig
-harness.config.agent.LLMDefinition
 harness.config.agent.PromptSuggestionConfig
 harness.config.agent.RunModel
 harness.config.agent.RunOn
@@ -839,7 +835,6 @@ harness.config.agent.TaskModel
 harness.config.agent.TaskModelRefused
 harness.config.agent.TaskModelResolver
 harness.config.agent.host_skill_dirs
-harness.config.configure_logging
 harness.config.configure_structlog
 harness.config.core: module
 harness.config.core.ConfigRefused
@@ -882,7 +877,6 @@ harness.config.core.validate_sandbox_api_keys
 harness.config.ensure_config_dir
 harness.config.expand_headers
 harness.config.file_utils: module
-harness.config.file_utils.ConfigContext
 harness.config.file_utils.clear_config_cache
 harness.config.file_utils.ensure_config_dir
 harness.config.file_utils.find_config_file
@@ -899,14 +893,12 @@ harness.config.file_utils.substitute_env_vars
 harness.config.file_utils.warn_retired_compaction_keys
 harness.config.find_config_file
 harness.config.find_project_root
-harness.config.generate_config_template
 harness.config.get_config_search_paths
 harness.config.get_default_config_dir
 harness.config.load_core_from_files
 harness.config.load_from_dict
 harness.config.load_from_files
 harness.config.loaders: module
-harness.config.loaders.generate_config_template
 harness.config.loaders.load_core_from_files
 harness.config.loaders.load_from_dict
 harness.config.loaders.load_from_files
@@ -994,13 +986,13 @@ harness.core.project_context.require_project
 harness.core.project_context.run_with_project
 harness.core.project_context.set_project
 harness.core.sandbox: module
+harness.core.sandbox.RetryPolicy
 harness.core.sandbox.Sandbox
 harness.core.sandbox.SandboxGoneError
 harness.core.sandbox.SandboxTransientError
 harness.core.sandbox.SkillDelivery
 harness.core.sandbox.SyncResult
 harness.core.sandbox.TranscriptSearch
-harness.core.sandbox._DaytonaRetryPolicy
 harness.core.sandbox._hash_dict
 harness.core.sandbox._resolve_local_path
 harness.core.sandbox._sha256_file
