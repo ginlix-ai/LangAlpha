@@ -280,7 +280,7 @@ async def _header_credential(grant: Mapping[str, Any]) -> VendorCredential:
     # is what keeps the key for one host from being sent to another.
     if not same_consented_url(row.get("url"), grant.get("destination_url")):
         raise _unconfigured(name, "the row now points somewhere else")
-    refs = vault_ref_names(row.get("headers"))
+    refs = vault_ref_names((row.get("headers") or {}).values())
     # The vault, which is what host-side discovery resolved to earn this row's
     # verdict.
     try:

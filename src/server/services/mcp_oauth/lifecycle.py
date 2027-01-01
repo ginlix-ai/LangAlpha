@@ -101,8 +101,6 @@ class AccessToken:
 
     def belongs_at(self, url: str | None) -> bool:
         """Whether the bearer may be sent to ``url``."""
-        from src.server.services.mcp_config import same_consented_url
-
         return same_consented_url(self.server_url, url)
 
 

@@ -572,22 +572,14 @@ class _EditFinish:
         self.edit = edit
         self.prior = dict(prior)
 
-    @property
-    def _user_id(self) -> str:
-        return self.edit.user_id
-
-    @property
-    def _name(self) -> str:
-        return self.edit.name
-
     async def before_exchange(self) -> None:
-        row = await get_catalog_server(self._user_id, self._name)
+        row = await get_catalog_server(self.edit.user_id, self.edit.name)
         if row is None or dial_of(row) != self.prior:
             raise CallbackFailed(CallbackError.SERVER_CHANGED)
 
     async def after_exchange(self, bearer: str) -> None:
         await self.before_exchange()
-        await _verify(self._user_id, self._name, self.edit.server.url or "", bearer)
+        await _verify(self.edit.user_id, self.edit.name, self.edit.server.url or "", bearer)
 
     async def write(self, store: StoreConnection) -> None:
         # Asked again: the check with the new token is a round trip to the
@@ -598,15 +590,15 @@ class _EditFinish:
             signed_in = await self._signed_in_where_it_was()
             await store()
         except Exception as e:
-            logger.exception("[mcp_oauth] could not store the sign-in for %s", self._name)
+            logger.exception("[mcp_oauth] could not store the sign-in for %s", self.edit.name)
             raise CallbackFailed(CallbackError.INSTALL_FAILED, _NOT_SAVED) from e
         fields = self.edit.server.to_catalog_fields()
         try:
             edit = await apply_catalog_edit(
-                self._user_id, self._name, fields, detach_plugin=True
+                self.edit.user_id, self.edit.name, fields, detach_plugin=True
             )
         except Exception:
-            logger.exception("[mcp_oauth] could not apply the edit to %s", self._name)
+            logger.exception("[mcp_oauth] could not apply the edit to %s", self.edit.name)
             edit = None
         if edit is not None:
             return
@@ -618,13 +610,13 @@ class _EditFinish:
         # it stands is unknown): a row that never had one still answers
         # without it, and turning it off would cost the user a working server.
         if signed_in or landed is None:
-            await _switch(self._user_id, self._name, False)
+            await _switch(self.edit.user_id, self.edit.name, False)
         try:
             # The connection names an address the row never moved to.
-            await disconnect_server(self._user_id, self._name)
+            await disconnect_server(self.edit.user_id, self.edit.name)
         except Exception:
             logger.exception(
-                "[mcp_oauth] could not take back the sign-in for %s", self._name
+                "[mcp_oauth] could not take back the sign-in for %s", self.edit.name
             )
         raise CallbackFailed(
             CallbackError.INSTALL_FAILED,
@@ -637,7 +629,7 @@ class _EditFinish:
     async def _signed_in_where_it_was(self) -> bool:
         """Whether the row is served through a sign-in (live or lapsed) at the
         address it holds now: the connection the store is about to overwrite."""
-        connection = await get_connection(self._user_id, self._name)
+        connection = await get_connection(self.edit.user_id, self.edit.name)
         if connection is None or connection.status == ConnectionStatus.REVOKED:
             return False
         return same_consented_url(connection.server_url, self.prior.get("url"))
@@ -645,9 +637,9 @@ class _EditFinish:
     async def _landed(self, fields: Mapping[str, Any]) -> bool | None:
         """Whether the row now carries the edit's dial fields; None if unread."""
         try:
-            row = await get_catalog_server(self._user_id, self._name)
+            row = await get_catalog_server(self.edit.user_id, self.edit.name)
         except Exception:
-            logger.exception("[mcp_oauth] could not read back %s", self._name)
+            logger.exception("[mcp_oauth] could not read back %s", self.edit.name)
             return None
         return row is not None and not dial_moved(row, fields)
 

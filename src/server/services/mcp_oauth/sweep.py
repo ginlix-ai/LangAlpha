@@ -10,90 +10,21 @@ dropped within one interval of expiry because their payload may hold secrets.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import random
-from typing import Optional
 
-from src.utils.concurrency import cancel_and_join
+from src.server.services.sweep_loop import JitteredSweeper
 
 logger = logging.getLogger(__name__)
 
-SWEEP_INTERVAL_S = 300.0
 SWEEP_BATCH_LIMIT = 20
 # Refresh anything expiring inside this window (comfortably wider than the
 # hot path's margin, at most 10 minutes, so the sweeper usually gets there first).
 DUE_MARGIN_SECONDS = 900
-STOP_GRACE = 30.0
 
 
-class McpOAuthRefreshSweeper:
-    _instance: Optional["McpOAuthRefreshSweeper"] = None
-
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
-        self._loop_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
-
-    @classmethod
-    def get_instance(cls) -> "McpOAuthRefreshSweeper":
-        if cls._instance is None:
-            cls._instance = McpOAuthRefreshSweeper()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    # ------------------------------------------------------------ lifecycle
-
-    def start(self) -> None:
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(
-            self._loop(), name="mcp-oauth-refresh-sweeper"
-        )
-        logger.info(
-            f"[McpOAuthRefreshSweeper] started (interval={self._interval:.0f}s)"
-        )
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except TimeoutError:
-            await cancel_and_join(self._loop_task)
-        except Exception:
-            logger.warning(
-                "[McpOAuthRefreshSweeper] loop ended with an error at shutdown",
-                exc_info=True,
-            )
-        self._loop_task = None
-        self._stop_event = asyncio.Event()
-
-    async def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            # Jitter desynchronizes sibling workers so their advisory-lock
-            # probes don't land in lockstep every cycle.
-            jitter = self._interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
-            try:
-                await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error(
-                    "[McpOAuthRefreshSweeper] sweep failed", exc_info=True
-                )
-
-    # ---------------------------------------------------------------- sweep
+class McpOAuthRefreshSweeper(JitteredSweeper):
+    name = "McpOAuthRefreshSweeper"
+    interval = 300.0
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many connections were refreshed."""

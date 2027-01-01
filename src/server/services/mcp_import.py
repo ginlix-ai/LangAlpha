@@ -110,10 +110,8 @@ class ImportScope:
     """What one import surface contributes to the shared per-entry loop."""
 
     reserved_names: set[str]
-    # Every row already counted against ``cap``.
+    # Every row already counted against the cap.
     existing_names: set[str]
-    cap: int
-    cap_message: str
     exists_message: str
     # Names already in the scope's vault — allocation must not collide with them.
     existing_secret_names: set[str]
@@ -143,8 +141,6 @@ async def catalog_import_scope(
     return ImportScope(
         reserved_names=reserved_catalog_names(),
         existing_names=existing_names,
-        cap=MAX_CATALOG_SERVERS_PER_USER,
-        cap_message=CAP_MESSAGE,
         exists_message=exists_message,
         existing_secret_names=set(await get_user_secret_names(user_id)),
         create_secret=create_secret,
@@ -183,7 +179,6 @@ def import_refusal(
     seen: Collection[str],
     room: int | None,
     exists_message: str = "a server with this name already exists",
-    cap_message: str = CAP_MESSAGE,
 ) -> dict[str, str] | None:
     """The result fields of an entry no import may land, or None.
 
@@ -204,7 +199,7 @@ def import_refusal(
     if name in taken:
         return {"status": "exists", "reason": exists_message}
     if room is not None and room <= 0:
-        return {"status": "error", "error": cap_message}
+        return {"status": "error", "error": CAP_MESSAGE}
     return None
 
 
@@ -307,9 +302,8 @@ async def run_mcp_import(
                 reserved=scope.reserved_names,
                 taken=scope.existing_names,
                 seen=held_names,
-                room=scope.cap - len(scope.existing_names) - len(candidates),
+                room=MAX_CATALOG_SERVERS_PER_USER - len(scope.existing_names) - len(candidates),
                 exists_message=scope.exists_message,
-                cap_message=scope.cap_message,
             )
         )
         if outcome is None:

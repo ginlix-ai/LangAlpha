@@ -74,7 +74,7 @@ async def _remember_unknown(word: str, user_id: str) -> None:
         logger.debug("[mcp_audience] memo write failed for %r", word, exc_info=True)
 
 
-async def _roles(word: str, user_id: str) -> frozenset[str] | None:
+async def source_roles(word: str, user_id: str) -> frozenset[str] | None:
     """The roles the audience source ``word`` says ``user_id`` holds, or
     None when it cannot say, whatever stopped it. None is remembered for a
     while (``_remember_unknown``); a set of roles never is."""
@@ -95,14 +95,6 @@ async def _roles(word: str, user_id: str) -> frozenset[str] | None:
     if roles is None:
         await _remember_unknown(word, user_id)
     return roles
-
-
-async def source_roles(word: str, user_id: str) -> frozenset[str] | None:
-    """The roles the audience source ``word`` says ``user_id`` holds, or
-    None when it cannot say, bounded and remembered as a built-in's
-    audience asks: for a shipped skill's ``needs_roles``
-    (``user_skills.audience``)."""
-    return await _roles(word, user_id)
 
 
 async def _ask(source, word: str, user_id: str, limit: float) -> frozenset[str] | None:
@@ -180,7 +172,7 @@ async def admitted(server: MCPServerConfig, user_id: str) -> bool:
     if is_holder(user_id):
         return False
     word = _asks(audience, user_id)
-    held = {word: await _roles(word, user_id)} if word is not None else {}
+    held = {word: await source_roles(word, user_id)} if word is not None else {}
     return _admits(audience, user_id, held) is True
 
 
@@ -206,7 +198,7 @@ async def withheld_builtins(servers: Iterable[MCPServerConfig], user_id: str) ->
     if not limited:
         return Withheld()
     words = sorted({w for s in limited if (w := _asks(s.audience, user_id)) is not None})
-    answers = await asyncio.gather(*(_roles(word, user_id) for word in words))
+    answers = await asyncio.gather(*(source_roles(word, user_id) for word in words))
     held = dict(zip(words, answers, strict=True))
     names: set[str] = set()
     unknown = False

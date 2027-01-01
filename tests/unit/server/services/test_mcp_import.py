@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.server.database.mcp_servers import MAX_CATALOG_SERVERS_PER_USER
 from src.server.models.mcp_server import ParsedMcpServer
 from src.server.services.mcp_import import ImportScope, run_mcp_import
 
@@ -40,8 +41,6 @@ def _scope(persist, *, existing_names=(), create_secret=None, check=None):
     return ImportScope(
         reserved_names=set(),
         existing_names=set(existing_names),
-        cap=50,
-        cap_message="cap",
         exists_message="exists",
         existing_secret_names=set(),
         create_secret=create_secret or _drop,
@@ -266,7 +265,11 @@ async def test_only_what_the_account_has_room_for_is_checked():
             _remote("srv_b", "sk-live-1a2b3c4d5e6f7089"),
             *(_remote(f"srv_{i}", "sk-live-0f1e2d3c4b5a6978") for i in range(20)),
         ],
-        scope=_scope(persist, existing_names=[f"held_{i}" for i in range(48)], check=check),
+        scope=_scope(
+            persist,
+            existing_names=[f"held_{i}" for i in range(MAX_CATALOG_SERVERS_PER_USER - 2)],
+            check=check,
+        ),
     )
 
     (items,) = check.await_args.args
