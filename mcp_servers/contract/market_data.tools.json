@@ -4,7 +4,7 @@
     "tools": [
       {
         "name": "get_financial_statements",
-        "description": "Fetch raw historical financial statements for trend analysis or model\nbuilding. statement_type=\"all\" returns income, balance sheet, and cash flow.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    statement_type: \"income\" | \"balance\" | \"cash\" | \"all\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, currency?, count, data, units, source, data_type, statement_type, period,\n    fallback_from?}. One statement_type → a list of period records; \"all\" →\n    {income_statement, balance_sheet, cash_flow} lists with count the total.\n    Fields include date, revenue, net_income, eps, total_assets,\n    operating_cash_flow. date is \"YYYY-MM-DD\"; records are oldest first.\n    fallback_from: source that failed before FMP answered. On error:\n    {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical financial statements for trend analysis or model\nbuilding. statement_type=\"all\" returns income, balance sheet, and cash flow.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    statement_type: \"income\" | \"balance\" | \"cash\" | \"all\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, currency?, count, data, units, source, data_type, statement_type, period,\n    fallback_from?, note?}. One statement_type → a list of period records; \"all\" →\n    {income_statement, balance_sheet, cash_flow} lists with count the total.\n    Fields include date, revenue, net_income, eps, total_assets,\n    operating_cash_flow. date is \"YYYY-MM-DD\"; records are oldest first.\n    fallback_from: source that failed before FMP answered. An empty\n    quarterly read adds a note. On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -125,6 +125,10 @@
             "period": {
               "type": "string"
             },
+            "note": {
+              "description": "Why a quarterly read returned no records; omitted otherwise.",
+              "type": "string"
+            },
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
@@ -165,7 +169,7 @@
       },
       {
         "name": "get_financial_ratios",
-        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.\n    data is {key_metrics, ratios}: period records, oldest first.\n    key_metrics fields: market_cap, enterprise_value, ev_to_ebitda, ev_to_sales,\n    free_cash_flow_yield. ratios fields: net_profit_margin, return_on_equity,\n    current_ratio, debt_to_equity_ratio, price_to_earnings_ratio. source \"tushare\"\n    rows lack both lists' price-based fields. date is \"YYYY-MM-DD\". A\n    quarter row's flow-based fields cover that quarter alone; its P/E\n    fields annualize the quarter's EPS (x4). fallback_from: source that\n    failed before FMP answered. On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, period, fallback_from?,\n    note?}. data is {key_metrics, ratios}: period records, oldest first.\n    key_metrics fields: market_cap, enterprise_value, ev_to_ebitda, ev_to_sales,\n    free_cash_flow_yield. ratios fields: net_profit_margin, return_on_equity,\n    current_ratio, debt_to_equity_ratio, price_to_earnings_ratio. source \"tushare\"\n    rows lack both lists' price-based fields. date is \"YYYY-MM-DD\". A\n    quarter row's flow-based fields cover that quarter alone; its P/E\n    fields annualize the quarter's EPS (x4). fallback_from: source that\n    failed before FMP answered. note: no quarterly rows. On error:\n    {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -257,6 +261,10 @@
             "period": {
               "type": "string"
             },
+            "note": {
+              "description": "Why a quarterly read returned no records; omitted otherwise.",
+              "type": "string"
+            },
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
@@ -297,7 +305,7 @@
       },
       {
         "name": "get_growth_metrics",
-        "description": "Fetch raw historical growth rates.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.\n    data is {financial_growth, income_statement_growth}, each a list, oldest\n    first. Both include date (\"YYYY-MM-DD\"), revenue_growth, net_income_growth\n    and eps_growth as fractions (0.1 = 10%). Quarterly growth compares consecutive\n    quarters. count sums both lists. fallback_from identifies a failed source.\n    On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical growth rates.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, period, fallback_from?,\n    note?}. data is {financial_growth, income_statement_growth}, each a list,\n    oldest first. Both include date (\"YYYY-MM-DD\"), revenue_growth,\n    net_income_growth and eps_growth as fractions (0.1 = 10%). Quarterly growth\n    compares consecutive quarters. count sums both lists. fallback_from\n    identifies a failed source. An empty quarterly read adds a note.\n    On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -387,6 +395,10 @@
               "type": "string"
             },
             "period": {
+              "type": "string"
+            },
+            "note": {
+              "description": "Why a quarterly read returned no records; omitted otherwise.",
               "type": "string"
             },
             "fallback_from": {
