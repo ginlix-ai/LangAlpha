@@ -166,10 +166,10 @@ async def check_token(
     ``plan`` keeps what the check reports of the plan, for a caller to wait on."""
     digest = token_hash(row["access_token"])
     if await check_would_bill(user_id, SAVED):
-        answer = "refused" if row.get("needs_reauth_at") is not None else "works"
-        await keep_check(key, answer)
+        # A skipped or inconclusive check says nothing about the token. The
+        # cached refusal may be the only record if the database write failed.
         skipped()
-        return answer
+        return "unknown"
     plan = plan or UserPlan(user_id, token_digest=digest)
     try:
         works = await run_check(home.launcher(row["access_token"], plan, held, row))
@@ -178,7 +178,6 @@ async def check_token(
     except Exception as e:
         if not isinstance(e, OAuthRefusal):
             logger.warning(f"[claude_code] token check failed: {type(e).__name__}")
-        await keep_check(key, "unknown")
         return "unknown"
     if not works:
         await refuse(user_id, digest, row["updated_at"])

@@ -169,6 +169,24 @@ async def test_a_status_check_flags_a_refused_token_and_clears_the_flag_of_one_c
 
 
 @pytest.mark.asyncio
+async def test_failed_manual_check_preserves_a_cached_refusal_until_a_success():
+    key, row = token_check_key(TOKEN), _row()
+    with (
+        serving(Cache()) as cache, _store(row),
+        patch(f"{SAVED}.check_would_bill", AsyncMock(return_value=False)),
+        patch(f"{SAVED}.run_check", AsyncMock(side_effect=[ConnectionError(), True])),
+    ):
+        await cache.set(key, False, ttl=42)
+        home = saved.SavedHome("user-1")
+        held = AsyncMock(return_value=True)
+        assert await saved.check_token("user-1", row, key, held, home=home) == "unknown"
+        assert await saved.token_state(row) == "rejected" and not await saved.usable(row)
+        assert cache.ttls[key] == 42
+        assert await saved.check_token("user-1", row, key, held, home=home) == "works"
+        assert await saved.usable(row)
+
+
+@pytest.mark.asyncio
 async def test_a_refusal_a_turn_met_while_a_status_check_ran_stands_over_its_answer():
     cache = Cache()
 

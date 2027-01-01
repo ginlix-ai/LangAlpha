@@ -448,19 +448,20 @@ async def test_an_unreadable_row_bills_nothing_and_an_unreadable_choice_reads_as
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("flagged", "kept"), [(False, "works"), (True, "refused")])
+@pytest.mark.parametrize("last", [True, False, "unknown"])
 async def test_a_saved_tokens_check_that_would_bill_sends_nothing_and_keeps_the_last_answer(
-    rows, monkeypatch, flagged, kept,
+    rows, monkeypatch, last,
 ):
     rows["rows"] = {"saved": _held(PlanLimit("five_hour", datetime.now(UTC) + timedelta(hours=1)), credits="on")}
-    works, keep = AsyncMock(return_value=True), AsyncMock()
+    works = AsyncMock(return_value=True)
     monkeypatch.setattr(checks, "token_check_model", lambda: "claude-haiku-5-5")
     monkeypatch.setattr("harness.agent.claude_code.runtime.token_works", works)
-    monkeypatch.setattr(saved, "keep_check", keep)
-    row = {"access_token": "sk-ant-oat01-x", "updated_at": NOW, "needs_reauth_at": NOW if flagged else None}
-    await saved.check_token("u", row, "key", AsyncMock(return_value=True), home=saved.SavedHome("u"))
+    row = {"access_token": "sk-ant-oat01-x", "updated_at": NOW}
+    with serving(Cache()) as cache:
+        await cache.set("key", last, ttl=42)
+        await saved.check_token("u", row, "key", AsyncMock(return_value=True), home=saved.SavedHome("u"))
+        assert cache.values["key"] == last and cache.ttls["key"] == 42
     works.assert_not_awaited()
-    keep.assert_awaited_once_with("key", kept)
 
 
 @pytest.mark.asyncio
