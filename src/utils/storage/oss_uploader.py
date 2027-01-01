@@ -39,7 +39,7 @@ Configuration:
 import base64
 import logging
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import alibabacloud_oss_v2 as oss
@@ -84,14 +84,26 @@ def get_oss_client() -> oss.Client:
         oss.Client: Configured OSS client instance
 
     Raises:
-        oss_exceptions.OSSException: If client creation fails
+        oss_exceptions.BaseError: If client creation fails
     """
     cfg = oss.config.load_default()
-    cfg.region = OSSConfig.REGION
+    # A signature takes the plain region id; OSS's own pages also write it with
+    # the endpoint's prefix, and so did .env.example.
+    cfg.region = (OSSConfig.REGION or "").removeprefix("oss-") or None
     cfg.endpoint = OSSConfig.ENDPOINT
     cfg.credentials_provider = oss.credentials.EnvironmentVariableCredentialsProvider()
 
     return oss.Client(cfg)
+
+
+def _object_missing(error: Exception) -> bool:
+    """Whether OSS answered that the object is not there. Any other 404, such
+    as a missing bucket or the page of a wrong endpoint, is a fault in the
+    settings. The client raises an OperationError around the ServiceError that
+    says which."""
+    if isinstance(error, oss_exceptions.OperationError):
+        error = error.unwrap()
+    return isinstance(error, oss_exceptions.ServiceError) and error.code == "NoSuchKey"
 
 
 def upload_file(key: str, file_path: str, content_type: str | None = None) -> bool:
@@ -140,7 +152,7 @@ def upload_file(key: str, file_path: str, content_type: str | None = None) -> bo
         logger.debug(f"Uploaded {path_obj} to OSS as {key} (ContentType: {content_type}), status: {result.status_code}")
         return True
 
-    except oss_exceptions.OssError:
+    except oss_exceptions.BaseError:
         logger.exception(f"OSS upload failed for {key}")
         return False
     except Exception:
@@ -232,12 +244,35 @@ def upload_bytes(
         logger.debug(f"Uploaded bytes to OSS as {key} (ContentType: {content_type}), status: {result.status_code}")
         return True
 
-    except oss_exceptions.OssError:
+    except oss_exceptions.BaseError:
         logger.exception(f"OSS upload failed for {key}")
         return False
     except Exception:
         logger.exception(f"Unexpected error uploading {key}")
         return False
+
+
+def _read(key: str, range_header: str | None = None) -> bytes | None:
+    """An object's bytes, or ``None`` when it is missing or the read failed
+    (logged)."""
+    try:
+        result = get_oss_client().get_object(oss.GetObjectRequest(
+            bucket=OSSConfig.BUCKET_NAME,
+            key=full_key(key),
+            range_header=range_header,
+        ))
+        body = getattr(result, "body", None)
+        if body is None:
+            return None
+        # The OSS SDK returns a streaming body that supports .read().
+        data = body.read()
+        return data if isinstance(data, bytes) else bytes(data)
+    except Exception as e:
+        if _object_missing(e):
+            logger.debug(f"OSS object not found: {key}")
+        else:
+            logger.exception(f"OSS download failed for {key}")
+        return None
 
 
 def get_bytes_range(key: str, start: int, length: int) -> bytes | None:
@@ -248,24 +283,7 @@ def get_bytes_range(key: str, start: int, length: int) -> bytes | None:
     """
     if length <= 0:
         return b""
-    try:
-        client = get_oss_client()
-        result = client.get_object(oss.GetObjectRequest(
-            bucket=OSSConfig.BUCKET_NAME,
-            key=full_key(key),
-            range_header=f"bytes={start}-{start + length - 1}",
-        ))
-        body = getattr(result, "body", None)
-        if body is None:
-            return None
-        data = body.read()
-        return data if isinstance(data, bytes) else bytes(data)
-    except Exception as e:
-        if "NoSuchKey" in str(e):
-            logger.debug(f"Object not found: {key}")
-            return None
-        logger.exception(f"Ranged download failed for {key}: {e}")
-        return None
+    return _read(key, f"bytes={start}-{start + length - 1}")
 
 
 def get_bytes(key: str) -> bytes | None:
@@ -273,35 +291,8 @@ def get_bytes(key: str) -> bytes | None:
 
     Mirrors the S3 ``get_bytes`` contract: ``None`` on missing object or any
     failure (logged), bytes on success.
-
-    Args:
-        key: The object key (path) to fetch.
-
-    Returns:
-        Raw bytes on success, or ``None`` if the object is missing or the
-        download failed.
     """
-    try:
-        client = get_oss_client()
-        result = client.get_object(oss.GetObjectRequest(
-            bucket=OSSConfig.BUCKET_NAME,
-            key=full_key(key),
-        ))
-        body = getattr(result, "body", None)
-        if body is None:
-            return None
-        # The OSS SDK returns a streaming body that supports .read().
-        data = body.read()
-        return data if isinstance(data, bytes) else bytes(data)
-    except oss_exceptions.OssError as e:
-        if hasattr(e, "status_code") and e.status_code == 404:
-            logger.debug(f"OSS object not found: {key}")
-            return None
-        logger.exception(f"OSS download failed for {key}")
-        return None
-    except Exception:
-        logger.exception(f"Unexpected error downloading {key}")
-        return None
+    return _read(key)
 
 
 def copy_object(src: str, dst: str, size: int) -> bool:
@@ -343,8 +334,8 @@ def does_object_exist(key: str) -> bool:
         ))
         return True
 
-    except oss_exceptions.OssError as e:
-        if hasattr(e, "status_code") and e.status_code == 404:
+    except oss_exceptions.BaseError as e:
+        if _object_missing(e):
             return False
         logger.error(f"Error checking object existence for {key}: {e}")
         return False
@@ -377,7 +368,7 @@ def delete_object(key: str) -> bool:
         logger.debug(f"Deleted {key} from OSS, status: {result.status_code}")
         return True
 
-    except oss_exceptions.OssError as e:
+    except oss_exceptions.BaseError as e:
         logger.error(f"OSS deletion failed for {key}: {e}")
         return False
     except Exception as e:
@@ -450,11 +441,11 @@ def get_signed_url(
             key=full_key(key),
             response_content_disposition=content_disposition,
             response_content_type=content_type,
-        ), expires=expires_in)
+        ), expires=timedelta(seconds=expires_in))
 
         return result.url
 
-    except oss_exceptions.OssError as e:
+    except oss_exceptions.BaseError as e:
         logger.error(f"Failed to generate signed URL for {key}: {e}")
         return None
     except Exception as e:
@@ -576,7 +567,7 @@ def verify_connection() -> bool:
         logger.info(f"Successfully connected to OSS bucket: {OSSConfig.BUCKET_NAME}")
         return True
 
-    except oss_exceptions.OssError as e:
+    except oss_exceptions.BaseError as e:
         logger.error(f"OSS connection verification failed: {e}")
         return False
     except Exception as e:
