@@ -23,9 +23,6 @@ Usage:
 
     # Persist to database
     await service.persist_usage(response_id="resp-123")
-
-    # Get usage summary for backward compatibility
-    summary = service.get_usage_summary()
 """
 
 import logging
@@ -386,49 +383,6 @@ class UsagePersistenceService:
 
     # ========== Aggregation & Summary ==========
 
-    def get_usage_summary(self) -> Dict[str, Any]:
-        """
-        Get usage summary for backward compatibility and display.
-
-        Returns:
-            Dict with structure:
-            {
-                "token_usage": {...},  # Original token_usage format
-                "infrastructure_usage": {...},
-                "credits": {
-                    "token_credits": float,
-                    "infrastructure_credits": float,
-                    "total_credits": float
-                }
-            }
-        """
-        # Calculate latest infrastructure credits
-        infrastructure_credits = self._calculate_infrastructure_credits()
-        total_credits = self._token_credits + infrastructure_credits
-
-        return {
-            "token_usage": self._token_usage or {},
-            "infrastructure_usage": format_infrastructure_usage(self._tool_usage) if self._tool_usage else {},
-            "credits": {
-                "token_credits": float(self._token_credits),
-                "infrastructure_credits": float(infrastructure_credits),
-                "total_credits": float(total_credits),
-                "conversion_rate": self.credit_conversion_rate
-            }
-        }
-
-    def get_token_usage(self) -> Dict[str, Any]:
-        """
-        Get token usage in original format for backward compatibility.
-
-        This method returns the token_usage structure that is stored in
-        conversation_usage.token_usage.
-
-        Returns:
-            Token usage dict or empty dict if not tracked
-        """
-        return self._token_usage or {}
-
     def get_total_credits(self) -> float:
         """
         Get total calculated credits (token + infrastructure) without persisting.
@@ -446,18 +400,6 @@ class UsagePersistenceService:
         return float(total_credits)
 
     # ========== Utility Methods ==========
-
-    def reset(self) -> None:
-        """Reset all tracked usage data."""
-        self._token_usage = None
-        self._tool_usage.clear()
-        self._infrastructure_credits = Decimal("0.0")
-        self._infrastructure_credits_priced = None
-        self._token_credits = Decimal("0.0")
-        self._has_platform_calls = False
-        self._has_per_call_data = False
-
-        logger.debug(f"[UsagePersistence] Reset usage tracking for thread_id={self.thread_id}")
 
     def __repr__(self) -> str:
         return (
@@ -516,52 +458,3 @@ async def persist_between_turns(
     if conn is not None and not written:
         raise RuntimeError(f"no {verb} usage row written for thread {thread_id}")
     return written
-
-
-# Singleton pattern for easy access (optional, can also use direct instantiation)
-_service_instances: Dict[str, UsagePersistenceService] = {}
-
-
-def get_usage_service(
-    thread_id: str,
-    workspace_id: str,
-    user_id: str,
-    create_if_missing: bool = True
-) -> Optional[UsagePersistenceService]:
-    """
-    Get or create UsagePersistenceService instance for a thread.
-
-    Args:
-        thread_id: Thread identifier
-        workspace_id: Workspace identifier
-        user_id: User identifier
-        create_if_missing: Create new instance if not found (default: True)
-
-    Returns:
-        UsagePersistenceService instance or None
-    """
-    if thread_id in _service_instances:
-        return _service_instances[thread_id]
-
-    if create_if_missing:
-        service = UsagePersistenceService(
-            thread_id=thread_id,
-            workspace_id=workspace_id,
-            user_id=user_id
-        )
-        _service_instances[thread_id] = service
-        return service
-
-    return None
-
-
-def cleanup_usage_service(thread_id: str) -> None:
-    """
-    Clean up UsagePersistenceService instance for a thread.
-
-    Args:
-        thread_id: Thread identifier
-    """
-    if thread_id in _service_instances:
-        del _service_instances[thread_id]
-        logger.debug(f"[UsagePersistence] Cleaned up service for thread_id={thread_id}")

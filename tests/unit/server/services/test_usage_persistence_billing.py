@@ -288,22 +288,6 @@ class TestTrackLlmUsageErrorPath:
         assert usage_data["is_byok"] is False
 
 
-class TestResetClearsState:
-    """reset() must clear all billing state including _has_platform_calls."""
-
-    def test_reset_clears_has_platform_calls(self):
-        svc = _make_service()
-        svc._has_platform_calls = True
-        svc._token_credits = Decimal("42.0")
-        svc._token_usage = {"by_model": {}}
-
-        svc.reset()
-
-        assert svc._has_platform_calls is False
-        assert svc._token_credits == Decimal("0.0")
-        assert svc._token_usage is None
-
-
 class TestByokStampFromRealRecords:
     """The stamp derived end-to-end, driving the production assignments.
 
@@ -426,37 +410,5 @@ class TestByokStampFromRealRecords:
             "src.server.database.pool.get_db_connection", mock_get_conn
         ):
             await svc.persist_usage(response_id="resp-1", is_byok=False)
-
-        assert mock_create.call_args[0][0]["is_byok"] is False
-
-    @pytest.mark.asyncio
-    async def test_reset_releases_the_derived_stamp(self):
-        """A reused service must not carry the prior turn's answer into an empty one."""
-        svc = _make_service()
-
-        with patch(
-            f"{CORE_MODULE}.calculate_cost_from_per_call_records",
-            return_value=self._priced(0.05),
-        ):
-            await svc.track_llm_usage([{"billing_type": "platform"}])
-        assert svc._has_per_call_data is True
-
-        svc.reset()
-        assert svc._has_per_call_data is False
-
-        await svc.track_llm_usage([])
-
-        mock_create = AsyncMock()
-
-        @asynccontextmanager
-        async def mock_get_conn():
-            yield MagicMock()
-
-        with patch(
-            f"{DB_MODULE}.create_usage_record", mock_create
-        ), patch(
-            "src.server.database.pool.get_db_connection", mock_get_conn
-        ):
-            await svc.persist_usage(response_id="resp-2", is_byok=False)
 
         assert mock_create.call_args[0][0]["is_byok"] is False

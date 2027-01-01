@@ -110,7 +110,8 @@ def _unavailable_as_503(file_record: dict[str, Any]) -> Iterator[None]:
 async def http_file_text(file_record: dict[str, Any], *, user_id: str) -> str:
     """:func:`http_file_bytes`, decoded. Caller must 415 binary rows first.
 
-    ``replace`` is a guard, not a decoding strategy; see ``resolve_file_text``.
+    ``replace`` is a guard, not a decoding strategy: the write path only leaves
+    ``is_binary`` false after a strict UTF-8 decode of the whole file.
     """
     data = await http_file_bytes(file_record, user_id=user_id)
     return data.decode("utf-8", errors="replace")

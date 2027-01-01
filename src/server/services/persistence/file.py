@@ -29,7 +29,6 @@ from src.server.services.persistence.resolve import (
     FileBytesUnavailable as FileBytesUnavailable,
     resolve_file_bytes as resolve_file_bytes,
     resolve_file_bytes_or_none as resolve_file_bytes_or_none,
-    resolve_file_text_or_none as resolve_file_text_or_none,
 )
 
 

@@ -1239,12 +1239,6 @@ async def _deferred_inventory(sandbox: Any, layout: WorkspaceLayout) -> Deferred
     return parse_deferred(await _probe(sandbox, deferred_probe_script(layout)))
 
 
-async def _deferred_present(
-    sandbox: Any, layout: WorkspaceLayout
-) -> frozenset[str] | None:
-    return (await _deferred_inventory(sandbox, layout)).present
-
-
 async def _batch_present(
     sandbox: Any, layout: WorkspaceLayout, batch: list[dict[str, Any]]
 ) -> frozenset[str] | None:
@@ -1261,7 +1255,7 @@ async def _batch_present(
     by_abs = {layout.join(path): path for path in paths}
     args = " ".join(shlex.quote(path) for path in by_abs)
     if len(args) > _RECHECK_ARGS_MAX:
-        return await _deferred_present(sandbox, layout)
+        return (await _deferred_inventory(sandbox, layout)).present
     listed = _probed(
         await _probe(
             sandbox,
