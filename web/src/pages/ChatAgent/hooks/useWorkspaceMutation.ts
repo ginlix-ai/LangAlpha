@@ -13,8 +13,6 @@ export interface UseWorkspaceMutationOptions<A> {
   optimisticPatch?: (args: A) => Record<string, unknown>;
   /** i18n key for the failure toast title. */
   errorTitleKey: string;
-  /** Map an error to the failure toast description (defaults to denialMessage). */
-  mapError?: (err: unknown, args: A) => string;
 }
 
 export interface UseWorkspaceMutationResult<A> {
@@ -41,7 +39,7 @@ export function useWorkspaceMutation<A>(
 
   const run = useCallback(
     async (wsId: string, args: A): Promise<boolean> => {
-      const { mutationFn, optimisticPatch, errorTitleKey, mapError } = optionsRef.current;
+      const { mutationFn, optimisticPatch, errorTitleKey } = optionsRef.current;
 
       // Dedupe inside the functional update so a fast double-submit (two calls in
       // one render frame, both seeing a stale closure) can't fire twice.
@@ -64,7 +62,7 @@ export function useWorkspaceMutation<A>(
         toast({
           variant: 'destructive',
           title: t(errorTitleKey),
-          description: mapError ? mapError(err, args) : denialMessage(err, t),
+          description: denialMessage(err, t),
         });
         return false;
       } finally {

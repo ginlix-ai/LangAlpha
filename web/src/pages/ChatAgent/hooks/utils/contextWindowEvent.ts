@@ -1,6 +1,5 @@
 /**
- * context_window SSE event handling (compaction/offload notifications + token
- * usage). Extracted verbatim from useChatMessages module scope (W1).
+ * context_window SSE event handling (compaction/offload notifications + token usage).
  */
 
 import type { SSEEvent, ContextWindowCallbacks } from '../../session/types';
@@ -11,18 +10,6 @@ import { updateMessage } from './messageHelpers';
 /**
  * Shared handler for context_window SSE events (token_usage, summarize, offload).
  * Used by both history replay and live stream to avoid duplication.
- *
- * @param {Object} event - The context_window event
- * @param {Object} callbacks
- * @param {Function} callbacks.getMsgId - Returns current assistant message ID (or null)
- * @param {Function} callbacks.nextOrder - Returns next content order counter value
- * @param {Function} callbacks.setMessages - React state setter for messages
- * @param {Function} callbacks.setTokenUsage - React state setter for token usage
- * @param {boolean} callbacks.live - Whether the event comes off a live stream
- * @param {Function|null} callbacks.setIsCompacting - React state setter (null for history)
- * @param {Function} callbacks.insertNotification - Fallback: inserts standalone notification message
- * @param {Function} callbacks.t - i18n translation function
- * @param {React.MutableRefObject} callbacks.offloadBatch - Mutable ref for batching offload events
  */
 function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMessages, setTokenUsage, live, setIsCompacting, setCompactionTokens, insertNotification, t, offloadBatch }: ContextWindowCallbacks): void {
   const action = event.action;

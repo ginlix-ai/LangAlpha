@@ -7,7 +7,6 @@
  * by computer id here, and every success refreshes both the machine rows and
  * the workspace rows, which repeat the machine's values.
  */
-import { useCallback } from 'react';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
@@ -44,6 +43,7 @@ import { apiErrorObject, apiErrorReason, isClientError } from '@/api/errors';
 import { entitlementErrorMessage } from '../utils/entitlementErrors';
 import { releaseRemoteControl } from './useRemoteControl';
 import { nameTakenBy } from '../utils/computerName';
+import { patchComputerStatusInCaches } from '../utils/warmWorkspace';
 import { normalizeTier, tierLabel } from '../components/tierUi';
 import { closeComputerSpec } from './computerPanelStore';
 import {
@@ -55,7 +55,6 @@ import {
   invalidateMachine,
   invalidateMachineStorage,
   patchComputerRow,
-  patchComputerStatusInCaches,
   RECONNECT_COMPUTER_MUTATION_KEY,
   removeComputerRow,
 } from './useComputers';
@@ -663,18 +662,9 @@ export function useComputerActions() {
     onError: () => invalidateMachine(queryClient),
   });
 
-  // Settles with the request, so the field it came from can show a refusal.
-  const renameComputerTo = useCallback(
-    async (computerId: string, name: string): Promise<void> => {
-      await rename.mutateAsync({ computerId, name });
-    },
-    [rename],
-  );
-
   return {
     power,
     rename,
-    renameComputerTo,
     spec,
     makePrimary,
     turnOffAlwaysOn,

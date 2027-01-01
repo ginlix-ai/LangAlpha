@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSharedWorkspaces } from '@/hooks/useSharedWorkspaces';
 import { deleteThreadRow } from './deleteThreadRow';
-import { archiveThreadRow, pinThreadRow, renameThreadRow } from './threadRowMutations';
+import { pinThreadRow, renameThreadRow, setThreadArchived } from './threadRowMutations';
 import { applyStableOrderBy, useNavigationData } from './useNavigationData';
 import { getFrozenSharedOrder, setFrozenSharedOrder } from './navOrderFreeze';
 import type { NavWorkspace } from './useNavigationData';
@@ -106,7 +106,7 @@ export function useNavTreeProps({
   );
 
   const onArchiveThread = useCallback(
-    (wsId: string, threadId: string) => removeThread(wsId, threadId, () => archiveThreadRow(queryClient, wsId, threadId)),
+    (wsId: string, threadId: string) => removeThread(wsId, threadId, () => setThreadArchived(queryClient, wsId, threadId, true)),
     [removeThread, queryClient],
   );
 

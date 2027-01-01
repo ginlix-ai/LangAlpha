@@ -97,18 +97,6 @@ export function updateMessage<T extends { id: string }>(
   });
 }
 
-export function insertMessage<T extends { id: string }>(
-  messages: T[],
-  insertIndex: number,
-  newMessage: T,
-): T[] {
-  return [
-    ...messages.slice(0, insertIndex),
-    newMessage,
-    ...messages.slice(insertIndex),
-  ];
-}
-
 export function appendMessage<T extends { id: string }>(messages: T[], newMessage: T): T[] {
   return [...messages, newMessage];
 }

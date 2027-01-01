@@ -239,7 +239,7 @@ function ComputersPanel({
 
   const {
     power,
-    renameComputerTo,
+    rename,
     turnOffAlwaysOn,
     setFilesBackup,
     create,
@@ -307,7 +307,10 @@ function ComputersPanel({
     return {
       powerBusy: pendingFor(power, computerId),
       power: (action) => power.mutate({ computerId, action }),
-      rename: (name) => renameComputerTo(computerId, name),
+      // Settles with the request, so the field it came from can show a refusal.
+      rename: async (name) => {
+        await rename.mutateAsync({ computerId, name });
+      },
       changeSpec: () => openComputerSpec(computerId),
       alwaysOnBusy: pendingFor(turnOffAlwaysOn, computerId),
       turnOffAlwaysOn: () => {

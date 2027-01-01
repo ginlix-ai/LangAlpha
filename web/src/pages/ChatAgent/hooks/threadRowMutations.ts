@@ -153,10 +153,6 @@ export async function setThreadArchived(queryClient: QueryClient, workspaceId: s
   return ok;
 }
 
-export function archiveThreadRow(queryClient: QueryClient, workspaceId: string, threadId: string): Promise<boolean> {
-  return setThreadArchived(queryClient, workspaceId, threadId, true);
-}
-
 // Each thread's latest rename, shared by every surface that renames (each
 // cached ChatView on mobile mounts its own nav drawer, and the palette its own).
 const renameSeq = new Map<string, number>();

@@ -15,7 +15,7 @@ import { relativeTime } from '@/lib/format';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { placeHref } from '@/lib/sharedLinks';
 import { useArchiveThreadConfirm } from '@/pages/ChatAgent/components/threadArchiveAction';
-import { archiveThreadRow, pinThreadRow, renameThreadRow, setThreadArchived } from '@/pages/ChatAgent/hooks/threadRowMutations';
+import { pinThreadRow, renameThreadRow, setThreadArchived } from '@/pages/ChatAgent/hooks/threadRowMutations';
 import { useRemoveThread } from '@/pages/ChatAgent/hooks/useRemoveThread';
 import { fileParams, threadPath, workspaceFilePath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { foundPath } from '@/pages/ChatAgent/utils/findRoute';
@@ -57,7 +57,7 @@ export function useArchiveThread() {
 
   const archive = ({ threadId, workspaceId }: ThreadRef) =>
     removeThread(workspaceId, threadId, async () => {
-      const ok = await archiveThreadRow(queryClient, workspaceId, threadId);
+      const ok = await setThreadArchived(queryClient, workspaceId, threadId, true);
       toast(ok ? { title: t('thread.archived') } : { variant: 'destructive', title: t('thread.failedArchiveThread') });
       return ok;
     });
